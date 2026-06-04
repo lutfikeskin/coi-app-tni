@@ -45,8 +45,7 @@ def _build_coi_email_subject(insured_name: str) -> str:
 def _build_coi_email_body(insured_name: str) -> str:
     safe_insured = (insured_name or "").strip() or "the insured"
     return (
-        f"Good day,\n\nPlease see the COI for {safe_insured}. "
-        "I will attach the PDF before sending.\n\nBest Regards,"
+        f"Good day,\n\nPlease see the COI for {safe_insured}.\n\nBest Regards,"
     )
 
 
