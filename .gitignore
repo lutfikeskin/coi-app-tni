@@ -1,5 +1,8 @@
 .venv/
 .streamlit/secrets.toml
+.env
+.env.*
+.DS_Store
 __pycache__/
 *.pyc
 *.db
@@ -7,6 +10,9 @@ __pycache__/
 logs/
 .cursor/
 education-site/
+test_filled_coi.pdf
+*_filled_coi.pdf
+*.log
 
 # Runtime-accumulated carrier profiles (rebuilds from real traffic)
 data/carrier_profiles.json

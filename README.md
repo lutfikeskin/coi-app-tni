@@ -1,97 +1,53 @@
-# Insurance Doc Intelligence
+# TNI COI App
 
-Insurance operations workspace for extracting policy data from PDFs, reviewing results, storing structured records, and generating Certificates of Insurance (COIs).
+Internal Streamlit app for Truckers National Insurance COI generation and policy-document extraction.
 
-The repository currently contains:
-- A production Streamlit application (`app.py`) with SQLite + SQLAlchemy.
-- Extraction and COI modules under `modules/`.
-- Service/domain logic under `core/`.
-- Pytest test suite under `tests/`.
+This repository is the stable deployment copy of the larger InsuranceProject codebase. Keep it focused on the working Streamlit app used by the company today. Feature development, batch-upload redesign, and the future HTMX/Jinja frontend continue in the main `InsuranceProject` repository.
 
-## Current Architecture (Implemented)
+## Scope
 
-- **Primary runtime:** Streamlit multi-page app (`app.py`, `views/*`)
-- **Database:** SQLite (`insurance_data.db`) via SQLAlchemy models in `core/database.py`
-- **Migrations:** Alembic (`alembic/`)
-- **Extraction engine:** Gemini-based pipeline (`modules/extraction/pipeline.py`)
-- **COI generation:** PDF form fill + optional flattening (`modules/coi/generator.py`)
+- Streamlit app entrypoint: `app.py`
+- COI workflow: `views/create_coi.py`, `modules/coi/`, `data/coi_holders.json`
+- Policy extraction: `modules/extraction/`
+- Database and services: `core/`
+- Tests: `tests/`
 
-For deeper details, use the docs index: [`docs/README.md`](docs/README.md).
+## Local Run
 
-## Repository Layout
+1. Create and activate a Python environment.
+2. Install dependencies:
+   ```bash
+   pip install -r requirements.txt
+   ```
+3. Set `GEMINI_API_KEY` in your shell or Streamlit secrets.
+4. Start the app:
+   ```bash
+   streamlit run app.py
+   ```
 
-- `app.py` - Streamlit entrypoint and navigation
-- `core/` - models, services, ontology, history, constants
-- `views/` - Streamlit pages (`dashboard`, `process_policies`, `database_page`, `create_coi`)
-- `modules/extraction/` - PDF extraction pipeline, schemas, prompts, PDF ops
-- `modules/coi/` - COI PDF generator and field mapping
-- `utils/` - helper utilities (vehicle typing, NAIC, export, text)
-- `tests/` - pytest suite (search, extraction logic, COI bulk logic, accuracy harness)
-- `data/` - template PDF and supporting data files
-- `docs/` - full project documentation
+## Streamlit Cloud Deployment
 
-## Prerequisites
+Use `app.py` as the Streamlit entrypoint.
 
-- Python 3.9+ (Dockerfile uses 3.9-slim)
-- Gemini API key (`GEMINI_API_KEY`) for extraction and NL query features
+Required secret:
 
-## Quickstart (Backend / Main App)
+```toml
+GEMINI_API_KEY = "..."
+```
 
-1. Install dependencies:
-   - `pip install -r requirements.txt`
-2. Set API key:
-   - PowerShell: `$env:GEMINI_API_KEY="your_key"`
-3. Run app:
-   - `streamlit run app.py`
-4. Open the local Streamlit URL shown in terminal.
+Do not commit `.streamlit/secrets.toml`, local SQLite files, extraction cache, logs, or generated COI PDFs.
 
-## Configuration Overview
+## Runtime Files
 
-- `GEMINI_API_KEY`
-  - Read from Streamlit session state, environment, or `st.secrets`.
-- `DEFAULT_DAILY_BUDGET`
-  - Daily extraction/query budget in `core/constants.py`.
-- Database path
-  - Default SQLite file: `insurance_data.db`.
+The app creates local runtime files when used outside Streamlit Cloud:
 
-Full configuration details: [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md).
+- `insurance_data.db`
+- `.cache/extraction_cache/`
+- `logs/app.log`
+- generated COI PDFs
 
-## Common Commands
+These are intentionally ignored by git.
 
-### Python app and tests
-- Run app: `streamlit run app.py`
-- Run all tests: `pytest`
-- Run specific test: `pytest tests/test_bulk_logic.py -v`
+## Maintenance Policy
 
-### Database migrations
-- Apply migrations: `alembic upgrade head`
-- Create migration: `alembic revision --autogenerate -m "message"`
-
-## Data and Runtime Files
-
-- Template and data assets live in `data/`.
-- Extraction cache is written to `.cache/extraction_cache/`.
-- Logs are written to `logs/app.log`.
-
-## Deployment
-
-Container image is defined by [`Dockerfile`](Dockerfile) and runs:
-- `streamlit run app.py --server.port 8080 --server.address 0.0.0.0`
-
-Deployment and operations details:
-- [`docs/OPERATIONS_AND_TROUBLESHOOTING.md`](docs/OPERATIONS_AND_TROUBLESHOOTING.md)
-- [`docs/DATABASE_AND_MIGRATIONS.md`](docs/DATABASE_AND_MIGRATIONS.md)
-
-## Documentation Index
-
-- Docs index: [`docs/README.md`](docs/README.md)
-- System architecture: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
-- Development workflow: [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md)
-- API and integration contract: [`docs/API.md`](docs/API.md)
-- Extraction details: [`docs/EXTRACTION_PIPELINE.md`](docs/EXTRACTION_PIPELINE.md)
-- COI workflow: [`docs/COI_WORKFLOW.md`](docs/COI_WORKFLOW.md)
-- Testing guide: [`docs/TESTING.md`](docs/TESTING.md)
-
-## Notes on Scope
-
-- This documentation reflects the current implemented code in this repository.
+This repo should receive only production-safe fixes needed by the internal COI app. Larger product work should happen in `InsuranceProject`, then be selectively cherry-picked or manually ported here only when the internal app needs it.
