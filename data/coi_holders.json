@@ -361,11 +361,11 @@
     },
     {
         "name": "MILLHOUSE LOGISTICS SERVICES LLC",
-        "full_address": "145 Cane Creek Industrial Park Road, Suite #150Fletcher, NC 28732",
-        "address": "145 Cane Creek Industrial Park Road, Suite #150Fletcher, NC 28732",
-        "city": "",
-        "state": "",
-        "zip": "",
+        "full_address": "145 Cane Creek Industrial Park Road, Suite #150\nFletcher, NC 28732",
+        "address": "145 Cane Creek Industrial Park Road, Suite #150",
+        "city": "Fletcher",
+        "state": "NC",
+        "zip": "28732",
         "email": "safety@millhouse.com"
     },
     {
