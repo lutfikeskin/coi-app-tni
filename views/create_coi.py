@@ -1,10 +1,9 @@
-import json
+import html
 import re
 import time
 from urllib.parse import urlencode
 
 import streamlit as st
-import streamlit.components.v1 as components
 import io
 import zipfile
 from core.services import PolicyService, COIService
@@ -61,7 +60,9 @@ LIENHOLDER_HOLDER_PLACEHOLDER = "[Certificate Holder Name]"
 GMAIL_COMPOSE_URL_WARNING = (
     "Gmail opens without the PDF attached — download the COI first, then attach it manually before sending."
 )
-GMAIL_API_DRAFT_CAPTION = "Gmail drafts created here include the generated PDF as an attachment."
+GMAIL_API_DRAFT_CAPTION = (
+    "Email COI creates a Gmail draft with the PDF attached, then opens it in Gmail."
+)
 
 
 def _build_coi_email_subject(insured_name: str) -> str:
@@ -115,21 +116,31 @@ def _gmail_credentials_for_current_user() -> dict | None:
     return credentials if isinstance(credentials, dict) and credentials.get("token") else None
 
 
-def _open_gmail_draft(url: str) -> None:
-    """Open a Gmail draft in a new tab, falling back to same-tab navigation."""
-    safe_url = json.dumps(url)
-    components.html(
-        f"""
-        <script>
-          const url = {safe_url};
-          const opened = window.open(url, "_blank", "noopener,noreferrer");
-          if (!opened) {{
-            window.location.href = url;
-          }}
-        </script>
-        """,
-        height=0,
+def _redirect_browser_to_gmail(url: str) -> None:
+    """Same-tab redirect via meta refresh (Streamlit blocks iframe JavaScript)."""
+    escaped_url = html.escape(url, quote=True)
+    st.markdown(
+        f'<meta http-equiv="refresh" content="0; url={escaped_url}">',
+        unsafe_allow_html=True,
     )
+
+
+def _maybe_redirect_pending_gmail_draft() -> None:
+    """After draft creation, redirect to Gmail or show a direct open link."""
+    url = st.session_state.pop("pending_gmail_draft_url", None)
+    if not url:
+        return
+    _redirect_browser_to_gmail(url)
+    st.success("Gmail draft created with the COI attached.")
+    st.link_button(
+        "Open Gmail draft",
+        url,
+        type="primary",
+        help="Opens the draft in Gmail. Use this if you were not redirected automatically.",
+        key="pending_gmail_draft_fallback",
+    )
+    st.caption("If Gmail did not open automatically, click the button above.")
+    st.stop()
 
 
 def _render_generated_coi_actions(
@@ -157,7 +168,16 @@ def _render_generated_coi_actions(
         credentials = _gmail_credentials_for_current_user()
         sender_email = st.session_state.get("current_app_user_email", "")
         if credentials:
-            if st.button("Email COI", key=f"create_gmail_draft_{key_suffix}"):
+            draft_url_key = f"gmail_draft_url_{key_suffix}"
+            existing_draft_url = st.session_state.get(draft_url_key)
+            if existing_draft_url:
+                st.link_button(
+                    "Open Gmail draft",
+                    existing_draft_url,
+                    type="primary",
+                    key=f"open_gmail_draft_{key_suffix}",
+                )
+            elif st.button("Email COI", key=f"create_gmail_draft_{key_suffix}"):
                 run_id = new_correlation_id("gmail")
                 started_at = time.perf_counter()
                 try:
@@ -196,8 +216,9 @@ def _render_generated_coi_actions(
                     )
                     message_id = extract_draft_message_id(draft)
                     draft_url = build_gmail_draft_compose_url(message_id)
-                    _open_gmail_draft(draft_url)
-                    st.success("Gmail draft opened with the COI attached.")
+                    st.session_state[draft_url_key] = draft_url
+                    st.session_state["pending_gmail_draft_url"] = draft_url
+                    st.rerun()
                 except GmailDraftError as exc:
                     duration_ms = int((time.perf_counter() - started_at) * 1000)
                     telemetry.record_event(
@@ -440,6 +461,8 @@ def _render_validation_summary(errors: list[str], warnings: list[str]) -> None:
 
 
 def page_create_coi():
+    _maybe_redirect_pending_gmail_draft()
+
     st.title("📝 Create COI")
     st.markdown("Generate a Certificate of Insurance using data from an existing policy.")
 
