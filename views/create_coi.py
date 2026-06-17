@@ -1,6 +1,5 @@
 import re
 import time
-import uuid
 from urllib.parse import urlencode
 
 import streamlit as st
@@ -12,10 +11,7 @@ from core.database import get_session
 from core.gmail_service import (
     GMAIL_DRAFTS_URL,
     GmailDraftError,
-    GmailOAuthConfig,
-    build_authorization_url,
     create_gmail_draft,
-    create_oauth_state,
 )
 from modules.coi import COIGenerator, append_coi_holder, load_coi_holders
 from modules.coi.holders import COIHolderError
@@ -65,30 +61,6 @@ GMAIL_ATTACHMENT_WARNING = (
 
 
 GMAIL_ATTACHMENT_WARNING = "Gmail drafts created here include the generated PDF as an attachment."
-
-
-def _secret_value(name: str, default=""):
-    try:
-        return st.secrets.get(name, default)
-    except Exception:
-        return default
-
-
-def _load_gmail_oauth_config() -> GmailOAuthConfig | None:
-    try:
-        auth = st.secrets.get("auth", {})
-    except Exception:
-        auth = {}
-    client_id = _secret_value("GMAIL_OAUTH_CLIENT_ID") or auth.get("client_id", "")
-    client_secret = _secret_value("GMAIL_OAUTH_CLIENT_SECRET") or auth.get("client_secret", "")
-    redirect_uri = _secret_value("GMAIL_OAUTH_REDIRECT_URI")
-    if client_id and client_secret and redirect_uri:
-        return GmailOAuthConfig(
-            client_id=str(client_id),
-            client_secret=str(client_secret),
-            redirect_uri=str(redirect_uri),
-        )
-    return None
 
 
 def _build_coi_email_subject(insured_name: str) -> str:
@@ -142,34 +114,6 @@ def _gmail_credentials_for_current_user() -> dict | None:
     return credentials if isinstance(credentials, dict) and credentials.get("token") else None
 
 
-def _render_gmail_connect(session, *, key_suffix: str) -> None:
-    gmail_config = _load_gmail_oauth_config()
-    if gmail_config is None:
-        st.warning(
-            "Gmail OAuth is not configured. Set GMAIL_OAUTH_REDIRECT_URI and Gmail OAuth client secrets."
-        )
-        return
-
-    auth_url_key = f"gmail_auth_url_{key_suffix}"
-    if st.button("Connect Gmail", key=f"connect_gmail_{key_suffix}"):
-        auth_url, state = build_authorization_url(
-            config=gmail_config,
-            state=f"gmail_{uuid.uuid4().hex}",
-        )
-        create_oauth_state(
-            session,
-            state=state,
-            email=st.session_state.get("current_app_user_email", ""),
-            redirect_after="Create COI",
-        )
-        st.session_state[auth_url_key] = auth_url
-
-    auth_url = st.session_state.get(auth_url_key)
-    if auth_url:
-        st.link_button("Continue to Google", auth_url)
-        st.caption("After authorizing Gmail, return here and click Create Gmail Draft again.")
-
-
 def _render_generated_coi_actions(
     *,
     session,
@@ -184,7 +128,7 @@ def _render_generated_coi_actions(
     dl_col, email_col, _ = st.columns([1, 1, 4], gap="small")
     with dl_col:
         st.download_button(
-            "Download COI PDF",
+            "Download COI",
             data=pdf,
             file_name=filename,
             mime="application/pdf",
@@ -195,7 +139,7 @@ def _render_generated_coi_actions(
         credentials = _gmail_credentials_for_current_user()
         sender_email = st.session_state.get("current_app_user_email", "")
         if credentials:
-            if st.button("Create Gmail Draft", key=f"create_gmail_draft_{key_suffix}"):
+            if st.button("Email COI", key=f"create_gmail_draft_{key_suffix}"):
                 run_id = new_correlation_id("gmail")
                 started_at = time.perf_counter()
                 try:
@@ -257,10 +201,11 @@ def _render_generated_coi_actions(
                     )
                     st.error(str(exc))
         else:
-            _render_gmail_connect(session, key_suffix=key_suffix)
+            st.button("Email COI", key=f"email_coi_missing_auth_{key_suffix}", disabled=True)
+            st.caption("Sign in with Google again to email COIs.")
 
     if st.session_state.pop("gmail_oauth_success", False):
-        st.success("Gmail connected. You can create a draft now.")
+        st.success("Google account connected. You can email COIs now.")
     oauth_error = st.session_state.pop("gmail_oauth_error", None)
     if oauth_error:
         st.error(oauth_error)
@@ -933,7 +878,45 @@ def page_create_coi():
             return coi_service.build_generation_payload(p, overrides)
 
         if not bulk_mode:
-            latest_single = st.session_state.get(f"coi_generated_single_{p.id}")
+            p_data = prepare_p_data()
+            final_desc = (h_desc or "").replace(LIENHOLDER_HOLDER_PLACEHOLDER, h_name or "")
+            h_data = {
+                "name": h_name,
+                "address": h_addr,
+                "city": h_city,
+                "state": h_state,
+                "zip": h_zip,
+                "description": final_desc,
+            }
+            errors, warnings = _validate_coi_generation(
+                p_data, h_data, coi_type, selected_vehicle_objs
+            )
+            _render_validation_summary(errors, warnings)
+            if not errors:
+                try:
+                    pdf = COIGenerator().generate_coi(
+                        p_data,
+                        h_data,
+                        desc_font_size=h_desc_font_size,
+                    )
+                    if pdf:
+                        filename = _safe_coi_pdf_filename(i_name, h_name)
+                        _render_generated_coi_actions(
+                            session=session,
+                            telemetry=telemetry,
+                            policy_id=p.id,
+                            pdf=pdf,
+                            filename=filename,
+                            insured_name=i_name,
+                            recipient_email=h_email,
+                            key_suffix=f"single_current_{p.id}",
+                        )
+                    else:
+                        st.error("COI generator returned no PDF.")
+                except Exception as exc:
+                    st.error(f"Generation failed: {exc}")
+
+            latest_single = None
             if latest_single:
                 st.success("Latest generated COI is ready.")
                 _render_generated_coi_actions(
@@ -947,7 +930,7 @@ def page_create_coi():
                     key_suffix=f"single_saved_{p.id}",
                 )
 
-            if st.button("Generate & Download PDF", type="primary"):
+            if False and st.button("Generate & Download PDF", type="primary"):
                 p_data = prepare_p_data()
                 # Substitute the placeholder in case the user kept it after switching back to a holder.
                 final_desc = (h_desc or "").replace(LIENHOLDER_HOLDER_PLACEHOLDER, h_name or "")

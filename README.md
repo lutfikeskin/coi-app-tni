@@ -37,22 +37,12 @@ GEMINI_API_KEY = "..."
 ADMIN_EMAILS = "owner@example.com"
 AUTO_APPROVED_DOMAINS = "trusted-domain.com,another-domain.com"
 
-[auth]
-redirect_uri = "https://<your-streamlit-app>.streamlit.app/oauth2callback"
-cookie_secret = "<strong-random-secret>"
-client_id = "<google-oauth-client-id>"
-client_secret = "<google-oauth-client-secret>"
-server_metadata_url = "https://accounts.google.com/.well-known/openid-configuration"
-
-# Gmail API draft creation uses a separate OAuth redirect back to the app root.
-# The same Google OAuth client can be reused if this redirect URI is authorized.
-GMAIL_OAUTH_REDIRECT_URI = "https://<your-streamlit-app>.streamlit.app"
-# Optional if different from [auth].
-# GMAIL_OAUTH_CLIENT_ID = "<gmail-oauth-client-id>"
-# GMAIL_OAUTH_CLIENT_SECRET = "<gmail-oauth-client-secret>"
+GOOGLE_OAUTH_CLIENT_ID = "<google-oauth-client-id>.apps.googleusercontent.com"
+GOOGLE_OAUTH_CLIENT_SECRET = "<google-oauth-client-secret>"
+GOOGLE_OAUTH_REDIRECT_URI = "https://<your-streamlit-app>.streamlit.app"
 ```
 
-Google login controls app access. `ADMIN_EMAILS` are approved as admins automatically, `AUTO_APPROVED_DOMAINS` are approved as users automatically, and all other Google accounts wait in the Settings approval queue. Gmail draft creation requests per-session Gmail authorization and does not persist refresh tokens.
+The Google OAuth client must allow the exact `GOOGLE_OAUTH_REDIRECT_URI` above. Google login controls app access and asks for Gmail draft permission in the same consent flow. `ADMIN_EMAILS` are approved as admins automatically, `AUTO_APPROVED_DOMAINS` are approved as users automatically, and all other Google accounts wait in the Settings approval queue. Gmail draft creation uses the session access token and does not persist refresh tokens.
 
 Do not commit `.streamlit/secrets.toml`, local SQLite files, extraction cache, logs, or generated COI PDFs.
 

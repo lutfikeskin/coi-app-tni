@@ -2,7 +2,99 @@ import base64
 from email import policy
 from email.parser import BytesParser
 
-from core.gmail_service import create_draft_body
+import pytest
+
+from core.gmail_service import (
+    GOOGLE_LOGIN_PURPOSE,
+    GOOGLE_LOGIN_SCOPES,
+    GmailDraftError,
+    GmailOAuthConfig,
+    build_authorization_url,
+    consume_oauth_state,
+    create_draft_body,
+    create_oauth_state,
+)
+
+
+def test_google_login_authorization_url_requests_identity_and_gmail_scopes(monkeypatch):
+    captured = {}
+
+    class DummyFlow:
+        def __init__(self, state):
+            self.state = state
+            self.redirect_uri = None
+
+        def authorization_url(self, **kwargs):
+            captured["authorization_kwargs"] = kwargs
+            captured["redirect_uri"] = self.redirect_uri
+            return "https://accounts.google.test/auth", self.state
+
+    def fake_from_client_config(config, scopes, state=None):
+        captured["config"] = config
+        captured["scopes"] = scopes
+        return DummyFlow(state)
+
+    from google_auth_oauthlib.flow import Flow
+
+    monkeypatch.setattr(Flow, "from_client_config", fake_from_client_config)
+
+    url, state = build_authorization_url(
+        config=GmailOAuthConfig(
+            client_id="client-id",
+            client_secret="client-secret",
+            redirect_uri="https://app.example",
+        ),
+        state="state-123",
+        scopes=GOOGLE_LOGIN_SCOPES,
+    )
+
+    assert url == "https://accounts.google.test/auth"
+    assert state == "state-123"
+    assert set(captured["scopes"]) == {
+        "openid",
+        "email",
+        "profile",
+        "https://www.googleapis.com/auth/gmail.compose",
+    }
+    assert captured["redirect_uri"] == "https://app.example"
+    assert captured["authorization_kwargs"]["prompt"] == "select_account"
+
+
+def test_oauth_state_replay_is_rejected(mock_db_session):
+    create_oauth_state(
+        mock_db_session,
+        state="state-replay",
+        purpose=GOOGLE_LOGIN_PURPOSE,
+    )
+
+    consume_oauth_state(
+        mock_db_session,
+        state="state-replay",
+        purpose=GOOGLE_LOGIN_PURPOSE,
+    )
+
+    with pytest.raises(GmailDraftError, match="already used"):
+        consume_oauth_state(
+            mock_db_session,
+            state="state-replay",
+            purpose=GOOGLE_LOGIN_PURPOSE,
+        )
+
+
+def test_oauth_state_expiry_is_rejected(mock_db_session):
+    create_oauth_state(
+        mock_db_session,
+        state="state-expired",
+        purpose=GOOGLE_LOGIN_PURPOSE,
+        ttl_minutes=-1,
+    )
+
+    with pytest.raises(GmailDraftError, match="expired"):
+        consume_oauth_state(
+            mock_db_session,
+            state="state-expired",
+            purpose=GOOGLE_LOGIN_PURPOSE,
+        )
 
 
 def test_create_draft_body_includes_pdf_attachment():

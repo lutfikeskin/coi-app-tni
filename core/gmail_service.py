@@ -10,9 +10,12 @@ from sqlalchemy.orm import Session
 
 from core.database import OAuthState
 
+GOOGLE_IDENTITY_SCOPES = ("openid", "email", "profile")
 GMAIL_COMPOSE_SCOPE = "https://www.googleapis.com/auth/gmail.compose"
+GOOGLE_LOGIN_SCOPES = (*GOOGLE_IDENTITY_SCOPES, GMAIL_COMPOSE_SCOPE)
 GMAIL_DRAFTS_URL = "https://mail.google.com/mail/u/0/#drafts"
 GMAIL_OAUTH_PURPOSE = "gmail_compose"
+GOOGLE_LOGIN_PURPOSE = "google_login"
 
 
 @dataclass(frozen=True)
@@ -58,6 +61,7 @@ def credentials_to_dict(credentials: Any) -> dict[str, Any]:
         "client_id": credentials.client_id,
         "client_secret": credentials.client_secret,
         "scopes": list(credentials.scopes or []),
+        "id_token": getattr(credentials, "id_token", None),
     }
 
 
@@ -90,19 +94,20 @@ def build_authorization_url(
     *,
     config: GmailOAuthConfig,
     state: str | None = None,
+    scopes: tuple[str, ...] | list[str] | None = None,
 ) -> tuple[str, str]:
     from google_auth_oauthlib.flow import Flow
 
     flow = Flow.from_client_config(
         _client_config(config),
-        scopes=[GMAIL_COMPOSE_SCOPE],
+        scopes=list(scopes or [GMAIL_COMPOSE_SCOPE]),
         state=state,
     )
     flow.redirect_uri = config.redirect_uri
     authorization_url, generated_state = flow.authorization_url(
         access_type="online",
         include_granted_scopes="true",
-        prompt="consent",
+        prompt="select_account",
     )
     return authorization_url, generated_state
 
@@ -112,12 +117,13 @@ def exchange_code_for_credentials(
     config: GmailOAuthConfig,
     code: str,
     state: str,
+    scopes: tuple[str, ...] | list[str] | None = None,
 ) -> dict[str, Any]:
     from google_auth_oauthlib.flow import Flow
 
     flow = Flow.from_client_config(
         _client_config(config),
-        scopes=[GMAIL_COMPOSE_SCOPE],
+        scopes=list(scopes or [GMAIL_COMPOSE_SCOPE]),
         state=state,
     )
     flow.redirect_uri = config.redirect_uri
@@ -125,11 +131,35 @@ def exchange_code_for_credentials(
     return credentials_to_dict(flow.credentials)
 
 
+def verify_google_identity(credentials_info: dict[str, Any], *, client_id: str) -> dict[str, str]:
+    from google.auth.transport import requests
+    from google.oauth2 import id_token
+
+    raw_id_token = credentials_info.get("id_token")
+    if not raw_id_token:
+        raise GmailDraftError("Google login did not return an identity token.")
+
+    claims = id_token.verify_oauth2_token(
+        raw_id_token,
+        requests.Request(),
+        client_id,
+    )
+    email = str(claims.get("email") or "").strip().lower()
+    if not email:
+        raise GmailDraftError("Google login did not provide an email address.")
+    if claims.get("email_verified") is False:
+        raise GmailDraftError("Google login email is not verified.")
+    return {
+        "email": email,
+        "name": str(claims.get("name") or "").strip(),
+    }
+
+
 def create_oauth_state(
     session: Session,
     *,
     state: str,
-    email: str,
+    email: str = "",
     purpose: str = GMAIL_OAUTH_PURPOSE,
     redirect_after: str | None = "Create COI",
     ttl_minutes: int = 15,
@@ -153,18 +183,16 @@ def consume_oauth_state(
     session: Session,
     *,
     state: str,
-    email: str,
+    email: str | None = None,
     purpose: str = GMAIL_OAUTH_PURPOSE,
 ) -> OAuthState:
-    row = (
-        session.query(OAuthState)
-        .filter(
-            OAuthState.state == state,
-            OAuthState.email == email.lower().strip(),
-            OAuthState.purpose == purpose,
-        )
-        .one_or_none()
+    query = session.query(OAuthState).filter(
+        OAuthState.state == state,
+        OAuthState.purpose == purpose,
     )
+    if email is not None:
+        query = query.filter(OAuthState.email == email.lower().strip())
+    row = query.one_or_none()
     now = datetime.utcnow()
     if row is None:
         raise GmailDraftError("Gmail authorization state was not recognized.")
