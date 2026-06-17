@@ -44,6 +44,31 @@ def _patch_action_streamlit(monkeypatch, session_state):
     monkeypatch.setattr(create_coi, "log_event", lambda *args, **kwargs: None)
 
 
+def test_single_coi_pdf_is_reused_until_inputs_change(monkeypatch):
+    session_state = {}
+    generated = []
+
+    class _Generator:
+        def generate_coi(self, policy_data, holder_data, desc_font_size):
+            generated.append((policy_data, holder_data, desc_font_size))
+            return f"pdf-{len(generated)}".encode()
+
+    monkeypatch.setattr(create_coi.st, "session_state", session_state)
+    monkeypatch.setattr(create_coi, "COIGenerator", _Generator)
+    policy = {"policy_number": "P-1"}
+    holder = {"name": "Holder One"}
+
+    first = create_coi._get_or_generate_single_coi_pdf(policy, holder, 8)
+    second = create_coi._get_or_generate_single_coi_pdf(dict(policy), dict(holder), 8)
+    changed = create_coi._get_or_generate_single_coi_pdf(
+        policy, {"name": "Holder Two"}, 8
+    )
+
+    assert first == second == b"pdf-1"
+    assert changed == b"pdf-2"
+    assert len(generated) == 2
+
+
 def test_email_coi_can_create_fresh_drafts_for_same_policy(monkeypatch):
     session_state = {
         "current_app_user_email": "agent@example.com",
@@ -66,33 +91,40 @@ def test_email_coi_can_create_fresh_drafts_for_same_policy(monkeypatch):
         ]
     )
     monkeypatch.setattr(create_coi, "gmail_draft_button", lambda **kwargs: next(requests))
+    deliveries = []
+
+    def fake_delivery(**kwargs):
+        deliveries.append(kwargs)
+        return SimpleNamespace(
+            delivered={"request_id": kwargs["delivery"]["request_id"]}
+        )
+
+    monkeypatch.setattr(create_coi, "gmail_draft_delivery", fake_delivery)
     telemetry = _Telemetry()
 
-    with pytest.raises(_RerunRequested):
-        create_coi._render_generated_coi_actions(
-            session=None,
-            telemetry=telemetry,
-            policy_id=42,
-            pdf=b"first-pdf",
-            filename="first.pdf",
-            insured_name="First Insured",
-            recipient_email="",
-            key_suffix="single_current_42",
-        )
-    first_url = session_state.pop("gmail_draft_delivery_single_current_42")["url"]
+    create_coi._render_generated_coi_actions(
+        session=None,
+        telemetry=telemetry,
+        policy_id=42,
+        pdf=b"first-pdf",
+        filename="first.pdf",
+        insured_name="First Insured",
+        recipient_email="",
+        key_suffix="single_current_42",
+    )
+    first_url = deliveries[0]["delivery"]["url"]
 
-    with pytest.raises(_RerunRequested):
-        create_coi._render_generated_coi_actions(
-            session=None,
-            telemetry=telemetry,
-            policy_id=42,
-            pdf=b"second-pdf",
-            filename="second.pdf",
-            insured_name="Second Insured",
-            recipient_email="holder@example.com",
-            key_suffix="single_current_42",
-        )
-    second_url = session_state.pop("gmail_draft_delivery_single_current_42")["url"]
+    create_coi._render_generated_coi_actions(
+        session=None,
+        telemetry=telemetry,
+        policy_id=42,
+        pdf=b"second-pdf",
+        filename="second.pdf",
+        insured_name="Second Insured",
+        recipient_email="holder@example.com",
+        key_suffix="single_current_42",
+    )
+    second_url = deliveries[1]["delivery"]["url"]
 
     assert len(calls) == 2
     assert calls[0]["attachment_bytes"] == b"first-pdf"
@@ -157,25 +189,31 @@ def test_malformed_draft_response_records_only_failure(monkeypatch):
             clicked={"request_id": "request-1", "popup_opened": True}
         ),
     )
+    delivered = []
+    monkeypatch.setattr(
+        create_coi,
+        "gmail_draft_delivery",
+        lambda **kwargs: delivered.append(kwargs) or SimpleNamespace(),
+    )
     telemetry = _Telemetry()
 
-    with pytest.raises(_RerunRequested):
-        create_coi._render_generated_coi_actions(
-            session=None,
-            telemetry=telemetry,
-            policy_id=42,
-            pdf=b"pdf",
-            filename="coi.pdf",
-            insured_name="Insured",
-            recipient_email="holder@example.com",
-            key_suffix="single_current_42",
-        )
+    create_coi._render_generated_coi_actions(
+        session=None,
+        telemetry=telemetry,
+        policy_id=42,
+        pdf=b"pdf",
+        filename="coi.pdf",
+        insured_name="Insured",
+        recipient_email="holder@example.com",
+        key_suffix="single_current_42",
+    )
 
     assert len(telemetry.events) == 1
     assert telemetry.events[0][0] == "gmail_coi_draft_created"
     assert telemetry.events[0][1]["status"] == "failure"
     assert "pending_gmail_draft_url" not in session_state
     assert session_state["gmail_draft_delivery_single_current_42"]["request_id"] == "request-1"
+    assert delivered[0]["delivery"]["error"]
 
 
 def test_blocked_popup_uses_pending_draft_fallback(monkeypatch):
@@ -196,6 +234,11 @@ def test_blocked_popup_uses_pending_draft_fallback(monkeypatch):
         create_coi,
         "create_gmail_draft",
         lambda **kwargs: {"id": "draft-1", "message": {"id": "message-1"}},
+    )
+    monkeypatch.setattr(
+        create_coi,
+        "gmail_draft_delivery",
+        lambda **kwargs: pytest.fail("delivery component should not run for a blocked popup"),
     )
 
     with pytest.raises(_RerunRequested):
@@ -230,7 +273,13 @@ def test_pending_delivery_is_forwarded_to_component_once(monkeypatch):
     monkeypatch.setattr(
         create_coi,
         "gmail_draft_button",
-        lambda **kwargs: received.append(kwargs) or SimpleNamespace(),
+        lambda **kwargs: SimpleNamespace(),
+    )
+    monkeypatch.setattr(
+        create_coi,
+        "gmail_draft_delivery",
+        lambda **kwargs: received.append(kwargs)
+        or SimpleNamespace(delivered={"request_id": "request-1"}),
     )
 
     create_coi._render_generated_coi_actions(
@@ -244,5 +293,10 @@ def test_pending_delivery_is_forwarded_to_component_once(monkeypatch):
         key_suffix="single_current_42",
     )
 
-    assert received[0]["delivery"] == delivery
+    assert received == [
+        {
+            "key": "gmail_draft_delivery_single_current_42",
+            "delivery": delivery,
+        }
+    ]
     assert "gmail_draft_delivery_single_current_42" not in session_state
