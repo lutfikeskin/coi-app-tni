@@ -96,14 +96,17 @@ def test_email_coi_can_create_fresh_drafts_for_same_policy(monkeypatch):
     assert [event[1]["status"] for event in telemetry.events] == ["success", "success"]
 
 
-def test_pending_gmail_redirect_is_consumed_once(monkeypatch):
+def test_pending_gmail_link_is_consumed_once(monkeypatch):
     url = "https://mail.google.test/draft"
     session_state = {"pending_gmail_draft_url": url}
-    redirected = []
+    links = []
     monkeypatch.setattr(create_coi.st, "session_state", session_state)
-    monkeypatch.setattr(create_coi, "_redirect_browser_to_gmail", redirected.append)
     monkeypatch.setattr(create_coi.st, "success", lambda *args, **kwargs: None)
-    monkeypatch.setattr(create_coi.st, "link_button", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        create_coi.st,
+        "link_button",
+        lambda label, link_url, **kwargs: links.append((label, link_url, kwargs)),
+    )
     monkeypatch.setattr(create_coi.st, "caption", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         create_coi.st,
@@ -112,10 +115,20 @@ def test_pending_gmail_redirect_is_consumed_once(monkeypatch):
     )
 
     with pytest.raises(_StopRequested):
-        create_coi._maybe_redirect_pending_gmail_draft()
-    create_coi._maybe_redirect_pending_gmail_draft()
+        create_coi._render_pending_gmail_draft_link()
+    create_coi._render_pending_gmail_draft_link()
 
-    assert redirected == [url]
+    assert links == [
+        (
+            "Open Gmail draft",
+            url,
+            {
+                "type": "primary",
+                "help": "Opens the attached draft in Gmail.",
+                "key": "pending_gmail_draft_fallback",
+            },
+        )
+    ]
     assert "pending_gmail_draft_url" not in session_state
 
 
