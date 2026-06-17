@@ -29,9 +29,25 @@ def _reset_coi_holder_session():
             del st.session_state[k]
 
 
-GL_AGGREGATE_OPTIONS = ("$1,000,000", "$2,000,000")
-GL_OCCURRENCE_DEFAULT = "$1,000,000"
-GL_AGGREGATE_DEFAULT = "$2,000,000"
+GL_LIMITS_OPTION_1M = "$1.000.000"
+GL_LIMITS_OPTION_2M = "$2.000.000"
+GL_LIMITS_OPTIONS = (GL_LIMITS_OPTION_1M, GL_LIMITS_OPTION_2M, "Custom")
+GL_PRESET_AGGREGATE = {
+    GL_LIMITS_OPTION_1M: "$1,000,000",
+    GL_LIMITS_OPTION_2M: "$2,000,000",
+}
+GL_OCCURRENCE_PRESET = "$1,000,000"
+GL_LIMITS_DEFAULT = GL_LIMITS_OPTION_2M
+GL_FIRE_DEFAULT = "$100,000"
+GL_MED_DEFAULT = "$5,000"
+GL_CUSTOM_FIELD_SPECS = (
+    ("occ", "gl_occurrence_limit", "Each Occurrence", GL_OCCURRENCE_PRESET),
+    ("fire", "gl_fire_damage_limit", "Damage to Rented Premises", GL_FIRE_DEFAULT),
+    ("med", "gl_med_exp_limit", "Med Exp", GL_MED_DEFAULT),
+    ("personal", "gl_personal_adv_limit", "Personal & Adv Injury", GL_OCCURRENCE_PRESET),
+    ("agg", "gl_general_aggregate", "General Aggregate", GL_PRESET_AGGREGATE[GL_LIMITS_OPTION_2M]),
+    ("products", "gl_products_aggregate", "Products – Comp/OP Agg", GL_PRESET_AGGREGATE[GL_LIMITS_OPTION_2M]),
+)
 COI_TYPE_OPTIONS = ("Additional Insured", "Certificate Holder", "Lienholder")
 LIENHOLDER_HOLDER_PLACEHOLDER = "[Certificate Holder Name]"
 GMAIL_ATTACHMENT_WARNING = (
@@ -157,19 +173,42 @@ def _safe_bulk_zip_filename(insured_name: str) -> str:
     return filename
 
 
-def _default_gl_agg_display_value(policy) -> str:
-    """Pick default general-aggregate radio from policy limit text."""
+def _default_gl_limits_choice(policy) -> str:
+    """Pick default Limits preset from policy limit text."""
     parts = [
         str(policy.general_liability_limit or ""),
         str(policy.liability_limit or ""),
     ]
     blob = " ".join(parts).lower()
     compact = re.sub(r"[\s,$]", "", blob)
-    if "2000000" in compact:
-        return GL_AGGREGATE_OPTIONS[1]
-    if re.search(r"\b2m\b", blob):
-        return GL_AGGREGATE_OPTIONS[1]
-    return GL_AGGREGATE_DEFAULT
+    if "2000000" in compact or re.search(r"\b2m\b", blob):
+        return GL_LIMITS_OPTION_2M
+    if "1000000" in compact or re.search(r"\b1m\b", blob):
+        return GL_LIMITS_OPTION_1M
+    return GL_LIMITS_DEFAULT
+
+
+def _resolve_gl_limits(choice: str, custom_values: dict | None = None) -> dict:
+    """Map Limits preset or Custom widget values to generator payload keys."""
+    if choice == "Custom":
+        resolved = {"gl_limits_preset": "Custom"}
+        for _key, payload_key, _label, _default in GL_CUSTOM_FIELD_SPECS:
+            resolved[payload_key] = (custom_values or {}).get(payload_key, "")
+        return resolved
+    agg = GL_PRESET_AGGREGATE[choice]
+    return {
+        "gl_limits_preset": choice,
+        "gl_occurrence_limit": GL_OCCURRENCE_PRESET,
+        "gl_fire_damage_limit": GL_FIRE_DEFAULT,
+        "gl_med_exp_limit": GL_MED_DEFAULT,
+        "gl_personal_adv_limit": GL_OCCURRENCE_PRESET,
+        "gl_general_aggregate": agg,
+        "gl_products_aggregate": agg,
+    }
+
+
+def _gl_custom_default(base_p_data: dict, payload_key: str, fallback: str) -> str:
+    return _money_display(base_p_data.get(payload_key), default=fallback) or fallback
 
 
 def _clean_coi_text(value) -> str:
@@ -225,8 +264,13 @@ def _validate_coi_generation(p_data: dict, h_data: dict, coi_type: str, selected
         if not _clean_coi_text(value):
             errors.append(f"{label} is required.")
 
-    if p_data.get("has_general_liability") and not _has_meaningful_limit(p_data.get("gl_occurrence_limit")):
-        errors.append("General Liability is selected but GL occurrence limit is missing.")
+    if p_data.get("has_general_liability"):
+        if p_data.get("gl_limits_preset") == "Custom":
+            for _key, payload_key, label, _default in GL_CUSTOM_FIELD_SPECS:
+                if not _has_meaningful_limit(p_data.get(payload_key)):
+                    errors.append(f"General Liability Custom: {label} is required.")
+        elif not _has_meaningful_limit(p_data.get("gl_general_aggregate")):
+            errors.append("General Liability is selected but limits are missing.")
     if p_data.get("has_auto_liability") and not _has_meaningful_limit(p_data.get("liability_limit")):
         errors.append("Automobile Liability is selected but auto combined-single limit is missing.")
     if p_data.get("has_cargo") and not _has_meaningful_limit(p_data.get("cargo_limit")):
@@ -332,8 +376,7 @@ def page_create_coi():
                 "coi_lien_vehicles_",
                 "coi_desc_state_",
                 "coi_desc_state_bulk_",
-                "coi_gl_occ_",
-                "coi_gl_gen_agg_custom_",
+                "coi_gl_limits_",
                 "coi_auto_limit_",
                 "coi_cargo_limit_",
                 "coi_cargo_ded_",
@@ -343,9 +386,10 @@ def page_create_coi():
                 old_key = f"{suffix}{prev_id}"
                 if old_key in st.session_state:
                     del st.session_state[old_key]
-            old_agg = f"coi_gl_gen_agg_{prev_id}"
-            if old_agg in st.session_state:
-                del st.session_state[old_agg]
+            for field_key, _, _, _ in GL_CUSTOM_FIELD_SPECS:
+                old_custom = f"coi_gl_custom_{field_key}_{prev_id}"
+                if old_custom in st.session_state:
+                    del st.session_state[old_custom]
         st.session_state["coi_last_policy_id"] = p.id
 
         st.info(f"Filling COI for: **{p.insured_name}** ({p.policy_number})")
@@ -611,34 +655,34 @@ def page_create_coi():
                 "General Liability",
                 value=_coverage_default(p.has_general_liability, p.general_liability_limit),
             )
-            gl_occ_limit = ""
-            gl_agg_value = None
+            gl_limits_choice = GL_LIMITS_DEFAULT
+            gl_custom_values: dict[str, str] = {}
             if ui_has_gl:
-                gl_occ_limit = st.text_input(
-                    "GL occurrence limit",
-                    value=base_p_data.get("gl_occurrence_limit") or GL_OCCURRENCE_DEFAULT,
-                    key=f"coi_gl_occ_{p.id}",
-                )
-                gl_agg_key = f"coi_gl_gen_agg_{p.id}"
-                custom_agg_key = f"coi_gl_gen_agg_custom_{p.id}"
-                if gl_agg_key not in st.session_state:
-                    default_agg = _default_gl_agg_display_value(p)
-                    st.session_state[gl_agg_key] = (
-                        default_agg if default_agg in GL_AGGREGATE_OPTIONS else "Custom"
+                gl_limits_key = f"coi_gl_limits_{p.id}"
+                if gl_limits_key not in st.session_state:
+                    default_choice = _default_gl_limits_choice(p)
+                    st.session_state[gl_limits_key] = (
+                        default_choice if default_choice in GL_LIMITS_OPTIONS else "Custom"
                     )
-                    st.session_state[custom_agg_key] = default_agg
-                gl_agg_choice = st.selectbox(
-                    "General aggregate",
-                    options=(*GL_AGGREGATE_OPTIONS, "Custom"),
-                    key=gl_agg_key,
+                gl_limits_choice = st.selectbox(
+                    "Limits",
+                    options=GL_LIMITS_OPTIONS,
+                    key=gl_limits_key,
                 )
-                if gl_agg_choice == "Custom":
-                    gl_agg_value = st.text_input(
-                        "Custom aggregate",
-                        key=custom_agg_key,
-                    )
-                else:
-                    gl_agg_value = gl_agg_choice
+                if gl_limits_choice == "Custom":
+                    cc1, cc2 = st.columns(2)
+                    for idx, (field_key, payload_key, label, fallback) in enumerate(GL_CUSTOM_FIELD_SPECS):
+                        col = cc1 if idx % 2 == 0 else cc2
+                        custom_key = f"coi_gl_custom_{field_key}_{p.id}"
+                        with col:
+                            if custom_key not in st.session_state:
+                                st.session_state[custom_key] = _gl_custom_default(
+                                    base_p_data, payload_key, fallback
+                                )
+                            gl_custom_values[payload_key] = st.text_input(
+                                label,
+                                key=custom_key,
+                            )
         with gc2:
             ui_has_auto = st.checkbox(
                 "Automobile Liability",
@@ -691,12 +735,16 @@ def page_create_coi():
                 )
 
         def prepare_p_data():
+            gl_limits = (
+                _resolve_gl_limits(gl_limits_choice, gl_custom_values)
+                if ui_has_gl
+                else {}
+            )
             overrides = {
                 "carrier_name": i_insurer_name,
                 "naic_number": i_naic,
                 "liability_limit": auto_limit if ui_has_auto else "",
-                "gl_occurrence_limit": gl_occ_limit if ui_has_gl else "",
-                "gl_general_aggregate": gl_agg_value if ui_has_gl else None,
+                **gl_limits,
                 "cargo_limit": cargo_limit if (ui_has_cargo and coi_type != "Lienholder") else "",
                 "cargo_deductible": cargo_deductible,
                 "comp_deductible": comp_deductible,

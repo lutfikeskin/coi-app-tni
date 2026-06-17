@@ -206,6 +206,70 @@ def test_certificate_holder_marks_additional_insured_codes_no():
     assert holder_lines.count("N") >= 1
 
 
+def test_gl_limits_preset_1m_sets_one_million_aggregate():
+    gen = COIGenerator(template_path="data/COI Example.pdf")
+    pdf = gen.generate_coi(
+        _base_policy(
+            gl_occurrence_limit="$1,000,000",
+            gl_general_aggregate="$1,000,000",
+            gl_products_aggregate="$1,000,000",
+            gl_personal_adv_limit="$1,000,000",
+            gl_fire_damage_limit="$100,000",
+            gl_med_exp_limit="$5,000",
+            has_auto_liability=False,
+            has_cargo=False,
+            cargo_limit="",
+        ),
+        _base_holder(),
+    )
+    text = _pdf_text(pdf)
+
+    assert text.count("$1,000,000") >= 4
+    assert "$2,000,000" not in text
+
+
+def test_gl_limits_preset_2m_sets_two_million_aggregate():
+    gen = COIGenerator(template_path="data/COI Example.pdf")
+    pdf = gen.generate_coi(
+        _base_policy(
+            gl_occurrence_limit="$1,000,000",
+            gl_general_aggregate="$2,000,000",
+            gl_products_aggregate="$2,000,000",
+            gl_personal_adv_limit="$1,000,000",
+            has_auto_liability=False,
+            has_cargo=False,
+            cargo_limit="",
+        ),
+        _base_holder(),
+    )
+    text = _pdf_text(pdf)
+
+    assert "$1,000,000" in text
+    assert "$2,000,000" in text
+
+
+def test_gl_limits_custom_overrides_all_six_fields():
+    gen = COIGenerator(template_path="data/COI Example.pdf")
+    pdf = gen.generate_coi(
+        _base_policy(
+            gl_occurrence_limit="$111,111",
+            gl_fire_damage_limit="$222,222",
+            gl_med_exp_limit="$3,333",
+            gl_personal_adv_limit="$444,444",
+            gl_general_aggregate="$555,555",
+            gl_products_aggregate="$666,666",
+            has_auto_liability=False,
+            has_cargo=False,
+            cargo_limit="",
+        ),
+        _base_holder(),
+    )
+    text = _pdf_text(pdf)
+
+    for amount in ("$111,111", "$222,222", "$3,333", "$444,444", "$555,555", "$666,666"):
+        assert amount in text
+
+
 def test_gl_occurrence_prefers_general_liability_limit():
     gen = COIGenerator(template_path="data/COI Example.pdf")
     pdf = gen.generate_coi(

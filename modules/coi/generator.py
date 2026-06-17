@@ -31,6 +31,61 @@ def _gl_limit_or_default(raw, default: str, clean_limit_fn) -> str:
     return cleaned or default
 
 
+def _resolve_gl_limits(policy_data: dict, clean_limit_fn) -> dict[str, str]:
+    """Resolve all six ACORD GL limit fields from policy/UI payload."""
+    has_gl = bool(policy_data.get("has_general_liability"))
+    if not has_gl:
+        return {
+            "occurrence": "",
+            "fire_damage": "",
+            "med_exp": "",
+            "personal_adv": "",
+            "general_aggregate": "",
+            "products_agg": "",
+        }
+
+    gl_occ_source = (
+        policy_data.get("gl_occurrence_limit")
+        or policy_data.get("general_liability_limit")
+    )
+    gl_occ = _gl_limit_or_default(
+        gl_occ_source, GL_LIMIT_DEFAULTS["occurrence"], clean_limit_fn
+    )
+    gl_agg = _gl_limit_or_default(
+        policy_data.get("gl_general_aggregate"),
+        GL_LIMIT_DEFAULTS["general_aggregate"],
+        clean_limit_fn,
+    )
+    gl_fire = _gl_limit_or_default(
+        policy_data.get("gl_fire_damage_limit"),
+        GL_LIMIT_DEFAULTS["fire_damage"],
+        clean_limit_fn,
+    )
+    gl_med = _gl_limit_or_default(
+        policy_data.get("gl_med_exp_limit"),
+        GL_LIMIT_DEFAULTS["med_exp"],
+        clean_limit_fn,
+    )
+    gl_personal = _gl_limit_or_default(
+        policy_data.get("gl_personal_adv_limit"),
+        gl_occ,
+        clean_limit_fn,
+    )
+    gl_products = _gl_limit_or_default(
+        policy_data.get("gl_products_aggregate"),
+        gl_agg,
+        clean_limit_fn,
+    )
+    return {
+        "occurrence": gl_occ,
+        "fire_damage": gl_fire,
+        "med_exp": gl_med,
+        "personal_adv": gl_personal,
+        "general_aggregate": gl_agg,
+        "products_agg": gl_products,
+    }
+
+
 class COIGenerator:
     def __init__(self, template_path="data/COI Example.pdf"):
         self.template_path = template_path
@@ -94,22 +149,7 @@ class COIGenerator:
 
             has_gl = bool(policy_data.get('has_general_liability'))
             has_auto = bool(policy_data.get('has_auto_liability'))
-            if has_gl:
-                gl_occ_source = (
-                    policy_data.get('gl_occurrence_limit')
-                    or policy_data.get('general_liability_limit')
-                )
-                gl_occ = _gl_limit_or_default(
-                    gl_occ_source, GL_LIMIT_DEFAULTS["occurrence"], clean_limit
-                )
-                gl_agg = _gl_limit_or_default(
-                    policy_data.get('gl_general_aggregate'),
-                    GL_LIMIT_DEFAULTS["general_aggregate"],
-                    clean_limit,
-                )
-            else:
-                gl_occ = ""
-                gl_agg = ""
+            gl_limits = _resolve_gl_limits(policy_data, clean_limit)
             
             cargo_limit = clean_limit(policy_data.get('cargo_limit', ''))
             cargo_ded = clean_limit(policy_data.get('cargo_deductible', ''))
@@ -176,12 +216,12 @@ class COIGenerator:
                 "PolicyNumber_GL": policy_data.get('policy_number', '') if has_gl else "",
                 "EffectiveDate_GL": fmt_date(policy_data.get('effective_date')) if has_gl else "",
                 "ExpirationDate_GL": fmt_date(policy_data.get('expiration_date')) if has_gl else "",
-                "Limit_GL_Occurrence": gl_occ,
-                "Limit_GL_FireDamage": GL_LIMIT_DEFAULTS["fire_damage"] if has_gl else "",
-                "Limit_GL_MedExp": GL_LIMIT_DEFAULTS["med_exp"] if has_gl else "",
-                "Limit_GL_PersonalAdv": gl_occ,
-                "Limit_GL_GeneralAggregate": gl_agg,
-                "Limit_GL_ProductsAgg": gl_agg,
+                "Limit_GL_Occurrence": gl_limits["occurrence"],
+                "Limit_GL_FireDamage": gl_limits["fire_damage"],
+                "Limit_GL_MedExp": gl_limits["med_exp"],
+                "Limit_GL_PersonalAdv": gl_limits["personal_adv"],
+                "Limit_GL_GeneralAggregate": gl_limits["general_aggregate"],
+                "Limit_GL_ProductsAgg": gl_limits["products_agg"],
                 
                 "PolicyNumber_Auto": policy_data.get('policy_number', '') if has_auto else "",
                 "EffectiveDate_Auto": fmt_date(policy_data.get('effective_date')) if has_auto else "",
