@@ -39,6 +39,36 @@ class AppEvent(Base):
     metadata_json = Column(JSON, nullable=True)
 
 
+class AppUser(Base):
+    __tablename__ = 'app_users'
+
+    id = Column(Integer, primary_key=True)
+    email = Column(String, nullable=False, unique=True, index=True)
+    name = Column(String, nullable=True)
+    domain = Column(String, nullable=True, index=True)
+    role = Column(String, nullable=False, default="user", index=True)
+    status = Column(String, nullable=False, default="pending", index=True)
+    approved_by = Column(String, nullable=True)
+    approved_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow)
+    last_login_at = Column(DateTime, nullable=True)
+    last_seen_at = Column(DateTime, nullable=True)
+
+
+class OAuthState(Base):
+    __tablename__ = 'oauth_states'
+
+    id = Column(Integer, primary_key=True)
+    state = Column(String, nullable=False, unique=True, index=True)
+    email = Column(String, nullable=False, index=True)
+    purpose = Column(String, nullable=False, index=True)
+    redirect_after = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    expires_at = Column(DateTime, nullable=False, index=True)
+    consumed_at = Column(DateTime, nullable=True)
+
+
 class Customer(Base):
     __tablename__ = 'customers'
 

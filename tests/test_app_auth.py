@@ -1,0 +1,91 @@
+from core.app_auth import (
+    AuthConfig,
+    ROLE_ADMIN,
+    STATUS_APPROVED,
+    STATUS_DENIED,
+    STATUS_PENDING,
+    approve_user,
+    deny_user,
+    get_or_create_login_user,
+    is_admin_user,
+    parse_csv_config,
+)
+from core.database import AppUser
+
+
+def test_parse_csv_config_handles_commas_semicolons_and_lists():
+    assert parse_csv_config("A.com, b.com; c.com") == {"a.com", "b.com", "c.com"}
+    assert parse_csv_config(["ADMIN@example.com", "ops@example.com;"]) == {
+        "admin@example.com",
+        "ops@example.com",
+    }
+
+
+def test_admin_email_is_auto_approved_and_admin(mock_db_session):
+    user = get_or_create_login_user(
+        mock_db_session,
+        email="Owner@Example.com",
+        name="Owner",
+        config=AuthConfig(
+            admin_emails={"owner@example.com"},
+            auto_approved_domains=set(),
+        ),
+    )
+
+    assert user.email == "owner@example.com"
+    assert user.status == STATUS_APPROVED
+    assert user.role == ROLE_ADMIN
+    assert is_admin_user(user)
+
+
+def test_allowed_domain_is_auto_approved(mock_db_session):
+    user = get_or_create_login_user(
+        mock_db_session,
+        email="agent@trusted.com",
+        name="Agent",
+        config=AuthConfig(
+            admin_emails=set(),
+            auto_approved_domains={"trusted.com"},
+        ),
+    )
+
+    assert user.status == STATUS_APPROVED
+    assert user.role == "user"
+    assert user.approved_by == "AUTO_APPROVED_DOMAINS"
+
+
+def test_external_domain_stays_pending_until_admin_approval(mock_db_session):
+    user = get_or_create_login_user(
+        mock_db_session,
+        email="guest@external.com",
+        name="Guest",
+        config=AuthConfig(
+            admin_emails=set(),
+            auto_approved_domains={"trusted.com"},
+        ),
+    )
+
+    assert user.status == STATUS_PENDING
+
+    approved = approve_user(mock_db_session, user_id=user.id, approved_by="owner@example.com")
+    assert approved.status == STATUS_APPROVED
+    assert approved.approved_by == "owner@example.com"
+
+
+def test_denied_user_is_not_auto_approved_by_domain_later(mock_db_session):
+    user = AppUser(email="blocked@trusted.com", domain="trusted.com", status=STATUS_PENDING)
+    mock_db_session.add(user)
+    mock_db_session.commit()
+
+    deny_user(mock_db_session, user_id=user.id, denied_by="owner@example.com")
+    user = get_or_create_login_user(
+        mock_db_session,
+        email="blocked@trusted.com",
+        name="Blocked",
+        config=AuthConfig(
+            admin_emails=set(),
+            auto_approved_domains={"trusted.com"},
+        ),
+    )
+
+    assert user.status == STATUS_DENIED

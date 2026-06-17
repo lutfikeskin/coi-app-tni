@@ -1,5 +1,6 @@
 import re
 import time
+import uuid
 from urllib.parse import urlencode
 
 import streamlit as st
@@ -8,6 +9,14 @@ import zipfile
 from core.services import PolicyService, COIService
 from core.telemetry import TelemetryService, log_event, new_correlation_id
 from core.database import get_session
+from core.gmail_service import (
+    GMAIL_DRAFTS_URL,
+    GmailDraftError,
+    GmailOAuthConfig,
+    build_authorization_url,
+    create_gmail_draft,
+    create_oauth_state,
+)
 from modules.coi import COIGenerator, append_coi_holder, load_coi_holders
 from modules.coi.holders import COIHolderError
 from utils.naic_utils import get_naic_for_carrier
@@ -55,6 +64,33 @@ GMAIL_ATTACHMENT_WARNING = (
 )
 
 
+GMAIL_ATTACHMENT_WARNING = "Gmail drafts created here include the generated PDF as an attachment."
+
+
+def _secret_value(name: str, default=""):
+    try:
+        return st.secrets.get(name, default)
+    except Exception:
+        return default
+
+
+def _load_gmail_oauth_config() -> GmailOAuthConfig | None:
+    try:
+        auth = st.secrets.get("auth", {})
+    except Exception:
+        auth = {}
+    client_id = _secret_value("GMAIL_OAUTH_CLIENT_ID") or auth.get("client_id", "")
+    client_secret = _secret_value("GMAIL_OAUTH_CLIENT_SECRET") or auth.get("client_secret", "")
+    redirect_uri = _secret_value("GMAIL_OAUTH_REDIRECT_URI")
+    if client_id and client_secret and redirect_uri:
+        return GmailOAuthConfig(
+            client_id=str(client_id),
+            client_secret=str(client_secret),
+            redirect_uri=str(redirect_uri),
+        )
+    return None
+
+
 def _build_coi_email_subject(insured_name: str) -> str:
     safe_insured = (insured_name or "").strip() or "Insured"
     return f"COI for {safe_insured} - Truckers National Insurance 🚚📋"
@@ -94,6 +130,141 @@ def _build_gmail_compose_url(
 def _render_gmail_compose_link(label: str, url: str) -> None:
     """Render Gmail compose action using Streamlit button styling."""
     st.link_button(label, url)
+
+
+def _gmail_credentials_for_current_user() -> dict | None:
+    current_email = st.session_state.get("current_app_user_email")
+    if not current_email:
+        return None
+    if st.session_state.get("gmail_authorized_email") != current_email:
+        return None
+    credentials = st.session_state.get("gmail_credentials")
+    return credentials if isinstance(credentials, dict) and credentials.get("token") else None
+
+
+def _render_gmail_connect(session, *, key_suffix: str) -> None:
+    gmail_config = _load_gmail_oauth_config()
+    if gmail_config is None:
+        st.warning(
+            "Gmail OAuth is not configured. Set GMAIL_OAUTH_REDIRECT_URI and Gmail OAuth client secrets."
+        )
+        return
+
+    auth_url_key = f"gmail_auth_url_{key_suffix}"
+    if st.button("Connect Gmail", key=f"connect_gmail_{key_suffix}"):
+        auth_url, state = build_authorization_url(
+            config=gmail_config,
+            state=f"gmail_{uuid.uuid4().hex}",
+        )
+        create_oauth_state(
+            session,
+            state=state,
+            email=st.session_state.get("current_app_user_email", ""),
+            redirect_after="Create COI",
+        )
+        st.session_state[auth_url_key] = auth_url
+
+    auth_url = st.session_state.get(auth_url_key)
+    if auth_url:
+        st.link_button("Continue to Google", auth_url)
+        st.caption("After authorizing Gmail, return here and click Create Gmail Draft again.")
+
+
+def _render_generated_coi_actions(
+    *,
+    session,
+    telemetry: TelemetryService,
+    policy_id: int,
+    pdf: bytes,
+    filename: str,
+    insured_name: str,
+    recipient_email: str,
+    key_suffix: str,
+) -> None:
+    dl_col, email_col, _ = st.columns([1, 1, 4], gap="small")
+    with dl_col:
+        st.download_button(
+            "Download COI PDF",
+            data=pdf,
+            file_name=filename,
+            mime="application/pdf",
+            key=f"download_coi_{key_suffix}",
+        )
+
+    with email_col:
+        credentials = _gmail_credentials_for_current_user()
+        sender_email = st.session_state.get("current_app_user_email", "")
+        if credentials:
+            if st.button("Create Gmail Draft", key=f"create_gmail_draft_{key_suffix}"):
+                run_id = new_correlation_id("gmail")
+                started_at = time.perf_counter()
+                try:
+                    draft = create_gmail_draft(
+                        credentials_info=credentials,
+                        sender_email=sender_email,
+                        to=_normalize_email_recipients(recipient_email),
+                        subject=_build_coi_email_subject(insured_name),
+                        body_text=_build_coi_email_body(insured_name),
+                        attachment_bytes=pdf,
+                        attachment_filename=filename,
+                    )
+                    duration_ms = int((time.perf_counter() - started_at) * 1000)
+                    telemetry.record_event(
+                        "gmail_coi_draft_created",
+                        category="gmail",
+                        status="success",
+                        correlation_id=run_id,
+                        object_type="policy",
+                        object_id=policy_id,
+                        duration_ms=duration_ms,
+                        metadata={
+                            "draft_id": draft.get("id"),
+                            "attachment_bytes": len(pdf),
+                        },
+                    )
+                    log_event(
+                        "gmail_coi_draft_created",
+                        correlation_id=run_id,
+                        status="success",
+                        duration_ms=duration_ms,
+                        metadata={
+                            "policy_id": policy_id,
+                            "attachment_bytes": len(pdf),
+                        },
+                    )
+                    st.success("Gmail draft created with the COI attached.")
+                    st.link_button("Open Gmail Drafts", GMAIL_DRAFTS_URL)
+                except GmailDraftError as exc:
+                    duration_ms = int((time.perf_counter() - started_at) * 1000)
+                    telemetry.record_event(
+                        "gmail_coi_draft_created",
+                        category="gmail",
+                        status="failure",
+                        correlation_id=run_id,
+                        object_type="policy",
+                        object_id=policy_id,
+                        duration_ms=duration_ms,
+                        message=str(exc),
+                    )
+                    log_event(
+                        "gmail_coi_draft_created",
+                        level="error",
+                        correlation_id=run_id,
+                        status="failure",
+                        duration_ms=duration_ms,
+                        message=str(exc),
+                        metadata={"policy_id": policy_id},
+                    )
+                    st.error(str(exc))
+        else:
+            _render_gmail_connect(session, key_suffix=key_suffix)
+
+    if st.session_state.pop("gmail_oauth_success", False):
+        st.success("Gmail connected. You can create a draft now.")
+    oauth_error = st.session_state.pop("gmail_oauth_error", None)
+    if oauth_error:
+        st.error(oauth_error)
+    st.caption(GMAIL_ATTACHMENT_WARNING)
 
 
 def _format_vehicle_option(v) -> str:
@@ -762,6 +933,20 @@ def page_create_coi():
             return coi_service.build_generation_payload(p, overrides)
 
         if not bulk_mode:
+            latest_single = st.session_state.get(f"coi_generated_single_{p.id}")
+            if latest_single:
+                st.success("Latest generated COI is ready.")
+                _render_generated_coi_actions(
+                    session=session,
+                    telemetry=telemetry,
+                    policy_id=p.id,
+                    pdf=latest_single["pdf"],
+                    filename=latest_single["filename"],
+                    insured_name=latest_single["insured_name"],
+                    recipient_email=latest_single.get("recipient_email", ""),
+                    key_suffix=f"single_saved_{p.id}",
+                )
+
             if st.button("Generate & Download PDF", type="primary"):
                 p_data = prepare_p_data()
                 # Substitute the placeholder in case the user kept it after switching back to a holder.
@@ -802,6 +987,23 @@ def page_create_coi():
                                     _build_gmail_compose_url(i_name, h_email),
                                 )
                             st.caption(GMAIL_ATTACHMENT_WARNING)
+                            filename = _safe_coi_pdf_filename(i_name, h_name)
+                            st.session_state[f"coi_generated_single_{p.id}"] = {
+                                "pdf": pdf,
+                                "filename": filename,
+                                "insured_name": i_name,
+                                "recipient_email": h_email,
+                            }
+                            _render_generated_coi_actions(
+                                session=session,
+                                telemetry=telemetry,
+                                policy_id=p.id,
+                                pdf=pdf,
+                                filename=filename,
+                                insured_name=i_name,
+                                recipient_email=h_email,
+                                key_suffix=f"single_new_{p.id}",
+                            )
                             telemetry.record_event(
                                 "coi_generated_single",
                                 category="coi",
