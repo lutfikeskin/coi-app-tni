@@ -30,6 +30,8 @@ def _reset_coi_holder_session():
 
 
 GL_AGGREGATE_OPTIONS = ("$1,000,000", "$2,000,000")
+GL_OCCURRENCE_DEFAULT = "$1,000,000"
+GL_AGGREGATE_DEFAULT = "$2,000,000"
 COI_TYPE_OPTIONS = ("Additional Insured", "Certificate Holder", "Lienholder")
 LIENHOLDER_HOLDER_PLACEHOLDER = "[Certificate Holder Name]"
 GMAIL_ATTACHMENT_WARNING = (
@@ -167,7 +169,7 @@ def _default_gl_agg_display_value(policy) -> str:
         return GL_AGGREGATE_OPTIONS[1]
     if re.search(r"\b2m\b", blob):
         return GL_AGGREGATE_OPTIONS[1]
-    return GL_AGGREGATE_OPTIONS[0]
+    return GL_AGGREGATE_DEFAULT
 
 
 def _clean_coi_text(value) -> str:
@@ -614,7 +616,7 @@ def page_create_coi():
             if ui_has_gl:
                 gl_occ_limit = st.text_input(
                     "GL occurrence limit",
-                    value=base_p_data.get("gl_occurrence_limit") or "",
+                    value=base_p_data.get("gl_occurrence_limit") or GL_OCCURRENCE_DEFAULT,
                     key=f"coi_gl_occ_{p.id}",
                 )
                 gl_agg_key = f"coi_gl_gen_agg_{p.id}"

@@ -7,6 +7,7 @@ import pypdf
 
 from core.services import COIService
 from modules.coi import COIGenerator
+from modules.coi.generator import _gl_acord_indicators
 from views.create_coi import (
     _build_gmail_compose_url,
     _has_meaningful_limit,
@@ -59,6 +60,112 @@ def _base_holder(**overrides):
 
 def _pdf_text(pdf_bytes: bytes) -> str:
     return "\n".join(page.extract_text() or "" for page in pypdf.PdfReader(io.BytesIO(pdf_bytes)).pages)
+
+
+def _gl_widget_values(pdf_bytes: bytes) -> dict[str, object]:
+    import fitz
+
+    targets = {
+        "coverage": "GeneralLiability_CoverageIndicator_A[0]",
+        "occurrence": "GeneralLiability_OccurrenceIndicator_A[0]",
+        "aggregate_policy": "GeneralLiability_GeneralAggregate_LimitAppliesPerPolicyIndicator_A[0]",
+        "subr_wvd": "Policy_GeneralLiability_SubrogationWaivedCode_A[0]",
+    }
+    values: dict[str, object] = {}
+    doc = fitz.open("pdf", pdf_bytes)
+    for page in doc:
+        for widget in page.widgets():
+            name = widget.field_name or ""
+            for key, suffix in targets.items():
+                if name == suffix or name.endswith(suffix):
+                    values[key] = widget.field_value
+    doc.close()
+    return values
+
+
+def _generate_coi_without_flatten(gen, policy, holder):
+    import fitz
+
+    real_open = fitz.open
+
+    def open_skip_bake(data, filetype=None):
+        doc = real_open(data, filetype=filetype)
+        doc.bake = lambda: None
+        return doc
+
+    fitz.open = open_skip_bake
+    try:
+        return gen.generate_coi(policy, holder)
+    finally:
+        fitz.open = real_open
+
+
+def test_gl_acord_indicators_helper():
+    assert _gl_acord_indicators(True) == {
+        "GL_CoverageIndicator": "/1",
+        "GL_OccurrenceIndicator": "/1",
+        "GL_AggregatePerPolicyIndicator": "/1",
+        "SubrWvd_GL": "N",
+    }
+    assert _gl_acord_indicators(False) == {}
+
+
+def test_gl_checkboxes_and_subr_wvd_when_gl_selected():
+    gen = COIGenerator(template_path="data/COI Example.pdf")
+    pdf = _generate_coi_without_flatten(
+        gen,
+        _base_policy(has_auto_liability=False, has_cargo=False, cargo_limit=""),
+        _base_holder(),
+    )
+    values = _gl_widget_values(pdf)
+
+    assert values["coverage"] in (1, True, "1", "/1")
+    assert values["occurrence"] in (1, True, "1", "/1")
+    assert values["aggregate_policy"] in (1, True, "1", "/1")
+    assert values["subr_wvd"] == "N"
+
+
+def test_gl_checkboxes_off_when_gl_not_selected():
+    gen = COIGenerator(template_path="data/COI Example.pdf")
+    pdf = _generate_coi_without_flatten(
+        gen,
+        _base_policy(
+            has_general_liability=False,
+            has_auto_liability=True,
+            has_cargo=False,
+            cargo_limit="",
+        ),
+        _base_holder(),
+    )
+    values = _gl_widget_values(pdf)
+
+    assert values.get("coverage") in (None, "", 0, False, "Off", "/Off")
+    assert values.get("occurrence") in (None, "", 0, False, "Off", "/Off")
+    assert values.get("aggregate_policy") in (None, "", 0, False, "Off", "/Off")
+    assert values.get("subr_wvd") in (None, "")
+
+
+def test_gl_limits_use_standard_defaults_without_policy_override():
+    gen = COIGenerator(template_path="data/COI Example.pdf")
+    pdf = gen.generate_coi(
+        _base_policy(
+            gl_occurrence_limit="",
+            general_liability_limit="",
+            gl_general_aggregate=None,
+            liability_limit="$750,000",
+            has_auto_liability=False,
+            has_cargo=False,
+            cargo_limit="",
+        ),
+        _base_holder(),
+    )
+    text = _pdf_text(pdf)
+
+    assert "$1,000,000" in text
+    assert "$2,000,000" in text
+    assert "$100,000" in text
+    assert "$5,000" in text
+    assert "$750,000" not in text
 
 
 def test_bulk_generation_logic_uses_safe_filenames():

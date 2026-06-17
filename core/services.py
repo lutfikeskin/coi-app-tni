@@ -1623,7 +1623,7 @@ class COIService:
             or ""
         )
         naic_number = clean_text(attr("naic_number")) or get_naic_for_carrier(attr("carrier_name"))
-        gl_limit = clean_text(attr("general_liability_limit")) or clean_text(attr("liability_limit"))
+        gl_limit = clean_text(attr("general_liability_limit"))
 
         payload = {
             "carrier_name": insurer_name,

@@ -4,6 +4,33 @@ import pypdf
 from datetime import datetime, date
 from core.logger import logger
 
+
+def _gl_acord_indicators(has_gl: bool) -> dict[str, str]:
+    """ACORD GL row checkboxes and SUBR WVD when general liability is selected."""
+    if not has_gl:
+        return {}
+    return {
+        "GL_CoverageIndicator": "/1",
+        "GL_OccurrenceIndicator": "/1",
+        "GL_AggregatePerPolicyIndicator": "/1",
+        "SubrWvd_GL": "N",
+    }
+
+
+# Standard ACORD 25 GL limits when policy/UI does not supply overrides.
+GL_LIMIT_DEFAULTS = {
+    "occurrence": "$1,000,000",
+    "fire_damage": "$100,000",
+    "med_exp": "$5,000",
+    "general_aggregate": "$2,000,000",
+}
+
+
+def _gl_limit_or_default(raw, default: str, clean_limit_fn) -> str:
+    cleaned = clean_limit_fn(raw) if raw not in (None, "") else ""
+    return cleaned or default
+
+
 class COIGenerator:
     def __init__(self, template_path="data/COI Example.pdf"):
         self.template_path = template_path
@@ -67,17 +94,22 @@ class COIGenerator:
 
             has_gl = bool(policy_data.get('has_general_liability'))
             has_auto = bool(policy_data.get('has_auto_liability'))
-            gl_occ_source = (
-                policy_data.get('gl_occurrence_limit')
-                or policy_data.get('general_liability_limit')
-                or policy_data.get('liability_limit', '')
-            )
-            gl_occ = clean_limit(gl_occ_source) if has_gl else ""
-            gl_agg = (
-                clean_limit(policy_data.get('gl_general_aggregate') or gl_occ_source)
-                if has_gl
-                else ""
-            )
+            if has_gl:
+                gl_occ_source = (
+                    policy_data.get('gl_occurrence_limit')
+                    or policy_data.get('general_liability_limit')
+                )
+                gl_occ = _gl_limit_or_default(
+                    gl_occ_source, GL_LIMIT_DEFAULTS["occurrence"], clean_limit
+                )
+                gl_agg = _gl_limit_or_default(
+                    policy_data.get('gl_general_aggregate'),
+                    GL_LIMIT_DEFAULTS["general_aggregate"],
+                    clean_limit,
+                )
+            else:
+                gl_occ = ""
+                gl_agg = ""
             
             cargo_limit = clean_limit(policy_data.get('cargo_limit', ''))
             cargo_ded = clean_limit(policy_data.get('cargo_deductible', ''))
@@ -145,8 +177,8 @@ class COIGenerator:
                 "EffectiveDate_GL": fmt_date(policy_data.get('effective_date')) if has_gl else "",
                 "ExpirationDate_GL": fmt_date(policy_data.get('expiration_date')) if has_gl else "",
                 "Limit_GL_Occurrence": gl_occ,
-                "Limit_GL_FireDamage": "$100,000" if has_gl else "",
-                "Limit_GL_MedExp": "$5,000" if has_gl else "",
+                "Limit_GL_FireDamage": GL_LIMIT_DEFAULTS["fire_damage"] if has_gl else "",
+                "Limit_GL_MedExp": GL_LIMIT_DEFAULTS["med_exp"] if has_gl else "",
                 "Limit_GL_PersonalAdv": gl_occ,
                 "Limit_GL_GeneralAggregate": gl_agg,
                 "Limit_GL_ProductsAgg": gl_agg,
@@ -185,7 +217,8 @@ class COIGenerator:
                 "AddlInsd_GL": addl_y if has_gl else "",
                 "AddlInsd_Auto": addl_y if has_auto else "",
                 "AddlInsd_Other": addl_y if (has_cargo or has_comp_coll) else "",
-                "AddlInsd_Excess": ""
+                "AddlInsd_Excess": "",
+                **_gl_acord_indicators(has_gl),
             }
             
             for key, val in data_map.items():
