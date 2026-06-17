@@ -4,7 +4,8 @@ import base64
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from email.message import EmailMessage
-from typing import Any
+from typing import Any, MutableMapping
+from urllib.parse import quote
 
 from sqlalchemy.orm import Session
 
@@ -32,12 +33,25 @@ class GmailDraftError(RuntimeError):
     """Raised when Gmail draft creation cannot complete."""
 
 
-def build_gmail_draft_compose_url(message_id: str) -> str:
+def build_gmail_draft_compose_url(message_id: str, account_email: str) -> str:
     """Return a Gmail web URL that opens a specific draft in the compose editor."""
     safe_id = (message_id or "").strip()
     if not safe_id:
         raise GmailDraftError("Gmail draft message id is missing.")
-    return f"https://mail.google.com/mail/#inbox?compose={safe_id}"
+    safe_email = (account_email or "").strip().lower()
+    if not safe_email:
+        raise GmailDraftError("Gmail account email is missing.")
+    encoded_email = quote(safe_email, safe="@")
+    encoded_id = quote(safe_id, safe="")
+    return f"https://mail.google.com/mail/u/{encoded_email}/#drafts?compose={encoded_id}"
+
+
+def clear_gmail_draft_session_state(session_state: MutableMapping[str, Any]) -> None:
+    """Remove transient and legacy Gmail draft navigation state."""
+    session_state.pop("pending_gmail_draft_url", None)
+    for key in list(session_state.keys()):
+        if str(key).startswith("gmail_draft_url_"):
+            session_state.pop(key, None)
 
 
 def extract_draft_message_id(draft: dict[str, Any]) -> str:

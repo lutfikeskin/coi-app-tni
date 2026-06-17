@@ -16,6 +16,7 @@ from core.gmail_service import (
     GOOGLE_LOGIN_PURPOSE,
     GOOGLE_LOGIN_SCOPES,
     build_authorization_url,
+    clear_gmail_draft_session_state,
     consume_oauth_state,
     create_oauth_state,
     exchange_code_for_credentials,
@@ -145,6 +146,7 @@ def _clear_login_session() -> None:
         "gmail_oauth_error",
     ):
         st.session_state.pop(key, None)
+    clear_gmail_draft_session_state(st.session_state)
 
 
 if 'db_engine' not in st.session_state:

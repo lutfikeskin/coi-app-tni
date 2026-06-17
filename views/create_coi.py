@@ -168,16 +168,7 @@ def _render_generated_coi_actions(
         credentials = _gmail_credentials_for_current_user()
         sender_email = st.session_state.get("current_app_user_email", "")
         if credentials:
-            draft_url_key = f"gmail_draft_url_{key_suffix}"
-            existing_draft_url = st.session_state.get(draft_url_key)
-            if existing_draft_url:
-                st.link_button(
-                    "Open Gmail draft",
-                    existing_draft_url,
-                    type="primary",
-                    key=f"open_gmail_draft_{key_suffix}",
-                )
-            elif st.button("Email COI", key=f"create_gmail_draft_{key_suffix}"):
+            if st.button("Email COI", key=f"create_gmail_draft_{key_suffix}"):
                 run_id = new_correlation_id("gmail")
                 started_at = time.perf_counter()
                 try:
@@ -189,6 +180,11 @@ def _render_generated_coi_actions(
                         body_text=_build_coi_email_body(insured_name),
                         attachment_bytes=pdf,
                         attachment_filename=filename,
+                    )
+                    message_id = extract_draft_message_id(draft)
+                    draft_url = build_gmail_draft_compose_url(
+                        message_id,
+                        st.session_state.get("gmail_authorized_email", ""),
                     )
                     duration_ms = int((time.perf_counter() - started_at) * 1000)
                     telemetry.record_event(
@@ -214,9 +210,6 @@ def _render_generated_coi_actions(
                             "attachment_bytes": len(pdf),
                         },
                     )
-                    message_id = extract_draft_message_id(draft)
-                    draft_url = build_gmail_draft_compose_url(message_id)
-                    st.session_state[draft_url_key] = draft_url
                     st.session_state["pending_gmail_draft_url"] = draft_url
                     st.rerun()
                 except GmailDraftError as exc:

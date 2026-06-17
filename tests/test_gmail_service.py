@@ -11,6 +11,7 @@ from core.gmail_service import (
     GmailOAuthConfig,
     build_authorization_url,
     build_gmail_draft_compose_url,
+    clear_gmail_draft_session_state,
     consume_oauth_state,
     create_draft_body,
     create_oauth_state,
@@ -120,16 +121,44 @@ def test_oauth_state_expiry_is_rejected(mock_db_session):
         )
 
 
-def test_build_gmail_draft_compose_url_uses_message_id():
+def test_build_gmail_draft_compose_url_uses_account_and_message_id():
     assert (
-        build_gmail_draft_compose_url("abc123")
-        == "https://mail.google.com/mail/#inbox?compose=abc123"
+        build_gmail_draft_compose_url("abc123", "Agent@Example.com")
+        == "https://mail.google.com/mail/u/agent@example.com/#drafts?compose=abc123"
+    )
+
+
+def test_build_gmail_draft_compose_url_encodes_account_and_message_id():
+    assert (
+        build_gmail_draft_compose_url("abc/123", "agent+coi@example.com")
+        == "https://mail.google.com/mail/u/agent%2Bcoi@example.com/#drafts?compose=abc%2F123"
     )
 
 
 def test_build_gmail_draft_compose_url_rejects_empty_message_id():
     with pytest.raises(GmailDraftError, match="message id is missing"):
-        build_gmail_draft_compose_url("")
+        build_gmail_draft_compose_url("", "agent@example.com")
+
+
+def test_build_gmail_draft_compose_url_rejects_empty_account_email():
+    with pytest.raises(GmailDraftError, match="account email is missing"):
+        build_gmail_draft_compose_url("abc123", "")
+
+
+def test_clear_gmail_draft_session_state_removes_pending_and_legacy_urls():
+    state = {
+        "pending_gmail_draft_url": "https://mail.google.test/pending",
+        "gmail_draft_url_single_current_1": "https://mail.google.test/old",
+        "gmail_credentials": {"token": "keep-auth-cleanup-separate"},
+        "unrelated": "keep",
+    }
+
+    clear_gmail_draft_session_state(state)
+
+    assert "pending_gmail_draft_url" not in state
+    assert "gmail_draft_url_single_current_1" not in state
+    assert state["gmail_credentials"]["token"] == "keep-auth-cleanup-separate"
+    assert state["unrelated"] == "keep"
 
 
 def test_extract_draft_message_id_reads_message_id():
@@ -164,3 +193,20 @@ def test_create_draft_body_includes_pdf_attachment():
     assert attachments[0].get_filename() == "COI - Insured - Holder.pdf"
     assert attachments[0].get_content_type() == "application/pdf"
     assert attachments[0].get_payload(decode=True) == b"%PDF-1.4 test"
+
+
+def test_create_draft_body_allows_blank_recipient():
+    body = create_draft_body(
+        sender_email="agent@example.com",
+        to="",
+        subject="COI for Insured",
+        body_text="Please see attached.",
+        attachment_bytes=b"%PDF-1.4 test",
+        attachment_filename="COI.pdf",
+    )
+
+    message_bytes = base64.urlsafe_b64decode(body["message"]["raw"].encode("utf-8"))
+    message = BytesParser(policy=policy.default).parsebytes(message_bytes)
+
+    assert str(message["To"] or "") == ""
+    assert list(message.iter_attachments())[0].get_filename() == "COI.pdf"

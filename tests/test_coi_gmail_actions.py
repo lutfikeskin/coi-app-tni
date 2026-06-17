@@ -1,0 +1,146 @@
+import pytest
+
+import views.create_coi as create_coi
+
+
+class _Column:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        return False
+
+
+class _Telemetry:
+    def __init__(self):
+        self.events = []
+
+    def record_event(self, event_name, **kwargs):
+        self.events.append((event_name, kwargs))
+
+
+class _RerunRequested(RuntimeError):
+    pass
+
+
+class _StopRequested(RuntimeError):
+    pass
+
+
+def _patch_action_streamlit(monkeypatch, session_state):
+    monkeypatch.setattr(create_coi.st, "session_state", session_state)
+    monkeypatch.setattr(create_coi.st, "columns", lambda *args, **kwargs: [_Column()] * 3)
+    monkeypatch.setattr(create_coi.st, "download_button", lambda *args, **kwargs: None)
+    monkeypatch.setattr(create_coi.st, "button", lambda *args, **kwargs: True)
+    monkeypatch.setattr(create_coi.st, "caption", lambda *args, **kwargs: None)
+    monkeypatch.setattr(create_coi.st, "error", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        create_coi.st,
+        "rerun",
+        lambda: (_ for _ in ()).throw(_RerunRequested()),
+    )
+    monkeypatch.setattr(create_coi, "log_event", lambda *args, **kwargs: None)
+
+
+def test_email_coi_can_create_fresh_drafts_for_same_policy(monkeypatch):
+    session_state = {
+        "current_app_user_email": "agent@example.com",
+        "gmail_authorized_email": "agent@example.com",
+        "gmail_credentials": {"token": "token"},
+    }
+    _patch_action_streamlit(monkeypatch, session_state)
+    calls = []
+
+    def fake_create_gmail_draft(**kwargs):
+        calls.append(kwargs)
+        index = len(calls)
+        return {"id": f"draft-{index}", "message": {"id": f"message-{index}"}}
+
+    monkeypatch.setattr(create_coi, "create_gmail_draft", fake_create_gmail_draft)
+    telemetry = _Telemetry()
+
+    with pytest.raises(_RerunRequested):
+        create_coi._render_generated_coi_actions(
+            session=None,
+            telemetry=telemetry,
+            policy_id=42,
+            pdf=b"first-pdf",
+            filename="first.pdf",
+            insured_name="First Insured",
+            recipient_email="",
+            key_suffix="single_current_42",
+        )
+    first_url = session_state.pop("pending_gmail_draft_url")
+
+    with pytest.raises(_RerunRequested):
+        create_coi._render_generated_coi_actions(
+            session=None,
+            telemetry=telemetry,
+            policy_id=42,
+            pdf=b"second-pdf",
+            filename="second.pdf",
+            insured_name="Second Insured",
+            recipient_email="holder@example.com",
+            key_suffix="single_current_42",
+        )
+    second_url = session_state.pop("pending_gmail_draft_url")
+
+    assert len(calls) == 2
+    assert calls[0]["attachment_bytes"] == b"first-pdf"
+    assert calls[0]["to"] == ""
+    assert calls[1]["attachment_bytes"] == b"second-pdf"
+    assert calls[1]["to"] == "holder@example.com"
+    assert first_url.endswith("#drafts?compose=message-1")
+    assert second_url.endswith("#drafts?compose=message-2")
+    assert not any(key.startswith("gmail_draft_url_") for key in session_state)
+    assert [event[1]["status"] for event in telemetry.events] == ["success", "success"]
+
+
+def test_pending_gmail_redirect_is_consumed_once(monkeypatch):
+    url = "https://mail.google.test/draft"
+    session_state = {"pending_gmail_draft_url": url}
+    redirected = []
+    monkeypatch.setattr(create_coi.st, "session_state", session_state)
+    monkeypatch.setattr(create_coi, "_redirect_browser_to_gmail", redirected.append)
+    monkeypatch.setattr(create_coi.st, "success", lambda *args, **kwargs: None)
+    monkeypatch.setattr(create_coi.st, "link_button", lambda *args, **kwargs: None)
+    monkeypatch.setattr(create_coi.st, "caption", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        create_coi.st,
+        "stop",
+        lambda: (_ for _ in ()).throw(_StopRequested()),
+    )
+
+    with pytest.raises(_StopRequested):
+        create_coi._maybe_redirect_pending_gmail_draft()
+    create_coi._maybe_redirect_pending_gmail_draft()
+
+    assert redirected == [url]
+    assert "pending_gmail_draft_url" not in session_state
+
+
+def test_malformed_draft_response_records_only_failure(monkeypatch):
+    session_state = {
+        "current_app_user_email": "agent@example.com",
+        "gmail_authorized_email": "agent@example.com",
+        "gmail_credentials": {"token": "token"},
+    }
+    _patch_action_streamlit(monkeypatch, session_state)
+    monkeypatch.setattr(create_coi, "create_gmail_draft", lambda **kwargs: {})
+    telemetry = _Telemetry()
+
+    create_coi._render_generated_coi_actions(
+        session=None,
+        telemetry=telemetry,
+        policy_id=42,
+        pdf=b"pdf",
+        filename="coi.pdf",
+        insured_name="Insured",
+        recipient_email="holder@example.com",
+        key_suffix="single_current_42",
+    )
+
+    assert len(telemetry.events) == 1
+    assert telemetry.events[0][0] == "gmail_coi_draft_created"
+    assert telemetry.events[0][1]["status"] == "failure"
+    assert "pending_gmail_draft_url" not in session_state
