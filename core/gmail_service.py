@@ -53,7 +53,14 @@ def clear_gmail_draft_session_state(session_state: MutableMapping[str, Any]) -> 
     """Remove transient and legacy Gmail draft navigation state."""
     session_state.pop("pending_gmail_draft_url", None)
     for key in list(session_state.keys()):
-        if str(key).startswith("gmail_draft_url_"):
+        if str(key).startswith(
+            (
+                "gmail_draft_url_",
+                "gmail_draft_delivery_",
+                "gmail_draft_request_handled_",
+                "gmail_draft_error_",
+            )
+        ):
             session_state.pop(key, None)
 
 

@@ -1,4 +1,5 @@
 import pytest
+from types import SimpleNamespace
 
 import views.create_coi as create_coi
 
@@ -34,6 +35,7 @@ def _patch_action_streamlit(monkeypatch, session_state):
     monkeypatch.setattr(create_coi.st, "button", lambda *args, **kwargs: True)
     monkeypatch.setattr(create_coi.st, "caption", lambda *args, **kwargs: None)
     monkeypatch.setattr(create_coi.st, "error", lambda *args, **kwargs: None)
+    monkeypatch.setattr(create_coi.st, "toast", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         create_coi.st,
         "rerun",
@@ -57,6 +59,13 @@ def test_email_coi_can_create_fresh_drafts_for_same_policy(monkeypatch):
         return {"id": f"draft-{index}", "message": {"id": f"message-{index}"}}
 
     monkeypatch.setattr(create_coi, "create_gmail_draft", fake_create_gmail_draft)
+    requests = iter(
+        [
+            SimpleNamespace(clicked={"request_id": "request-1", "popup_opened": True}),
+            SimpleNamespace(clicked={"request_id": "request-2", "popup_opened": True}),
+        ]
+    )
+    monkeypatch.setattr(create_coi, "gmail_draft_button", lambda **kwargs: next(requests))
     telemetry = _Telemetry()
 
     with pytest.raises(_RerunRequested):
@@ -70,7 +79,7 @@ def test_email_coi_can_create_fresh_drafts_for_same_policy(monkeypatch):
             recipient_email="",
             key_suffix="single_current_42",
         )
-    first_url = session_state.pop("pending_gmail_draft_url")
+    first_url = session_state.pop("gmail_draft_delivery_single_current_42")["url"]
 
     with pytest.raises(_RerunRequested):
         create_coi._render_generated_coi_actions(
@@ -83,7 +92,7 @@ def test_email_coi_can_create_fresh_drafts_for_same_policy(monkeypatch):
             recipient_email="holder@example.com",
             key_suffix="single_current_42",
         )
-    second_url = session_state.pop("pending_gmail_draft_url")
+    second_url = session_state.pop("gmail_draft_delivery_single_current_42")["url"]
 
     assert len(calls) == 2
     assert calls[0]["attachment_bytes"] == b"first-pdf"
@@ -92,6 +101,7 @@ def test_email_coi_can_create_fresh_drafts_for_same_policy(monkeypatch):
     assert calls[1]["to"] == "holder@example.com"
     assert first_url.endswith("#drafts?compose=message-1")
     assert second_url.endswith("#drafts?compose=message-2")
+    assert "pending_gmail_draft_url" not in session_state
     assert not any(key.startswith("gmail_draft_url_") for key in session_state)
     assert [event[1]["status"] for event in telemetry.events] == ["success", "success"]
 
@@ -140,11 +150,92 @@ def test_malformed_draft_response_records_only_failure(monkeypatch):
     }
     _patch_action_streamlit(monkeypatch, session_state)
     monkeypatch.setattr(create_coi, "create_gmail_draft", lambda **kwargs: {})
+    monkeypatch.setattr(
+        create_coi,
+        "gmail_draft_button",
+        lambda **kwargs: SimpleNamespace(
+            clicked={"request_id": "request-1", "popup_opened": True}
+        ),
+    )
     telemetry = _Telemetry()
+
+    with pytest.raises(_RerunRequested):
+        create_coi._render_generated_coi_actions(
+            session=None,
+            telemetry=telemetry,
+            policy_id=42,
+            pdf=b"pdf",
+            filename="coi.pdf",
+            insured_name="Insured",
+            recipient_email="holder@example.com",
+            key_suffix="single_current_42",
+        )
+
+    assert len(telemetry.events) == 1
+    assert telemetry.events[0][0] == "gmail_coi_draft_created"
+    assert telemetry.events[0][1]["status"] == "failure"
+    assert "pending_gmail_draft_url" not in session_state
+    assert session_state["gmail_draft_delivery_single_current_42"]["request_id"] == "request-1"
+
+
+def test_blocked_popup_uses_pending_draft_fallback(monkeypatch):
+    session_state = {
+        "current_app_user_email": "agent@example.com",
+        "gmail_authorized_email": "agent@example.com",
+        "gmail_credentials": {"token": "token"},
+    }
+    _patch_action_streamlit(monkeypatch, session_state)
+    monkeypatch.setattr(
+        create_coi,
+        "gmail_draft_button",
+        lambda **kwargs: SimpleNamespace(
+            clicked={"request_id": "request-1", "popup_opened": False}
+        ),
+    )
+    monkeypatch.setattr(
+        create_coi,
+        "create_gmail_draft",
+        lambda **kwargs: {"id": "draft-1", "message": {"id": "message-1"}},
+    )
+
+    with pytest.raises(_RerunRequested):
+        create_coi._render_generated_coi_actions(
+            session=None,
+            telemetry=_Telemetry(),
+            policy_id=42,
+            pdf=b"pdf",
+            filename="coi.pdf",
+            insured_name="Insured",
+            recipient_email="holder@example.com",
+            key_suffix="single_current_42",
+        )
+
+    assert session_state["pending_gmail_draft_url"].endswith("#drafts?compose=message-1")
+    assert "gmail_draft_delivery_single_current_42" not in session_state
+
+
+def test_pending_delivery_is_forwarded_to_component_once(monkeypatch):
+    delivery = {
+        "request_id": "request-1",
+        "url": "https://mail.google.test/draft",
+    }
+    session_state = {
+        "current_app_user_email": "agent@example.com",
+        "gmail_authorized_email": "agent@example.com",
+        "gmail_credentials": {"token": "token"},
+        "gmail_draft_delivery_single_current_42": delivery,
+    }
+    _patch_action_streamlit(monkeypatch, session_state)
+    received = []
+    monkeypatch.setattr(
+        create_coi,
+        "gmail_draft_button",
+        lambda **kwargs: received.append(kwargs) or SimpleNamespace(),
+    )
 
     create_coi._render_generated_coi_actions(
         session=None,
-        telemetry=telemetry,
+        telemetry=_Telemetry(),
         policy_id=42,
         pdf=b"pdf",
         filename="coi.pdf",
@@ -153,7 +244,5 @@ def test_malformed_draft_response_records_only_failure(monkeypatch):
         key_suffix="single_current_42",
     )
 
-    assert len(telemetry.events) == 1
-    assert telemetry.events[0][0] == "gmail_coi_draft_created"
-    assert telemetry.events[0][1]["status"] == "failure"
-    assert "pending_gmail_draft_url" not in session_state
+    assert received[0]["delivery"] == delivery
+    assert "gmail_draft_delivery_single_current_42" not in session_state
