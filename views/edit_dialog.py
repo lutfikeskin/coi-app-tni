@@ -155,7 +155,7 @@ def edit_policy_dialog(policy, service: PolicyService):
             df = pd.DataFrame(rows).sort_values(
                 by=["Vehicle", "Family", "Code"], kind="stable"
             )
-            st.dataframe(df, hide_index=True, use_container_width=True)
+            st.dataframe(df, hide_index=True, width="stretch")
     with tab_vehs:
         st.subheader("Manage Vehicles")
         v_data = [{"year": v.year, "make": v.make, "model": v.model, "vin": v.vin, "type": v.vehicle_type, "gvw": v.gvw, "chassis": v.chassis, "body": v.body} for v in policy.vehicles]

@@ -1217,7 +1217,7 @@ def page_create_coi():
                         st.error("No COIs were generated; ZIP download suppressed.")
                     if failed_rows:
                         st.warning("Bulk generation issues:")
-                        st.dataframe(failed_rows, hide_index=True, use_container_width=True)
+                        st.dataframe(failed_rows, hide_index=True, width="stretch")
                     if generated_email_links:
                         st.caption(GMAIL_COMPOSE_URL_WARNING)
                         st.markdown("**Email generated COIs:**")

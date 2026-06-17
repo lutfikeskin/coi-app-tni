@@ -524,7 +524,7 @@ def page_telemetry():
             ]
         )
         if not by_type_df.empty:
-            st.dataframe(by_type_df, hide_index=True, use_container_width=True)
+            st.dataframe(by_type_df, hide_index=True, width="stretch")
         else:
             st.info("No LLM usage rows for this range.")
 
@@ -534,14 +534,14 @@ def page_telemetry():
         if incidents_df.empty:
             st.success("No incidents in selected range.")
         else:
-            st.dataframe(incidents_df, hide_index=True, use_container_width=True)
+            st.dataframe(incidents_df, hide_index=True, width="stretch")
 
         st.divider()
         st.subheader("Event Summary")
         summary = telemetry.get_event_summary(days=window.days or 36500)
         summary_df = pd.DataFrame(summary)
         if not summary_df.empty:
-            st.dataframe(summary_df, hide_index=True, use_container_width=True)
+            st.dataframe(summary_df, hide_index=True, width="stretch")
         else:
             st.info("No telemetry events for this range.")
 
@@ -550,14 +550,14 @@ def page_telemetry():
             if events_df.empty:
                 st.caption("No recent app events.")
             else:
-                st.dataframe(events_df, hide_index=True, use_container_width=True)
+                st.dataframe(events_df, hide_index=True, width="stretch")
 
         with st.expander("Raw recent LLM usage rows", expanded=False):
             usage_df = _usage_dataframe(session, window)
             if usage_df.empty:
                 st.caption("No recent usage rows.")
             else:
-                st.dataframe(usage_df, hide_index=True, use_container_width=True)
+                st.dataframe(usage_df, hide_index=True, width="stretch")
 
     finally:
         session.close()

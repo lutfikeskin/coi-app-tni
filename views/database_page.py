@@ -577,7 +577,7 @@ def _render_policies_tab(api_key):
                                     "Created At": str(row.created_at) if row.created_at else "",
                                 }
                             )
-                        st.dataframe(pd.DataFrame(end_rows), hide_index=True, use_container_width=True)
+                        st.dataframe(pd.DataFrame(end_rows), hide_index=True, width="stretch")
                     else:
                         st.caption("No endorsements linked to this policy yet.")
                     render_related_section(target_pol, session)

@@ -606,7 +606,7 @@ def page_process_policies(api_key):
                 if batch_rows:
                     rep = pd.DataFrame(batch_rows)
                     st.subheader("Batch report")
-                    st.dataframe(rep, hide_index=True, use_container_width=True)
+                    st.dataframe(rep, hide_index=True, width="stretch")
                     today_key = date.today().isoformat()
                     telem = st.session_state.get("batch_telemetry_today", {})
                     if telem.get("day") != today_key:

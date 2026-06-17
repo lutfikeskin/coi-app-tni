@@ -135,7 +135,7 @@ def gmail_draft_delivery(*, key: str, delivery: dict[str, Any]):
     return _GMAIL_DRAFT_DELIVERY(
         key=key,
         data={"delivery": delivery},
-        width=0,
+        width="content",
         height=0,
         on_delivered_change=lambda: None,
         on_delivery_failed_change=lambda: None,

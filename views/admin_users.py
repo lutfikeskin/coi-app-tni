@@ -46,6 +46,6 @@ def render_user_approval_section(session, *, admin_email: str) -> None:
             if user.status != STATUS_DENIED or user.email == admin_email
         ]
         if rows:
-            st.dataframe(rows, hide_index=True, use_container_width=True)
+            st.dataframe(rows, hide_index=True, width="stretch")
         else:
             st.caption("No app users recorded yet.")
