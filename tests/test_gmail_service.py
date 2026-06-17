@@ -124,14 +124,14 @@ def test_oauth_state_expiry_is_rejected(mock_db_session):
 def test_build_gmail_draft_compose_url_uses_account_and_message_id():
     assert (
         build_gmail_draft_compose_url("abc123", "Agent@Example.com")
-        == "https://mail.google.com/mail/u/agent@example.com/#drafts?compose=abc123"
+        == "https://mail.google.com/mail/?authuser=agent@example.com#drafts?compose=abc123"
     )
 
 
 def test_build_gmail_draft_compose_url_encodes_account_and_message_id():
     assert (
         build_gmail_draft_compose_url("abc/123", "agent+coi@example.com")
-        == "https://mail.google.com/mail/u/agent%2Bcoi@example.com/#drafts?compose=abc%2F123"
+        == "https://mail.google.com/mail/?authuser=agent%2Bcoi@example.com#drafts?compose=abc%2F123"
     )
 
 

@@ -43,7 +43,10 @@ def build_gmail_draft_compose_url(message_id: str, account_email: str) -> str:
         raise GmailDraftError("Gmail account email is missing.")
     encoded_email = quote(safe_email, safe="@")
     encoded_id = quote(safe_id, safe="")
-    return f"https://mail.google.com/mail/u/{encoded_email}/#drafts?compose={encoded_id}"
+    return (
+        "https://mail.google.com/mail/"
+        f"?authuser={encoded_email}#drafts?compose={encoded_id}"
+    )
 
 
 def clear_gmail_draft_session_state(session_state: MutableMapping[str, Any]) -> None:
