@@ -10,7 +10,11 @@ from sqlalchemy.orm import Session
 
 from core.database import OAuthState
 
-GOOGLE_IDENTITY_SCOPES = ("openid", "email", "profile")
+GOOGLE_IDENTITY_SCOPES = (
+    "openid",
+    "https://www.googleapis.com/auth/userinfo.email",
+    "https://www.googleapis.com/auth/userinfo.profile",
+)
 GMAIL_COMPOSE_SCOPE = "https://www.googleapis.com/auth/gmail.compose"
 GOOGLE_LOGIN_SCOPES = (*GOOGLE_IDENTITY_SCOPES, GMAIL_COMPOSE_SCOPE)
 GMAIL_DRAFTS_URL = "https://mail.google.com/mail/u/0/#drafts"

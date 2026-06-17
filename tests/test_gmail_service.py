@@ -53,8 +53,8 @@ def test_google_login_authorization_url_requests_identity_and_gmail_scopes(monke
     assert code_verifier is None
     assert set(captured["scopes"]) == {
         "openid",
-        "email",
-        "profile",
+        "https://www.googleapis.com/auth/userinfo.email",
+        "https://www.googleapis.com/auth/userinfo.profile",
         "https://www.googleapis.com/auth/gmail.compose",
     }
     assert captured["redirect_uri"] == "https://app.example"
