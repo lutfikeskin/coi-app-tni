@@ -95,7 +95,7 @@ def build_authorization_url(
     config: GmailOAuthConfig,
     state: str | None = None,
     scopes: tuple[str, ...] | list[str] | None = None,
-) -> tuple[str, str]:
+) -> tuple[str, str, str | None]:
     from google_auth_oauthlib.flow import Flow
 
     flow = Flow.from_client_config(
@@ -109,7 +109,7 @@ def build_authorization_url(
         include_granted_scopes="true",
         prompt="select_account",
     )
-    return authorization_url, generated_state
+    return authorization_url, generated_state, getattr(flow, "code_verifier", None)
 
 
 def exchange_code_for_credentials(
@@ -117,6 +117,7 @@ def exchange_code_for_credentials(
     config: GmailOAuthConfig,
     code: str,
     state: str,
+    code_verifier: str | None = None,
     scopes: tuple[str, ...] | list[str] | None = None,
 ) -> dict[str, Any]:
     from google_auth_oauthlib.flow import Flow
@@ -125,6 +126,8 @@ def exchange_code_for_credentials(
         _client_config(config),
         scopes=list(scopes or [GMAIL_COMPOSE_SCOPE]),
         state=state,
+        code_verifier=code_verifier,
+        autogenerate_code_verifier=False,
     )
     flow.redirect_uri = config.redirect_uri
     flow.fetch_token(code=code)
@@ -162,6 +165,7 @@ def create_oauth_state(
     email: str = "",
     purpose: str = GMAIL_OAUTH_PURPOSE,
     redirect_after: str | None = "Create COI",
+    code_verifier: str | None = None,
     ttl_minutes: int = 15,
 ) -> OAuthState:
     now = datetime.utcnow()
@@ -170,6 +174,7 @@ def create_oauth_state(
         email=email.lower().strip(),
         purpose=purpose,
         redirect_after=redirect_after,
+        code_verifier=code_verifier,
         created_at=now,
         expires_at=now + timedelta(minutes=ttl_minutes),
     )

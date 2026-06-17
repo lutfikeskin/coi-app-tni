@@ -38,7 +38,7 @@ def test_google_login_authorization_url_requests_identity_and_gmail_scopes(monke
 
     monkeypatch.setattr(Flow, "from_client_config", fake_from_client_config)
 
-    url, state = build_authorization_url(
+    url, state, code_verifier = build_authorization_url(
         config=GmailOAuthConfig(
             client_id="client-id",
             client_secret="client-secret",
@@ -50,6 +50,7 @@ def test_google_login_authorization_url_requests_identity_and_gmail_scopes(monke
 
     assert url == "https://accounts.google.test/auth"
     assert state == "state-123"
+    assert code_verifier is None
     assert set(captured["scopes"]) == {
         "openid",
         "email",
@@ -60,18 +61,38 @@ def test_google_login_authorization_url_requests_identity_and_gmail_scopes(monke
     assert captured["authorization_kwargs"]["prompt"] == "select_account"
 
 
+def test_authorization_url_returns_pkce_code_verifier():
+    url, state, code_verifier = build_authorization_url(
+        config=GmailOAuthConfig(
+            client_id="client-id",
+            client_secret="client-secret",
+            redirect_uri="https://app.example",
+        ),
+        state="state-pkce",
+        scopes=GOOGLE_LOGIN_SCOPES,
+    )
+
+    assert state == "state-pkce"
+    assert code_verifier
+    assert len(code_verifier) >= 43
+    assert "code_challenge=" in url
+    assert "code_challenge_method=S256" in url
+
+
 def test_oauth_state_replay_is_rejected(mock_db_session):
     create_oauth_state(
         mock_db_session,
         state="state-replay",
         purpose=GOOGLE_LOGIN_PURPOSE,
+        code_verifier="verifier-123",
     )
 
-    consume_oauth_state(
+    row = consume_oauth_state(
         mock_db_session,
         state="state-replay",
         purpose=GOOGLE_LOGIN_PURPOSE,
     )
+    assert row.code_verifier == "verifier-123"
 
     with pytest.raises(GmailDraftError, match="already used"):
         consume_oauth_state(

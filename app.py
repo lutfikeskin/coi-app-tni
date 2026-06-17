@@ -173,7 +173,7 @@ def ensure_google_app_auth():
     if not st.session_state.get("current_app_user_email"):
         session = get_session(st.session_state.db_engine)
         try:
-            auth_url, state = build_authorization_url(
+            auth_url, state, code_verifier = build_authorization_url(
                 config=google_config,
                 state=f"google_{os.urandom(16).hex()}",
                 scopes=GOOGLE_LOGIN_SCOPES,
@@ -182,6 +182,7 @@ def ensure_google_app_auth():
                 session,
                 state=state,
                 purpose=GOOGLE_LOGIN_PURPOSE,
+                code_verifier=code_verifier,
                 ttl_minutes=15,
             )
         finally:
@@ -284,6 +285,7 @@ def handle_gmail_oauth_callback() -> None:
                 config=gmail_config,
                 code=code,
                 state=state,
+                code_verifier=oauth_state.code_verifier,
                 scopes=GOOGLE_LOGIN_SCOPES,
             )
             identity = verify_google_identity(credentials, client_id=gmail_config.client_id)

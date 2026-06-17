@@ -64,6 +64,7 @@ class OAuthState(Base):
     email = Column(String, nullable=False, index=True)
     purpose = Column(String, nullable=False, index=True)
     redirect_after = Column(String, nullable=True)
+    code_verifier = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     expires_at = Column(DateTime, nullable=False, index=True)
     consumed_at = Column(DateTime, nullable=True)
@@ -320,6 +321,11 @@ def init_db(db_name="insurance_data.db"):
                 conn.execute(text("ALTER TABLE customer_entities ADD COLUMN source VARCHAR"))
             if "first_seen" not in entity_cols:
                 conn.execute(text("ALTER TABLE customer_entities ADD COLUMN first_seen DATETIME"))
+        if "oauth_states" in insp.get_table_names():
+            oauth_state_cols = {c["name"] for c in insp.get_columns("oauth_states")}
+            if "code_verifier" not in oauth_state_cols:
+                with engine.begin() as conn:
+                    conn.execute(text("ALTER TABLE oauth_states ADD COLUMN code_verifier TEXT"))
     return engine
 
 def get_session(engine):
