@@ -1,17 +1,20 @@
+import json
 import re
 import time
 from urllib.parse import urlencode
 
 import streamlit as st
+import streamlit.components.v1 as components
 import io
 import zipfile
 from core.services import PolicyService, COIService
 from core.telemetry import TelemetryService, log_event, new_correlation_id
 from core.database import get_session
 from core.gmail_service import (
-    GMAIL_DRAFTS_URL,
     GmailDraftError,
+    build_gmail_draft_compose_url,
     create_gmail_draft,
+    extract_draft_message_id,
 )
 from modules.coi import COIGenerator, append_coi_holder, load_coi_holders
 from modules.coi.holders import COIHolderError
@@ -55,12 +58,10 @@ GL_CUSTOM_FIELD_SPECS = (
 )
 COI_TYPE_OPTIONS = ("Additional Insured", "Certificate Holder", "Lienholder")
 LIENHOLDER_HOLDER_PLACEHOLDER = "[Certificate Holder Name]"
-GMAIL_ATTACHMENT_WARNING = (
+GMAIL_COMPOSE_URL_WARNING = (
     "Gmail opens without the PDF attached — download the COI first, then attach it manually before sending."
 )
-
-
-GMAIL_ATTACHMENT_WARNING = "Gmail drafts created here include the generated PDF as an attachment."
+GMAIL_API_DRAFT_CAPTION = "Gmail drafts created here include the generated PDF as an attachment."
 
 
 def _build_coi_email_subject(insured_name: str) -> str:
@@ -112,6 +113,23 @@ def _gmail_credentials_for_current_user() -> dict | None:
         return None
     credentials = st.session_state.get("gmail_credentials")
     return credentials if isinstance(credentials, dict) and credentials.get("token") else None
+
+
+def _open_gmail_draft(url: str) -> None:
+    """Open a Gmail draft in a new tab, falling back to same-tab navigation."""
+    safe_url = json.dumps(url)
+    components.html(
+        f"""
+        <script>
+          const url = {safe_url};
+          const opened = window.open(url, "_blank", "noopener,noreferrer");
+          if (!opened) {{
+            window.location.href = url;
+          }}
+        </script>
+        """,
+        height=0,
+    )
 
 
 def _render_generated_coi_actions(
@@ -176,8 +194,10 @@ def _render_generated_coi_actions(
                             "attachment_bytes": len(pdf),
                         },
                     )
-                    st.success("Gmail draft created with the COI attached.")
-                    st.link_button("Open Gmail Drafts", GMAIL_DRAFTS_URL)
+                    message_id = extract_draft_message_id(draft)
+                    draft_url = build_gmail_draft_compose_url(message_id)
+                    _open_gmail_draft(draft_url)
+                    st.success("Gmail draft opened with the COI attached.")
                 except GmailDraftError as exc:
                     duration_ms = int((time.perf_counter() - started_at) * 1000)
                     telemetry.record_event(
@@ -209,7 +229,7 @@ def _render_generated_coi_actions(
     oauth_error = st.session_state.pop("gmail_oauth_error", None)
     if oauth_error:
         st.error(oauth_error)
-    st.caption(GMAIL_ATTACHMENT_WARNING)
+    st.caption(GMAIL_API_DRAFT_CAPTION)
 
 
 def _format_vehicle_option(v) -> str:
@@ -956,20 +976,6 @@ def page_create_coi():
                         duration_ms = int((time.perf_counter() - started_at) * 1000)
                         if pdf:
                             st.success("Successfully generated COI!")
-                            dl_col, email_col, _ = st.columns([1, 1, 4], gap="small")
-                            with dl_col:
-                                st.download_button(
-                                    "📥 Download COI PDF",
-                                    data=pdf,
-                                    file_name=_safe_coi_pdf_filename(i_name, h_name),
-                                    mime="application/pdf",
-                                )
-                            with email_col:
-                                _render_gmail_compose_link(
-                                    "✉️ Email COI",
-                                    _build_gmail_compose_url(i_name, h_email),
-                                )
-                            st.caption(GMAIL_ATTACHMENT_WARNING)
                             filename = _safe_coi_pdf_filename(i_name, h_name)
                             st.session_state[f"coi_generated_single_{p.id}"] = {
                                 "pdf": pdf,
@@ -1123,7 +1129,7 @@ def page_create_coi():
                         st.warning("Bulk generation issues:")
                         st.dataframe(failed_rows, hide_index=True, use_container_width=True)
                     if generated_email_links:
-                        st.caption(GMAIL_ATTACHMENT_WARNING)
+                        st.caption(GMAIL_COMPOSE_URL_WARNING)
                         st.markdown("**Email generated COIs:**")
                         for idx, item in enumerate(generated_email_links, start=1):
                             holder_display = item.get("name", "") or f"Holder {idx}"

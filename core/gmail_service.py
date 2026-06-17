@@ -17,7 +17,6 @@ GOOGLE_IDENTITY_SCOPES = (
 )
 GMAIL_COMPOSE_SCOPE = "https://www.googleapis.com/auth/gmail.compose"
 GOOGLE_LOGIN_SCOPES = (*GOOGLE_IDENTITY_SCOPES, GMAIL_COMPOSE_SCOPE)
-GMAIL_DRAFTS_URL = "https://mail.google.com/mail/u/0/#drafts"
 GMAIL_OAUTH_PURPOSE = "gmail_compose"
 GOOGLE_LOGIN_PURPOSE = "google_login"
 
@@ -31,6 +30,25 @@ class GmailOAuthConfig:
 
 class GmailDraftError(RuntimeError):
     """Raised when Gmail draft creation cannot complete."""
+
+
+def build_gmail_draft_compose_url(message_id: str) -> str:
+    """Return a Gmail web URL that opens a specific draft in the compose editor."""
+    safe_id = (message_id or "").strip()
+    if not safe_id:
+        raise GmailDraftError("Gmail draft message id is missing.")
+    return f"https://mail.google.com/mail/#inbox?compose={safe_id}"
+
+
+def extract_draft_message_id(draft: dict[str, Any]) -> str:
+    """Read message.id from a drafts.create API response."""
+    message = draft.get("message")
+    if not isinstance(message, dict):
+        raise GmailDraftError("Gmail draft response did not include a message.")
+    message_id = str(message.get("id") or "").strip()
+    if not message_id:
+        raise GmailDraftError("Gmail draft response did not include a message id.")
+    return message_id
 
 
 def create_draft_body(

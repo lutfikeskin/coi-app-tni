@@ -10,9 +10,11 @@ from core.gmail_service import (
     GmailDraftError,
     GmailOAuthConfig,
     build_authorization_url,
+    build_gmail_draft_compose_url,
     consume_oauth_state,
     create_draft_body,
     create_oauth_state,
+    extract_draft_message_id,
 )
 
 
@@ -116,6 +118,27 @@ def test_oauth_state_expiry_is_rejected(mock_db_session):
             state="state-expired",
             purpose=GOOGLE_LOGIN_PURPOSE,
         )
+
+
+def test_build_gmail_draft_compose_url_uses_message_id():
+    assert (
+        build_gmail_draft_compose_url("abc123")
+        == "https://mail.google.com/mail/#inbox?compose=abc123"
+    )
+
+
+def test_build_gmail_draft_compose_url_rejects_empty_message_id():
+    with pytest.raises(GmailDraftError, match="message id is missing"):
+        build_gmail_draft_compose_url("")
+
+
+def test_extract_draft_message_id_reads_message_id():
+    assert extract_draft_message_id({"message": {"id": "abc123"}}) == "abc123"
+
+
+def test_extract_draft_message_id_rejects_missing_message():
+    with pytest.raises(GmailDraftError, match="did not include a message"):
+        extract_draft_message_id({})
 
 
 def test_create_draft_body_includes_pdf_attachment():
