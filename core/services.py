@@ -1,8 +1,21 @@
 from __future__ import annotations
 
+import json
+import re
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pandas as pd
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
+
+from core.logger import logger
+from core.telemetry import TelemetryService, private_hash
+from utils.naic_utils import get_naic_for_carrier
+from utils.vehicle_utils import refine_vehicle_type, get_vehicle_model_for_display
+
+from .customer_resolver import CustomerResolver
 from .database import (
-    get_session,
     Policy,
     Vehicle,
     Driver,
@@ -13,9 +26,7 @@ from .database import (
     Customer,
     CustomerEntity,
 )
-from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
-from sqlalchemy import func, or_
+from .duplicate_detection import DuplicateDetectionService
 
 EASTERN = ZoneInfo("America/New_York")
 
@@ -29,16 +40,6 @@ def _today_start_utc_naive() -> datetime:
     now_et = datetime.now(EASTERN)
     midnight_et = now_et.replace(hour=0, minute=0, second=0, microsecond=0)
     return midnight_et.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
-from utils.naic_utils import get_naic_for_carrier
-from .coverage_ontology import summarize_auto_liability, format_liability_limit
-from .customer_resolver import CustomerResolver
-from .duplicate_detection import DuplicateDetectionService
-from core.logger import logger
-from utils.vehicle_utils import refine_vehicle_type, get_vehicle_model_for_display
-from core.telemetry import TelemetryService, private_hash
-import pandas as pd
-import json
-import re
 
 ACCOUNT_TYPE_BY_POLICY = {
     "personal_auto": "Personal",
@@ -53,13 +54,13 @@ ACCOUNT_TYPE_BY_POLICY = {
 
 
 def _format_coi_vehicle_label(vehicle) -> str:
-    """Render vehicle for COI descriptions: '[Year Make Model VIN]'."""
+    """Render vehicle for COI descriptions: 'Year Make Model VIN'."""
     year = str(getattr(vehicle, "year", "") or "").strip()
     make = str(getattr(vehicle, "make", "") or "").strip()
     model = get_vehicle_model_for_display(vehicle)
     vin = str(getattr(vehicle, "vin", "") or "").strip()
     parts = [p for p in (year, make, model, vin) if p]
-    return f"[{' '.join(parts)}]" if parts else "[Vehicle]"
+    return " ".join(parts) if parts else "Vehicle"
 
 
 def build_extraction_extras_json(extraction_result: dict) -> str | None:
@@ -950,7 +951,7 @@ class PolicyService:
     def get_carrier_distribution(self):
         """Returns dict of {carrier_name: count} for all policies."""
         results = self.session.query(
-            Policy.carrier_name, func.count(Policy.id)
+            Policy.carrier_name, func.count(Policy.id)  # pylint: disable=not-callable
         ).group_by(Policy.carrier_name).all()
         return {name or "Unknown": count for name, count in results}
 
@@ -1687,7 +1688,7 @@ class COIService:
         
         desc_lines = []
         if p.vehicles:
-            v_str = " ".join([_format_coi_vehicle_label(v) for v in p.vehicles])
+            v_str = ", ".join([_format_coi_vehicle_label(v) for v in p.vehicles])
             desc_lines.append(f"Vehicle List: {v_str}")
             p_data["vehicle_list_str"] = v_str
         if p.drivers:
@@ -1853,7 +1854,7 @@ class UsageService:
     def get_todays_call_count(self) -> int:
         """Returns the number of API calls today (US Eastern time window)."""
         today_start = _today_start_utc_naive()
-        return self.session.query(func.count(ApiUsage.id)).filter(
+        return self.session.query(func.count(ApiUsage.id)).filter(  # pylint: disable=not-callable
             ApiUsage.timestamp >= today_start
         ).scalar() or 0
 

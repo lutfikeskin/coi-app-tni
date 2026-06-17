@@ -6,7 +6,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from .database import Policy
+from core.database import Policy
 
 
 def normalize_policy_number(policy_number: Any) -> str | None:

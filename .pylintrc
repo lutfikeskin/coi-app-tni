@@ -1,0 +1,6 @@
+[MAIN]
+init-hook=import sys; sys.path.insert(0, '.')
+
+[TYPECHECK]
+extension-pkg-allow-list=sqlalchemy
+generated-members=sqlalchemy.sql.functions.*
