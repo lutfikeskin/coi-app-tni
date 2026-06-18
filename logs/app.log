@@ -119,3 +119,82 @@
 2026-06-18 13:51:21 | WARNING  | core.audit:record:146 - Audit event write failed: 'types.SimpleNamespace' object has no attribute 'add'
 2026-06-18 13:51:22 | INFO     | modules.extraction.extraction_assembly:apply_auto_liability_rules:44 - Refactor: Pruning Split limits in favor of CSL.
 2026-06-18 13:51:24 | INFO     | core.telemetry:log_event:168 - {"duration_ms": 0, "event": "unit_test_timing", "status": "success"}
+2026-06-18 14:31:59 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 14:32:00 | WARNING  | core.audit:record:146 - Audit event write failed: 'types.SimpleNamespace' object has no attribute 'add'
+2026-06-18 14:32:00 | ERROR    | modules.coi.generator:generate_coi:298 - Error flattening PDF: no such file: 'pdf'
+2026-06-18 14:32:00 | ERROR    | modules.coi.generator:generate_coi:298 - Error flattening PDF: no such file: 'pdf'
+2026-06-18 14:32:16 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 14:32:18 | ERROR    | modules.coi.generator:generate_coi:298 - Error flattening PDF: no such file: 'pdf'
+2026-06-18 14:32:18 | ERROR    | modules.coi.generator:generate_coi:298 - Error flattening PDF: no such file: 'pdf'
+2026-06-18 14:32:22 | WARNING  | core.audit:record:146 - Audit event write failed: 'types.SimpleNamespace' object has no attribute 'add'
+2026-06-18 14:32:23 | INFO     | modules.extraction.extraction_assembly:apply_auto_liability_rules:44 - Refactor: Pruning Split limits in favor of CSL.
+2026-06-18 14:32:24 | INFO     | core.telemetry:log_event:168 - {"duration_ms": 0, "event": "unit_test_timing", "status": "success"}
+2026-06-18 14:33:37 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 14:36:22 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 14:38:28 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 14:38:56 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 14:39:40 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "batch_6fe809f1fe9d", "event": "extraction_batch_started", "metadata": {"force_refresh": false, "parallel": false, "total_files": 1}, "status": "started"}
+2026-06-18 14:39:40 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_a9b4185a9f57", "event": "extraction_started", "metadata": {"file_hash": "06132ac11359", "force_refresh": false, "mode": "manual", "page_count": 1, "user_policy_type": "commercial_auto"}, "status": "started"}
+2026-06-18 14:39:40 | INFO     | modules.extraction.pipeline:run:138 - Uploading to Gemini File API...
+2026-06-18 14:39:43 | INFO     | modules.extraction.pipeline:run:142 - File uploaded: files/oepv2u6fy123
+2026-06-18 14:39:44 | WARNING  | modules.extraction.gemini_transport:create_cache:52 - Failed to create cache: 400 INVALID_ARGUMENT. {'error': {'code': 400, 'message': 'Cached content is too small. total_token_count=574, min_total_token_count=1024', 'status': 'INVALID_ARGUMENT'}}. Falling back to standard upload.
+2026-06-18 14:39:44 | INFO     | modules.extraction.pipeline:run:179 - User-selected policy type: commercial_auto; classifier skipped (document_type=memorandum, source=text_hint)
+2026-06-18 14:39:44 | INFO     | modules.extraction.pipeline:run:278 - Document taxonomy route: coi_summary
+2026-06-18 14:39:47 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_a9b4185a9f57", "duration_ms": 3151, "event": "llm_usage", "metadata": {"cached_tokens": 0, "input_tokens": 1862, "model": "gemini-3.1-flash-lite", "output_tokens": 655, "request_type": "coi_summary", "retries": 0}, "status": "success"}
+2026-06-18 14:39:47 | INFO     | modules.extraction.pipeline:run:389 - Policy Classified: commercial_auto (high)
+2026-06-18 14:39:47 | INFO     | core.variant_tracker:check_and_record:122 - VARIANT TRACKER: [new_carrier] unknown / memorandum / commercial_auto (key: 97f8203f5a1da30becc8b0ee...)
+2026-06-18 14:39:49 | DEBUG    | modules.extraction.extraction_local_cache:save:55 - CACHE SAVED: v_auto_a1fef12b_manual_commercial_auto_97f8203f5a1da30becc8b0ee41fd6aa0918be2dd45068d97d826b871466b2a4c
+2026-06-18 14:39:49 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_a9b4185a9f57", "duration_ms": 8950, "event": "extraction_completed", "metadata": {"confidence": "high", "document_type": "memorandum", "file_hash": "06132ac11359", "policy_type": "commercial_auto", "source": "api", "variant_status": "new_carrier"}, "status": "success"}
+2026-06-18 14:39:49 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "batch_6fe809f1fe9d", "duration_ms": 9084, "event": "extraction_batch_summary", "metadata": {"cache_hits": 0, "failures": 0, "parallel": false, "retries": 0, "successes": 1, "total_files": 1}, "status": "success"}
+2026-06-18 14:51:16 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 14:51:16 | WARNING  | core.audit:record:146 - Audit event write failed: 'types.SimpleNamespace' object has no attribute 'add'
+2026-06-18 14:51:16 | ERROR    | modules.coi.generator:generate_coi:298 - Error flattening PDF: no such file: 'pdf'
+2026-06-18 14:51:16 | ERROR    | modules.coi.generator:generate_coi:298 - Error flattening PDF: no such file: 'pdf'
+2026-06-18 14:51:57 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 14:54:43 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 14:54:56 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 14:54:57 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 14:54:58 | WARNING  | core.audit:record:146 - Audit event write failed: 'types.SimpleNamespace' object has no attribute 'add'
+2026-06-18 14:54:58 | ERROR    | modules.coi.generator:generate_coi:298 - Error flattening PDF: no such file: 'pdf'
+2026-06-18 14:54:58 | ERROR    | modules.coi.generator:generate_coi:298 - Error flattening PDF: no such file: 'pdf'
+2026-06-18 14:57:29 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 14:57:29 | WARNING  | core.audit:record:146 - Audit event write failed: 'types.SimpleNamespace' object has no attribute 'add'
+2026-06-18 14:57:39 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 14:59:21 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 15:00:02 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 15:01:32 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 15:03:19 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 15:05:11 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 15:06:22 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 15:08:59 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 15:09:00 | WARNING  | core.audit:record:146 - Audit event write failed: 'types.SimpleNamespace' object has no attribute 'add'
+2026-06-18 15:30:47 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 15:35:21 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 15:35:21 | WARNING  | core.audit:record:146 - Audit event write failed: 'types.SimpleNamespace' object has no attribute 'add'
+2026-06-18 15:35:22 | ERROR    | modules.coi.generator:generate_coi:298 - Error flattening PDF: no such file: 'pdf'
+2026-06-18 15:35:22 | ERROR    | modules.coi.generator:generate_coi:298 - Error flattening PDF: no such file: 'pdf'
+2026-06-18 15:47:46 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 15:47:47 | WARNING  | core.audit:record:146 - Audit event write failed: 'types.SimpleNamespace' object has no attribute 'add'
+2026-06-18 15:47:47 | ERROR    | modules.coi.generator:generate_coi:298 - Error flattening PDF: no such file: 'pdf'
+2026-06-18 15:47:47 | ERROR    | modules.coi.generator:generate_coi:298 - Error flattening PDF: no such file: 'pdf'
+2026-06-18 15:52:53 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 15:52:54 | WARNING  | core.audit:record:146 - Audit event write failed: 'types.SimpleNamespace' object has no attribute 'add'
+2026-06-18 15:54:12 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 16:04:02 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 16:04:03 | WARNING  | core.audit:record:146 - Audit event write failed: 'types.SimpleNamespace' object has no attribute 'add'
+2026-06-18 16:04:03 | ERROR    | modules.coi.generator:generate_coi:298 - Error flattening PDF: no such file: 'pdf'
+2026-06-18 16:04:03 | ERROR    | modules.coi.generator:generate_coi:298 - Error flattening PDF: no such file: 'pdf'
+2026-06-18 16:04:44 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 16:07:51 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 16:07:52 | ERROR    | modules.coi.generator:generate_coi:298 - Error flattening PDF: no such file: 'pdf'
+2026-06-18 16:08:05 | ERROR    | modules.coi.generator:generate_coi:298 - Error flattening PDF: no such file: 'pdf'
+2026-06-18 16:08:06 | ERROR    | modules.coi.generator:generate_coi:298 - Error flattening PDF: no such file: 'pdf'
+2026-06-18 16:08:06 | ERROR    | modules.coi.generator:generate_coi:298 - Error flattening PDF: no such file: 'pdf'
+2026-06-18 16:08:06 | ERROR    | modules.coi.generator:generate_coi:298 - Error flattening PDF: no such file: 'pdf'
+2026-06-18 16:10:49 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 16:10:49 | ERROR    | modules.coi.generator:generate_coi:301 - Error flattening PDF: no such file: 'pdf'
+2026-06-18 16:10:49 | ERROR    | modules.coi.generator:generate_coi:301 - Error flattening PDF: no such file: 'pdf'
+2026-06-18 16:10:50 | ERROR    | modules.coi.generator:generate_coi:301 - Error flattening PDF: no such file: 'pdf'
+2026-06-18 16:13:06 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 16:14:55 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 16:14:56 | INFO     | core.telemetry:log_event:168 - {"duration_ms": 0, "event": "unit_test_timing", "status": "success"}

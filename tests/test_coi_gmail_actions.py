@@ -304,3 +304,53 @@ def test_gmail_audit_uses_draft_failed_on_failure(monkeypatch):
         )
     ]
     assert session.closed is True
+
+
+def test_single_preview_panel_shows_validation_before_viewer(monkeypatch):
+    viewer_calls = []
+    monkeypatch.setattr(create_coi, "pdf_viewer", lambda **kwargs: viewer_calls.append(kwargs))
+    monkeypatch.setattr(create_coi, "_render_generated_coi_actions_fragment", lambda **kwargs: None)
+    monkeypatch.setattr(create_coi.st, "markdown", lambda *args, **kwargs: None)
+    monkeypatch.setattr(create_coi.st, "subheader", lambda *args, **kwargs: None)
+    monkeypatch.setattr(create_coi.st, "error", lambda *args, **kwargs: None)
+    monkeypatch.setattr(create_coi.st, "warning", lambda *args, **kwargs: None)
+    monkeypatch.setattr(create_coi.st, "info", lambda *args, **kwargs: None)
+
+    create_coi._render_single_preview_panel(
+        policy_id=42,
+        insured_name="Insured",
+        recipient_email="holder@example.com",
+        holder_name="Holder",
+        errors=["Holder Name is required."],
+        warnings=[],
+        pdf=b"pdf",
+        filename="coi.pdf",
+        generation_error=None,
+    )
+
+    assert viewer_calls == []
+
+
+def test_single_preview_panel_renders_viewer_when_valid(monkeypatch):
+    viewer_calls = []
+    monkeypatch.setattr(create_coi, "pdf_viewer", lambda **kwargs: viewer_calls.append(kwargs))
+    monkeypatch.setattr(create_coi, "_render_generated_coi_actions_fragment", lambda **kwargs: None)
+    monkeypatch.setattr(create_coi.st, "markdown", lambda *args, **kwargs: None)
+    monkeypatch.setattr(create_coi.st, "subheader", lambda *args, **kwargs: None)
+    monkeypatch.setattr(create_coi.st, "success", lambda *args, **kwargs: None)
+    monkeypatch.setattr(create_coi.st, "caption", lambda *args, **kwargs: None)
+
+    create_coi._render_single_preview_panel(
+        policy_id=42,
+        insured_name="Insured",
+        recipient_email="holder@example.com",
+        holder_name="Holder",
+        errors=[],
+        warnings=[],
+        pdf=b"%PDF-1.4 test",
+        filename="COI - Insured - Holder.pdf",
+        generation_error=None,
+    )
+
+    assert len(viewer_calls) == 1
+    assert viewer_calls[0]["input"] == b"%PDF-1.4 test"

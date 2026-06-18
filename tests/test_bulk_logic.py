@@ -105,9 +105,53 @@ def test_gl_acord_indicators_helper():
         "GL_CoverageIndicator": "/1",
         "GL_OccurrenceIndicator": "/1",
         "GL_AggregatePerPolicyIndicator": "/1",
-        "SubrWvd_GL": "N",
     }
     assert _gl_acord_indicators(False) == {}
+
+
+def _addl_subr_widget_values(pdf_bytes: bytes) -> dict[str, object]:
+    import fitz
+
+    targets = {
+        "addl_gl": "CertificateOfInsurance_GeneralLiability_AdditionalInsuredCode_A[0]",
+        "addl_auto": "CertificateOfInsurance_AutomobileLiability_AdditionalInsuredCode_A[0]",
+        "addl_other": "CertificateOfInsurance_OtherPolicy_AdditionalInsuredCode_A[0]",
+        "subr_gl": "Policy_GeneralLiability_SubrogationWaivedCode_A[0]",
+        "subr_auto": "Policy_AutomobileLiability_SubrogationWaivedCode_A[0]",
+        "subr_other": "OtherPolicy_SubrogationWaivedCode_A[0]",
+    }
+    values: dict[str, object] = {}
+    doc = fitz.open("pdf", pdf_bytes)
+    for page in doc:
+        for widget in page.widgets():
+            name = widget.field_name or ""
+            for key, suffix in targets.items():
+                if name == suffix or name.endswith(suffix):
+                    values[key] = widget.field_value
+    doc.close()
+    return values
+
+
+def test_unselected_coverages_leave_addl_and_subr_blank():
+    gen = COIGenerator(template_path="data/COI Example.pdf")
+    pdf = _generate_coi_without_flatten(
+        gen,
+        _base_policy(
+            has_general_liability=True,
+            has_auto_liability=False,
+            has_cargo=False,
+            cargo_limit="",
+        ),
+        _base_holder(),
+    )
+    values = _addl_subr_widget_values(pdf)
+
+    assert values["addl_gl"] == "Y"
+    assert values["subr_gl"] == "N"
+    assert values.get("addl_auto") in (None, "")
+    assert values.get("subr_auto") in (None, "")
+    assert values.get("addl_other") in (None, "")
+    assert values.get("subr_other") in (None, "")
 
 
 def test_gl_checkboxes_and_subr_wvd_when_gl_selected():

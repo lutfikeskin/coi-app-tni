@@ -51,7 +51,7 @@ st.set_page_config(
 
 def load_css(file_name):
     if os.path.exists(file_name):
-        with open(file_name) as f:
+        with open(file_name, encoding="utf-8") as f:
             st.markdown(f'<style>{f.read()}</style>', unsafe_allow_html=True)
 
 load_css("assets/style.css")

@@ -80,15 +80,45 @@ img {
   image-rendering: crisp-edges;
 }
 
-/* Custom Blue Expander Header */
+/* Custom Blue Expander Header — coverage GL custom only when needed */
 div[data-testid="stExpander"] summary p {
     color: #005aa9 !important;
     font-weight: 600;
-    font-size: 1.1rem;
+    font-size: 0.95rem;
 }
 
 div[data-testid="stExpander"] {
     border: 1px solid #e0e0e0;
     border-radius: 8px;
     background-color: white;
+}
+
+.coi-preview-sticky {
+  position: sticky;
+  top: 0.75rem;
+  z-index: 1;
+  background: #f8f9fa;
+  padding-bottom: 0.5rem;
+}
+
+/* COI Create: tiny reset-from-policy icon beside section headings */
+button[title="Reset from policy"] {
+  min-height: 1.25rem !important;
+  height: 1.25rem !important;
+  width: 1.25rem !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: none !important;
+  background: transparent !important;
+  color: #8b95a1 !important;
+  box-shadow: none !important;
+}
+
+button[title="Reset from policy"]:hover {
+  color: #005aa9 !important;
+  background: rgba(0, 90, 169, 0.08) !important;
+}
+
+button[title="Reset from policy"] [data-testid="stIconMaterial"] {
+  font-size: 0.95rem !important;
 }

@@ -6,14 +6,13 @@ from core.logger import logger
 
 
 def _gl_acord_indicators(has_gl: bool) -> dict[str, str]:
-    """ACORD GL row checkboxes and SUBR WVD when general liability is selected."""
+    """ACORD GL row checkboxes when general liability is selected."""
     if not has_gl:
         return {}
     return {
         "GL_CoverageIndicator": "/1",
         "GL_OccurrenceIndicator": "/1",
         "GL_AggregatePerPolicyIndicator": "/1",
-        "SubrWvd_GL": "N",
     }
 
 
@@ -258,6 +257,10 @@ class COIGenerator:
                 "AddlInsd_Auto": addl_y if has_auto else "",
                 "AddlInsd_Other": addl_y if (has_cargo or has_comp_coll) else "",
                 "AddlInsd_Excess": "",
+                # SUBR WVD column — "N" when coverage is selected; blank when omitted.
+                "SubrWvd_GL": "N" if has_gl else "",
+                "SubrWvd_Auto": "N" if has_auto else "",
+                "SubrWvd_Other": "N" if (has_cargo or has_comp_coll) else "",
                 **_gl_acord_indicators(has_gl),
             }
             

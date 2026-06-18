@@ -14,6 +14,8 @@
     "GL_OccurrenceIndicator": "F[0].P1[0].GeneralLiability_OccurrenceIndicator_A[0]",
     "GL_AggregatePerPolicyIndicator": "F[0].P1[0].GeneralLiability_GeneralAggregate_LimitAppliesPerPolicyIndicator_A[0]",
     "SubrWvd_GL": "F[0].P1[0].Policy_GeneralLiability_SubrogationWaivedCode_A[0]",
+    "SubrWvd_Auto": "F[0].P1[0].Policy_AutomobileLiability_SubrogationWaivedCode_A[0]",
+    "SubrWvd_Other": "F[0].P1[0].OtherPolicy_SubrogationWaivedCode_A[0]",
     "PolicyNumber_Auto": "F[0].P1[0].Policy_AutomobileLiability_PolicyNumberIdentifier_A[0]",
     "EffectiveDate_Auto": "F[0].P1[0].Policy_AutomobileLiability_EffectiveDate_A[0]",
     "ExpirationDate_Auto": "F[0].P1[0].Policy_AutomobileLiability_ExpirationDate_A[0]",

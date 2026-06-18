@@ -2,9 +2,12 @@ import hashlib
 import pickle
 import re
 import time
+from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlencode
 
 import streamlit as st
+from streamlit_pdf_viewer import pdf_viewer
 import io
 import zipfile
 from core.services import PolicyService, COIService
@@ -229,104 +232,102 @@ def _render_generated_coi_actions(
     recipient_email: str,
     key_suffix: str,
 ) -> None:
-    dl_col, email_col, _ = st.columns([1, 1, 4], gap="small")
-    with dl_col:
-        st.download_button(
-            "Download COI",
-            data=pdf,
-            file_name=filename,
-            mime="application/pdf",
-            key=f"download_coi_{key_suffix}",
-            on_click=_record_coi_download,
-            args=(policy_id, "single_pdf"),
-        )
+    st.download_button(
+        "Download COI",
+        data=pdf,
+        file_name=filename,
+        mime="application/pdf",
+        key=f"download_coi_{key_suffix}",
+        on_click=_record_coi_download,
+        args=(policy_id, "single_pdf"),
+    )
 
     draft_url_key = f"gmail_draft_url_{key_suffix}"
     error_key = f"gmail_draft_error_{key_suffix}"
-    with email_col:
-        credentials = _gmail_credentials_for_current_user()
-        sender_email = st.session_state.get("current_app_user_email", "")
-        if credentials:
-            draft_url = st.session_state.get(draft_url_key)
-            if draft_url:
-                st.link_button(
-                    "Open Gmail draft",
-                    draft_url,
-                    type="primary",
-                    key=f"open_gmail_draft_{key_suffix}",
+    credentials = _gmail_credentials_for_current_user()
+    sender_email = st.session_state.get("current_app_user_email", "")
+    if credentials:
+        draft_url = st.session_state.get(draft_url_key)
+        if draft_url:
+            st.link_button(
+                "Open Gmail draft",
+                draft_url,
+                type="primary",
+                key=f"open_gmail_draft_{key_suffix}",
+            )
+        st.caption(GMAIL_API_DRAFT_CAPTION)
+        if st.button("Email COI", key=f"create_gmail_draft_{key_suffix}"):
+            run_id = new_correlation_id("gmail")
+            started_at = time.perf_counter()
+            try:
+                draft = create_gmail_draft(
+                    credentials_info=credentials,
+                    sender_email=sender_email,
+                    to=_normalize_email_recipients(recipient_email),
+                    subject=_build_coi_email_subject(insured_name),
+                    body_text=_build_coi_email_body(insured_name),
+                    attachment_bytes=pdf,
+                    attachment_filename=filename,
                 )
-            if st.button("Email COI", key=f"create_gmail_draft_{key_suffix}"):
-                run_id = new_correlation_id("gmail")
-                started_at = time.perf_counter()
-                try:
-                    draft = create_gmail_draft(
-                        credentials_info=credentials,
-                        sender_email=sender_email,
-                        to=_normalize_email_recipients(recipient_email),
-                        subject=_build_coi_email_subject(insured_name),
-                        body_text=_build_coi_email_body(insured_name),
-                        attachment_bytes=pdf,
-                        attachment_filename=filename,
-                    )
-                    message_id = extract_draft_message_id(draft)
-                    draft_url = build_gmail_draft_compose_url(
-                        message_id,
-                        st.session_state.get("gmail_authorized_email", ""),
-                    )
-                    st.session_state[draft_url_key] = draft_url
-                    duration_ms = int((time.perf_counter() - started_at) * 1000)
-                    _record_gmail_draft_event(
-                        telemetry,
-                        "gmail_coi_draft_created",
-                        category="gmail",
-                        status="success",
-                        correlation_id=run_id,
-                        object_type="policy",
-                        object_id=policy_id,
-                        duration_ms=duration_ms,
-                        metadata={
-                            "draft_id": draft.get("id"),
-                            "attachment_bytes": len(pdf),
-                        },
-                    )
-                    log_event(
-                        "gmail_coi_draft_created",
-                        correlation_id=run_id,
-                        status="success",
-                        duration_ms=duration_ms,
-                        metadata={
-                            "policy_id": policy_id,
-                            "attachment_bytes": len(pdf),
-                        },
-                    )
-                    st.rerun()
-                except GmailDraftError as exc:
-                    invalidate_gmail_service_cache(st.session_state)
-                    duration_ms = int((time.perf_counter() - started_at) * 1000)
-                    st.session_state[error_key] = str(exc)
-                    _record_gmail_draft_event(
-                        telemetry,
-                        "gmail_coi_draft_created",
-                        category="gmail",
-                        status="failure",
-                        correlation_id=run_id,
-                        object_type="policy",
-                        object_id=policy_id,
-                        duration_ms=duration_ms,
-                        message=str(exc),
-                    )
-                    log_event(
-                        "gmail_coi_draft_created",
-                        level="error",
-                        correlation_id=run_id,
-                        status="failure",
-                        duration_ms=duration_ms,
-                        message=str(exc),
-                        metadata={"policy_id": policy_id},
-                    )
-        else:
-            st.button("Email COI", key=f"email_coi_missing_auth_{key_suffix}", disabled=True)
-            st.caption("Sign in with Google again to email COIs.")
+                message_id = extract_draft_message_id(draft)
+                draft_url = build_gmail_draft_compose_url(
+                    message_id,
+                    st.session_state.get("gmail_authorized_email", ""),
+                )
+                st.session_state[draft_url_key] = draft_url
+                duration_ms = int((time.perf_counter() - started_at) * 1000)
+                _record_gmail_draft_event(
+                    telemetry,
+                    "gmail_coi_draft_created",
+                    category="gmail",
+                    status="success",
+                    correlation_id=run_id,
+                    object_type="policy",
+                    object_id=policy_id,
+                    duration_ms=duration_ms,
+                    metadata={
+                        "draft_id": draft.get("id"),
+                        "attachment_bytes": len(pdf),
+                    },
+                )
+                log_event(
+                    "gmail_coi_draft_created",
+                    correlation_id=run_id,
+                    status="success",
+                    duration_ms=duration_ms,
+                    metadata={
+                        "policy_id": policy_id,
+                        "attachment_bytes": len(pdf),
+                    },
+                )
+                st.rerun()
+            except GmailDraftError as exc:
+                invalidate_gmail_service_cache(st.session_state)
+                duration_ms = int((time.perf_counter() - started_at) * 1000)
+                st.session_state[error_key] = str(exc)
+                _record_gmail_draft_event(
+                    telemetry,
+                    "gmail_coi_draft_created",
+                    category="gmail",
+                    status="failure",
+                    correlation_id=run_id,
+                    object_type="policy",
+                    object_id=policy_id,
+                    duration_ms=duration_ms,
+                    message=str(exc),
+                )
+                log_event(
+                    "gmail_coi_draft_created",
+                    level="error",
+                    correlation_id=run_id,
+                    status="failure",
+                    duration_ms=duration_ms,
+                    message=str(exc),
+                    metadata={"policy_id": policy_id},
+                )
+    else:
+        st.button("Email COI", key=f"email_coi_missing_auth_{key_suffix}", disabled=True)
+        st.caption("Sign in with Google again to email COIs.")
 
     draft_error = st.session_state.pop(error_key, None)
     if draft_error:
@@ -339,7 +340,6 @@ def _render_generated_coi_actions(
     oauth_error = st.session_state.pop("gmail_oauth_error", None)
     if oauth_error:
         st.error(oauth_error)
-    st.caption(GMAIL_API_DRAFT_CAPTION)
 
 
 @st.fragment
@@ -571,8 +571,885 @@ def _render_validation_summary(errors: list[str], warnings: list[str]) -> None:
         st.warning("Review before generating:\n" + "\n".join(f"- {w}" for w in warnings))
 
 
+@dataclass
+class HolderFormState:
+    coi_type: str
+    selected_vehicle_objs: list[Any]
+    h_name: str = ""
+    h_addr: str = ""
+    h_city: str = ""
+    h_state: str = ""
+    h_zip: str = ""
+    h_email: str = ""
+    h_desc: str = ""
+    h_desc_font_size: int = 8
+    selected_companies: list[str] | None = None
+
+
+@dataclass
+class InsuredFormState:
+    i_name: str
+    i_addr: str
+    i_city: str
+    i_state: str
+    i_zip: str
+    i_naic: str
+    i_insurer_name: str
+
+
+@dataclass
+class CoverageFormState:
+    ui_has_gl: bool
+    gl_limits_choice: str
+    gl_custom_values: dict[str, str]
+    ui_has_auto: bool
+    auto_limit: str
+    ui_has_cargo: bool
+    cargo_limit: str
+    cargo_deductible: str
+    comp_deductible: str
+    coll_deductible: str
+
+
+def _apply_holder_to_session(holder: dict) -> None:
+    st.session_state["h_name"] = holder.get("name", "")
+    st.session_state["h_addr"] = holder.get("address", "")
+    st.session_state["h_city"] = holder.get("city", "")
+    st.session_state["h_state"] = holder.get("state", "")
+    st.session_state["h_zip"] = holder.get("zip", "")
+    st.session_state["h_email"] = holder.get("email", "")
+
+
+def _ensure_coi_companies_loaded() -> None:
+    if "coi_companies" in st.session_state:
+        return
+    try:
+        st.session_state.coi_companies = load_coi_holders()
+    except COIHolderError as exc:
+        st.session_state.coi_companies = {}
+        st.error(f"Could not load COI holder library: {exc}")
+    except Exception as exc:
+        st.session_state.coi_companies = {}
+        st.error(f"Could not load COI holder library: {exc}")
+
+
+def _sync_policy_change(p) -> None:
+    prev_id = st.session_state.get("coi_last_policy_id")
+    if prev_id is not None and prev_id != p.id:
+        _reset_coi_holder_session()
+        for suffix in (
+            "coi_desc_area_",
+            "coi_desc_bulk_",
+            "coi_type_",
+            "coi_lien_vehicles_",
+            "coi_desc_state_",
+            "coi_desc_state_bulk_",
+            "coi_gl_limits_",
+            "coi_auto_limit_",
+            "coi_cargo_limit_",
+            "coi_cargo_ded_",
+            "coi_comp_ded_",
+            "coi_coll_ded_",
+        ):
+            old_key = f"{suffix}{prev_id}"
+            if old_key in st.session_state:
+                del st.session_state[old_key]
+        for field_key, _, _, _ in GL_CUSTOM_FIELD_SPECS:
+            old_custom = f"coi_gl_custom_{field_key}_{prev_id}"
+            if old_custom in st.session_state:
+                del st.session_state[old_custom]
+        for field_name in _insured_widget_keys(prev_id).values():
+            st.session_state.pop(field_name, None)
+    st.session_state["coi_last_policy_id"] = p.id
+
+
+def _insured_widget_keys(policy_id: int) -> dict[str, str]:
+    return {
+        "name": f"coi_insured_name_{policy_id}",
+        "addr": f"coi_insured_addr_{policy_id}",
+        "city": f"coi_insured_city_{policy_id}",
+        "state": f"coi_insured_state_{policy_id}",
+        "zip": f"coi_insured_zip_{policy_id}",
+        "naic": f"coi_insured_naic_{policy_id}",
+        "insurer": f"coi_insured_insurer_{policy_id}",
+    }
+
+
+def _insured_default_values(p, base_p_data: dict, keys: dict[str, str]) -> dict[str, str]:
+    return {
+        keys["name"]: p.insured_name or "",
+        keys["addr"]: p.insured_address or "",
+        keys["city"]: p.insured_city or "",
+        keys["state"]: p.insured_state_code or "",
+        keys["zip"]: p.insured_zip or "",
+        keys["naic"]: p.naic_number or get_naic_for_carrier(p.carrier_name) or "",
+        keys["insurer"]: base_p_data.get("carrier_name") or "",
+    }
+
+
+def _ensure_insured_widgets(p, base_p_data: dict, keys: dict[str, str]) -> None:
+    for widget_key, default_value in _insured_default_values(p, base_p_data, keys).items():
+        if widget_key not in st.session_state:
+            st.session_state[widget_key] = default_value
+
+
+def _apply_insured_defaults(p, base_p_data: dict, keys: dict[str, str]) -> None:
+    for widget_key, default_value in _insured_default_values(p, base_p_data, keys).items():
+        st.session_state[widget_key] = default_value
+
+
+def _policy_reset_button(*, key: str, help_text: str = "Reset from policy") -> bool:
+    return st.button(
+        "",
+        key=key,
+        help=help_text,
+        type="tertiary",
+        icon=":material/restore:",
+        use_container_width=False,
+    )
+
+
+def _render_section_heading(
+    title: str,
+    *,
+    reset_key: str | None = None,
+    use_subheader: bool = True,
+) -> bool:
+    if not reset_key:
+        if use_subheader:
+            st.subheader(title)
+        else:
+            st.markdown(f"**{title}**")
+        return False
+
+    title_col, reset_col = st.columns([1, 0.04], gap="small", vertical_alignment="center")
+    with title_col:
+        if use_subheader:
+            st.subheader(title)
+        else:
+            st.markdown(f"**{title}**")
+    with reset_col:
+        return _policy_reset_button(key=reset_key)
+    return False
+
+
+def _read_insured_form_state(keys: dict[str, str]) -> InsuredFormState:
+    return InsuredFormState(
+        i_name=st.session_state.get(keys["name"], ""),
+        i_addr=st.session_state.get(keys["addr"], ""),
+        i_city=st.session_state.get(keys["city"], ""),
+        i_state=st.session_state.get(keys["state"], ""),
+        i_zip=st.session_state.get(keys["zip"], ""),
+        i_naic=st.session_state.get(keys["naic"], ""),
+        i_insurer_name=st.session_state.get(keys["insurer"], ""),
+    )
+
+
+def _render_insured_fields(keys: dict[str, str]) -> None:
+    ic1, ic2 = st.columns(2)
+    with ic1:
+        st.text_input("Insured Name", key=keys["name"])
+        st.text_input("Insured Address", key=keys["addr"])
+        st.text_input("Insured City", key=keys["city"])
+    with ic2:
+        st.text_input("Insured State", key=keys["state"])
+        st.text_input("Insured Zip", key=keys["zip"])
+        st.text_input("Insurer NAIC #", key=keys["naic"])
+        st.text_input(
+            "Insurer Legal Name",
+            key=keys["insurer"],
+            help="Uses underwriter/legal entity when available; carrier brand remains searchable in the database.",
+        )
+
+
+def _render_add_holder_form() -> None:
+    with st.form("add_coi_holder", clear_on_submit=True):
+        new_name = st.text_input("Holder Name *")
+        new_addr = st.text_input("Address")
+        nc1, nc2 = st.columns(2)
+        with nc1:
+            new_city = st.text_input("City")
+            new_state = st.text_input("State")
+        with nc2:
+            new_zip = st.text_input("Zip")
+            new_email = st.text_input("Email (optional)")
+        save_holder = st.form_submit_button("Save to holder library", type="primary")
+    if save_holder:
+        try:
+            saved = append_coi_holder(
+                name=new_name,
+                address=new_addr,
+                city=new_city,
+                state=new_state,
+                zip_code=new_zip,
+                email=new_email,
+            )
+            st.session_state.coi_companies = load_coi_holders()
+            st.session_state["selected_coi_company"] = saved["name"]
+            _apply_holder_to_session(saved)
+            st.success(f"Saved '{saved['name']}' to holder library.")
+            st.rerun()
+        except (COIHolderError, ValueError) as exc:
+            st.error(str(exc))
+        except Exception as exc:
+            st.error(f"Could not save holder: {exc}")
+
+
+def _render_add_holder_popover(*, button_key: str) -> None:
+    with st.popover("Add new holder", use_container_width=True, key=button_key):
+        _render_add_holder_form()
+
+
+def _render_desc_font_control(font_key: str) -> int:
+    if font_key not in st.session_state or int(st.session_state[font_key]) < 6:
+        st.session_state[font_key] = 8
+    return st.select_slider(
+        "Description font size (pt)",
+        options=[6, 7, 8, 9, 10],
+        key=font_key,
+    )
+
+
+def _render_operations_description(
+    *,
+    p,
+    coi_service: COIService,
+    coi_type: str,
+    selected_vehicle_objs: list[Any],
+    desc_key: str,
+    desc_state_key: str,
+    holder_name: str,
+    label: str,
+    reset_key: str,
+) -> str:
+    current_desc_state = (
+        coi_type,
+        tuple(v.id for v in selected_vehicle_objs),
+        holder_name or "",
+    )
+    if (
+        desc_key not in st.session_state
+        or st.session_state.get(desc_state_key) != current_desc_state
+    ):
+        st.session_state[desc_key] = _build_default_desc(
+            coi_service,
+            p,
+            coi_type,
+            selected_vehicle_objs,
+            holder_name,
+        )
+        st.session_state[desc_state_key] = current_desc_state
+
+    if _render_section_heading(label, reset_key=reset_key, use_subheader=False):
+        st.session_state[desc_key] = _build_default_desc(
+            coi_service,
+            p,
+            coi_type,
+            selected_vehicle_objs,
+            holder_name,
+        )
+        st.session_state[desc_state_key] = current_desc_state
+        st.rerun()
+
+    return st.text_area(
+        label,
+        height=150,
+        key=desc_key,
+        label_visibility="collapsed",
+    )
+
+
+def _render_policy_toolbar(
+    options: dict[str, Any],
+) -> tuple[Any, bool] | None:
+    keys = list(options.keys())
+    col_sel, col_mode = st.columns([4, 1], vertical_alignment="bottom")
+    with col_sel:
+        selected_key = st.selectbox(
+            "Select Policy",
+            options=keys,
+            key="coi_policy_pick",
+            help="Type in the dropdown to filter by policy number or insured name.",
+        )
+    with col_mode:
+        mode = st.segmented_control(
+            "Mode",
+            options=["Single", "Bulk"],
+            default="Single",
+            key="coi_generation_mode",
+            help="Single mode shows a live PDF preview. Bulk generates a ZIP for many holders.",
+        )
+    if not selected_key:
+        return None
+    return options[selected_key], mode == "Bulk"
+
+
+def _render_holder_section(
+    *,
+    p,
+    coi_service: COIService,
+    bulk_mode: bool,
+) -> HolderFormState:
+    st.subheader("Certificate Holder Details")
+    coi_type_key = f"coi_type_{p.id}"
+    coi_type = st.radio(
+        "COI Type",
+        options=COI_TYPE_OPTIONS,
+        horizontal=True,
+        key=coi_type_key,
+        help=(
+            "Additional Insured: standard COI. "
+            "Certificate Holder: drops the 'also listed as additional insured' clause and clears the ADDL INSD column. "
+            "Lienholder: pick covered vehicles and replace Cargo with Comp/Coll deductibles."
+        ),
+    )
+
+    selected_vehicle_objs: list[Any] = []
+    if coi_type == "Lienholder":
+        policy_vehicles = list(p.vehicles or [])
+        if not policy_vehicles:
+            st.warning("This policy has no vehicles to list as Loss Payee items.")
+        veh_options = {_format_vehicle_option(v): v for v in policy_vehicles}
+        selected_labels = st.multiselect(
+            "Vehicles covered by Loss Payee clause",
+            options=list(veh_options.keys()),
+            key=f"coi_lien_vehicles_{p.id}",
+        )
+        selected_vehicle_objs = [veh_options[lbl] for lbl in selected_labels if lbl in veh_options]
+
+    _ensure_coi_companies_loaded()
+    company_options = sorted(list(st.session_state.coi_companies.keys()))
+
+    if not bulk_mode:
+        company_options_single = ["None"] + company_options
+
+        def on_company_select():
+            selected = st.session_state.get("selected_coi_company")
+            if selected and selected != "None":
+                comp_data = st.session_state.coi_companies.get(selected, {})
+                _apply_holder_to_session(comp_data)
+
+        holder_top_l, holder_top_r = st.columns([65, 45], vertical_alignment="bottom")
+        with holder_top_l:
+            st.selectbox(
+                "Quick fill from holder library",
+                options=company_options_single,
+                key="selected_coi_company",
+                on_change=on_company_select,
+            )
+        with holder_top_r:
+            _render_add_holder_popover(button_key="add_coi_holder_single")
+
+        for key, default in (
+            ("h_name", ""),
+            ("h_addr", ""),
+            ("h_city", ""),
+            ("h_state", ""),
+            ("h_zip", ""),
+            ("h_email", ""),
+        ):
+            if key not in st.session_state:
+                st.session_state[key] = default
+
+        c1, c2 = st.columns(2)
+        with c1:
+            h_name = st.text_input("Holder Name", key="h_name")
+            h_addr = st.text_input("Address", key="h_addr")
+            h_city = st.text_input("City", key="h_city")
+        with c2:
+            h_state = st.text_input("State", key="h_state")
+            h_zip = st.text_input("Zip", key="h_zip")
+            h_email = st.text_input("Email (for Gmail draft)", key="h_email")
+
+        return HolderFormState(
+            coi_type=coi_type,
+            selected_vehicle_objs=selected_vehicle_objs,
+            h_name=h_name,
+            h_addr=h_addr,
+            h_city=h_city,
+            h_state=h_state,
+            h_zip=h_zip,
+            h_email=h_email,
+        )
+
+    bulk_top_l, bulk_top_r = st.columns([65, 45], vertical_alignment="bottom")
+    with bulk_top_l:
+        selected_companies = st.multiselect("Select Companies", options=company_options)
+    with bulk_top_r:
+        _render_add_holder_popover(button_key="add_coi_holder_bulk")
+
+    if coi_type == "Lienholder":
+        st.caption(
+            f"Bulk Lienholder COIs replace `{LIENHOLDER_HOLDER_PLACEHOLDER}` "
+            "with each company's name when generating."
+        )
+
+    if selected_companies:
+        st.info(f"Selected {len(selected_companies)} companies for bulk generation.")
+
+    return HolderFormState(
+        coi_type=coi_type,
+        selected_vehicle_objs=selected_vehicle_objs,
+        selected_companies=selected_companies,
+    )
+
+
+def _render_insured_section(p, base_p_data: dict) -> InsuredFormState:
+    keys = _insured_widget_keys(p.id)
+    _ensure_insured_widgets(p, base_p_data, keys)
+
+    if _render_section_heading("Insured Details", reset_key=f"reset_insured_{p.id}"):
+        _apply_insured_defaults(p, base_p_data, keys)
+        st.rerun()
+
+    _render_insured_fields(keys)
+    return _read_insured_form_state(keys)
+
+
+def _render_operations_section(
+    *,
+    p,
+    coi_service: COIService,
+    coi_type: str,
+    selected_vehicle_objs: list[Any],
+    bulk_mode: bool,
+    holder_name: str = "",
+) -> tuple[str, int]:
+    if bulk_mode:
+        desc_key = f"coi_desc_bulk_{p.id}"
+        desc_state_key = f"coi_desc_state_bulk_{p.id}"
+        label = "Operations Description (applied to all)"
+        reset_key = f"reset_desc_bulk_{p.id}"
+        font_key = "bulk_desc_font"
+        effective_holder_name = ""
+    else:
+        desc_key = f"coi_desc_area_{p.id}"
+        desc_state_key = f"coi_desc_state_{p.id}"
+        label = "Operations Description"
+        reset_key = f"reset_desc_{p.id}"
+        font_key = "single_desc_font"
+        effective_holder_name = holder_name
+
+    h_desc = _render_operations_description(
+        p=p,
+        coi_service=coi_service,
+        coi_type=coi_type,
+        selected_vehicle_objs=selected_vehicle_objs,
+        desc_key=desc_key,
+        desc_state_key=desc_state_key,
+        holder_name=effective_holder_name,
+        label=label,
+        reset_key=reset_key,
+    )
+    h_desc_font_size = _render_desc_font_control(font_key)
+    return h_desc, h_desc_font_size
+
+
+def _attach_operations_to_holder(
+    holder: HolderFormState,
+    *,
+    p,
+    coi_service: COIService,
+    bulk_mode: bool,
+) -> HolderFormState:
+    holder_name = "" if bulk_mode else st.session_state.get("h_name", "")
+    holder.h_desc, holder.h_desc_font_size = _render_operations_section(
+        p=p,
+        coi_service=coi_service,
+        coi_type=holder.coi_type,
+        selected_vehicle_objs=holder.selected_vehicle_objs,
+        bulk_mode=bulk_mode,
+        holder_name=holder_name,
+    )
+    return holder
+
+
+def _render_coverages_section(
+    *,
+    p,
+    base_p_data: dict,
+    coi_type: str,
+) -> CoverageFormState:
+    st.subheader("Coverages to Include")
+    gc1, gc2, gc3 = st.columns(3)
+    gl_limits_choice = GL_LIMITS_DEFAULT
+    gl_custom_values: dict[str, str] = {}
+    auto_limit = ""
+    cargo_limit = ""
+    cargo_deductible = _money_display(p.cargo_deductible, default="1000")
+    comp_deductible = _money_display(p.comp_deductible)
+    coll_deductible = _money_display(p.coll_deductible)
+
+    with gc1:
+        ui_has_gl = st.checkbox(
+            "General Liability",
+            value=_coverage_default(p.has_general_liability, p.general_liability_limit),
+        )
+        if ui_has_gl:
+            gl_limits_key = f"coi_gl_limits_{p.id}"
+            if gl_limits_key not in st.session_state:
+                default_choice = _default_gl_limits_choice(p)
+                st.session_state[gl_limits_key] = (
+                    default_choice if default_choice in GL_LIMITS_OPTIONS else "Custom"
+                )
+            gl_limits_choice = st.selectbox(
+                "Limits",
+                options=GL_LIMITS_OPTIONS,
+                key=gl_limits_key,
+            )
+            if gl_limits_choice == "Custom":
+                cc1, cc2 = st.columns(2)
+                for idx, (field_key, payload_key, label, fallback) in enumerate(GL_CUSTOM_FIELD_SPECS):
+                    col = cc1 if idx % 2 == 0 else cc2
+                    custom_key = f"coi_gl_custom_{field_key}_{p.id}"
+                    with col:
+                        if custom_key not in st.session_state:
+                            st.session_state[custom_key] = _gl_custom_default(
+                                base_p_data, payload_key, fallback
+                            )
+                        gl_custom_values[payload_key] = st.text_input(
+                            label,
+                            key=custom_key,
+                        )
+    with gc2:
+        ui_has_auto = st.checkbox(
+            "Automobile Liability",
+            value=_coverage_default(p.has_auto_liability, p.liability_limit),
+        )
+        if ui_has_auto:
+            auto_limit = st.text_input(
+                "Auto combined-single limit",
+                value=base_p_data.get("liability_limit") or "",
+                key=f"coi_auto_limit_{p.id}",
+            )
+    with gc3:
+        cargo_disabled = coi_type == "Lienholder"
+        ui_has_cargo = st.checkbox(
+            "Motor Truck Cargo",
+            value=_has_meaningful_limit(p.cargo_limit) and not cargo_disabled,
+            disabled=cargo_disabled,
+            help=(
+                "Disabled for Lienholder COIs — the Other Policy box is reused for Comp/Coll deductibles."
+                if cargo_disabled
+                else None
+            ),
+        )
+        if ui_has_cargo and not cargo_disabled:
+            cargo_limit = st.text_input(
+                "Cargo limit",
+                value=_money_display(p.cargo_limit),
+                key=f"coi_cargo_limit_{p.id}",
+            )
+            cargo_deductible = st.text_input(
+                "Cargo deductible",
+                value=cargo_deductible,
+                key=f"coi_cargo_ded_{p.id}",
+            )
+        if coi_type == "Lienholder":
+            comp_deductible = st.text_input(
+                "Comp deductible",
+                value=comp_deductible,
+                key=f"coi_comp_ded_{p.id}",
+            )
+            coll_deductible = st.text_input(
+                "Collision deductible",
+                value=coll_deductible,
+                key=f"coi_coll_ded_{p.id}",
+            )
+
+    return CoverageFormState(
+        ui_has_gl=ui_has_gl,
+        gl_limits_choice=gl_limits_choice,
+        gl_custom_values=gl_custom_values,
+        ui_has_auto=ui_has_auto,
+        auto_limit=auto_limit,
+        ui_has_cargo=ui_has_cargo,
+        cargo_limit=cargo_limit,
+        cargo_deductible=cargo_deductible,
+        comp_deductible=comp_deductible,
+        coll_deductible=coll_deductible,
+    )
+
+
+def _build_p_data(
+    *,
+    p,
+    coi_service: COIService,
+    insured: InsuredFormState,
+    coverage: CoverageFormState,
+    coi_type: str,
+) -> dict:
+    gl_limits = (
+        _resolve_gl_limits(coverage.gl_limits_choice, coverage.gl_custom_values)
+        if coverage.ui_has_gl
+        else {}
+    )
+    overrides = {
+        "carrier_name": insured.i_insurer_name,
+        "naic_number": insured.i_naic,
+        "liability_limit": coverage.auto_limit if coverage.ui_has_auto else "",
+        **gl_limits,
+        "cargo_limit": coverage.cargo_limit if (coverage.ui_has_cargo and coi_type != "Lienholder") else "",
+        "cargo_deductible": coverage.cargo_deductible,
+        "comp_deductible": coverage.comp_deductible,
+        "coll_deductible": coverage.coll_deductible,
+        "has_general_liability": coverage.ui_has_gl,
+        "has_auto_liability": coverage.ui_has_auto,
+        "has_cargo": coverage.ui_has_cargo and coi_type != "Lienholder",
+        "coi_type": coi_type,
+        "insured_name": insured.i_name,
+        "insured_address": insured.i_addr,
+        "insured_city": insured.i_city,
+        "insured_state_code": insured.i_state,
+        "insured_zip": insured.i_zip,
+    }
+    return coi_service.build_generation_payload(p, overrides)
+
+
+def _build_single_holder_data(holder: HolderFormState) -> dict:
+    final_desc = (holder.h_desc or "").replace(
+        LIENHOLDER_HOLDER_PLACEHOLDER, holder.h_name or ""
+    )
+    return {
+        "name": holder.h_name,
+        "address": holder.h_addr,
+        "city": holder.h_city,
+        "state": holder.h_state,
+        "zip": holder.h_zip,
+        "description": final_desc,
+    }
+
+
+def _build_bulk_holder_data(comp_data: dict, holder: HolderFormState) -> dict:
+    holder_name = comp_data.get("name", "")
+    per_holder_desc = (holder.h_desc or "").replace(
+        LIENHOLDER_HOLDER_PLACEHOLDER, holder_name
+    )
+    return {
+        "name": holder_name,
+        "address": comp_data.get("address", ""),
+        "city": comp_data.get("city", ""),
+        "state": comp_data.get("state", ""),
+        "zip": comp_data.get("zip", ""),
+        "description": per_holder_desc,
+    }
+
+
+def _generate_coi_preview_pdf(
+    *,
+    p_data: dict,
+    h_data: dict,
+    desc_font_size: int,
+    insured_name: str,
+    holder_name: str,
+) -> tuple[bytes | None, str | None, str | None]:
+    pdf: bytes | None = None
+    filename: str | None = None
+    generation_error: str | None = None
+    try:
+        pdf = _get_or_generate_single_coi_pdf(p_data, h_data, desc_font_size)
+        if pdf:
+            filename = _safe_coi_pdf_filename(insured_name, holder_name)
+        else:
+            generation_error = "COI generator returned no PDF."
+    except Exception as exc:
+        generation_error = f"Generation failed: {exc}"
+    return pdf, filename, generation_error
+
+
+def _render_single_preview_panel(
+    *,
+    policy_id: int,
+    insured_name: str,
+    recipient_email: str,
+    holder_name: str,
+    errors: list[str],
+    warnings: list[str],
+    pdf: bytes | None,
+    filename: str | None,
+    generation_error: str | None,
+    show_deliver_actions: bool = True,
+    preview_note: str | None = None,
+) -> None:
+    st.markdown('<div class="coi-preview-sticky">', unsafe_allow_html=True)
+    st.subheader("Preview & deliver" if show_deliver_actions else "Preview")
+    if preview_note:
+        st.caption(preview_note)
+    _render_validation_summary(errors, warnings)
+
+    if errors:
+        st.info("Fix holder and coverage issues to preview the COI.")
+    elif generation_error:
+        st.error(generation_error)
+    elif pdf and filename:
+        st.success("COI ready")
+        st.caption(filename)
+        pdf_viewer(
+            input=pdf,
+            width="100%",
+            height=780,
+            zoom_level=None,
+            render_text=True,
+            resolution_boost=1,
+            viewer_align="center",
+            show_page_separator=True,
+        )
+        if show_deliver_actions:
+            _render_generated_coi_actions_fragment(
+                policy_id=policy_id,
+                pdf=pdf,
+                filename=filename,
+                insured_name=insured_name,
+                recipient_email=recipient_email,
+                key_suffix=f"single_current_{policy_id}",
+            )
+    elif not show_deliver_actions:
+        st.info("Select at least one company to preview the first holder's COI.")
+    st.markdown("</div>", unsafe_allow_html=True)
+
+
+def _render_bulk_generation(
+    *,
+    p,
+    telemetry: TelemetryService,
+    holder: HolderFormState,
+    insured: InsuredFormState,
+    p_data: dict,
+    coi_type: str,
+) -> None:
+    selected_companies = holder.selected_companies or []
+    st.divider()
+    if st.button("Generate Bulk COIs", type="primary"):
+        if not selected_companies:
+            st.error("Please select at least one company.")
+            return
+
+        gen = COIGenerator()
+        run_id = new_correlation_id("coi")
+        started_at = time.perf_counter()
+        zip_buffer = io.BytesIO()
+        generated_count = 0
+        failed_count = 0
+        generated_email_links = []
+        failed_rows = []
+
+        with zipfile.ZipFile(zip_buffer, "w") as zf:
+            for comp_name in selected_companies:
+                comp_data = st.session_state.coi_companies.get(comp_name, {})
+                h_data = _build_bulk_holder_data(comp_data, holder)
+                errors, warnings = _validate_coi_generation(
+                    p_data, h_data, coi_type, holder.selected_vehicle_objs
+                )
+                if errors:
+                    failed_count += 1
+                    failed_rows.append({"holder": comp_name, "error": "; ".join(errors)})
+                    continue
+                if warnings:
+                    failed_rows.append({"holder": comp_name, "warning": "; ".join(warnings)})
+                try:
+                    pdf = gen.generate_coi(p_data, h_data, desc_font_size=holder.h_desc_font_size)
+                    if pdf:
+                        generated_count += 1
+                        zf.writestr(
+                            _safe_coi_pdf_filename(insured.i_name, comp_data.get("name", "")),
+                            pdf,
+                        )
+                        generated_email_links.append(
+                            {
+                                "name": h_data.get("name", ""),
+                                "email": comp_data.get("email", ""),
+                            }
+                        )
+                    else:
+                        failed_count += 1
+                        failed_rows.append({"holder": comp_name, "error": "Generator returned no PDF."})
+                except Exception as exc:
+                    failed_count += 1
+                    failed_rows.append({"holder": comp_name, "error": str(exc)})
+
+        duration_ms = int((time.perf_counter() - started_at) * 1000)
+        zip_bytes = zip_buffer.getvalue()
+        status = "success" if failed_count == 0 else ("partial_success" if generated_count else "failure")
+        if generated_count:
+            st.success(f"Generated {generated_count} COIs" + (f"; {failed_count} failed." if failed_count else "."))
+            st.download_button(
+                "Download All (ZIP)",
+                data=zip_bytes,
+                file_name=_safe_bulk_zip_filename(insured.i_name),
+                mime="application/zip",
+                on_click=_record_coi_download,
+                args=(p.id, "bulk_zip"),
+            )
+        else:
+            st.error("No COIs were generated; ZIP download suppressed.")
+        if failed_rows:
+            st.warning("Bulk generation issues:")
+            st.dataframe(failed_rows, hide_index=True, width="stretch")
+        if generated_email_links:
+            st.caption(GMAIL_COMPOSE_URL_WARNING)
+            st.markdown("**Email generated COIs:**")
+            for idx, item in enumerate(generated_email_links, start=1):
+                holder_display = item.get("name", "") or f"Holder {idx}"
+                email_display = _normalize_email_recipients(item.get("email", "")) or "No saved recipient"
+                row_name, row_email, row_link = st.columns([2, 2, 1])
+                row_name.write(holder_display)
+                row_email.caption(email_display)
+                with row_link:
+                    _render_gmail_compose_link(
+                        "Email COI",
+                        _build_gmail_compose_url(insured.i_name, item.get("email", "")),
+                    )
+        telemetry.record_event(
+            "coi_generated_bulk",
+            category="coi",
+            status=status,
+            correlation_id=run_id,
+            object_type="policy",
+            object_id=p.id,
+            duration_ms=duration_ms,
+            count_value=generated_count,
+            metadata={
+                "coi_type": coi_type,
+                "requested_count": len(selected_companies),
+                "generated_count": generated_count,
+                "failed_count": failed_count,
+                "output_bytes": len(zip_bytes) if generated_count else 0,
+                "selected_vehicle_count": len(holder.selected_vehicle_objs),
+            },
+        )
+        _record_coi_audit(
+            "coi.generated_bulk",
+            status,
+            policy_id=p.id,
+            correlation_id=run_id,
+            metadata={
+                "coi_type": coi_type,
+                "requested_count": len(selected_companies),
+                "generated_count": generated_count,
+                "failed_count": failed_count,
+                "vehicle_count": len(holder.selected_vehicle_objs),
+            },
+        )
+        log_event(
+            "coi_generated_bulk",
+            correlation_id=run_id,
+            status=status,
+            duration_ms=duration_ms,
+            level="error" if status == "failure" else "info",
+            metadata={
+                "policy_id": p.id,
+                "coi_type": coi_type,
+                "requested_count": len(selected_companies),
+                "generated_count": generated_count,
+                "failed_count": failed_count,
+                "output_bytes": len(zip_bytes) if generated_count else 0,
+                "selected_vehicle_count": len(holder.selected_vehicle_objs),
+            },
+        )
+
+
 def page_create_coi():
-    st.title("📝 Create COI")
+    st.title("Create COI")
     st.markdown("Generate a Certificate of Insurance using data from an existing policy.")
 
     session = get_session(st.session_state.db_engine)
@@ -581,17 +1458,13 @@ def page_create_coi():
     coi_service = COIService()
 
     try:
-        coi_search = st.text_input(
-            "Search policies by number or insured name",
-            "",
-            key="coi_policy_search",
-            help=f"Shows up to {POLICY_SEARCH_PAGE_LIMIT} matches. Leave empty for most recent.",
-        )
-        term = coi_search.strip() or None
-        policies = service.search_policies(term, limit=POLICY_SEARCH_PAGE_LIMIT)
-        total = service.count_policies(term)
+        policies = service.search_policies(None, limit=POLICY_SEARCH_PAGE_LIMIT)
+        total = service.count_policies(None)
         if total > len(policies):
-            st.caption(f"Showing {len(policies)} of {total} matches — refine search if needed.")
+            st.caption(
+                f"Showing the {len(policies)} most recent policies "
+                f"({total} total). Use the dropdown search to find one."
+            )
 
         raw_coi_id = st.session_state.pop("coi_policy_id", None)
         if raw_coi_id is not None:
@@ -601,735 +1474,161 @@ def page_create_coi():
                 tid = None
             extra = service.get_policy_by_id(tid) if tid is not None else None
             if extra:
-                if not any(p.id == extra.id for p in policies):
-                    policies = [extra] + [p for p in policies if p.id != extra.id][
+                if not any(pol.id == extra.id for pol in policies):
+                    policies = [extra] + [pol for pol in policies if pol.id != extra.id][
                         : POLICY_SEARCH_PAGE_LIMIT - 1
                     ]
                 pick = f"{extra.policy_number} - {extra.insured_name}"
                 st.session_state["coi_policy_pick"] = pick
 
         if not policies:
-            st.warning("No policies match this search.")
+            st.warning("No policies in the database yet.")
             return
 
-        options = {f"{p.policy_number} - {p.insured_name}": p for p in policies}
-        keys = list(options.keys())
-
-        col_sel, col_mode = st.columns([4, 1], vertical_alignment="bottom")
-        with col_sel:
-            selected_key = st.selectbox(
-                "Select Policy",
-                options=keys,
-                key="coi_policy_pick",
-            )
-        with col_mode:
-            bulk_mode = st.toggle(
-                "Bulk Mode",
-                value=False,
-                help="Generate COIs for multiple companies at once",
-            )
-
-        if not selected_key:
+        options = {f"{pol.policy_number} - {pol.insured_name}": pol for pol in policies}
+        toolbar = _render_policy_toolbar(options)
+        if toolbar is None:
             return
-
-        p = options[selected_key]
-
-        prev_id = st.session_state.get("coi_last_policy_id")
-        if prev_id is not None and prev_id != p.id:
-            _reset_coi_holder_session()
-            for suffix in (
-                "coi_desc_area_",
-                "coi_desc_bulk_",
-                "coi_type_",
-                "coi_lien_vehicles_",
-                "coi_desc_state_",
-                "coi_desc_state_bulk_",
-                "coi_gl_limits_",
-                "coi_auto_limit_",
-                "coi_cargo_limit_",
-                "coi_cargo_ded_",
-                "coi_comp_ded_",
-                "coi_coll_ded_",
-            ):
-                old_key = f"{suffix}{prev_id}"
-                if old_key in st.session_state:
-                    del st.session_state[old_key]
-            for field_key, _, _, _ in GL_CUSTOM_FIELD_SPECS:
-                old_custom = f"coi_gl_custom_{field_key}_{prev_id}"
-                if old_custom in st.session_state:
-                    del st.session_state[old_custom]
-        st.session_state["coi_last_policy_id"] = p.id
-
-        st.info(f"Filling COI for: **{p.insured_name}** ({p.policy_number})")
+        p, bulk_mode = toolbar
+        _sync_policy_change(p)
         base_p_data = coi_service.build_generation_payload(p)
 
-        st.subheader("Certificate Holder Details")
-
-        # COI Type selector — drives ADDL INSD column, description clause, and Cargo↔Comp/Coll swap.
-        coi_type_key = f"coi_type_{p.id}"
-        coi_type = st.radio(
-            "COI Type",
-            options=COI_TYPE_OPTIONS,
-            horizontal=True,
-            key=coi_type_key,
-            help=(
-                "Additional Insured: standard COI. "
-                "Certificate Holder: drops the 'also listed as additional insured' clause and clears the ADDL INSD column. "
-                "Lienholder: pick covered vehicles and replace Cargo with Comp/Coll deductibles."
-            ),
-        )
-
-        # Lienholder needs a per-vehicle picker so we know which units appear in the Loss Payee clause.
-        selected_vehicle_objs = []
-        if coi_type == "Lienholder":
-            policy_vehicles = list(p.vehicles or [])
-            if not policy_vehicles:
-                st.warning("This policy has no vehicles to list as Loss Payee items.")
-            veh_options = {_format_vehicle_option(v): v for v in policy_vehicles}
-            selected_labels = st.multiselect(
-                "Vehicles covered by Loss Payee clause",
-                options=list(veh_options.keys()),
-                key=f"coi_lien_vehicles_{p.id}",
-            )
-            selected_vehicle_objs = [veh_options[lbl] for lbl in selected_labels if lbl in veh_options]
-
-        if "coi_companies" not in st.session_state:
-            try:
-                st.session_state.coi_companies = load_coi_holders()
-            except COIHolderError as exc:
-                st.session_state.coi_companies = {}
-                st.error(f"Could not load COI holder library: {exc}")
-            except Exception as exc:
-                st.session_state.coi_companies = {}
-                st.error(f"Could not load COI holder library: {exc}")
-
-        def _apply_holder_to_session(holder: dict):
-            st.session_state["h_name"] = holder.get("name", "")
-            st.session_state["h_addr"] = holder.get("address", "")
-            st.session_state["h_city"] = holder.get("city", "")
-            st.session_state["h_state"] = holder.get("state", "")
-            st.session_state["h_zip"] = holder.get("zip", "")
-            st.session_state["h_email"] = holder.get("email", "")
-
-        with st.expander("Add new certificate holder"):
-            with st.form("add_coi_holder", clear_on_submit=True):
-                new_name = st.text_input("Holder Name *")
-                new_addr = st.text_input("Address")
-                nc1, nc2 = st.columns(2)
-                with nc1:
-                    new_city = st.text_input("City")
-                    new_state = st.text_input("State")
-                with nc2:
-                    new_zip = st.text_input("Zip")
-                    new_email = st.text_input("Email (optional)")
-                save_holder = st.form_submit_button("Save to holder library", type="primary")
-            if save_holder:
-                try:
-                    saved = append_coi_holder(
-                        name=new_name,
-                        address=new_addr,
-                        city=new_city,
-                        state=new_state,
-                        zip_code=new_zip,
-                        email=new_email,
-                    )
-                    st.session_state.coi_companies = load_coi_holders()
-                    st.session_state["selected_coi_company"] = saved["name"]
-                    _apply_holder_to_session(saved)
-                    st.success(f"Saved '{saved['name']}' to holder library.")
-                    st.rerun()
-                except (COIHolderError, ValueError) as exc:
-                    st.error(str(exc))
-                except Exception as exc:
-                    st.error(f"Could not save holder: {exc}")
-
-        company_options = sorted(list(st.session_state.coi_companies.keys()))
-
-        if not bulk_mode:
-            company_options_single = ["None"] + company_options
-
-            def on_company_select():
-                selected = st.session_state.get("selected_coi_company")
-                if selected and selected != "None":
-                    comp_data = st.session_state.coi_companies.get(selected, {})
-                    _apply_holder_to_session(comp_data)
-
-            st.selectbox(
-                "Quick fill from holder library",
-                options=company_options_single,
-                key="selected_coi_company",
-                on_change=on_company_select,
-            )
-
-            c1, c2 = st.columns(2)
-            with c1:
-                if "h_name" not in st.session_state:
-                    st.session_state["h_name"] = ""
-                if "h_addr" not in st.session_state:
-                    st.session_state["h_addr"] = ""
-                if "h_city" not in st.session_state:
-                    st.session_state["h_city"] = ""
-
-                h_name = st.text_input("Holder Name", key="h_name")
-                h_addr = st.text_input("Address", key="h_addr")
-                h_city = st.text_input("City", key="h_city")
-            with c2:
-                if "h_state" not in st.session_state:
-                    st.session_state["h_state"] = ""
-                if "h_zip" not in st.session_state:
-                    st.session_state["h_zip"] = ""
-                if "h_email" not in st.session_state:
-                    st.session_state["h_email"] = ""
-
-                h_state = st.text_input("State", key="h_state")
-                h_zip = st.text_input("Zip", key="h_zip")
-                h_email = st.text_input("Email (for Gmail draft)", key="h_email")
-
-                # Regenerate the default description whenever the COI type, selected
-                # vehicles, or holder name changes. User edits inside the textarea are
-                # preserved as long as those inputs stay the same.
-                desc_key = f"coi_desc_area_{p.id}"
-                desc_state_key = f"coi_desc_state_{p.id}"
-                current_desc_state = (
-                    coi_type,
-                    tuple(v.id for v in selected_vehicle_objs),
-                    st.session_state.get("h_name", "") or "",
+        if bulk_mode:
+            form_col, preview_col = st.columns(2, gap="large")
+            with form_col:
+                holder = _render_holder_section(p=p, coi_service=coi_service, bulk_mode=True)
+                st.divider()
+                insured = _render_insured_section(p, base_p_data)
+                holder = _attach_operations_to_holder(
+                    holder,
+                    p=p,
+                    coi_service=coi_service,
+                    bulk_mode=True,
                 )
-                if (
-                    desc_key not in st.session_state
-                    or st.session_state.get(desc_state_key) != current_desc_state
-                ):
-                    st.session_state[desc_key] = _build_default_desc(
-                        coi_service,
-                        p,
-                        coi_type,
-                        selected_vehicle_objs,
-                        st.session_state.get("h_name", ""),
-                    )
-                    st.session_state[desc_state_key] = current_desc_state
-
-                desc_label_col, desc_reset_col = st.columns([6, 1], vertical_alignment="bottom")
-                with desc_label_col:
-                    st.markdown("**Operations Description**")
-                with desc_reset_col:
-                    if st.button("🔄", key=f"reset_desc_{p.id}", help="Reset from policy"):
-                        st.session_state[desc_key] = _build_default_desc(
-                            coi_service,
-                            p,
-                            coi_type,
-                            selected_vehicle_objs,
-                            st.session_state.get("h_name", ""),
-                        )
-                        st.session_state[desc_state_key] = current_desc_state
-                        st.rerun()
-
-                h_desc = st.text_area(
-                    "Operations Description",
-                    height=150,
-                    key=desc_key,
-                    label_visibility="collapsed",
+                st.divider()
+                coverage = _render_coverages_section(
+                    p=p,
+                    base_p_data=base_p_data,
+                    coi_type=holder.coi_type,
                 )
-                h_desc_font_size = st.slider(
-                    "Description Font Size (pt)",
-                    min_value=4,
-                    max_value=12,
-                    value=8,
-                    key="single_desc_font",
+                p_data = _build_p_data(
+                    p=p,
+                    coi_service=coi_service,
+                    insured=insured,
+                    coverage=coverage,
+                    coi_type=holder.coi_type,
                 )
-        else:
-            selected_companies = st.multiselect("Select Companies", options=company_options)
-
-            # Bulk mode applies the same description to many holders, so use the
-            # placeholder token; we substitute it per-company at generation time.
-            bulk_desc_key = f"coi_desc_bulk_{p.id}"
-            bulk_state_key = f"coi_desc_state_bulk_{p.id}"
-            bulk_state = (coi_type, tuple(v.id for v in selected_vehicle_objs))
-            if (
-                bulk_desc_key not in st.session_state
-                or st.session_state.get(bulk_state_key) != bulk_state
-            ):
-                st.session_state[bulk_desc_key] = _build_default_desc(
-                    coi_service,
-                    p,
-                    coi_type,
-                    selected_vehicle_objs,
-                    holder_name="",
-                )
-                st.session_state[bulk_state_key] = bulk_state
-
-            if coi_type == "Lienholder":
-                st.caption(
-                    f"Bulk Lienholder COIs replace `{LIENHOLDER_HOLDER_PLACEHOLDER}` "
-                    "with each company's name when generating."
+                _render_bulk_generation(
+                    p=p,
+                    telemetry=telemetry,
+                    holder=holder,
+                    insured=insured,
+                    p_data=p_data,
+                    coi_type=holder.coi_type,
                 )
 
-            desc_label_col, desc_reset_col = st.columns([6, 1], vertical_alignment="bottom")
-            with desc_label_col:
-                st.markdown("**Operations Description (applied to all)**")
-            with desc_reset_col:
-                if st.button("🔄", key=f"reset_desc_bulk_{p.id}", help="Reset from policy"):
-                    st.session_state[bulk_desc_key] = _build_default_desc(
-                        coi_service,
-                        p,
-                        coi_type,
-                        selected_vehicle_objs,
-                        holder_name="",
-                    )
-                    st.session_state[bulk_state_key] = bulk_state
-                    st.rerun()
-
-            h_desc = st.text_area(
-                "Operations Description (applied to all)",
-                height=150,
-                key=bulk_desc_key,
-                label_visibility="collapsed",
-            )
-            h_desc_font_size = st.slider(
-                "Description Font Size (pt)",
-                min_value=4,
-                max_value=12,
-                value=8,
-                key="bulk_desc_font",
-            )
+            selected_companies = holder.selected_companies or []
+            preview_errors: list[str] = []
+            preview_warnings: list[str] = []
+            preview_pdf: bytes | None = None
+            preview_filename: str | None = None
+            preview_generation_error: str | None = None
+            preview_holder_name = ""
+            preview_note: str | None = None
 
             if selected_companies:
-                st.info(f"Selected {len(selected_companies)} companies for bulk generation.")
-
-        st.divider()
-        st.subheader("Insured Details (Edit if needed)")
-
-        ic1, ic2 = st.columns(2)
-        with ic1:
-            i_name = st.text_input("Insured Name", value=p.insured_name if p.insured_name else "")
-            i_addr = st.text_input("Insured Address", value=p.insured_address if p.insured_address else "")
-            i_city = st.text_input("Insured City", value=p.insured_city if p.insured_city else "")
-        with ic2:
-            i_state = st.text_input("Insured State", value=p.insured_state_code if p.insured_state_code else "")
-            i_zip = st.text_input("Insured Zip", value=p.insured_zip if p.insured_zip else "")
-
-            default_naic = p.naic_number if p.naic_number else get_naic_for_carrier(p.carrier_name)
-            i_naic = st.text_input("Insurer NAIC #", value=default_naic)
-            i_insurer_name = st.text_input(
-                "Insurer Legal Name",
-                value=base_p_data.get("carrier_name") or "",
-                help="Uses underwriter/legal entity when available; carrier brand remains searchable in the database.",
-            )
-
-        st.divider()
-        st.subheader("🛡️ Coverages to Include")
-        gc1, gc2, gc3 = st.columns(3)
-        with gc1:
-            ui_has_gl = st.checkbox(
-                "General Liability",
-                value=_coverage_default(p.has_general_liability, p.general_liability_limit),
-            )
-            gl_limits_choice = GL_LIMITS_DEFAULT
-            gl_custom_values: dict[str, str] = {}
-            if ui_has_gl:
-                gl_limits_key = f"coi_gl_limits_{p.id}"
-                if gl_limits_key not in st.session_state:
-                    default_choice = _default_gl_limits_choice(p)
-                    st.session_state[gl_limits_key] = (
-                        default_choice if default_choice in GL_LIMITS_OPTIONS else "Custom"
+                first_company = selected_companies[0]
+                comp_data = st.session_state.coi_companies.get(first_company, {})
+                preview_holder_name = comp_data.get("name", first_company)
+                preview_note = (
+                    f"Showing the first selected holder ({preview_holder_name}). "
+                    f"{len(selected_companies)} total selected."
+                )
+                h_data = _build_bulk_holder_data(comp_data, holder)
+                preview_errors, preview_warnings = _validate_coi_generation(
+                    p_data,
+                    h_data,
+                    holder.coi_type,
+                    holder.selected_vehicle_objs,
+                )
+                if not preview_errors:
+                    preview_pdf, preview_filename, preview_generation_error = _generate_coi_preview_pdf(
+                        p_data=p_data,
+                        h_data=h_data,
+                        desc_font_size=holder.h_desc_font_size,
+                        insured_name=insured.i_name,
+                        holder_name=preview_holder_name,
                     )
-                gl_limits_choice = st.selectbox(
-                    "Limits",
-                    options=GL_LIMITS_OPTIONS,
-                    key=gl_limits_key,
-                )
-                if gl_limits_choice == "Custom":
-                    cc1, cc2 = st.columns(2)
-                    for idx, (field_key, payload_key, label, fallback) in enumerate(GL_CUSTOM_FIELD_SPECS):
-                        col = cc1 if idx % 2 == 0 else cc2
-                        custom_key = f"coi_gl_custom_{field_key}_{p.id}"
-                        with col:
-                            if custom_key not in st.session_state:
-                                st.session_state[custom_key] = _gl_custom_default(
-                                    base_p_data, payload_key, fallback
-                                )
-                            gl_custom_values[payload_key] = st.text_input(
-                                label,
-                                key=custom_key,
-                            )
-        with gc2:
-            ui_has_auto = st.checkbox(
-                "Automobile Liability",
-                value=_coverage_default(p.has_auto_liability, p.liability_limit),
-            )
-            auto_limit = ""
-            if ui_has_auto:
-                auto_limit = st.text_input(
-                    "Auto combined-single limit",
-                    value=base_p_data.get("liability_limit") or "",
-                    key=f"coi_auto_limit_{p.id}",
-                )
-        with gc3:
-            cargo_disabled = coi_type == "Lienholder"
-            ui_has_cargo = st.checkbox(
-                "Motor Truck Cargo",
-                value=_has_meaningful_limit(p.cargo_limit) and not cargo_disabled,
-                disabled=cargo_disabled,
-                help=(
-                    "Disabled for Lienholder COIs — the Other Policy box is reused for Comp/Coll deductibles."
-                    if cargo_disabled
-                    else None
-                ),
-            )
-            cargo_limit = ""
-            cargo_deductible = _money_display(p.cargo_deductible, default="1000")
-            comp_deductible = _money_display(p.comp_deductible)
-            coll_deductible = _money_display(p.coll_deductible)
-            if ui_has_cargo and not cargo_disabled:
-                cargo_limit = st.text_input(
-                    "Cargo limit",
-                    value=_money_display(p.cargo_limit),
-                    key=f"coi_cargo_limit_{p.id}",
-                )
-                cargo_deductible = st.text_input(
-                    "Cargo deductible",
-                    value=cargo_deductible,
-                    key=f"coi_cargo_ded_{p.id}",
-                )
-            if coi_type == "Lienholder":
-                comp_deductible = st.text_input(
-                    "Comp deductible",
-                    value=comp_deductible,
-                    key=f"coi_comp_ded_{p.id}",
-                )
-                coll_deductible = st.text_input(
-                    "Collision deductible",
-                    value=coll_deductible,
-                    key=f"coi_coll_ded_{p.id}",
-                )
 
-        def prepare_p_data():
-            gl_limits = (
-                _resolve_gl_limits(gl_limits_choice, gl_custom_values)
-                if ui_has_gl
-                else {}
-            )
-            overrides = {
-                "carrier_name": i_insurer_name,
-                "naic_number": i_naic,
-                "liability_limit": auto_limit if ui_has_auto else "",
-                **gl_limits,
-                "cargo_limit": cargo_limit if (ui_has_cargo and coi_type != "Lienholder") else "",
-                "cargo_deductible": cargo_deductible,
-                "comp_deductible": comp_deductible,
-                "coll_deductible": coll_deductible,
-                "has_general_liability": ui_has_gl,
-                "has_auto_liability": ui_has_auto,
-                "has_cargo": ui_has_cargo and coi_type != "Lienholder",
-                "coi_type": coi_type,
-                "insured_name": i_name,
-                "insured_address": i_addr,
-                "insured_city": i_city,
-                "insured_state_code": i_state,
-                "insured_zip": i_zip,
-            }
-            return coi_service.build_generation_payload(p, overrides)
-
-        if not bulk_mode:
-            p_data = prepare_p_data()
-            final_desc = (h_desc or "").replace(LIENHOLDER_HOLDER_PLACEHOLDER, h_name or "")
-            h_data = {
-                "name": h_name,
-                "address": h_addr,
-                "city": h_city,
-                "state": h_state,
-                "zip": h_zip,
-                "description": final_desc,
-            }
-            errors, warnings = _validate_coi_generation(
-                p_data, h_data, coi_type, selected_vehicle_objs
-            )
-            _render_validation_summary(errors, warnings)
-            if not errors:
-                try:
-                    pdf = _get_or_generate_single_coi_pdf(
-                        p_data,
-                        h_data,
-                        h_desc_font_size,
-                    )
-                    if pdf:
-                        filename = _safe_coi_pdf_filename(i_name, h_name)
-                        _render_generated_coi_actions_fragment(
-                            policy_id=p.id,
-                            pdf=pdf,
-                            filename=filename,
-                            insured_name=i_name,
-                            recipient_email=h_email,
-                            key_suffix=f"single_current_{p.id}",
-                        )
-                    else:
-                        st.error("COI generator returned no PDF.")
-                except Exception as exc:
-                    st.error(f"Generation failed: {exc}")
-
-            latest_single = None
-            if latest_single:
-                st.success("Latest generated COI is ready.")
-                _render_generated_coi_actions_fragment(
+            with preview_col:
+                _render_single_preview_panel(
                     policy_id=p.id,
-                    pdf=latest_single["pdf"],
-                    filename=latest_single["filename"],
-                    insured_name=latest_single["insured_name"],
-                    recipient_email=latest_single.get("recipient_email", ""),
-                    key_suffix=f"single_saved_{p.id}",
+                    insured_name=insured.i_name,
+                    recipient_email="",
+                    holder_name=preview_holder_name,
+                    errors=preview_errors,
+                    warnings=preview_warnings,
+                    pdf=preview_pdf,
+                    filename=preview_filename,
+                    generation_error=preview_generation_error,
+                    show_deliver_actions=False,
+                    preview_note=preview_note,
                 )
+            return
 
-            if False and st.button("Generate & Download PDF", type="primary"):
-                p_data = prepare_p_data()
-                # Substitute the placeholder in case the user kept it after switching back to a holder.
-                final_desc = (h_desc or "").replace(LIENHOLDER_HOLDER_PLACEHOLDER, h_name or "")
-                h_data = {
-                    "name": h_name,
-                    "address": h_addr,
-                    "city": h_city,
-                    "state": h_state,
-                    "zip": h_zip,
-                    "description": final_desc,
-                }
-                errors, warnings = _validate_coi_generation(
-                    p_data, h_data, coi_type, selected_vehicle_objs
-                )
-                _render_validation_summary(errors, warnings)
-                if not errors:
-                    gen = COIGenerator()
-                    run_id = new_correlation_id("coi")
-                    started_at = time.perf_counter()
+        form_col, preview_col = st.columns(2, gap="large")
+        with form_col:
+            holder = _render_holder_section(p=p, coi_service=coi_service, bulk_mode=False)
+            st.divider()
+            insured = _render_insured_section(p, base_p_data)
+            holder = _attach_operations_to_holder(
+                holder,
+                p=p,
+                coi_service=coi_service,
+                bulk_mode=False,
+            )
+            st.divider()
+            coverage = _render_coverages_section(
+                p=p,
+                base_p_data=base_p_data,
+                coi_type=holder.coi_type,
+            )
 
-                    try:
-                        pdf = gen.generate_coi(p_data, h_data, desc_font_size=h_desc_font_size)
-                        duration_ms = int((time.perf_counter() - started_at) * 1000)
-                        if pdf:
-                            st.success("Successfully generated COI!")
-                            filename = _safe_coi_pdf_filename(i_name, h_name)
-                            st.session_state[f"coi_generated_single_{p.id}"] = {
-                                "pdf": pdf,
-                                "filename": filename,
-                                "insured_name": i_name,
-                                "recipient_email": h_email,
-                            }
-                            _render_generated_coi_actions_fragment(
-                                policy_id=p.id,
-                                pdf=pdf,
-                                filename=filename,
-                                insured_name=i_name,
-                                recipient_email=h_email,
-                                key_suffix=f"single_new_{p.id}",
-                            )
-                            telemetry.record_event(
-                                "coi_generated_single",
-                                category="coi",
-                                status="success",
-                                correlation_id=run_id,
-                                object_type="policy",
-                                object_id=p.id,
-                                duration_ms=duration_ms,
-                                count_value=1,
-                                metadata={
-                                    "coi_type": coi_type,
-                                    "vehicle_count": len(selected_vehicle_objs),
-                                    "output_bytes": len(pdf),
-                                },
-                            )
-                            _record_coi_audit(
-                                "coi.generated_single",
-                                "success",
-                                policy_id=p.id,
-                                correlation_id=run_id,
-                                metadata={"coi_type": coi_type, "vehicle_count": len(selected_vehicle_objs)},
-                            )
-                            log_event(
-                                "coi_generated_single",
-                                correlation_id=run_id,
-                                status="success",
-                                duration_ms=duration_ms,
-                                metadata={
-                                    "policy_id": p.id,
-                                    "coi_type": coi_type,
-                                    "vehicle_count": len(selected_vehicle_objs),
-                                    "output_bytes": len(pdf),
-                                },
-                            )
-                    except Exception as e:
-                        duration_ms = int((time.perf_counter() - started_at) * 1000)
-                        telemetry.record_event(
-                            "coi_generated_single",
-                            category="coi",
-                            status="failure",
-                            correlation_id=run_id,
-                            object_type="policy",
-                            object_id=p.id,
-                            duration_ms=duration_ms,
-                            count_value=0,
-                            metadata={
-                                "coi_type": coi_type,
-                                "vehicle_count": len(selected_vehicle_objs),
-                                "error": str(e),
-                            },
-                        )
-                        _record_coi_audit(
-                            "coi.generated_single",
-                            "failure",
-                            policy_id=p.id,
-                            correlation_id=run_id,
-                            metadata={"coi_type": coi_type, "vehicle_count": len(selected_vehicle_objs)},
-                        )
-                        log_event(
-                            "coi_generated_single",
-                            correlation_id=run_id,
-                            status="failure",
-                            duration_ms=duration_ms,
-                            level="error",
-                            message=str(e),
-                            metadata={
-                                "policy_id": p.id,
-                                "coi_type": coi_type,
-                                "vehicle_count": len(selected_vehicle_objs),
-                            },
-                        )
-                        st.error(f"Generation failed: {e}")
-        else:
-            if st.button("Generate Bulk COIs", type="primary"):
-                if not selected_companies:
-                    st.error("Please select at least one company.")
-                else:
-                    gen = COIGenerator()
-                    p_data = prepare_p_data()
-                    run_id = new_correlation_id("coi")
-                    started_at = time.perf_counter()
+        p_data = _build_p_data(
+            p=p,
+            coi_service=coi_service,
+            insured=insured,
+            coverage=coverage,
+            coi_type=holder.coi_type,
+        )
+        h_data = _build_single_holder_data(holder)
+        errors, warnings = _validate_coi_generation(
+            p_data, h_data, holder.coi_type, holder.selected_vehicle_objs
+        )
 
-                    zip_buffer = io.BytesIO()
-                    generated_count = 0
-                    failed_count = 0
-                    generated_email_links = []
-                    failed_rows = []
+        pdf: bytes | None = None
+        filename: str | None = None
+        generation_error: str | None = None
+        if not errors:
+            pdf, filename, generation_error = _generate_coi_preview_pdf(
+                p_data=p_data,
+                h_data=h_data,
+                desc_font_size=holder.h_desc_font_size,
+                insured_name=insured.i_name,
+                holder_name=holder.h_name,
+            )
 
-                    with zipfile.ZipFile(zip_buffer, "w") as zf:
-                        for comp_name in selected_companies:
-                            comp_data = st.session_state.coi_companies.get(comp_name, {})
-                            holder_name = comp_data.get("name", "")
-                            per_holder_desc = (h_desc or "").replace(
-                                LIENHOLDER_HOLDER_PLACEHOLDER, holder_name
-                            )
-                            h_data = {
-                                "name": holder_name,
-                                "address": comp_data.get("address", ""),
-                                "city": comp_data.get("city", ""),
-                                "state": comp_data.get("state", ""),
-                                "zip": comp_data.get("zip", ""),
-                                "description": per_holder_desc,
-                            }
-                            errors, warnings = _validate_coi_generation(
-                                p_data, h_data, coi_type, selected_vehicle_objs
-                            )
-                            if errors:
-                                failed_count += 1
-                                failed_rows.append({"holder": comp_name, "error": "; ".join(errors)})
-                                continue
-                            if warnings:
-                                failed_rows.append({"holder": comp_name, "warning": "; ".join(warnings)})
-                            try:
-                                pdf = gen.generate_coi(p_data, h_data, desc_font_size=h_desc_font_size)
-                                if pdf:
-                                    generated_count += 1
-                                    zf.writestr(
-                                        _safe_coi_pdf_filename(i_name, comp_data.get("name", "")),
-                                        pdf,
-                                    )
-                                    generated_email_links.append(
-                                        {
-                                            "name": holder_name,
-                                            "email": comp_data.get("email", ""),
-                                        }
-                                    )
-                                else:
-                                    failed_count += 1
-                                    failed_rows.append({"holder": comp_name, "error": "Generator returned no PDF."})
-                            except Exception as exc:
-                                failed_count += 1
-                                failed_rows.append({"holder": comp_name, "error": str(exc)})
-
-                    duration_ms = int((time.perf_counter() - started_at) * 1000)
-                    zip_bytes = zip_buffer.getvalue()
-                    status = "success" if failed_count == 0 else ("partial_success" if generated_count else "failure")
-                    if generated_count:
-                        st.success(f"Generated {generated_count} COIs" + (f"; {failed_count} failed." if failed_count else "."))
-                        st.download_button(
-                            "📥 Download All (ZIP)",
-                            data=zip_bytes,
-                            file_name=_safe_bulk_zip_filename(i_name),
-                            mime="application/zip",
-                            on_click=_record_coi_download,
-                            args=(p.id, "bulk_zip"),
-                        )
-                    else:
-                        st.error("No COIs were generated; ZIP download suppressed.")
-                    if failed_rows:
-                        st.warning("Bulk generation issues:")
-                        st.dataframe(failed_rows, hide_index=True, width="stretch")
-                    if generated_email_links:
-                        st.caption(GMAIL_COMPOSE_URL_WARNING)
-                        st.markdown("**Email generated COIs:**")
-                        for idx, item in enumerate(generated_email_links, start=1):
-                            holder_display = item.get("name", "") or f"Holder {idx}"
-                            email_display = _normalize_email_recipients(item.get("email", "")) or "No saved recipient"
-                            row_name, row_email, row_link = st.columns([2, 2, 1])
-                            row_name.write(holder_display)
-                            row_email.caption(email_display)
-                            with row_link:
-                                _render_gmail_compose_link(
-                                    "✉️ Email COI",
-                                    _build_gmail_compose_url(i_name, item.get("email", "")),
-                                )
-                    telemetry.record_event(
-                        "coi_generated_bulk",
-                        category="coi",
-                        status=status,
-                        correlation_id=run_id,
-                        object_type="policy",
-                        object_id=p.id,
-                        duration_ms=duration_ms,
-                        count_value=generated_count,
-                        metadata={
-                            "coi_type": coi_type,
-                            "requested_count": len(selected_companies),
-                            "generated_count": generated_count,
-                            "failed_count": failed_count,
-                            "output_bytes": len(zip_bytes) if generated_count else 0,
-                            "selected_vehicle_count": len(selected_vehicle_objs),
-                        },
-                    )
-                    _record_coi_audit(
-                        "coi.generated_bulk",
-                        status,
-                        policy_id=p.id,
-                        correlation_id=run_id,
-                        metadata={
-                            "coi_type": coi_type,
-                            "requested_count": len(selected_companies),
-                            "generated_count": generated_count,
-                            "failed_count": failed_count,
-                            "vehicle_count": len(selected_vehicle_objs),
-                        },
-                    )
-                    log_event(
-                        "coi_generated_bulk",
-                        correlation_id=run_id,
-                        status=status,
-                        duration_ms=duration_ms,
-                        level="error" if status == "failure" else "info",
-                        metadata={
-                            "policy_id": p.id,
-                            "coi_type": coi_type,
-                            "requested_count": len(selected_companies),
-                            "generated_count": generated_count,
-                            "failed_count": failed_count,
-                            "output_bytes": len(zip_bytes) if generated_count else 0,
-                            "selected_vehicle_count": len(selected_vehicle_objs),
-                        },
-                    )
+        with preview_col:
+            _render_single_preview_panel(
+                policy_id=p.id,
+                insured_name=insured.i_name,
+                recipient_email=holder.h_email,
+                holder_name=holder.h_name,
+                errors=errors,
+                warnings=warnings,
+                pdf=pdf,
+                filename=filename,
+                generation_error=generation_error,
+            )
     finally:
         session.close()
