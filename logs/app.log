@@ -221,3 +221,12 @@
 2026-06-18 16:32:08 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
 2026-06-18 16:32:37 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
 2026-06-18 16:32:54 | INFO     | core.telemetry:log_event:168 - {"event": "admin_app_backup_merge", "metadata": {"imported_api_usage": 277, "imported_app_events": 1377, "imported_holders": 14, "imported_policies": 255}, "status": "success"}
+2026-06-18 17:02:59 | ERROR    | modules.coi.generator:generate_coi:301 - Error flattening PDF: no such file: 'pdf'
+2026-06-18 17:03:38 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 17:03:39 | ERROR    | modules.coi.generator:generate_coi:350 - Error flattening PDF: no such file: 'pdf'
+2026-06-18 17:03:49 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 17:03:50 | ERROR    | modules.coi.generator:generate_coi:350 - Error flattening PDF: no such file: 'pdf'
+2026-06-18 17:03:50 | ERROR    | modules.coi.generator:generate_coi:350 - Error flattening PDF: no such file: 'pdf'
+2026-06-18 17:03:50 | ERROR    | modules.coi.generator:generate_coi:350 - Error flattening PDF: no such file: 'pdf'
+2026-06-18 17:03:50 | ERROR    | modules.coi.generator:generate_coi:350 - Error flattening PDF: no such file: 'pdf'
+2026-06-18 17:05:29 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b

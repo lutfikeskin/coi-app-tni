@@ -30,6 +30,54 @@ def _gl_limit_or_default(raw, default: str, clean_limit_fn) -> str:
     return cleaned or default
 
 
+# NamedInsured_FullName_A is ~230pt wide at 8pt; ~42 chars fits one line without clipping.
+INSURED_NAME_LINE_WIDTH = 42
+
+
+def _split_insured_name(name: str, max_len: int = INSURED_NAME_LINE_WIDTH) -> tuple[str, str]:
+    """Split a long insured name across two ACORD single-line fields."""
+    cleaned = (name or "").strip()
+    if not cleaned or len(cleaned) <= max_len:
+        return cleaned, ""
+
+    words = cleaned.split()
+    line1_parts: list[str] = []
+    idx = 0
+    while idx < len(words):
+        candidate = " ".join(line1_parts + [words[idx]])
+        if len(candidate) <= max_len:
+            line1_parts.append(words[idx])
+            idx += 1
+        else:
+            break
+
+    if not line1_parts:
+        return cleaned[:max_len], cleaned[max_len:].strip()
+
+    line1 = " ".join(line1_parts)
+    line2 = " ".join(words[idx:]).strip()
+    return line1, line2
+
+
+def _layout_insured_block(policy_data: dict) -> dict[str, str]:
+    """Map insured name/address into ACORD NamedInsured single-line fields."""
+    name_line1, name_line2 = _split_insured_name(policy_data.get("insured_name", ""))
+    address = policy_data.get("insured_address", "") or ""
+
+    if name_line2:
+        return {
+            "Insured_Name": name_line1,
+            "Insured_Address": name_line2,
+            "Insured_Address_LineTwo": address,
+        }
+
+    return {
+        "Insured_Name": name_line1,
+        "Insured_Address": address,
+        "Insured_Address_LineTwo": "",
+    }
+
+
 def _resolve_gl_limits(policy_data: dict, clean_limit_fn) -> dict[str, str]:
     """Resolve all six ACORD GL limit fields from policy/UI payload."""
     has_gl = bool(policy_data.get("has_general_liability"))
@@ -208,6 +256,8 @@ class COIGenerator:
             
             fields["F[0].P1[0].OtherPolicy_InsurerLetterCode_A[0]"] = "A" if (has_cargo or has_comp_coll) else ""
             
+            insured_block = _layout_insured_block(policy_data)
+
             data_map = {
                 "Insurer_Name_A": policy_data.get('carrier_name', ''),
                 "Insurer_NAIC_A": policy_data.get('naic_number', ''),
@@ -227,8 +277,7 @@ class COIGenerator:
                 "ExpirationDate_Auto": fmt_date(policy_data.get('expiration_date')) if has_auto else "",
                 "Limit_Auto_Combined": clean_limit(policy_data.get('liability_limit', '')) if has_auto else "",
                 
-                "Insured_Name": policy_data.get('insured_name', ''),
-                "Insured_Address": policy_data.get('insured_address', ''),
+                **insured_block,
                 "Insured_City": policy_data.get('insured_city', ''),
                 "Insured_State": policy_data.get('insured_state_code', ''),
                 "Insured_Zip": policy_data.get('insured_zip', ''),

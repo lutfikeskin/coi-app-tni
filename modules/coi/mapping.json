@@ -28,6 +28,7 @@
     "Holder_Description": "F[0].P1[0].CertificateOfLiabilityInsurance_ACORDForm_RemarkText_A[0]",
     "Insured_Name": "NamedInsured_FullName_A[0]",
     "Insured_Address": "NamedInsured_MailingAddress_LineOne_A[0]",
+    "Insured_Address_LineTwo": "NamedInsured_MailingAddress_LineTwo_A[0]",
     "Insured_City": "NamedInsured_MailingAddress_CityName_A[0]",
     "Insured_State": "NamedInsured_MailingAddress_StateOrProvinceCode_A[0]",
     "Insured_Zip": "NamedInsured_MailingAddress_PostalCode_A[0]",

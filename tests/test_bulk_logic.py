@@ -7,7 +7,11 @@ import pypdf
 
 from core.services import COIService
 from modules.coi import COIGenerator
-from modules.coi.generator import _gl_acord_indicators
+from modules.coi.generator import (
+    _gl_acord_indicators,
+    _layout_insured_block,
+    _split_insured_name,
+)
 from views.create_coi import (
     _build_gmail_compose_url,
     _has_meaningful_limit,
@@ -98,6 +102,71 @@ def _generate_coi_without_flatten(gen, policy, holder):
         return gen.generate_coi(policy, holder)
     finally:
         fitz.open = real_open
+
+
+def _named_insured_widget_values(pdf_bytes: bytes) -> dict[str, str]:
+    import fitz
+
+    targets = {
+        "name": "NamedInsured_FullName_A[0]",
+        "address_line_one": "NamedInsured_MailingAddress_LineOne_A[0]",
+        "address_line_two": "NamedInsured_MailingAddress_LineTwo_A[0]",
+    }
+    values: dict[str, str] = {}
+    doc = fitz.open("pdf", pdf_bytes)
+    for page in doc:
+        for widget in page.widgets():
+            name = widget.field_name or ""
+            for key, suffix in targets.items():
+                if name == suffix or name.endswith(suffix):
+                    values[key] = widget.field_value or ""
+    doc.close()
+    return values
+
+
+def test_split_insured_name_keeps_short_names_on_one_line():
+    assert _split_insured_name("Short Name LLC") == ("Short Name LLC", "")
+
+
+def test_split_insured_name_wraps_at_word_boundary():
+    long_name = "ALREHAB USED AUTO PARTS TRADING & TRANSPORTATION"
+    line1, line2 = _split_insured_name(long_name)
+
+    assert line1 == "ALREHAB USED AUTO PARTS TRADING &"
+    assert line2 == "TRANSPORTATION"
+
+
+def test_layout_insured_block_shifts_address_when_name_wraps():
+    layout = _layout_insured_block(
+        {
+            "insured_name": "ALREHAB USED AUTO PARTS TRADING & TRANSPORTATION",
+            "insured_address": "5236 NORTH LIEB AVENUE 2",
+        }
+    )
+
+    assert layout["Insured_Name"] == "ALREHAB USED AUTO PARTS TRADING &"
+    assert layout["Insured_Address"] == "TRANSPORTATION"
+    assert layout["Insured_Address_LineTwo"] == "5236 NORTH LIEB AVENUE 2"
+
+
+def test_long_insured_name_uses_two_lines_in_pdf():
+    gen = COIGenerator(template_path="data/COI Example.pdf")
+    pdf = _generate_coi_without_flatten(
+        gen,
+        _base_policy(
+            insured_name="ALREHAB USED AUTO PARTS TRADING & TRANSPORTATION",
+            insured_address="5236 NORTH LIEB AVENUE 2",
+            insured_city="CHICAGO",
+            insured_state_code="IL",
+            insured_zip="60630",
+        ),
+        _base_holder(),
+    )
+    values = _named_insured_widget_values(pdf)
+
+    assert values["name"] == "ALREHAB USED AUTO PARTS TRADING &"
+    assert values["address_line_one"] == "TRANSPORTATION"
+    assert values["address_line_two"] == "5236 NORTH LIEB AVENUE 2"
 
 
 def test_gl_acord_indicators_helper():
