@@ -65,6 +65,47 @@ def test_single_coi_pdf_is_reused_until_inputs_change(monkeypatch):
     assert len(generated) == 2
 
 
+def test_single_coi_telemetry_records_once_per_signature(monkeypatch):
+    session_state = {}
+    telemetry = _Telemetry()
+
+    class _Generator:
+        def generate_coi(self, policy_data, holder_data, desc_font_size):
+            return b"pdf-bytes"
+
+    monkeypatch.setattr(create_coi.st, "session_state", session_state)
+    monkeypatch.setattr(create_coi, "COIGenerator", _Generator)
+    policy = {"policy_number": "P-1", "coi_type": "Additional Insured"}
+    holder = {"name": "Holder One"}
+
+    create_coi._get_or_generate_single_coi_pdf(
+        policy,
+        holder,
+        8,
+        telemetry=telemetry,
+        policy_id=42,
+        coi_type="Additional Insured",
+        selected_vehicle_count=2,
+    )
+    create_coi._get_or_generate_single_coi_pdf(
+        dict(policy),
+        dict(holder),
+        8,
+        telemetry=telemetry,
+        policy_id=42,
+        coi_type="Additional Insured",
+        selected_vehicle_count=2,
+    )
+
+    assert len(telemetry.events) == 1
+    event_name, kwargs = telemetry.events[0]
+    assert event_name == "coi_generated_single"
+    assert kwargs["status"] == "success"
+    assert kwargs["count_value"] == 1
+    assert kwargs["object_id"] == 42
+    assert kwargs["metadata"]["selected_vehicle_count"] == 2
+
+
 def test_fragment_delegates_actions_without_page_telemetry(monkeypatch):
     received = []
     monkeypatch.setattr(

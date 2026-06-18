@@ -420,6 +420,31 @@ if not st.session_state.get(_audit_retention_key):
         retention_session.close()
     st.session_state[_audit_retention_key] = True
 
+_telemetry_retention_key = f"telemetry_retention_{__import__('datetime').date.today().isoformat()}"
+if not st.session_state.get(_telemetry_retention_key):
+    telemetry_retention_session = get_session(st.session_state.db_engine)
+    try:
+        deleted_telemetry_events = TelemetryService(telemetry_retention_session).purge_old_events(
+            DEFAULT_EVENT_RETENTION_DAYS
+        )
+        if deleted_telemetry_events:
+            AuditService(telemetry_retention_session).record(
+                "admin.telemetry_retention_cleanup",
+                category="admin",
+                outcome="success",
+                actor=current_audit_actor(st.session_state),
+                object_type="telemetry",
+                object_id="retention",
+                metadata={
+                    "retention_days": DEFAULT_EVENT_RETENTION_DAYS,
+                    "deleted": deleted_telemetry_events,
+                    "source": "auto",
+                },
+            )
+    finally:
+        telemetry_retention_session.close()
+    st.session_state[_telemetry_retention_key] = True
+
 api_key = st.session_state.get("GEMINI_API_KEY", os.getenv("GEMINI_API_KEY", ""))
 
 if not api_key:

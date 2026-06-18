@@ -169,6 +169,46 @@ def log_event(
     return payload
 
 
+def persist_event(
+    session,
+    event_name: str,
+    *,
+    category: str | None = None,
+    level: str = "info",
+    correlation_id: str | None = None,
+    status: str | None = None,
+    message: str | None = None,
+    duration_ms: int | None = None,
+    metadata: dict[str, Any] | None = None,
+    count_value: int | None = None,
+    object_type: str | None = None,
+    object_id: str | None = None,
+) -> dict[str, Any]:
+    """Write structured logs and durable app_events row with matching payload."""
+    payload = log_event(
+        event_name,
+        level=level,
+        correlation_id=correlation_id,
+        status=status,
+        message=message,
+        duration_ms=duration_ms,
+        metadata=metadata,
+    )
+    TelemetryService(session).record_event(
+        event_name,
+        category=category,
+        status=status,
+        correlation_id=correlation_id,
+        object_type=object_type,
+        object_id=object_id,
+        duration_ms=duration_ms,
+        count_value=count_value,
+        message=message,
+        metadata=metadata,
+    )
+    return payload
+
+
 @contextmanager
 def log_timing(
     event_name: str,

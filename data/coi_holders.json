@@ -1447,5 +1447,131 @@
         "state": "GA",
         "zip": "30549",
         "email": ""
+    },
+    {
+        "name": "SBT Group, Inc",
+        "full_address": "146 W 29th St Rm 10\nNew York, NY 10001",
+        "address": "146 W 29th St Rm 10",
+        "city": "New York",
+        "state": "NY",
+        "zip": "10001",
+        "email": ""
+    },
+    {
+        "name": "HIGH SPEED FREIGHT INC",
+        "full_address": "216 E High Street,\nFlushing,, OH 43977",
+        "address": "216 E High Street,",
+        "city": "Flushing,",
+        "state": "OH",
+        "zip": "43977",
+        "email": "hr@highspeedfreightinc.com"
+    },
+    {
+        "name": "Borderlanders INC",
+        "full_address": "322 N Shore Dr Ste 200\nPittsburgh, PA 15212",
+        "address": "322 N Shore Dr Ste 200",
+        "city": "Pittsburgh",
+        "state": "PA",
+        "zip": "15212",
+        "email": ""
+    },
+    {
+        "name": "Golden Eagle Transportation LLC",
+        "full_address": "505 Lakeland Plaza Ste 386\nCumming, GA 30040",
+        "address": "505 Lakeland Plaza Ste 386",
+        "city": "Cumming",
+        "state": "GA",
+        "zip": "30040",
+        "email": "hr@goldeneaglet.com"
+    },
+    {
+        "name": "MDAT INC",
+        "full_address": "3535 30th Ave Suite 205 G,\nKenosha, WI 53144",
+        "address": "3535 30th Ave Suite 205 G,",
+        "city": "Kenosha",
+        "state": "WI",
+        "zip": "53144",
+        "email": ""
+    },
+    {
+        "name": "SUNTRANS EXPRESS LLC",
+        "full_address": "4149 Palisades Ave\nNorth Port, FL 34287",
+        "address": "4149 Palisades Ave",
+        "city": "North Port",
+        "state": "FL",
+        "zip": "34287",
+        "email": ""
+    },
+    {
+        "name": "Isola Transportation LLC",
+        "full_address": "4310 ILLINOIS RD\nFORT WAYNE, IN 46804",
+        "address": "4310 ILLINOIS RD",
+        "city": "FORT WAYNE",
+        "state": "IN",
+        "zip": "46804",
+        "email": ""
+    },
+    {
+        "name": "A&E Logistics LLC",
+        "full_address": "Po Box 449\nOrefield, PA 18069",
+        "address": "Po Box 449",
+        "city": "Orefield",
+        "state": "PA",
+        "zip": "18069",
+        "email": ""
+    },
+    {
+        "name": "GLC GROUP LLC",
+        "full_address": "851 Springfield Ave, Apt 19N\nSummit, 07901 NJ",
+        "address": "851 Springfield Ave, Apt 19N",
+        "city": "Summit",
+        "state": "07901",
+        "zip": "NJ",
+        "email": ""
+    },
+    {
+        "name": "EASY WHEELS INC",
+        "full_address": "930 Colorado St Apt A\nManhattan, KS 66502",
+        "address": "930 Colorado St Apt A",
+        "city": "Manhattan",
+        "state": "KS",
+        "zip": "66502",
+        "email": ""
+    },
+    {
+        "name": "LJ Innovations LLC",
+        "full_address": "PO Box 276363,\nSan Antonio, TX 78227",
+        "address": "PO Box 276363,",
+        "city": "San Antonio",
+        "state": "TX",
+        "zip": "78227",
+        "email": ""
+    },
+    {
+        "name": "TNV Group LLC",
+        "full_address": "5065 US-377\nAubrey, TX 76227",
+        "address": "5065 US-377",
+        "city": "Aubrey",
+        "state": "TX",
+        "zip": "76227",
+        "email": ""
+    },
+    {
+        "name": "ALDIS Group LLC",
+        "full_address": "4629 Piedras Lanzar Dr\nMcKinney, TX 75070",
+        "address": "4629 Piedras Lanzar Dr",
+        "city": "McKinney",
+        "state": "TX",
+        "zip": "75070",
+        "email": ""
+    },
+    {
+        "name": "Make Trucking LLC",
+        "full_address": "1429 Kathleen CT,\nJamison,, PA 18929",
+        "address": "1429 Kathleen CT,",
+        "city": "Jamison,",
+        "state": "PA",
+        "zip": "18929",
+        "email": ""
     }
 ]

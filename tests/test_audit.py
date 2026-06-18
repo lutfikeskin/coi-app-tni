@@ -11,8 +11,9 @@ from sqlalchemy import create_engine, inspect
 
 from core.audit import AuditActor, AuditService, current_audit_actor
 from core.backup_bundle import export_telemetry_payload, merge_telemetry_payload
-from core.database import AppUser, AuditEvent, Base, Policy, get_session, init_db
+from core.database import AppEvent, AppUser, AuditEvent, Base, Policy, get_session, init_db
 from core.services import PolicyService
+from core.telemetry import persist_event
 
 
 def test_init_db_creates_audit_schema_and_indexes(tmp_path):
@@ -176,5 +177,35 @@ def test_backup_payload_round_trips_audit_events_and_deduplicates(tmp_path):
     assert imported.actor_user_id == target_user.id
     assert imported.actor_email == "owner@example.com"
     assert imported.metadata_json == {"source": "backup"}
+    source.close()
+    target.close()
+
+
+def test_backup_payload_merges_extraction_events_and_deduplicates(tmp_path):
+    source_engine = init_db(str(tmp_path / "source.db"))
+    source = get_session(source_engine)
+    persist_event(
+        source,
+        "extraction_completed",
+        category="extraction",
+        status="success",
+        correlation_id="extract_merge",
+        duration_ms=321,
+        metadata={"file_hash": "abc123def456", "source": "api"},
+    )
+    payload = export_telemetry_payload(source)
+
+    target_engine = init_db(str(tmp_path / "target.db"))
+    target = get_session(target_engine)
+
+    first = merge_telemetry_payload(target, payload)
+    second = merge_telemetry_payload(target, payload)
+
+    assert first.imported_app_events == 1
+    assert second.skipped_app_events == 1
+    imported = target.query(AppEvent).one()
+    assert imported.event_name == "extraction_completed"
+    assert imported.category == "extraction"
+    assert imported.status == "success"
     source.close()
     target.close()

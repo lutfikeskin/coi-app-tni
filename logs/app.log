@@ -198,3 +198,26 @@
 2026-06-18 16:13:06 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
 2026-06-18 16:14:55 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
 2026-06-18 16:14:56 | INFO     | core.telemetry:log_event:168 - {"duration_ms": 0, "event": "unit_test_timing", "status": "success"}
+2026-06-18 16:25:33 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 16:25:34 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_abc", "duration_ms": 250, "event": "extraction_completed", "metadata": {"file_hash": "abc123", "source": "api"}, "status": "success"}
+2026-06-18 16:25:34 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1", "event": "extraction_started", "metadata": {"file_hash": "hash1"}, "status": "started"}
+2026-06-18 16:25:34 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1", "duration_ms": 100, "event": "extraction_completed", "metadata": {"file_hash": "hash1", "source": "api"}, "status": "success"}
+2026-06-18 16:25:34 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_2", "event": "extraction_failed", "metadata": {"file_hash": "hash2"}, "status": "exception"}
+2026-06-18 16:25:34 | INFO     | core.telemetry:log_event:168 - {"duration_ms": 0, "event": "unit_test_timing", "status": "success"}
+2026-06-18 16:25:35 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_merge", "duration_ms": 321, "event": "extraction_completed", "metadata": {"file_hash": "abc123def456", "source": "api"}, "status": "success"}
+2026-06-18 16:25:35 | WARNING  | core.audit:record:146 - Audit event write failed: 'types.SimpleNamespace' object has no attribute 'add'
+2026-06-18 16:25:45 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 16:25:46 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_merge", "duration_ms": 321, "event": "extraction_completed", "metadata": {"file_hash": "abc123def456", "source": "api"}, "status": "success"}
+2026-06-18 16:25:47 | ERROR    | modules.coi.generator:generate_coi:301 - Error flattening PDF: no such file: 'pdf'
+2026-06-18 16:25:47 | ERROR    | modules.coi.generator:generate_coi:301 - Error flattening PDF: no such file: 'pdf'
+2026-06-18 16:25:47 | ERROR    | modules.coi.generator:generate_coi:301 - Error flattening PDF: no such file: 'pdf'
+2026-06-18 16:25:50 | WARNING  | core.audit:record:146 - Audit event write failed: 'types.SimpleNamespace' object has no attribute 'add'
+2026-06-18 16:25:51 | INFO     | modules.extraction.extraction_assembly:apply_auto_liability_rules:44 - Refactor: Pruning Split limits in favor of CSL.
+2026-06-18 16:25:53 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_abc", "duration_ms": 250, "event": "extraction_completed", "metadata": {"file_hash": "abc123", "source": "api"}, "status": "success"}
+2026-06-18 16:25:53 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1", "event": "extraction_started", "metadata": {"file_hash": "hash1"}, "status": "started"}
+2026-06-18 16:25:53 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1", "duration_ms": 100, "event": "extraction_completed", "metadata": {"file_hash": "hash1", "source": "api"}, "status": "success"}
+2026-06-18 16:25:53 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_2", "event": "extraction_failed", "metadata": {"file_hash": "hash2"}, "status": "exception"}
+2026-06-18 16:25:53 | INFO     | core.telemetry:log_event:168 - {"duration_ms": 0, "event": "unit_test_timing", "status": "success"}
+2026-06-18 16:32:08 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 16:32:37 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-18 16:32:54 | INFO     | core.telemetry:log_event:168 - {"event": "admin_app_backup_merge", "metadata": {"imported_api_usage": 277, "imported_app_events": 1377, "imported_holders": 14, "imported_policies": 255}, "status": "success"}

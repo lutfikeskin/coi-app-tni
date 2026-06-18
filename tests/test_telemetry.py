@@ -4,8 +4,8 @@ from datetime import datetime, timedelta
 
 from core.database import AppEvent, ApiUsage, get_session, init_db
 from core.services import UsageService
-from core.telemetry import TelemetryService, log_timing, private_hash, redact_payload
-from views.telemetry import _build_window, _coi_stats
+from core.telemetry import TelemetryService, log_timing, persist_event, private_hash, redact_payload
+from views.telemetry import _build_window, _coi_stats, _extraction_stats
 
 
 def test_redact_payload_masks_sensitive_fields(monkeypatch):
@@ -127,6 +127,71 @@ def test_telemetry_coi_stats_counts_bulk_generated_files(tmp_path):
     assert stats["single"] == 1
     assert stats["bulk"] == 20
     assert stats["total"] == 21
+    session.close()
+
+
+def test_persist_event_writes_matching_app_event(tmp_path):
+    db_path = tmp_path / "persist.db"
+    engine = init_db(str(db_path))
+    session = get_session(engine)
+
+    persist_event(
+        session,
+        "extraction_completed",
+        category="extraction",
+        correlation_id="extract_abc",
+        status="success",
+        duration_ms=250,
+        metadata={"file_hash": "abc123", "source": "api"},
+    )
+
+    event = session.query(AppEvent).one()
+    assert event.event_name == "extraction_completed"
+    assert event.category == "extraction"
+    assert event.status == "success"
+    assert event.correlation_id == "extract_abc"
+    assert event.duration_ms == 250
+    assert event.metadata_json == {"file_hash": "abc123", "source": "api"}
+    session.close()
+
+
+def test_extraction_stats_counts_persisted_events(tmp_path):
+    db_path = tmp_path / "extraction_stats.db"
+    engine = init_db(str(db_path))
+    session = get_session(engine)
+
+    persist_event(
+        session,
+        "extraction_started",
+        category="extraction",
+        status="started",
+        correlation_id="extract_1",
+        metadata={"file_hash": "hash1"},
+    )
+    persist_event(
+        session,
+        "extraction_completed",
+        category="extraction",
+        status="success",
+        correlation_id="extract_1",
+        duration_ms=100,
+        metadata={"file_hash": "hash1", "source": "api"},
+    )
+    persist_event(
+        session,
+        "extraction_failed",
+        category="extraction",
+        status="exception",
+        correlation_id="extract_2",
+        metadata={"file_hash": "hash2"},
+    )
+
+    stats = _extraction_stats(session, _build_window("Last 30 days"))
+
+    assert stats["started"] == 1
+    assert stats["completed_success"] == 1
+    assert stats["failed"] == 1
+    assert stats["total"] >= 2
     session.close()
 
 

@@ -5,7 +5,7 @@ from google.genai import types
 from typing import Optional
 
 from core.logger import logger
-from core.telemetry import log_event, new_correlation_id, short_hash
+from core.telemetry import persist_event, new_correlation_id, short_hash
 from core.database import get_session, init_db
 from core.document_taxonomy import DOCUMENT_TYPES
 from core.services import UsageService
@@ -90,8 +90,10 @@ class GeminiExtractionPipeline:
             ctx.usage_metadata["extraction_mode"] = "auto"
 
         page_count = processor.get_page_count()
-        log_event(
+        persist_event(
+            self.session,
             "extraction_started",
+            category="extraction",
             correlation_id=ctx.correlation_id,
             status="started",
             metadata={
@@ -111,8 +113,10 @@ class GeminiExtractionPipeline:
                 cached_result.setdefault("variant_status", "known")
             ctx.usage_metadata["source"] = "cache"
             ctx.usage_metadata["duration_ms"] = int((time.perf_counter() - started_at) * 1000)
-            log_event(
+            persist_event(
+                self.session,
                 "extraction_completed",
+                category="extraction",
                 correlation_id=ctx.correlation_id,
                 status="cache_hit",
                 duration_ms=ctx.usage_metadata["duration_ms"],
@@ -233,8 +237,10 @@ class GeminiExtractionPipeline:
                     "classification": ctx.classification,
                     "variant_status": ctx.variant_status,
                 }
-                log_event(
+                persist_event(
+                    self.session,
                     "extraction_completed",
+                    category="extraction",
                     correlation_id=ctx.correlation_id,
                     status="non_extractable",
                     duration_ms=duration_ms,
@@ -391,8 +397,10 @@ class GeminiExtractionPipeline:
             if extraction_goal != "endorsement_summary" and ctx.policy_type == "unknown":
                 duration_ms = int((time.perf_counter() - started_at) * 1000)
                 ctx.usage_metadata["duration_ms"] = duration_ms
-                log_event(
+                persist_event(
+                    self.session,
                     "extraction_failed",
+                    category="extraction",
                     correlation_id=ctx.correlation_id,
                     status="unknown_policy_type",
                     duration_ms=duration_ms,
@@ -409,8 +417,10 @@ class GeminiExtractionPipeline:
         except Exception as e:
             duration_ms = int((time.perf_counter() - started_at) * 1000)
             ctx.usage_metadata["duration_ms"] = duration_ms
-            log_event(
+            persist_event(
+                self.session,
                 "extraction_failed",
+                category="extraction",
                 correlation_id=ctx.correlation_id,
                 status="exception",
                 duration_ms=duration_ms,
@@ -453,8 +463,10 @@ class GeminiExtractionPipeline:
         duration_ms = int((time.perf_counter() - started_at) * 1000)
         ctx.usage_metadata["source"] = "api"
         ctx.usage_metadata["duration_ms"] = duration_ms
-        log_event(
+        persist_event(
+            self.session,
             "extraction_completed",
+            category="extraction",
             correlation_id=ctx.correlation_id,
             status="success",
             duration_ms=duration_ms,

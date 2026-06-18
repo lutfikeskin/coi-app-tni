@@ -123,27 +123,101 @@ def _gmail_credentials_for_current_user() -> dict | None:
     return credentials if isinstance(credentials, dict) and credentials.get("token") else None
 
 
+def _single_coi_input_signature(
+    policy_data: dict,
+    holder_data: dict,
+    desc_font_size: int,
+) -> str:
+    return hashlib.sha256(
+        pickle.dumps((policy_data, holder_data, desc_font_size), protocol=5)
+    ).hexdigest()
+
+
+def _record_single_coi_telemetry_once(
+    telemetry: TelemetryService | None,
+    *,
+    signature: str,
+    policy_id: int | None,
+    status: str,
+    correlation_id: str,
+    duration_ms: int | None = None,
+    message: str | None = None,
+    metadata: dict | None = None,
+    count_value: int | None = None,
+) -> None:
+    """Record single COI generation once per input signature (Streamlit rerun safe)."""
+    if telemetry is None:
+        return
+    dedupe_key = f"coi_single_telemetry_{signature}"
+    if st.session_state.get(dedupe_key):
+        return
+    st.session_state[dedupe_key] = True
+    telemetry.record_event(
+        "coi_generated_single",
+        category="coi",
+        status=status,
+        correlation_id=correlation_id,
+        object_type="policy" if policy_id is not None else None,
+        object_id=policy_id,
+        duration_ms=duration_ms,
+        count_value=1 if status == "success" and count_value is None else count_value,
+        message=message,
+        metadata=metadata,
+    )
+
+
 def _get_or_generate_single_coi_pdf(
     policy_data: dict,
     holder_data: dict,
     desc_font_size: int,
+    *,
+    telemetry: TelemetryService | None = None,
+    policy_id: int | None = None,
+    coi_type: str | None = None,
+    selected_vehicle_count: int = 0,
 ) -> bytes | None:
     """Reuse the current session's PDF until its generation inputs change."""
-    signature = hashlib.sha256(
-        pickle.dumps((policy_data, holder_data, desc_font_size), protocol=5)
-    ).hexdigest()
+    signature = _single_coi_input_signature(policy_data, holder_data, desc_font_size)
     cache_key = "single_coi_pdf_cache"
     cached = st.session_state.get(cache_key)
     if isinstance(cached, dict) and cached.get("signature") == signature:
         return cached["pdf"]
 
+    run_id = new_correlation_id("coi")
+    started_at = time.perf_counter()
     pdf = COIGenerator().generate_coi(
         policy_data,
         holder_data,
         desc_font_size=desc_font_size,
     )
+    duration_ms = int((time.perf_counter() - started_at) * 1000)
+    telemetry_metadata = {
+        "coi_type": coi_type or policy_data.get("coi_type"),
+        "selected_vehicle_count": selected_vehicle_count,
+    }
     if pdf:
         st.session_state[cache_key] = {"signature": signature, "pdf": pdf}
+        telemetry_metadata["output_bytes"] = len(pdf)
+        _record_single_coi_telemetry_once(
+            telemetry,
+            signature=signature,
+            policy_id=policy_id,
+            status="success",
+            correlation_id=run_id,
+            duration_ms=duration_ms,
+            metadata=telemetry_metadata,
+        )
+    else:
+        _record_single_coi_telemetry_once(
+            telemetry,
+            signature=signature,
+            policy_id=policy_id,
+            status="failure",
+            correlation_id=run_id,
+            duration_ms=duration_ms,
+            message="COI generator returned no PDF.",
+            metadata=telemetry_metadata,
+        )
     return pdf
 
 
@@ -1242,18 +1316,47 @@ def _generate_coi_preview_pdf(
     desc_font_size: int,
     insured_name: str,
     holder_name: str,
+    telemetry: TelemetryService | None = None,
+    policy_id: int | None = None,
+    coi_type: str | None = None,
+    selected_vehicle_count: int = 0,
 ) -> tuple[bytes | None, str | None, str | None]:
     pdf: bytes | None = None
     filename: str | None = None
     generation_error: str | None = None
+    signature = _single_coi_input_signature(p_data, h_data, desc_font_size)
+    run_id = new_correlation_id("coi")
+    started_at = time.perf_counter()
     try:
-        pdf = _get_or_generate_single_coi_pdf(p_data, h_data, desc_font_size)
+        pdf = _get_or_generate_single_coi_pdf(
+            p_data,
+            h_data,
+            desc_font_size,
+            telemetry=telemetry,
+            policy_id=policy_id,
+            coi_type=coi_type,
+            selected_vehicle_count=selected_vehicle_count,
+        )
         if pdf:
             filename = _safe_coi_pdf_filename(insured_name, holder_name)
         else:
             generation_error = "COI generator returned no PDF."
     except Exception as exc:
+        duration_ms = int((time.perf_counter() - started_at) * 1000)
         generation_error = f"Generation failed: {exc}"
+        _record_single_coi_telemetry_once(
+            telemetry,
+            signature=signature,
+            policy_id=policy_id,
+            status="failure",
+            correlation_id=run_id,
+            duration_ms=duration_ms,
+            message=str(exc),
+            metadata={
+                "coi_type": coi_type or p_data.get("coi_type"),
+                "selected_vehicle_count": selected_vehicle_count,
+            },
+        )
     return pdf, filename, generation_error
 
 
@@ -1558,6 +1661,10 @@ def page_create_coi():
                         desc_font_size=holder.h_desc_font_size,
                         insured_name=insured.i_name,
                         holder_name=preview_holder_name,
+                        telemetry=telemetry,
+                        policy_id=p.id,
+                        coi_type=holder.coi_type,
+                        selected_vehicle_count=len(holder.selected_vehicle_objs),
                     )
 
             with preview_col:
@@ -1616,6 +1723,10 @@ def page_create_coi():
                 desc_font_size=holder.h_desc_font_size,
                 insured_name=insured.i_name,
                 holder_name=holder.h_name,
+                telemetry=telemetry,
+                policy_id=p.id,
+                coi_type=holder.coi_type,
+                selected_vehicle_count=len(holder.selected_vehicle_objs),
             )
 
         with preview_col:
