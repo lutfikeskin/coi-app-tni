@@ -14,11 +14,12 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from core.database import ApiUsage, AppEvent
+from core.database import ApiUsage, AppEvent, AppUser, AuditEvent
+from core.audit import sanitize_audit_metadata
 from core.db_import import MergeResult, merge_database_from_file, validate_sqlite_db
 from modules.coi.holders import HolderMergeResult, export_coi_holders_bytes, merge_coi_holders_from_bytes
 
-BACKUP_FORMAT_VERSION = 1
+BACKUP_FORMAT_VERSION = 2
 DEFAULT_DB_PATH = Path("insurance_data.db")
 
 
@@ -32,6 +33,8 @@ class TelemetryMergeResult:
     skipped_app_events: int = 0
     imported_api_usage: int = 0
     skipped_api_usage: int = 0
+    imported_audit_events: int = 0
+    skipped_audit_events: int = 0
     errors: list[str] = field(default_factory=list)
 
 
@@ -70,6 +73,20 @@ APP_EVENT_FIELDS = (
     "metadata_json",
 )
 
+AUDIT_EVENT_FIELDS = (
+    "event_uuid",
+    "timestamp",
+    "actor_email",
+    "actor_role",
+    "action",
+    "category",
+    "outcome",
+    "correlation_id",
+    "object_type",
+    "object_id",
+    "metadata_json",
+)
+
 
 def _json_default(value: Any) -> Any:
     if isinstance(value, datetime):
@@ -102,6 +119,7 @@ def export_telemetry_payload(session: Session) -> dict[str, Any]:
         "exported_at": datetime.utcnow().isoformat(),
         "api_usage": [_row_dict(row, API_USAGE_FIELDS) for row in session.query(ApiUsage).all()],
         "app_events": [_row_dict(row, APP_EVENT_FIELDS) for row in session.query(AppEvent).all()],
+        "audit_events": [_row_dict(row, AUDIT_EVENT_FIELDS) for row in session.query(AuditEvent).all()],
     }
 
 
@@ -158,6 +176,12 @@ def merge_telemetry_payload(session: Session, payload: dict[str, Any]) -> Teleme
     result = TelemetryMergeResult()
     usage_signatures = _existing_signatures(session, ApiUsage, API_USAGE_FIELDS)
     event_signatures = _existing_signatures(session, AppEvent, APP_EVENT_FIELDS)
+    audit_uuids = {value for (value,) in session.query(AuditEvent.event_uuid).all()}
+    users_by_email = {
+        user.email.strip().lower(): user.id
+        for user in session.query(AppUser).all()
+        if user.email
+    }
 
     for idx, raw in enumerate(payload.get("api_usage") or []):
         row = _clean_row(raw, API_USAGE_FIELDS)
@@ -184,6 +208,29 @@ def merge_telemetry_payload(session: Session, payload: dict[str, Any]) -> Teleme
         session.add(AppEvent(**row))
         event_signatures.add(signature)
         result.imported_app_events += 1
+
+    for idx, raw in enumerate(payload.get("audit_events") or []):
+        row = _clean_row(raw, AUDIT_EVENT_FIELDS)
+        if (
+            row is None
+            or row["timestamp"] is None
+            or not row.get("event_uuid")
+            or not row.get("action")
+            or not row.get("category")
+            or not row.get("outcome")
+        ):
+            result.errors.append(f"Skipped audit_events row {idx + 1}: invalid row.")
+            continue
+        if row["event_uuid"] in audit_uuids:
+            result.skipped_audit_events += 1
+            continue
+        actor_email = str(row.get("actor_email") or "").strip().lower() or None
+        row["actor_email"] = actor_email
+        row["actor_user_id"] = users_by_email.get(actor_email) if actor_email else None
+        row["metadata_json"] = sanitize_audit_metadata(row.get("metadata_json"))
+        session.add(AuditEvent(**row))
+        audit_uuids.add(row["event_uuid"])
+        result.imported_audit_events += 1
 
     session.commit()
     return result

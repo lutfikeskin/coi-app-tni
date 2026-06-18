@@ -6,8 +6,10 @@ import streamlit as st
 import pandas as pd
 from core.constants import VEHICLE_TYPES, INTEREST_TYPES, VIN_REGEX
 import json
+import hashlib
 from core.services import PolicyService
 from core.telemetry import TelemetryService, log_event, new_correlation_id
+from core.audit import AuditService, current_audit_actor
 from datetime import date
 from core.database import get_session, Policy, Vehicle, Driver, Coverage, AdditionalInterest, Customer
 from core.customer_resolver import CustomerResolver
@@ -211,6 +213,30 @@ def _process_one_pdf(
         return fname, None, None, None, str(e)
 
 
+def _record_extraction_audit(
+    action: str,
+    outcome: str,
+    *,
+    correlation_id: str,
+    content: bytes,
+    metadata: dict | None = None,
+) -> None:
+    audit_session = get_session(st.session_state.db_engine)
+    try:
+        AuditService(audit_session).record(
+            action,
+            category="extraction",
+            outcome=outcome,
+            actor=current_audit_actor(st.session_state),
+            correlation_id=correlation_id,
+            object_type="document",
+            object_id=hashlib.sha256(content).hexdigest()[:16],
+            metadata={"document_hash": hashlib.sha256(content).hexdigest()[:16], **(metadata or {})},
+        )
+    finally:
+        audit_session.close()
+
+
 def render_related_policy(match, current_item, service):
     existing = match.get("policy") or {}
     rel_type = match.get("relationship_type")
@@ -411,6 +437,9 @@ def page_process_policies(api_key):
                 
                 total_files = len(uploaded_files)
                 files_map = {f.name: f.getvalue() for f in uploaded_files}
+                extraction_correlation_ids = {
+                    fname: new_correlation_id("extract") for fname in files_map
+                }
                 batch_rows = []
                 batch_started = time.perf_counter()
                 batch_correlation_id = new_correlation_id("batch")
@@ -424,6 +453,18 @@ def page_process_policies(api_key):
                         "force_refresh": force_refresh,
                     },
                 )
+                for fname, content in files_map.items():
+                    _record_extraction_audit(
+                        "extraction.started",
+                        "started",
+                        correlation_id=extraction_correlation_ids[fname],
+                        content=content,
+                        metadata={
+                            "mode": "manual" if user_policy_type else "auto",
+                            "force_refresh": force_refresh,
+                            "parallel": bool(parallel_extract),
+                        },
+                    )
 
                 def _record_batch(fname, ok, detail, source="", retries=0, error_class=""):
                     batch_rows.append(
@@ -464,7 +505,7 @@ def page_process_policies(api_key):
                                 api_key,
                                 force_refresh,
                                 user_policy_type,
-                                new_correlation_id("extract"),
+                                extraction_correlation_ids[fn],
                             ): fn
                             for fn in files_map
                         }
@@ -474,6 +515,13 @@ def page_process_policies(api_key):
                             done += 1
                             progress_bar.progress(done / total_files)
                             if exc:
+                                _record_extraction_audit(
+                                    "extraction.failed",
+                                    "failure",
+                                    correlation_id=extraction_correlation_ids[fname],
+                                    content=files_map[fname],
+                                    metadata={"error_class": _classify_error(exc), "parallel": True},
+                                )
                                 st.error(f"`{fname}`: {_friendly_extraction_error(exc)}")
                                 _record_batch(
                                     fname,
@@ -483,6 +531,14 @@ def page_process_policies(api_key):
                                     error_class=_classify_error(exc),
                                 )
                             elif data:
+                                source = usage.get("source", "") if usage else ""
+                                _record_extraction_audit(
+                                    "extraction.cache_hit" if source == "cache" else "extraction.completed",
+                                    "success",
+                                    correlation_id=extraction_correlation_ids[fname],
+                                    content=files_map[fname],
+                                    metadata={"source": source, "cache_hit": source == "cache", "parallel": True},
+                                )
                                 if usage and usage.get("source") == "cache":
                                     st.info(f"`{fname}`: loaded from extraction cache (no API charge).")
                                 rejected = len(data.get("extraction_audit", {}).get("rejected_coverages", []))
@@ -499,6 +555,13 @@ def page_process_policies(api_key):
                                     retries=retries_used,
                                 )
                             else:
+                                _record_extraction_audit(
+                                    "extraction.failed",
+                                    "failure",
+                                    correlation_id=extraction_correlation_ids[fname],
+                                    content=files_map[fname],
+                                    metadata={"error_class": _classify_error(error_msg), "parallel": True},
+                                )
                                 st.error(f"`{fname}`: {_friendly_extraction_error(error_msg)}")
                                 _record_batch(
                                     fname,
@@ -524,6 +587,13 @@ def page_process_policies(api_key):
                                     None,
                                 )
                                 if existing and not force_refresh:
+                                    _record_extraction_audit(
+                                        "extraction.cache_hit",
+                                        "success",
+                                        correlation_id=extraction_correlation_ids[fname],
+                                        content=content,
+                                        metadata={"source": "session_memory", "cache_hit": True, "parallel": False},
+                                    )
                                     status.write("Loaded from session memory (same upload session).")
                                     status.update(
                                         label=f"`{fname}` Already Loaded",
@@ -539,13 +609,21 @@ def page_process_policies(api_key):
                                     status_callback=update_status,
                                     force_refresh=force_refresh,
                                     user_policy_type=user_policy_type,
-                                    correlation_id=new_correlation_id("extract"),
+                                    correlation_id=extraction_correlation_ids[fname],
                                 )
 
                                 if usage and usage.get("source") == "cache":
                                     status.write("Loaded from file hash cache (no API call).")
 
                                 if data:
+                                    source = usage.get("source", "") if usage else ""
+                                    _record_extraction_audit(
+                                        "extraction.cache_hit" if source == "cache" else "extraction.completed",
+                                        "success",
+                                        correlation_id=extraction_correlation_ids[fname],
+                                        content=content,
+                                        metadata={"source": source, "cache_hit": source == "cache", "parallel": False},
+                                    )
                                     retries_used = int((usage or {}).get("llm_retries", 0))
                                     rejected = len(data.get("extraction_audit", {}).get("rejected_coverages", []))
                                     if rejected:
@@ -566,6 +644,13 @@ def page_process_policies(api_key):
                                         retries=retries_used,
                                     )
                                 else:
+                                    _record_extraction_audit(
+                                        "extraction.failed",
+                                        "failure",
+                                        correlation_id=extraction_correlation_ids[fname],
+                                        content=content,
+                                        metadata={"error_class": _classify_error(error_msg), "parallel": False},
+                                    )
                                     status.update(
                                         label=f"Extraction Failed for `{fname}`",
                                         state="error",
@@ -583,6 +668,13 @@ def page_process_policies(api_key):
                                     )
 
                             except Exception as e:
+                                _record_extraction_audit(
+                                    "extraction.failed",
+                                    "failure",
+                                    correlation_id=extraction_correlation_ids[fname],
+                                    content=content,
+                                    metadata={"error_class": _classify_error(str(e)), "parallel": False},
+                                )
                                 status.update(
                                     label=f"Error processing `{fname}`",
                                     state="error",
@@ -695,7 +787,7 @@ def page_process_policies(api_key):
                 skipped_count = 0
                 updated_count = 0
                 session = get_session(st.session_state.db_engine)
-                service = PolicyService(session)
+                service = PolicyService(session, actor=current_audit_actor(st.session_state))
                 
                 try:
                     for item in st.session_state["temp_extracted"]:
@@ -798,7 +890,7 @@ def page_process_policies(api_key):
                     st.error("Policy Number and Insured Name are required.")
                 else:
                     session = get_session(st.session_state.db_engine)
-                    service = PolicyService(session)
+                    service = PolicyService(session, actor=current_audit_actor(st.session_state))
                     try:
                         from core.services import ACCOUNT_TYPE_BY_POLICY
                         acc_type = ACCOUNT_TYPE_BY_POLICY.get(m_type, "Commercial")
@@ -945,7 +1037,7 @@ def page_process_policies(api_key):
                     )
 
                     session = get_session(st.session_state.db_engine)
-                    service = PolicyService(session)
+                    service = PolicyService(session, actor=current_audit_actor(st.session_state))
                     all_policies = service.search_policies(None, limit=5000, offset=0)
                     matched_parent = service.get_policy_by_number(e_parent_number) if e_parent_number else None
                     if matched_parent:
@@ -1383,7 +1475,7 @@ def page_process_policies(api_key):
                 st.subheader("🔗 Potential Related Policies")
                 st.caption("Found existing policies that may be related to this one.")
                 relationship_session = get_session(st.session_state.db_engine)
-                relationship_service = PolicyService(relationship_session)
+                relationship_service = PolicyService(relationship_session, actor=current_audit_actor(st.session_state))
                 try:
                     for match in related:
                         render_related_policy(match, current_item, relationship_service)
@@ -1452,7 +1544,7 @@ def page_process_policies(api_key):
             duplicate_info = {"status": "no_match"}
             diff_preview = None
             duplicate_session = get_session(st.session_state.db_engine)
-            duplicate_service = PolicyService(duplicate_session)
+            duplicate_service = PolicyService(duplicate_session, actor=current_audit_actor(st.session_state))
             try:
                 duplicate_info = duplicate_service.detect_duplicate_for_extraction(review_extraction_result)
                 existing_id = duplicate_info.get("existing_policy_id")
@@ -1485,7 +1577,7 @@ def page_process_policies(api_key):
             
             if saved or save_next:
                 session = get_session(st.session_state.db_engine)
-                service = PolicyService(session)
+                service = PolicyService(session, actor=current_audit_actor(st.session_state))
                 try:
                     review_extraction_result["_duplicate_action"] = (
                         "update_existing" if has_existing_policy else "create_new"

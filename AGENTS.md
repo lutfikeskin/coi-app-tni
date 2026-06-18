@@ -22,6 +22,7 @@ When changing any of the following, ALSO update the listed downstream files. Thi
 | core/document_taxonomy.py                | prompts.py classification prompt, accuracy_config.py             |
 | Customer model fields                    | customer_resolver.py, ui display, services.py save flow          |
 | core/telemetry.py / `AppEvent` model     | `views/telemetry.py`, `app.py` settings modal retention controls, `modules/extraction/gemini_transport.py` `log_event` payloads, `tests/test_telemetry.py` |
+| core/audit.py / `AuditEvent` model       | Auth/user actions, policy save/edit paths, extraction UI, COI/Gmail actions, admin audit UI, backup bundle, `tests/test_audit.py`, docs/DATABASE.md |
 | core/backup_bundle.py / core/db_import.py | `views/settings_backup.py`, `app.py` unified backup section, `tests/test_db_import.py` |
 | modules/coi/holders.py                   | `views/create_coi.py`, `data/coi_holders.json`, `tests/test_coi_holders.py` |
 
@@ -73,7 +74,7 @@ Before merging or closing work on this branch:
 - COI/Memorandum extraction includes vehicles/drivers when present; absent fields must stay null/empty
 - Field confidence is per-field, not policy-level
 - Goldens organized by carrier/document_type with `_meta` routing
-- Telemetry events are append-only audit signals (`core/telemetry.py`); admin can purge by retention days from the settings modal
+- Telemetry is operational and uses 90-day retention; the separate user-attributed audit trail uses `core/audit.py` and defaults to 365-day retention
 
 ## Active Modules (this branch)
 
@@ -92,6 +93,7 @@ Before merging or closing work on this branch:
 
 ## Feature History (this branch)
 
+- **2026-06 — Production user audit logging.** Separate `AuditEvent` trail with Google-user attribution, redacted metadata, 365-day retention, admin filtering/export, and backup format v2 support.
 - **2026-05 — Gemini caching optimization.** Branch `feat/gemini-caching-optimization`. Context-cache lifecycle and budgeted Gemini calls in `gemini_transport.py`; pipeline wired through `GeminiTransport`; local extraction cache scoped and gitignored.
 - **2026-05 — Telemetry.** `AppEvent` table (migration `a1b2c3d4e5f7`), `TelemetryService`, admin telemetry page, correlation IDs on extraction paths.
 - **2026-05 — Ops backup.** Unified app backup bundle + DB import/export in settings (`backup_bundle`, `db_import`, `settings_backup`).

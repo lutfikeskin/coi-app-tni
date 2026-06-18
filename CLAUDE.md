@@ -33,6 +33,7 @@ When changing any of the following, ALSO update the listed downstream files. Thi
 | core/services.py (save flow)             | Both new-save AND update-save branches                           |
 | core/document_taxonomy.py                | prompts.py classification prompt, accuracy_config.py             |
 | Customer model fields                    | customer_resolver.py, ui display, services.py save flow          |
+| core/audit.py / `AuditEvent` model       | Auth/user actions, policy save/edit paths, extraction UI, COI/Gmail actions, admin audit UI, backup bundle, `tests/test_audit.py`, docs/DATABASE.md |
 
 ## Cache Version Hash Dependencies
 
@@ -72,6 +73,7 @@ Before merging or closing a phase, run this checklist:
 - COI/Memorandum extraction includes vehicles/drivers when present; absent fields must stay null/empty
 - Field confidence is per-field, not policy-level
 - Goldens organized by carrier/document_type with `_meta` routing
+- Operational telemetry and the user-attributed audit trail are separate; audit metadata is redacted and retained for 365 days by default
 
 ## Active Modules
 
@@ -82,3 +84,8 @@ Before merging or closing a phase, run this checklist:
 - core/document_taxonomy.py
 - core/customer_resolver.py
 - modules/extraction/knowledge_base.py
+- core/audit.py and views/audit_log.py
+
+## Feature History
+
+- **2026-06 — Production user audit logging.** Added Google-user attribution for critical actions, admin audit browsing/export, independent retention, and backup format v2 support.

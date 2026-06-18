@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from core.logger import logger
 from core.telemetry import TelemetryService, private_hash
+from core.audit import AuditActor, AuditService
 from utils.naic_utils import get_naic_for_carrier
 from utils.vehicle_utils import refine_vehicle_type, get_vehicle_model_for_display
 
@@ -735,15 +736,18 @@ class PolicyService:
             policy=existing,
             metadata={
                 "changes": len(changes),
+                "changed_fields": [change.get("field") for change in changes],
                 "collection_changes": collection_changes,
                 "source": "ai_re_extraction",
             },
         )
         return True, f"Updated existing policy. {len(changes)} changes logged (Version updated)."
 
-    def __init__(self, session: Session):
+    def __init__(self, session: Session, actor: AuditActor | None = None):
         self.session = session
         self.telemetry = TelemetryService(session)
+        self.audit = AuditService(session)
+        self.actor = actor
 
     def _record_policy_event(
         self,
@@ -766,6 +770,23 @@ class PolicyService:
             object_id=object_id,
             duration_ms=duration_ms,
             count_value=count_value,
+            metadata=metadata or {},
+        )
+        action_map = {
+            "policy_saved": "policy.created",
+            "policy_updated": "policy.updated",
+            "policy_manual_updated": "policy.manual_updated",
+            "policy_manual_update_noop": "policy.manual_update_noop",
+            "policy_save_skipped_duplicate": "policy.save_skipped_duplicate",
+        }
+        self.audit.record(
+            action_map.get(event_name, event_name.replace("_", ".")),
+            category="policy",
+            outcome=status,
+            actor=self.actor,
+            correlation_id=correlation_id,
+            object_type="policy" if policy is not None else None,
+            object_id=object_id,
             metadata=metadata or {},
         )
 
@@ -901,10 +922,37 @@ class PolicyService:
     def delete_policy(self, policy: Policy):
         customer_id = policy.customer_id
         policy_number = policy.policy_number
-        self.session.delete(policy)
-        self.session.flush()
-        customer_cleanup = self._delete_orphan_customer_if_safe(customer_id)
-        self.session.commit()
+        policy_id = policy.id
+        try:
+            self.session.delete(policy)
+            self.session.flush()
+            customer_cleanup = self._delete_orphan_customer_if_safe(customer_id)
+            self.session.commit()
+        except Exception as exc:
+            self.session.rollback()
+            self._record_policy_event(
+                "policy_delete_failed",
+                status="failure",
+                metadata={"source": "manual", "error_class": type(exc).__name__},
+            )
+            raise
+        self.telemetry.record_event(
+            "policy_deleted",
+            category="policy",
+            status="success",
+            object_type="policy",
+            object_id=policy_id,
+            metadata={"source": "manual"},
+        )
+        self.audit.record(
+            "policy.deleted",
+            category="policy",
+            outcome="success",
+            actor=self.actor,
+            object_type="policy",
+            object_id=policy_id,
+            metadata={"source": "manual"},
+        )
         return {
             "deleted_policy_number": policy_number,
             "customer_cleanup": customer_cleanup,
@@ -1029,6 +1077,18 @@ class PolicyService:
         return self.create_policy_from_dict(flat_data)
 
     def save_policy_from_extraction(self, extraction_result):
+        try:
+            return self._save_policy_from_extraction_impl(extraction_result)
+        except Exception as exc:
+            self.session.rollback()
+            self._record_policy_event(
+                "policy_save_failed",
+                status="failure",
+                metadata={"source": "extraction", "error_class": type(exc).__name__},
+            )
+            raise
+
+    def _save_policy_from_extraction_impl(self, extraction_result):
         if extraction_result.get("policy_data_source") == "endorsement_summary":
             return self.save_endorsement_from_extraction(extraction_result)
         extraction_result["_related_policy_candidates"] = self.find_related_policies(extraction_result)
@@ -1294,6 +1354,19 @@ class PolicyService:
         return saved_result
 
     def update_policy(self, policy: Policy, updated_data: dict):
+        try:
+            return self._update_policy_impl(policy, updated_data)
+        except Exception as exc:
+            self.session.rollback()
+            self._record_policy_event(
+                "policy_manual_update_failed",
+                status="failure",
+                policy=policy,
+                metadata={"source": "manual", "error_class": type(exc).__name__},
+            )
+            raise
+
+    def _update_policy_impl(self, policy: Policy, updated_data: dict):
         """
         Updates an existing policy.
         If 'policy' key is present in updated_data, assumes full payload structure.
@@ -1344,6 +1417,7 @@ class PolicyService:
                 policy=policy,
                 metadata={
                     "changes": len(changes),
+                    "changed_fields": [change.get("field") for change in changes],
                     "collection_changes": collection_changes,
                 },
             )

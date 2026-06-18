@@ -1,4 +1,4 @@
-from sqlalchemy import create_engine, Column, Integer, String, Date, Boolean, ForeignKey, Float, DateTime, Text, JSON, inspect, text
+from sqlalchemy import create_engine, Column, Integer, String, Date, Boolean, ForeignKey, Float, DateTime, Text, JSON, Index, inspect, text
 from sqlalchemy.orm import declarative_base, relationship, sessionmaker
 import os
 from datetime import datetime
@@ -54,6 +54,27 @@ class AppUser(Base):
     updated_at = Column(DateTime, default=datetime.utcnow)
     last_login_at = Column(DateTime, nullable=True)
     last_seen_at = Column(DateTime, nullable=True)
+
+
+class AuditEvent(Base):
+    __tablename__ = "audit_events"
+    __table_args__ = (
+        Index("ix_audit_events_object", "object_type", "object_id"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    event_uuid = Column(String(36), nullable=False, unique=True, index=True)
+    timestamp = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    actor_user_id = Column(Integer, ForeignKey("app_users.id", ondelete="SET NULL"), nullable=True, index=True)
+    actor_email = Column(String, nullable=True, index=True)
+    actor_role = Column(String, nullable=True)
+    action = Column(String, nullable=False, index=True)
+    category = Column(String, nullable=False, index=True)
+    outcome = Column(String, nullable=False, index=True)
+    correlation_id = Column(String, nullable=True, index=True)
+    object_type = Column(String, nullable=True)
+    object_id = Column(String, nullable=True)
+    metadata_json = Column(JSON, nullable=True)
 
 
 class OAuthState(Base):

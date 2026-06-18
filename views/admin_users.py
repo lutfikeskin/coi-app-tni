@@ -10,10 +10,18 @@ from core.app_auth import (
     list_recent_app_users,
     list_users_by_status,
 )
+from core.audit import AuditActor, AuditService
+from core.database import AppUser
 
 
 def render_user_approval_section(session, *, admin_email: str) -> None:
     st.markdown("##### User access approvals")
+    admin_user = session.query(AppUser).filter(AppUser.email == admin_email.strip().lower()).one_or_none()
+    admin_actor = AuditActor(
+        admin_user.id if admin_user else None,
+        admin_email,
+        "admin",
+    )
 
     pending = list_users_by_status(session, STATUS_PENDING)
     if not pending:
@@ -24,11 +32,31 @@ def render_user_approval_section(session, *, admin_email: str) -> None:
             cols[0].write(user.email)
             cols[1].caption(user.name or user.domain or "")
             if cols[2].button("Approve", key=f"approve_app_user_{user.id}"):
+                previous_status = user.status
                 approve_user(session, user_id=user.id, approved_by=admin_email)
+                AuditService(session).record(
+                    "admin.user_approved",
+                    category="users",
+                    outcome="success",
+                    actor=admin_actor,
+                    object_type="app_user",
+                    object_id=user.id,
+                    metadata={"previous_status": previous_status, "status": "approved"},
+                )
                 st.success(f"Approved {user.email}.")
                 st.rerun()
             if cols[3].button("Deny", key=f"deny_app_user_{user.id}"):
+                previous_status = user.status
                 deny_user(session, user_id=user.id, denied_by=admin_email)
+                AuditService(session).record(
+                    "admin.user_denied",
+                    category="users",
+                    outcome="success",
+                    actor=admin_actor,
+                    object_type="app_user",
+                    object_id=user.id,
+                    metadata={"previous_status": previous_status, "status": "denied"},
+                )
                 st.warning(f"Denied {user.email}.")
                 st.rerun()
 

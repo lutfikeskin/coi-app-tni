@@ -3,12 +3,29 @@ import pandas as pd
 from datetime import date
 from sqlalchemy import or_
 from core.services import PolicyService
+from core.audit import AuditService, current_audit_actor
 from core.database import Customer, CustomerEntity, Policy, PolicyRelationship, get_session
 from core.customer_resolver import CustomerResolver
 from utils.exporter import create_excel_report
 
 from views.edit_dialog import edit_policy_dialog
 from core.constants import POLICY_SEARCH_PAGE_LIMIT, POLICY_DELETE_CANDIDATE_LIMIT
+
+
+def _record_database_export() -> None:
+    session = get_session(st.session_state.db_engine)
+    try:
+        AuditService(session).record(
+            "database.exported",
+            category="admin",
+            outcome="success",
+            actor=current_audit_actor(st.session_state),
+            object_type="database_report",
+            object_id="current_view",
+            metadata={"source": "database_page"},
+        )
+    finally:
+        session.close()
 
 
 CUSTOMER_PAGE_SIZE = 25
@@ -100,7 +117,7 @@ def render_customer_row(customer, session):
 
 def render_customers_view(session):
     st.subheader("👥 Customer Portfolio")
-    service = PolicyService(session)
+    service = PolicyService(session, actor=current_audit_actor(st.session_state))
     col_search, col_filter = st.columns([3, 1])
     with col_search:
         search = st.text_input("🔍 Search by name or business", key="customer_search")
@@ -201,7 +218,7 @@ def _render_policies_tab(api_key):
     st.markdown("Search, view, and edit all previously extracted insurance data.")
     
     session = get_session(st.session_state.db_engine)
-    service = PolicyService(session)
+    service = PolicyService(session, actor=current_audit_actor(st.session_state))
     
     try:
         col_search, _ = st.columns([3, 1])
@@ -532,6 +549,7 @@ def _render_policies_tab(api_key):
                 data=excel_all,
                 file_name="insurance_database.xlsx",
                 width="stretch",
+                on_click=_record_database_export,
             )
 
         with c_foot_2:

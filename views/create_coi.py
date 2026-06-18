@@ -10,6 +10,7 @@ import zipfile
 from components.gmail_draft_button import gmail_draft_button, gmail_draft_delivery
 from core.services import PolicyService, COIService
 from core.telemetry import TelemetryService, log_event, new_correlation_id
+from core.audit import AuditService, current_audit_actor
 from core.database import get_session
 from core.gmail_service import (
     GmailDraftError,
@@ -192,13 +193,66 @@ def _record_gmail_draft_event(
     """Record Gmail telemetry without holding the page's DB session in a fragment."""
     if telemetry is not None:
         telemetry.record_event(event_name, **event_data)
-        return
+    else:
+        event_session = get_session(st.session_state.db_engine)
+        try:
+            TelemetryService(event_session).record_event(event_name, **event_data)
+        finally:
+            event_session.close()
 
-    event_session = get_session(st.session_state.db_engine)
+    state_get = getattr(st.session_state, "get", None)
+    audit_engine = (
+        state_get("db_engine") if callable(state_get) else getattr(st.session_state, "db_engine", None)
+    )
+    if audit_engine is None:
+        return
+    audit_session = get_session(audit_engine)
     try:
-        TelemetryService(event_session).record_event(event_name, **event_data)
+        AuditService(audit_session).record(
+            "gmail.draft_created",
+            category="gmail",
+            outcome=event_data.get("status") or "unknown",
+            actor=current_audit_actor(st.session_state),
+            correlation_id=event_data.get("correlation_id"),
+            object_type=event_data.get("object_type"),
+            object_id=event_data.get("object_id"),
+            metadata={"source": "gmail_api"},
+        )
     finally:
-        event_session.close()
+        audit_session.close()
+
+
+def _record_coi_audit(
+    action: str,
+    outcome: str,
+    *,
+    policy_id: int,
+    correlation_id: str | None = None,
+    metadata: dict | None = None,
+) -> None:
+    audit_session = get_session(st.session_state.db_engine)
+    try:
+        AuditService(audit_session).record(
+            action,
+            category="coi",
+            outcome=outcome,
+            actor=current_audit_actor(st.session_state),
+            correlation_id=correlation_id,
+            object_type="policy",
+            object_id=policy_id,
+            metadata=metadata,
+        )
+    finally:
+        audit_session.close()
+
+
+def _record_coi_download(policy_id: int, source: str) -> None:
+    _record_coi_audit(
+        "coi.downloaded",
+        "success",
+        policy_id=policy_id,
+        metadata={"source": source},
+    )
 
 
 def _render_generated_coi_actions(
@@ -219,6 +273,8 @@ def _render_generated_coi_actions(
             file_name=filename,
             mime="application/pdf",
             key=f"download_coi_{key_suffix}",
+            on_click=_record_coi_download,
+            args=(policy_id, "single_pdf"),
         )
 
     delivery = None
@@ -1159,6 +1215,13 @@ def page_create_coi():
                                     "output_bytes": len(pdf),
                                 },
                             )
+                            _record_coi_audit(
+                                "coi.generated_single",
+                                "success",
+                                policy_id=p.id,
+                                correlation_id=run_id,
+                                metadata={"coi_type": coi_type, "vehicle_count": len(selected_vehicle_objs)},
+                            )
                             log_event(
                                 "coi_generated_single",
                                 correlation_id=run_id,
@@ -1187,6 +1250,13 @@ def page_create_coi():
                                 "vehicle_count": len(selected_vehicle_objs),
                                 "error": str(e),
                             },
+                        )
+                        _record_coi_audit(
+                            "coi.generated_single",
+                            "failure",
+                            policy_id=p.id,
+                            correlation_id=run_id,
+                            metadata={"coi_type": coi_type, "vehicle_count": len(selected_vehicle_objs)},
                         )
                         log_event(
                             "coi_generated_single",
@@ -1273,6 +1343,8 @@ def page_create_coi():
                             data=zip_bytes,
                             file_name=_safe_bulk_zip_filename(i_name),
                             mime="application/zip",
+                            on_click=_record_coi_download,
+                            args=(p.id, "bulk_zip"),
                         )
                     else:
                         st.error("No COIs were generated; ZIP download suppressed.")
@@ -1309,6 +1381,19 @@ def page_create_coi():
                             "failed_count": failed_count,
                             "output_bytes": len(zip_bytes) if generated_count else 0,
                             "selected_vehicle_count": len(selected_vehicle_objs),
+                        },
+                    )
+                    _record_coi_audit(
+                        "coi.generated_bulk",
+                        status,
+                        policy_id=p.id,
+                        correlation_id=run_id,
+                        metadata={
+                            "coi_type": coi_type,
+                            "requested_count": len(selected_companies),
+                            "generated_count": generated_count,
+                            "failed_count": failed_count,
+                            "vehicle_count": len(selected_vehicle_objs),
                         },
                     )
                     log_event(

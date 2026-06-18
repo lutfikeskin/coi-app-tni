@@ -11,6 +11,8 @@ import streamlit as st
 from core.backup_bundle import BackupBundleError, build_backup_bundle, import_backup_bundle
 from core.db_import import DbImportError, merge_database_from_file, validate_sqlite_db
 from core.telemetry import log_event
+from core.audit import AuditService, current_audit_actor
+from core.database import get_session
 from modules.coi.holders import (
     COIHolderError,
     export_coi_holders_bytes,
@@ -18,6 +20,22 @@ from modules.coi.holders import (
     load_coi_holders,
     merge_coi_holders_from_bytes,
 )
+
+
+def _record_backup_audit(action: str, outcome: str, metadata: dict | None = None) -> None:
+    session = get_session(st.session_state.db_engine)
+    try:
+        AuditService(session).record(
+            action,
+            category="admin",
+            outcome=outcome,
+            actor=current_audit_actor(st.session_state),
+            object_type="backup",
+            object_id="application",
+            metadata=metadata,
+        )
+    finally:
+        session.close()
 
 
 def render_unified_backup_section(telemetry=None) -> None:
@@ -36,6 +54,8 @@ def render_unified_backup_section(telemetry=None) -> None:
                 mime="application/zip",
                 key="settings_unified_backup_download",
                 width="stretch",
+                on_click=_record_backup_audit,
+                args=("admin.backup_exported", "success", {"source": "unified_backup"}),
             )
         except BackupBundleError as exc:
             st.error(str(exc))
@@ -69,7 +89,19 @@ def render_unified_backup_section(telemetry=None) -> None:
                 f"{result.database.imported_customers} customers, "
                 f"{result.holders.imported} holders, "
                 f"{result.telemetry.imported_app_events} app events, "
-                f"{result.telemetry.imported_api_usage} API usage rows."
+                f"{result.telemetry.imported_api_usage} API usage rows, "
+                f"{result.telemetry.imported_audit_events} audit events."
+            )
+            _record_backup_audit(
+                "admin.backup_imported",
+                "success",
+                {
+                    "source": "unified_backup",
+                    "imported_policies": result.database.imported_policies,
+                    "imported_customers": result.database.imported_customers,
+                    "imported_holders": result.holders.imported,
+                    "imported_audit_events": result.telemetry.imported_audit_events,
+                },
             )
             warnings = []
             warnings.extend(result.database.errors[:5])
@@ -105,6 +137,7 @@ def render_unified_backup_section(telemetry=None) -> None:
             )
             st.rerun()
         except (BackupBundleError, COIHolderError, DbImportError) as exc:
+            _record_backup_audit("admin.backup_imported", "failure", {"reason": str(exc)})
             if telemetry:
                 telemetry.record_event(
                     "admin_app_backup_merge",
@@ -130,6 +163,8 @@ def render_database_backup_section(telemetry=None) -> None:
                 file_name="insurance_data.db",
                 key="settings_db_backup_download",
                 width="stretch",
+                on_click=_record_backup_audit,
+                args=("admin.backup_exported", "success", {"source": "database_backup"}),
             )
     else:
         st.warning("No insurance_data.db file found in the project root.")
@@ -206,8 +241,18 @@ def render_database_backup_section(telemetry=None) -> None:
                     "imported_relationships": merge_result.imported_relationships,
                 },
             )
+            _record_backup_audit(
+                "admin.database_imported",
+                "success",
+                {
+                    "source": "database_backup",
+                    "imported_policies": merge_result.imported_policies,
+                    "imported_customers": merge_result.imported_customers,
+                },
+            )
             st.rerun()
         except DbImportError as exc:
+            _record_backup_audit("admin.database_imported", "failure", {"reason": str(exc)})
             if telemetry:
                 telemetry.record_event(
                     "admin_database_merge",
@@ -237,6 +282,8 @@ def render_holder_library_section(telemetry=None) -> None:
             mime="application/json",
             key="settings_holder_export",
             width="stretch",
+            on_click=_record_backup_audit,
+            args=("admin.holder_exported", "success", {"source": "holder_library"}),
         )
     with col2:
         if st.button("Reload holder library", key="settings_holder_reload", width="stretch"):
@@ -287,8 +334,14 @@ def render_holder_library_section(telemetry=None) -> None:
                     "skipped_duplicates": result.skipped_duplicates,
                 },
             )
+            _record_backup_audit(
+                "admin.holder_imported",
+                "success",
+                {"source": "holder_library", "imported_holders": result.imported},
+            )
             st.rerun()
         except COIHolderError as exc:
+            _record_backup_audit("admin.holder_imported", "failure", {"reason": str(exc)})
             if telemetry:
                 telemetry.record_event(
                     "admin_holder_library_merge",

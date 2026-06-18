@@ -1,7 +1,7 @@
 import streamlit as st
 import os
 import hmac
-from core.database import init_db, get_session
+from core.database import AppUser, init_db, get_session
 import core.history_model # Ensure model is registered
 from core.app_auth import (
     AuthConfig,
@@ -24,6 +24,12 @@ from core.gmail_service import (
 )
 from core.services import UsageService
 from core.telemetry import DEFAULT_EVENT_RETENTION_DAYS, TelemetryService, log_event
+from core.audit import (
+    DEFAULT_AUDIT_RETENTION_DAYS,
+    AuditActor,
+    AuditService,
+    current_audit_actor,
+)
 from streamlit_option_menu import option_menu
 from core.constants import DEFAULT_DAILY_BUDGET, APP_DISPLAY_TAGLINE
 
@@ -34,6 +40,7 @@ from views.create_coi import page_create_coi
 from views.telemetry import page_telemetry
 from views.settings_backup import render_unified_backup_section
 from views.admin_users import render_user_approval_section
+from views.audit_log import page_audit_log
 
 st.set_page_config(
     page_title="Insurance Doc Intelligence", 
@@ -149,6 +156,29 @@ def _clear_login_session() -> None:
     clear_gmail_draft_session_state(st.session_state)
 
 
+def _record_auth_audit(
+    action: str,
+    outcome: str,
+    *,
+    actor: AuditActor | None = None,
+    object_id: int | None = None,
+    metadata: dict | None = None,
+) -> None:
+    session = get_session(st.session_state.db_engine)
+    try:
+        AuditService(session).record(
+            action,
+            category="authentication",
+            outcome=outcome,
+            actor=actor,
+            object_type="app_user" if object_id is not None else None,
+            object_id=object_id,
+            metadata=metadata,
+        )
+    finally:
+        session.close()
+
+
 if 'db_engine' not in st.session_state:
     st.session_state.db_engine = init_db()
 
@@ -230,6 +260,12 @@ def ensure_google_app_auth():
             )
         st.caption(user.email)
         if st.button("Log out"):
+            _record_auth_audit(
+                "auth.logout",
+                "success",
+                actor=current_audit_actor(st.session_state),
+                object_id=user.id,
+            )
             _clear_login_session()
             st.rerun()
         st.stop()
@@ -267,6 +303,7 @@ def handle_gmail_oauth_callback() -> None:
     try:
         if error:
             st.session_state["gmail_oauth_error"] = error
+            _record_auth_audit("auth.oauth_failed", "failure", metadata={"reason": error})
             _clear_query_params()
             return
         gmail_config = _load_gmail_oauth_config()
@@ -293,13 +330,19 @@ def handle_gmail_oauth_callback() -> None:
             identity = verify_google_identity(credentials, client_id=gmail_config.client_id)
         except GmailDraftError as exc:
             st.session_state["gmail_oauth_error"] = str(exc)
+            _record_auth_audit("auth.oauth_failed", "failure", metadata={"reason": str(exc)})
             _clear_query_params()
             return
         except Exception as exc:
             st.session_state["gmail_oauth_error"] = f"Google authorization failed: {exc}"
+            _record_auth_audit("auth.oauth_failed", "failure", metadata={"reason": str(exc)})
             _clear_query_params()
             return
 
+        prior_user = session.query(AppUser).filter(
+            AppUser.email == identity["email"].strip().lower()
+        ).one_or_none()
+        prior_status = prior_user.status if prior_user is not None else None
         app_user = get_or_create_login_user(
             session,
             email=identity["email"],
@@ -319,6 +362,26 @@ def handle_gmail_oauth_callback() -> None:
         st.session_state["gmail_credentials"] = credentials
         st.session_state["gmail_authorized_email"] = app_user.email
         st.session_state["gmail_oauth_success"] = True
+        audit_actor = AuditActor(app_user.id, app_user.email, app_user.role)
+        login_outcome = "success" if app_user.status == "approved" else app_user.status
+        _record_auth_audit(
+            "auth.login",
+            login_outcome,
+            actor=audit_actor,
+            object_id=app_user.id,
+            metadata={"status": app_user.status, "approval_mode": app_user.approved_by or "pending"},
+        )
+        if (
+            prior_status != "approved"
+            and app_user.approved_by in {"ADMIN_EMAILS", "AUTO_APPROVED_DOMAINS"}
+        ):
+            _record_auth_audit(
+                "user.auto_approved",
+                "success",
+                actor=audit_actor,
+                object_id=app_user.id,
+                metadata={"approval_mode": app_user.approved_by, "role": app_user.role},
+            )
         if oauth_state.redirect_after:
             st.session_state["nav_request"] = oauth_state.redirect_after
         _clear_query_params()
@@ -329,6 +392,27 @@ def handle_gmail_oauth_callback() -> None:
 
 handle_gmail_oauth_callback()
 ensure_google_app_auth()
+
+_audit_retention_key = f"audit_retention_{__import__('datetime').date.today().isoformat()}"
+if not st.session_state.get(_audit_retention_key):
+    retention_session = get_session(st.session_state.db_engine)
+    try:
+        deleted_audit_events = AuditService(retention_session).purge_expired(
+            DEFAULT_AUDIT_RETENTION_DAYS
+        )
+        if deleted_audit_events:
+            AuditService(retention_session).record(
+                "audit.retention_cleanup",
+                category="admin",
+                outcome="success",
+                actor=current_audit_actor(st.session_state),
+                object_type="audit_log",
+                object_id="retention",
+                metadata={"retention_days": DEFAULT_AUDIT_RETENTION_DAYS},
+            )
+    finally:
+        retention_session.close()
+    st.session_state[_audit_retention_key] = True
 
 api_key = st.session_state.get("GEMINI_API_KEY", os.getenv("GEMINI_API_KEY", ""))
 
@@ -359,6 +443,14 @@ def settings_modal():
         if st.button("Save & Refresh", width='stretch', type="primary"):
             if new_key:
                 st.session_state["GEMINI_API_KEY"] = new_key
+                AuditService(admin_session).record(
+                    "admin.api_key_updated",
+                    category="admin",
+                    outcome="success",
+                    actor=current_audit_actor(st.session_state),
+                    object_type="setting",
+                    object_id="gemini_api_key",
+                )
                 st.success("Settings saved successfully!")
                 st.rerun()
             else:
@@ -369,6 +461,14 @@ def settings_modal():
         if st.button("Reset Daily Usage Meter", width='stretch', type="secondary"):
             usage_svc = UsageService(admin_session)
             success, msg = usage_svc.clear_usage()
+            AuditService(admin_session).record(
+                "admin.usage_reset",
+                category="admin",
+                outcome="success" if success else "failure",
+                actor=current_audit_actor(st.session_state),
+                object_type="usage_meter",
+                object_id="daily",
+            )
             telemetry.record_event(
                 "admin_usage_reset",
                 category="admin",
@@ -392,6 +492,15 @@ def settings_modal():
             type="secondary",
         ):
             deleted = telemetry.purge_old_events(DEFAULT_EVENT_RETENTION_DAYS)
+            AuditService(admin_session).record(
+                "admin.telemetry_cleanup",
+                category="admin",
+                outcome="success",
+                actor=current_audit_actor(st.session_state),
+                object_type="telemetry",
+                object_id="retention",
+                metadata={"retention_days": DEFAULT_EVENT_RETENTION_DAYS},
+            )
             telemetry.record_event(
                 "admin_telemetry_retention_cleanup",
                 category="admin",
@@ -405,6 +514,25 @@ def settings_modal():
                 metadata={"deleted": deleted, "retention_days": DEFAULT_EVENT_RETENTION_DAYS},
             )
             st.success(f"Deleted {deleted} old telemetry events.")
+            st.rerun()
+
+        if st.button(
+            f"Clear audit events older than {DEFAULT_AUDIT_RETENTION_DAYS} days",
+            width="stretch",
+            type="secondary",
+        ):
+            audit_service = AuditService(admin_session)
+            deleted = audit_service.purge_expired(DEFAULT_AUDIT_RETENTION_DAYS)
+            audit_service.record(
+                "audit.retention_cleanup",
+                category="admin",
+                outcome="success",
+                actor=current_audit_actor(st.session_state),
+                object_type="audit_log",
+                object_id="retention",
+                metadata={"retention_days": DEFAULT_AUDIT_RETENTION_DAYS},
+            )
+            st.success(f"Deleted {deleted} expired audit events.")
             st.rerun()
 
         st.divider()
@@ -427,8 +555,8 @@ with st.sidebar:
     MENU_OPTIONS = ["Dashboard", "Process Policies", "Database", "Create COI"]
     MENU_ICONS = ["house-fill", "cloud-arrow-up-fill", "database-fill", "file-earmark-pdf-fill"]
     if is_current_admin:
-        MENU_OPTIONS.append("Telemetry")
-        MENU_ICONS.append("bar-chart-line-fill")
+        MENU_OPTIONS.extend(["Telemetry", "Audit Log"])
+        MENU_ICONS.extend(["bar-chart-line-fill", "journal-text"])
     manual_nav = None
     if st.session_state.get("nav_request"):
         req = st.session_state.pop("nav_request", None)
@@ -475,6 +603,12 @@ with st.sidebar:
     if user_email:
         st.caption(f"Signed in as {user_email}")
     if st.button("Log out", width="stretch"):
+        _record_auth_audit(
+            "auth.logout",
+            "success",
+            actor=current_audit_actor(st.session_state),
+            object_id=(st.session_state.get("current_app_user") or {}).get("id"),
+        )
         _clear_login_session()
         st.rerun()
 
@@ -532,3 +666,5 @@ elif selected == "Create COI":
     page_create_coi()
 elif selected == "Telemetry":
     page_telemetry()
+elif selected == "Audit Log":
+    page_audit_log()
