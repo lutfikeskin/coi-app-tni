@@ -7,17 +7,16 @@ from urllib.parse import urlencode
 import streamlit as st
 import io
 import zipfile
-from components.gmail_draft_button import gmail_draft_button, gmail_draft_delivery
 from core.services import PolicyService, COIService
 from core.telemetry import TelemetryService, log_event, new_correlation_id
 from core.audit import AuditService, current_audit_actor
 from core.database import get_session
 from core.gmail_service import (
     GmailDraftError,
-    build_gmail_service,
     build_gmail_draft_compose_url,
     create_gmail_draft,
     extract_draft_message_id,
+    invalidate_gmail_service_cache,
 )
 from modules.coi import COIGenerator, append_coi_holder, load_coi_holders
 from modules.coi.holders import COIHolderError
@@ -65,7 +64,8 @@ GMAIL_COMPOSE_URL_WARNING = (
     "Gmail opens without the PDF attached — download the COI first, then attach it manually before sending."
 )
 GMAIL_API_DRAFT_CAPTION = (
-    "Email COI creates a Gmail draft with the PDF attached, then opens it in Gmail."
+    "Email COI creates a Gmail draft with the PDF attached. "
+    "Then click Open Gmail draft to review and send."
 )
 
 
@@ -120,30 +120,6 @@ def _gmail_credentials_for_current_user() -> dict | None:
     return credentials if isinstance(credentials, dict) and credentials.get("token") else None
 
 
-def _gmail_service_for_current_user(credentials: dict):
-    """Reuse one Gmail client and its HTTP connection within this app session."""
-    email = str(st.session_state.get("gmail_authorized_email") or "").lower()
-    token_fingerprint = hashlib.sha256(
-        str(credentials.get("token") or "").encode("utf-8")
-    ).hexdigest()
-    cached = st.session_state.get("gmail_api_service_cache")
-    if (
-        isinstance(cached, dict)
-        and cached.get("email") == email
-        and cached.get("token_fingerprint") == token_fingerprint
-        and cached.get("service") is not None
-    ):
-        return cached["service"]
-
-    service = build_gmail_service(credentials)
-    st.session_state["gmail_api_service_cache"] = {
-        "email": email,
-        "token_fingerprint": token_fingerprint,
-        "service": service,
-    }
-    return service
-
-
 def _get_or_generate_single_coi_pdf(
     policy_data: dict,
     holder_data: dict,
@@ -168,23 +144,6 @@ def _get_or_generate_single_coi_pdf(
     return pdf
 
 
-def _render_pending_gmail_draft_link() -> None:
-    """Show a one-time external link after Gmail creates the draft."""
-    url = st.session_state.pop("pending_gmail_draft_url", None)
-    if not url:
-        return
-    st.success("Gmail draft created with the COI attached.")
-    st.link_button(
-        "Open Gmail draft",
-        url,
-        type="primary",
-        help="Opens the attached draft in Gmail.",
-        key="pending_gmail_draft_fallback",
-    )
-    st.caption("Open the draft in Gmail to review it and click Send.")
-    st.stop()
-
-
 def _record_gmail_draft_event(
     telemetry: TelemetryService | None,
     event_name: str,
@@ -206,10 +165,15 @@ def _record_gmail_draft_event(
     )
     if audit_engine is None:
         return
+    audit_action = (
+        "gmail.draft_failed"
+        if event_data.get("status") == "failure"
+        else "gmail.draft_created"
+    )
     audit_session = get_session(audit_engine)
     try:
         AuditService(audit_session).record(
-            "gmail.draft_created",
+            audit_action,
             category="gmail",
             outcome=event_data.get("status") or "unknown",
             actor=current_audit_actor(st.session_state),
@@ -277,25 +241,21 @@ def _render_generated_coi_actions(
             args=(policy_id, "single_pdf"),
         )
 
-    delivery = None
+    draft_url_key = f"gmail_draft_url_{key_suffix}"
+    error_key = f"gmail_draft_error_{key_suffix}"
     with email_col:
         credentials = _gmail_credentials_for_current_user()
         sender_email = st.session_state.get("current_app_user_email", "")
         if credentials:
-            gmail_service = _gmail_service_for_current_user(credentials)
-            delivery_key = f"gmail_draft_delivery_{key_suffix}"
-            handled_key = f"gmail_draft_request_handled_{key_suffix}"
-            error_key = f"gmail_draft_error_{key_suffix}"
-            delivery = st.session_state.get(delivery_key)
-            delivery_result = None
-            component_result = gmail_draft_button(
-                key=f"create_gmail_draft_{key_suffix}",
-            )
-
-            request = getattr(component_result, "clicked", None)
-            request_id = request.get("request_id") if isinstance(request, dict) else None
-            if request_id and st.session_state.get(handled_key) != request_id:
-                st.session_state[handled_key] = request_id
+            draft_url = st.session_state.get(draft_url_key)
+            if draft_url:
+                st.link_button(
+                    "Open Gmail draft",
+                    draft_url,
+                    type="primary",
+                    key=f"open_gmail_draft_{key_suffix}",
+                )
+            if st.button("Email COI", key=f"create_gmail_draft_{key_suffix}"):
                 run_id = new_correlation_id("gmail")
                 started_at = time.perf_counter()
                 try:
@@ -307,23 +267,13 @@ def _render_generated_coi_actions(
                         body_text=_build_coi_email_body(insured_name),
                         attachment_bytes=pdf,
                         attachment_filename=filename,
-                        gmail_service=gmail_service,
                     )
                     message_id = extract_draft_message_id(draft)
                     draft_url = build_gmail_draft_compose_url(
                         message_id,
                         st.session_state.get("gmail_authorized_email", ""),
                     )
-                    if request.get("popup_opened"):
-                        delivery = {
-                            "request_id": request_id,
-                            "url": draft_url,
-                        }
-                        st.session_state[delivery_key] = delivery
-                        delivery_result = gmail_draft_delivery(
-                            key=f"gmail_draft_delivery_{key_suffix}",
-                            delivery=delivery,
-                        )
+                    st.session_state[draft_url_key] = draft_url
                     duration_ms = int((time.perf_counter() - started_at) * 1000)
                     _record_gmail_draft_event(
                         telemetry,
@@ -349,22 +299,11 @@ def _render_generated_coi_actions(
                             "attachment_bytes": len(pdf),
                         },
                     )
-                    if not request.get("popup_opened"):
-                        st.session_state["pending_gmail_draft_url"] = draft_url
-                        st.rerun()
+                    st.rerun()
                 except GmailDraftError as exc:
+                    invalidate_gmail_service_cache(st.session_state)
                     duration_ms = int((time.perf_counter() - started_at) * 1000)
                     st.session_state[error_key] = str(exc)
-                    if request.get("popup_opened"):
-                        delivery = {
-                            "request_id": request_id,
-                            "error": str(exc),
-                        }
-                        st.session_state[delivery_key] = delivery
-                        delivery_result = gmail_draft_delivery(
-                            key=f"gmail_draft_delivery_{key_suffix}",
-                            delivery=delivery,
-                        )
                     _record_gmail_draft_event(
                         telemetry,
                         "gmail_coi_draft_created",
@@ -385,33 +324,15 @@ def _render_generated_coi_actions(
                         message=str(exc),
                         metadata={"policy_id": policy_id},
                     )
-
-            if delivery and delivery_result is None:
-                delivery_result = gmail_draft_delivery(
-                    key=f"gmail_draft_delivery_{key_suffix}",
-                    delivery=delivery,
-                )
-
-            delivered = getattr(delivery_result, "delivered", None)
-            if isinstance(delivered, dict) and delivered.get("request_id") == delivery.get(
-                "request_id"
-            ):
-                st.session_state.pop(delivery_key, None)
-
-            delivery_failed = getattr(delivery_result, "delivery_failed", None)
-            if isinstance(delivery_failed, dict) and delivery_failed.get("url"):
-                st.session_state.pop(delivery_key, None)
-                st.session_state["pending_gmail_draft_url"] = delivery_failed["url"]
-                st.rerun()
         else:
             st.button("Email COI", key=f"email_coi_missing_auth_{key_suffix}", disabled=True)
             st.caption("Sign in with Google again to email COIs.")
 
-    draft_error = st.session_state.pop(f"gmail_draft_error_{key_suffix}", None)
+    draft_error = st.session_state.pop(error_key, None)
     if draft_error:
         st.error(draft_error)
-    elif delivery and delivery.get("url"):
-        st.toast("Gmail draft created with the COI attached.")
+    elif st.session_state.get(draft_url_key):
+        st.success("Gmail draft created with the COI attached.")
 
     if st.session_state.pop("gmail_oauth_success", False):
         st.success("Google account connected. You can email COIs now.")
@@ -651,8 +572,6 @@ def _render_validation_summary(errors: list[str], warnings: list[str]) -> None:
 
 
 def page_create_coi():
-    _render_pending_gmail_draft_link()
-
     st.title("📝 Create COI")
     st.markdown("Generate a Certificate of Insurance using data from an existing policy.")
 

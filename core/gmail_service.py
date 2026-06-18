@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import base64
+import errno
+import socket
+import ssl
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from email.message import EmailMessage
@@ -20,6 +24,17 @@ GMAIL_COMPOSE_SCOPE = "https://www.googleapis.com/auth/gmail.compose"
 GOOGLE_LOGIN_SCOPES = (*GOOGLE_IDENTITY_SCOPES, GMAIL_COMPOSE_SCOPE)
 GMAIL_OAUTH_PURPOSE = "gmail_compose"
 GOOGLE_LOGIN_PURPOSE = "google_login"
+
+GMAIL_DRAFT_MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
+GMAIL_DRAFT_MAX_RETRIES = 3
+GMAIL_DRAFT_RETRY_BASE_DELAY_SEC = 0.5
+GMAIL_HTTP_TIMEOUT_SEC = 60
+GMAIL_RETRYABLE_HTTP_STATUS = {429, 500, 502, 503, 504}
+GMAIL_SESSION_EXPIRED_MESSAGE = "Google session expired. Log out and sign in with Google again."
+GMAIL_DRAFT_FAILED_MESSAGE = (
+    "Gmail draft creation failed after multiple attempts. "
+    "Check your connection and try again, or log out and sign in with Google."
+)
 
 
 @dataclass(frozen=True)
@@ -45,14 +60,19 @@ def build_gmail_draft_compose_url(message_id: str, account_email: str) -> str:
     encoded_id = quote(safe_id, safe="")
     return (
         "https://mail.google.com/mail/"
-        f"?authuser={encoded_email}#drafts?compose={encoded_id}"
+        f"?authuser={encoded_email}#inbox?compose={encoded_id}"
     )
 
 
-def clear_gmail_draft_session_state(session_state: MutableMapping[str, Any]) -> None:
-    """Remove transient and legacy Gmail draft navigation state."""
-    session_state.pop("pending_gmail_draft_url", None)
+def invalidate_gmail_service_cache(session_state: MutableMapping[str, Any]) -> None:
+    """Drop any cached Gmail API client after transport or auth failures."""
     session_state.pop("gmail_api_service_cache", None)
+
+
+def clear_gmail_draft_session_state(session_state: MutableMapping[str, Any]) -> None:
+    """Remove transient Gmail draft navigation state."""
+    session_state.pop("pending_gmail_draft_url", None)
+    invalidate_gmail_service_cache(session_state)
     for key in list(session_state.keys()):
         if str(key).startswith(
             (
@@ -125,6 +145,30 @@ def credentials_from_dict(data: dict[str, Any]):
     )
 
 
+def ensure_gmail_credentials(credentials_info: dict[str, Any]) -> dict[str, Any]:
+    """Refresh Google credentials when possible; fail clearly when the session expired."""
+    from google.auth.exceptions import GoogleAuthError, RefreshError
+    from google.auth.transport.requests import Request
+
+    credentials = credentials_from_dict(credentials_info)
+    if credentials.expired and credentials.refresh_token:
+        try:
+            credentials.refresh(Request())
+        except RefreshError as exc:
+            raise GmailDraftError(GMAIL_SESSION_EXPIRED_MESSAGE) from exc
+        except GoogleAuthError as exc:
+            raise GmailDraftError(GMAIL_SESSION_EXPIRED_MESSAGE) from exc
+        except Exception as exc:
+            raise GmailDraftError(GMAIL_SESSION_EXPIRED_MESSAGE) from exc
+        refreshed = credentials_to_dict(credentials)
+        credentials_info.clear()
+        credentials_info.update(refreshed)
+        return credentials_info
+    if credentials.expired:
+        raise GmailDraftError(GMAIL_SESSION_EXPIRED_MESSAGE)
+    return credentials_info
+
+
 def _client_config(config: GmailOAuthConfig) -> dict[str, Any]:
     return {
         "web": {
@@ -142,6 +186,7 @@ def build_authorization_url(
     config: GmailOAuthConfig,
     state: str | None = None,
     scopes: tuple[str, ...] | list[str] | None = None,
+    force_consent: bool = False,
 ) -> tuple[str, str, str | None]:
     from google_auth_oauthlib.flow import Flow
 
@@ -152,9 +197,9 @@ def build_authorization_url(
     )
     flow.redirect_uri = config.redirect_uri
     authorization_url, generated_state = flow.authorization_url(
-        access_type="online",
+        access_type="offline",
         include_granted_scopes="true",
-        prompt="select_account",
+        prompt="consent" if force_consent else "select_account",
     )
     return authorization_url, generated_state, getattr(flow, "code_verifier", None)
 
@@ -260,18 +305,48 @@ def consume_oauth_state(
 
 def build_gmail_service(credentials_info: dict[str, Any]):
     """Build an authenticated Gmail API client using bundled discovery data."""
+    import httplib2
+    from google_auth_httplib2 import AuthorizedHttp
     from googleapiclient.discovery import build
 
     try:
+        credentials = credentials_from_dict(credentials_info)
+        http = httplib2.Http(timeout=GMAIL_HTTP_TIMEOUT_SEC)
+        authorized_http = AuthorizedHttp(credentials, http=http)
         return build(
             "gmail",
             "v1",
-            credentials=credentials_from_dict(credentials_info),
+            http=authorized_http,
             cache_discovery=False,
             static_discovery=True,
         )
     except Exception as exc:
-        raise GmailDraftError(f"Gmail client setup failed: {exc}") from exc
+        raise GmailDraftError(
+            "Gmail client setup failed. Log out and sign in with Google again."
+        ) from exc
+
+
+def _is_transient_gmail_error(exc: BaseException) -> bool:
+    from googleapiclient.errors import HttpError
+
+    if isinstance(exc, (BrokenPipeError, ConnectionError, TimeoutError, socket.timeout)):
+        return True
+    if isinstance(exc, OSError) and getattr(exc, "errno", None) in {
+        errno.EPIPE,
+        errno.ECONNRESET,
+        errno.ETIMEDOUT,
+    }:
+        return True
+    if isinstance(exc, ssl.SSLError):
+        return True
+    if isinstance(exc, HttpError):
+        status = getattr(getattr(exc, "resp", None), "status", None)
+        return status in GMAIL_RETRYABLE_HTTP_STATUS
+    return False
+
+
+def _execute_gmail_draft_create(service, draft_body: dict[str, Any]) -> dict[str, Any]:
+    return service.users().drafts().create(userId="me", body=draft_body).execute()
 
 
 def create_gmail_draft(
@@ -283,10 +358,13 @@ def create_gmail_draft(
     body_text: str,
     attachment_bytes: bytes,
     attachment_filename: str,
-    gmail_service=None,
 ) -> dict[str, Any]:
-    from googleapiclient.errors import HttpError
+    if len(attachment_bytes) > GMAIL_DRAFT_MAX_ATTACHMENT_BYTES:
+        raise GmailDraftError(
+            "COI PDF is too large to email through Gmail. Download the PDF and attach it manually."
+        )
 
+    ensure_gmail_credentials(credentials_info)
     draft_body = create_draft_body(
         sender_email=sender_email,
         to=to,
@@ -295,8 +373,20 @@ def create_gmail_draft(
         attachment_bytes=attachment_bytes,
         attachment_filename=attachment_filename,
     )
-    try:
-        service = gmail_service or build_gmail_service(credentials_info)
-        return service.users().drafts().create(userId="me", body=draft_body).execute()
-    except HttpError as exc:
-        raise GmailDraftError(f"Gmail draft creation failed: {exc}") from exc
+
+    last_error: BaseException | None = None
+    for attempt in range(GMAIL_DRAFT_MAX_RETRIES):
+        try:
+            service = build_gmail_service(credentials_info)
+            return _execute_gmail_draft_create(service, draft_body)
+        except GmailDraftError:
+            raise
+        except Exception as exc:
+            last_error = exc
+            if not _is_transient_gmail_error(exc) or attempt >= GMAIL_DRAFT_MAX_RETRIES - 1:
+                break
+            time.sleep(GMAIL_DRAFT_RETRY_BASE_DELAY_SEC * (2**attempt))
+
+    if isinstance(last_error, GmailDraftError):
+        raise last_error
+    raise GmailDraftError(GMAIL_DRAFT_FAILED_MESSAGE) from last_error

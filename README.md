@@ -43,7 +43,7 @@ GOOGLE_OAUTH_CLIENT_SECRET = "<google-oauth-client-secret>"
 GOOGLE_OAUTH_REDIRECT_URI = "https://<your-streamlit-app>.streamlit.app"
 ```
 
-The Google OAuth client must allow the exact `GOOGLE_OAUTH_REDIRECT_URI` above. Google login controls app access and asks for Gmail draft permission in the same consent flow. `ADMIN_EMAILS` are approved as admins automatically, `AUTO_APPROVED_DOMAINS` are approved as users automatically, and all other Google accounts wait in the Settings approval queue. Gmail draft creation uses the session access token and does not persist refresh tokens.
+The Google OAuth client must allow the exact `GOOGLE_OAUTH_REDIRECT_URI` above. Google login controls app access and asks for Gmail draft permission in the same consent flow. `ADMIN_EMAILS` are approved as admins automatically, `AUTO_APPROVED_DOMAINS` are approved as users automatically, and all other Google accounts wait in the Settings approval queue. Gmail uses offline OAuth so the app can refresh Google credentials during the browser session. Returning users see the account picker without a forced consent screen; first-time users or users missing a refresh token may need to sign in with Google again if Gmail email stops working.
 
 Critical authenticated actions are recorded in the separate `audit_events` table and are visible only to admins on the Audit Log page. The default retention is 365 days. Audit records contain user identity, action/result, safe object references, and redacted metadata; they never contain OAuth tokens, API keys, PDFs, email bodies, recipient addresses, complete policy payloads, policy numbers, VINs, or license numbers. Gmail activity records draft creation only because the final send occurs in Gmail.
 

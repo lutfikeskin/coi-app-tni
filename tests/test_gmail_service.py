@@ -19,6 +19,7 @@ from core.gmail_service import (
     create_draft_body,
     create_gmail_draft,
     create_oauth_state,
+    ensure_gmail_credentials,
     extract_draft_message_id,
 )
 
@@ -66,6 +67,7 @@ def test_google_login_authorization_url_requests_identity_and_gmail_scopes(monke
     }
     assert captured["redirect_uri"] == "https://app.example"
     assert captured["authorization_kwargs"]["prompt"] == "select_account"
+    assert captured["authorization_kwargs"]["access_type"] == "offline"
 
 
 def test_authorization_url_returns_pkce_code_verifier():
@@ -84,6 +86,40 @@ def test_authorization_url_returns_pkce_code_verifier():
     assert len(code_verifier) >= 43
     assert "code_challenge=" in url
     assert "code_challenge_method=S256" in url
+
+
+def test_build_authorization_url_force_consent(monkeypatch):
+    captured = {}
+
+    class DummyFlow:
+        def __init__(self, state):
+            self.state = state
+            self.redirect_uri = None
+
+        def authorization_url(self, **kwargs):
+            captured["authorization_kwargs"] = kwargs
+            return "https://accounts.google.test/auth", self.state
+
+    def fake_from_client_config(config, scopes, state=None):
+        return DummyFlow(state)
+
+    from google_auth_oauthlib.flow import Flow
+
+    monkeypatch.setattr(Flow, "from_client_config", fake_from_client_config)
+
+    build_authorization_url(
+        config=GmailOAuthConfig(
+            client_id="client-id",
+            client_secret="client-secret",
+            redirect_uri="https://app.example",
+        ),
+        state="state-consent",
+        scopes=GOOGLE_LOGIN_SCOPES,
+        force_consent=True,
+    )
+
+    assert captured["authorization_kwargs"]["prompt"] == "consent"
+    assert captured["authorization_kwargs"]["access_type"] == "offline"
 
 
 def test_oauth_state_replay_is_rejected(mock_db_session):
@@ -128,14 +164,14 @@ def test_oauth_state_expiry_is_rejected(mock_db_session):
 def test_build_gmail_draft_compose_url_uses_account_and_message_id():
     assert (
         build_gmail_draft_compose_url("abc123", "Agent@Example.com")
-        == "https://mail.google.com/mail/?authuser=agent@example.com#drafts?compose=abc123"
+        == "https://mail.google.com/mail/?authuser=agent@example.com#inbox?compose=abc123"
     )
 
 
 def test_build_gmail_draft_compose_url_encodes_account_and_message_id():
     assert (
         build_gmail_draft_compose_url("abc/123", "agent+coi@example.com")
-        == "https://mail.google.com/mail/?authuser=agent%2Bcoi@example.com#drafts?compose=abc%2F123"
+        == "https://mail.google.com/mail/?authuser=agent%2Bcoi@example.com#inbox?compose=abc%2F123"
     )
 
 
@@ -224,7 +260,7 @@ def test_create_draft_body_allows_blank_recipient():
     assert list(message.iter_attachments())[0].get_filename() == "COI.pdf"
 
 
-def test_build_gmail_service_uses_static_discovery(monkeypatch):
+def test_build_gmail_service_uses_authorized_http(monkeypatch):
     captured = {}
     expected_service = object()
 
@@ -238,30 +274,37 @@ def test_build_gmail_service_uses_static_discovery(monkeypatch):
         lambda credentials: "credentials-object",
     )
     monkeypatch.setattr("googleapiclient.discovery.build", fake_build)
+    monkeypatch.setattr("httplib2.Http", lambda timeout: f"http-{timeout}")
+    monkeypatch.setattr(
+        "google_auth_httplib2.AuthorizedHttp",
+        lambda credentials, http: f"authorized-{http}",
+    )
 
     service = build_gmail_service({"token": "token"})
 
     assert service is expected_service
-    assert captured == {
-        "api": "gmail",
-        "version": "v1",
-        "credentials": "credentials-object",
-        "cache_discovery": False,
-        "static_discovery": True,
-    }
+    assert captured["api"] == "gmail"
+    assert captured["version"] == "v1"
+    assert captured["http"] == "authorized-http-60"
+    assert captured["cache_discovery"] is False
+    assert captured["static_discovery"] is True
 
 
-def test_create_gmail_draft_reuses_supplied_service(monkeypatch):
+def test_create_gmail_draft_retries_transient_errors(monkeypatch):
     service = MagicMock()
-    service.users.return_value.drafts.return_value.create.return_value.execute.return_value = {
-        "id": "draft-1",
-        "message": {"id": "message-1"},
-    }
+    service.users.return_value.drafts.return_value.create.return_value.execute.side_effect = [
+        BrokenPipeError("broken pipe"),
+        {"id": "draft-1", "message": {"id": "message-1"}},
+    ]
+    builds = []
+
     monkeypatch.setattr(
         gmail_service_module,
         "build_gmail_service",
-        lambda credentials: pytest.fail("cached service should be reused"),
+        lambda credentials: builds.append(credentials) or service,
     )
+    monkeypatch.setattr(gmail_service_module, "ensure_gmail_credentials", lambda credentials: credentials)
+    monkeypatch.setattr(gmail_service_module.time, "sleep", lambda seconds: None)
 
     result = create_gmail_draft(
         credentials_info={"token": "token"},
@@ -271,8 +314,120 @@ def test_create_gmail_draft_reuses_supplied_service(monkeypatch):
         body_text="Attached",
         attachment_bytes=b"%PDF-1.4 test",
         attachment_filename="coi.pdf",
-        gmail_service=service,
     )
 
     assert result["message"]["id"] == "message-1"
-    service.users.return_value.drafts.return_value.create.assert_called_once()
+    assert len(builds) == 2
+
+
+def test_create_gmail_draft_rejects_oversized_attachments():
+    with pytest.raises(GmailDraftError, match="too large"):
+        create_gmail_draft(
+            credentials_info={"token": "token"},
+            sender_email="agent@example.com",
+            to="holder@example.com",
+            subject="COI",
+            body_text="Attached",
+            attachment_bytes=b"x" * (25 * 1024 * 1024 + 1),
+            attachment_filename="coi.pdf",
+        )
+
+
+def test_ensure_gmail_credentials_requires_relogin_when_expired_without_refresh(monkeypatch):
+    class _Credentials:
+        expired = True
+        refresh_token = None
+
+    monkeypatch.setattr(
+        gmail_service_module,
+        "credentials_from_dict",
+        lambda data: _Credentials(),
+    )
+
+    with pytest.raises(GmailDraftError, match="session expired"):
+        ensure_gmail_credentials({"token": "token"})
+
+
+def test_ensure_gmail_credentials_refreshes_expired_token(monkeypatch):
+    refreshed = {"token": "new-token", "refresh_token": "refresh-token"}
+
+    class _Credentials:
+        expired = True
+        refresh_token = "refresh-token"
+
+        def refresh(self, request):
+            self.expired = False
+
+    monkeypatch.setattr(
+        gmail_service_module,
+        "credentials_from_dict",
+        lambda data: _Credentials(),
+    )
+    monkeypatch.setattr(
+        gmail_service_module,
+        "credentials_to_dict",
+        lambda credentials: refreshed,
+    )
+
+    credentials_info = {"token": "old-token", "refresh_token": "refresh-token"}
+    result = ensure_gmail_credentials(credentials_info)
+
+    assert result == refreshed
+    assert credentials_info == refreshed
+
+
+def test_ensure_gmail_credentials_refresh_failure_raises_gmail_draft_error(monkeypatch):
+    from google.auth.exceptions import RefreshError
+
+    class _Credentials:
+        expired = True
+        refresh_token = "refresh-token"
+
+        def refresh(self, request):
+            raise RefreshError("revoked")
+
+    monkeypatch.setattr(
+        gmail_service_module,
+        "credentials_from_dict",
+        lambda data: _Credentials(),
+    )
+
+    with pytest.raises(GmailDraftError, match="session expired") as exc_info:
+        ensure_gmail_credentials({"token": "token", "refresh_token": "refresh-token"})
+
+    assert isinstance(exc_info.value.__cause__, RefreshError)
+
+
+def test_create_gmail_draft_non_retryable_http_error(monkeypatch):
+    from googleapiclient.errors import HttpError
+
+    class _Response:
+        status = 403
+        reason = "Forbidden"
+
+    service = MagicMock()
+    service.users.return_value.drafts.return_value.create.return_value.execute.side_effect = (
+        HttpError(_Response(), b"forbidden")
+    )
+    builds = []
+
+    monkeypatch.setattr(
+        gmail_service_module,
+        "build_gmail_service",
+        lambda credentials: builds.append(credentials) or service,
+    )
+    monkeypatch.setattr(gmail_service_module, "ensure_gmail_credentials", lambda credentials: credentials)
+    monkeypatch.setattr(gmail_service_module.time, "sleep", lambda seconds: None)
+
+    with pytest.raises(GmailDraftError, match="failed after multiple attempts"):
+        create_gmail_draft(
+            credentials_info={"token": "token"},
+            sender_email="agent@example.com",
+            to="holder@example.com",
+            subject="COI",
+            body_text="Attached",
+            attachment_bytes=b"%PDF-1.4 test",
+            attachment_filename="coi.pdf",
+        )
+
+    assert len(builds) == 1

@@ -328,6 +328,12 @@ def handle_gmail_oauth_callback() -> None:
                 scopes=GOOGLE_LOGIN_SCOPES,
             )
             identity = verify_google_identity(credentials, client_id=gmail_config.client_id)
+            if not credentials.get("refresh_token"):
+                st.session_state["gmail_oauth_error"] = (
+                    "Google login succeeded, but Gmail refresh access was not granted. "
+                    "Email COI will work only until the access token expires. "
+                    "Log out and sign in with Google again if Gmail email stops working."
+                )
         except GmailDraftError as exc:
             st.session_state["gmail_oauth_error"] = str(exc)
             _record_auth_audit("auth.oauth_failed", "failure", metadata={"reason": str(exc)})
