@@ -52,6 +52,7 @@ def build_gmail_draft_compose_url(message_id: str, account_email: str) -> str:
 def clear_gmail_draft_session_state(session_state: MutableMapping[str, Any]) -> None:
     """Remove transient and legacy Gmail draft navigation state."""
     session_state.pop("pending_gmail_draft_url", None)
+    session_state.pop("gmail_api_service_cache", None)
     for key in list(session_state.keys()):
         if str(key).startswith(
             (
@@ -257,6 +258,22 @@ def consume_oauth_state(
     return row
 
 
+def build_gmail_service(credentials_info: dict[str, Any]):
+    """Build an authenticated Gmail API client using bundled discovery data."""
+    from googleapiclient.discovery import build
+
+    try:
+        return build(
+            "gmail",
+            "v1",
+            credentials=credentials_from_dict(credentials_info),
+            cache_discovery=False,
+            static_discovery=True,
+        )
+    except Exception as exc:
+        raise GmailDraftError(f"Gmail client setup failed: {exc}") from exc
+
+
 def create_gmail_draft(
     *,
     credentials_info: dict[str, Any],
@@ -266,11 +283,10 @@ def create_gmail_draft(
     body_text: str,
     attachment_bytes: bytes,
     attachment_filename: str,
+    gmail_service=None,
 ) -> dict[str, Any]:
-    from googleapiclient.discovery import build
     from googleapiclient.errors import HttpError
 
-    credentials = credentials_from_dict(credentials_info)
     draft_body = create_draft_body(
         sender_email=sender_email,
         to=to,
@@ -280,7 +296,7 @@ def create_gmail_draft(
         attachment_filename=attachment_filename,
     )
     try:
-        service = build("gmail", "v1", credentials=credentials)
+        service = gmail_service or build_gmail_service(credentials_info)
         return service.users().drafts().create(userId="me", body=draft_body).execute()
     except HttpError as exc:
         raise GmailDraftError(f"Gmail draft creation failed: {exc}") from exc

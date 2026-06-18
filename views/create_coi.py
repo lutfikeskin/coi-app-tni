@@ -13,6 +13,7 @@ from core.telemetry import TelemetryService, log_event, new_correlation_id
 from core.database import get_session
 from core.gmail_service import (
     GmailDraftError,
+    build_gmail_service,
     build_gmail_draft_compose_url,
     create_gmail_draft,
     extract_draft_message_id,
@@ -118,6 +119,30 @@ def _gmail_credentials_for_current_user() -> dict | None:
     return credentials if isinstance(credentials, dict) and credentials.get("token") else None
 
 
+def _gmail_service_for_current_user(credentials: dict):
+    """Reuse one Gmail client and its HTTP connection within this app session."""
+    email = str(st.session_state.get("gmail_authorized_email") or "").lower()
+    token_fingerprint = hashlib.sha256(
+        str(credentials.get("token") or "").encode("utf-8")
+    ).hexdigest()
+    cached = st.session_state.get("gmail_api_service_cache")
+    if (
+        isinstance(cached, dict)
+        and cached.get("email") == email
+        and cached.get("token_fingerprint") == token_fingerprint
+        and cached.get("service") is not None
+    ):
+        return cached["service"]
+
+    service = build_gmail_service(credentials)
+    st.session_state["gmail_api_service_cache"] = {
+        "email": email,
+        "token_fingerprint": token_fingerprint,
+        "service": service,
+    }
+    return service
+
+
 def _get_or_generate_single_coi_pdf(
     policy_data: dict,
     holder_data: dict,
@@ -159,10 +184,26 @@ def _render_pending_gmail_draft_link() -> None:
     st.stop()
 
 
+def _record_gmail_draft_event(
+    telemetry: TelemetryService | None,
+    event_name: str,
+    **event_data,
+) -> None:
+    """Record Gmail telemetry without holding the page's DB session in a fragment."""
+    if telemetry is not None:
+        telemetry.record_event(event_name, **event_data)
+        return
+
+    event_session = get_session(st.session_state.db_engine)
+    try:
+        TelemetryService(event_session).record_event(event_name, **event_data)
+    finally:
+        event_session.close()
+
+
 def _render_generated_coi_actions(
     *,
-    session,
-    telemetry: TelemetryService,
+    telemetry: TelemetryService | None,
     policy_id: int,
     pdf: bytes,
     filename: str,
@@ -185,6 +226,7 @@ def _render_generated_coi_actions(
         credentials = _gmail_credentials_for_current_user()
         sender_email = st.session_state.get("current_app_user_email", "")
         if credentials:
+            gmail_service = _gmail_service_for_current_user(credentials)
             delivery_key = f"gmail_draft_delivery_{key_suffix}"
             handled_key = f"gmail_draft_request_handled_{key_suffix}"
             error_key = f"gmail_draft_error_{key_suffix}"
@@ -209,6 +251,7 @@ def _render_generated_coi_actions(
                         body_text=_build_coi_email_body(insured_name),
                         attachment_bytes=pdf,
                         attachment_filename=filename,
+                        gmail_service=gmail_service,
                     )
                     message_id = extract_draft_message_id(draft)
                     draft_url = build_gmail_draft_compose_url(
@@ -226,7 +269,8 @@ def _render_generated_coi_actions(
                             delivery=delivery,
                         )
                     duration_ms = int((time.perf_counter() - started_at) * 1000)
-                    telemetry.record_event(
+                    _record_gmail_draft_event(
+                        telemetry,
                         "gmail_coi_draft_created",
                         category="gmail",
                         status="success",
@@ -265,7 +309,8 @@ def _render_generated_coi_actions(
                             key=f"gmail_draft_delivery_{key_suffix}",
                             delivery=delivery,
                         )
-                    telemetry.record_event(
+                    _record_gmail_draft_event(
+                        telemetry,
                         "gmail_coi_draft_created",
                         category="gmail",
                         status="failure",
@@ -318,6 +363,28 @@ def _render_generated_coi_actions(
     if oauth_error:
         st.error(oauth_error)
     st.caption(GMAIL_API_DRAFT_CAPTION)
+
+
+@st.fragment
+def _render_generated_coi_actions_fragment(
+    *,
+    policy_id: int,
+    pdf: bytes,
+    filename: str,
+    insured_name: str,
+    recipient_email: str,
+    key_suffix: str,
+) -> None:
+    """Keep Gmail and download interactions from rerunning the full COI page."""
+    _render_generated_coi_actions(
+        telemetry=None,
+        policy_id=policy_id,
+        pdf=pdf,
+        filename=filename,
+        insured_name=insured_name,
+        recipient_email=recipient_email,
+        key_suffix=key_suffix,
+    )
 
 
 def _format_vehicle_option(v) -> str:
@@ -1011,9 +1078,7 @@ def page_create_coi():
                     )
                     if pdf:
                         filename = _safe_coi_pdf_filename(i_name, h_name)
-                        _render_generated_coi_actions(
-                            session=session,
-                            telemetry=telemetry,
+                        _render_generated_coi_actions_fragment(
                             policy_id=p.id,
                             pdf=pdf,
                             filename=filename,
@@ -1029,9 +1094,7 @@ def page_create_coi():
             latest_single = None
             if latest_single:
                 st.success("Latest generated COI is ready.")
-                _render_generated_coi_actions(
-                    session=session,
-                    telemetry=telemetry,
+                _render_generated_coi_actions_fragment(
                     policy_id=p.id,
                     pdf=latest_single["pdf"],
                     filename=latest_single["filename"],
@@ -1073,9 +1136,7 @@ def page_create_coi():
                                 "insured_name": i_name,
                                 "recipient_email": h_email,
                             }
-                            _render_generated_coi_actions(
-                                session=session,
-                                telemetry=telemetry,
+                            _render_generated_coi_actions_fragment(
                                 policy_id=p.id,
                                 pdf=pdf,
                                 filename=filename,

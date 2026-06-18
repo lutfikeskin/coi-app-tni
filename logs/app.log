@@ -87,3 +87,25 @@
 2026-06-17 19:24:51 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
 2026-06-17 19:24:51 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
 2026-06-17 19:35:22 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-17 19:42:48 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-17 19:42:48 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-17 19:44:22 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-17 19:44:22 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-17 19:44:50 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-17 19:44:51 | ERROR    | modules.coi.generator:generate_coi:298 - Error flattening PDF: no such file: 'pdf'
+2026-06-17 19:44:51 | ERROR    | modules.coi.generator:generate_coi:298 - Error flattening PDF: no such file: 'pdf'
+2026-06-17 19:44:54 | INFO     | modules.extraction.extraction_assembly:apply_auto_liability_rules:44 - Refactor: Pruning Split limits in favor of CSL.
+2026-06-17 19:44:55 | INFO     | core.telemetry:log_event:168 - {"duration_ms": 0, "event": "unit_test_timing", "status": "success"}
+2026-06-17 19:46:58 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-17 19:47:07 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-17 19:47:08 | ERROR    | modules.coi.generator:generate_coi:298 - Error flattening PDF: no such file: 'pdf'
+2026-06-17 19:47:08 | ERROR    | modules.coi.generator:generate_coi:298 - Error flattening PDF: no such file: 'pdf'
+2026-06-17 19:47:11 | INFO     | modules.extraction.extraction_assembly:apply_auto_liability_rules:44 - Refactor: Pruning Split limits in favor of CSL.
+2026-06-17 19:47:12 | INFO     | core.telemetry:log_event:168 - {"duration_ms": 0, "event": "unit_test_timing", "status": "success"}
+2026-06-17 21:42:58 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-17 21:43:07 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-17 21:43:08 | ERROR    | modules.coi.generator:generate_coi:298 - Error flattening PDF: no such file: 'pdf'
+2026-06-17 21:43:08 | ERROR    | modules.coi.generator:generate_coi:298 - Error flattening PDF: no such file: 'pdf'
+2026-06-17 21:43:11 | INFO     | modules.extraction.extraction_assembly:apply_auto_liability_rules:44 - Refactor: Pruning Split limits in favor of CSL.
+2026-06-17 21:43:12 | INFO     | core.telemetry:log_event:168 - {"duration_ms": 0, "event": "unit_test_timing", "status": "success"}
+2026-06-17 21:43:55 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b

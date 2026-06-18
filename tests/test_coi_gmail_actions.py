@@ -42,6 +42,11 @@ def _patch_action_streamlit(monkeypatch, session_state):
         lambda: (_ for _ in ()).throw(_RerunRequested()),
     )
     monkeypatch.setattr(create_coi, "log_event", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        create_coi,
+        "_gmail_service_for_current_user",
+        lambda credentials: "cached-gmail-service",
+    )
 
 
 def test_single_coi_pdf_is_reused_until_inputs_change(monkeypatch):
@@ -67,6 +72,84 @@ def test_single_coi_pdf_is_reused_until_inputs_change(monkeypatch):
     assert first == second == b"pdf-1"
     assert changed == b"pdf-2"
     assert len(generated) == 2
+
+
+def test_gmail_service_is_reused_until_credentials_change(monkeypatch):
+    session_state = {"gmail_authorized_email": "agent@example.com"}
+    built = []
+
+    def fake_build(credentials):
+        service = object()
+        built.append((credentials, service))
+        return service
+
+    monkeypatch.setattr(create_coi.st, "session_state", session_state)
+    monkeypatch.setattr(create_coi, "build_gmail_service", fake_build)
+
+    first = create_coi._gmail_service_for_current_user({"token": "token-1"})
+    reused = create_coi._gmail_service_for_current_user({"token": "token-1"})
+    refreshed = create_coi._gmail_service_for_current_user({"token": "token-2"})
+
+    assert first is reused
+    assert refreshed is not first
+    assert len(built) == 2
+
+
+def test_fragment_delegates_actions_without_page_telemetry(monkeypatch):
+    received = []
+    monkeypatch.setattr(
+        create_coi,
+        "_render_generated_coi_actions",
+        lambda **kwargs: received.append(kwargs),
+    )
+
+    create_coi._render_generated_coi_actions_fragment.__wrapped__(
+        policy_id=42,
+        pdf=b"pdf",
+        filename="coi.pdf",
+        insured_name="Insured",
+        recipient_email="holder@example.com",
+        key_suffix="single_current_42",
+    )
+
+    assert received == [
+        {
+            "telemetry": None,
+            "policy_id": 42,
+            "pdf": b"pdf",
+            "filename": "coi.pdf",
+            "insured_name": "Insured",
+            "recipient_email": "holder@example.com",
+            "key_suffix": "single_current_42",
+        }
+    ]
+
+
+def test_fragment_telemetry_uses_and_closes_short_lived_session(monkeypatch):
+    session_state = SimpleNamespace(db_engine="engine")
+    session = SimpleNamespace(closed=False)
+    session.close = lambda: setattr(session, "closed", True)
+    events = []
+
+    class _FragmentTelemetry:
+        def __init__(self, received_session):
+            assert received_session is session
+
+        def record_event(self, event_name, **kwargs):
+            events.append((event_name, kwargs))
+
+    monkeypatch.setattr(create_coi.st, "session_state", session_state)
+    monkeypatch.setattr(create_coi, "get_session", lambda engine: session)
+    monkeypatch.setattr(create_coi, "TelemetryService", _FragmentTelemetry)
+
+    create_coi._record_gmail_draft_event(
+        None,
+        "gmail_coi_draft_created",
+        status="success",
+    )
+
+    assert events == [("gmail_coi_draft_created", {"status": "success"})]
+    assert session.closed is True
 
 
 def test_email_coi_can_create_fresh_drafts_for_same_policy(monkeypatch):
@@ -103,7 +186,6 @@ def test_email_coi_can_create_fresh_drafts_for_same_policy(monkeypatch):
     telemetry = _Telemetry()
 
     create_coi._render_generated_coi_actions(
-        session=None,
         telemetry=telemetry,
         policy_id=42,
         pdf=b"first-pdf",
@@ -115,7 +197,6 @@ def test_email_coi_can_create_fresh_drafts_for_same_policy(monkeypatch):
     first_url = deliveries[0]["delivery"]["url"]
 
     create_coi._render_generated_coi_actions(
-        session=None,
         telemetry=telemetry,
         policy_id=42,
         pdf=b"second-pdf",
@@ -128,6 +209,7 @@ def test_email_coi_can_create_fresh_drafts_for_same_policy(monkeypatch):
 
     assert len(calls) == 2
     assert calls[0]["attachment_bytes"] == b"first-pdf"
+    assert calls[0]["gmail_service"] == "cached-gmail-service"
     assert calls[0]["to"] == ""
     assert calls[1]["attachment_bytes"] == b"second-pdf"
     assert calls[1]["to"] == "holder@example.com"
@@ -198,7 +280,6 @@ def test_malformed_draft_response_records_only_failure(monkeypatch):
     telemetry = _Telemetry()
 
     create_coi._render_generated_coi_actions(
-        session=None,
         telemetry=telemetry,
         policy_id=42,
         pdf=b"pdf",
@@ -243,7 +324,6 @@ def test_blocked_popup_uses_pending_draft_fallback(monkeypatch):
 
     with pytest.raises(_RerunRequested):
         create_coi._render_generated_coi_actions(
-            session=None,
             telemetry=_Telemetry(),
             policy_id=42,
             pdf=b"pdf",
@@ -283,7 +363,6 @@ def test_pending_delivery_is_forwarded_to_component_once(monkeypatch):
     )
 
     create_coi._render_generated_coi_actions(
-        session=None,
         telemetry=_Telemetry(),
         policy_id=42,
         pdf=b"pdf",

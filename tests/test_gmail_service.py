@@ -1,19 +1,23 @@
 import base64
 from email import policy
 from email.parser import BytesParser
+from unittest.mock import MagicMock
 
 import pytest
 
+import core.gmail_service as gmail_service_module
 from core.gmail_service import (
     GOOGLE_LOGIN_PURPOSE,
     GOOGLE_LOGIN_SCOPES,
     GmailDraftError,
     GmailOAuthConfig,
     build_authorization_url,
+    build_gmail_service,
     build_gmail_draft_compose_url,
     clear_gmail_draft_session_state,
     consume_oauth_state,
     create_draft_body,
+    create_gmail_draft,
     create_oauth_state,
     extract_draft_message_id,
 )
@@ -152,6 +156,7 @@ def test_clear_gmail_draft_session_state_removes_pending_and_legacy_urls():
         "gmail_draft_delivery_single_current_1": {"request_id": "request-1"},
         "gmail_draft_request_handled_single_current_1": "request-1",
         "gmail_draft_error_single_current_1": "failed",
+        "gmail_api_service_cache": {"service": object()},
         "gmail_credentials": {"token": "keep-auth-cleanup-separate"},
         "unrelated": "keep",
     }
@@ -163,6 +168,7 @@ def test_clear_gmail_draft_session_state_removes_pending_and_legacy_urls():
     assert "gmail_draft_delivery_single_current_1" not in state
     assert "gmail_draft_request_handled_single_current_1" not in state
     assert "gmail_draft_error_single_current_1" not in state
+    assert "gmail_api_service_cache" not in state
     assert state["gmail_credentials"]["token"] == "keep-auth-cleanup-separate"
     assert state["unrelated"] == "keep"
 
@@ -216,3 +222,57 @@ def test_create_draft_body_allows_blank_recipient():
 
     assert str(message["To"] or "") == ""
     assert list(message.iter_attachments())[0].get_filename() == "COI.pdf"
+
+
+def test_build_gmail_service_uses_static_discovery(monkeypatch):
+    captured = {}
+    expected_service = object()
+
+    def fake_build(api, version, **kwargs):
+        captured.update({"api": api, "version": version, **kwargs})
+        return expected_service
+
+    monkeypatch.setattr(
+        gmail_service_module,
+        "credentials_from_dict",
+        lambda credentials: "credentials-object",
+    )
+    monkeypatch.setattr("googleapiclient.discovery.build", fake_build)
+
+    service = build_gmail_service({"token": "token"})
+
+    assert service is expected_service
+    assert captured == {
+        "api": "gmail",
+        "version": "v1",
+        "credentials": "credentials-object",
+        "cache_discovery": False,
+        "static_discovery": True,
+    }
+
+
+def test_create_gmail_draft_reuses_supplied_service(monkeypatch):
+    service = MagicMock()
+    service.users.return_value.drafts.return_value.create.return_value.execute.return_value = {
+        "id": "draft-1",
+        "message": {"id": "message-1"},
+    }
+    monkeypatch.setattr(
+        gmail_service_module,
+        "build_gmail_service",
+        lambda credentials: pytest.fail("cached service should be reused"),
+    )
+
+    result = create_gmail_draft(
+        credentials_info={"token": "token"},
+        sender_email="agent@example.com",
+        to="holder@example.com",
+        subject="COI",
+        body_text="Attached",
+        attachment_bytes=b"%PDF-1.4 test",
+        attachment_filename="coi.pdf",
+        gmail_service=service,
+    )
+
+    assert result["message"]["id"] == "message-1"
+    service.users.return_value.drafts.return_value.create.assert_called_once()
