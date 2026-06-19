@@ -89,6 +89,6 @@ Before merging or closing a phase, run this checklist:
 
 ## Feature History
 
-- **2026-06 — Policy discovery and recency.** Database-backed Create COI search, literal wildcard handling, deterministic recently-modified ordering, and `Policy.updated_at` migration/backfill.
+- **2026-06 — Policy discovery and recency.** Database-backed Create COI search, literal wildcard handling, deterministic recently-modified ordering, `Policy.updated_at` migration/backfill, and backward-compatible import upgrades for older backup databases.
 
 - **2026-06 — Production user audit logging.** Added Google-user attribution for critical actions, admin audit browsing/export, independent retention, and backup format v2 support.

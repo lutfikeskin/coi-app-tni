@@ -3,6 +3,8 @@ from pathlib import Path
 
 import pytest
 
+from sqlalchemy import inspect, text
+
 from core.database import Customer, Policy, get_session, init_db
 from core.db_import import DbImportError, merge_database_from_file, validate_sqlite_db
 
@@ -78,6 +80,40 @@ def test_merge_imports_new_policy(tmp_path):
         assert imported.insured_name == "Import Customer"
         assert imported.customer is not None
         assert imported.customer.full_name == "Import Customer"
+    finally:
+        target_session.close()
+
+
+def test_merge_upgrades_legacy_source_missing_updated_at(tmp_path):
+    source_db = tmp_path / "legacy_source.db"
+    target_db = tmp_path / "target.db"
+
+    source_engine = init_db(str(source_db))
+    source_session = get_session(source_engine)
+    try:
+        original = _add_policy(source_session, "LEGACY-100", "Legacy Customer")
+        original_created_at = original.created_at
+    finally:
+        source_session.close()
+        source_engine.dispose()
+
+    legacy_engine = init_db(str(source_db))
+    with legacy_engine.begin() as connection:
+        connection.execute(text("DROP INDEX ix_policies_updated_at_id"))
+        connection.execute(text("ALTER TABLE policies DROP COLUMN updated_at"))
+    legacy_engine.dispose()
+
+    target_engine = init_db(str(target_db))
+    result = merge_database_from_file(target_engine, source_db)
+
+    assert result.imported_policies == 1
+    assert "updated_at" in {
+        column["name"] for column in inspect(init_db(str(source_db))).get_columns("policies")
+    }
+    target_session = get_session(target_engine)
+    try:
+        imported = target_session.query(Policy).filter_by(policy_number="LEGACY-100").one()
+        assert imported.updated_at == original_created_at
     finally:
         target_session.close()
 

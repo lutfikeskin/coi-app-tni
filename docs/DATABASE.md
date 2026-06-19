@@ -10,6 +10,8 @@ Policy-number and insured-name lookup is case-insensitive, treats `%`, `_`, and 
 
 The composite `ix_policies_updated_at_id` index supports deterministic recency scans. Existing databases backfill `updated_at` from `created_at`, falling back to the migration time when the creation timestamp is absent. Backup imports preserve both timestamps when available. For the planned PostgreSQL deployment, keep the service interface stable and add a database-native text-search index when policy volume makes contains-search latency material.
 
+Database and bundle imports extract uploads to a temporary working database and run `init_db()` compatibility upgrades on that copy before ORM reads. This keeps older backups importable after additive schema changes without modifying the uploaded archive.
+
 ## Audit events
 
 `audit_events` is the append-only, user-attributed record of critical application actions. It is separate from operational `app_events` telemetry and from `policy_history`, which retains detailed policy diffs.

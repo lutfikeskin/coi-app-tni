@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import inspect
 from sqlalchemy.orm import Session, joinedload, selectinload, sessionmaker
 
 from core import history_model  # noqa: F401 — register PolicyHistory
@@ -136,7 +136,10 @@ def merge_database_from_file(target_engine, source_path: str | Path) -> MergeRes
     validate_sqlite_db(source_path)
 
     result = MergeResult()
-    source_engine = create_engine(f"sqlite:///{source_path.as_posix()}")
+    # Uploaded databases are always temporary working copies. Bring that copy
+    # up to the model's additive compatibility schema before ORM queries; old
+    # backups may not contain newer columns such as policies.updated_at.
+    source_engine = init_db(str(source_path))
 
     TargetSession = sessionmaker(bind=target_engine)
     SourceSession = sessionmaker(bind=source_engine)
