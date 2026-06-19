@@ -943,7 +943,7 @@ def _render_policy_toolbar(
             "Select Policy",
             options=keys,
             key="coi_policy_pick",
-            help="Type in the dropdown to filter by policy number or insured name.",
+            help="Select from the database-backed search results above.",
         )
     with col_mode:
         mode = st.segmented_control(
@@ -956,6 +956,28 @@ def _render_policy_toolbar(
     if not selected_key:
         return None
     return options[selected_key], mode == "Bulk"
+
+
+def _search_coi_policies(
+    service: PolicyService,
+    term: str | None,
+    requested_policy_id: int | None = None,
+) -> tuple[list[Any], int, str | None]:
+    """Return bounded DB search results and preserve an optional deep-linked policy."""
+    policies = service.search_policies(term, limit=POLICY_SEARCH_PAGE_LIMIT)
+    total = service.count_policies(term)
+    selected_pick = None
+
+    if requested_policy_id is not None:
+        extra = service.get_policy_by_id(requested_policy_id)
+        if extra:
+            if not any(policy.id == extra.id for policy in policies):
+                policies = [extra] + [
+                    policy for policy in policies if policy.id != extra.id
+                ][: POLICY_SEARCH_PAGE_LIMIT - 1]
+            selected_pick = f"{extra.policy_number} - {extra.insured_name}"
+
+    return policies, total, selected_pick
 
 
 def _render_holder_section(
@@ -1561,34 +1583,56 @@ def page_create_coi():
     coi_service = COIService()
 
     try:
-        policies = service.search_policies(None, limit=POLICY_SEARCH_PAGE_LIMIT)
-        total = service.count_policies(None)
-        if total > len(policies):
-            st.caption(
-                f"Showing the {len(policies)} most recent policies "
-                f"({total} total). Use the dropdown search to find one."
-            )
+        search_query = st.text_input(
+            "Search by Policy # or Insured Name",
+            "",
+            key="coi_policy_search",
+            placeholder="Type a policy number or insured name…",
+            help=(
+                "Searches the full policy database. Leave empty to show the "
+                f"{POLICY_SEARCH_PAGE_LIMIT} most recently modified policies."
+            ),
+        )
+        term = search_query.strip() or None
 
         raw_coi_id = st.session_state.pop("coi_policy_id", None)
-        if raw_coi_id is not None:
-            try:
-                tid = int(raw_coi_id)
-            except (TypeError, ValueError):
-                tid = None
-            extra = service.get_policy_by_id(tid) if tid is not None else None
-            if extra:
-                if not any(pol.id == extra.id for pol in policies):
-                    policies = [extra] + [pol for pol in policies if pol.id != extra.id][
-                        : POLICY_SEARCH_PAGE_LIMIT - 1
-                    ]
-                pick = f"{extra.policy_number} - {extra.insured_name}"
-                st.session_state["coi_policy_pick"] = pick
+        try:
+            requested_policy_id = int(raw_coi_id) if raw_coi_id is not None else None
+        except (TypeError, ValueError):
+            requested_policy_id = None
+
+        policies, total, requested_pick = _search_coi_policies(
+            service,
+            term,
+            requested_policy_id,
+        )
+        if requested_pick:
+            st.session_state["coi_policy_pick"] = requested_pick
 
         if not policies:
-            st.warning("No policies in the database yet.")
+            if term:
+                st.info("No policies match this search. Try a policy number or insured name.")
+            else:
+                st.warning("No policies in the database yet.")
             return
 
+        if total > len(policies):
+            label = "matching" if term else "recently modified"
+            st.caption(
+                f"Showing {len(policies)} of {total} {label} policies. "
+                "Refine your search to narrow the results."
+            )
+        elif term:
+            st.caption(
+                f"{len(policies)} matching polic{'y' if len(policies) == 1 else 'ies'}."
+            )
+        else:
+            st.caption(f"Showing {len(policies)} recently modified policies.")
+
         options = {f"{pol.policy_number} - {pol.insured_name}": pol for pol in policies}
+        current_pick = st.session_state.get("coi_policy_pick")
+        if current_pick not in options:
+            st.session_state.pop("coi_policy_pick", None)
         toolbar = _render_policy_toolbar(options)
         if toolbar is None:
             return

@@ -227,14 +227,16 @@ def _render_policies_tab(api_key):
                 "🔍 Search by Policy # or Insured Name",
                 "",
                 key="db_policy_search",
-                help=f"Server-side search. Leave empty to show the {POLICY_SEARCH_PAGE_LIMIT} most recent policies.",
+                help=f"Server-side search. Leave empty to show the {POLICY_SEARCH_PAGE_LIMIT} most recently modified policies.",
             )
         term = search_query.strip() or None
         policies = service.search_policies(term, limit=POLICY_SEARCH_PAGE_LIMIT)
         total_match = service.count_policies(term)
         if total_match > len(policies):
+            result_label = "matching" if term else "recently modified"
             st.caption(
-                f"Showing {len(policies)} of {total_match} matching policies. Refine your search to narrow results."
+                f"Showing {len(policies)} of {total_match} {result_label} policies. "
+                "Refine your search to narrow results."
             )
         elif term and policies and total_match <= len(policies):
             st.caption(
@@ -413,6 +415,7 @@ def _render_policies_tab(api_key):
                 "Type": p.policy_type,
                 "Confidence": p.classification_confidence,
                 "Completeness": f"{completeness['score']} ({'ready' if completeness['coi_ready'] else 'review'})",
+                "Modified": p.updated_at.strftime("%Y-%m-%d %H:%M") if p.updated_at else "N/A",
             })
 
             dict_data = {
@@ -610,7 +613,7 @@ def _render_policies_tab(api_key):
                     f"{p.policy_number} | {p.insured_name}": p for p in del_candidates
                 }
                 selected_to_delete = st.multiselect(
-                    f"Select policies to delete (up to {POLICY_DELETE_CANDIDATE_LIMIT} most recent shown)",
+                    f"Select policies to delete (up to {POLICY_DELETE_CANDIDATE_LIMIT} recently modified shown)",
                     options=list(policy_map_del.keys()),
                 )
                 confirm_numbers = st.text_input(

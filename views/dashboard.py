@@ -140,10 +140,10 @@ def page_dashboard():
                         <div style="border-left: 4px solid #005AA9; padding: 10px 15px; background: #fdfdfd; margin-bottom: 10px; border-radius: 0 8px 8px 0; box-shadow: 0 2px 4px rgba(0,0,0,0.02);">
                             <div style="display: flex; justify-content: space-between; align-items: flex-start;">
                                 <div>
-                                    <strong style="color: #333;">Extracted: {p.policy_number}</strong><br>
+                                    <strong style="color: #333;">Policy activity: {p.policy_number}</strong><br>
                                     <span style="font-size: 0.85rem; color: #666;">{p.insured_name} • {p.carrier_name}</span>
                                 </div>
-                                <span style="font-size: 0.75rem; color: #999;">{p.created_at.strftime('%H:%M %p') if p.created_at else 'Just now'}</span>
+                                <span style="font-size: 0.75rem; color: #999;">{p.updated_at.strftime('%H:%M %p') if p.updated_at else 'Just now'}</span>
                             </div>
                         </div>
                         """, unsafe_allow_html=True)
@@ -173,7 +173,7 @@ def page_dashboard():
                         key="dash_policy_pick",
                     )
                     if selected_p_key:
-                        st.caption(f"Showing up to {POLICY_SEARCH_PAGE_LIMIT} newest matches.")
+                        st.caption(f"Showing up to {POLICY_SEARCH_PAGE_LIMIT} recently modified matches.")
                         if st.button("Edit Policy", type="primary", width="stretch"):
                             edit_policy_dialog(policy_map[selected_p_key], service)
                         if st.button("Open in Create COI", width="stretch"):

@@ -1,0 +1,55 @@
+import sqlite3
+from datetime import datetime
+
+from sqlalchemy import inspect
+
+from core.database import Policy, get_session, init_db
+
+
+def test_init_db_backfills_updated_at_and_is_idempotent(tmp_path):
+    db_path = tmp_path / "legacy.db"
+    created_at = "2024-01-02 03:04:05"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "CREATE TABLE policies ("
+            "id INTEGER PRIMARY KEY, "
+            "policy_number VARCHAR NOT NULL UNIQUE, "
+            "created_at DATETIME"
+            ")"
+        )
+        conn.execute(
+            "INSERT INTO policies (policy_number, created_at) VALUES (?, ?)",
+            ("LEGACY-1", created_at),
+        )
+
+    engine = init_db(str(db_path))
+    engine.dispose()
+    engine = init_db(str(db_path))
+
+    inspector = inspect(engine)
+    assert "updated_at" in {column["name"] for column in inspector.get_columns("policies")}
+    assert "ix_policies_updated_at_id" in {
+        index["name"] for index in inspector.get_indexes("policies")
+    }
+    with engine.connect() as connection:
+        row = connection.exec_driver_sql(
+            "SELECT created_at, updated_at FROM policies WHERE policy_number = 'LEGACY-1'"
+        ).one()
+    assert datetime.fromisoformat(str(row.updated_at)) == datetime.fromisoformat(str(row.created_at))
+
+
+def test_fresh_policy_gets_both_timestamps(tmp_path):
+    engine = init_db(str(tmp_path / "fresh.db"))
+    session = get_session(engine)
+    try:
+        policy = Policy(
+            policy_number="FRESH-1",
+            insured_name="Fresh Insured",
+            carrier_name="Carrier",
+        )
+        session.add(policy)
+        session.commit()
+        assert policy.created_at is not None
+        assert policy.updated_at is not None
+    finally:
+        session.close()

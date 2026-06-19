@@ -31,6 +31,7 @@ When changing any of the following, ALSO update the listed downstream files. Thi
 | modules/extraction/pipeline.py and pipeline helpers (`cache_version.py`, `gemini_transport.py`, `extraction_assembly.py`, `extraction_response.py`, `extraction_local_cache.py`, `coverage_registry_minify.py`, `extraction_types.py`) | Backing module exists, grep for refactored locations |
 | views/*.py (Streamlit widgets)           | No key collisions, form vs non-form consistency                  |
 | core/services.py (save flow)             | Both new-save AND update-save branches                           |
+| Policy recency/search behavior            | `core/database.py`, Alembic migration, SQLite initializer, `views/create_coi.py`, `views/database_page.py`, `views/dashboard.py`, `tests/test_policy_search.py`, `docs/DATABASE.md` |
 | core/document_taxonomy.py                | prompts.py classification prompt, accuracy_config.py             |
 | Customer model fields                    | customer_resolver.py, ui display, services.py save flow          |
 | core/audit.py / `AuditEvent` model       | Auth/user actions, policy save/edit paths, extraction UI, COI/Gmail actions, admin audit UI, backup bundle, `tests/test_audit.py`, docs/DATABASE.md |
@@ -87,5 +88,7 @@ Before merging or closing a phase, run this checklist:
 - core/audit.py and views/audit_log.py
 
 ## Feature History
+
+- **2026-06 — Policy discovery and recency.** Database-backed Create COI search, literal wildcard handling, deterministic recently-modified ordering, and `Policy.updated_at` migration/backfill.
 
 - **2026-06 — Production user audit logging.** Added Google-user attribution for critical actions, admin audit browsing/export, independent retention, and backup format v2 support.

@@ -729,6 +729,7 @@ class PolicyService:
             )
         )
 
+        existing.updated_at = datetime.utcnow()
         self.session.commit()
         self._record_carrier_profile_if_high_confidence(extraction_result, existing)
         self._record_policy_event(
@@ -810,36 +811,48 @@ class PolicyService:
         return total_policies, total_vehicles, total_premium
 
     def get_recent_policies(self, limit=10):
-        return self.session.query(Policy).order_by(Policy.id.desc()).limit(limit).all()
+        return (
+            self.session.query(Policy)
+            .order_by(Policy.updated_at.desc(), Policy.id.desc())
+            .limit(limit)
+            .all()
+        )
+
+    @staticmethod
+    def _literal_policy_search_pattern(term: str) -> str:
+        """Build a contains-search pattern while treating SQL wildcards literally."""
+        escaped = str(term).strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        return f"%{escaped}%"
+
+    def _policy_search_query(self, term: str | None = None):
+        q = self.session.query(Policy)
+        if term and str(term).strip():
+            pattern = self._literal_policy_search_pattern(term)
+            q = q.filter(
+                or_(
+                    Policy.policy_number.ilike(pattern, escape="\\"),
+                    Policy.insured_name.ilike(pattern, escape="\\"),
+                )
+            )
+        return q
 
     def search_policies(self, term: str | None = None, *, limit: int = 100, offset: int = 0):
         """
         Return policies matching policy_number or insured_name (case-insensitive).
-        Empty/whitespace term: most recent policies only (capped by limit).
+        Empty/whitespace term: most recently modified policies (capped by limit).
+        Results are ordered by updated_at then id, both descending.
         """
-        q = self.session.query(Policy)
-        if term and str(term).strip():
-            t = f"%{str(term).strip()}%"
-            q = q.filter(
-                or_(
-                    Policy.policy_number.ilike(t),
-                    Policy.insured_name.ilike(t),
-                )
-            )
-        return q.order_by(Policy.id.desc()).offset(offset).limit(limit).all()
+        q = self._policy_search_query(term)
+        return (
+            q.order_by(Policy.updated_at.desc(), Policy.id.desc())
+            .offset(offset)
+            .limit(limit)
+            .all()
+        )
 
     def count_policies(self, term: str | None = None) -> int:
         """Count policies matching the same filter as search_policies (no limit)."""
-        q = self.session.query(Policy)
-        if term and str(term).strip():
-            t = f"%{str(term).strip()}%"
-            q = q.filter(
-                or_(
-                    Policy.policy_number.ilike(t),
-                    Policy.insured_name.ilike(t),
-                )
-            )
-        return q.count()
+        return self._policy_search_query(term).count()
 
     def _customer_query(self, term: str | None = None, *, orphan_filter: str = "active"):
         """
@@ -1115,6 +1128,8 @@ class PolicyService:
             file_hash=self._clean_text(endorsement.get("file_hash")),
         )
         self.session.add(endorsement_row)
+        if parent:
+            parent.updated_at = datetime.utcnow()
         self.session.commit()
         self._record_policy_event(
             "endorsement_saved",
@@ -1316,6 +1331,7 @@ class PolicyService:
             if any(t in insured_name.lower() for t in ["llc", "inc", "corp", "ltd"])
             else "personal",
         )
+        policy.updated_at = datetime.utcnow()
         self.session.commit()
         self._record_policy_event(
             "policy_customer_match_confirmed",
@@ -1336,11 +1352,13 @@ class PolicyService:
             confidence="confirmed",
         )
         self.session.add(relationship)
+        new_policy.updated_at = datetime.utcnow()
 
         if relationship_type in ("canceled_replaced", "rewrite"):
             old_policy = self.session.query(Policy).get(related_policy_id)
             old_policy.policy_status = "replaced"
             old_policy.replaced_by_policy_id = new_policy.id
+            old_policy.updated_at = datetime.utcnow()
 
         self.session.commit()
         self._record_policy_event(
@@ -1411,6 +1429,7 @@ class PolicyService:
                         name=a.get('name'), address=a.get('address'), interest_type=a.get('interest_type')
                     ))
 
+            policy.updated_at = datetime.utcnow()
             self.session.commit()
             self._record_policy_event(
                 "policy_manual_updated",
@@ -1960,5 +1979,3 @@ class UsageService:
         ).filter(ApiUsage.timestamp >= today_start).first()
 
         return (result[0] or 0, result[1] or 0)
-
-

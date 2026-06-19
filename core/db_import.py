@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from sqlalchemy import create_engine, inspect
@@ -205,6 +206,11 @@ def merge_database_from_file(target_engine, source_path: str | Path) -> MergeRes
             policy_data["policy_number"] = policy_number
             policy_data["customer_id"] = target_customer_id
             policy_data["replaced_by_policy_id"] = None
+            policy_data["created_at"] = src_policy.created_at or datetime.utcnow()
+            policy_data["updated_at"] = (
+                getattr(src_policy, "updated_at", None)
+                or policy_data["created_at"]
+            )
 
             new_policy = Policy(**policy_data)
             target_session.add(new_policy)

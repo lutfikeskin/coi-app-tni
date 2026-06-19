@@ -2,6 +2,14 @@
 
 The application uses SQLite through SQLAlchemy. Existing Alembic migrations are immutable; schema changes require a new migration. `init_db()` also creates missing tables for deployments that initialize directly from model metadata.
 
+## Policy discovery and recency
+
+`policies.created_at` records when a policy row was first created. `policies.updated_at` records its latest successful mutation, including extraction updates, manual scalar edits, collection-only fleet/driver changes, customer confirmation, and relationship-driven status changes. Default policy lists use `updated_at DESC, id DESC`, so recently updated existing policies remain visible alongside newly created policies.
+
+Policy-number and insured-name lookup is case-insensitive, treats `%`, `_`, and `\` as literal input, and is executed by `PolicyService.search_policies()`. UI callers use bounded result sets (currently 100) and `count_policies()` for truncation feedback. Empty searches return recently modified policies; non-empty searches query the full database before applying the result limit. Direct COI navigation remains ID-based and may inject the requested policy into the bounded result set.
+
+The composite `ix_policies_updated_at_id` index supports deterministic recency scans. Existing databases backfill `updated_at` from `created_at`, falling back to the migration time when the creation timestamp is absent. Backup imports preserve both timestamps when available. For the planned PostgreSQL deployment, keep the service interface stable and add a database-native text-search index when policy volume makes contains-search latency material.
+
 ## Audit events
 
 `audit_events` is the append-only, user-attributed record of critical application actions. It is separate from operational `app_events` telemetry and from `policy_history`, which retains detailed policy diffs.

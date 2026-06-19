@@ -119,6 +119,9 @@ class CustomerEntity(Base):
 
 class Policy(Base):
     __tablename__ = 'policies'
+    __table_args__ = (
+        Index("ix_policies_updated_at_id", "updated_at", "id"),
+    )
     
     id = Column(Integer, primary_key=True)
     customer_id = Column(Integer, ForeignKey('customers.id'), nullable=True)
@@ -173,6 +176,12 @@ class Policy(Base):
     policy_data_source = Column(String, nullable=True)
     layout_fingerprint = Column(String, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow) # New Timestamp Field
+    updated_at = Column(
+        DateTime,
+        nullable=False,
+        default=datetime.utcnow,
+        onupdate=datetime.utcnow,
+    )
 
     # Ontology / compliance / extra fields not mapped to relational columns (JSON string)
     extraction_extras = Column(Text, nullable=True)
@@ -314,6 +323,23 @@ def init_db(db_name="insurance_data.db"):
         if "underwriter_name" not in policy_cols:
             with engine.begin() as conn:
                 conn.execute(text("ALTER TABLE policies ADD COLUMN underwriter_name VARCHAR"))
+        if "updated_at" not in policy_cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE policies ADD COLUMN updated_at DATETIME"))
+                conn.execute(
+                    text(
+                        "UPDATE policies "
+                        "SET updated_at = COALESCE(created_at, CURRENT_TIMESTAMP) "
+                        "WHERE updated_at IS NULL"
+                    )
+                )
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_policies_updated_at_id "
+                    "ON policies (updated_at, id)"
+                )
+            )
         usage_cols = {c["name"] for c in insp.get_columns("api_usage")}
         with engine.begin() as conn:
             if "correlation_id" not in usage_cols:
