@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
 from core.constants import POLICY_SEARCH_PAGE_LIMIT
-from views.create_coi import _search_coi_policies
+from views.create_coi import _policy_selector_config, _search_coi_policies
 
 
 class _FakePolicyService:
@@ -54,3 +54,35 @@ def test_coi_search_injects_and_selects_deep_link_outside_results():
     assert policies[0] is requested
     assert total == 250
     assert selected == "ARCHIVE-999 - Archived Insured"
+
+
+def test_policy_selector_changes_widget_key_when_results_change():
+    old_options = {
+        "OLD-1 - Previous Insured": _policy(1, "OLD-1", "Previous Insured")
+    }
+    matched_options = {
+        "GOLD-1 - Gold Wing Trucking": _policy(2, "GOLD-1", "Gold Wing Trucking")
+    }
+
+    old_key, old_index = _policy_selector_config(old_options)
+    matched_key, matched_index = _policy_selector_config(matched_options)
+
+    assert old_key != matched_key
+    assert old_index == 0
+    assert matched_index == 0
+
+
+def test_policy_selector_honors_deep_link_preference():
+    first = _policy(1, "RECENT-1", "Recent Insured")
+    requested = _policy(999, "ARCHIVE-999", "Archived Insured")
+    options = {
+        "RECENT-1 - Recent Insured": first,
+        "ARCHIVE-999 - Archived Insured": requested,
+    }
+
+    _, selected_index = _policy_selector_config(
+        options,
+        "ARCHIVE-999 - Archived Insured",
+    )
+
+    assert selected_index == 1

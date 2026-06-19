@@ -935,14 +935,17 @@ def _render_operations_description(
 
 def _render_policy_toolbar(
     options: dict[str, Any],
+    preferred_key: str | None = None,
 ) -> tuple[Any, bool] | None:
     keys = list(options.keys())
+    selector_key, selected_index = _policy_selector_config(options, preferred_key)
     col_sel, col_mode = st.columns([4, 1], vertical_alignment="bottom")
     with col_sel:
         selected_key = st.selectbox(
             "Select Policy",
             options=keys,
-            key="coi_policy_pick",
+            index=selected_index,
+            key=selector_key,
             help="Select from the database-backed search results above.",
         )
     with col_mode:
@@ -956,6 +959,22 @@ def _render_policy_toolbar(
     if not selected_key:
         return None
     return options[selected_key], mode == "Bulk"
+
+
+def _policy_selector_config(
+    options: dict[str, Any],
+    preferred_key: str | None = None,
+) -> tuple[str, int]:
+    """Give each result set fresh widget state and choose a valid default."""
+    keys = list(options.keys())
+    if not keys:
+        raise ValueError("Policy selector requires at least one option.")
+
+    selected_key = preferred_key if preferred_key in options else keys[0]
+    identity = ",".join(str(getattr(policy, "id", "")) for policy in options.values())
+    identity = f"{identity}|preferred={selected_key}"
+    digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
+    return f"coi_policy_pick_{digest}", keys.index(selected_key)
 
 
 def _search_coi_policies(
@@ -1606,9 +1625,6 @@ def page_create_coi():
             term,
             requested_policy_id,
         )
-        if requested_pick:
-            st.session_state["coi_policy_pick"] = requested_pick
-
         if not policies:
             if term:
                 st.info("No policies match this search. Try a policy number or insured name.")
@@ -1630,10 +1646,7 @@ def page_create_coi():
             st.caption(f"Showing {len(policies)} recently modified policies.")
 
         options = {f"{pol.policy_number} - {pol.insured_name}": pol for pol in policies}
-        current_pick = st.session_state.get("coi_policy_pick")
-        if current_pick not in options:
-            st.session_state.pop("coi_policy_pick", None)
-        toolbar = _render_policy_toolbar(options)
+        toolbar = _render_policy_toolbar(options, requested_pick)
         if toolbar is None:
             return
         p, bulk_mode = toolbar
