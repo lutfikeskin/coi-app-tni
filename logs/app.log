@@ -321,3 +321,5 @@
 2026-06-21 20:50:35 | INFO     | core.telemetry:log_event:168 - {"duration_ms": 0, "event": "unit_test_timing", "status": "success"}
 2026-06-21 20:56:30 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
 2026-06-21 21:17:34 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-21 21:28:16 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-21 21:28:17 | WARNING  | core.audit:record:149 - Audit event write failed: 'types.SimpleNamespace' object has no attribute 'add'

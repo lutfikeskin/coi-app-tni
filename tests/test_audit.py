@@ -9,7 +9,7 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import create_engine, inspect
 
-from core.audit import AuditActor, AuditService, current_audit_actor
+from core.audit import AuditActor, AuditService, current_audit_actor, sanitize_audit_metadata
 from core.backup_bundle import export_telemetry_payload, merge_telemetry_payload
 from core.database import AppEvent, AppUser, AuditEvent, Base, Policy, get_session, init_db
 from core.services import PolicyService
@@ -85,6 +85,25 @@ def test_current_audit_actor_ignores_password_fallback():
         }
     )
     assert actor == AuditActor(7, "owner@example.com", "admin")
+
+
+def test_bulk_draft_audit_counts_are_allowlisted():
+    assert sanitize_audit_metadata(
+        {
+            "prepared_count": 1,
+            "queued_count": 2,
+            "succeeded_count": 3,
+            "failed_count": 4,
+            "ambiguous_count": 5,
+            "recipient": "secret@example.com",
+        }
+    ) == {
+        "prepared_count": 1,
+        "queued_count": 2,
+        "succeeded_count": 3,
+        "failed_count": 4,
+        "ambiguous_count": 5,
+    }
 
 
 def test_audit_query_export_and_retention(mock_db_session):

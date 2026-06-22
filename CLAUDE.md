@@ -90,7 +90,7 @@ Before merging or closing a phase, run this checklist:
 
 ## Feature History
 
-- **2026-06 — Reliable COI Gmail drafts.** Persisted/resumable operations with strict recipients, idempotent reconciliation, sequential batches, and bounded attachment retention.
+- **2026-06 — Reliable COI Gmail drafts.** Persisted/resumable operations with strict recipients, idempotent reconciliation, sequential batches, bounded attachment retention, and a two-step bulk review/confirmation flow using durable `prepared` operations.
 
 - **2026-06 — Policy discovery and recency.** Database-backed Create COI search, literal wildcard handling, deterministic recently-modified ordering, `Policy.updated_at` migration/backfill, and backward-compatible import upgrades for older backup databases.
 

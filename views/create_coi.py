@@ -15,7 +15,11 @@ from core.services import PolicyService, COIService
 from core.telemetry import TelemetryService, log_event, new_correlation_id
 from core.audit import AuditService, current_audit_actor
 from core.database import get_session
-from core.coi_draft_operations import COIDraftOperationService, validate_recipients
+from core.coi_draft_operations import (
+    COIDraftOperationResult,
+    COIDraftOperationService,
+    validate_recipients,
+)
 from core.gmail_service import (
     GmailDraftError,
     invalidate_gmail_service_cache,
@@ -1555,6 +1559,258 @@ def _render_single_preview_panel(
     st.markdown("</div>", unsafe_allow_html=True)
 
 
+def _bulk_batch_state_key(policy_id: int) -> str:
+    return f"coi_bulk_batch_{policy_id}"
+
+
+def _bulk_review_row(
+    *,
+    holder_name: str,
+    recipient: str,
+    pdf_status: str,
+    draft_status: str,
+    issue: str = "",
+    operation_uuid: str = "",
+) -> dict:
+    return {
+        "holder": holder_name,
+        "recipient": recipient,
+        "pdf_status": pdf_status,
+        "draft_status": draft_status,
+        "issue": issue,
+        "operation_uuid": operation_uuid,
+        "attempt_count": 0,
+        "provider_url": "",
+    }
+
+
+def _merge_bulk_operation_results(
+    rows: list[dict], results: list[COIDraftOperationResult]
+) -> list[dict]:
+    result_by_uuid = {result.operation_uuid: result for result in results}
+    merged: list[dict] = []
+    for original in rows:
+        row = dict(original)
+        result = result_by_uuid.get(row.get("operation_uuid", ""))
+        if result:
+            row.update(
+                recipient=result.recipient_display,
+                draft_status=result.status.title(),
+                issue=result.error_message,
+                attempt_count=result.attempt_count,
+                provider_url=result.provider_url,
+            )
+        merged.append(row)
+    return merged
+
+
+def _bulk_review_display_rows(rows: list[dict]) -> list[dict]:
+    return [
+        {
+            "Holder": row.get("holder", ""),
+            "Recipient": row.get("recipient", ""),
+            "PDF": row.get("pdf_status", ""),
+            "Gmail draft": row.get("draft_status", ""),
+            "Attempts": row.get("attempt_count", 0),
+            "Open draft": row.get("provider_url", ""),
+            "Issue": row.get("issue", ""),
+        }
+        for row in rows
+    ]
+
+
+def _record_bulk_draft_outcome(
+    *,
+    telemetry: TelemetryService,
+    policy_id: int,
+    batch_uuid: str,
+    results: list[COIDraftOperationResult],
+    duration_ms: int,
+) -> None:
+    counts = {
+        status: sum(result.status == status for result in results)
+        for status in ("prepared", "queued", "processing", "succeeded", "failed", "ambiguous")
+    }
+    completed = counts["succeeded"]
+    problems = counts["failed"] + counts["ambiguous"]
+    status = "success" if completed and not problems else ("partial_success" if completed else "failure")
+    run_id = new_correlation_id("gmail")
+    metadata = {
+        "batch_id": batch_uuid,
+        "prepared_count": counts["prepared"],
+        "queued_count": counts["queued"] + counts["processing"],
+        "succeeded_count": counts["succeeded"],
+        "failed_count": counts["failed"],
+        "ambiguous_count": counts["ambiguous"],
+    }
+    telemetry.record_event(
+        "gmail_coi_bulk_drafts_created",
+        category="gmail",
+        status=status,
+        correlation_id=run_id,
+        object_type="policy",
+        object_id=policy_id,
+        duration_ms=duration_ms,
+        count_value=completed,
+        metadata=metadata,
+    )
+    _record_coi_audit(
+        "coi.gmail_drafts_bulk_created",
+        status,
+        policy_id=policy_id,
+        correlation_id=run_id,
+        metadata={key: value for key, value in metadata.items() if key != "batch_id"},
+    )
+    log_event(
+        "gmail_coi_bulk_drafts_created",
+        correlation_id=run_id,
+        status=status,
+        duration_ms=duration_ms,
+        level="error" if status == "failure" else "info",
+        metadata={"policy_id": policy_id, **metadata},
+    )
+
+
+def _render_bulk_batch_review(
+    *,
+    p,
+    telemetry: TelemetryService,
+    actor_user_id: int | None,
+    credentials: dict | None,
+    state_key: str,
+    batch_state: dict,
+) -> None:
+    batch_uuid = batch_state["batch_uuid"]
+    operation_uuids = batch_state.get("operation_uuids", [])
+
+    if operation_uuids:
+        session = get_session(st.session_state.db_engine)
+        try:
+            results = COIDraftOperationService(session).list_operation_results(
+                policy_id=p.id,
+                actor_user_id=actor_user_id,
+                batch_uuid=batch_uuid,
+                limit=max(1, len(operation_uuids)),
+            )
+            batch_state["rows"] = _merge_bulk_operation_results(batch_state["rows"], results)
+        finally:
+            session.close()
+        st.session_state[state_key] = batch_state
+
+    st.subheader("Review bulk COIs")
+    st.caption(
+        "The generated documents and saved recipients are frozen for this batch. "
+        "Rows with missing or invalid recipients are skipped for Gmail drafts."
+    )
+    st.dataframe(
+        _bulk_review_display_rows(batch_state["rows"]),
+        hide_index=True,
+        width="stretch",
+        column_config={
+            "Open draft": st.column_config.LinkColumn("Open draft", display_text="Open")
+        },
+    )
+    if batch_state.get("zip_bytes"):
+        st.download_button(
+            "Download All (ZIP)",
+            data=batch_state["zip_bytes"],
+            file_name=batch_state["zip_filename"],
+            mime="application/zip",
+            on_click=_record_coi_download,
+            args=(p.id, "bulk_zip"),
+        )
+
+    prepared_count = sum(row.get("draft_status") == "Prepared" for row in batch_state["rows"])
+    if not batch_state.get("draft_confirmed") and prepared_count:
+        if not credentials:
+            st.warning("Sign in with Google again before creating this batch's Gmail drafts.")
+        elif st.button(
+            f"Confirm and create {prepared_count} Gmail draft(s)",
+            type="primary",
+            key=f"confirm_bulk_drafts_{p.id}_{batch_uuid}",
+        ):
+            started_at = time.perf_counter()
+            operation_session = get_session(st.session_state.db_engine)
+            results: list[COIDraftOperationResult] = []
+            try:
+                service = COIDraftOperationService(operation_session)
+                service.queue_prepared_batch(
+                    batch_uuid=batch_uuid,
+                    policy_id=p.id,
+                    actor_user_id=actor_user_id,
+                )
+                operations = service.list_operations(
+                    policy_id=p.id,
+                    actor_user_id=actor_user_id,
+                    batch_uuid=batch_uuid,
+                    limit=max(1, len(operation_uuids)),
+                )
+                queued_uuids = [operation.operation_uuid for operation in operations if operation.status == "queued"]
+                with st.spinner(f"Creating {len(queued_uuids)} Gmail drafts..."):
+                    results = service.process_batch(
+                        list(reversed(queued_uuids)),
+                        credentials_info=credentials,
+                        account_email=st.session_state.get("gmail_authorized_email", ""),
+                    )
+                results = service.list_operation_results(
+                    policy_id=p.id,
+                    actor_user_id=actor_user_id,
+                    batch_uuid=batch_uuid,
+                    limit=max(1, len(operation_uuids)),
+                )
+            except GmailDraftError as exc:
+                invalidate_gmail_service_cache(st.session_state)
+                st.error(f"Gmail draft creation was interrupted: {exc}. Use Resume after reconnecting.")
+                results = COIDraftOperationService(operation_session).list_operation_results(
+                    policy_id=p.id,
+                    actor_user_id=actor_user_id,
+                    batch_uuid=batch_uuid,
+                    limit=max(1, len(operation_uuids)),
+                )
+            finally:
+                operation_session.close()
+
+            batch_state["draft_confirmed"] = True
+            batch_state["rows"] = _merge_bulk_operation_results(batch_state["rows"], results)
+            st.session_state[state_key] = batch_state
+            _record_bulk_draft_outcome(
+                telemetry=telemetry,
+                policy_id=p.id,
+                batch_uuid=batch_uuid,
+                results=results,
+                duration_ms=int((time.perf_counter() - started_at) * 1000),
+            )
+            st.rerun()
+    elif not batch_state.get("draft_confirmed") and not operation_uuids:
+        generated_without_google = any(
+            row.get("draft_status") == "Not prepared" for row in batch_state["rows"]
+        )
+        if generated_without_google:
+            st.info("This batch was generated without Google connected. Discard and regenerate it to prepare Gmail drafts.")
+        elif credentials:
+            st.info("No valid saved recipients were available, so no Gmail drafts were prepared.")
+        else:
+            st.info("PDFs are ready. Connect Google and regenerate the batch to prepare Gmail drafts.")
+
+    if batch_state.get("draft_confirmed"):
+        st.caption("Draft processing is complete. Any interrupted queued drafts can be resumed above.")
+        if st.button("Clear completed batch", key=f"clear_bulk_batch_{p.id}_{batch_uuid}"):
+            st.session_state.pop(state_key, None)
+            st.rerun()
+    elif st.button("Discard and regenerate", key=f"discard_bulk_batch_{p.id}_{batch_uuid}"):
+        operation_session = get_session(st.session_state.db_engine)
+        try:
+            COIDraftOperationService(operation_session).discard_prepared_batch(
+                batch_uuid=batch_uuid,
+                policy_id=p.id,
+                actor_user_id=actor_user_id,
+            )
+        finally:
+            operation_session.close()
+        st.session_state.pop(state_key, None)
+        st.rerun()
+
+
 def _render_bulk_generation(
     *,
     p,
@@ -1567,6 +1823,7 @@ def _render_bulk_generation(
     selected_companies = holder.selected_companies or []
     credentials = _gmail_credentials_for_current_user()
     actor_user_id = (st.session_state.get("current_app_user") or {}).get("id")
+    state_key = _bulk_batch_state_key(p.id)
 
     if credentials:
         resume_session = get_session(st.session_state.db_engine)
@@ -1598,11 +1855,20 @@ def _render_bulk_generation(
         finally:
             resume_session.close()
 
+    active_batch = st.session_state.get(state_key)
+    if active_batch:
+        _render_bulk_batch_review(
+            p=p,
+            telemetry=telemetry,
+            actor_user_id=actor_user_id,
+            credentials=credentials,
+            state_key=state_key,
+            batch_state=active_batch,
+        )
+        return
+
     st.divider()
-    button_label = (
-        "Generate COIs and create Gmail drafts" if credentials else "Generate Bulk COIs"
-    )
-    if st.button(button_label, type="primary"):
+    if st.button("Generate Bulk COIs", type="primary"):
         if not selected_companies:
             st.error("Please select at least one company.")
             return
@@ -1613,7 +1879,8 @@ def _render_bulk_generation(
         zip_buffer = io.BytesIO()
         generated_count = 0
         failed_count = 0
-        generated_operations = []
+        operation_uuids: list[str] = []
+        review_rows: list[dict] = []
         failed_rows = []
         batch_uuid = str(uuid.uuid4())
         operation_session = get_session(st.session_state.db_engine) if credentials else None
@@ -1630,6 +1897,15 @@ def _render_bulk_generation(
                     if errors:
                         failed_count += 1
                         failed_rows.append({"holder": comp_name, "error": "; ".join(errors)})
+                        review_rows.append(
+                            _bulk_review_row(
+                                holder_name=comp_name,
+                                recipient=comp_data.get("email", ""),
+                                pdf_status="Failed",
+                                draft_status="Skipped",
+                                issue="; ".join(errors),
+                            )
+                        )
                         continue
                     if warnings:
                         failed_rows.append({"holder": comp_name, "warning": "; ".join(warnings)})
@@ -1644,6 +1920,12 @@ def _render_bulk_generation(
                             insured.i_name, comp_data.get("name", "")
                         )
                         zf.writestr(filename, pdf)
+                        review_row = _bulk_review_row(
+                            holder_name=h_data.get("name", ""),
+                            recipient=comp_data.get("email", ""),
+                            pdf_status="Generated",
+                            draft_status="Not prepared" if not credentials else "Skipped",
+                        )
                         if operation_service:
                             recipient_result = validate_recipients(comp_data.get("email", ""))
                             if recipient_result.invalid_tokens or recipient_result.is_blank:
@@ -1653,9 +1935,10 @@ def _render_bulk_generation(
                                     else "No saved recipient; use single mode for an explicit blank draft."
                                 )
                                 failed_rows.append({"holder": comp_name, "warning": reason})
+                                review_row["issue"] = reason
                             else:
-                                generated_operations.append(
-                                    operation_service.enqueue(
+                                try:
+                                    operation = operation_service.prepare(
                                         sender_email=st.session_state.get(
                                             "current_app_user_email", ""
                                         ),
@@ -1669,24 +1952,31 @@ def _render_bulk_generation(
                                         actor_user_id=actor_user_id,
                                         batch_uuid=batch_uuid,
                                     )
-                                )
+                                    operation_uuids.append(operation.operation_uuid)
+                                    review_row.update(
+                                        recipient=recipient_result.normalized,
+                                        draft_status="Prepared",
+                                        operation_uuid=operation.operation_uuid,
+                                    )
+                                except Exception as exc:
+                                    reason = f"Draft preparation failed: {exc}"
+                                    failed_rows.append({"holder": comp_name, "warning": reason})
+                                    review_row["issue"] = reason
+                        elif not credentials:
+                            review_row["issue"] = "Google is not connected; PDF generated without a draft."
+                        review_rows.append(review_row)
                     except Exception as exc:
                         failed_count += 1
                         failed_rows.append({"holder": comp_name, "error": str(exc)})
-
-            if operation_service and generated_operations:
-                try:
-                    with st.spinner(f"Creating {len(generated_operations)} Gmail drafts..."):
-                        generated_operations = operation_service.process_batch(
-                            [op.operation_uuid for op in generated_operations],
-                            credentials_info=credentials,
-                            account_email=st.session_state.get("gmail_authorized_email", ""),
+                        review_rows.append(
+                            _bulk_review_row(
+                                holder_name=comp_name,
+                                recipient=comp_data.get("email", ""),
+                                pdf_status="Failed",
+                                draft_status="Skipped",
+                                issue=str(exc),
+                            )
                         )
-                except GmailDraftError as exc:
-                    invalidate_gmail_service_cache(st.session_state)
-                    failed_rows.append(
-                        {"holder": "Gmail", "error": str(exc), "action": "Use Resume after reconnecting."}
-                    )
         finally:
             if operation_session:
                 operation_session.close()
@@ -1694,42 +1984,23 @@ def _render_bulk_generation(
         duration_ms = int((time.perf_counter() - started_at) * 1000)
         zip_bytes = zip_buffer.getvalue()
         status = "success" if failed_count == 0 else ("partial_success" if generated_count else "failure")
+        batch_state = {
+            "batch_uuid": batch_uuid,
+            "policy_id": p.id,
+            "zip_bytes": zip_bytes if generated_count else b"",
+            "zip_filename": _safe_bulk_zip_filename(insured.i_name),
+            "rows": review_rows,
+            "operation_uuids": operation_uuids,
+            "draft_confirmed": False,
+        }
+        st.session_state[state_key] = batch_state
         if generated_count:
             st.success(f"Generated {generated_count} COIs" + (f"; {failed_count} failed." if failed_count else "."))
-            st.download_button(
-                "Download All (ZIP)",
-                data=zip_bytes,
-                file_name=_safe_bulk_zip_filename(insured.i_name),
-                mime="application/zip",
-                on_click=_record_coi_download,
-                args=(p.id, "bulk_zip"),
-            )
         else:
             st.error("No COIs were generated; ZIP download suppressed.")
         if failed_rows:
             st.warning("Bulk generation issues:")
             st.dataframe(failed_rows, hide_index=True, width="stretch")
-        if generated_operations:
-            st.markdown("**Gmail draft results:**")
-            st.dataframe(
-                [
-                    {
-                        "Holder": op.holder_name or "",
-                        "Status": op.status,
-                        "Attempts": op.attempt_count,
-                        "Open draft": op.provider_url or "",
-                        "Issue": op.error_message or "",
-                    }
-                    for op in generated_operations
-                ],
-                hide_index=True,
-                width="stretch",
-                column_config={
-                    "Open draft": st.column_config.LinkColumn(
-                        "Open draft", display_text="Open"
-                    )
-                },
-            )
         telemetry.record_event(
             "coi_generated_bulk",
             category="coi",
@@ -1747,7 +2018,7 @@ def _render_bulk_generation(
                 "output_bytes": len(zip_bytes) if generated_count else 0,
                 "selected_vehicle_count": len(holder.selected_vehicle_objs),
                 "batch_id": batch_uuid,
-                "draft_count": len(generated_operations),
+                "draft_count": len(operation_uuids),
             },
         )
         _record_coi_audit(
@@ -1778,6 +2049,14 @@ def _render_bulk_generation(
                 "output_bytes": len(zip_bytes) if generated_count else 0,
                 "selected_vehicle_count": len(holder.selected_vehicle_objs),
             },
+        )
+        _render_bulk_batch_review(
+            p=p,
+            telemetry=telemetry,
+            actor_user_id=actor_user_id,
+            credentials=credentials,
+            state_key=state_key,
+            batch_state=batch_state,
         )
 
 

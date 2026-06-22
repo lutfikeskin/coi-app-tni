@@ -52,6 +52,24 @@ class RecipientValidationResult:
         return not self.invalid_tokens and bool(self.addresses)
 
 
+@dataclass(frozen=True)
+class COIDraftOperationResult:
+    """Detached, presentation-safe snapshot of a draft operation."""
+
+    operation_uuid: str
+    batch_uuid: str | None
+    holder_name: str
+    recipients: tuple[str, ...]
+    status: str
+    attempt_count: int
+    provider_url: str
+    error_message: str
+
+    @property
+    def recipient_display(self) -> str:
+        return ", ".join(self.recipients)
+
+
 def _normalize_address(token: str) -> str | None:
     if token.count("@") != 1:
         return None
@@ -107,7 +125,10 @@ class COIDraftOperationService:
         actor_user_id: int | None = None,
         batch_uuid: str | None = None,
         allow_blank_recipient: bool = False,
+        initial_status: str = "queued",
     ) -> COIEmailOperation:
+        if initial_status not in {"queued", "prepared"}:
+            raise ValueError("Draft operation status must be queued or prepared.")
         recipients = validate_recipients(recipient_text)
         if recipients.invalid_tokens:
             raise ValueError("Invalid recipient address: " + ", ".join(recipients.invalid_tokens))
@@ -136,7 +157,7 @@ class COIDraftOperationService:
             attachment_sha256=hashlib.sha256(attachment_bytes).hexdigest(),
             attachment_bytes=len(attachment_bytes),
             message_id_header=coi_operation_message_id(operation_uuid),
-            status="queued",
+            status=initial_status,
             attempt_count=0,
             created_at=now,
             updated_at=now,
@@ -146,6 +167,24 @@ class COIDraftOperationService:
         self.session.commit()
         self.session.refresh(operation)
         return operation
+
+    def prepare(self, **kwargs) -> COIEmailOperation:
+        """Persist a bulk draft without making it eligible for Gmail processing."""
+        return self.enqueue(**kwargs, initial_status="prepared")
+
+    @staticmethod
+    def snapshot(operation: COIEmailOperation) -> COIDraftOperationResult:
+        """Copy loaded ORM values into a result that survives session closure."""
+        return COIDraftOperationResult(
+            operation_uuid=operation.operation_uuid,
+            batch_uuid=operation.batch_uuid,
+            holder_name=operation.holder_name or "",
+            recipients=tuple(operation.recipients_json or []),
+            status=operation.status,
+            attempt_count=operation.attempt_count,
+            provider_url=operation.provider_url or "",
+            error_message=operation.error_message or "",
+        )
 
     def get(self, operation_uuid: str) -> COIEmailOperation | None:
         return (
@@ -170,6 +209,57 @@ class COIDraftOperationService:
         if batch_uuid is not None:
             query = query.filter(COIEmailOperation.batch_uuid == batch_uuid)
         return query.order_by(COIEmailOperation.created_at.desc()).limit(max(1, limit)).all()
+
+    def list_operation_results(self, **kwargs) -> list[COIDraftOperationResult]:
+        return [self.snapshot(operation) for operation in self.list_operations(**kwargs)]
+
+    def queue_prepared_batch(
+        self,
+        *,
+        batch_uuid: str,
+        policy_id: int,
+        actor_user_id: int | None,
+    ) -> int:
+        """Confirm one user's prepared batch and make it eligible for processing."""
+        query = self.session.query(COIEmailOperation).filter(
+            COIEmailOperation.batch_uuid == batch_uuid,
+            COIEmailOperation.policy_id == policy_id,
+            COIEmailOperation.status == "prepared",
+        )
+        if actor_user_id is None:
+            query = query.filter(COIEmailOperation.actor_user_id.is_(None))
+        else:
+            query = query.filter(COIEmailOperation.actor_user_id == actor_user_id)
+        changed = query.update(
+            {
+                COIEmailOperation.status: "queued",
+                COIEmailOperation.updated_at: datetime.utcnow(),
+            },
+            synchronize_session=False,
+        )
+        self.session.commit()
+        return changed
+
+    def discard_prepared_batch(
+        self,
+        *,
+        batch_uuid: str,
+        policy_id: int,
+        actor_user_id: int | None,
+    ) -> int:
+        """Delete only unconfirmed operations belonging to the requested batch."""
+        query = self.session.query(COIEmailOperation).filter(
+            COIEmailOperation.batch_uuid == batch_uuid,
+            COIEmailOperation.policy_id == policy_id,
+            COIEmailOperation.status == "prepared",
+        )
+        if actor_user_id is None:
+            query = query.filter(COIEmailOperation.actor_user_id.is_(None))
+        else:
+            query = query.filter(COIEmailOperation.actor_user_id == actor_user_id)
+        deleted = query.delete(synchronize_session=False)
+        self.session.commit()
+        return deleted
 
     def claim(self, operation_uuid: str) -> COIEmailOperation | None:
         now = datetime.utcnow()
@@ -270,10 +360,10 @@ class COIDraftOperationService:
         *,
         credentials_info: dict,
         account_email: str,
-    ) -> list[COIEmailOperation]:
+    ) -> list[COIDraftOperationResult]:
         ensure_gmail_credentials(credentials_info)
         gmail_service = build_gmail_service(credentials_info)
-        results: list[COIEmailOperation] = []
+        results: list[COIDraftOperationResult] = []
         for operation_uuid in operation_uuids:
             result = self.process(
                 operation_uuid,
@@ -281,9 +371,9 @@ class COIDraftOperationService:
                 account_email=account_email,
                 gmail_service=gmail_service,
             )
-            results.append(result)
             if result.status in {"ambiguous", "failed"}:
                 gmail_service = build_gmail_service(credentials_info)
+            results.append(self.snapshot(result))
         return results
 
     def reconcile(

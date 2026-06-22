@@ -39,6 +39,7 @@ _SAFE_METADATA_KEYS = {
     "batch_id",
     "page_count",
     "parallel",
+    "prepared_count",
     "previous_status",
     "reason",
     "requested_count",
@@ -46,6 +47,9 @@ _SAFE_METADATA_KEYS = {
     "role",
     "source",
     "status",
+    "succeeded_count",
+    "queued_count",
+    "ambiguous_count",
     "vehicle_count",
 }
 

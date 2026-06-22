@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pypdf
 
+from core.coi_draft_operations import COIDraftOperationResult
 from core.services import COIService
 from modules.coi import COIGenerator
 from modules.coi.generator import (
@@ -16,10 +17,49 @@ from modules.coi.generator import (
 )
 from views.create_coi import (
     _build_gmail_compose_url,
+    _bulk_review_display_rows,
+    _bulk_review_row,
+    _merge_bulk_operation_results,
     _has_meaningful_limit,
     _money_display,
     _safe_coi_pdf_filename,
 )
+
+
+def test_bulk_review_keeps_skipped_recipient_and_merges_detached_result():
+    rows = [
+        _bulk_review_row(
+            holder_name="Valid Holder",
+            recipient="valid@example.com",
+            pdf_status="Generated",
+            draft_status="Prepared",
+            operation_uuid="operation-1",
+        ),
+        _bulk_review_row(
+            holder_name="Missing Email",
+            recipient="",
+            pdf_status="Generated",
+            draft_status="Skipped",
+            issue="No saved recipient",
+        ),
+    ]
+    result = COIDraftOperationResult(
+        operation_uuid="operation-1",
+        batch_uuid="batch-1",
+        holder_name="Valid Holder",
+        recipients=("valid@example.com",),
+        status="succeeded",
+        attempt_count=1,
+        provider_url="https://mail.google.com/draft",
+        error_message="",
+    )
+
+    display = _bulk_review_display_rows(_merge_bulk_operation_results(rows, [result]))
+
+    assert display[0]["Gmail draft"] == "Succeeded"
+    assert display[0]["Open draft"] == "https://mail.google.com/draft"
+    assert display[1]["PDF"] == "Generated"
+    assert display[1]["Gmail draft"] == "Skipped"
 
 
 def _base_policy(**overrides):

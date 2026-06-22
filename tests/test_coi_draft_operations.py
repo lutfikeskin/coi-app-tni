@@ -10,7 +10,7 @@ from sqlalchemy import create_engine, inspect
 import core.coi_draft_operations as operations_module
 from core.coi_draft_operations import COIDraftOperationService, validate_recipients
 from core.gmail_service import GmailDraftAmbiguousError, GmailDraftError
-from core.database import Base, init_db
+from core.database import AppUser, Base, Policy, init_db
 
 
 def _enqueue(service, **overrides):
@@ -178,10 +178,108 @@ def test_batch_reuses_one_gmail_client(mock_db_session, monkeypatch):
         credentials_info={"token": "token"},
         account_email="agent@example.com",
     )
+    mock_db_session.close()
 
     assert [result.status for result in results] == ["succeeded"] * 3
+    assert [result.holder_name for result in results] == [
+        "Holder 0",
+        "Holder 1",
+        "Holder 2",
+    ]
+    assert [result.provider_url for result in results] == [
+        "https://mail.google.com/mail/?authuser=agent@example.com#inbox?compose=message-1",
+        "https://mail.google.com/mail/?authuser=agent@example.com#inbox?compose=message-2",
+        "https://mail.google.com/mail/?authuser=agent@example.com#inbox?compose=message-3",
+    ]
     assert builds == [{"token": "token"}]
     assert seen_clients == [client, client, client]
+
+
+def test_prepared_batch_requires_matching_confirmation(mock_db_session):
+    user = AppUser(email="agent@example.com", role="user", status="approved")
+    policy = Policy(policy_number="P-BULK", insured_name="Bulk Insured")
+    mock_db_session.add_all([user, policy])
+    mock_db_session.commit()
+    service = COIDraftOperationService(mock_db_session)
+    operation = service.prepare(
+        sender_email=user.email,
+        recipient_text="holder@example.com",
+        subject="COI",
+        body_text="Attached",
+        attachment_bytes=b"%PDF-1.4 prepared",
+        attachment_filename="coi.pdf",
+        holder_name="Prepared Holder",
+        policy_id=policy.id,
+        actor_user_id=user.id,
+        batch_uuid="batch-1",
+    )
+
+    assert operation.status == "prepared"
+    assert service.claim(operation.operation_uuid) is None
+    assert service.queue_prepared_batch(
+        batch_uuid="batch-1", policy_id=policy.id, actor_user_id=user.id + 1
+    ) == 0
+    assert service.queue_prepared_batch(
+        batch_uuid="batch-1", policy_id=policy.id, actor_user_id=user.id
+    ) == 1
+    assert service.claim(operation.operation_uuid).status == "processing"
+
+
+def test_discard_removes_only_unconfirmed_batch_operations(mock_db_session):
+    policy = Policy(policy_number="P-DISCARD", insured_name="Discard Insured")
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+    service = COIDraftOperationService(mock_db_session)
+    prepared = service.prepare(
+        sender_email="agent@example.com",
+        recipient_text="prepared@example.com",
+        subject="COI",
+        body_text="Attached",
+        attachment_bytes=b"%PDF-1.4 prepared",
+        attachment_filename="prepared.pdf",
+        policy_id=policy.id,
+        batch_uuid="batch-discard",
+    )
+    queued = _enqueue(
+        service,
+        recipient_text="queued@example.com",
+        policy_id=policy.id,
+        batch_uuid="batch-discard",
+    )
+    prepared_uuid = prepared.operation_uuid
+    queued_uuid = queued.operation_uuid
+
+    assert service.discard_prepared_batch(
+        batch_uuid="batch-discard", policy_id=policy.id, actor_user_id=None
+    ) == 1
+    assert service.get(prepared_uuid) is None
+    assert service.get(queued_uuid).status == "queued"
+
+
+def test_batch_preserves_partial_results(mock_db_session, monkeypatch):
+    service = COIDraftOperationService(mock_db_session)
+    operations = [_enqueue(service, holder_name=f"Holder {idx}") for idx in range(2)]
+    monkeypatch.setattr(operations_module, "ensure_gmail_credentials", lambda value: value)
+    monkeypatch.setattr(operations_module, "build_gmail_service", lambda credentials: object())
+    calls = 0
+
+    def create_or_fail(**kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise GmailDraftError("definite failure")
+        return {"id": "draft-1", "message": {"id": "message-1"}}
+
+    monkeypatch.setattr(operations_module, "create_gmail_draft", create_or_fail)
+    results = service.process_batch(
+        [operation.operation_uuid for operation in operations],
+        credentials_info={"token": "token"},
+        account_email="agent@example.com",
+    )
+    mock_db_session.close()
+
+    assert [result.status for result in results] == ["succeeded", "failed"]
+    assert results[1].error_message == "definite failure"
 
 
 def test_retention_clears_pdf_then_deletes_old_metadata(mock_db_session, monkeypatch):
