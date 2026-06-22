@@ -1,7 +1,7 @@
 import streamlit as st
 import os
 import hmac
-from core.database import AppUser, init_db, get_session
+from core.database import init_db, get_session
 import core.history_model # Ensure model is registered
 from core.app_auth import (
     AuthConfig,
@@ -12,16 +12,15 @@ from core.app_auth import (
 )
 from core.gmail_service import (
     GmailDraftError,
+    GMAIL_CONNECT_SCOPES,
+    GMAIL_OAUTH_PURPOSE,
     GmailOAuthConfig,
-    GOOGLE_LOGIN_PURPOSE,
-    GOOGLE_LOGIN_SCOPES,
-    build_authorization_url,
     clear_gmail_draft_session_state,
     consume_oauth_state,
-    create_oauth_state,
     exchange_code_for_credentials,
     verify_google_identity,
 )
+from core.gmail_credentials import GmailCredentialError, GmailCredentialService
 from core.services import UsageService
 from core.telemetry import DEFAULT_EVENT_RETENTION_DAYS, TelemetryService, log_event
 from core.audit import (
@@ -108,6 +107,25 @@ def _load_gmail_oauth_config() -> GmailOAuthConfig | None:
     return None
 
 
+def _gmail_token_encryption_key() -> str:
+    return str(
+        _secret_value(
+            "GMAIL_TOKEN_ENCRYPTION_KEY",
+            os.getenv("GMAIL_TOKEN_ENCRYPTION_KEY", ""),
+        )
+        or ""
+    ).strip()
+
+
+def _native_oidc_configured() -> bool:
+    try:
+        auth = st.secrets.get("auth", {})
+    except Exception:
+        return False
+    required = {"redirect_uri", "cookie_secret", "client_id", "client_secret", "server_metadata_url"}
+    return all(str(auth.get(key, "")).strip() for key in required)
+
+
 def _configured_app_password() -> str:
     configured = ""
     try:
@@ -151,8 +169,14 @@ def _clear_login_session() -> None:
         "gmail_authorized_email",
         "gmail_oauth_success",
         "gmail_oauth_error",
+        "gmail_connection_error",
+        "_auth_login_recorded",
+        "_gmail_oauth_config",
     ):
         st.session_state.pop(key, None)
+    for key in list(st.session_state.keys()):
+        if str(key).startswith("gmail_connect_url_"):
+            st.session_state.pop(key, None)
     clear_gmail_draft_session_state(st.session_state)
 
 
@@ -187,12 +211,12 @@ def ensure_google_app_auth():
     auth_config = _load_app_auth_config()
     google_config = _load_gmail_oauth_config()
 
-    if google_config is None:
+    if google_config is None or not _native_oidc_configured():
         if not _configured_app_password():
             st.title("Authentication setup required")
             st.error(
-                "Google OAuth is not configured. Add GOOGLE_OAUTH_CLIENT_ID, "
-                "GOOGLE_OAUTH_CLIENT_SECRET, and GOOGLE_OAUTH_REDIRECT_URI "
+                "Google authentication is not configured. Add the native [auth] OIDC "
+                "settings plus GOOGLE_OAUTH_REDIRECT_URI "
                 "or set APP_PASSWORD as a temporary bootstrap fallback."
             )
             st.stop()
@@ -202,40 +226,42 @@ def ensure_google_app_auth():
         st.session_state["current_app_user_is_admin"] = True
         return
 
-    if not st.session_state.get("current_app_user_email"):
-        session = get_session(st.session_state.db_engine)
-        try:
-            auth_url, state, code_verifier = build_authorization_url(
-                config=google_config,
-                state=f"google_{os.urandom(16).hex()}",
-                scopes=GOOGLE_LOGIN_SCOPES,
-            )
-            create_oauth_state(
-                session,
-                state=state,
-                purpose=GOOGLE_LOGIN_PURPOSE,
-                code_verifier=code_verifier,
-                ttl_minutes=15,
-            )
-        finally:
-            session.close()
+    if not st.user.is_logged_in:
         st.title("Sign in")
         st.write("Use your Google account to access Insurance Doc Intelligence.")
         oauth_error = st.session_state.pop("gmail_oauth_error", None)
         if oauth_error:
             st.error(oauth_error)
-        st.link_button("Log in with Google", auth_url, type="primary")
+        if st.button("Log in with Google", type="primary"):
+            st.login()
         st.stop()
 
-    email = st.session_state.get("current_app_user_email", "")
-    name = st.session_state.get("current_app_user_name", "")
+    email = str(st.user.get("email") or "").strip().lower()
+    name = str(st.user.get("name") or "").strip()
+    google_subject = str(st.user.get("sub") or "").strip()
+    google_issuer = str(st.user.get("iss") or "").strip()
+    if not email or not google_subject or st.user.get("email_verified") is False:
+        st.error("Google login did not provide a verified identity.")
+        st.stop()
 
     session = get_session(st.session_state.db_engine)
     try:
+        prior_user = None
+        if google_subject:
+            from core.database import AppUser
+            prior_user = session.query(AppUser).filter(
+                AppUser.google_subject == google_subject
+            ).one_or_none()
+        if prior_user is None:
+            from core.database import AppUser
+            prior_user = session.query(AppUser).filter(AppUser.email == email).one_or_none()
+        prior_status = prior_user.status if prior_user is not None else None
         user = get_or_create_login_user(
             session,
             email=email,
             name=name,
+            google_subject=google_subject,
+            google_issuer=google_issuer,
             config=auth_config,
         )
         st.session_state["current_app_user"] = {
@@ -244,9 +270,37 @@ def ensure_google_app_auth():
             "name": user.name,
             "role": user.role,
             "status": user.status,
+            "google_subject": user.google_subject,
         }
         st.session_state["current_app_user_email"] = user.email
+        st.session_state["current_app_user_name"] = user.name or ""
         st.session_state["current_app_user_is_admin"] = is_admin_user(user)
+        st.session_state["_gmail_oauth_config"] = google_config
+        if not st.session_state.get("_auth_login_recorded"):
+            actor = AuditActor(user.id, user.email, user.role)
+            _record_auth_audit(
+                "auth.login",
+                "success" if user.status == "approved" else user.status,
+                actor=actor,
+                object_id=user.id,
+                metadata={
+                    "status": user.status,
+                    "approval_mode": user.approved_by or "pending",
+                    "provider": "google_oidc",
+                },
+            )
+            if (
+                prior_status != "approved"
+                and user.approved_by in {"ADMIN_EMAILS", "AUTO_APPROVED_DOMAINS"}
+            ):
+                _record_auth_audit(
+                    "user.auto_approved",
+                    "success",
+                    actor=actor,
+                    object_id=user.id,
+                    metadata={"approval_mode": user.approved_by, "role": user.role},
+                )
+            st.session_state["_auth_login_recorded"] = True
         if can_access_app(user):
             return
 
@@ -267,6 +321,8 @@ def ensure_google_app_auth():
                 object_id=user.id,
             )
             _clear_login_session()
+            if st.user.is_logged_in:
+                st.logout()
             st.rerun()
         st.stop()
     finally:
@@ -318,22 +374,35 @@ def handle_gmail_oauth_callback() -> None:
             oauth_state = consume_oauth_state(
                 session,
                 state=state,
-                purpose=GOOGLE_LOGIN_PURPOSE,
+                purpose=GMAIL_OAUTH_PURPOSE,
             )
             credentials = exchange_code_for_credentials(
                 config=gmail_config,
                 code=code,
                 state=state,
                 code_verifier=oauth_state.code_verifier,
-                scopes=GOOGLE_LOGIN_SCOPES,
+                scopes=GMAIL_CONNECT_SCOPES,
             )
             identity = verify_google_identity(credentials, client_id=gmail_config.client_id)
-            if not credentials.get("refresh_token"):
-                st.session_state["gmail_oauth_error"] = (
-                    "Google login succeeded, but Gmail refresh access was not granted. "
-                    "Email COI will work only until the access token expires. "
-                    "Log out and sign in with Google again if Gmail email stops working."
+            current_user = st.session_state.get("current_app_user") or {}
+            if not current_user.get("id"):
+                raise GmailDraftError("Your app login expired. Log in before connecting Gmail.")
+            encryption_key = _gmail_token_encryption_key()
+            if not encryption_key:
+                raise GmailCredentialError(
+                    "Gmail token encryption is not configured."
                 )
+            GmailCredentialService(
+                session,
+                encryption_key=encryption_key,
+                oauth_config=gmail_config,
+            ).store_authorization(
+                app_user_id=int(current_user["id"]),
+                expected_email=str(current_user.get("email") or ""),
+                expected_subject=str(st.user.get("sub") or ""),
+                credentials_info=credentials,
+                identity=identity,
+            )
         except GmailDraftError as exc:
             st.session_state["gmail_oauth_error"] = str(exc)
             _record_auth_audit("auth.oauth_failed", "failure", metadata={"reason": str(exc)})
@@ -345,49 +414,19 @@ def handle_gmail_oauth_callback() -> None:
             _clear_query_params()
             return
 
-        prior_user = session.query(AppUser).filter(
-            AppUser.email == identity["email"].strip().lower()
-        ).one_or_none()
-        prior_status = prior_user.status if prior_user is not None else None
-        app_user = get_or_create_login_user(
-            session,
-            email=identity["email"],
-            name=identity.get("name", ""),
-            config=_load_app_auth_config(),
-        )
-        st.session_state["current_app_user"] = {
-            "id": app_user.id,
-            "email": app_user.email,
-            "name": app_user.name,
-            "role": app_user.role,
-            "status": app_user.status,
-        }
-        st.session_state["current_app_user_email"] = app_user.email
-        st.session_state["current_app_user_name"] = app_user.name or ""
-        st.session_state["current_app_user_is_admin"] = is_admin_user(app_user)
         st.session_state["gmail_credentials"] = credentials
-        st.session_state["gmail_authorized_email"] = app_user.email
+        st.session_state["gmail_authorized_email"] = identity["email"]
         st.session_state["gmail_oauth_success"] = True
-        audit_actor = AuditActor(app_user.id, app_user.email, app_user.role)
-        login_outcome = "success" if app_user.status == "approved" else app_user.status
+        st.session_state.pop(f"gmail_connect_url_{current_user['id']}", None)
+        current_user = st.session_state.get("current_app_user") or {}
+        audit_actor = current_audit_actor(st.session_state)
         _record_auth_audit(
-            "auth.login",
-            login_outcome,
+            "gmail.connect",
+            "success",
             actor=audit_actor,
-            object_id=app_user.id,
-            metadata={"status": app_user.status, "approval_mode": app_user.approved_by or "pending"},
+            object_id=current_user.get("id"),
+            metadata={"provider": "google", "scope": "gmail.compose"},
         )
-        if (
-            prior_status != "approved"
-            and app_user.approved_by in {"ADMIN_EMAILS", "AUTO_APPROVED_DOMAINS"}
-        ):
-            _record_auth_audit(
-                "user.auto_approved",
-                "success",
-                actor=audit_actor,
-                object_id=app_user.id,
-                metadata={"approval_mode": app_user.approved_by, "role": app_user.role},
-            )
         if oauth_state.redirect_after:
             st.session_state["nav_request"] = oauth_state.redirect_after
         _clear_query_params()
@@ -396,8 +435,8 @@ def handle_gmail_oauth_callback() -> None:
         session.close()
 
 
-handle_gmail_oauth_callback()
 ensure_google_app_auth()
+handle_gmail_oauth_callback()
 
 _audit_retention_key = f"audit_retention_{__import__('datetime').date.today().isoformat()}"
 if not st.session_state.get(_audit_retention_key):
@@ -641,6 +680,8 @@ with st.sidebar:
             object_id=(st.session_state.get("current_app_user") or {}).get("id"),
         )
         _clear_login_session()
+        if _native_oidc_configured() and st.user.is_logged_in:
+            st.logout()
         st.rerun()
 
     if api_key:

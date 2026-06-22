@@ -36,6 +36,7 @@ When changing any of the following, ALSO update the listed downstream files. Thi
 | Customer model fields                    | customer_resolver.py, ui display, services.py save flow          |
 | core/audit.py / `AuditEvent` model       | Auth/user actions, policy save/edit paths, extraction UI, COI/Gmail actions, admin audit UI, backup bundle, `tests/test_audit.py`, docs/DATABASE.md |
 | `core/coi_draft_operations.py` / `COIEmailOperation` | `core/gmail_service.py`, `views/create_coi.py`, Alembic migration, audit/telemetry metadata, retention controls, tests, docs/DATABASE.md |
+| `core/gmail_credentials.py` / `GmailOAuthCredential` | `app.py`, `views/create_coi.py`, Alembic migration, backup sanitization, auth/audit tests, docs/DATABASE.md |
 
 ## Cache Version Hash Dependencies
 
@@ -89,6 +90,8 @@ Before merging or closing a phase, run this checklist:
 - core/audit.py and views/audit_log.py
 
 ## Feature History
+
+- **2026-06 — Persistent progressive Google authorization.** Native 30-day OIDC login, one-time Gmail compose connection, encrypted refresh-token persistence, explicit disconnect, and credential-free downloadable backups.
 
 - **2026-06 — Reliable COI Gmail drafts.** Persisted/resumable operations with strict recipients, idempotent reconciliation, sequential batches, bounded attachment retention, and a two-step bulk review/confirmation flow using durable `prepared` operations.
 

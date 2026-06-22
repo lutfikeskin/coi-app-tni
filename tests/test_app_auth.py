@@ -89,3 +89,28 @@ def test_denied_user_is_not_auto_approved_by_domain_later(mock_db_session):
     )
 
     assert user.status == STATUS_DENIED
+
+
+def test_google_subject_links_existing_user_and_tracks_email_change(mock_db_session):
+    config = AuthConfig(admin_emails=set(), auto_approved_domains={"trusted.com"})
+    user = get_or_create_login_user(
+        mock_db_session,
+        email="old@trusted.com",
+        name="Agent",
+        google_subject="google-subject-1",
+        google_issuer="https://accounts.google.com",
+        config=config,
+    )
+
+    linked = get_or_create_login_user(
+        mock_db_session,
+        email="new@trusted.com",
+        name="Agent",
+        google_subject="google-subject-1",
+        google_issuer="https://accounts.google.com",
+        config=config,
+    )
+
+    assert linked.id == user.id
+    assert linked.email == "new@trusted.com"
+    assert linked.google_subject == "google-subject-1"

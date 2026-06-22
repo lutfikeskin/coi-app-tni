@@ -24,6 +24,7 @@ When changing any of the following, ALSO update the listed downstream files. Thi
 | core/telemetry.py / `AppEvent` model     | `views/telemetry.py`, `app.py` settings modal retention controls, `modules/extraction/gemini_transport.py` `log_event` payloads, `tests/test_telemetry.py` |
 | core/audit.py / `AuditEvent` model       | Auth/user actions, policy save/edit paths, extraction UI, COI/Gmail actions, admin audit UI, backup bundle, `tests/test_audit.py`, docs/DATABASE.md |
 | `core/coi_draft_operations.py` / `COIEmailOperation` | `core/gmail_service.py`, `views/create_coi.py`, Alembic migration, audit/telemetry metadata, retention controls, tests, docs/DATABASE.md |
+| `core/gmail_credentials.py` / `GmailOAuthCredential` | `app.py`, `views/create_coi.py`, Alembic migration, backup sanitization, auth/audit tests, docs/DATABASE.md |
 | core/backup_bundle.py / core/db_import.py | `views/settings_backup.py`, `app.py` unified backup section, `tests/test_db_import.py` |
 | modules/coi/holders.py                   | `views/create_coi.py`, `data/coi_holders.json`, `tests/test_coi_holders.py` |
 
@@ -93,6 +94,8 @@ Before merging or closing work on this branch:
 - Enterprise: [`docs/ENTERPRISE_ROADMAP.md`](docs/ENTERPRISE_ROADMAP.md) (decision doc, not committed delivery)
 
 ## Feature History (this branch)
+
+- **2026-06 — Persistent progressive Google authorization.** Native 30-day OIDC login, one-time Gmail compose connection, encrypted refresh-token persistence, explicit disconnect, and credential-free downloadable backups.
 
 - **2026-06 — Reliable COI Gmail drafts.** Persisted/resumable single and bulk operations, strict recipients, deterministic Message-ID reconciliation, sequential batches, and bounded PDF retention.
 

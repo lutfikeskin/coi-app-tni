@@ -58,6 +58,8 @@ def get_or_create_login_user(
     *,
     email: str,
     name: str | None = None,
+    google_subject: str | None = None,
+    google_issuer: str | None = None,
     config: AuthConfig,
 ) -> AppUser:
     normalized = normalize_email(email)
@@ -65,7 +67,13 @@ def get_or_create_login_user(
         raise ValueError("Google login did not provide an email address.")
 
     now = datetime.utcnow()
-    user = session.query(AppUser).filter(AppUser.email == normalized).one_or_none()
+    subject = (google_subject or "").strip() or None
+    issuer = (google_issuer or "").strip() or None
+    user = None
+    if subject:
+        user = session.query(AppUser).filter(AppUser.google_subject == subject).one_or_none()
+    if user is None:
+        user = session.query(AppUser).filter(AppUser.email == normalized).one_or_none()
     if user is None:
         user = AppUser(
             email=normalized,
@@ -77,7 +85,19 @@ def get_or_create_login_user(
         )
         session.add(user)
 
+    if subject and user.email != normalized:
+        collision = session.query(AppUser).filter(
+            AppUser.email == normalized,
+            AppUser.id != user.id,
+        ).one_or_none()
+        if collision is not None:
+            raise ValueError("Google identity email is already linked to another app user.")
+        user.email = normalized
+
     user.name = (name or "").strip() or user.name
+    if subject:
+        user.google_subject = subject
+        user.google_issuer = issuer
     user.domain = email_domain(normalized)
     user.last_login_at = now
     user.last_seen_at = now

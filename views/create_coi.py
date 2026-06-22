@@ -1,4 +1,5 @@
 import hashlib
+import os
 import pickle
 import re
 import time
@@ -21,8 +22,17 @@ from core.coi_draft_operations import (
     validate_recipients,
 )
 from core.gmail_service import (
+    GMAIL_CONNECT_SCOPES,
+    GMAIL_OAUTH_PURPOSE,
     GmailDraftError,
+    build_authorization_url,
+    create_oauth_state,
     invalidate_gmail_service_cache,
+)
+from core.gmail_credentials import (
+    GmailAuthorizationRequired,
+    GmailCredentialError,
+    GmailCredentialService,
 )
 from modules.coi import COIGenerator, append_coi_holder, load_coi_holders
 from modules.coi.holders import COIHolderError
@@ -118,9 +128,151 @@ def _gmail_credentials_for_current_user() -> dict | None:
     if not current_email:
         return None
     if st.session_state.get("gmail_authorized_email") != current_email:
-        return None
+        st.session_state.pop("gmail_credentials", None)
     credentials = st.session_state.get("gmail_credentials")
-    return credentials if isinstance(credentials, dict) and credentials.get("token") else None
+    if isinstance(credentials, dict) and credentials.get("token"):
+        return credentials
+    current_user = st.session_state.get("current_app_user") or {}
+    oauth_config, encryption_key = _gmail_runtime_config()
+    if not current_user.get("id") or oauth_config is None or not encryption_key:
+        return None
+    session = get_session(st.session_state.db_engine)
+    try:
+        service = GmailCredentialService(
+            session,
+            encryption_key=encryption_key,
+            oauth_config=oauth_config,
+        )
+        credentials = service.get_credentials(
+            int(current_user["id"]),
+            expected_email=str(current_user.get("email") or ""),
+            expected_subject=str(current_user.get("google_subject") or ""),
+        )
+        status = service.get_status(
+            int(current_user["id"]),
+            expected_email=str(current_user.get("email") or ""),
+            expected_subject=str(current_user.get("google_subject") or ""),
+        )
+        st.session_state["gmail_credentials"] = credentials
+        st.session_state["gmail_authorized_email"] = status.authorized_email
+        st.session_state.pop("gmail_connection_error", None)
+        return credentials
+    except GmailAuthorizationRequired as exc:
+        st.session_state["gmail_connection_error"] = str(exc)
+        return None
+    except GmailCredentialError as exc:
+        st.session_state["gmail_connection_error"] = str(exc)
+        return None
+    finally:
+        session.close()
+
+
+def _secret_value(name: str) -> str:
+    try:
+        return str(st.secrets.get(name, "") or "").strip()
+    except Exception:
+        return ""
+
+
+def _gmail_runtime_config():
+    return (
+        st.session_state.get("_gmail_oauth_config"),
+        _secret_value("GMAIL_TOKEN_ENCRYPTION_KEY")
+        or os.getenv("GMAIL_TOKEN_ENCRYPTION_KEY", "").strip(),
+    )
+
+
+def _gmail_connect_url(*, force_consent: bool = True) -> str | None:
+    current_user = st.session_state.get("current_app_user") or {}
+    oauth_config, _ = _gmail_runtime_config()
+    if oauth_config is None or not current_user.get("id"):
+        return None
+    cache_key = f"gmail_connect_url_{current_user['id']}"
+    cached = st.session_state.get(cache_key)
+    if cached:
+        return str(cached)
+    session = get_session(st.session_state.db_engine)
+    try:
+        url, state, code_verifier = build_authorization_url(
+            config=oauth_config,
+            state=f"gmail_{os.urandom(16).hex()}",
+            scopes=GMAIL_CONNECT_SCOPES,
+            force_consent=force_consent,
+        )
+        create_oauth_state(
+            session,
+            state=state,
+            email=str(current_user.get("email") or ""),
+            purpose=GMAIL_OAUTH_PURPOSE,
+            redirect_after="Create COI",
+            code_verifier=code_verifier,
+            ttl_minutes=15,
+        )
+        st.session_state[cache_key] = url
+        return url
+    finally:
+        session.close()
+
+
+def _render_gmail_connection_panel() -> None:
+    current_user = st.session_state.get("current_app_user") or {}
+    oauth_config, encryption_key = _gmail_runtime_config()
+    if not current_user.get("id") or oauth_config is None:
+        return
+    if not encryption_key:
+        st.warning("Gmail drafts are unavailable until GMAIL_TOKEN_ENCRYPTION_KEY is configured.")
+        return
+    session = get_session(st.session_state.db_engine)
+    try:
+        service = GmailCredentialService(
+            session,
+            encryption_key=encryption_key,
+            oauth_config=oauth_config,
+        )
+        status = service.get_status(
+            int(current_user["id"]),
+            expected_email=str(current_user.get("email") or ""),
+            expected_subject=str(current_user.get("google_subject") or ""),
+        )
+        connection_error = st.session_state.pop("gmail_connection_error", None)
+        if status.connected:
+            st.success(f"Gmail connected: {status.authorized_email}")
+            if connection_error:
+                st.error(connection_error)
+                if st.button("Retry Gmail access", key="retry_gmail_access"):
+                    st.session_state.pop("gmail_credentials", None)
+                    invalidate_gmail_service_cache(st.session_state)
+                    st.rerun()
+            if st.button("Disconnect Gmail", key="disconnect_gmail"):
+                revoked = service.disconnect(int(current_user["id"]))
+                AuditService(session).record(
+                    "gmail.disconnect",
+                    category="authentication",
+                    outcome="success" if revoked else "partial_success",
+                    actor=current_audit_actor(st.session_state),
+                    object_type="app_user",
+                    object_id=current_user["id"],
+                    metadata={"provider": "google"},
+                )
+                st.session_state.pop("gmail_credentials", None)
+                st.session_state.pop("gmail_authorized_email", None)
+                st.session_state.pop(f"gmail_connect_url_{current_user['id']}", None)
+                invalidate_gmail_service_cache(st.session_state)
+                st.rerun()
+        else:
+            if status.invalid_reason:
+                st.warning("Gmail authorization needs to be renewed.")
+            url = _gmail_connect_url(force_consent=True)
+            if url:
+                st.link_button(
+                    "Reconnect Gmail" if status.invalid_reason else "Connect Gmail",
+                    url,
+                    type="primary",
+                )
+            if connection_error:
+                st.error(connection_error)
+    finally:
+        session.close()
 
 
 def _single_coi_input_signature(
@@ -500,7 +652,7 @@ def _render_generated_coi_actions(
             operation_session.close()
     else:
         st.button("Create Gmail draft", key=f"email_coi_missing_auth_{key_suffix}", disabled=True)
-        st.caption("Sign in with Google again to create Gmail drafts.")
+        st.caption("Connect Gmail above to create Gmail drafts.")
 
     if st.session_state.pop("gmail_oauth_success", False):
         st.success("Google account connected. You can email COIs now.")
@@ -2063,6 +2215,7 @@ def _render_bulk_generation(
 def page_create_coi():
     st.title("Create COI")
     st.markdown("Generate a Certificate of Insurance using data from an existing policy.")
+    _render_gmail_connection_panel()
 
     session = get_session(st.session_state.db_engine)
     service = PolicyService(session)

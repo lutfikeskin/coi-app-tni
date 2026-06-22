@@ -16,3 +16,5 @@ test_filled_coi.pdf
 
 # Runtime-accumulated carrier profiles (rebuilds from real traffic)
 data/carrier_profiles.json
+/logs
+logs/app.log

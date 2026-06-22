@@ -54,6 +54,41 @@ class AppUser(Base):
     updated_at = Column(DateTime, default=datetime.utcnow)
     last_login_at = Column(DateTime, nullable=True)
     last_seen_at = Column(DateTime, nullable=True)
+    google_subject = Column(String, nullable=True, unique=True, index=True)
+    google_issuer = Column(String, nullable=True)
+
+    gmail_oauth_credential = relationship(
+        "GmailOAuthCredential",
+        back_populates="app_user",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
+
+
+class GmailOAuthCredential(Base):
+    """Encrypted, durable Gmail compose authorization for one app user."""
+
+    __tablename__ = "gmail_oauth_credentials"
+
+    id = Column(Integer, primary_key=True)
+    app_user_id = Column(
+        Integer,
+        ForeignKey("app_users.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    authorized_email = Column(String, nullable=False, index=True)
+    google_subject = Column(String, nullable=False, index=True)
+    encrypted_refresh_token = Column(LargeBinary, nullable=False)
+    granted_scopes = Column(JSON, nullable=False, default=list)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    last_refreshed_at = Column(DateTime, nullable=True)
+    invalidated_at = Column(DateTime, nullable=True)
+    invalid_reason = Column(String, nullable=True)
+
+    app_user = relationship("AppUser", back_populates="gmail_oauth_credential")
 
 
 class AuditEvent(Base):
@@ -412,6 +447,19 @@ def init_db(db_name="insurance_data.db"):
             if "code_verifier" not in oauth_state_cols:
                 with engine.begin() as conn:
                     conn.execute(text("ALTER TABLE oauth_states ADD COLUMN code_verifier TEXT"))
+        if "app_users" in insp.get_table_names():
+            app_user_cols = {c["name"] for c in insp.get_columns("app_users")}
+            with engine.begin() as conn:
+                if "google_subject" not in app_user_cols:
+                    conn.execute(text("ALTER TABLE app_users ADD COLUMN google_subject VARCHAR"))
+                if "google_issuer" not in app_user_cols:
+                    conn.execute(text("ALTER TABLE app_users ADD COLUMN google_issuer VARCHAR"))
+                conn.execute(
+                    text(
+                        "CREATE UNIQUE INDEX IF NOT EXISTS ix_app_users_google_subject "
+                        "ON app_users (google_subject)"
+                    )
+                )
     return engine
 
 def get_session(engine):

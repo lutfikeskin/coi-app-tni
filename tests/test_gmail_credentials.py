@@ -1,0 +1,126 @@
+from types import SimpleNamespace
+
+import pytest
+from cryptography.fernet import Fernet
+from google.auth.exceptions import RefreshError
+
+import core.gmail_credentials as credentials_module
+from core.database import AppUser, GmailOAuthCredential
+from core.gmail_credentials import (
+    GmailAuthorizationRequired,
+    GmailCredentialError,
+    GmailCredentialService,
+)
+from core.gmail_service import GmailOAuthConfig
+
+
+def _service(session, key=None):
+    return GmailCredentialService(
+        session,
+        encryption_key=(key or Fernet.generate_key()).decode("ascii"),
+        oauth_config=GmailOAuthConfig(
+            client_id="client-id",
+            client_secret="client-secret",
+            redirect_uri="https://app.example",
+        ),
+    )
+
+
+def _user(session):
+    user = AppUser(
+        email="agent@example.com",
+        google_subject="subject-1",
+        role="user",
+        status="approved",
+    )
+    session.add(user)
+    session.commit()
+    return user
+
+
+def _store(service, user, refresh_token="refresh-1"):
+    return service.store_authorization(
+        app_user_id=user.id,
+        expected_email=user.email,
+        expected_subject=user.google_subject,
+        credentials_info={
+            "refresh_token": refresh_token,
+            "scopes": ["https://www.googleapis.com/auth/gmail.compose"],
+        },
+        identity={"email": user.email, "sub": user.google_subject},
+    )
+
+
+def test_store_encrypts_refresh_token_and_preserves_it_when_google_omits_new_one(mock_db_session):
+    key = Fernet.generate_key()
+    service = _service(mock_db_session, key)
+    user = _user(mock_db_session)
+    row = _store(service, user)
+
+    assert b"refresh-1" not in row.encrypted_refresh_token
+    _store(service, user, refresh_token="")
+    assert service._decrypt(row) == "refresh-1"
+
+
+def test_wrong_encryption_key_fails_closed(mock_db_session):
+    user = _user(mock_db_session)
+    _store(_service(mock_db_session), user)
+
+    with pytest.raises(GmailCredentialError, match="cannot be decrypted"):
+        _service(mock_db_session).get_credentials(user.id)
+
+
+def test_identity_mismatch_is_rejected(mock_db_session):
+    user = _user(mock_db_session)
+    with pytest.raises(GmailAuthorizationRequired, match="same Google account"):
+        _service(mock_db_session).store_authorization(
+            app_user_id=user.id,
+            expected_email=user.email,
+            expected_subject=user.google_subject,
+            credentials_info={"refresh_token": "refresh"},
+            identity={"email": "other@example.com", "sub": "other-subject"},
+        )
+
+
+def test_invalid_grant_marks_connection_invalid(mock_db_session, monkeypatch):
+    service = _service(mock_db_session)
+    user = _user(mock_db_session)
+    _store(service, user)
+
+    class Credentials:
+        def refresh(self, request):
+            raise RefreshError("invalid_grant: token revoked")
+
+    monkeypatch.setattr(credentials_module, "credentials_from_dict", lambda value: Credentials())
+    with pytest.raises(GmailAuthorizationRequired, match="Reconnect Gmail"):
+        service.get_credentials(user.id)
+    assert service.get_status(user.id).connected is False
+
+
+def test_transient_refresh_failure_keeps_connection(mock_db_session, monkeypatch):
+    service = _service(mock_db_session)
+    user = _user(mock_db_session)
+    _store(service, user)
+
+    class Credentials:
+        def refresh(self, request):
+            raise ConnectionError("temporary")
+
+    monkeypatch.setattr(credentials_module, "credentials_from_dict", lambda value: Credentials())
+    with pytest.raises(GmailCredentialError, match="temporarily"):
+        service.get_credentials(user.id)
+    assert service.get_status(user.id).connected is True
+
+
+def test_disconnect_deletes_local_credential_even_if_revocation_fails(mock_db_session, monkeypatch):
+    service = _service(mock_db_session)
+    user = _user(mock_db_session)
+    _store(service, user)
+    monkeypatch.setattr(
+        credentials_module.requests,
+        "post",
+        lambda *args, **kwargs: SimpleNamespace(status_code=503),
+    )
+
+    assert service.disconnect(user.id) is False
+    assert mock_db_session.query(GmailOAuthCredential).count() == 0

@@ -7,6 +7,7 @@ import pytest
 
 import core.gmail_service as gmail_service_module
 from core.gmail_service import (
+    GMAIL_CONNECT_SCOPES,
     GOOGLE_LOGIN_PURPOSE,
     GOOGLE_LOGIN_SCOPES,
     GmailDraftAmbiguousError,
@@ -25,7 +26,7 @@ from core.gmail_service import (
 )
 
 
-def test_google_login_authorization_url_requests_identity_and_gmail_scopes(monkeypatch):
+def test_google_login_authorization_url_requests_identity_scopes_without_prompt(monkeypatch):
     captured = {}
 
     class DummyFlow:
@@ -64,10 +65,9 @@ def test_google_login_authorization_url_requests_identity_and_gmail_scopes(monke
         "openid",
         "https://www.googleapis.com/auth/userinfo.email",
         "https://www.googleapis.com/auth/userinfo.profile",
-        "https://www.googleapis.com/auth/gmail.compose",
     }
     assert captured["redirect_uri"] == "https://app.example"
-    assert captured["authorization_kwargs"]["prompt"] == "select_account"
+    assert "prompt" not in captured["authorization_kwargs"]
     assert captured["authorization_kwargs"]["access_type"] == "offline"
 
 
@@ -79,7 +79,7 @@ def test_authorization_url_returns_pkce_code_verifier():
             redirect_uri="https://app.example",
         ),
         state="state-pkce",
-        scopes=GOOGLE_LOGIN_SCOPES,
+        scopes=GMAIL_CONNECT_SCOPES,
     )
 
     assert state == "state-pkce"
@@ -121,6 +121,7 @@ def test_build_authorization_url_force_consent(monkeypatch):
 
     assert captured["authorization_kwargs"]["prompt"] == "consent"
     assert captured["authorization_kwargs"]["access_type"] == "offline"
+    assert "https://www.googleapis.com/auth/gmail.compose" in GMAIL_CONNECT_SCOPES
 
 
 def test_oauth_state_replay_is_rejected(mock_db_session):

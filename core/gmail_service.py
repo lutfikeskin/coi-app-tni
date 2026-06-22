@@ -20,7 +20,8 @@ GOOGLE_IDENTITY_SCOPES = (
     "https://www.googleapis.com/auth/userinfo.profile",
 )
 GMAIL_COMPOSE_SCOPE = "https://www.googleapis.com/auth/gmail.compose"
-GOOGLE_LOGIN_SCOPES = (*GOOGLE_IDENTITY_SCOPES, GMAIL_COMPOSE_SCOPE)
+GOOGLE_LOGIN_SCOPES = GOOGLE_IDENTITY_SCOPES
+GMAIL_CONNECT_SCOPES = (*GOOGLE_IDENTITY_SCOPES, GMAIL_COMPOSE_SCOPE)
 GMAIL_OAUTH_PURPOSE = "gmail_compose"
 GOOGLE_LOGIN_PURPOSE = "google_login"
 
@@ -203,11 +204,13 @@ def build_authorization_url(
         state=state,
     )
     flow.redirect_uri = config.redirect_uri
-    authorization_url, generated_state = flow.authorization_url(
+    authorization_kwargs = dict(
         access_type="offline",
         include_granted_scopes="true",
-        prompt="consent" if force_consent else "select_account",
     )
+    if force_consent:
+        authorization_kwargs["prompt"] = "consent"
+    authorization_url, generated_state = flow.authorization_url(**authorization_kwargs)
     return authorization_url, generated_state, getattr(flow, "code_verifier", None)
 
 
@@ -254,6 +257,8 @@ def verify_google_identity(credentials_info: dict[str, Any], *, client_id: str) 
     return {
         "email": email,
         "name": str(claims.get("name") or "").strip(),
+        "sub": str(claims.get("sub") or "").strip(),
+        "iss": str(claims.get("iss") or "").strip(),
     }
 
 

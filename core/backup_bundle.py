@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import tempfile
 import zipfile
 from dataclasses import dataclass, field
@@ -140,10 +141,38 @@ def build_backup_bundle(session: Session, db_path: str | Path = DEFAULT_DB_PATH)
     buffer = BytesIO()
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("manifest.json", json.dumps(manifest, indent=2))
-        zf.write(db_path, "insurance_data.db")
+        zf.writestr("insurance_data.db", _sanitized_database_bytes(db_path))
         zf.writestr("coi_holders.json", export_coi_holders_bytes())
         zf.writestr("telemetry.json", json.dumps(telemetry_payload, default=_json_default, indent=2))
     return buffer.getvalue()
+
+
+def _sanitized_database_bytes(db_path: Path) -> bytes:
+    """Return a consistent SQLite copy with durable OAuth credentials removed."""
+    fd, temp_name = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
+    try:
+        source = sqlite3.connect(f"file:{db_path.resolve()}?mode=ro", uri=True)
+        target = sqlite3.connect(temp_name)
+        try:
+            source.backup(target)
+            table = target.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                ("gmail_oauth_credentials",),
+            ).fetchone()
+            if table:
+                target.execute("DELETE FROM gmail_oauth_credentials")
+                target.commit()
+                target.execute("VACUUM")
+        finally:
+            source.close()
+            target.close()
+        return Path(temp_name).read_bytes()
+    finally:
+        try:
+            os.remove(temp_name)
+        except FileNotFoundError:
+            pass
 
 
 def _json_signature(row: dict[str, Any], fields: tuple[str, ...]) -> str:
