@@ -652,7 +652,8 @@ def _render_generated_coi_actions(
             operation_session.close()
     else:
         st.button("Create Gmail draft", key=f"email_coi_missing_auth_{key_suffix}", disabled=True)
-        st.caption("Connect Gmail above to create Gmail drafts.")
+
+    _render_gmail_connection_panel()
 
     if st.session_state.pop("gmail_oauth_success", False):
         st.success("Google account connected. You can email COIs now.")
@@ -1944,6 +1945,9 @@ def _render_bulk_batch_review(
         else:
             st.info("PDFs are ready. Connect Google and regenerate the batch to prepare Gmail drafts.")
 
+    if not credentials:
+        _render_gmail_connection_panel()
+
     if batch_state.get("draft_confirmed"):
         st.caption("Draft processing is complete. Any interrupted queued drafts can be resumed above.")
         if st.button("Clear completed batch", key=f"clear_bulk_batch_{p.id}_{batch_uuid}"):
@@ -2020,7 +2024,10 @@ def _render_bulk_generation(
         return
 
     st.divider()
-    if st.button("Generate Bulk COIs", type="primary"):
+    generate_clicked = st.button("Generate Bulk COIs", type="primary")
+    if not credentials:
+        _render_gmail_connection_panel()
+    if generate_clicked:
         if not selected_companies:
             st.error("Please select at least one company.")
             return
@@ -2215,7 +2222,6 @@ def _render_bulk_generation(
 def page_create_coi():
     st.title("Create COI")
     st.markdown("Generate a Certificate of Insurance using data from an existing policy.")
-    _render_gmail_connection_panel()
 
     session = get_session(st.session_state.db_engine)
     service = PolicyService(session)
