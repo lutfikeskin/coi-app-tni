@@ -1,0 +1,201 @@
+from datetime import datetime, timedelta
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
+
+import pytest
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from sqlalchemy import create_engine, inspect
+
+import core.coi_draft_operations as operations_module
+from core.coi_draft_operations import COIDraftOperationService, validate_recipients
+from core.gmail_service import GmailDraftAmbiguousError, GmailDraftError
+from core.database import Base, init_db
+
+
+def _enqueue(service, **overrides):
+    values = {
+        "sender_email": "agent@example.com",
+        "recipient_text": "holder@example.com",
+        "subject": "COI",
+        "body_text": "Attached",
+        "attachment_bytes": b"%PDF-1.4 test",
+        "attachment_filename": "coi.pdf",
+        "holder_name": "Holder",
+    }
+    values.update(overrides)
+    return service.enqueue(**values)
+
+
+def test_init_db_creates_coi_email_operation_schema(tmp_path):
+    engine = init_db(str(tmp_path / "coi_operations.db"))
+    inspector = inspect(engine)
+    assert "coi_email_operations" in inspector.get_table_names()
+    indexes = {
+        index["name"] for index in inspector.get_indexes("coi_email_operations")
+    }
+    assert "ix_coi_email_operations_actor_status" in indexes
+    assert "ix_coi_email_operations_policy_created" in indexes
+
+
+def test_coi_email_operation_migration_upgrade_and_downgrade(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'migration.db'}")
+    parent_tables = [
+        table
+        for table in Base.metadata.sorted_tables
+        if table.name != "coi_email_operations"
+    ]
+    Base.metadata.create_all(engine, tables=parent_tables)
+    migration_path = (
+        Path(__file__).parents[1]
+        / "alembic"
+        / "versions"
+        / "f8b2c4d6e9a1_add_coi_email_operations.py"
+    )
+    spec = spec_from_file_location("coi_email_operations_migration", migration_path)
+    migration = module_from_spec(spec)
+    assert spec is not None and spec.loader is not None
+    spec.loader.exec_module(migration)
+    with engine.begin() as connection:
+        migration.op = Operations(MigrationContext.configure(connection))
+        migration.upgrade()
+        assert "coi_email_operations" in inspect(connection).get_table_names()
+        migration.downgrade()
+        assert "coi_email_operations" not in inspect(connection).get_table_names()
+
+
+def test_recipient_validation_handles_newlines_delimiters_dedup_and_idn():
+    result = validate_recipients(
+        "One@Example.com\ntwo@example.com / ONE@example.com; user@bücher.de"
+    )
+
+    assert result.invalid_tokens == ()
+    assert result.addresses == (
+        "One@example.com",
+        "two@example.com",
+        "user@xn--bcher-kva.de",
+    )
+    assert result.normalized == "One@example.com,two@example.com,user@xn--bcher-kva.de"
+
+
+@pytest.mark.parametrize("value", ["bad", "a@localhost", "a@-example.com", "a@@example.com"])
+def test_recipient_validation_rejects_invalid_values(value):
+    assert validate_recipients(value).invalid_tokens == (value,)
+
+
+def test_blank_recipient_requires_explicit_override(mock_db_session):
+    service = COIDraftOperationService(mock_db_session)
+    with pytest.raises(ValueError, match="valid recipient"):
+        _enqueue(service, recipient_text="")
+
+    operation = _enqueue(service, recipient_text="", allow_blank_recipient=True)
+    assert operation.recipients_json == []
+    assert operation.allow_blank_recipient is True
+
+
+def test_atomic_claim_only_succeeds_once(mock_db_session):
+    service = COIDraftOperationService(mock_db_session)
+    operation = _enqueue(service)
+
+    first = service.claim(operation.operation_uuid)
+    second = service.claim(operation.operation_uuid)
+
+    assert first.status == "processing"
+    assert first.attempt_count == 1
+    assert second is None
+
+
+def test_ambiguous_create_is_not_retried(mock_db_session, monkeypatch):
+    service = COIDraftOperationService(mock_db_session)
+    operation = _enqueue(service)
+    calls = []
+
+    def ambiguous(**kwargs):
+        calls.append(kwargs)
+        raise GmailDraftAmbiguousError("response interrupted")
+
+    monkeypatch.setattr(operations_module, "create_gmail_draft", ambiguous)
+    result = service.process(
+        operation.operation_uuid,
+        credentials_info={"token": "token"},
+        account_email="agent@example.com",
+        gmail_service=object(),
+    )
+
+    assert result.status == "ambiguous"
+    assert result.attempt_count == 1
+    assert len(calls) == 1
+    assert service.claim(operation.operation_uuid) is None
+
+
+def test_reconcile_marks_existing_draft_succeeded(mock_db_session, monkeypatch):
+    service = COIDraftOperationService(mock_db_session)
+    operation = _enqueue(service)
+    operation.status = "ambiguous"
+    mock_db_session.commit()
+    monkeypatch.setattr(
+        operations_module,
+        "find_gmail_draft_by_message_id",
+        lambda gmail_service, message_id: {
+            "id": "draft-1",
+            "message": {"id": "message-1"},
+        },
+    )
+
+    result = service.reconcile(
+        operation.operation_uuid,
+        credentials_info={"token": "token"},
+        account_email="agent@example.com",
+        gmail_service=object(),
+    )
+
+    assert result.status == "succeeded"
+    assert result.provider_draft_id == "draft-1"
+    assert result.provider_url.endswith("#inbox?compose=message-1")
+
+
+def test_batch_reuses_one_gmail_client(mock_db_session, monkeypatch):
+    service = COIDraftOperationService(mock_db_session)
+    operations = [_enqueue(service, holder_name=f"Holder {idx}") for idx in range(3)]
+    client = object()
+    builds = []
+    seen_clients = []
+    monkeypatch.setattr(operations_module, "ensure_gmail_credentials", lambda value: value)
+    monkeypatch.setattr(
+        operations_module,
+        "build_gmail_service",
+        lambda credentials: builds.append(credentials) or client,
+    )
+
+    def created(**kwargs):
+        seen_clients.append(kwargs["service"])
+        idx = len(seen_clients)
+        return {"id": f"draft-{idx}", "message": {"id": f"message-{idx}"}}
+
+    monkeypatch.setattr(operations_module, "create_gmail_draft", created)
+    results = service.process_batch(
+        [operation.operation_uuid for operation in operations],
+        credentials_info={"token": "token"},
+        account_email="agent@example.com",
+    )
+
+    assert [result.status for result in results] == ["succeeded"] * 3
+    assert builds == [{"token": "token"}]
+    assert seen_clients == [client, client, client]
+
+
+def test_retention_clears_pdf_then_deletes_old_metadata(mock_db_session, monkeypatch):
+    service = COIDraftOperationService(mock_db_session)
+    expired_pdf = _enqueue(service, holder_name="Expired PDF")
+    expired_pdf.attachment_expires_at = datetime.utcnow() - timedelta(days=1)
+    old_operation = _enqueue(service, holder_name="Old")
+    old_operation.created_at = datetime.utcnow() - timedelta(
+        days=operations_module.OPERATION_RETENTION_DAYS + 1
+    )
+    mock_db_session.commit()
+
+    attachments, operations = service.purge_expired()
+
+    assert attachments >= 1
+    assert operations == 1
+    assert service.get(expired_pdf.operation_uuid).attachment_pdf is None

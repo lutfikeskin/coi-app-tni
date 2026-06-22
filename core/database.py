@@ -1,4 +1,4 @@
-from sqlalchemy import create_engine, Column, Integer, String, Date, Boolean, ForeignKey, Float, DateTime, Text, JSON, Index, inspect, text
+from sqlalchemy import create_engine, Column, Integer, String, Date, Boolean, ForeignKey, Float, DateTime, Text, JSON, Index, LargeBinary, inspect, text
 from sqlalchemy.orm import declarative_base, relationship, sessionmaker
 import os
 from datetime import datetime
@@ -89,6 +89,45 @@ class OAuthState(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     expires_at = Column(DateTime, nullable=False, index=True)
     consumed_at = Column(DateTime, nullable=True)
+
+
+class COIEmailOperation(Base):
+    """Persisted, idempotent Gmail draft work for a generated COI."""
+
+    __tablename__ = "coi_email_operations"
+    __table_args__ = (
+        Index("ix_coi_email_operations_actor_status", "actor_user_id", "status"),
+        Index("ix_coi_email_operations_policy_created", "policy_id", "created_at"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    operation_uuid = Column(String(36), nullable=False, unique=True, index=True)
+    batch_uuid = Column(String(36), nullable=True, index=True)
+    policy_id = Column(Integer, ForeignKey("policies.id", ondelete="SET NULL"), nullable=True)
+    actor_user_id = Column(Integer, ForeignKey("app_users.id", ondelete="SET NULL"), nullable=True)
+    sender_email = Column(String, nullable=False)
+    holder_name = Column(String, nullable=True)
+    recipients_json = Column(JSON, nullable=False, default=list)
+    allow_blank_recipient = Column(Boolean, nullable=False, default=False)
+    subject = Column(String, nullable=False)
+    body_text = Column(Text, nullable=False)
+    attachment_filename = Column(String, nullable=False)
+    attachment_pdf = Column(LargeBinary, nullable=True)
+    attachment_sha256 = Column(String(64), nullable=False)
+    attachment_bytes = Column(Integer, nullable=False)
+    message_id_header = Column(String, nullable=False, unique=True, index=True)
+    status = Column(String, nullable=False, default="queued", index=True)
+    attempt_count = Column(Integer, nullable=False, default=0)
+    provider_draft_id = Column(String, nullable=True)
+    provider_message_id = Column(String, nullable=True)
+    provider_url = Column(Text, nullable=True)
+    error_code = Column(String, nullable=True)
+    error_message = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    started_at = Column(DateTime, nullable=True)
+    completed_at = Column(DateTime, nullable=True)
+    attachment_expires_at = Column(DateTime, nullable=False, index=True)
 
 
 class Customer(Base):

@@ -35,6 +35,7 @@ When changing any of the following, ALSO update the listed downstream files. Thi
 | core/document_taxonomy.py                | prompts.py classification prompt, accuracy_config.py             |
 | Customer model fields                    | customer_resolver.py, ui display, services.py save flow          |
 | core/audit.py / `AuditEvent` model       | Auth/user actions, policy save/edit paths, extraction UI, COI/Gmail actions, admin audit UI, backup bundle, `tests/test_audit.py`, docs/DATABASE.md |
+| `core/coi_draft_operations.py` / `COIEmailOperation` | `core/gmail_service.py`, `views/create_coi.py`, Alembic migration, audit/telemetry metadata, retention controls, tests, docs/DATABASE.md |
 
 ## Cache Version Hash Dependencies
 
@@ -88,6 +89,8 @@ Before merging or closing a phase, run this checklist:
 - core/audit.py and views/audit_log.py
 
 ## Feature History
+
+- **2026-06 — Reliable COI Gmail drafts.** Persisted/resumable operations with strict recipients, idempotent reconciliation, sequential batches, and bounded attachment retention.
 
 - **2026-06 — Policy discovery and recency.** Database-backed Create COI search, literal wildcard handling, deterministic recently-modified ordering, `Policy.updated_at` migration/backfill, and backward-compatible import upgrades for older backup databases.
 

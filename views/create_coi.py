@@ -2,6 +2,7 @@ import hashlib
 import pickle
 import re
 import time
+import uuid
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode
@@ -14,11 +15,9 @@ from core.services import PolicyService, COIService
 from core.telemetry import TelemetryService, log_event, new_correlation_id
 from core.audit import AuditService, current_audit_actor
 from core.database import get_session
+from core.coi_draft_operations import COIDraftOperationService, validate_recipients
 from core.gmail_service import (
     GmailDraftError,
-    build_gmail_draft_compose_url,
-    create_gmail_draft,
-    extract_draft_message_id,
     invalidate_gmail_service_cache,
 )
 from modules.coi import COIGenerator, append_coi_holder, load_coi_holders
@@ -67,7 +66,7 @@ GMAIL_COMPOSE_URL_WARNING = (
     "Gmail opens without the PDF attached — download the COI first, then attach it manually before sending."
 )
 GMAIL_API_DRAFT_CAPTION = (
-    "Email COI creates a Gmail draft with the PDF attached. "
+    "Create Gmail draft prepares a draft with the PDF attached. "
     "Then click Open Gmail draft to review and send."
 )
 
@@ -85,12 +84,9 @@ def _build_coi_email_body(insured_name: str) -> str:
 
 
 def _normalize_email_recipients(recipient_email: str | None = None) -> str:
-    """Normalize saved holder emails for Gmail's comma-separated `to` field."""
-    raw = (recipient_email or "").strip()
-    if not raw:
-        return ""
-    parts = [p.strip() for p in re.split(r"\s*(?:/|;|,)\s*", raw) if p.strip()]
-    return ",".join(parts)
+    """Return validated, deduplicated Gmail recipients or an empty string."""
+    result = validate_recipients(recipient_email)
+    return result.normalized if not result.invalid_tokens else ""
 
 
 def _build_gmail_compose_url(
@@ -242,11 +238,11 @@ def _record_gmail_draft_event(
     )
     if audit_engine is None:
         return
-    audit_action = (
-        "gmail.draft_failed"
-        if event_data.get("status") == "failure"
-        else "gmail.draft_created"
-    )
+    status = event_data.get("status")
+    audit_action = {
+        "failure": "gmail.draft_failed",
+        "ambiguous": "gmail.draft_ambiguous",
+    }.get(status, "gmail.draft_created")
     audit_session = get_session(audit_engine)
     try:
         AuditService(audit_session).record(
@@ -257,7 +253,11 @@ def _record_gmail_draft_event(
             correlation_id=event_data.get("correlation_id"),
             object_type=event_data.get("object_type"),
             object_id=event_data.get("object_id"),
-            metadata={"source": "gmail_api"},
+            metadata={
+                "source": "gmail_api",
+                "operation_id": (event_data.get("metadata") or {}).get("operation_id"),
+                "attempt_count": (event_data.get("metadata") or {}).get("attempt_count"),
+            },
         )
     finally:
         audit_session.close()
@@ -303,6 +303,7 @@ def _render_generated_coi_actions(
     pdf: bytes,
     filename: str,
     insured_name: str,
+    holder_name: str,
     recipient_email: str,
     key_suffix: str,
 ) -> None:
@@ -316,98 +317,186 @@ def _render_generated_coi_actions(
         args=(policy_id, "single_pdf"),
     )
 
-    draft_url_key = f"gmail_draft_url_{key_suffix}"
-    error_key = f"gmail_draft_error_{key_suffix}"
     credentials = _gmail_credentials_for_current_user()
     sender_email = st.session_state.get("current_app_user_email", "")
+    current_user = st.session_state.get("current_app_user") or {}
+    actor_user_id = current_user.get("id")
+    recipient_result = validate_recipients(recipient_email)
     if credentials:
-        draft_url = st.session_state.get(draft_url_key)
-        if draft_url:
-            st.link_button(
-                "Open Gmail draft",
-                draft_url,
-                type="primary",
-                key=f"open_gmail_draft_{key_suffix}",
-            )
         st.caption(GMAIL_API_DRAFT_CAPTION)
-        if st.button("Email COI", key=f"create_gmail_draft_{key_suffix}"):
-            run_id = new_correlation_id("gmail")
-            started_at = time.perf_counter()
-            try:
-                draft = create_gmail_draft(
+        if recipient_result.invalid_tokens:
+            st.error("Fix invalid recipient email: " + ", ".join(recipient_result.invalid_tokens))
+
+        operation_session = get_session(st.session_state.db_engine)
+        try:
+            operation_service = COIDraftOperationService(operation_session)
+            operation_service.recover_stale_processing()
+            operations = [
+                op
+                for op in operation_service.list_operations(
+                    policy_id=policy_id,
+                    actor_user_id=actor_user_id,
+                    limit=20,
+                )
+                if op.batch_uuid is None and (op.holder_name or "") == (insured_name and (op.holder_name or ""))
+            ]
+            operation_key = f"coi_operation_uuid_{key_suffix}"
+            selected_uuid = st.session_state.get(operation_key)
+            ignored_uuid = st.session_state.get(f"gmail_ignore_operation_uuid_{key_suffix}")
+            if not selected_uuid:
+                current_hash = hashlib.sha256(pdf).hexdigest()
+                matching = [
+                    op
+                    for op in operation_service.list_operations(
+                        policy_id=policy_id, actor_user_id=actor_user_id, limit=50
+                    )
+                    if op.batch_uuid is None
+                    and op.operation_uuid != ignored_uuid
+                    and (op.holder_name or "") == (holder_name or "")
+                    and op.attachment_sha256 == current_hash
+                ]
+                selected_uuid = matching[0].operation_uuid if matching else None
+            operation = operation_service.get(selected_uuid) if selected_uuid else None
+
+            def process_and_record(op):
+                run_id = new_correlation_id("gmail")
+                started_at = time.perf_counter()
+                result = operation_service.process(
+                    op.operation_uuid,
                     credentials_info=credentials,
+                    account_email=st.session_state.get("gmail_authorized_email", ""),
+                )
+                duration_ms = int((time.perf_counter() - started_at) * 1000)
+                event_status = "success" if result.status == "succeeded" else result.status
+                if event_status == "failed":
+                    event_status = "failure"
+                _record_gmail_draft_event(
+                    telemetry,
+                    "gmail_coi_draft_created",
+                    category="gmail",
+                    status=event_status,
+                    correlation_id=run_id,
+                    object_type="policy",
+                    object_id=policy_id,
+                    duration_ms=duration_ms,
+                    message=result.error_message,
+                    metadata={
+                        "operation_id": result.operation_uuid,
+                        "attempt_count": result.attempt_count,
+                        "attachment_bytes": result.attachment_bytes,
+                    },
+                )
+                if result.status in {"ambiguous", "failed"}:
+                    invalidate_gmail_service_cache(st.session_state)
+                return result
+
+            create_allowed = not recipient_result.invalid_tokens and bool(recipient_result.addresses)
+            if operation and operation.status == "succeeded":
+                st.success("Gmail draft created with the COI attached.")
+                st.link_button("Open Gmail draft", operation.provider_url, type="primary")
+                if st.button("Create another draft", key=f"create_another_{key_suffix}"):
+                    st.session_state.pop(operation_key, None)
+                    st.session_state[f"gmail_ignore_operation_uuid_{key_suffix}"] = operation.operation_uuid
+                    st.rerun()
+            elif operation and operation.status == "ambiguous":
+                st.warning(operation.error_message or "Gmail draft status is ambiguous.")
+                if st.button("Reconcile with Gmail", key=f"reconcile_{key_suffix}"):
+                    operation_service.reconcile(
+                        operation.operation_uuid,
+                        credentials_info=credentials,
+                        account_email=st.session_state.get("gmail_authorized_email", ""),
+                    )
+                    st.rerun()
+                if operation.error_code == "draft_not_found" and st.button(
+                    "Create a replacement draft",
+                    key=f"replace_{key_suffix}",
+                ):
+                    st.session_state.pop(operation_key, None)
+                    st.session_state[f"gmail_ignore_operation_uuid_{key_suffix}"] = operation.operation_uuid
+                    st.rerun()
+            elif operation and operation.status == "failed":
+                st.error(operation.error_message or "Gmail draft creation failed.")
+                if st.button("Retry failed draft", key=f"retry_{key_suffix}"):
+                    operation_service.retry_failed(operation.operation_uuid)
+                    process_and_record(operation)
+                    st.rerun()
+            elif operation and operation.status in {"queued", "processing"}:
+                st.info(f"Draft operation is {operation.status}.")
+                if operation.status == "queued" and st.button(
+                    "Resume draft creation", key=f"resume_single_{key_suffix}"
+                ):
+                    process_and_record(operation)
+                    st.rerun()
+            elif create_allowed and st.button(
+                "Create Gmail draft", key=f"create_gmail_draft_{key_suffix}", type="primary"
+            ):
+                op = operation_service.enqueue(
                     sender_email=sender_email,
-                    to=_normalize_email_recipients(recipient_email),
+                    recipient_text=recipient_email,
                     subject=_build_coi_email_subject(insured_name),
                     body_text=_build_coi_email_body(insured_name),
                     attachment_bytes=pdf,
                     attachment_filename=filename,
+                    holder_name=holder_name,
+                    policy_id=policy_id,
+                    actor_user_id=actor_user_id,
                 )
-                message_id = extract_draft_message_id(draft)
-                draft_url = build_gmail_draft_compose_url(
-                    message_id,
-                    st.session_state.get("gmail_authorized_email", ""),
-                )
-                st.session_state[draft_url_key] = draft_url
-                duration_ms = int((time.perf_counter() - started_at) * 1000)
-                _record_gmail_draft_event(
-                    telemetry,
-                    "gmail_coi_draft_created",
-                    category="gmail",
-                    status="success",
-                    correlation_id=run_id,
-                    object_type="policy",
-                    object_id=policy_id,
-                    duration_ms=duration_ms,
-                    metadata={
-                        "draft_id": draft.get("id"),
-                        "attachment_bytes": len(pdf),
-                    },
-                )
-                log_event(
-                    "gmail_coi_draft_created",
-                    correlation_id=run_id,
-                    status="success",
-                    duration_ms=duration_ms,
-                    metadata={
-                        "policy_id": policy_id,
-                        "attachment_bytes": len(pdf),
-                    },
-                )
+                st.session_state[operation_key] = op.operation_uuid
+                st.session_state.pop(f"gmail_ignore_operation_uuid_{key_suffix}", None)
+                process_and_record(op)
                 st.rerun()
-            except GmailDraftError as exc:
-                invalidate_gmail_service_cache(st.session_state)
-                duration_ms = int((time.perf_counter() - started_at) * 1000)
-                st.session_state[error_key] = str(exc)
-                _record_gmail_draft_event(
-                    telemetry,
-                    "gmail_coi_draft_created",
-                    category="gmail",
-                    status="failure",
-                    correlation_id=run_id,
-                    object_type="policy",
-                    object_id=policy_id,
-                    duration_ms=duration_ms,
-                    message=str(exc),
+            elif recipient_result.is_blank:
+                st.warning("No recipient is saved. Add the address in Gmail before sending.")
+                confirm_blank = st.checkbox(
+                    "I will add and verify the recipient in Gmail",
+                    key=f"confirm_blank_recipient_{key_suffix}",
                 )
-                log_event(
-                    "gmail_coi_draft_created",
-                    level="error",
-                    correlation_id=run_id,
-                    status="failure",
-                    duration_ms=duration_ms,
-                    message=str(exc),
-                    metadata={"policy_id": policy_id},
-                )
-    else:
-        st.button("Email COI", key=f"email_coi_missing_auth_{key_suffix}", disabled=True)
-        st.caption("Sign in with Google again to email COIs.")
+                if st.button(
+                    "Create draft without recipient",
+                    key=f"create_blank_gmail_draft_{key_suffix}",
+                    disabled=not confirm_blank,
+                ):
+                    op = operation_service.enqueue(
+                        sender_email=sender_email,
+                        recipient_text="",
+                        subject=_build_coi_email_subject(insured_name),
+                        body_text=_build_coi_email_body(insured_name),
+                        attachment_bytes=pdf,
+                        attachment_filename=filename,
+                        holder_name=holder_name,
+                        policy_id=policy_id,
+                        actor_user_id=actor_user_id,
+                        allow_blank_recipient=True,
+                    )
+                    st.session_state[operation_key] = op.operation_uuid
+                    st.session_state.pop(f"gmail_ignore_operation_uuid_{key_suffix}", None)
+                    process_and_record(op)
+                    st.rerun()
 
-    draft_error = st.session_state.pop(error_key, None)
-    if draft_error:
-        st.error(draft_error)
-    elif st.session_state.get(draft_url_key):
-        st.success("Gmail draft created with the COI attached.")
+            history = operation_service.list_operations(
+                policy_id=policy_id, actor_user_id=actor_user_id, limit=10
+            )
+            if history:
+                with st.expander("Gmail draft history"):
+                    st.dataframe(
+                        [
+                            {
+                                "Created": op.created_at,
+                                "Holder": op.holder_name or "",
+                                "Status": op.status,
+                                "Attempts": op.attempt_count,
+                                "Draft": op.provider_url or "",
+                            }
+                            for op in history
+                        ],
+                        hide_index=True,
+                        width="stretch",
+                    )
+        finally:
+            operation_session.close()
+    else:
+        st.button("Create Gmail draft", key=f"email_coi_missing_auth_{key_suffix}", disabled=True)
+        st.caption("Sign in with Google again to create Gmail drafts.")
 
     if st.session_state.pop("gmail_oauth_success", False):
         st.success("Google account connected. You can email COIs now.")
@@ -423,6 +512,7 @@ def _render_generated_coi_actions_fragment(
     pdf: bytes,
     filename: str,
     insured_name: str,
+    holder_name: str,
     recipient_email: str,
     key_suffix: str,
 ) -> None:
@@ -433,6 +523,7 @@ def _render_generated_coi_actions_fragment(
         pdf=pdf,
         filename=filename,
         insured_name=insured_name,
+        holder_name=holder_name,
         recipient_email=recipient_email,
         key_suffix=key_suffix,
     )
@@ -691,7 +782,13 @@ def _apply_holder_to_session(holder: dict) -> None:
     st.session_state["h_city"] = holder.get("city", "")
     st.session_state["h_state"] = holder.get("state", "")
     st.session_state["h_zip"] = holder.get("zip", "")
-    st.session_state["h_email"] = holder.get("email", "")
+    raw_email = holder.get("email", "")
+    parsed_email = validate_recipients(raw_email)
+    st.session_state["h_email"] = (
+        parsed_email.normalized
+        if not parsed_email.invalid_tokens
+        else re.sub(r"[\r\n;/]+", ",", str(raw_email or ""))
+    )
 
 
 def _ensure_coi_companies_loaded() -> None:
@@ -850,13 +947,18 @@ def _render_add_holder_form() -> None:
         save_holder = st.form_submit_button("Save to holder library", type="primary")
     if save_holder:
         try:
+            parsed_email = validate_recipients(new_email)
+            if parsed_email.invalid_tokens:
+                raise ValueError(
+                    "Invalid recipient address: " + ", ".join(parsed_email.invalid_tokens)
+                )
             saved = append_coi_holder(
                 name=new_name,
                 address=new_addr,
                 city=new_city,
                 state=new_state,
                 zip_code=new_zip,
-                email=new_email,
+                email=parsed_email.normalized,
             )
             st.session_state.coi_companies = load_coi_holders()
             st.session_state["selected_coi_company"] = saved["name"]
@@ -1444,6 +1546,7 @@ def _render_single_preview_panel(
                 pdf=pdf,
                 filename=filename,
                 insured_name=insured_name,
+                holder_name=holder_name,
                 recipient_email=recipient_email,
                 key_suffix=f"single_current_{policy_id}",
             )
@@ -1462,8 +1565,44 @@ def _render_bulk_generation(
     coi_type: str,
 ) -> None:
     selected_companies = holder.selected_companies or []
+    credentials = _gmail_credentials_for_current_user()
+    actor_user_id = (st.session_state.get("current_app_user") or {}).get("id")
+
+    if credentials:
+        resume_session = get_session(st.session_state.db_engine)
+        try:
+            resume_service = COIDraftOperationService(resume_session)
+            resume_service.recover_stale_processing()
+            pending = [
+                op
+                for op in resume_service.list_operations(
+                    policy_id=p.id, actor_user_id=actor_user_id, limit=100
+                )
+                if op.status == "queued" and op.batch_uuid
+            ]
+            if pending and st.button(
+                f"Resume {len(pending)} pending Gmail draft(s)",
+                key=f"resume_bulk_drafts_{p.id}",
+            ):
+                try:
+                    with st.spinner("Resuming Gmail drafts..."):
+                        resume_service.process_batch(
+                            [op.operation_uuid for op in reversed(pending)],
+                            credentials_info=credentials,
+                            account_email=st.session_state.get("gmail_authorized_email", ""),
+                        )
+                    st.rerun()
+                except GmailDraftError as exc:
+                    invalidate_gmail_service_cache(st.session_state)
+                    st.error(str(exc))
+        finally:
+            resume_session.close()
+
     st.divider()
-    if st.button("Generate Bulk COIs", type="primary"):
+    button_label = (
+        "Generate COIs and create Gmail drafts" if credentials else "Generate Bulk COIs"
+    )
+    if st.button(button_label, type="primary"):
         if not selected_companies:
             st.error("Please select at least one company.")
             return
@@ -1474,42 +1613,83 @@ def _render_bulk_generation(
         zip_buffer = io.BytesIO()
         generated_count = 0
         failed_count = 0
-        generated_email_links = []
+        generated_operations = []
         failed_rows = []
+        batch_uuid = str(uuid.uuid4())
+        operation_session = get_session(st.session_state.db_engine) if credentials else None
+        operation_service = COIDraftOperationService(operation_session) if operation_session else None
 
-        with zipfile.ZipFile(zip_buffer, "w") as zf:
-            for comp_name in selected_companies:
-                comp_data = st.session_state.coi_companies.get(comp_name, {})
-                h_data = _build_bulk_holder_data(comp_data, holder)
-                errors, warnings = _validate_coi_generation(
-                    p_data, h_data, coi_type, holder.selected_vehicle_objs
-                )
-                if errors:
-                    failed_count += 1
-                    failed_rows.append({"holder": comp_name, "error": "; ".join(errors)})
-                    continue
-                if warnings:
-                    failed_rows.append({"holder": comp_name, "warning": "; ".join(warnings)})
-                try:
-                    pdf = gen.generate_coi(p_data, h_data, desc_font_size=holder.h_desc_font_size)
-                    if pdf:
-                        generated_count += 1
-                        zf.writestr(
-                            _safe_coi_pdf_filename(insured.i_name, comp_data.get("name", "")),
-                            pdf,
-                        )
-                        generated_email_links.append(
-                            {
-                                "name": h_data.get("name", ""),
-                                "email": comp_data.get("email", ""),
-                            }
-                        )
-                    else:
+        try:
+            with zipfile.ZipFile(zip_buffer, "w") as zf:
+                for comp_name in selected_companies:
+                    comp_data = st.session_state.coi_companies.get(comp_name, {})
+                    h_data = _build_bulk_holder_data(comp_data, holder)
+                    errors, warnings = _validate_coi_generation(
+                        p_data, h_data, coi_type, holder.selected_vehicle_objs
+                    )
+                    if errors:
                         failed_count += 1
-                        failed_rows.append({"holder": comp_name, "error": "Generator returned no PDF."})
-                except Exception as exc:
-                    failed_count += 1
-                    failed_rows.append({"holder": comp_name, "error": str(exc)})
+                        failed_rows.append({"holder": comp_name, "error": "; ".join(errors)})
+                        continue
+                    if warnings:
+                        failed_rows.append({"holder": comp_name, "warning": "; ".join(warnings)})
+                    try:
+                        pdf = gen.generate_coi(
+                            p_data, h_data, desc_font_size=holder.h_desc_font_size
+                        )
+                        if not pdf:
+                            raise ValueError("Generator returned no PDF.")
+                        generated_count += 1
+                        filename = _safe_coi_pdf_filename(
+                            insured.i_name, comp_data.get("name", "")
+                        )
+                        zf.writestr(filename, pdf)
+                        if operation_service:
+                            recipient_result = validate_recipients(comp_data.get("email", ""))
+                            if recipient_result.invalid_tokens or recipient_result.is_blank:
+                                reason = (
+                                    "Invalid recipient: " + ", ".join(recipient_result.invalid_tokens)
+                                    if recipient_result.invalid_tokens
+                                    else "No saved recipient; use single mode for an explicit blank draft."
+                                )
+                                failed_rows.append({"holder": comp_name, "warning": reason})
+                            else:
+                                generated_operations.append(
+                                    operation_service.enqueue(
+                                        sender_email=st.session_state.get(
+                                            "current_app_user_email", ""
+                                        ),
+                                        recipient_text=comp_data.get("email", ""),
+                                        subject=_build_coi_email_subject(insured.i_name),
+                                        body_text=_build_coi_email_body(insured.i_name),
+                                        attachment_bytes=pdf,
+                                        attachment_filename=filename,
+                                        holder_name=h_data.get("name", ""),
+                                        policy_id=p.id,
+                                        actor_user_id=actor_user_id,
+                                        batch_uuid=batch_uuid,
+                                    )
+                                )
+                    except Exception as exc:
+                        failed_count += 1
+                        failed_rows.append({"holder": comp_name, "error": str(exc)})
+
+            if operation_service and generated_operations:
+                try:
+                    with st.spinner(f"Creating {len(generated_operations)} Gmail drafts..."):
+                        generated_operations = operation_service.process_batch(
+                            [op.operation_uuid for op in generated_operations],
+                            credentials_info=credentials,
+                            account_email=st.session_state.get("gmail_authorized_email", ""),
+                        )
+                except GmailDraftError as exc:
+                    invalidate_gmail_service_cache(st.session_state)
+                    failed_rows.append(
+                        {"holder": "Gmail", "error": str(exc), "action": "Use Resume after reconnecting."}
+                    )
+        finally:
+            if operation_session:
+                operation_session.close()
 
         duration_ms = int((time.perf_counter() - started_at) * 1000)
         zip_bytes = zip_buffer.getvalue()
@@ -1529,20 +1709,27 @@ def _render_bulk_generation(
         if failed_rows:
             st.warning("Bulk generation issues:")
             st.dataframe(failed_rows, hide_index=True, width="stretch")
-        if generated_email_links:
-            st.caption(GMAIL_COMPOSE_URL_WARNING)
-            st.markdown("**Email generated COIs:**")
-            for idx, item in enumerate(generated_email_links, start=1):
-                holder_display = item.get("name", "") or f"Holder {idx}"
-                email_display = _normalize_email_recipients(item.get("email", "")) or "No saved recipient"
-                row_name, row_email, row_link = st.columns([2, 2, 1])
-                row_name.write(holder_display)
-                row_email.caption(email_display)
-                with row_link:
-                    _render_gmail_compose_link(
-                        "Email COI",
-                        _build_gmail_compose_url(insured.i_name, item.get("email", "")),
+        if generated_operations:
+            st.markdown("**Gmail draft results:**")
+            st.dataframe(
+                [
+                    {
+                        "Holder": op.holder_name or "",
+                        "Status": op.status,
+                        "Attempts": op.attempt_count,
+                        "Open draft": op.provider_url or "",
+                        "Issue": op.error_message or "",
+                    }
+                    for op in generated_operations
+                ],
+                hide_index=True,
+                width="stretch",
+                column_config={
+                    "Open draft": st.column_config.LinkColumn(
+                        "Open draft", display_text="Open"
                     )
+                },
+            )
         telemetry.record_event(
             "coi_generated_bulk",
             category="coi",
@@ -1559,6 +1746,8 @@ def _render_bulk_generation(
                 "failed_count": failed_count,
                 "output_bytes": len(zip_bytes) if generated_count else 0,
                 "selected_vehicle_count": len(holder.selected_vehicle_objs),
+                "batch_id": batch_uuid,
+                "draft_count": len(generated_operations),
             },
         )
         _record_coi_audit(
@@ -1600,6 +1789,12 @@ def page_create_coi():
     service = PolicyService(session)
     telemetry = TelemetryService(session)
     coi_service = COIService()
+
+    cleanup_key = "coi_draft_retention_cleanup_date"
+    cleanup_today = time.strftime("%Y-%m-%d")
+    if st.session_state.get(cleanup_key) != cleanup_today:
+        COIDraftOperationService(session).purge_expired()
+        st.session_state[cleanup_key] = cleanup_today
 
     try:
         search_query = st.text_input(

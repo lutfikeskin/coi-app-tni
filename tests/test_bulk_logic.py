@@ -10,6 +10,8 @@ from modules.coi import COIGenerator
 from modules.coi.generator import (
     _gl_acord_indicators,
     _layout_insured_block,
+    _load_field_map,
+    _load_template_bytes,
     _split_insured_name,
 )
 from views.create_coi import (
@@ -47,6 +49,21 @@ def _base_policy(**overrides):
     }
     policy.update(overrides)
     return policy
+
+
+def test_generator_caches_immutable_resources_and_avoids_missing_font_warning(caplog):
+    _load_template_bytes.cache_clear()
+    _load_field_map.cache_clear()
+    generator = COIGenerator(template_path="data/COI Example.pdf")
+
+    generator.generate_coi(_base_policy(), _base_holder())
+    generator.generate_coi(_base_policy(), _base_holder())
+
+    assert _load_template_bytes.cache_info().misses == 1
+    assert _load_template_bytes.cache_info().hits == 1
+    assert _load_field_map.cache_info().misses == 1
+    assert _load_field_map.cache_info().hits == 1
+    assert "Font dictionary for /ArialMT not found" not in caplog.text
 
 
 def _base_holder(**overrides):

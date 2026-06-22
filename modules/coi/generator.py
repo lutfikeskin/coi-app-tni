@@ -1,6 +1,9 @@
 import io
 import textwrap
 import pypdf
+import json
+import os
+from functools import lru_cache
 from datetime import datetime, date
 from core.logger import logger
 
@@ -23,6 +26,22 @@ GL_LIMIT_DEFAULTS = {
     "med_exp": "$5,000",
     "general_aggregate": "$2,000,000",
 }
+
+
+@lru_cache(maxsize=8)
+def _load_template_bytes(template_path: str) -> bytes:
+    with open(template_path, "rb") as template_file:
+        return template_file.read()
+
+
+@lru_cache(maxsize=1)
+def _load_field_map(mapping_path: str) -> dict[str, str]:
+    try:
+        with open(mapping_path, "r", encoding="utf-8") as mapping_file:
+            return dict(json.load(mapping_file).get("mappings", {}))
+    except FileNotFoundError:
+        logger.warning("mapping.json not found in module, using empty map.")
+        return {}
 
 
 def _gl_limit_or_default(raw, default: str, clean_limit_fn) -> str:
@@ -141,22 +160,12 @@ class COIGenerator:
         """
         Fills the COI PDF template with policy and certificate holder data.
         """
-        import json
-        
         try:
-            try:
-                import os
-                base_dir = os.path.dirname(os.path.abspath(__file__))
-                mapping_path = os.path.join(base_dir, "mapping.json")
-                
-                with open(mapping_path, "r") as f:
-                    mapping_config = json.load(f)
-                    field_map = mapping_config.get("mappings", {})
-            except FileNotFoundError:
-                logger.warning("mapping.json not found in module, using empty map.")
-                field_map = {}
+            base_dir = os.path.dirname(os.path.abspath(__file__))
+            mapping_path = os.path.join(base_dir, "mapping.json")
+            field_map = _load_field_map(mapping_path)
 
-            reader = pypdf.PdfReader(self.template_path)
+            reader = pypdf.PdfReader(io.BytesIO(_load_template_bytes(self.template_path)))
             writer = pypdf.PdfWriter()
 
             page = reader.pages[0]
@@ -167,6 +176,20 @@ class COIGenerator:
                 writer.root_object.update({
                     pypdf.generic.NameObject("/AcroForm"): reader.trailer["/Root"]["/AcroForm"]
                 })
+                # The template names /ArialMT without defining that resource.
+                # Use the standard PDF Helvetica core font explicitly so pypdf
+                # creates deterministic appearances instead of warning/falling back.
+                for annotation_ref in writer.pages[0].get("/Annots", []):
+                    annotation = annotation_ref.get_object()
+                    appearance_owners = [annotation]
+                    if annotation.get("/Parent"):
+                        appearance_owners.append(annotation["/Parent"].get_object())
+                    for owner in appearance_owners:
+                        default_appearance = owner.get("/DA")
+                        if default_appearance and "/ArialMT" in str(default_appearance):
+                            owner[pypdf.generic.NameObject("/DA")] = pypdf.generic.TextStringObject(
+                                str(default_appearance).replace("/ArialMT", "/Helvetica")
+                            )
 
             def fmt_date(d):
                 if not d: return ""

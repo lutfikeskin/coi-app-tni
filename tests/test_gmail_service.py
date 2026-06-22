@@ -9,6 +9,7 @@ import core.gmail_service as gmail_service_module
 from core.gmail_service import (
     GOOGLE_LOGIN_PURPOSE,
     GOOGLE_LOGIN_SCOPES,
+    GmailDraftAmbiguousError,
     GmailDraftError,
     GmailOAuthConfig,
     build_authorization_url,
@@ -243,6 +244,51 @@ def test_create_draft_body_includes_pdf_attachment():
     assert attachments[0].get_payload(decode=True) == b"%PDF-1.4 test"
 
 
+def test_create_draft_body_includes_deterministic_operation_headers():
+    operation_uuid = "11111111-1111-1111-1111-111111111111"
+    message_id = f"<coi-{operation_uuid}@insurance-doc-platform.local>"
+    body = create_draft_body(
+        sender_email="agent@example.com",
+        to="holder@example.com",
+        subject="COI",
+        body_text="Attached",
+        attachment_bytes=b"%PDF-1.4 test",
+        attachment_filename="COI.pdf",
+        operation_uuid=operation_uuid,
+        message_id_header=message_id,
+    )
+    message = BytesParser(policy=policy.default).parsebytes(
+        base64.urlsafe_b64decode(body["message"]["raw"].encode("utf-8"))
+    )
+
+    assert message["X-COI-Operation-ID"] == operation_uuid
+    assert message["Message-ID"] == message_id
+
+
+def test_create_gmail_draft_returns_existing_match_without_create(monkeypatch):
+    service = MagicMock()
+    drafts = service.users.return_value.drafts.return_value
+    drafts.list.return_value.execute.return_value = {
+        "drafts": [{"id": "draft-1", "message": {"id": "message-1"}}]
+    }
+    monkeypatch.setattr(gmail_service_module, "ensure_gmail_credentials", lambda value: value)
+
+    result = create_gmail_draft(
+        credentials_info={"token": "token"},
+        sender_email="agent@example.com",
+        to="holder@example.com",
+        subject="COI",
+        body_text="Attached",
+        attachment_bytes=b"%PDF-1.4 test",
+        attachment_filename="COI.pdf",
+        operation_uuid="11111111-1111-1111-1111-111111111111",
+        service=service,
+    )
+
+    assert result["id"] == "draft-1"
+    drafts.create.assert_not_called()
+
+
 def test_create_draft_body_allows_blank_recipient():
     body = create_draft_body(
         sender_email="agent@example.com",
@@ -290,12 +336,11 @@ def test_build_gmail_service_uses_authorized_http(monkeypatch):
     assert captured["static_discovery"] is True
 
 
-def test_create_gmail_draft_retries_transient_errors(monkeypatch):
+def test_create_gmail_draft_marks_transient_create_ambiguous_without_retry(monkeypatch):
     service = MagicMock()
-    service.users.return_value.drafts.return_value.create.return_value.execute.side_effect = [
-        BrokenPipeError("broken pipe"),
-        {"id": "draft-1", "message": {"id": "message-1"}},
-    ]
+    drafts = service.users.return_value.drafts.return_value
+    drafts.list.return_value.execute.return_value = {"drafts": []}
+    drafts.create.return_value.execute.side_effect = BrokenPipeError("broken pipe")
     builds = []
 
     monkeypatch.setattr(
@@ -304,20 +349,20 @@ def test_create_gmail_draft_retries_transient_errors(monkeypatch):
         lambda credentials: builds.append(credentials) or service,
     )
     monkeypatch.setattr(gmail_service_module, "ensure_gmail_credentials", lambda credentials: credentials)
-    monkeypatch.setattr(gmail_service_module.time, "sleep", lambda seconds: None)
+    with pytest.raises(GmailDraftAmbiguousError):
+        create_gmail_draft(
+            credentials_info={"token": "token"},
+            sender_email="agent@example.com",
+            to="holder@example.com",
+            subject="COI",
+            body_text="Attached",
+            attachment_bytes=b"%PDF-1.4 test",
+            attachment_filename="coi.pdf",
+            operation_uuid="11111111-1111-1111-1111-111111111111",
+        )
 
-    result = create_gmail_draft(
-        credentials_info={"token": "token"},
-        sender_email="agent@example.com",
-        to="holder@example.com",
-        subject="COI",
-        body_text="Attached",
-        attachment_bytes=b"%PDF-1.4 test",
-        attachment_filename="coi.pdf",
-    )
-
-    assert result["message"]["id"] == "message-1"
-    assert len(builds) == 2
+    assert len(builds) == 1
+    assert drafts.create.return_value.execute.call_count == 1
 
 
 def test_create_gmail_draft_rejects_oversized_attachments():
@@ -330,6 +375,7 @@ def test_create_gmail_draft_rejects_oversized_attachments():
             body_text="Attached",
             attachment_bytes=b"x" * (25 * 1024 * 1024 + 1),
             attachment_filename="coi.pdf",
+            operation_uuid="11111111-1111-1111-1111-111111111111",
         )
 
 
@@ -406,7 +452,9 @@ def test_create_gmail_draft_non_retryable_http_error(monkeypatch):
         reason = "Forbidden"
 
     service = MagicMock()
-    service.users.return_value.drafts.return_value.create.return_value.execute.side_effect = (
+    drafts = service.users.return_value.drafts.return_value
+    drafts.list.return_value.execute.return_value = {"drafts": []}
+    drafts.create.return_value.execute.side_effect = (
         HttpError(_Response(), b"forbidden")
     )
     builds = []
@@ -417,9 +465,7 @@ def test_create_gmail_draft_non_retryable_http_error(monkeypatch):
         lambda credentials: builds.append(credentials) or service,
     )
     monkeypatch.setattr(gmail_service_module, "ensure_gmail_credentials", lambda credentials: credentials)
-    monkeypatch.setattr(gmail_service_module.time, "sleep", lambda seconds: None)
-
-    with pytest.raises(GmailDraftError, match="failed after multiple attempts"):
+    with pytest.raises(GmailDraftError, match="draft creation failed"):
         create_gmail_draft(
             credentials_info={"token": "token"},
             sender_email="agent@example.com",
@@ -428,6 +474,7 @@ def test_create_gmail_draft_non_retryable_http_error(monkeypatch):
             body_text="Attached",
             attachment_bytes=b"%PDF-1.4 test",
             attachment_filename="coi.pdf",
+            operation_uuid="11111111-1111-1111-1111-111111111111",
         )
 
     assert len(builds) == 1

@@ -4,7 +4,6 @@ import base64
 import errno
 import socket
 import ssl
-import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from email.message import EmailMessage
@@ -26,13 +25,11 @@ GMAIL_OAUTH_PURPOSE = "gmail_compose"
 GOOGLE_LOGIN_PURPOSE = "google_login"
 
 GMAIL_DRAFT_MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
-GMAIL_DRAFT_MAX_RETRIES = 3
-GMAIL_DRAFT_RETRY_BASE_DELAY_SEC = 0.5
 GMAIL_HTTP_TIMEOUT_SEC = 60
 GMAIL_RETRYABLE_HTTP_STATUS = {429, 500, 502, 503, 504}
 GMAIL_SESSION_EXPIRED_MESSAGE = "Google session expired. Log out and sign in with Google again."
 GMAIL_DRAFT_FAILED_MESSAGE = (
-    "Gmail draft creation failed after multiple attempts. "
+    "Gmail draft creation failed. "
     "Check your connection and try again, or log out and sign in with Google."
 )
 
@@ -46,6 +43,10 @@ class GmailOAuthConfig:
 
 class GmailDraftError(RuntimeError):
     """Raised when Gmail draft creation cannot complete."""
+
+
+class GmailDraftAmbiguousError(GmailDraftError):
+    """Raised when Gmail may have accepted a create request without replying."""
 
 
 def build_gmail_draft_compose_url(message_id: str, account_email: str) -> str:
@@ -104,11 +105,17 @@ def create_draft_body(
     body_text: str,
     attachment_bytes: bytes,
     attachment_filename: str,
+    operation_uuid: str | None = None,
+    message_id_header: str | None = None,
 ) -> dict[str, dict[str, str]]:
     message = EmailMessage()
     message["To"] = to
     message["From"] = sender_email
     message["Subject"] = subject
+    if operation_uuid:
+        message["X-COI-Operation-ID"] = operation_uuid
+    if message_id_header:
+        message["Message-ID"] = message_id_header
     message.set_content(body_text)
     message.add_attachment(
         attachment_bytes,
@@ -349,6 +356,25 @@ def _execute_gmail_draft_create(service, draft_body: dict[str, Any]) -> dict[str
     return service.users().drafts().create(userId="me", body=draft_body).execute()
 
 
+def coi_operation_message_id(operation_uuid: str) -> str:
+    safe_uuid = (operation_uuid or "").strip().lower()
+    if not safe_uuid or any(ch not in "0123456789abcdef-" for ch in safe_uuid):
+        raise GmailDraftError("COI draft operation id is invalid.")
+    return f"<coi-{safe_uuid}@insurance-doc-platform.local>"
+
+
+def find_gmail_draft_by_message_id(service, message_id_header: str) -> dict[str, Any] | None:
+    """Find a previously created draft using its deterministic RFC 822 Message-ID."""
+    response = (
+        service.users()
+        .drafts()
+        .list(userId="me", q=f"rfc822msgid:{message_id_header}", maxResults=10)
+        .execute()
+    )
+    drafts = response.get("drafts") or []
+    return drafts[0] if drafts else None
+
+
 def create_gmail_draft(
     *,
     credentials_info: dict[str, Any],
@@ -358,6 +384,8 @@ def create_gmail_draft(
     body_text: str,
     attachment_bytes: bytes,
     attachment_filename: str,
+    operation_uuid: str,
+    service=None,
 ) -> dict[str, Any]:
     if len(attachment_bytes) > GMAIL_DRAFT_MAX_ATTACHMENT_BYTES:
         raise GmailDraftError(
@@ -365,6 +393,7 @@ def create_gmail_draft(
         )
 
     ensure_gmail_credentials(credentials_info)
+    message_id_header = coi_operation_message_id(operation_uuid)
     draft_body = create_draft_body(
         sender_email=sender_email,
         to=to,
@@ -372,21 +401,21 @@ def create_gmail_draft(
         body_text=body_text,
         attachment_bytes=attachment_bytes,
         attachment_filename=attachment_filename,
+        operation_uuid=operation_uuid,
+        message_id_header=message_id_header,
     )
-
-    last_error: BaseException | None = None
-    for attempt in range(GMAIL_DRAFT_MAX_RETRIES):
-        try:
-            service = build_gmail_service(credentials_info)
-            return _execute_gmail_draft_create(service, draft_body)
-        except GmailDraftError:
-            raise
-        except Exception as exc:
-            last_error = exc
-            if not _is_transient_gmail_error(exc) or attempt >= GMAIL_DRAFT_MAX_RETRIES - 1:
-                break
-            time.sleep(GMAIL_DRAFT_RETRY_BASE_DELAY_SEC * (2**attempt))
-
-    if isinstance(last_error, GmailDraftError):
-        raise last_error
-    raise GmailDraftError(GMAIL_DRAFT_FAILED_MESSAGE) from last_error
+    active_service = service or build_gmail_service(credentials_info)
+    try:
+        existing = find_gmail_draft_by_message_id(active_service, message_id_header)
+        if existing:
+            return existing
+        return _execute_gmail_draft_create(active_service, draft_body)
+    except GmailDraftError:
+        raise
+    except Exception as exc:
+        if _is_transient_gmail_error(exc):
+            raise GmailDraftAmbiguousError(
+                "Gmail may have created this draft, but the response was interrupted. "
+                "Use Reconcile before creating a replacement."
+            ) from exc
+        raise GmailDraftError(GMAIL_DRAFT_FAILED_MESSAGE) from exc

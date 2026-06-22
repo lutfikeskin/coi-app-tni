@@ -21,3 +21,11 @@ Each event stores a UUID, UTC timestamp, optional `app_users` reference, normali
 Audit metadata must never contain OAuth credentials, API keys, generated files, email bodies or recipients, complete policy payloads, policy numbers, VINs, driver license numbers, or raw policy edit values. Policy edits store only changed field names in audit metadata; detailed values remain in `policy_history`.
 
 The default audit retention is 365 days and can be changed with `AUDIT_RETENTION_DAYS`. Cleanup is independent from telemetry retention. Unified backup format v2 includes audit events, deduplicates them by UUID, and remaps actors by normalized email. Version-1 bundles remain importable.
+
+## COI Gmail draft operations
+
+`coi_email_operations` stores durable state for single and bulk Gmail draft creation: unique application and RFC 822 message IDs, optional batch/policy/user references, normalized recipients, frozen email/PDF content, attachment hash and size, provider identifiers, attempt count, status, safe errors, and lifecycle timestamps.
+
+Status transitions are `queued -> processing -> succeeded|ambiguous|failed`. Claiming uses an atomic conditional update. Transport, 429, and 5xx outcomes become `ambiguous` and are reconciled by deterministic Message-ID; the same operation is never automatically recreated. Definite failures may be explicitly retried. Audit and telemetry may contain operation IDs, attempts, and outcomes, but never recipients, bodies, OAuth data, or PDF bytes.
+
+PDF bytes expire after `COI_DRAFT_PDF_RETENTION_DAYS` (30 by default), and operation metadata after `COI_DRAFT_OPERATION_RETENTION_DAYS` (365 by default). The raw SQLite database in a unified backup contains these rows, but policy-merge imports do not resume Gmail operations from another installation because OAuth and provider state are user/install specific.
