@@ -35,7 +35,7 @@ from core.constants import DEFAULT_DAILY_BUDGET, APP_DISPLAY_TAGLINE
 from views.dashboard import page_dashboard
 from views.process_policies import page_process_policies
 from views.database_page import page_database
-from views.create_coi import page_create_coi
+from views.create_coi import page_create_coi, render_gmail_sidebar_section
 from views.telemetry import page_telemetry
 from views.settings_backup import render_unified_backup_section
 from views.admin_users import render_user_approval_section
@@ -672,6 +672,7 @@ with st.sidebar:
     user_email = st.session_state.get("current_app_user_email")
     if user_email:
         st.caption(f"Signed in as {user_email}")
+    render_gmail_sidebar_section()
     if st.button("Log out", width="stretch"):
         _record_auth_audit(
             "auth.logout",

@@ -100,7 +100,7 @@ def test_fragment_delegates_persisted_draft_actions(monkeypatch):
     assert received[0]["recipient_email"] == "holder@example.com"
 
 
-def test_disconnected_gmail_panel_renders_below_draft_button(monkeypatch):
+def test_disconnected_gmail_actions_show_disabled_draft_without_connect_prompt(monkeypatch):
     events = []
     monkeypatch.setattr(create_coi.st, "session_state", {})
     monkeypatch.setattr(create_coi.st, "download_button", lambda *args, **kwargs: None)
@@ -112,8 +112,8 @@ def test_disconnected_gmail_panel_renders_below_draft_button(monkeypatch):
     monkeypatch.setattr(create_coi, "_gmail_credentials_for_current_user", lambda: None)
     monkeypatch.setattr(
         create_coi,
-        "_render_gmail_connection_panel",
-        lambda: events.append(("panel", "gmail")),
+        "_render_gmail_connect_prompt",
+        lambda: events.append(("prompt", "gmail")),
     )
 
     create_coi._render_generated_coi_actions(
@@ -127,7 +127,8 @@ def test_disconnected_gmail_panel_renders_below_draft_button(monkeypatch):
         key_suffix="single_current_42",
     )
 
-    assert events.index(("button", "Create Gmail draft")) < events.index(("panel", "gmail"))
+    assert ("button", "Create Gmail draft") in events
+    assert ("prompt", "gmail") not in events
 
 
 def test_fragment_telemetry_uses_and_closes_short_lived_session(monkeypatch):

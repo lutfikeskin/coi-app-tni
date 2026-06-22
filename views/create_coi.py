@@ -214,7 +214,42 @@ def _gmail_connect_url(*, force_consent: bool = True) -> str | None:
         session.close()
 
 
-def _render_gmail_connection_panel() -> None:
+def _single_coi_draft_matches(
+    op,
+    *,
+    holder_name: str,
+    ignored_uuid: str | None,
+    current_hash: str,
+) -> bool:
+    """Match a persisted single-COI draft operation to the current preview."""
+    return (
+        op.batch_uuid is None
+        and op.operation_uuid != ignored_uuid
+        and (op.holder_name or "") == (holder_name or "")
+        and op.attachment_sha256 == current_hash
+    )
+
+
+def _disconnect_gmail_account(*, service: GmailCredentialService, session, user_id: int) -> None:
+    revoked = service.disconnect(user_id)
+    AuditService(session).record(
+        "gmail.disconnect",
+        category="authentication",
+        outcome="success" if revoked else "partial_success",
+        actor=current_audit_actor(st.session_state),
+        object_type="app_user",
+        object_id=user_id,
+        metadata={"provider": "google"},
+    )
+    st.session_state.pop("gmail_credentials", None)
+    st.session_state.pop("gmail_authorized_email", None)
+    st.session_state.pop(f"gmail_connect_url_{user_id}", None)
+    invalidate_gmail_service_cache(st.session_state)
+    st.rerun()
+
+
+def _render_gmail_connect_prompt() -> None:
+    """Show connect/reconnect UI on Create COI when Gmail is not ready."""
     current_user = st.session_state.get("current_app_user") or {}
     oauth_config, encryption_key = _gmail_runtime_config()
     if not current_user.get("id") or oauth_config is None:
@@ -235,42 +270,58 @@ def _render_gmail_connection_panel() -> None:
             expected_subject=str(current_user.get("google_subject") or ""),
         )
         connection_error = st.session_state.pop("gmail_connection_error", None)
-        if status.connected:
-            st.success(f"Gmail connected: {status.authorized_email}")
-            if connection_error:
-                st.error(connection_error)
-                if st.button("Retry Gmail access", key="retry_gmail_access"):
-                    st.session_state.pop("gmail_credentials", None)
-                    invalidate_gmail_service_cache(st.session_state)
-                    st.rerun()
-            if st.button("Disconnect Gmail", key="disconnect_gmail"):
-                revoked = service.disconnect(int(current_user["id"]))
-                AuditService(session).record(
-                    "gmail.disconnect",
-                    category="authentication",
-                    outcome="success" if revoked else "partial_success",
-                    actor=current_audit_actor(st.session_state),
-                    object_type="app_user",
-                    object_id=current_user["id"],
-                    metadata={"provider": "google"},
-                )
+        if status.connected and not connection_error:
+            return
+        if status.connected and connection_error:
+            st.error(connection_error)
+            if st.button("Retry Gmail access", key="retry_gmail_access"):
                 st.session_state.pop("gmail_credentials", None)
-                st.session_state.pop("gmail_authorized_email", None)
-                st.session_state.pop(f"gmail_connect_url_{current_user['id']}", None)
                 invalidate_gmail_service_cache(st.session_state)
                 st.rerun()
-        else:
-            if status.invalid_reason:
-                st.warning("Gmail authorization needs to be renewed.")
-            url = _gmail_connect_url(force_consent=True)
-            if url:
-                st.link_button(
-                    "Reconnect Gmail" if status.invalid_reason else "Connect Gmail",
-                    url,
-                    type="primary",
+            return
+        if status.invalid_reason:
+            st.warning("Gmail authorization needs to be renewed.")
+        url = _gmail_connect_url(force_consent=True)
+        if url:
+            st.link_button(
+                "Reconnect Gmail" if status.invalid_reason else "Connect Gmail",
+                url,
+                type="primary",
+            )
+        if connection_error:
+            st.error(connection_error)
+    finally:
+        session.close()
+
+
+def render_gmail_sidebar_section() -> None:
+    """Sidebar Gmail account controls when compose access is connected."""
+    current_user = st.session_state.get("current_app_user") or {}
+    oauth_config, encryption_key = _gmail_runtime_config()
+    if not current_user.get("id") or oauth_config is None or not encryption_key:
+        return
+    session = get_session(st.session_state.db_engine)
+    try:
+        service = GmailCredentialService(
+            session,
+            encryption_key=encryption_key,
+            oauth_config=oauth_config,
+        )
+        status = service.get_status(
+            int(current_user["id"]),
+            expected_email=str(current_user.get("email") or ""),
+            expected_subject=str(current_user.get("google_subject") or ""),
+        )
+        if not status.connected:
+            return
+        with st.expander("Gmail account", expanded=False):
+            st.caption(status.authorized_email or "Connected")
+            if st.button("Disconnect Gmail", key="sidebar_disconnect_gmail"):
+                _disconnect_gmail_account(
+                    service=service,
+                    session=session,
+                    user_id=int(current_user["id"]),
                 )
-            if connection_error:
-                st.error(connection_error)
     finally:
         session.close()
 
@@ -487,15 +538,6 @@ def _render_generated_coi_actions(
         try:
             operation_service = COIDraftOperationService(operation_session)
             operation_service.recover_stale_processing()
-            operations = [
-                op
-                for op in operation_service.list_operations(
-                    policy_id=policy_id,
-                    actor_user_id=actor_user_id,
-                    limit=20,
-                )
-                if op.batch_uuid is None and (op.holder_name or "") == (insured_name and (op.holder_name or ""))
-            ]
             operation_key = f"coi_operation_uuid_{key_suffix}"
             selected_uuid = st.session_state.get(operation_key)
             ignored_uuid = st.session_state.get(f"gmail_ignore_operation_uuid_{key_suffix}")
@@ -506,10 +548,12 @@ def _render_generated_coi_actions(
                     for op in operation_service.list_operations(
                         policy_id=policy_id, actor_user_id=actor_user_id, limit=50
                     )
-                    if op.batch_uuid is None
-                    and op.operation_uuid != ignored_uuid
-                    and (op.holder_name or "") == (holder_name or "")
-                    and op.attachment_sha256 == current_hash
+                    if _single_coi_draft_matches(
+                        op,
+                        holder_name=holder_name,
+                        ignored_uuid=ignored_uuid,
+                        current_hash=current_hash,
+                    )
                 ]
                 selected_uuid = matching[0].operation_uuid if matching else None
             operation = operation_service.get(selected_uuid) if selected_uuid else None
@@ -652,14 +696,6 @@ def _render_generated_coi_actions(
             operation_session.close()
     else:
         st.button("Create Gmail draft", key=f"email_coi_missing_auth_{key_suffix}", disabled=True)
-
-    _render_gmail_connection_panel()
-
-    if st.session_state.pop("gmail_oauth_success", False):
-        st.success("Google account connected. You can email COIs now.")
-    oauth_error = st.session_state.pop("gmail_oauth_error", None)
-    if oauth_error:
-        st.error(oauth_error)
 
 
 @st.fragment
@@ -1945,9 +1981,6 @@ def _render_bulk_batch_review(
         else:
             st.info("PDFs are ready. Connect Google and regenerate the batch to prepare Gmail drafts.")
 
-    if not credentials:
-        _render_gmail_connection_panel()
-
     if batch_state.get("draft_confirmed"):
         st.caption("Draft processing is complete. Any interrupted queued drafts can be resumed above.")
         if st.button("Clear completed batch", key=f"clear_bulk_batch_{p.id}_{batch_uuid}"):
@@ -2025,8 +2058,6 @@ def _render_bulk_generation(
 
     st.divider()
     generate_clicked = st.button("Generate Bulk COIs", type="primary")
-    if not credentials:
-        _render_gmail_connection_panel()
     if generate_clicked:
         if not selected_companies:
             st.error("Please select at least one company.")
@@ -2285,6 +2316,13 @@ def page_create_coi():
         p, bulk_mode = toolbar
         _sync_policy_change(p)
         base_p_data = coi_service.build_generation_payload(p)
+
+        _render_gmail_connect_prompt()
+        if st.session_state.pop("gmail_oauth_success", False):
+            st.success("Google account connected. You can email COIs now.")
+        oauth_error = st.session_state.pop("gmail_oauth_error", None)
+        if oauth_error:
+            st.error(oauth_error)
 
         if bulk_mode:
             form_col, preview_col = st.columns(2, gap="large")
