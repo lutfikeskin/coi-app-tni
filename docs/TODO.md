@@ -6,69 +6,97 @@ Tracked work items for the broader InsuranceProject roadmap. This deployment cop
 
 ---
 
-## 1. HTMX + Jinja + Flask migration
+## How to read this doc
 
-- [ ] Replace Streamlit UI with Flask + Jinja templates + HTMX for partial-page updates
-- [ ] Preserve existing workflows: policy upload/review, COI creation, customer database, settings/backup, telemetry
-- [ ] Share business logic from `core/` and `modules/`; only the presentation layer moves
-- [ ] Define routing, auth, and deployment model (replacing Streamlit Cloud assumptions)
-- [ ] Parity checklist against current `views/*.py` flows before Streamlit deprecation
+Sections are ordered by **recommended execution sequence**, not by topic importance. Each phase builds on the last. The section numbers (1–8) now match that order.
 
-**Context:** `README.md` notes the future HTMX/Jinja frontend continues in the main `InsuranceProject` repository.
+### One-line summary
+
+```
+Data contracts → Postgres → Production prep → HTMX UI
+     (1–4)           (5)          (7)            (8)
+              Audit categorization (6) rides alongside 5 and 7
+```
+
+### Phased roadmap
+
+| Phase | Sections | Goal |
+|-------|----------|------|
+| **1 — Data contracts** | 1 → 2 → 3 → 4 | Agree on canonical shapes for vehicles, coverages, limits, and NAIC before freezing schema or UI |
+| **2 — Platform** | 5, 6 | Persist contracts in PostgreSQL; standardize audit/telemetry categories |
+| **3 — Ops** | 7 | Auth, CI/CD, backup runbooks — make the stack deployable |
+| **4 — UI** | 8 | HTMX + Jinja + Flask only after backend and data contracts are stable |
+
+### What can run in parallel
+
+- **§2 and §3** (limits + VIN/NHTSA) can overlap once §1’s field list is fixed.
+- **§4** (NAIC) can run in parallel with §3 after the policy/insurer model is defined in §1.
+- **§6** (audit categorization) is low-risk and can start early, but is cleaner once normalized audit payloads exist (after §1–2).
+
+### Main mistake to avoid
+
+Do **not** start **§8 (HTMX)** or **§5 (Postgres)** before **§1–4 (normalization)**. You would migrate data twice and rebuild COI/limit/NAIC formatting in both Streamlit and Flask.
+
+### Where to work first
+
+Phase 1 can be done in the current Streamlit + SQLite stack. The payoff is agreeing on **what** gets stored; **where** (Postgres) comes in Phase 2.
 
 ---
 
-## 2. Database — PostgreSQL enterprise schema
+## Dependency diagram
 
-- [ ] Move from SQLite (`insurance_data.db`) to PostgreSQL for production
-- [ ] Design enterprise-ready schema: constraints, indexes, FK integrity, audit columns, soft-delete where appropriate
-- [ ] Replace SQLite-only `init_db` column-patching with proper Alembic migrations only
-- [ ] Connection/config via environment (not hardcoded local file path)
-- [ ] Data migration path from existing SQLite deployments
-- [ ] Update `core/services.py` save flows, exporters, and backup/import (`core/backup_bundle.py`, `core/db_import.py`) for Postgres
+```mermaid
+flowchart TD
+    subgraph phase1 [Phase 1 - Data contracts]
+        S1[1 Coverage + vehicle normalization]
+        S2[2 Coverage limits integers]
+        S3[3 VIN + NHTSA]
+        S4[4 NAIC global]
+        S1 --> S2
+        S1 --> S3
+        S1 --> S4
+    end
 
-**Touchpoints:** `core/database.py`, `alembic/`, `core/services.py`, `docs/DATABASE.md` (main repo)
+    subgraph phase2 [Phase 2 - Platform]
+        S5[5 PostgreSQL enterprise schema]
+        S6[6 Audit categorization]
+    end
+
+    subgraph phase3 [Phase 3 - Ops]
+        S7[7 Production / enterprise prep]
+    end
+
+    subgraph phase4 [Phase 4 - UI]
+        S8[8 HTMX + Jinja + Flask]
+    end
+
+    phase1 --> S5
+    phase1 --> S6
+    S5 --> S7
+    S6 --> S7
+    S7 --> S8
+```
 
 ---
 
-## 3. Coverage and vehicle info normalization
+## Phase 1 — Data contracts
+
+*Define canonical data shapes before schema freeze or UI rewrite.*
+
+### 1. Coverage and vehicle info normalization
 
 - [ ] Standardize vehicle fields end-to-end: `year`, `make`, `model`, `vin`, `type`, `chassis`, `body`, `gvw`
 - [ ] Normalize coverage ontology codes and families consistently across extraction, DB, COI output, and exports
 - [ ] Single canonical shape in extraction schemas → services save → UI display → COI PDF
 - [ ] Backfill / migrate existing records with inconsistent or legacy string values
 
+**Why first:** Every other item assumes a stable contract for vehicles and coverages. NAIC, limits, NHTSA backfill, and Postgres column design all hang off this.
+
 **Touchpoints:** `modules/extraction/schemas.py`, `core/database.py` (`Vehicle`, `Coverage`), `utils/vehicle_utils.py`, `utils/exporter.py`
 
 ---
 
-## 4. NAIC — global carrier identifier
-
-- [ ] Treat NAIC as a first-class, globally consistent field (not ad hoc per workflow)
-- [ ] Centralize carrier → NAIC resolution (today: `utils/naic_utils.py` mapping + `Policy.naic_number`)
-- [ ] Ensure NAIC flows through: extraction → database → COI PDF (`data/pdf_fields.txt` insurer fields) → exports
-- [ ] Expand carrier registry beyond Progressive/GEICO hardcoded map; support lookup table or external source
-- [ ] Validate NAIC format (5-digit) on save; surface missing NAIC in review UI before COI issuance
-- [ ] Align COI insurer letter codes (A–F) with resolved NAIC per carrier slot
-
-**Touchpoints:** `utils/naic_utils.py`, `core/database.py`, `views/create_coi.py`, `modules/coi/`
-
----
-
-## 5. VIN + NHTSA — vehicle make, model, and type
-
-- [ ] Harden VIN validation (17-char, excluded letters) before NHTSA lookup
-- [ ] Fix/enhance NHTSA vPIC decode path (`utils/vehicle_utils.py` → `decode_vin_nhtsa`)
-- [ ] When extraction omits make/model, backfill from NHTSA decode and persist to DB
-- [ ] Unify vehicle `type` classification: NHTSA body class + GVWR + keyword fallback (`refine_vehicle_type`)
-- [ ] Cache NHTSA responses to reduce API calls and handle rate limits / offline gracefully
-- [ ] COI vehicle descriptions should use normalized make/model from DB or NHTSA, not raw extraction strings
-
-**Touchpoints:** `utils/vehicle_utils.py`, `views/create_coi.py`, `tests/test_coi_vehicle_description.py`
-
----
-
-## 6. Coverage limits — normalized storage, formatted display
+### 2. Coverage limits — normalized storage, formatted display
 
 - [ ] Store all limit amounts as integers in minor units or whole dollars (consistent convention — pick one and document)
 - [ ] DB columns already use `Integer` (`per_person`, `per_accident`, `combined_single_limit`, `aggregate`, etc.) — enforce on ingest, not just at rest
@@ -77,11 +105,62 @@ Tracked work items for the broader InsuranceProject roadmap. This deployment cop
 - [ ] COI PDF field population uses formatted strings; database and exports use normalized integers
 - [ ] Golden tests and accuracy fixtures assert normalized values, not display strings
 
+**Why here:** Part of the same data contract as §1. Decide integer convention before PostgreSQL migration so limit columns are not redesigned later.
+
 **Touchpoints:** `core/database.py` (`Coverage`), `core/services.py`, `views/create_coi.py`, `modules/extraction/schemas.py`
 
 ---
 
-## 7. Audit categorization
+### 3. VIN + NHTSA — vehicle make, model, and type
+
+- [ ] Harden VIN validation (17-char, excluded letters) before NHTSA lookup
+- [ ] Fix/enhance NHTSA vPIC decode path (`utils/vehicle_utils.py` → `decode_vin_nhtsa`)
+- [ ] When extraction omits make/model, backfill from NHTSA decode and persist to DB
+- [ ] Unify vehicle `type` classification: NHTSA body class + GVWR + keyword fallback (`refine_vehicle_type`)
+- [ ] Cache NHTSA responses to reduce API calls and handle rate limits / offline gracefully
+- [ ] COI vehicle descriptions should use normalized make/model from DB or NHTSA, not raw extraction strings
+
+**Why here:** Vehicle sub-work under §1. Can run in parallel with §2 and §4 once the vehicle field list is fixed.
+
+**Touchpoints:** `utils/vehicle_utils.py`, `views/create_coi.py`, `tests/test_coi_vehicle_description.py`
+
+---
+
+### 4. NAIC — global carrier identifier
+
+- [ ] Treat NAIC as a first-class, globally consistent field (not ad hoc per workflow)
+- [ ] Centralize carrier → NAIC resolution (today: `utils/naic_utils.py` mapping + `Policy.naic_number`)
+- [ ] Ensure NAIC flows through: extraction → database → COI PDF (`data/pdf_fields.txt` insurer fields) → exports
+- [ ] Expand carrier registry beyond Progressive/GEICO hardcoded map; support lookup table or external source
+- [ ] Validate NAIC format (5-digit) on save; surface missing NAIC in review UI before COI issuance
+- [ ] Align COI insurer letter codes (A–F) with resolved NAIC per carrier slot
+
+**Why here:** Depends on a stable policy/insurer model from §1. Can run in parallel with §3.
+
+**Touchpoints:** `utils/naic_utils.py`, `core/database.py`, `views/create_coi.py`, `modules/coi/`
+
+---
+
+## Phase 2 — Platform
+
+*Persist the contracts in a production-grade database; standardize observability.*
+
+### 5. Database — PostgreSQL enterprise schema
+
+- [ ] Move from SQLite (`insurance_data.db`) to PostgreSQL for production
+- [ ] Design enterprise-ready schema: constraints, indexes, FK integrity, audit columns, soft-delete where appropriate
+- [ ] Replace SQLite-only `init_db` column-patching with proper Alembic migrations only
+- [ ] Connection/config via environment (not hardcoded local file path)
+- [ ] Data migration path from existing SQLite deployments
+- [ ] Update `core/services.py` save flows, exporters, and backup/import (`core/backup_bundle.py`, `core/db_import.py`) for Postgres
+
+**Why here:** Migrate once, with final column types and constraints for normalized vehicles, coverages, limits, and NAIC. Doing this before §1–4 forces a second migration.
+
+**Touchpoints:** `core/database.py`, `alembic/`, `core/services.py`, `docs/DATABASE.md` (main repo)
+
+---
+
+### 6. Audit categorization
 
 - [ ] Standardize audit event taxonomy across extraction, premium checks, batch upload, COI, and admin actions
 - [ ] Extend `AppEvent.category` beyond current loose values (`admin`, `coi`, `batch`, `test`) with a defined enum/registry
@@ -89,11 +168,17 @@ Tracked work items for the broader InsuranceProject roadmap. This deployment cop
 - [ ] Telemetry dashboard (`views/telemetry.py`) filters and groups by category
 - [ ] Document category definitions and when each fires
 
+**Why here:** Low-risk and mostly additive. Can start early for visibility, but payload shapes are cleaner after §1–2. Runs alongside §5.
+
 **Touchpoints:** `core/telemetry.py`, `views/telemetry.py`, `views/process_policies.py`, `utils/premium_audit.py`
 
 ---
 
-## 8. Preparation for production / enterprise
+## Phase 3 — Ops
+
+*Make the stack deployable and operable.*
+
+### 7. Preparation for production / enterprise
 
 - [ ] Authentication and role-based access (admin vs operator)
 - [ ] Environment-based secrets and config (no committed `.streamlit/secrets.toml`)
@@ -103,26 +188,44 @@ Tracked work items for the broader InsuranceProject roadmap. This deployment cop
 - [ ] API boundaries if HTMX frontend and future integrations need shared endpoints
 - [ ] Complete Phase 15 documentation (`docs/PROMPTS.md`, `docs/DATABASE.md`, roadmaps) in main repo
 
+**Why here:** Needs a real database (§5) and stable services. Auth and deploy assumptions must be settled before the UI rewrite.
+
 **Context:** See `docs/ENTERPRISE_ROADMAP.md` in the main InsuranceProject repository (decision doc).
 
 ---
 
-## Dependency order (suggested)
+## Phase 4 — UI
 
-```mermaid
-flowchart TD
-    A[Coverage + vehicle normalization] --> B[NAIC global]
-    A --> C[VIN + NHTSA]
-    A --> D[Coverage limits integers]
-    E[PostgreSQL enterprise schema] --> F[Preparation for production]
-  B --> F
-  C --> F
-  D --> F
-  G[Audit categorization] --> F
-  F --> H[HTMX + Jinja + Flask migration]
-```
+*Rebuild presentation last, on stable backend contracts.*
 
-Normalization and Postgres schema should precede or run in parallel with the UI migration so the new frontend targets stable data contracts.
+### 8. HTMX + Jinja + Flask migration
+
+- [ ] Replace Streamlit UI with Flask + Jinja templates + HTMX for partial-page updates
+- [ ] Preserve existing workflows: policy upload/review, COI creation, customer database, settings/backup, telemetry
+- [ ] Share business logic from `core/` and `modules/`; only the presentation layer moves
+- [ ] Define routing, auth, and deployment model (replacing Streamlit Cloud assumptions)
+- [ ] Parity checklist against current `views/*.py` flows before Streamlit deprecation
+
+**Why last:** The new frontend should target stable APIs, stable schema, and stable formatting rules (limits, NAIC, vehicle display). Otherwise every data-contract change requires rework in both Streamlit and Flask.
+
+**Context:** `README.md` notes the future HTMX/Jinja frontend continues in the main `InsuranceProject` repository.
+
+---
+
+## Quick reference — old section numbers
+
+If comparing to an earlier version of this doc:
+
+| Old # | Topic | New # |
+|-------|-------|-------|
+| 3 | Coverage + vehicle normalization | **1** |
+| 6 | Coverage limits integers | **2** |
+| 5 | VIN + NHTSA | **3** |
+| 4 | NAIC global | **4** |
+| 2 | PostgreSQL schema | **5** |
+| 7 | Audit categorization | **6** |
+| 8 | Production prep | **7** |
+| 1 | HTMX migration | **8** |
 
 ---
 
