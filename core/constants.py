@@ -13,7 +13,20 @@ STATUS_OPTIONS = ["Active", "Pending", "Quote", "Expired", "Cancelled"]
 
 CONFIDENCE_OPTIONS = ["high", "medium", "low"]
 
-VEHICLE_TYPES = ["Private Passenger", "Truck", "Trailer", "Tractor", "Van", "Bus", "Motorcycle", "Unknown"]
+VEHICLE_TYPES = [
+    "Trailer",
+    "Tractor",
+    "Straight Truck",
+    "Cargo Van",
+    "Box Truck",
+    "Dump Truck",
+    "Tow Truck",
+    "Flatbed Truck",
+    "Refrigerated Truck",
+    "Pickup",
+    "Private Passenger Auto",
+    "Truck",
+]
 
 INTEREST_TYPES = [
     "Loss Payee", 

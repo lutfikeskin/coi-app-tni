@@ -8,6 +8,7 @@ from core.database import Customer, CustomerEntity, Policy, PolicyRelationship, 
 from core.customer_resolver import CustomerResolver
 from utils.exporter import create_excel_report
 
+from core.policy_limits import format_policy_limits, resolve_policy_limits, numeric_limit_amount
 from views.edit_dialog import edit_policy_dialog
 from core.constants import POLICY_SEARCH_PAGE_LIMIT, POLICY_DELETE_CANDIDATE_LIMIT
 
@@ -348,6 +349,8 @@ def _render_policies_tab(api_key):
                 return 0.0
 
         for p in policies:
+            limit_view = resolve_policy_limits(p)
+            limit_display = format_policy_limits(limit_view)
             completeness = PolicyService.compute_completeness_score(
                 {
                     "carrier_name": p.carrier_name,
@@ -356,17 +359,17 @@ def _render_policies_tab(api_key):
                     "effective_date": str(p.effective_date) if p.effective_date else None,
                     "expiration_date": str(p.expiration_date) if p.expiration_date else None,
                     "insured_name": p.insured_name,
-                    "liability_limit": p.liability_limit,
+                    "liability_limit": limit_display["liability_limit"],
                     "naic_number": p.naic_number,
                     "insured_address": p.insured_address,
-                    "cargo_limit": p.cargo_limit,
+                    "cargo_limit": limit_display["cargo_limit"],
                 },
                 p.document_type,
             )
             eligibility_status = "✅ Eligible"
             eligibility_text = "Eligible"
-            liab_val = parse_limit(p.liability_limit)
-            cargo_val = parse_limit(p.cargo_limit)
+            liab_val = numeric_limit_amount(limit_view.auto_liability)
+            cargo_val = numeric_limit_amount(limit_view.cargo)
             if liab_val < 1000000 or cargo_val < 100000:
                 eligibility_status = "⚠️ Not Eligible"
                 eligibility_text = "Not eligible"
@@ -400,14 +403,14 @@ def _render_policies_tab(api_key):
                 "Effective": p.effective_date.strftime("%Y-%m-%d") if p.effective_date else "N/A",
                 "Expiration": p.expiration_date.strftime("%Y-%m-%d") if p.expiration_date else "N/A",
                 "Premium": p.premium,
-                "Auto Liability": p.liability_limit,
-                "Cargo": p.cargo_limit,
-                "Cargo Ded": p.cargo_deductible,
-                "GL Limit": p.general_liability_limit,
-                "UM/UIM": p.um_uim_limit,
-                "Med Pay": p.med_pay_limit,
-                "Comp Ded": p.comp_deductible,
-                "Coll Ded": p.coll_deductible,
+                "Auto Liability": limit_display["liability_limit"] or "N/A",
+                "Cargo": limit_display["cargo_limit"] or "N/A",
+                "Cargo Ded": limit_display["cargo_deductible"] or "N/A",
+                "GL Limit": limit_display["general_liability_limit"] or "N/A",
+                "UM/UIM": limit_display["um_uim_limit"] or "N/A",
+                "Med Pay": limit_display["med_pay_limit"] or "N/A",
+                "Comp Ded": limit_display["comp_deductible"] or "N/A",
+                "Coll Ded": limit_display["coll_deductible"] or "N/A",
                 "Has GL": "✅" if p.has_general_liability else "❌",
                 "Comp/Coll": "✅" if p.has_full_collision else "❌",
                 "Expedite": eligibility_status,
@@ -440,11 +443,11 @@ def _render_policies_tab(api_key):
                     "premium": p.premium,
                     "state": p.state,
                     "financial_responsibility_name": p.financial_responsibility_name,
-                    "liability_limit": p.liability_limit,
-                    "general_liability_limit": p.general_liability_limit,
+                    "liability_limit": limit_display["liability_limit"],
+                    "general_liability_limit": limit_display["general_liability_limit"],
                     "vehicle_types_summary": v_types_str,
-                    "cargo_limit": p.cargo_limit,
-                    "cargo_deductible": p.cargo_deductible,
+                    "cargo_limit": limit_display["cargo_limit"],
+                    "cargo_deductible": limit_display["cargo_deductible"],
                     "has_full_collision": p.has_full_collision,
                     "has_general_liability": p.has_general_liability,
                     "has_auto_liability": p.has_auto_liability,
@@ -464,7 +467,18 @@ def _render_policies_tab(api_key):
                 for v in p.vehicles
             ]
             dict_data["coverages"] = [
-                {"type": c.type, "coverage_code": c.coverage_code, "family": c.family} for c in p.coverages
+                {
+                    "type": c.type,
+                    "coverage_code": c.coverage_code,
+                    "family": c.family,
+                    "per_person": c.per_person,
+                    "per_accident": c.per_accident,
+                    "per_occurrence": c.per_occurrence,
+                    "combined_single_limit": c.combined_single_limit,
+                    "aggregate": c.aggregate,
+                    "deductible": c.deductible,
+                }
+                for c in p.coverages
             ]
             dict_data["drivers"] = [
                 {"full_name": d.full_name, "license_number": d.license_number} for d in p.drivers

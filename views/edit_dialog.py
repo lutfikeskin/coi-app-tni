@@ -2,24 +2,8 @@ import streamlit as st
 from core.services import PolicyService
 import pandas as pd
 from core.constants import POLICY_TYPES, STATUS_OPTIONS, CONFIDENCE_OPTIONS, VEHICLE_TYPES, INTEREST_TYPES, VIN_REGEX
-
-
-def _coverage_limit_display(c) -> str:
-    if c.combined_single_limit:
-        return f"${c.combined_single_limit:,} CSL"
-    if c.per_occurrence:
-        return f"${c.per_occurrence:,} Per Occ"
-    if c.per_person and c.per_accident:
-        return f"${c.per_person:,}/${c.per_accident:,}"
-    if c.per_accident:
-        return f"${c.per_accident:,}"
-    if c.limit_per_person and c.limit_per_accident:
-        return f"${c.limit_per_person:,}/${c.limit_per_accident:,} (legacy)"
-    if c.limit_per_person:
-        return f"${c.limit_per_person:,} per person (legacy)"
-    if c.limit_property_damage:
-        return f"${c.limit_property_damage:,} PD (legacy)"
-    return "N/A"
+from core.display_format import format_coverage_limit, format_deductible
+from core.policy_limits import format_policy_limits, resolve_policy_limits
 
 
 @st.dialog("✏️ Edit Policy Details", width="large")
@@ -28,6 +12,8 @@ def edit_policy_dialog(policy, service: PolicyService):
     
     tab_details, tab_covs, tab_vehs, tab_drvs, tab_ais, tab_history = st.tabs(["📝 Details", "🛡️ Coverages", "🚙 Vehicles", "👤 Drivers", "🏢 Add'l Interests", "📜 History"])
     
+    limit_display = format_policy_limits(resolve_policy_limits(policy))
+
     with tab_details:
         with st.form("edit_details_form"):
             col1, col2 = st.columns(2)
@@ -54,10 +40,12 @@ def edit_policy_dialog(policy, service: PolicyService):
             with col2:
                 new_eff = st.date_input("Effective Date", value=policy.effective_date)
                 new_exp = st.date_input("Expiration Date", value=policy.expiration_date)
-                new_limit = st.text_input("Auto Liability Limit", value=policy.liability_limit)
-                new_gl_limit = st.text_input("General Liability Limit", value=policy.general_liability_limit if policy.general_liability_limit else "")
-                new_cargo = st.text_input("Cargo Limit", value=policy.cargo_limit if policy.cargo_limit else "")
-                new_cargo_ded = st.text_input("Cargo Deductible", value=policy.cargo_deductible if policy.cargo_deductible else "")
+                st.caption("Coverage limits (from structured coverages)")
+                st.caption("To change limits, edit Coverages in Process Policies or re-extract.")
+                st.text(f"Auto Liability: {limit_display['liability_limit'] or 'N/A'}")
+                st.text(f"General Liability: {limit_display['general_liability_limit'] or 'N/A'}")
+                st.text(f"Cargo: {limit_display['cargo_limit'] or 'N/A'}")
+                st.text(f"Cargo Deductible: {limit_display['cargo_deductible'] or 'N/A'}")
 
             st.divider()
             st.write("📍 Address Information")
@@ -89,10 +77,6 @@ def edit_policy_dialog(policy, service: PolicyService):
                     "effective_date": new_eff,
                     "expiration_date": new_exp,
                     "financial_responsibility_name": new_fin_resp,
-                    "liability_limit": new_limit,
-                    "general_liability_limit": new_gl_limit,
-                    "cargo_limit": new_cargo,
-                    "cargo_deductible": new_cargo_ded,
                     "insured_address": new_addr,
                     "insured_city": new_city,
                     "insured_state_code": new_state,
@@ -148,8 +132,8 @@ def edit_policy_dialog(policy, service: PolicyService):
                     "Vehicle": veh_label.get(c.vehicle_id, "GLOBAL"),
                     "Code": c.coverage_code or c.type or "—",
                     "Family": c.family or "—",
-                    "Limit": _coverage_limit_display(c),
-                    "Deductible": f"${c.deductible}" if c.deductible else "—",
+                    "Limit": format_coverage_limit(c),
+                    "Deductible": format_deductible(c.deductible) if c.deductible else "—",
                 })
 
             df = pd.DataFrame(rows).sort_values(

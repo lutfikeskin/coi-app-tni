@@ -486,10 +486,6 @@ def test_generation_payload_uses_underwriter_before_carrier():
         policy_number="P1",
         effective_date=datetime(2023, 1, 1),
         expiration_date=datetime(2024, 1, 1),
-        liability_limit="$1,000,000",
-        general_liability_limit="$2,000,000",
-        cargo_limit="null",
-        cargo_deductible=None,
         comp_deductible=None,
         coll_deductible=None,
         has_general_liability=None,
@@ -499,6 +495,34 @@ def test_generation_payload_uses_underwriter_before_carrier():
         insured_city="City",
         insured_state_code="ST",
         insured_zip="12345",
+        coverages=[
+            SimpleNamespace(
+                coverage_code="AUTO_LIAB_CSL",
+                family="auto_liability",
+                per_person=None,
+                per_accident=None,
+                per_occurrence=None,
+                combined_single_limit=1000000,
+                aggregate=None,
+                deductible=None,
+                limit_descriptor=None,
+                type=None,
+                vehicle=None,
+            ),
+            SimpleNamespace(
+                coverage_code="GL_OCCURRENCE",
+                family="general_liability",
+                per_person=None,
+                per_accident=None,
+                per_occurrence=2000000,
+                combined_single_limit=None,
+                aggregate=None,
+                deductible=None,
+                limit_descriptor=None,
+                type=None,
+                vehicle=None,
+            ),
+        ],
     )
 
     payload = COIService.build_generation_payload(policy)
@@ -521,3 +545,26 @@ def test_nullish_limits_and_slash_emails_are_normalized():
 
     url = _build_gmail_compose_url("Insured", "one@example.com / two@example.com;three@example.com")
     assert "to=one%40example.com%2Ctwo%40example.com%2Cthree%40example.com" in url
+
+
+def test_build_generation_payload_orm_flags_without_coverages():
+    policy = SimpleNamespace(
+        carrier_name="Test Carrier",
+        underwriter_name=None,
+        naic_number=None,
+        policy_number="P-FLAGS",
+        effective_date=None,
+        expiration_date=None,
+        insured_name="Insured",
+        insured_address=None,
+        insured_city=None,
+        insured_state_code=None,
+        insured_zip=None,
+        coverages=[],
+        has_auto_liability=True,
+        has_general_liability=True,
+        has_cargo=False,
+    )
+    payload = COIService.build_generation_payload(policy)
+    assert payload["has_auto_liability"] is True
+    assert payload["has_general_liability"] is True

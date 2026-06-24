@@ -14,6 +14,9 @@ from core.telemetry import TelemetryService, private_hash
 from core.audit import AuditActor, AuditService
 from utils.naic_utils import get_naic_for_carrier
 from utils.vehicle_utils import refine_vehicle_type, get_vehicle_model_for_display
+from utils.vehicle_display import normalize_vehicle_record
+from core.coverage_normalization import _to_int
+from core.coverage_ontology import CoverageFamily
 
 from .customer_resolver import CustomerResolver
 from .database import (
@@ -104,6 +107,7 @@ def build_extraction_extras_json(extraction_result: dict) -> str | None:
             "vehicle_vin": c.get("vehicle_vin"),
             "hnoa_basis": c.get("hnoa_basis"),
             "hnoa_attached_to": c.get("hnoa_attached_to"),
+            "limit_descriptor": c.get("limit_descriptor"),
         }
         for c in coverages
     ]
@@ -1405,6 +1409,8 @@ class PolicyService:
                 new_vehs = final_payload.get('vehicles', [])
                 policy.vehicles.clear()
                 for v in new_vehs:
+                    if isinstance(v, dict):
+                        v = normalize_vehicle_record(v)
                     policy.vehicles.append(Vehicle(
                         year=v.get('year'), make=v.get('make'), model=v.get('model'), 
                         vin=v.get('vin'), gvw=v.get('gvw'), vehicle_type=v.get('type') or v.get('vehicle_type'),
@@ -1429,6 +1435,19 @@ class PolicyService:
                         name=a.get('name'), address=a.get('address'), interest_type=a.get('interest_type')
                     ))
 
+            if collection_changes.get("coverages"):
+                new_covs = final_payload.get("coverages", [])
+                policy.coverages.clear()
+                vin_to_vehicle = {}
+                for veh in policy.vehicles:
+                    nv = self._norm_vin(getattr(veh, "vin", None))
+                    if nv:
+                        vin_to_vehicle[nv] = veh
+                for c in new_covs:
+                    if isinstance(c, dict):
+                        self._append_coverage_from_dict(policy, c, vin_to_vehicle)
+                self._recompute_coverage_flags(policy)
+
             policy.updated_at = datetime.utcnow()
             self.session.commit()
             self._record_policy_event(
@@ -1448,6 +1467,52 @@ class PolicyService:
                 policy=policy,
             )
             return True, "No changes detected."
+
+    @staticmethod
+    def _norm_vin(v):
+        if not v:
+            return None
+        return str(v).strip().upper()
+
+    @classmethod
+    def _append_coverage_from_dict(cls, policy: Policy, c: dict, vin_to_vehicle: dict) -> None:
+        limits = c.get("limits") if isinstance(c.get("limits"), dict) else {}
+        per_person = _to_int(c.get("per_person") or limits.get("per_person"))
+        per_accident = _to_int(c.get("per_accident") or limits.get("per_accident"))
+        per_occ = _to_int(c.get("per_occurrence") or limits.get("per_occurrence"))
+        csl = _to_int(c.get("combined_single_limit") or limits.get("combined_single_limit"))
+        agg = _to_int(c.get("aggregate") or limits.get("aggregate"))
+
+        matched_vehicle = None
+        vv = c.get("vehicle_vin")
+        if vv:
+            matched_vehicle = vin_to_vehicle.get(cls._norm_vin(vv))
+
+        policy.coverages.append(
+            Coverage(
+                type=c.get("type") or c.get("display_name"),
+                coverage_code=c.get("coverage_code"),
+                family=c.get("family"),
+                per_person=per_person,
+                per_accident=per_accident,
+                per_occurrence=per_occ,
+                combined_single_limit=csl,
+                aggregate=agg,
+                deductible=_to_int(c.get("deductible")),
+                limit_per_person=_to_int(c.get("limit_per_person")),
+                limit_per_accident=_to_int(c.get("limit_per_accident")),
+                limit_property_damage=_to_int(c.get("limit_property_damage")),
+                limit_descriptor=c.get("limit_descriptor"),
+                vehicle=matched_vehicle,
+            )
+        )
+
+    @staticmethod
+    def _recompute_coverage_flags(policy: Policy) -> None:
+        families = {c.family for c in policy.coverages if c.family}
+        policy.has_auto_liability = CoverageFamily.AUTO_LIABILITY in families
+        policy.has_general_liability = CoverageFamily.GENERAL_LIABILITY in families
+        policy.has_full_collision = CoverageFamily.PHYSICAL_DAMAGE in families
 
     def create_policy_from_dict(self, data: dict) -> Policy:
         """
@@ -1497,16 +1562,6 @@ class PolicyService:
             classification_signals=signals_json,
             status=status_val,
             
-            liability_limit=data.get('liability_limit'),
-            general_liability_limit=data.get('general_liability_limit'),
-            cargo_limit=data.get('cargo_limit'),
-            cargo_deductible=data.get('cargo_deductible'),
-            um_uim_limit=data.get('um_uim_limit'),
-            med_pay_limit=data.get('med_pay_limit'),
-            pip_limit=data.get('pip_limit'),
-            comp_deductible=data.get('comp_deductible'),
-            coll_deductible=data.get('coll_deductible'),
-            
             has_full_collision=data.get('has_full_collision'),
             has_general_liability=data.get('has_general_liability', False),
             has_auto_liability=data.get('has_auto_liability', False),
@@ -1518,11 +1573,7 @@ class PolicyService:
         for v in vehs:
             if isinstance(v, dict):
                 if not v.get('vin') and not v.get('make'): continue # Skip empty
-                
-                ref_type = v.get('vehicle_type')
-                if not ref_type:
-                     refinement = refine_vehicle_type(v.get('year'), v.get('make'), v.get('model'), v.get('vin'), v.get('type'), gvw=v.get('gvw'))
-                     ref_type = refinement.get('final_type')
+                v = normalize_vehicle_record(v)
                 
                 policy.vehicles.append(Vehicle(
                     year=v.get('year'),
@@ -1530,7 +1581,7 @@ class PolicyService:
                     model=v.get('model'),
                     vin=v.get('vin'),
                     gvw=v.get('gvw'),
-                    vehicle_type=v.get('type'),
+                    vehicle_type=v.get('vehicle_type') or v.get('type'),
                     chassis=v.get('chassis'),
                     body=v.get('body')
                 ))
@@ -1550,9 +1601,7 @@ class PolicyService:
                 policy.drivers.append(d)
 
         def _norm_vin(v):
-            if not v:
-                return None
-            return str(v).strip().upper()
+            return self._norm_vin(v)
 
         vin_to_vehicle = {}
         for veh in policy.vehicles:
@@ -1560,10 +1609,6 @@ class PolicyService:
             if nv:
                 vin_to_vehicle[nv] = veh
 
-        # Belt-and-braces: if the upstream paths produced an empty coverages
-        # list but flat policy fields are populated, synthesize the rows here
-        # as a last resort. Local import avoids the circular load that
-        # modules.extraction.__init__ -> pipeline -> core.services would create.
         if not data.get('coverages'):
             from modules.extraction.coverage_backfill import (
                 backfill_coverages_from_flat_limits,
@@ -1579,37 +1624,11 @@ class PolicyService:
         covs = data.get('coverages', [])
         for c in covs:
             if isinstance(c, dict):
-                # Handle flattened editor payloads or nested extraction payloads.
-                per_person = c.get('per_person') or c.get('limits', {}).get('per_person')
-                per_accident = c.get('per_accident') or c.get('limits', {}).get('per_accident')
-                per_occ = c.get('per_occurrence') or c.get('limits', {}).get('per_occurrence')
-                csl = c.get('combined_single_limit') or c.get('limits', {}).get('combined_single_limit')
-                agg = c.get('aggregate') or c.get('limits', {}).get('aggregate')
-
-                matched_vehicle = None
-                vv = c.get('vehicle_vin')
-                if vv:
-                    matched_vehicle = vin_to_vehicle.get(_norm_vin(vv))
-
-                policy.coverages.append(
-                    Coverage(
-                        type=c.get('type') or c.get('display_name'),
-                        coverage_code=c.get('coverage_code'),
-                        family=c.get('family'),
-                        per_person=per_person,
-                        per_accident=per_accident,
-                        per_occurrence=per_occ,
-                        combined_single_limit=csl,
-                        aggregate=agg,
-                        deductible=c.get('deductible'),
-                        limit_per_person=c.get('limit_per_person'),
-                        limit_per_accident=c.get('limit_per_accident'),
-                        limit_property_damage=c.get('limit_property_damage'),
-                        vehicle=matched_vehicle,
-                    )
-                )
+                self._append_coverage_from_dict(policy, c, vin_to_vehicle)
             elif isinstance(c, Coverage):
                 policy.coverages.append(c)
+
+        self._recompute_coverage_flags(policy)
 
         ais = data.get('additional_interests', [])
         for a in ais:
@@ -1716,7 +1735,11 @@ class COIService:
             or ""
         )
         naic_number = clean_text(attr("naic_number")) or get_naic_for_carrier(attr("carrier_name"))
-        gl_limit = clean_text(attr("general_liability_limit"))
+
+        from core.policy_limits import format_policy_limits, resolve_policy_limits
+
+        limit_view = resolve_policy_limits(p)
+        limit_fields = format_policy_limits(limit_view)
 
         payload = {
             "carrier_name": insurer_name,
@@ -1726,16 +1749,16 @@ class COIService:
             "policy_number": attr("policy_number"),
             "effective_date": attr("effective_date"),
             "expiration_date": attr("expiration_date"),
-            "liability_limit": attr("liability_limit"),
-            "general_liability_limit": attr("general_liability_limit"),
-            "gl_occurrence_limit": gl_limit,
-            "cargo_limit": attr("cargo_limit"),
-            "cargo_deductible": attr("cargo_deductible") if attr("cargo_deductible") else "$1,000",
-            "comp_deductible": attr("comp_deductible"),
-            "coll_deductible": attr("coll_deductible"),
-            "has_general_liability": bool_from_policy("has_general_liability", "general_liability_limit"),
-            "has_auto_liability": bool_from_policy("has_auto_liability", "liability_limit"),
-            "has_cargo": clean_text(attr("cargo_limit")) is not None,
+            "liability_limit": limit_fields["liability_limit"],
+            "general_liability_limit": limit_fields["general_liability_limit"],
+            "gl_occurrence_limit": limit_fields["gl_occurrence_limit"],
+            "cargo_limit": limit_fields["cargo_limit"],
+            "cargo_deductible": limit_fields["cargo_deductible"],
+            "comp_deductible": limit_fields["comp_deductible"],
+            "coll_deductible": limit_fields["coll_deductible"],
+            "has_general_liability": limit_fields["has_general_liability"] or bool(attr("has_general_liability")),
+            "has_auto_liability": limit_fields["has_auto_liability"] or bool(attr("has_auto_liability")),
+            "has_cargo": limit_fields["has_cargo"] or bool_from_policy("has_cargo", "cargo_limit"),
             "insured_name": attr("insured_name"),
             "insured_address": attr("insured_address"),
             "insured_city": attr("insured_city"),
@@ -1751,33 +1774,7 @@ class COIService:
     def prepare_coi_data(p: Policy):
         from reporting.acord_view import build_acord_view_from_orm_policy
 
-        cargo_ded_val = p.cargo_deductible if p.cargo_deductible else "$1,000"
-        
-        has_gl = bool(p.has_general_liability)
-        has_auto = bool(p.has_auto_liability)
-        
-        current_naic = p.naic_number if p.naic_number else get_naic_for_carrier(p.carrier_name)
-        
-        p_data = {
-            "carrier_name": p.carrier_name, 
-            "underwriter_name": p.underwriter_name,
-            "naic_number": current_naic,
-            "policy_number": p.policy_number, 
-            "effective_date": p.effective_date, 
-            "expiration_date": p.expiration_date, 
-            "liability_limit": p.liability_limit,
-            "cargo_limit": p.cargo_limit,
-            "cargo_deductible": cargo_ded_val,
-            "has_general_liability": has_gl,
-            "has_auto_liability": has_auto,
-            "insured_name": p.insured_name,
-            "insured_address": p.insured_address,
-            "insured_city": p.insured_city,
-            "insured_state_code": p.insured_state_code,
-            "insured_zip": p.insured_zip,
-            "vehicle_list_str": "", 
-            "driver_list_str": ""
-        }
+        p_data = COIService.build_generation_payload(p)
         
         desc_lines = []
         if p.vehicles:

@@ -22,6 +22,21 @@ Audit metadata must never contain OAuth credentials, API keys, generated files, 
 
 The default audit retention is 365 days and can be changed with `AUDIT_RETENTION_DAYS`. Cleanup is independent from telemetry retention. Unified backup format v2 includes audit events, deduplicates them by UUID, and remaps actors by normalized email. Version-1 bundles remain importable.
 
+## Coverage limit migration (integer-backed coverages)
+
+Policy-level string limit columns (`liability_limit`, `cargo_limit`, etc.) were removed from the `policies` model. Canonical limit amounts live as integers on `coverages` rows; UI and COI format at display time. Non-numeric values such as Med Pay **Included** use `coverages.limit_descriptor`.
+
+**Deploy order (required for existing Streamlit Cloud databases):**
+
+1. Export a SQLite backup from Settings.
+2. Dry-run: `python scripts/migrate_policy_limits_to_coverages.py --db insurance_data.db`
+3. Dry-run: `python scripts/normalize_vehicle_records.py --db insurance_data.db` (optional `--skip-nhtsa` to avoid NHTSA API calls).
+4. Apply: re-run both scripts with `--apply`.
+5. `alembic upgrade head` (drops legacy `policies.*_limit` columns if still present).
+6. Deploy application code.
+
+Do not deploy code that expects dropped columns before step 4 completes on production data. After migration, import older backups through Settings and re-run the migration scripts on the imported copy if limit strings were restored.
+
 ## COI Gmail draft operations
 
 `coi_email_operations` stores durable state for single and bulk Gmail draft creation: unique application and RFC 822 message IDs, optional batch/policy/user references, normalized recipients, frozen email/PDF content, attachment hash and size, provider identifiers, attempt count, status, safe errors, and lifecycle timestamps.

@@ -2,15 +2,7 @@
 
 from core.logger import logger
 from core.coverage_ontology import (
-    format_liability_limit,
     is_coverage_allowed_for_policy_type,
-    summarize_auto_liability,
-    summarize_cargo,
-    summarize_general_liability,
-    summarize_med_pay,
-    summarize_physical_damage,
-    summarize_pip,
-    summarize_um_uim,
     validate_coverage,
 )
 from core.coverage_normalization import (
@@ -53,25 +45,9 @@ def apply_auto_liability_rules(coverages, policy_type):
 
 
 def compute_summaries(final):
-    raw_summary = summarize_auto_liability(final["coverages"])
-    if raw_summary:
-        final["policy"]["liability_limit"] = format_liability_limit(raw_summary)
-
-    raw_gl = summarize_general_liability(final["coverages"])
-    if raw_gl:
-        final["policy"]["general_liability_limit"] = format_liability_limit(raw_gl)
-
-    raw_cargo = summarize_cargo(final["coverages"])
-    if raw_cargo:
-        final["policy"]["cargo_limit"] = f"${raw_cargo['value']:,}"
-        if raw_cargo.get("deductible"):
-            final["policy"]["cargo_deductible"] = str(raw_cargo["deductible"])
-
+    """Derive coverage presence flags only — limits live on coverages[] as integers."""
     covs = final["coverages"]
 
-    final["policy"]["um_uim_limit"] = summarize_um_uim(covs)
-    final["policy"]["med_pay_limit"] = summarize_med_pay(covs)
-    final["policy"]["pip_limit"] = summarize_pip(covs)
     for c in covs:
         if (
             c.get("family") in ("uninsured_motorist", "underinsured_motorist")
@@ -81,11 +57,6 @@ def compute_summaries(final):
             if eff is not None:
                 final["policy"]["um_stacked_effective_limit"] = str(eff)
                 break
-
-    phys_dam = summarize_physical_damage(covs)
-    if phys_dam:
-        final["policy"]["comp_deductible"] = phys_dam.get("comp")
-        final["policy"]["coll_deductible"] = phys_dam.get("coll")
 
     final["policy"]["has_auto_liability"] = any(
         c.get("family") == "auto_liability" for c in covs
@@ -142,6 +113,8 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
         v["model"] = refined["model"]
         v["chassis"] = refined.get("chassis") or v.get("chassis")
         v["body"] = refined.get("body") or v.get("body")
+        if refined.get("gvw"):
+            v["gvw"] = refined["gvw"]
         final["vehicles"].append(v)
 
     raw_covs = clean_coverage_zeros(

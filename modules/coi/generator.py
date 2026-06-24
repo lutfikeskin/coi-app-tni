@@ -198,24 +198,9 @@ class COIGenerator:
                 return "" # Return empty string for None/Text to let explicit strings pass if needed, or handle elsewhere
             
             def clean_limit(val):
-                """Normalize limit text for PDF fields; preserves K/M/B (e.g. $100K, not $100)."""
-                if not val:
-                    return ""
-                import re
+                from core.display_format import format_limit_for_pdf
 
-                s = str(val).strip()
-                # Embedded prose (e.g. "$100K Cargo w/ …") — take first monetary token with optional suffix.
-                m = re.search(
-                    r"(?i)\$?\s*([\d,]+(?:\.\d+)?)\s*([kmb])?\b",
-                    s,
-                )
-                if m:
-                    num, suffix = m.group(1), (m.group(2) or "")
-                    if suffix:
-                        return f"${num}{suffix.upper()}"
-                    return f"${num}"
-                cleaned = re.sub(r"[^\d,.]", "", s)
-                return f"${cleaned}" if cleaned else ""
+                return format_limit_for_pdf(val)
 
             has_gl = bool(policy_data.get('has_general_liability'))
             has_auto = bool(policy_data.get('has_auto_liability'))

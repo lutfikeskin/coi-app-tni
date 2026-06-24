@@ -55,8 +55,8 @@ def _reset_coi_holder_session():
             del st.session_state[k]
 
 
-GL_LIMITS_OPTION_1M = "$1.000.000"
-GL_LIMITS_OPTION_2M = "$2.000.000"
+GL_LIMITS_OPTION_1M = "$1,000,000"
+GL_LIMITS_OPTION_2M = "$2,000,000"
 GL_LIMITS_OPTIONS = (GL_LIMITS_OPTION_1M, GL_LIMITS_OPTION_2M, "Custom")
 GL_PRESET_AGGREGATE = {
     GL_LIMITS_OPTION_1M: "$1,000,000",
@@ -762,12 +762,11 @@ def _build_default_desc(coi_service, p, coi_type, selected_vehicle_objs, holder_
         if not veh_str:
             veh_str = "[Selected Vehicles]"
 
-        def _fmt_ded(val):
-            s = (val or "").strip().lstrip("$").strip()
-            return f"${s}" if s else "—"
+        from core.policy_limits import format_policy_limits, resolve_policy_limits
 
-        comp = _fmt_ded(p.comp_deductible)
-        coll = _fmt_ded(p.coll_deductible)
+        limits = format_policy_limits(resolve_policy_limits(p))
+        comp = limits.get("comp_deductible") or "—"
+        coll = limits.get("coll_deductible") or "—"
         holder_token = (holder_name or "").strip() or LIENHOLDER_HOLDER_PLACEHOLDER
         desc_lines.append(
             f"{holder_token} is also listed as a Loss Payee for {veh_str} "
@@ -800,10 +799,13 @@ def _safe_bulk_zip_filename(insured_name: str) -> str:
 
 
 def _default_gl_limits_choice(policy) -> str:
-    """Pick default Limits preset from policy limit text."""
+    """Pick default Limits preset from resolved coverage limits."""
+    from core.policy_limits import format_policy_limits, resolve_policy_limits
+
+    limits = format_policy_limits(resolve_policy_limits(policy))
     parts = [
-        str(policy.general_liability_limit or ""),
-        str(policy.liability_limit or ""),
+        limits.get("general_liability_limit") or "",
+        limits.get("liability_limit") or "",
     ]
     blob = " ".join(parts).lower()
     compact = re.sub(r"[\s,$]", "", blob)
@@ -850,22 +852,13 @@ def _has_meaningful_limit(value) -> bool:
 
 
 def _money_display(value, default: str = "") -> str:
+    from core.display_format import format_limit_for_pdf
+
     text = _clean_coi_text(value) or default
     if not text:
         return ""
-    if "$" in text:
-        return text
-    if re.fullmatch(r"[\d,]+(?:\.\d+)?", text):
-        compact = text.replace(",", "")
-        try:
-            if "." in compact:
-                return f"${float(compact):,.2f}"
-            return f"${int(compact):,}"
-        except ValueError:
-            pass
-    if re.search(r"\d", text):
-        return f"${text}"
-    return text
+    formatted = format_limit_for_pdf(text)
+    return formatted or text
 
 
 def _coverage_default(flag_value, *evidence_values) -> bool:
@@ -1486,14 +1479,14 @@ def _render_coverages_section(
     gl_custom_values: dict[str, str] = {}
     auto_limit = ""
     cargo_limit = ""
-    cargo_deductible = _money_display(p.cargo_deductible, default="1000")
-    comp_deductible = _money_display(p.comp_deductible)
-    coll_deductible = _money_display(p.coll_deductible)
+    cargo_deductible = _money_display(base_p_data.get("cargo_deductible"), default="1000")
+    comp_deductible = _money_display(base_p_data.get("comp_deductible"))
+    coll_deductible = _money_display(base_p_data.get("coll_deductible"))
 
     with gc1:
         ui_has_gl = st.checkbox(
             "General Liability",
-            value=_coverage_default(p.has_general_liability, p.general_liability_limit),
+            value=_coverage_default(p.has_general_liability, base_p_data.get("general_liability_limit")),
         )
         if ui_has_gl:
             gl_limits_key = f"coi_gl_limits_{p.id}"
@@ -1524,7 +1517,7 @@ def _render_coverages_section(
     with gc2:
         ui_has_auto = st.checkbox(
             "Automobile Liability",
-            value=_coverage_default(p.has_auto_liability, p.liability_limit),
+            value=_coverage_default(p.has_auto_liability, base_p_data.get("liability_limit")),
         )
         if ui_has_auto:
             auto_limit = st.text_input(
@@ -1536,7 +1529,7 @@ def _render_coverages_section(
         cargo_disabled = coi_type == "Lienholder"
         ui_has_cargo = st.checkbox(
             "Motor Truck Cargo",
-            value=_has_meaningful_limit(p.cargo_limit) and not cargo_disabled,
+            value=_has_meaningful_limit(base_p_data.get("cargo_limit")) and not cargo_disabled,
             disabled=cargo_disabled,
             help=(
                 "Disabled for Lienholder COIs — the Other Policy box is reused for Comp/Coll deductibles."
@@ -1547,7 +1540,7 @@ def _render_coverages_section(
         if ui_has_cargo and not cargo_disabled:
             cargo_limit = st.text_input(
                 "Cargo limit",
-                value=_money_display(p.cargo_limit),
+                value=_money_display(base_p_data.get("cargo_limit")),
                 key=f"coi_cargo_limit_{p.id}",
             )
             cargo_deductible = st.text_input(

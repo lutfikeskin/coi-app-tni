@@ -122,7 +122,7 @@ def get_vehicle_model_for_display(vehicle):
     return format_vehicle_model_for_display(nhtsa_data.get("Model"))
 
 
-def refine_vehicle_type(year, make, model, vin, extracted_type=None, extracted_chassis=None, extracted_body=None, gvw=None):
+def refine_vehicle_type(year, make, model, vin, extracted_type=None, extracted_chassis=None, extracted_body=None, gvw=None, *, skip_nhtsa: bool = False):
     """
     Refines the vehicle type based on a two-layer Chassis + Body model.
     Prioritizes NHTSA values if available, falls back to keyword matching.
@@ -154,7 +154,7 @@ def refine_vehicle_type(year, make, model, vin, extracted_type=None, extracted_c
             gvw_int = 0
     
     # --- 0a. Try NHTSA Decoding (The Gold Standard) ---
-    nhtsa_data = decode_vin_nhtsa(vin)
+    nhtsa_data = None if skip_nhtsa else decode_vin_nhtsa(vin)
     
     nhtsa_gvwr = 0
     if nhtsa_data:

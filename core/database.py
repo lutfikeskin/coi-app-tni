@@ -219,10 +219,6 @@ class Policy(Base):
     premium = Column(String) # Keeping as string to handle currency symbols if needed, or extract as float later
     state = Column(String)
     financial_responsibility_name = Column(String)
-    liability_limit = Column(String)
-    cargo_limit = Column(String)
-    cargo_deductible = Column(String) # New
-    general_liability_limit = Column(String) # New
     has_full_collision = Column(Boolean)
     
     # Classification Metadata
@@ -234,12 +230,7 @@ class Policy(Base):
     has_general_liability = Column(Boolean, default=True) # New
     has_auto_liability = Column(Boolean, default=True) # New
     
-    # Expanded Coverage Summaries
-    um_uim_limit = Column(String)
-    med_pay_limit = Column(String)
-    pip_limit = Column(String)
-    comp_deductible = Column(String)
-    coll_deductible = Column(String)
+    # Expanded Coverage Summaries (flags only; amounts on coverages table)
 
     status = Column(String, default='Active') # New Status Field
     policy_status = Column(String, default='active')
@@ -377,6 +368,7 @@ class Coverage(Base):
     limit_property_damage = Column(Integer, nullable=True) # Maps to per_occurrence for PD
     
     deductible = Column(Integer, nullable=True)
+    limit_descriptor = Column(String, nullable=True)
 
     policy = relationship("Policy", back_populates="coverages")
     vehicle = relationship("Vehicle", back_populates="coverages")
@@ -460,6 +452,11 @@ def init_db(db_name="insurance_data.db"):
                         "ON app_users (google_subject)"
                     )
                 )
+        if "coverages" in insp.get_table_names():
+            coverage_cols = {c["name"] for c in insp.get_columns("coverages")}
+            if "limit_descriptor" not in coverage_cols:
+                with engine.begin() as conn:
+                    conn.execute(text("ALTER TABLE coverages ADD COLUMN limit_descriptor VARCHAR"))
     return engine
 
 def get_session(engine):

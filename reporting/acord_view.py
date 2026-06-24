@@ -43,6 +43,14 @@ def _compute_um_stacked_effective_limit(
     return None
 
 
+def _liability_limit_from_coverages(coverages: list[dict[str, Any]]) -> str | None:
+    from core.coverage_ontology import summarize_auto_liability
+    from core.display_format import format_liability_summary
+
+    structured = summarize_auto_liability(coverages)
+    return format_liability_summary(structured)
+
+
 def build_acord_view(policy_dict: dict) -> dict:
     payload = _safe_dict(policy_dict)
     policy = _safe_dict(payload.get("policy"))
@@ -83,7 +91,7 @@ def build_acord_view(policy_dict: dict) -> dict:
     acord_25_automobile_liability = {
         "insurer_affording_coverage": insurer,
         "um_stacked_effective": policy_ontology.get("um_stacked_effective_limit"),
-        "liability_limit": policy.get("liability_limit"),
+        "liability_limit": _liability_limit_from_coverages(coverages) or policy.get("liability_limit"),
     }
 
     return {
@@ -115,7 +123,6 @@ def build_acord_view_from_orm_policy(policy: Any) -> dict:
             "policy_number": getattr(policy, "policy_number", None),
             "effective_date": str(getattr(policy, "effective_date", "") or ""),
             "expiration_date": str(getattr(policy, "expiration_date", "") or ""),
-            "liability_limit": getattr(policy, "liability_limit", None),
             "um_stacked_effective_limit": _safe_dict(extras.get("policy_ontology")).get(
                 "um_stacked_effective_limit"
             ),
@@ -164,6 +171,7 @@ def build_acord_view_from_orm_policy(policy: Any) -> dict:
     for c in getattr(policy, "coverages", []) or []:
         code = getattr(c, "coverage_code", None)
         ont = by_code.get(code, {})
+        descriptor = getattr(c, "limit_descriptor", None) or ont.get("limit_descriptor")
         policy_payload["coverages"].append(
             {
                 "coverage_code": code,
@@ -172,6 +180,7 @@ def build_acord_view_from_orm_policy(policy: Any) -> dict:
                 "hnoa_basis": ont.get("hnoa_basis"),
                 "hnoa_attached_to": ont.get("hnoa_attached_to"),
                 "vehicle_vin": ont.get("vehicle_vin"),
+                "limit_descriptor": descriptor,
                 "limits": {
                     "per_person": getattr(c, "per_person", None),
                     "per_accident": getattr(c, "per_accident", None),
@@ -181,5 +190,9 @@ def build_acord_view_from_orm_policy(policy: Any) -> dict:
                 },
             }
         )
+
+    policy_payload["policy"]["liability_limit"] = _liability_limit_from_coverages(
+        policy_payload["coverages"]
+    )
 
     return build_acord_view(policy_payload)

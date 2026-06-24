@@ -1,6 +1,9 @@
 import pandas as pd
 import io
 
+from core.display_format import format_coverage_limit
+
+
 def create_excel_report(policies_data):
     """
     Converts a list of policy dictionaries (including nested vehicles, coverages, drivers)
@@ -29,6 +32,8 @@ def create_excel_report(policies_data):
         for c in entry.get('coverages', []):
             c_copy = c.copy()
             c_copy['policy_number'] = policy_num
+            if 'limit_display' not in c_copy:
+                c_copy['limit_display'] = format_coverage_limit(c_copy)
             coverages_list.append(c_copy)
             
         for d in entry.get('drivers', []):
@@ -46,9 +51,9 @@ def create_excel_report(policies_data):
     ]
     VEHICLE_COLUMNS = ["year", "make", "model", "vin", "gvw", "type", "chassis", "body", "policy_number"]
     COVERAGE_COLUMNS = [
-        "policy_number", "type", "coverage_code", "family", 
-        "per_person", "per_accident", "per_occurrence", 
-        "combined_single_limit", "aggregate", "deductible"
+        "policy_number", "type", "coverage_code", "family",
+        "per_person", "per_accident", "per_occurrence",
+        "combined_single_limit", "aggregate", "deductible", "limit_display",
     ]
     DRIVER_COLUMNS = ["full_name", "license_number", "is_excluded", "policy_number"]
 

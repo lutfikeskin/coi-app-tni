@@ -21,7 +21,10 @@ def _to_int(value: Any) -> Optional[int]:
     if not s:
         return None
     mult = 1
-    if s.endswith("m"):
+    if s.endswith("b"):
+        mult = 1_000_000_000
+        s = s[:-1]
+    elif s.endswith("m"):
         mult = 1_000_000
         s = s[:-1]
     elif s.endswith("k"):
