@@ -12,9 +12,6 @@ class HistoryService:
         'effective_date': 'effective_date',
         'expiration_date': 'expiration_date',
         'premium': 'premium',
-        'has_full_collision': 'has_full_collision',
-        'has_general_liability': 'has_general_liability',
-        'has_auto_liability': 'has_auto_liability',
         'insured_name': 'insured_name',
         'business_name': 'business_name',
         'insured_address': 'insured_address',
@@ -131,6 +128,7 @@ class HistoryService:
                 self._sig_value(coverage.get("combined_single_limit") if coverage.get("combined_single_limit") is not None else limits.get("combined_single_limit")),
                 self._sig_value(coverage.get("aggregate") if coverage.get("aggregate") is not None else limits.get("aggregate")),
                 self._sig_value(coverage.get("deductible")),
+                self._sig_value(coverage.get("limit_descriptor")),
             )
         vehicle = getattr(coverage, "vehicle", None)
         return (
@@ -144,6 +142,7 @@ class HistoryService:
             self._sig_value(getattr(coverage, "combined_single_limit", None)),
             self._sig_value(getattr(coverage, "aggregate", None)),
             self._sig_value(getattr(coverage, "deductible", None)),
+            self._sig_value(getattr(coverage, "limit_descriptor", None)),
         )
 
     def _additional_interest_sig(self, interest):

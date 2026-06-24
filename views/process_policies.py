@@ -878,9 +878,8 @@ def page_process_policies(api_key):
             m_coll = n5.text_input("Coll Ded")
             
             f1, f2, f3 = st.columns(3)
-            m_gl = f1.checkbox("Has General Liabilities", value=True)
-            m_auto = f2.checkbox("Has Auto Liabilities", value=True)
-            m_has_collision = f3.checkbox("Has Full Collision", value=False)
+            with f1:
+                st.caption("Coverage flags are derived from coverages on save.")
             
             st.markdown("*Required Fields")
             submitted_manual = st.form_submit_button("💾 Save Manual Policy", type="primary", width='stretch')
@@ -917,9 +916,6 @@ def page_process_policies(api_key):
                             "pip_limit": m_pip,
                             "comp_deductible": m_comp,
                             "coll_deductible": m_coll,
-                            "has_general_liability": m_gl,
-                            "has_auto_liability": m_auto,
-                            "has_full_collision": m_has_collision,
                             "policy_type": m_type,
                             "account_type": acc_type,
                             "classification_confidence": m_conf,
@@ -1278,8 +1274,10 @@ def page_process_policies(api_key):
             r_comp = rc4.text_input("Comp Ded", value=limit_display.get("comp_deductible") or p.get("comp_deductible", ""))
             r_coll = rc5.text_input("Coll Ded", value=limit_display.get("coll_deductible") or p.get("coll_deductible", ""))
             
-            r_gl = st.checkbox("Has GL", value=bool(p.get('has_general_liability')))
-            r_auto = st.checkbox("Has Auto", value=bool(p.get('has_auto_liability')))
+            st.caption(
+                f"Has GL: {'Yes' if limit_display.get('has_general_liability') else 'No'} | "
+                f"Has Auto: {'Yes' if limit_display.get('has_auto_liability') else 'No'}"
+            )
             r_status = st.selectbox("Status", ["Active", "Pending", "Quote", "Expired"], index=0)
 
             st.divider()
@@ -1516,14 +1514,20 @@ def page_process_policies(api_key):
                     "insured_city": r_ins_city,
                     "insured_state_code": r_ins_state,
                     "insured_zip": r_ins_zip,
-                    "has_general_liability": r_gl,
-                    "has_auto_liability": r_auto,
+                    "liability_limit": r_liab,
+                    "general_liability_limit": r_gl_limit,
+                    "cargo_limit": r_cargo,
+                    "cargo_deductible": r_cargo_ded,
+                    "um_uim_limit": r_um,
+                    "med_pay_limit": r_med,
+                    "pip_limit": r_pip,
+                    "comp_deductible": r_comp,
+                    "coll_deductible": r_coll,
                     "account_type": p.get("account_type"),
                     "document_type": document_type,
                     "premium": r_premium,
                     "business_name": p.get("business_name"),
                     "financial_responsibility_name": p.get("financial_responsibility_name"),
-                    "has_full_collision": p.get("has_full_collision"),
                     "status": r_status,
                     "field_confidences": confidence_map,
                 }
@@ -1532,25 +1536,7 @@ def page_process_policies(api_key):
             review_extraction_result["vehicles"] = _dataframe_to_record_list(edited_v)
             review_extraction_result["drivers"] = _dataframe_to_record_list(edited_d)
             edited_covs = _coverages_from_editor_rows(c_data, edited_c)
-            flat_backfill = {
-                "liability_limit": r_liab,
-                "general_liability_limit": r_gl_limit,
-                "cargo_limit": r_cargo,
-                "cargo_deductible": r_cargo_ded,
-                "um_uim_limit": r_um,
-                "med_pay_limit": r_med,
-                "pip_limit": r_pip,
-                "comp_deductible": r_comp,
-                "coll_deductible": r_coll,
-                "policy_type": pol_save.get("policy_type") or p.get("policy_type"),
-            }
-            from modules.extraction.coverage_backfill import upsert_coverages_from_flat_limits
-
-            review_extraction_result["coverages"] = upsert_coverages_from_flat_limits(
-                edited_covs,
-                flat_backfill,
-                flat_backfill.get("policy_type"),
-            )
+            review_extraction_result["coverages"] = edited_covs
             review_extraction_result["additional_interests"] = _dataframe_to_record_list(edited_ai)
             review_extraction_result["_review_confirm_customer_id"] = st.session_state.get(confirm_key)
             review_extraction_result["_review_commercial_owner_name"] = (

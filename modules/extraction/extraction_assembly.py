@@ -20,7 +20,7 @@ from utils.vehicle_utils import refine_vehicle_type
 from .extraction_types import ExtractionContext
 from .extraction_response import clean_coverage_zeros
 from .pdf_ops import PdfProcessor
-from .coverage_backfill import backfill_coverages_from_flat_limits
+from .coverage_backfill import synthesize_missing_coverages
 
 
 def apply_auto_liability_rules(coverages, policy_type):
@@ -166,7 +166,7 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
     # the same data. Skipped for coi_summary because per-policy backfill
     # happens later in the save flow (one shared coverages[] vs many policies).
     if ctx.usage_metadata.get("policy_data_source") != "coi_summary":
-        synthesized = backfill_coverages_from_flat_limits(
+        synthesized = synthesize_missing_coverages(
             existing=final["coverages"],
             flat=final["policy"],
             policy_type=ctx.policy_type,
@@ -183,9 +183,6 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
 
     enrich_statutory_policy_display(final)
 
-    final["policy"]["has_full_collision"] = any(
-        c.get("family") == "physical_damage" for c in final["coverages"]
-    )
     final["audits"]["premium"] = audit_premium_vs_fleet(
         premium_str=final["policy"].get("premium"),
         vehicle_count=len(final["vehicles"]),

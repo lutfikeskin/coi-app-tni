@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Optional
 
 from core.coverage_ontology import format_liability_limit
@@ -112,8 +113,6 @@ def format_um_uim_summary(text: str | None) -> str | None:
 
 def format_limit_for_pdf(value: Any) -> str:
     """Normalize limit text for ACORD PDF fields (preserves K/M/B suffix tokens)."""
-    import re
-
     if value is None:
         return ""
     text = str(value).strip()

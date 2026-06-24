@@ -7,6 +7,11 @@ from core.coverage_ontology import COVERAGE_REGISTRY
 from core.logger import logger
 
 
+def coerce_limit_int(value: Any) -> Optional[int]:
+    """Public integer coercion for coverage limit amounts."""
+    return _to_int(value)
+
+
 def _to_int(value: Any) -> Optional[int]:
     """Best-effort integer coercion for numeric-like coverage values."""
     if value is None:

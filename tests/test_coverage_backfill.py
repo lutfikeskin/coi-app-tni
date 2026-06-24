@@ -1,4 +1,4 @@
-"""Tests for coverage backfill and flat-limit upsert helpers."""
+"""Tests for coverage backfill and flat-limit merge helpers."""
 
 import importlib.util
 from pathlib import Path
@@ -36,18 +36,18 @@ def test_parse_split_liability_um():
     assert rows[0]["family"] == "uninsured_motorist"
 
 
-def test_backfill_um_csl_vs_split():
+def test_synthesize_um_csl_vs_split():
     cb = _load_coverage_backfill()
-    csl = cb.backfill_coverages_from_flat_limits([], {"um_uim_limit": "1000000"}, "commercial_auto")
+    csl = cb.synthesize_missing_coverages([], {"um_uim_limit": "1000000"}, "commercial_auto")
     assert csl[0]["coverage_code"] == "UM_CSL"
     assert csl[0]["limits"]["combined_single_limit"] == 1000000
 
-    split = cb.backfill_coverages_from_flat_limits([], {"um_uim_limit": "250/500"}, "commercial_auto")
+    split = cb.synthesize_missing_coverages([], {"um_uim_limit": "250/500"}, "commercial_auto")
     assert split[0]["coverage_code"] == "UM_BI"
     assert split[0]["limits"]["per_person"] == 250000
 
 
-def test_upsert_updates_existing_auto_liability():
+def test_apply_flat_limit_edits_updates_existing_auto_liability():
     cb = _load_coverage_backfill()
     existing = [
         {
@@ -56,7 +56,7 @@ def test_upsert_updates_existing_auto_liability():
             "limits": {"combined_single_limit": 500000},
         }
     ]
-    merged = cb.upsert_coverages_from_flat_limits(
+    merged = cb.apply_flat_limit_edits(
         existing,
         {"liability_limit": "1000000"},
         "commercial_auto",
@@ -65,7 +65,7 @@ def test_upsert_updates_existing_auto_liability():
     assert merged[0]["limits"]["combined_single_limit"] == 1000000
 
 
-def test_upsert_preserves_unrelated_coverage_rows():
+def test_apply_flat_limit_edits_preserves_unrelated_coverage_rows():
     cb = _load_coverage_backfill()
     existing = [
         {
@@ -79,7 +79,7 @@ def test_upsert_preserves_unrelated_coverage_rows():
             "limits": {"combined_single_limit": 500000},
         },
     ]
-    merged = cb.upsert_coverages_from_flat_limits(
+    merged = cb.apply_flat_limit_edits(
         existing,
         {"liability_limit": "1000000"},
         "commercial_auto",

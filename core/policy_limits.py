@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
 
+from core.coverage_normalization import coerce_limit_int
 from core.coverage_ontology import (
     CoverageFamily,
     summarize_auto_liability,
@@ -16,6 +17,7 @@ from core.coverage_ontology import (
     summarize_pip,
     summarize_um_uim,
 )
+from core.coverage_persistence import coverage_to_dict
 from core.display_format import (
     format_currency,
     format_deductible,
@@ -55,36 +57,6 @@ class PolicyLimitView:
     has_full_collision: bool = False
 
 
-def _coerce_int(value: Any) -> int | None:
-    if value is None or isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return int(value)
-    return None
-
-
-def coverage_to_dict(coverage: Any) -> dict:
-    if isinstance(coverage, dict):
-        return coverage
-    limits = {
-        "per_person": getattr(coverage, "per_person", None),
-        "per_accident": getattr(coverage, "per_accident", None),
-        "per_occurrence": getattr(coverage, "per_occurrence", None),
-        "combined_single_limit": getattr(coverage, "combined_single_limit", None),
-        "aggregate": getattr(coverage, "aggregate", None),
-    }
-    return {
-        "coverage_code": getattr(coverage, "coverage_code", None),
-        "family": getattr(coverage, "family", None),
-        "limit_structure": getattr(coverage, "limit_structure", None),
-        "limits": limits,
-        "deductible": getattr(coverage, "deductible", None),
-        "limit_descriptor": getattr(coverage, "limit_descriptor", None),
-    }
-
-
 def coverages_to_dict_list(policy: Any) -> list[dict]:
     rows = getattr(policy, "coverages", None) or []
     return [coverage_to_dict(c) for c in rows]
@@ -96,7 +68,7 @@ def resolve_limits_from_coverages(coverages: list) -> PolicyLimitView:
 
 
 def resolve_policy_limits(policy: Any) -> PolicyLimitView:
-    """Build a PolicyLimitView from ORM coverages, with legacy policy-column fallback."""
+    """Build a PolicyLimitView from ORM or dict coverages."""
     covs = coverages_to_dict_list(policy)
     view = PolicyLimitView()
 
@@ -124,7 +96,7 @@ def resolve_policy_limits(policy: Any) -> PolicyLimitView:
     cargo_struct = summarize_cargo(covs)
     if cargo_struct:
         view.cargo = LimitSlot(amount=cargo_struct.get("value"))
-        view.cargo_deductible = LimitSlot(deductible=_coerce_int(cargo_struct.get("deductible")))
+        view.cargo_deductible = LimitSlot(deductible=coerce_limit_int(cargo_struct.get("deductible")))
         view.has_cargo = True
 
     um_text = summarize_um_uim(covs)
@@ -136,34 +108,34 @@ def resolve_policy_limits(policy: Any) -> PolicyLimitView:
         if med_text == "Included":
             view.med_pay = LimitSlot(descriptor="Included")
         else:
-            from core.coverage_normalization import _to_int
-
-            view.med_pay = LimitSlot(amount=_to_int(med_text))
+            view.med_pay = LimitSlot(amount=coerce_limit_int(med_text))
 
     pip_text = summarize_pip(covs)
     if pip_text:
-        from core.coverage_normalization import _to_int
-
-        view.pip = LimitSlot(amount=_to_int(pip_text))
+        view.pip = LimitSlot(amount=coerce_limit_int(pip_text))
 
     phys = summarize_physical_damage(covs)
     if phys:
         comp = phys.get("comp")
         coll = phys.get("coll")
         if comp and comp != "Exists":
-            from core.coverage_normalization import _to_int
-
-            view.comp_deductible = LimitSlot(amount=_to_int(comp))
+            view.comp_deductible = LimitSlot(amount=coerce_limit_int(comp))
         elif comp == "Exists":
             view.comp_deductible = LimitSlot(descriptor="Exists")
         if coll and coll != "Exists":
-            from core.coverage_normalization import _to_int
-
-            view.coll_deductible = LimitSlot(amount=_to_int(coll))
+            view.coll_deductible = LimitSlot(amount=coerce_limit_int(coll))
         elif coll == "Exists":
             view.coll_deductible = LimitSlot(descriptor="Exists")
 
     return view
+
+
+def derive_coverage_flags(policy) -> None:
+    """Set policy has_* booleans from coverage families (single source of truth)."""
+    view = resolve_policy_limits(policy)
+    policy.has_auto_liability = view.has_auto_liability
+    policy.has_general_liability = view.has_general_liability
+    policy.has_full_collision = view.has_full_collision
 
 
 def numeric_limit_amount(slot: LimitSlot) -> float:
@@ -180,7 +152,7 @@ def numeric_limit_amount(slot: LimitSlot) -> float:
     return float(slot.amount or 0)
 
 
-def format_policy_limits(view: PolicyLimitView) -> dict[str, str]:
+def format_policy_limits(view: PolicyLimitView) -> dict[str, str | bool]:
     """Format resolved limits for COI payload and UI display."""
     auto_text = format_liability_summary(view.auto_liability.structured)
     if not auto_text and view.auto_liability.amount is not None:
@@ -216,7 +188,7 @@ def format_policy_limits(view: PolicyLimitView) -> dict[str, str]:
         "general_liability_limit": gl_text or "",
         "gl_occurrence_limit": gl_text or "",
         "cargo_limit": cargo_text,
-        "cargo_deductible": cargo_ded_text or "$1,000",
+        "cargo_deductible": cargo_ded_text,
         "um_uim_limit": um_text,
         "med_pay_limit": med_text,
         "pip_limit": pip_text,

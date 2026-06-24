@@ -96,3 +96,59 @@ def test_resolve_med_pay_from_orm_limit_descriptor():
     view = resolve_policy_limits(policy)
     formatted = format_policy_limits(view)
     assert formatted["med_pay_limit"] == "Included"
+
+
+def test_derive_coverage_flags_from_families():
+    from core.policy_limits import derive_coverage_flags
+
+    policy = SimpleNamespace(
+        coverages=[
+            _coverage(
+                coverage_code="AUTO_LIAB_CSL",
+                family="auto_liability",
+                combined_single_limit=1000000,
+            ),
+            _coverage(
+                coverage_code="COLL",
+                family="physical_damage",
+                deductible=1000,
+            ),
+        ],
+        has_auto_liability=False,
+        has_general_liability=True,
+        has_full_collision=False,
+    )
+    derive_coverage_flags(policy)
+    assert policy.has_auto_liability is True
+    assert policy.has_general_liability is False
+    assert policy.has_full_collision is True
+
+
+def test_coi_payload_flags_from_coverages():
+    from core.coi_payload import COIService
+
+    policy = SimpleNamespace(
+        carrier_name="Test Carrier",
+        underwriter_name=None,
+        naic_number=None,
+        policy_number="P-FLAGS",
+        effective_date=None,
+        expiration_date=None,
+        insured_name="Insured",
+        insured_address=None,
+        insured_city=None,
+        insured_state_code=None,
+        insured_zip=None,
+        coverages=[
+            _coverage(
+                coverage_code="AUTO_LIAB_CSL",
+                family="auto_liability",
+                combined_single_limit=1000000,
+            )
+        ],
+        has_auto_liability=False,
+        has_general_liability=False,
+    )
+    payload = COIService.build_generation_payload(policy)
+    assert payload["has_auto_liability"] is True
+    assert payload["has_general_liability"] is False

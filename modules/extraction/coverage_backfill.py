@@ -1,14 +1,8 @@
-"""Synthesize Coverage entries from flat policy limit fields.
-
-Belt-and-braces for the LLM: when the structured `coverages[]` array is
-under-reported but `policy.{liability_limit, cargo_limit, ...}` flat fields
-are populated, derive the missing rows so review screen, DB, and COI
-generation see the same data.
-"""
+"""Synthesize Coverage entries from flat policy limit fields."""
 
 import re
 
-from core.coverage_normalization import _to_int
+from core.coverage_normalization import coerce_limit_int
 
 _AUTO_LIAB_CODES = frozenset({"AUTO_LIAB_BI", "AUTO_LIAB_CSL", "AUTO_LIAB_PD"})
 _UM_CODES = frozenset({"UM_BI", "UM_CSL", "UM_PD", "UIM_BI", "UIM_CSL", "UIM_PD"})
@@ -27,7 +21,7 @@ def _parse_split_liability(value, *, bi_code: str = "AUTO_LIAB_BI", pd_code: str
         part = part.strip()
         if not part or not re.search(r"\d", part):
             continue
-        n = _to_int(part)
+        n = coerce_limit_int(part)
         if n is None:
             continue
         if n < 1000:
@@ -79,30 +73,9 @@ def _merge_backfill_row(existing: list[dict], row: dict) -> list[dict]:
     return merged
 
 
-def upsert_coverages_from_flat_limits(existing: list, flat: dict, policy_type: str) -> list:
-    """Merge flat policy limit strings into an existing coverages list."""
-    targets = backfill_coverages_from_flat_limits(
-        existing or [], flat, policy_type, ignore_existing=True
-    )
-    merged = [dict(c) for c in (existing or []) if isinstance(c, dict)]
-    for row in targets:
-        merged = _merge_backfill_row(merged, row)
-    return merged
-
-
-def backfill_coverages_from_flat_limits(existing, flat, policy_type, *, ignore_existing: bool = False):
-    """Return Coverage entries derivable from flat policy fields.
-
-    `existing` is the current coverages list (untouched), `flat` is a dict-like
-    object exposing `liability_limit`, `cargo_limit`, `um_uim_limit`, etc.
-    Each returned entry carries `_backfill_source`; the caller pops it before
-    persisting and uses it for the audit trail.
-
-    When `ignore_existing` is True (review-save upsert), derive all flat targets
-    even if matching coverage codes are already present.
-    """
+def _derive_flat_targets(existing: list, flat: dict, policy_type: str, *, skip_existing_codes: bool) -> list[dict]:
     have_codes = set()
-    if not ignore_existing:
+    if skip_existing_codes:
         have_codes = {
             c.get("coverage_code")
             for c in (existing or [])
@@ -110,14 +83,13 @@ def backfill_coverages_from_flat_limits(existing, flat, policy_type, *, ignore_e
         }
     out = []
 
-    # liability_limit -> AUTO_LIAB_CSL or split BI/PD
     if not _AUTO_LIAB_CODES.intersection(have_codes):
         raw_liab = flat.get("liability_limit")
         split_rows = _parse_split_liability(raw_liab)
         if split_rows:
             out.extend(split_rows)
         else:
-            amt = _to_int(raw_liab)
+            amt = coerce_limit_int(raw_liab)
             if amt:
                 out.append({
                     "coverage_code": "AUTO_LIAB_CSL",
@@ -127,10 +99,9 @@ def backfill_coverages_from_flat_limits(existing, flat, policy_type, *, ignore_e
                     "_backfill_source": "policy.liability_limit",
                 })
 
-    # cargo_limit / cargo_deductible -> CARGO_LEGAL_LIAB
     if "CARGO_LEGAL_LIAB" not in have_codes and "CARGO" not in have_codes:
-        cargo_amt = _to_int(flat.get("cargo_limit"))
-        cargo_ded = _to_int(flat.get("cargo_deductible"))
+        cargo_amt = coerce_limit_int(flat.get("cargo_limit"))
+        cargo_ded = coerce_limit_int(flat.get("cargo_deductible"))
         if cargo_amt or cargo_ded is not None:
             out.append({
                 "coverage_code": "CARGO_LEGAL_LIAB",
@@ -140,7 +111,6 @@ def backfill_coverages_from_flat_limits(existing, flat, policy_type, *, ignore_e
                 "_backfill_source": "policy.cargo_limit",
             })
 
-    # um_uim_limit -> UM_CSL or UM_BI split
     if not _UM_CODES.intersection(have_codes):
         raw_um = flat.get("um_uim_limit")
         um_split = _parse_split_liability(
@@ -152,7 +122,7 @@ def backfill_coverages_from_flat_limits(existing, flat, policy_type, *, ignore_e
         if um_split:
             out.extend(um_split)
         else:
-            amt = _to_int(raw_um)
+            amt = coerce_limit_int(raw_um)
             if amt:
                 out.append({
                     "coverage_code": "UM_CSL",
@@ -162,10 +132,9 @@ def backfill_coverages_from_flat_limits(existing, flat, policy_type, *, ignore_e
                     "_backfill_source": "policy.um_uim_limit",
                 })
 
-    # med_pay_limit -> MED_PAY (also captures "Included")
     if "MED_PAY" not in have_codes:
         v = flat.get("med_pay_limit")
-        amt = _to_int(v)
+        amt = coerce_limit_int(v)
         v_str = (str(v).strip().lower() if v is not None else "")
         if amt or v_str == "included":
             entry = {
@@ -178,9 +147,8 @@ def backfill_coverages_from_flat_limits(existing, flat, policy_type, *, ignore_e
                 entry["limit_descriptor"] = "Included"
             out.append(entry)
 
-    # pip_limit -> PIP
     if "PIP" not in have_codes:
-        amt = _to_int(flat.get("pip_limit"))
+        amt = coerce_limit_int(flat.get("pip_limit"))
         if amt:
             out.append({
                 "coverage_code": "PIP",
@@ -189,9 +157,8 @@ def backfill_coverages_from_flat_limits(existing, flat, policy_type, *, ignore_e
                 "_backfill_source": "policy.pip_limit",
             })
 
-    # comp_deductible -> COMP, coll_deductible -> COLL (deductible-only rows)
     if "COMP" not in have_codes:
-        ded = _to_int(flat.get("comp_deductible"))
+        ded = coerce_limit_int(flat.get("comp_deductible"))
         if ded is not None:
             out.append({
                 "coverage_code": "COMP",
@@ -201,7 +168,7 @@ def backfill_coverages_from_flat_limits(existing, flat, policy_type, *, ignore_e
                 "_backfill_source": "policy.comp_deductible",
             })
     if "COLL" not in have_codes:
-        ded = _to_int(flat.get("coll_deductible"))
+        ded = coerce_limit_int(flat.get("coll_deductible"))
         if ded is not None:
             out.append({
                 "coverage_code": "COLL",
@@ -211,12 +178,11 @@ def backfill_coverages_from_flat_limits(existing, flat, policy_type, *, ignore_e
                 "_backfill_source": "policy.coll_deductible",
             })
 
-    # general_liability_limit -> GL_OCCURRENCE
     gl_eligible = policy_type in ("general_liability", "commercial_package", "bop") or (
         policy_type == "commercial_auto" and flat.get("general_liability_limit")
     )
     if gl_eligible and "GL_OCCURRENCE" not in have_codes:
-        amt = _to_int(flat.get("general_liability_limit"))
+        amt = coerce_limit_int(flat.get("general_liability_limit"))
         if amt:
             out.append({
                 "coverage_code": "GL_OCCURRENCE",
@@ -226,3 +192,17 @@ def backfill_coverages_from_flat_limits(existing, flat, policy_type, *, ignore_e
             })
 
     return out
+
+
+def synthesize_missing_coverages(existing, flat, policy_type) -> list:
+    """Return missing Coverage entries derivable from flat policy fields."""
+    return _derive_flat_targets(existing, flat, policy_type, skip_existing_codes=True)
+
+
+def apply_flat_limit_edits(existing: list, flat: dict, policy_type: str) -> list:
+    """Merge flat policy limit strings into an existing coverages list."""
+    targets = _derive_flat_targets(existing, flat, policy_type, skip_existing_codes=False)
+    merged = [dict(c) for c in (existing or []) if isinstance(c, dict)]
+    for row in targets:
+        merged = _merge_backfill_row(merged, row)
+    return merged

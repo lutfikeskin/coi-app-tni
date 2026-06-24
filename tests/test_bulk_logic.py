@@ -545,26 +545,3 @@ def test_nullish_limits_and_slash_emails_are_normalized():
 
     url = _build_gmail_compose_url("Insured", "one@example.com / two@example.com;three@example.com")
     assert "to=one%40example.com%2Ctwo%40example.com%2Cthree%40example.com" in url
-
-
-def test_build_generation_payload_orm_flags_without_coverages():
-    policy = SimpleNamespace(
-        carrier_name="Test Carrier",
-        underwriter_name=None,
-        naic_number=None,
-        policy_number="P-FLAGS",
-        effective_date=None,
-        expiration_date=None,
-        insured_name="Insured",
-        insured_address=None,
-        insured_city=None,
-        insured_state_code=None,
-        insured_zip=None,
-        coverages=[],
-        has_auto_liability=True,
-        has_general_liability=True,
-        has_cargo=False,
-    )
-    payload = COIService.build_generation_payload(policy)
-    assert payload["has_auto_liability"] is True
-    assert payload["has_general_liability"] is True

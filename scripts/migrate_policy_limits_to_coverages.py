@@ -15,10 +15,12 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from core.database import Coverage, Policy, init_db  # noqa: E402
-from core.coverage_normalization import _to_int  # noqa: E402
-from modules.extraction.coverage_backfill import backfill_coverages_from_flat_limits  # noqa: E402
+from core.coverage_persistence import append_coverage_from_dict, coverage_to_dict  # noqa: E402
+from core.database import Policy, init_db  # noqa: E402
+from core.policy_limits import derive_coverage_flags  # noqa: E402
+from modules.extraction.coverage_backfill import synthesize_missing_coverages  # noqa: E402
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker  # noqa: E402
 
 
@@ -45,42 +47,11 @@ def _policy_flat_dict(session, policy: Policy) -> dict:
         ).mappings().first()
         if row:
             return dict(row)
-    except Exception:
-        pass
+    except OperationalError:
+        return {col: None for col in LEGACY_FLAT_COLUMNS}
+    except Exception as exc:
+        raise RuntimeError(f"Failed to read legacy limit columns for policy {policy.id}") from exc
     return {col: None for col in LEGACY_FLAT_COLUMNS}
-
-
-def _coverage_dict(c: Coverage) -> dict:
-    return {
-        "coverage_code": c.coverage_code,
-        "family": c.family,
-        "limits": {
-            "per_person": c.per_person,
-            "per_accident": c.per_accident,
-            "per_occurrence": c.per_occurrence,
-            "combined_single_limit": c.combined_single_limit,
-            "aggregate": c.aggregate,
-        },
-        "deductible": c.deductible,
-    }
-
-
-def _append_coverage(policy: Policy, entry: dict) -> Coverage:
-    limits = entry.get("limits") or {}
-    cov = Coverage(
-        type=entry.get("display_name"),
-        coverage_code=entry.get("coverage_code"),
-        family=entry.get("family"),
-        per_person=_to_int(limits.get("per_person")),
-        per_accident=_to_int(limits.get("per_accident")),
-        per_occurrence=_to_int(limits.get("per_occurrence")),
-        combined_single_limit=_to_int(limits.get("combined_single_limit")),
-        aggregate=_to_int(limits.get("aggregate")),
-        deductible=_to_int(entry.get("deductible")),
-        limit_descriptor=entry.get("limit_descriptor"),
-    )
-    policy.coverages.append(cov)
-    return cov
 
 
 def migrate_policy(session, policy: Policy, apply: bool) -> dict:
@@ -108,8 +79,8 @@ def migrate_policy(session, policy: Policy, apply: bool) -> dict:
         result["action"] = "ok_existing"
         return result
 
-    synth = backfill_coverages_from_flat_limits(
-        existing=[_coverage_dict(c) for c in policy.coverages],
+    synth = synthesize_missing_coverages(
+        existing=[coverage_to_dict(c) for c in policy.coverages],
         flat=flat,
         policy_type=policy.policy_type,
     )
@@ -127,13 +98,8 @@ def migrate_policy(session, policy: Policy, apply: bool) -> dict:
     if apply:
         for entry in new_entries:
             entry.pop("_backfill_source", None)
-            _append_coverage(policy, entry)
-        policy.has_auto_liability = policy.has_auto_liability or any(
-            c.family == "auto_liability" for c in policy.coverages
-        )
-        policy.has_general_liability = policy.has_general_liability or any(
-            c.family == "general_liability" for c in policy.coverages
-        )
+            append_coverage_from_dict(policy, entry, {})
+        derive_coverage_flags(policy)
 
     return result
 

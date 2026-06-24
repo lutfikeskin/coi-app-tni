@@ -56,11 +56,10 @@ def edit_policy_dialog(policy, service: PolicyService):
             new_zip = c3.text_input("Zip", value=policy.insured_zip if policy.insured_zip else "")
 
             st.divider()
-            st.write("⚙️ Coverage Flags")
-            cf1, cf2, cf3 = st.columns(3)
-            new_coll = cf1.checkbox("Full Collision", value=policy.has_full_collision)
-            new_gl = cf2.checkbox("General Liability", value=policy.has_general_liability)
-            new_auto = cf3.checkbox("Auto Liability", value=policy.has_auto_liability)
+            st.write("Coverage flags (derived from coverages)")
+            st.text(f"Full Collision: {'Yes' if limit_display.get('has_full_collision') else 'No'}")
+            st.text(f"General Liability: {'Yes' if limit_display.get('has_general_liability') else 'No'}")
+            st.text(f"Auto Liability: {'Yes' if limit_display.get('has_auto_liability') else 'No'}")
 
             st.markdown("<br>", unsafe_allow_html=True)
             st.warning("⚠️ **Warning**: Saving details only updates the fields above. Vehicles/Drivers are not affected.")
@@ -81,9 +80,6 @@ def edit_policy_dialog(policy, service: PolicyService):
                     "insured_city": new_city,
                     "insured_state_code": new_state,
                     "insured_zip": new_zip,
-                    "has_full_collision": new_coll,
-                    "has_general_liability": new_gl,
-                    "has_auto_liability": new_auto,
                     "policy_type": new_type,
                     "classification_confidence": new_conf,
                     "status": new_status
