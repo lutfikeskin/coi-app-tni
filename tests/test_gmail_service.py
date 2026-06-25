@@ -266,6 +266,23 @@ def test_create_draft_body_includes_deterministic_operation_headers():
     assert message["Message-ID"] == message_id
 
 
+def test_create_draft_body_keeps_mime_lines_within_limit():
+    operation_uuid = "11111111-1111-1111-1111-111111111111"
+    body = create_draft_body(
+        sender_email="agent@example.com",
+        to="holder@example.com",
+        subject="COI " + "Long Subject " * 40,
+        body_text="Attached\n" + "Long body " * 200,
+        attachment_bytes=b"%PDF-1.4 test",
+        attachment_filename="COI-" + ("long-name-" * 30) + ".pdf",
+        operation_uuid=operation_uuid,
+        message_id_header=f"<coi-{operation_uuid}@insurance-doc-platform.local>",
+    )
+    message_bytes = base64.urlsafe_b64decode(body["message"]["raw"].encode("utf-8"))
+
+    assert all(len(line) <= 998 for line in message_bytes.splitlines())
+
+
 def test_create_gmail_draft_returns_existing_match_without_create(monkeypatch):
     service = MagicMock()
     drafts = service.users.return_value.drafts.return_value

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from core.coverage_ontology import COVERAGE_REGISTRY, validate_coverage
 from modules.extraction import process_pdf
 from accuracy_config import (
     CARRIER_FIELD_WEIGHTS,
@@ -12,13 +13,16 @@ from accuracy_config import (
 )
 
 DATA_DIR = Path("tests/data")
-LIMIT_FIELDS = (
-    "per_person",
-    "per_accident",
-    "per_occurrence",
-    "combined_single_limit",
-    "aggregate",
+LIMIT_FIELDS = tuple(
+    sorted(
+        {
+            field
+            for coverage in COVERAGE_REGISTRY.values()
+            for field in coverage.get("allowed_limits", [])
+        }
+    )
 )
+COVERAGE_IDENTITY_FIELDS = ("coverage_code", "vehicle_vin", "hnoa_basis", "hnoa_attached_to")
 
 
 def get_golden_pairs():
@@ -61,9 +65,47 @@ def _coverage_by_code(rows):
     }
 
 
+def _coverage_identity(row):
+    return tuple(row.get(field) for field in COVERAGE_IDENTITY_FIELDS)
+
+
+def _has_specific_coverage_identity(row):
+    return any(row.get(field) is not None for field in COVERAGE_IDENTITY_FIELDS[1:])
+
+
+def _find_matching_coverage(extracted_rows, golden_row):
+    code = golden_row.get("coverage_code")
+    candidates = [
+        row
+        for row in (extracted_rows or [])
+        if isinstance(row, dict) and row.get("coverage_code") == code
+    ]
+    if not candidates:
+        return None, f"missing from extraction"
+
+    golden_identity = _coverage_identity(golden_row)
+    exact = [row for row in candidates if _coverage_identity(row) == golden_identity]
+    if exact:
+        return exact[0], None
+    if _has_specific_coverage_identity(golden_row):
+        return None, f"identity mismatch for {golden_identity!r}"
+    if len(candidates) == 1:
+        return candidates[0], None
+
+    return None, f"ambiguous match for identity {golden_identity!r}"
+
+
 def _limit_value(row, field):
     limits = row.get("limits") if isinstance(row.get("limits"), dict) else {}
     return limits.get(field)
+
+
+def _coverage_limit_fields(row):
+    code = row.get("coverage_code")
+    if code in COVERAGE_REGISTRY:
+        return tuple(COVERAGE_REGISTRY[code].get("allowed_limits", []))
+    limits = row.get("limits") if isinstance(row.get("limits"), dict) else {}
+    return tuple(field for field in LIMIT_FIELDS if limits.get(field) is not None)
 
 
 def compare_coverage_limits(extracted, golden):
@@ -72,18 +114,18 @@ def compare_coverage_limits(extracted, golden):
     if not golden_coverages:
         return errors
 
-    extracted_by_code = _coverage_by_code(extracted.get("coverages") or [])
+    extracted_coverages = extracted.get("coverages") or []
     for golden_row in golden_coverages:
         if not isinstance(golden_row, dict):
             continue
         code = golden_row.get("coverage_code")
         if not code:
             continue
-        extracted_row = extracted_by_code.get(code)
+        extracted_row, match_error = _find_matching_coverage(extracted_coverages, golden_row)
         if not extracted_row:
-            errors.append(f"CRITICAL coverage {code}: missing from extraction")
+            errors.append(f"CRITICAL coverage {code}: {match_error}")
             continue
-        for field in LIMIT_FIELDS:
+        for field in _coverage_limit_fields(golden_row):
             expected = _limit_value(golden_row, field)
             if expected is None:
                 continue
@@ -92,10 +134,18 @@ def compare_coverage_limits(extracted, golden):
                 errors.append(
                     f"CRITICAL coverage {code}.{field}: expected {expected!r} got {actual!r}"
                 )
+        expected_deductible = golden_row.get("deductible")
+        if expected_deductible is not None:
+            actual_deductible = extracted_row.get("deductible")
+            if actual_deductible != expected_deductible:
+                errors.append(
+                    f"CRITICAL coverage {code}.deductible: expected {expected_deductible!r} got {actual_deductible!r}"
+                )
     return errors
 
 
 def compare_extraction(extracted, golden):
+    """Compare flat display policy fields leniently and structured coverage amounts strictly."""
     config = get_carrier_config(golden)
     critical_errors = []
     warnings = []
@@ -197,6 +247,9 @@ def test_golden_coverage_limits_are_normalized():
                 assert row.get("coverage_code"), f"{json_path}: coverages[{index}] missing coverage_code"
                 assert row.get("family"), f"{json_path}: {row.get('coverage_code')} missing family"
                 assert row.get("limit_structure"), f"{json_path}: {row.get('coverage_code')} missing limit_structure"
+                if row.get("coverage_code") in COVERAGE_REGISTRY:
+                    valid, reason = validate_coverage(row)
+                    assert valid, f"{json_path}: {reason}"
 
 
 def test_compare_extraction_reports_coverage_limit_mismatches():
@@ -204,10 +257,11 @@ def test_compare_extraction_reports_coverage_limit_mismatches():
         "policy": {},
         "coverages": [
             {
-                "coverage_code": "AUTO_LIAB_CSL",
-                "family": "auto_liability",
-                "limit_structure": "csl",
-                "limits": {"combined_single_limit": 1000000},
+                "coverage_code": "CARGO_LEGAL_LIAB",
+                "family": "cargo",
+                "limit_structure": "per_occurrence",
+                "limits": {"per_occurrence": 100000},
+                "deductible": 1000,
             }
         ],
     }
@@ -215,10 +269,11 @@ def test_compare_extraction_reports_coverage_limit_mismatches():
         "policy": {},
         "coverages": [
             {
-                "coverage_code": "AUTO_LIAB_CSL",
-                "family": "auto_liability",
-                "limit_structure": "csl",
-                "limits": {"combined_single_limit": "$1,000,000"},
+                "coverage_code": "CARGO_LEGAL_LIAB",
+                "family": "cargo",
+                "limit_structure": "per_occurrence",
+                "limits": {"per_occurrence": "$100,000"},
+                "deductible": "$1,000",
             }
         ],
     }
@@ -227,20 +282,41 @@ def test_compare_extraction_reports_coverage_limit_mismatches():
 
     assert not warnings
     assert critical_errors == [
-        "CRITICAL coverage AUTO_LIAB_CSL.combined_single_limit: expected 1000000 got '$1,000,000'"
+        "CRITICAL coverage CARGO_LEGAL_LIAB.per_occurrence: expected 100000 got '$100,000'",
+        "CRITICAL coverage CARGO_LEGAL_LIAB.deductible: expected 1000 got '$1,000'",
     ]
 
 
-@pytest.mark.parametrize(
-    "fixture_path",
-    sorted((DATA_DIR / "progressive" / "declarations_page").glob("*.json")),
-)
-def test_progressive_declarations_fixture_limits_are_canonical(fixture_path):
-    golden = _load_json(fixture_path)
-    coverages = _coverage_by_code(golden.get("coverages") or [])
+def test_compare_extraction_requires_identity_match_when_golden_has_vehicle_vin():
+    golden = {
+        "policy": {},
+        "coverages": [
+            {
+                "coverage_code": "COMP",
+                "family": "physical_damage",
+                "limit_structure": "deductible_only",
+                "limits": {},
+                "deductible": 1000,
+                "vehicle_vin": "VIN-A",
+            }
+        ],
+    }
+    extracted = {
+        "policy": {},
+        "coverages": [
+            {
+                "coverage_code": "COMP",
+                "family": "physical_damage",
+                "limit_structure": "deductible_only",
+                "limits": {},
+                "deductible": 1000,
+                "vehicle_vin": "VIN-B",
+            }
+        ],
+    }
 
-    assert _limit_value(coverages["AUTO_LIAB_CSL"], "combined_single_limit") == 1000000
-    assert _limit_value(coverages["CARGO_LEGAL_LIAB"], "per_occurrence") == 100000
-    assert coverages["CARGO_LEGAL_LIAB"].get("deductible") == 1000
-    assert coverages["COMP"].get("deductible") == 1000
-    assert coverages["COLL"].get("deductible") == 1000
+    critical_errors, _ = compare_extraction(extracted, golden)
+
+    assert critical_errors == [
+        "CRITICAL coverage COMP: identity mismatch for ('COMP', 'VIN-A', None, None)"
+    ]

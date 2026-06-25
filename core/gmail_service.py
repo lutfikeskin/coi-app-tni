@@ -126,9 +126,7 @@ def create_draft_body(
         subtype="pdf",
         filename=attachment_filename,
     )
-    encoded = base64.urlsafe_b64encode(
-        message.as_bytes(policy=GMAIL_DRAFT_EMAIL_POLICY)
-    ).decode("utf-8")
+    encoded = base64.urlsafe_b64encode(message.as_bytes()).decode("utf-8")
     return {"message": {"raw": encoded}}
 
 
