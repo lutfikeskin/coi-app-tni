@@ -29,6 +29,27 @@ def format_deductible(amount: int | float | None) -> str:
     return format_currency(amount)
 
 
+def format_limit_shorthand(amount: int | float | None) -> str:
+    """Format a limit with $ and K/M suffix when cleanly divisible."""
+    if amount is None:
+        return ""
+    try:
+        value = int(amount)
+    except (TypeError, ValueError):
+        return ""
+    if value < 0:
+        return ""
+    if value >= 1_000_000:
+        millions = value / 1_000_000
+        if millions == int(millions):
+            return f"${int(millions)}M"
+        text = f"{millions:.1f}".rstrip("0").rstrip(".")
+        return f"${text}M"
+    if value >= 1_000 and value % 1_000 == 0:
+        return f"${value // 1_000}K"
+    return format_currency(value)
+
+
 def _coverage_field(coverage: Any, name: str) -> Any:
     if isinstance(coverage, dict):
         limits = coverage.get("limits") or {}
@@ -64,7 +85,7 @@ def format_coverage_limit(coverage: Any) -> str:
     if per_occ:
         return f"{format_currency(per_occ)} Per Occ"
     if per_person and per_accident:
-        return f"{format_currency(per_person)}/{format_currency(per_accident)}"
+        return f"{format_limit_shorthand(per_person)}/{format_limit_shorthand(per_accident)}"
     if per_accident:
         return format_currency(per_accident)
     if legacy_pp and legacy_pa:
@@ -92,7 +113,7 @@ def format_liability_summary(structured_data: dict | None) -> str | None:
         for key in ("bi_person", "bi_accident", "pd_accident"):
             val = structured_data.get(key)
             if val is not None:
-                parts.append(str(val // 1000 if val >= 1000 else val))
+                parts.append(format_limit_shorthand(val))
         return "/".join(parts) if parts else None
     return raw
 

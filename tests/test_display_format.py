@@ -6,6 +6,7 @@ from core.display_format import (
     format_deductible,
     format_liability_summary,
     format_limit_for_pdf,
+    format_limit_shorthand,
     format_med_pay_display,
 )
 
@@ -27,7 +28,7 @@ def test_format_coverage_limit_csl():
 
 def test_format_coverage_limit_split():
     cov = {"per_person": 250000, "per_accident": 500000}
-    assert format_coverage_limit(cov) == "$250,000/$500,000"
+    assert format_coverage_limit(cov) == "$250K/$500K"
 
 
 def test_format_coverage_limit_included():
@@ -39,10 +40,20 @@ def test_format_liability_summary_csl():
     assert format_liability_summary({"type": "csl", "value": 1000000}) == "$1,000,000 CSL"
 
 
+def test_format_limit_shorthand():
+    assert format_limit_shorthand(100000) == "$100K"
+    assert format_limit_shorthand(300000) == "$300K"
+    assert format_limit_shorthand(1000000) == "$1M"
+    assert format_limit_shorthand(500) == "$500"
+
+
 def test_format_liability_summary_split():
     assert format_liability_summary(
         {"type": "split", "bi_person": 250000, "bi_accident": 500000, "pd_accident": 100000}
-    ) == "250/500/100"
+    ) == "$250K/$500K/$100K"
+    assert format_liability_summary(
+        {"type": "split", "bi_person": 100000, "bi_accident": 300000}
+    ) == "$100K/$300K"
 
 
 def test_format_limit_for_pdf():

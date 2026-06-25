@@ -15,10 +15,22 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+
+def _load_synthesize_missing_coverages():
+    """Load backfill helper without importing modules.extraction (google dep)."""
+    import importlib.util
+
+    path = ROOT / "modules" / "extraction" / "coverage_backfill.py"
+    spec = importlib.util.spec_from_file_location("coverage_backfill", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module.synthesize_missing_coverages
+
+
 from core.coverage_persistence import append_coverage_from_dict, coverage_to_dict  # noqa: E402
 from core.database import Policy, init_db  # noqa: E402
 from core.policy_limits import derive_coverage_flags  # noqa: E402
-from modules.extraction.coverage_backfill import synthesize_missing_coverages  # noqa: E402
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker  # noqa: E402
@@ -79,7 +91,7 @@ def migrate_policy(session, policy: Policy, apply: bool) -> dict:
         result["action"] = "ok_existing"
         return result
 
-    synth = synthesize_missing_coverages(
+    synth = _load_synthesize_missing_coverages()(
         existing=[coverage_to_dict(c) for c in policy.coverages],
         flat=flat,
         policy_type=policy.policy_type,
