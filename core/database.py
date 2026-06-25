@@ -1,9 +1,13 @@
 from sqlalchemy import create_engine, Column, Integer, String, Date, Boolean, ForeignKey, Float, DateTime, Text, JSON, Index, LargeBinary, inspect, text
 from sqlalchemy.orm import declarative_base, relationship, sessionmaker
 import os
+import threading
 from datetime import datetime
 
 Base = declarative_base()
+_ENGINE_CACHE: dict[str, object] = {}
+_ENGINE_CACHE_LOCK = threading.Lock()
+_SQLITE_BUSY_TIMEOUT_MS = 60_000
 
 class ApiUsage(Base):
     __tablename__ = 'api_usage'
@@ -373,91 +377,132 @@ class Coverage(Base):
     policy = relationship("Policy", back_populates="coverages")
     vehicle = relationship("Vehicle", back_populates="coverages")
 
+def _normalize_db_name(db_name: str) -> str:
+    if db_name == ":memory:":
+        return db_name
+    return os.path.abspath(db_name)
+
+
+def _create_sqlite_engine(db_name: str):
+    normalized_name = _normalize_db_name(db_name)
+    connect_args = {}
+    if normalized_name != ":memory:":
+        connect_args["timeout"] = _SQLITE_BUSY_TIMEOUT_MS / 1000
+    return create_engine(f"sqlite:///{normalized_name}", connect_args=connect_args)
+
+
+def _acquire_sqlite_schema_lock(connection, db_name: str) -> None:
+    if _normalize_db_name(db_name) == ":memory:":
+        return
+    connection.exec_driver_sql(f"PRAGMA busy_timeout = {_SQLITE_BUSY_TIMEOUT_MS}")
+    # Serialize schema bootstrap across workers so checkfirst/create_all cannot race.
+    connection.exec_driver_sql("BEGIN EXCLUSIVE")
+
+
+def _apply_sqlite_compatibility_upgrades(connection) -> None:
+    insp = inspect(connection)
+    policy_cols = {c["name"] for c in insp.get_columns("policies")}
+    if "extraction_extras" not in policy_cols:
+        connection.execute(text("ALTER TABLE policies ADD COLUMN extraction_extras TEXT"))
+    if "underwriter_name" not in policy_cols:
+        connection.execute(text("ALTER TABLE policies ADD COLUMN underwriter_name VARCHAR"))
+    if "updated_at" not in policy_cols:
+        connection.execute(text("ALTER TABLE policies ADD COLUMN updated_at DATETIME"))
+        connection.execute(
+            text(
+                "UPDATE policies "
+                "SET updated_at = COALESCE(created_at, CURRENT_TIMESTAMP) "
+                "WHERE updated_at IS NULL"
+            )
+        )
+    connection.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS ix_policies_updated_at_id "
+            "ON policies (updated_at, id)"
+        )
+    )
+
+    usage_cols = {c["name"] for c in insp.get_columns("api_usage")}
+    if "correlation_id" not in usage_cols:
+        connection.execute(text("ALTER TABLE api_usage ADD COLUMN correlation_id VARCHAR"))
+    if "error_message" not in usage_cols:
+        connection.execute(text("ALTER TABLE api_usage ADD COLUMN error_message TEXT"))
+    if "latency_ms" not in usage_cols:
+        connection.execute(text("ALTER TABLE api_usage ADD COLUMN latency_ms INTEGER"))
+
+    customer_cols = {c["name"] for c in insp.get_columns("customers")}
+    if "primary_email" not in customer_cols:
+        connection.execute(text("ALTER TABLE customers ADD COLUMN primary_email VARCHAR"))
+    if "primary_phone" not in customer_cols:
+        connection.execute(text("ALTER TABLE customers ADD COLUMN primary_phone VARCHAR"))
+    if "needs_real_name_entry" not in customer_cols:
+        connection.execute(text("ALTER TABLE customers ADD COLUMN needs_real_name_entry BOOLEAN DEFAULT 0"))
+
+    entity_cols = {c["name"] for c in insp.get_columns("customer_entities")}
+    if "entity_name" not in entity_cols:
+        connection.execute(text("ALTER TABLE customer_entities ADD COLUMN entity_name VARCHAR"))
+    if "entity_type" not in entity_cols:
+        connection.execute(text("ALTER TABLE customer_entities ADD COLUMN entity_type VARCHAR"))
+    if "is_primary" not in entity_cols:
+        connection.execute(text("ALTER TABLE customer_entities ADD COLUMN is_primary BOOLEAN DEFAULT 0"))
+    if "source" not in entity_cols:
+        connection.execute(text("ALTER TABLE customer_entities ADD COLUMN source VARCHAR"))
+    if "first_seen" not in entity_cols:
+        connection.execute(text("ALTER TABLE customer_entities ADD COLUMN first_seen DATETIME"))
+
+    table_names = set(insp.get_table_names())
+    if "oauth_states" in table_names:
+        oauth_state_cols = {c["name"] for c in insp.get_columns("oauth_states")}
+        if "code_verifier" not in oauth_state_cols:
+            connection.execute(text("ALTER TABLE oauth_states ADD COLUMN code_verifier TEXT"))
+
+    if "app_users" in table_names:
+        app_user_cols = {c["name"] for c in insp.get_columns("app_users")}
+        if "google_subject" not in app_user_cols:
+            connection.execute(text("ALTER TABLE app_users ADD COLUMN google_subject VARCHAR"))
+        if "google_issuer" not in app_user_cols:
+            connection.execute(text("ALTER TABLE app_users ADD COLUMN google_issuer VARCHAR"))
+        connection.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS ix_app_users_google_subject "
+                "ON app_users (google_subject)"
+            )
+        )
+
+    if "coverages" in table_names:
+        coverage_cols = {c["name"] for c in insp.get_columns("coverages")}
+        if "limit_descriptor" not in coverage_cols:
+            connection.execute(text("ALTER TABLE coverages ADD COLUMN limit_descriptor VARCHAR"))
+
+
 def init_db(db_name="insurance_data.db"):
     """
     Initializes the SQLite database.
     For SQLite, adds new columns when the file already exists without them.
     """
-    engine = create_engine(f'sqlite:///{db_name}')
-    Base.metadata.create_all(engine)
-    if engine.dialect.name == "sqlite":
-        insp = inspect(engine)
-        policy_cols = {c["name"] for c in insp.get_columns("policies")}
-        if "extraction_extras" not in policy_cols:
-            with engine.begin() as conn:
-                conn.execute(text("ALTER TABLE policies ADD COLUMN extraction_extras TEXT"))
-        if "underwriter_name" not in policy_cols:
-            with engine.begin() as conn:
-                conn.execute(text("ALTER TABLE policies ADD COLUMN underwriter_name VARCHAR"))
-        if "updated_at" not in policy_cols:
-            with engine.begin() as conn:
-                conn.execute(text("ALTER TABLE policies ADD COLUMN updated_at DATETIME"))
-                conn.execute(
-                    text(
-                        "UPDATE policies "
-                        "SET updated_at = COALESCE(created_at, CURRENT_TIMESTAMP) "
-                        "WHERE updated_at IS NULL"
-                    )
-                )
-        with engine.begin() as conn:
-            conn.execute(
-                text(
-                    "CREATE INDEX IF NOT EXISTS ix_policies_updated_at_id "
-                    "ON policies (updated_at, id)"
-                )
-            )
-        usage_cols = {c["name"] for c in insp.get_columns("api_usage")}
-        with engine.begin() as conn:
-            if "correlation_id" not in usage_cols:
-                conn.execute(text("ALTER TABLE api_usage ADD COLUMN correlation_id VARCHAR"))
-            if "error_message" not in usage_cols:
-                conn.execute(text("ALTER TABLE api_usage ADD COLUMN error_message TEXT"))
-            if "latency_ms" not in usage_cols:
-                conn.execute(text("ALTER TABLE api_usage ADD COLUMN latency_ms INTEGER"))
-        customer_cols = {c["name"] for c in insp.get_columns("customers")}
-        with engine.begin() as conn:
-            if "primary_email" not in customer_cols:
-                conn.execute(text("ALTER TABLE customers ADD COLUMN primary_email VARCHAR"))
-            if "primary_phone" not in customer_cols:
-                conn.execute(text("ALTER TABLE customers ADD COLUMN primary_phone VARCHAR"))
-            if "needs_real_name_entry" not in customer_cols:
-                conn.execute(text("ALTER TABLE customers ADD COLUMN needs_real_name_entry BOOLEAN DEFAULT 0"))
-        entity_cols = {c["name"] for c in insp.get_columns("customer_entities")}
-        with engine.begin() as conn:
-            if "entity_name" not in entity_cols:
-                conn.execute(text("ALTER TABLE customer_entities ADD COLUMN entity_name VARCHAR"))
-            if "entity_type" not in entity_cols:
-                conn.execute(text("ALTER TABLE customer_entities ADD COLUMN entity_type VARCHAR"))
-            if "is_primary" not in entity_cols:
-                conn.execute(text("ALTER TABLE customer_entities ADD COLUMN is_primary BOOLEAN DEFAULT 0"))
-            if "source" not in entity_cols:
-                conn.execute(text("ALTER TABLE customer_entities ADD COLUMN source VARCHAR"))
-            if "first_seen" not in entity_cols:
-                conn.execute(text("ALTER TABLE customer_entities ADD COLUMN first_seen DATETIME"))
-        if "oauth_states" in insp.get_table_names():
-            oauth_state_cols = {c["name"] for c in insp.get_columns("oauth_states")}
-            if "code_verifier" not in oauth_state_cols:
-                with engine.begin() as conn:
-                    conn.execute(text("ALTER TABLE oauth_states ADD COLUMN code_verifier TEXT"))
-        if "app_users" in insp.get_table_names():
-            app_user_cols = {c["name"] for c in insp.get_columns("app_users")}
-            with engine.begin() as conn:
-                if "google_subject" not in app_user_cols:
-                    conn.execute(text("ALTER TABLE app_users ADD COLUMN google_subject VARCHAR"))
-                if "google_issuer" not in app_user_cols:
-                    conn.execute(text("ALTER TABLE app_users ADD COLUMN google_issuer VARCHAR"))
-                conn.execute(
-                    text(
-                        "CREATE UNIQUE INDEX IF NOT EXISTS ix_app_users_google_subject "
-                        "ON app_users (google_subject)"
-                    )
-                )
-        if "coverages" in insp.get_table_names():
-            coverage_cols = {c["name"] for c in insp.get_columns("coverages")}
-            if "limit_descriptor" not in coverage_cols:
-                with engine.begin() as conn:
-                    conn.execute(text("ALTER TABLE coverages ADD COLUMN limit_descriptor VARCHAR"))
+    engine = _create_sqlite_engine(db_name)
+    with engine.connect() as connection:
+        if engine.dialect.name == "sqlite":
+            _acquire_sqlite_schema_lock(connection, db_name)
+        try:
+            Base.metadata.create_all(connection)
+            if engine.dialect.name == "sqlite":
+                _apply_sqlite_compatibility_upgrades(connection)
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
     return engine
+
+
+def get_db_engine(db_name="insurance_data.db"):
+    normalized_name = _normalize_db_name(db_name)
+    with _ENGINE_CACHE_LOCK:
+        engine = _ENGINE_CACHE.get(normalized_name)
+        if engine is None:
+            engine = init_db(normalized_name)
+            _ENGINE_CACHE[normalized_name] = engine
+        return engine
 
 def get_session(engine):
     Session = sessionmaker(bind=engine)

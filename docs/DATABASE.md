@@ -1,6 +1,6 @@
 # Database
 
-The application uses SQLite through SQLAlchemy. Existing Alembic migrations are immutable; schema changes require a new migration. `init_db()` also creates missing tables for deployments that initialize directly from model metadata.
+The application uses SQLite through SQLAlchemy. Existing Alembic migrations are immutable; schema changes require a new migration. `init_db()` remains the compatibility bootstrap path for direct SQLite deployments: it creates missing tables, applies additive legacy column upgrades, and serializes schema initialization with a SQLite-exclusive lock so concurrent Streamlit workers cannot race on `create_all()`. Streamlit should obtain the engine through `get_db_engine()` so one initialized engine is reused per process.
 
 ## Policy discovery and recency
 

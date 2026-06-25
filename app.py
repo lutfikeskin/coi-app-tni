@@ -1,7 +1,7 @@
 import streamlit as st
 import os
 import hmac
-from core.database import init_db, get_session
+from core.database import get_db_engine, get_session
 import core.history_model # Ensure model is registered
 from core.app_auth import (
     AuthConfig,
@@ -204,7 +204,7 @@ def _record_auth_audit(
 
 
 if 'db_engine' not in st.session_state:
-    st.session_state.db_engine = init_db()
+    st.session_state.db_engine = get_db_engine()
 
 
 def ensure_google_app_auth():

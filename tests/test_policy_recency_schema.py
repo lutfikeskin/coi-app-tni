@@ -1,4 +1,5 @@
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 from sqlalchemy import inspect
@@ -53,3 +54,19 @@ def test_fresh_policy_gets_both_timestamps(tmp_path):
         assert policy.updated_at is not None
     finally:
         session.close()
+
+
+def test_init_db_serializes_concurrent_schema_bootstrap(tmp_path):
+    db_path = tmp_path / "concurrent.db"
+
+    def initialize(_: int) -> None:
+        engine = init_db(str(db_path))
+        engine.dispose()
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(initialize, range(16)))
+
+    engine = init_db(str(db_path))
+    inspector = inspect(engine)
+    assert "api_usage" in inspector.get_table_names()
+    assert "app_events" in inspector.get_table_names()
