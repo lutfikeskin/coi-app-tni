@@ -533,7 +533,7 @@ def _policy_database_workspace():
             else:
                 st.button("✏️ Select a policy above to edit", disabled=True, width="stretch")
 
-        if not term:
+        if not selection.term:
             st.divider()
             with st.expander("🗑️ Danger Zone: Delete Policies"):
                 del_candidates = service.search_policies(None, limit=POLICY_DELETE_CANDIDATE_LIMIT)
