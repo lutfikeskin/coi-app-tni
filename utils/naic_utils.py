@@ -70,22 +70,25 @@ def _normalize_carrier_name(name):
     )
 
 
+_NORMALIZED_NAIC_MAPPINGS = tuple(
+    (_normalize_carrier_name(name), naic) for name, naic in NAIC_MAPPINGS.items()
+)
+_FUZZY_NAIC_MAPPINGS = tuple(
+    sorted(_NORMALIZED_NAIC_MAPPINGS, key=lambda item: len(item[0]), reverse=True)
+)
+
+
 def _lookup_naic_for_name(name):
     """Resolve a carrier/underwriter name from the local NAIC registry."""
     c_norm = _normalize_carrier_name(name)
     if not c_norm:
         return None
 
-    normalized_mappings = [
-        (_normalize_carrier_name(k), v) for k, v in NAIC_MAPPINGS.items()
-    ]
-    for k_norm, v in normalized_mappings:
+    for k_norm, v in _NORMALIZED_NAIC_MAPPINGS:
         if k_norm == c_norm:
             return v
 
-    for k_norm, v in sorted(
-        normalized_mappings, key=lambda item: len(item[0]), reverse=True
-    ):
+    for k_norm, v in _FUZZY_NAIC_MAPPINGS:
         if k_norm in c_norm or c_norm in k_norm:
             return v
     return None
@@ -97,6 +100,51 @@ def resolve_naic_number(explicit_naic=None, carrier_name=None, underwriter_name=
     if explicit:
         return explicit
     return _lookup_naic_for_name(underwriter_name) or _lookup_naic_for_name(carrier_name)
+
+
+def _existing_policy_value(existing_policy, field_name):
+    if existing_policy is None:
+        return None
+    if isinstance(existing_policy, dict):
+        return existing_policy.get(field_name)
+    return getattr(existing_policy, field_name, None)
+
+
+def normalize_policy_naic_fields(policy_data: dict, existing_policy=None) -> None:
+    """Normalize/resolve policy NAIC in-place before persistence or history diff."""
+    insurer_keys = {"naic_number", "carrier_name", "underwriter_name"}
+    if existing_policy is not None and not insurer_keys.intersection(policy_data):
+        return
+
+    explicit_naic = policy_data["naic_number"] if "naic_number" in policy_data else None
+    policy_data["naic_number"] = resolve_naic_number(
+        explicit_naic=explicit_naic,
+        carrier_name=policy_data.get(
+            "carrier_name",
+            _existing_policy_value(existing_policy, "carrier_name"),
+        ),
+        underwriter_name=policy_data.get(
+            "underwriter_name",
+            _existing_policy_value(existing_policy, "underwriter_name"),
+        ),
+    )
+
+
+def resolve_review_naic(policy: dict) -> tuple[str, str | None]:
+    """Return the review-field NAIC value and a warning when manual attention is needed."""
+    raw_naic = policy.get("naic_number")
+    resolved = resolve_naic_number(
+        explicit_naic=raw_naic,
+        carrier_name=policy.get("carrier_name"),
+        underwriter_name=policy.get("underwriter_name"),
+    )
+    if resolved:
+        if raw_naic and not normalize_naic(raw_naic):
+            return resolved, "Invalid extracted NAIC was replaced from the carrier registry."
+        return resolved, None
+    if raw_naic and not normalize_naic(raw_naic):
+        return "", "Invalid NAIC format. Enter a 5-digit NAIC code before issuing a COI."
+    return "", "Missing NAIC. Enter a 5-digit NAIC code before issuing a COI."
 
 
 def get_naic_for_carrier(carrier_name):

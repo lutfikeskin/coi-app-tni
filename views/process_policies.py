@@ -16,7 +16,7 @@ from core.customer_resolver import CustomerResolver
 from modules.extraction import process_pdf
 from modules.extraction.pipeline import POLICY_TYPE_ENUM
 from core.policy_limits import format_policy_limits, resolve_limits_from_coverages
-from utils.naic_utils import normalize_naic, resolve_naic_number
+from utils.naic_utils import resolve_review_naic
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from streamlit_pdf_viewer import pdf_viewer
 
@@ -36,23 +36,6 @@ def _carrier_display(carrier_name: str | None, underwriter_name: str | None) -> 
     if underwriter and carrier and underwriter.lower() != carrier.lower():
         return f"{carrier} ({underwriter})"
     return carrier or underwriter or ""
-
-
-def resolve_review_naic(policy: dict) -> tuple[str, str | None]:
-    """Return the review-field NAIC value and a warning when manual attention is needed."""
-    raw_naic = policy.get("naic_number")
-    resolved = resolve_naic_number(
-        explicit_naic=raw_naic,
-        carrier_name=policy.get("carrier_name"),
-        underwriter_name=policy.get("underwriter_name"),
-    )
-    if resolved:
-        if raw_naic and not normalize_naic(raw_naic):
-            return resolved, "Invalid extracted NAIC was replaced from the carrier registry."
-        return resolved, None
-    if raw_naic and not normalize_naic(raw_naic):
-        return "", "Invalid NAIC format. Enter a 5-digit NAIC code before issuing a COI."
-    return "", "Missing NAIC. Enter a 5-digit NAIC code before issuing a COI."
 
 
 def _dataframe_to_record_list(df: pd.DataFrame) -> list:

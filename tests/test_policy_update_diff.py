@@ -78,3 +78,39 @@ def test_update_preview_does_not_mutate_or_write_history(mock_db_session):
     assert policy.vehicles[0].model == "F150"
     assert policy.drivers[0].is_excluded is False
     assert mock_db_session.query(PolicyHistory).count() == 0
+
+
+def test_preview_update_from_extraction_resolves_naic_for_insurer_change(mock_db_session):
+    policy = Policy(
+        policy_number="NAIC-PREV-1",
+        carrier_name="Old Carrier",
+        underwriter_name=None,
+        insured_name="Test",
+        naic_number="12345",
+    )
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+
+    preview = PolicyService(mock_db_session).preview_update_from_extraction(
+        policy,
+        {
+            "classification": {"policy_type": "commercial_auto"},
+            "policy": {
+                "policy_number": "NAIC-PREV-1",
+                "carrier_name": "Progressive",
+                "underwriter_name": "United Financial Casualty Co",
+                "insured_name": "Test",
+            },
+            "vehicles": [],
+            "drivers": [],
+            "coverages": [],
+            "additional_interests": [],
+        },
+    )
+
+    naic_changes = [change for change in preview["changes"] if change["field"] == "naic_number"]
+    assert preview["is_changed"] is True
+    assert len(naic_changes) == 1
+    assert naic_changes[0]["new_value"] == "11770"
+    mock_db_session.refresh(policy)
+    assert policy.naic_number == "12345"
