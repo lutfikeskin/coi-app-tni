@@ -38,7 +38,7 @@ from modules.coi import COIGenerator, append_coi_holder, load_coi_holders
 from modules.coi.holders import COIHolderError
 from utils.naic_utils import get_naic_for_carrier
 from utils.vehicle_utils import get_vehicle_model_for_display
-from core.constants import POLICY_SEARCH_PAGE_LIMIT
+from views.coi.policy_picker import render_coi_policy_picker
 
 
 def _reset_coi_holder_session():
@@ -1221,70 +1221,15 @@ def _render_operations_description(
     )
 
 
-def _render_policy_toolbar(
-    options: dict[str, Any],
-    preferred_key: str | None = None,
-) -> tuple[Any, bool] | None:
-    keys = list(options.keys())
-    selector_key, selected_index = _policy_selector_config(options, preferred_key)
-    col_sel, col_mode = st.columns([4, 1], vertical_alignment="bottom")
-    with col_sel:
-        selected_key = st.selectbox(
-            "Select Policy",
-            options=keys,
-            index=selected_index,
-            key=selector_key,
-            help="Select from the database-backed search results above.",
-        )
-    with col_mode:
-        mode = st.segmented_control(
-            "Mode",
-            options=["Single", "Bulk"],
-            default="Single",
-            key="coi_generation_mode",
-            help="Single mode shows a live PDF preview. Bulk generates a ZIP for many holders.",
-        )
-    if not selected_key:
-        return None
-    return options[selected_key], mode == "Bulk"
-
-
-def _policy_selector_config(
-    options: dict[str, Any],
-    preferred_key: str | None = None,
-) -> tuple[str, int]:
-    """Give each result set fresh widget state and choose a valid default."""
-    keys = list(options.keys())
-    if not keys:
-        raise ValueError("Policy selector requires at least one option.")
-
-    selected_key = preferred_key if preferred_key in options else keys[0]
-    identity = ",".join(str(getattr(policy, "id", "")) for policy in options.values())
-    identity = f"{identity}|preferred={selected_key}"
-    digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
-    return f"coi_policy_pick_{digest}", keys.index(selected_key)
-
-
-def _search_coi_policies(
-    service: PolicyService,
-    term: str | None,
-    requested_policy_id: int | None = None,
-) -> tuple[list[Any], int, str | None]:
-    """Return bounded DB search results and preserve an optional deep-linked policy."""
-    policies = service.search_policies(term, limit=POLICY_SEARCH_PAGE_LIMIT)
-    total = service.count_policies(term)
-    selected_pick = None
-
-    if requested_policy_id is not None:
-        extra = service.get_policy_by_id(requested_policy_id)
-        if extra:
-            if not any(policy.id == extra.id for policy in policies):
-                policies = [extra] + [
-                    policy for policy in policies if policy.id != extra.id
-                ][: POLICY_SEARCH_PAGE_LIMIT - 1]
-            selected_pick = f"{extra.policy_number} - {extra.insured_name}"
-
-    return policies, total, selected_pick
+def _render_coi_mode_toggle() -> bool:
+    mode = st.segmented_control(
+        "Mode",
+        options=["Single", "Bulk"],
+        default="Single",
+        key="coi_generation_mode",
+        help="Single mode shows a live PDF preview. Bulk generates a ZIP for many holders.",
+    )
+    return mode == "Bulk"
 
 
 def _render_holder_section(
@@ -2259,54 +2204,16 @@ def page_create_coi():
         st.session_state[cleanup_key] = cleanup_today
 
     try:
-        search_query = st.text_input(
-            "Search by Policy # or Insured Name",
-            "",
-            key="coi_policy_search",
-            placeholder="Type a policy number or insured name…",
-            help=(
-                "Searches the full policy database. Leave empty to show the "
-                f"{POLICY_SEARCH_PAGE_LIMIT} most recently modified policies."
-            ),
-        )
-        term = search_query.strip() or None
-
-        raw_coi_id = st.session_state.pop("coi_policy_id", None)
-        try:
-            requested_policy_id = int(raw_coi_id) if raw_coi_id is not None else None
-        except (TypeError, ValueError):
-            requested_policy_id = None
-
-        policies, total, requested_pick = _search_coi_policies(
+        picked = render_coi_policy_picker(
             service,
-            term,
-            requested_policy_id,
+            st.session_state,
+            mode_toggle=_render_coi_mode_toggle,
         )
-        if not policies:
-            if term:
-                st.info("No policies match this search. Try a policy number or insured name.")
-            else:
-                st.warning("No policies in the database yet.")
+        if picked is None:
             return
 
-        if total > len(policies):
-            label = "matching" if term else "recently modified"
-            st.caption(
-                f"Showing {len(policies)} of {total} {label} policies. "
-                "Refine your search to narrow the results."
-            )
-        elif term:
-            st.caption(
-                f"{len(policies)} matching polic{'y' if len(policies) == 1 else 'ies'}."
-            )
-        else:
-            st.caption(f"Showing {len(policies)} recently modified policies.")
-
-        options = {f"{pol.policy_number} - {pol.insured_name}": pol for pol in policies}
-        toolbar = _render_policy_toolbar(options, requested_pick)
-        if toolbar is None:
-            return
-        p, bulk_mode = toolbar
+        p = picked.policy
+        bulk_mode = picked.bulk_mode
         _sync_policy_change(p)
         base_p_data = coi_service.build_generation_payload(p)
 

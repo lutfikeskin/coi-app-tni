@@ -4,6 +4,7 @@ import pytest
 
 import core.history_model  # noqa: F401 — registers PolicyHistory for SQLAlchemy mappers
 
+from core.constants import POLICY_SEARCH_PAGE_LIMIT
 from core.database import Policy
 from core.services import PolicyService
 
@@ -111,6 +112,69 @@ def test_search_policies_treats_wildcards_literally(mock_db_session):
 
     assert service.search_policies("%_", limit=10) == [literal]
     assert service.count_policies("%_") == 1
+
+
+def test_search_policies_offset_returns_correct_slice(mock_db_session):
+    base_time = datetime(2026, 1, 1)
+    for idx in range(5):
+        mock_db_session.add(
+            Policy(
+                policy_number=f"PAGE-{idx}",
+                insured_name=f"Insured {idx}",
+                carrier_name="Carrier",
+                updated_at=base_time + timedelta(seconds=idx),
+            )
+        )
+    mock_db_session.commit()
+    service = PolicyService(mock_db_session)
+
+    page_0 = service.search_policies(None, limit=2, offset=0)
+    page_1 = service.search_policies(None, limit=2, offset=2)
+
+    assert [p.policy_number for p in page_0] == ["PAGE-4", "PAGE-3"]
+    assert [p.policy_number for p in page_1] == ["PAGE-2", "PAGE-1"]
+    assert {p.id for p in page_0}.isdisjoint({p.id for p in page_1})
+
+
+def test_iter_policy_search_pages_covers_all_matches(mock_db_session):
+    base_time = datetime(2026, 2, 1)
+    for idx in range(7):
+        mock_db_session.add(
+            Policy(
+                policy_number=f"ITER-{idx}",
+                insured_name="Iter Insured",
+                carrier_name="Carrier",
+                updated_at=base_time + timedelta(seconds=idx),
+            )
+        )
+    mock_db_session.commit()
+    service = PolicyService(mock_db_session)
+    page_size = 3
+
+    collected = []
+    for page in service.iter_policy_search_pages(None, page_size=page_size):
+        collected.extend(page)
+
+    assert len(collected) == service.count_policies(None) == 7
+    assert len({p.id for p in collected}) == 7
+    assert [p.policy_number for p in collected[:3]] == ["ITER-6", "ITER-5", "ITER-4"]
+
+
+def test_search_policies_eager_flag_returns_rows(mock_db_session):
+    mock_db_session.add(
+        Policy(
+            policy_number="EAGER-1",
+            insured_name="Eager Insured",
+            carrier_name="Carrier",
+        )
+    )
+    mock_db_session.commit()
+    service = PolicyService(mock_db_session)
+
+    rows = service.search_policies(None, limit=POLICY_SEARCH_PAGE_LIMIT, eager=True)
+
+    assert len(rows) == 1
+    assert rows[0].policy_number == "EAGER-1"
 
 
 def test_manual_collection_update_advances_policy_recency(mock_db_session):

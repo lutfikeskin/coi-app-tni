@@ -41,7 +41,7 @@ VIN_REGEX = "^[A-HJ-NPR-Z0-9]{17}$"
 
 DEFAULT_DAILY_BUDGET = 2.5
 
-# Policy list/search (Database, COI, Dashboard)
+# Policy list/search (Database table, COI, Dashboard pickers)
 POLICY_SEARCH_PAGE_LIMIT = 100
 POLICY_DELETE_CANDIDATE_LIMIT = 500
 

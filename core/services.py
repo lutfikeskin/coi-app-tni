@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pandas as pd
 from sqlalchemy import func, or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from core.logger import logger
 from core.telemetry import TelemetryService, private_hash
@@ -860,19 +861,54 @@ class PolicyService:
             )
         return q
 
-    def search_policies(self, term: str | None = None, *, limit: int = 100, offset: int = 0):
+    def search_policies(
+        self,
+        term: str | None = None,
+        *,
+        limit: int = 100,
+        offset: int = 0,
+        eager: bool = False,
+    ):
         """
         Return policies matching policy_number or insured_name (case-insensitive).
         Empty/whitespace term: most recently modified policies (capped by limit).
         Results are ordered by updated_at then id, both descending.
         """
         q = self._policy_search_query(term)
+        if eager:
+            q = q.options(
+                selectinload(Policy.vehicles),
+                selectinload(Policy.drivers),
+                selectinload(Policy.coverages),
+                selectinload(Policy.additional_interests),
+            )
         return (
             q.order_by(Policy.updated_at.desc(), Policy.id.desc())
             .offset(offset)
             .limit(limit)
             .all()
         )
+
+    def iter_policy_search_pages(
+        self,
+        term: str | None,
+        *,
+        page_size: int,
+    ) -> Iterator[list[Policy]]:
+        """Yield eager-loaded policy pages until all matches are consumed."""
+        total = self.count_policies(term)
+        if total <= 0 or page_size <= 0:
+            return
+        for offset in range(0, total, page_size):
+            page = self.search_policies(
+                term,
+                limit=page_size,
+                offset=offset,
+                eager=True,
+            )
+            if not page:
+                break
+            yield page
 
     def count_policies(self, term: str | None = None) -> int:
         """Count policies matching the same filter as search_policies (no limit)."""

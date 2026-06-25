@@ -734,7 +734,7 @@ if selected == "Dashboard":
 elif selected == "Process Policies":
     page_process_policies(api_key)
 elif selected == "Database":
-    page_database(api_key)
+    page_database()
 elif selected == "Create COI":
     page_create_coi()
 elif selected == "Telemetry":

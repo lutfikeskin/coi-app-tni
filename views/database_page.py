@@ -10,10 +10,15 @@ from utils.exporter import create_excel_report
 
 from core.policy_limits import format_policy_limits, resolve_policy_limits, numeric_limit_amount
 from views.edit_dialog import edit_policy_dialog
+from core.policy_search import bounded_policy_search
+from views.policy_search_ui import (
+    render_policy_search_captions,
+    render_policy_search_selectbox,
+)
 from core.constants import POLICY_SEARCH_PAGE_LIMIT, POLICY_DELETE_CANDIDATE_LIMIT
 
 
-def _record_database_export() -> None:
+def _record_database_export(*, scope: str) -> None:
     session = get_session(st.session_state.db_engine)
     try:
         AuditService(session).record(
@@ -23,7 +28,7 @@ def _record_database_export() -> None:
             actor=current_audit_actor(st.session_state),
             object_type="database_report",
             object_id="current_view",
-            metadata={"source": "database_page"},
+            metadata={"source": "database_page", "scope": scope},
         )
     finally:
         session.close()
@@ -44,6 +49,154 @@ def _carrier_display(carrier_name: str | None, underwriter_name: str | None) -> 
     if underwriter and carrier and underwriter.lower() != carrier.lower():
         return f"{carrier} ({underwriter})"
     return carrier or underwriter or "Unknown Carrier"
+
+
+def _build_policy_table_rows(policies) -> tuple[list[dict], list[dict]]:
+    """Build AgGrid rows and nested export payloads for policy table pages."""
+    data_list: list[dict] = []
+    export_data: list[dict] = []
+
+    for p in policies:
+        limit_view = resolve_policy_limits(p)
+        limit_display = format_policy_limits(limit_view)
+        completeness = PolicyService.compute_completeness_score(
+            {
+                "carrier_name": p.carrier_name,
+                "underwriter_name": p.underwriter_name,
+                "policy_number": p.policy_number,
+                "effective_date": str(p.effective_date) if p.effective_date else None,
+                "expiration_date": str(p.expiration_date) if p.expiration_date else None,
+                "insured_name": p.insured_name,
+                "liability_limit": limit_display["liability_limit"],
+                "naic_number": p.naic_number,
+                "insured_address": p.insured_address,
+                "cargo_limit": limit_display["cargo_limit"],
+            },
+            p.document_type,
+        )
+        eligibility_status = "✅ Eligible"
+        eligibility_text = "Eligible"
+        liab_val = numeric_limit_amount(limit_view.auto_liability)
+        cargo_val = numeric_limit_amount(limit_view.cargo)
+        if liab_val < 1000000 or cargo_val < 100000:
+            eligibility_status = "⚠️ Not Eligible"
+            eligibility_text = "Not eligible"
+
+        v_types = [v.vehicle_type for v in p.vehicles if v.vehicle_type]
+        v_types_unique = sorted(list(set(v_types)))
+        v_types_str = ", ".join(v_types_unique) if v_types_unique else "N/A"
+
+        status_raw = p.status if p.status else "Active"
+        status_icon = "✅" if status_raw.lower() == "active" else "⚠️"
+        status_display = f"{status_icon} {status_raw}"
+        status_text = "Active" if status_raw.lower() == "active" else f"Non-active ({status_raw})"
+
+        data_list.append({
+            "ID": p.id,
+            "Status": status_display,
+            "StatusText": status_text,
+            "Policy#": p.policy_number,
+            "Carrier": _carrier_display(p.carrier_name, p.underwriter_name),
+            "Underwriter": p.underwriter_name,
+            "NAIC": p.naic_number,
+            "Insured": p.insured_name,
+            "Business Name": p.business_name,
+            "Address": p.insured_address,
+            "City": p.insured_city,
+            "State": p.insured_state_code,
+            "Zip": p.insured_zip,
+            "Vehicles": len(p.vehicles),
+            "Vehicle Types": v_types_str,
+            "Drivers": len(p.drivers),
+            "Effective": p.effective_date.strftime("%Y-%m-%d") if p.effective_date else "N/A",
+            "Expiration": p.expiration_date.strftime("%Y-%m-%d") if p.expiration_date else "N/A",
+            "Premium": p.premium,
+            "Auto Liability": limit_display["liability_limit"] or "N/A",
+            "Cargo": limit_display["cargo_limit"] or "N/A",
+            "Cargo Ded": limit_display["cargo_deductible"] or "N/A",
+            "GL Limit": limit_display["general_liability_limit"] or "N/A",
+            "UM/UIM": limit_display["um_uim_limit"] or "N/A",
+            "Med Pay": limit_display["med_pay_limit"] or "N/A",
+            "Comp Ded": limit_display["comp_deductible"] or "N/A",
+            "Coll Ded": limit_display["coll_deductible"] or "N/A",
+            "Has GL": "✅" if p.has_general_liability else "❌",
+            "Comp/Coll": "✅" if p.has_full_collision else "❌",
+            "Expedite": eligibility_status,
+            "Eligibility": eligibility_text,
+            "Type": p.policy_type,
+            "Confidence": p.classification_confidence,
+            "Completeness": f"{completeness['score']} ({'ready' if completeness['coi_ready'] else 'review'})",
+            "Modified": p.updated_at.strftime("%Y-%m-%d %H:%M") if p.updated_at else "N/A",
+        })
+
+        dict_data = {
+            "policy": {
+                "carrier_name": p.carrier_name,
+                "underwriter_name": p.underwriter_name,
+                "naic_number": p.naic_number,
+                "policy_number": p.policy_number,
+                "effective_date": str(p.effective_date),
+                "expiration_date": str(p.expiration_date),
+                "account_type": p.account_type,
+                "policy_type": p.policy_type,
+                "status": status_raw,
+                "classification_confidence": p.classification_confidence,
+                "classification_signals": p.classification_signals,
+                "insured_name": p.insured_name,
+                "business_name": p.business_name,
+                "insured_address": p.insured_address,
+                "insured_city": p.insured_city,
+                "insured_state_code": p.insured_state_code,
+                "insured_zip": p.insured_zip,
+                "premium": p.premium,
+                "state": p.state,
+                "financial_responsibility_name": p.financial_responsibility_name,
+                "liability_limit": limit_display["liability_limit"],
+                "general_liability_limit": limit_display["general_liability_limit"],
+                "vehicle_types_summary": v_types_str,
+                "cargo_limit": limit_display["cargo_limit"],
+                "cargo_deductible": limit_display["cargo_deductible"],
+                "has_full_collision": p.has_full_collision,
+                "has_general_liability": p.has_general_liability,
+                "has_auto_liability": p.has_auto_liability,
+            },
+        }
+        dict_data["vehicles"] = [
+            {
+                "year": v.year,
+                "make": v.make,
+                "model": v.model,
+                "vin": v.vin,
+                "gvw": v.gvw,
+                "type": v.vehicle_type,
+                "chassis": v.chassis,
+                "body": v.body,
+            }
+            for v in p.vehicles
+        ]
+        dict_data["coverages"] = [
+            {
+                "type": c.type,
+                "coverage_code": c.coverage_code,
+                "family": c.family,
+                "per_person": c.per_person,
+                "per_accident": c.per_accident,
+                "per_occurrence": c.per_occurrence,
+                "combined_single_limit": c.combined_single_limit,
+                "aggregate": c.aggregate,
+                "deductible": c.deductible,
+            }
+            for c in p.coverages
+        ]
+        dict_data["drivers"] = [
+            {"full_name": d.full_name, "license_number": d.license_number} for d in p.drivers
+        ]
+        dict_data["additional_interests"] = [
+            {"name": a.name, "address": a.address} for a in p.additional_interests
+        ]
+        export_data.append(dict_data)
+
+    return data_list, export_data
 
 
 def render_customer_row(customer, session):
@@ -214,279 +367,38 @@ def render_related_section(policy, session):
         )
 
 
-def _render_policies_tab(api_key):
+def _render_policies_tab():
     st.title("🗃️ Policy Database")
-    st.markdown("Search, view, and edit all previously extracted insurance data.")
-    
+    _policy_database_workspace()
+
+
+@st.fragment
+def _policy_database_workspace():
     session = get_session(st.session_state.db_engine)
     service = PolicyService(session, actor=current_audit_actor(st.session_state))
     
     try:
-        col_search, _ = st.columns([3, 1])
-        with col_search:
-            search_query = st.text_input(
-                "🔍 Search by Policy # or Insured Name",
-                "",
-                key="db_policy_search",
-                help=f"Server-side search. Leave empty to show the {POLICY_SEARCH_PAGE_LIMIT} most recently modified policies.",
-            )
-        term = search_query.strip() or None
-        policies = service.search_policies(term, limit=POLICY_SEARCH_PAGE_LIMIT)
-        total_match = service.count_policies(term)
-        if total_match > len(policies):
-            result_label = "matching" if term else "recently modified"
-            st.caption(
-                f"Showing {len(policies)} of {total_match} {result_label} policies. "
-                "Refine your search to narrow results."
-            )
-        elif term and policies and total_match <= len(policies):
-            st.caption(
-                f"{len(policies)} matching polic{'y' if len(policies) == 1 else 'ies'} (up to {POLICY_SEARCH_PAGE_LIMIT} shown)."
-            )
+        selection = render_policy_search_selectbox(service, key="db_policy_search")
+        result = bounded_policy_search(
+            service,
+            selection.term,
+            focus_policy_id=selection.policy_id,
+            limit=POLICY_SEARCH_PAGE_LIMIT,
+            eager=True,
+        )
+        policies = result.policies
+        total_match = result.total
+        render_policy_search_captions(
+            shown=len(policies),
+            total=total_match,
+            term=selection.term,
+        )
 
         if not policies:
             st.info("No records found in database for this search.")
             return
 
-        with st.expander("💬 Chat with your Data (AI Search)", expanded=False):
-            st.info("Ask complex questions like: 'Show me all policies with premium over $5000' or 'List all Mack trucks'.")
-            
-            c_chat_in, c_chat_btn = st.columns([4, 1])
-            with c_chat_in:
-                user_question = st.text_input("Ask a question about your policies:", key="data_chat_input", label_visibility="collapsed", placeholder="e.g. Policies expiring next month...")
-            with c_chat_btn:
-                ask_submitted = st.button("Ask AI", type="secondary", width='stretch')
-
-            if "ai_search_results" not in st.session_state:
-                st.session_state.ai_search_results = None
-                st.session_state.ai_debug_sql = None
-
-            if ask_submitted and user_question:
-                with st.spinner("Analyzing Database Schema & Generating SQL..."):
-                        results, debug_sql = service.ask_your_data(user_question, api_key)
-                        st.session_state.ai_search_results = results
-                        st.session_state.ai_debug_sql = debug_sql
-            
-            if st.session_state.ai_search_results is not None:
-                results = st.session_state.ai_search_results
-                debug_sql = st.session_state.ai_debug_sql
-                
-                if results:
-                    st.success(f"Found {len(results)} results")
-                    
-                    with st.expander("🛠️ View Generated SQL code"):
-                        st.code(debug_sql, language="sql")
-
-                    res_df = pd.DataFrame(results)
-                    
-                    if not res_df.empty:
-                        res_df.columns = [col.replace('_', ' ').title() for col in res_df.columns]
-                        
-                        show_all_ai_cols = st.checkbox("Show all raw columns", value=False, key="ai_show_all")
-                        
-                        display_df = res_df
-                        should_fit_cols = False
-                        
-                        if not show_all_ai_cols:
-                            whitelist = [
-                                "Policy Number", "Insured Name", "Carrier Name", "Status", 
-                                "Effective Date", "Expiration Date", "Premium", "Liability Limit"
-                            ]
-                            
-                            present_whitelist = [c for c in whitelist if c in res_df.columns]
-                            
-                            if len(present_whitelist) > 0:
-                                display_df = res_df[present_whitelist]
-                                should_fit_cols = True
-                            else:
-                                priority_cols = [c for c in res_df.columns if "Id" not in c and "Signal" not in c]
-                                if priority_cols:
-                                    display_df = res_df[priority_cols]
-                                    should_fit_cols = True
-
-                        from st_aggrid import AgGrid, GridOptionsBuilder
-                        gb_res = GridOptionsBuilder.from_dataframe(display_df)
-                        gb_res.configure_default_column(sortable=True, filterable=True, resizable=True)
-                        gb_res.configure_pagination(paginationAutoPageSize=False, paginationPageSize=10)
-                        res_grid_options = gb_res.build()
-                        
-                        AgGrid(
-                            display_df,
-                            gridOptions=res_grid_options,
-                            height=300,
-                            theme='streamlit',
-                            fit_columns_on_grid_load=should_fit_cols,
-                            key="ai_search_results_grid"
-                        )
-                    else:
-                        st.warning("Query returned empty result.")
-                else:
-                     st.warning("Query executed successfully but returned no results.")
-                     with st.expander("🛠️ View Generated SQL code"):
-                        st.code(debug_sql, language="sql")
-            elif ask_submitted:
-                 pass 
-
-        
-        st.divider()
-
-        data_list = []
-        export_data = []
-        def parse_limit(val_str):
-            if not val_str:
-                return 0.0
-            s = str(val_str).lower().strip()
-            multiplier = 1.0
-            if "k" in s:
-                multiplier = 1000.0
-            elif "m" in s:
-                multiplier = 1000000.0
-            import re
-            clean = re.sub(r"[^\d.]", "", s)
-            try:
-                return float(clean) * multiplier
-            except ValueError:
-                return 0.0
-
-        for p in policies:
-            limit_view = resolve_policy_limits(p)
-            limit_display = format_policy_limits(limit_view)
-            completeness = PolicyService.compute_completeness_score(
-                {
-                    "carrier_name": p.carrier_name,
-                    "underwriter_name": p.underwriter_name,
-                    "policy_number": p.policy_number,
-                    "effective_date": str(p.effective_date) if p.effective_date else None,
-                    "expiration_date": str(p.expiration_date) if p.expiration_date else None,
-                    "insured_name": p.insured_name,
-                    "liability_limit": limit_display["liability_limit"],
-                    "naic_number": p.naic_number,
-                    "insured_address": p.insured_address,
-                    "cargo_limit": limit_display["cargo_limit"],
-                },
-                p.document_type,
-            )
-            eligibility_status = "✅ Eligible"
-            eligibility_text = "Eligible"
-            liab_val = numeric_limit_amount(limit_view.auto_liability)
-            cargo_val = numeric_limit_amount(limit_view.cargo)
-            if liab_val < 1000000 or cargo_val < 100000:
-                eligibility_status = "⚠️ Not Eligible"
-                eligibility_text = "Not eligible"
-
-            v_types = [v.vehicle_type for v in p.vehicles if v.vehicle_type]
-            v_types_unique = sorted(list(set(v_types)))
-            v_types_str = ", ".join(v_types_unique) if v_types_unique else "N/A"
-
-            status_raw = p.status if p.status else "Active"
-            status_icon = "✅" if status_raw.lower() == "active" else "⚠️"
-            status_display = f"{status_icon} {status_raw}"
-            status_text = "Active" if status_raw.lower() == "active" else f"Non-active ({status_raw})"
-
-            data_list.append({
-                "ID": p.id,
-                "Status": status_display,
-                "StatusText": status_text,
-                "Policy#": p.policy_number,
-                "Carrier": _carrier_display(p.carrier_name, p.underwriter_name),
-                "Underwriter": p.underwriter_name,
-                "NAIC": p.naic_number,
-                "Insured": p.insured_name,
-                "Business Name": p.business_name,
-                "Address": p.insured_address,
-                "City": p.insured_city,
-                "State": p.insured_state_code,
-                "Zip": p.insured_zip,
-                "Vehicles": len(p.vehicles),
-                "Vehicle Types": v_types_str,
-                "Drivers": len(p.drivers),
-                "Effective": p.effective_date.strftime("%Y-%m-%d") if p.effective_date else "N/A",
-                "Expiration": p.expiration_date.strftime("%Y-%m-%d") if p.expiration_date else "N/A",
-                "Premium": p.premium,
-                "Auto Liability": limit_display["liability_limit"] or "N/A",
-                "Cargo": limit_display["cargo_limit"] or "N/A",
-                "Cargo Ded": limit_display["cargo_deductible"] or "N/A",
-                "GL Limit": limit_display["general_liability_limit"] or "N/A",
-                "UM/UIM": limit_display["um_uim_limit"] or "N/A",
-                "Med Pay": limit_display["med_pay_limit"] or "N/A",
-                "Comp Ded": limit_display["comp_deductible"] or "N/A",
-                "Coll Ded": limit_display["coll_deductible"] or "N/A",
-                "Has GL": "✅" if p.has_general_liability else "❌",
-                "Comp/Coll": "✅" if p.has_full_collision else "❌",
-                "Expedite": eligibility_status,
-                "Eligibility": eligibility_text,
-                "Type": p.policy_type,
-                "Confidence": p.classification_confidence,
-                "Completeness": f"{completeness['score']} ({'ready' if completeness['coi_ready'] else 'review'})",
-                "Modified": p.updated_at.strftime("%Y-%m-%d %H:%M") if p.updated_at else "N/A",
-            })
-
-            dict_data = {
-                "policy": {
-                    "carrier_name": p.carrier_name,
-                    "underwriter_name": p.underwriter_name,
-                    "naic_number": p.naic_number,
-                    "policy_number": p.policy_number,
-                    "effective_date": str(p.effective_date),
-                    "expiration_date": str(p.expiration_date),
-                    "account_type": p.account_type,
-                    "policy_type": p.policy_type,
-                    "status": status_raw,
-                    "classification_confidence": p.classification_confidence,
-                    "classification_signals": p.classification_signals,
-                    "insured_name": p.insured_name,
-                    "business_name": p.business_name,
-                    "insured_address": p.insured_address,
-                    "insured_city": p.insured_city,
-                    "insured_state_code": p.insured_state_code,
-                    "insured_zip": p.insured_zip,
-                    "premium": p.premium,
-                    "state": p.state,
-                    "financial_responsibility_name": p.financial_responsibility_name,
-                    "liability_limit": limit_display["liability_limit"],
-                    "general_liability_limit": limit_display["general_liability_limit"],
-                    "vehicle_types_summary": v_types_str,
-                    "cargo_limit": limit_display["cargo_limit"],
-                    "cargo_deductible": limit_display["cargo_deductible"],
-                    "has_full_collision": p.has_full_collision,
-                    "has_general_liability": p.has_general_liability,
-                    "has_auto_liability": p.has_auto_liability,
-                },
-            }
-            dict_data["vehicles"] = [
-                {
-                    "year": v.year,
-                    "make": v.make,
-                    "model": v.model,
-                    "vin": v.vin,
-                    "gvw": v.gvw,
-                    "type": v.vehicle_type,
-                    "chassis": v.chassis,
-                    "body": v.body,
-                }
-                for v in p.vehicles
-            ]
-            dict_data["coverages"] = [
-                {
-                    "type": c.type,
-                    "coverage_code": c.coverage_code,
-                    "family": c.family,
-                    "per_person": c.per_person,
-                    "per_accident": c.per_accident,
-                    "per_occurrence": c.per_occurrence,
-                    "combined_single_limit": c.combined_single_limit,
-                    "aggregate": c.aggregate,
-                    "deductible": c.deductible,
-                }
-                for c in p.coverages
-            ]
-            dict_data["drivers"] = [
-                {"full_name": d.full_name, "license_number": d.license_number} for d in p.drivers
-            ]
-            dict_data["additional_interests"] = [
-                {"name": a.name, "address": a.address} for a in p.additional_interests
-            ]
-            export_data.append(dict_data)
+        data_list, export_data = _build_policy_table_rows(policies)
 
         if not data_list:
             st.warning("No policy rows to display.")
@@ -560,13 +472,15 @@ def _render_policies_tab(api_key):
         c_foot_1, c_foot_2 = st.columns([1, 2])
 
         with c_foot_1:
-            excel_all = create_excel_report(export_data)
+            excel_page = create_excel_report(export_data)
             st.download_button(
                 "📥 Export Current View",
-                data=excel_all,
+                data=excel_page,
                 file_name="insurance_database.xlsx",
                 width="stretch",
+                key="db_export_current_view",
                 on_click=_record_database_export,
+                kwargs={"scope": "current_view"},
             )
 
         with c_foot_2:
@@ -678,10 +592,10 @@ def _render_policies_tab(api_key):
         session.close()
 
 
-def page_database(api_key):
+def page_database():
     tab_policies, tab_customers = st.tabs(["📄 Policies", "👥 Customers"])
     with tab_policies:
-        _render_policies_tab(api_key)
+        _render_policies_tab()
     with tab_customers:
         session = get_session(st.session_state.db_engine)
         try:
