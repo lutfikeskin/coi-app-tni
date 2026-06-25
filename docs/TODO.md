@@ -141,6 +141,8 @@ flowchart TD
 
 **Touchpoints:** `utils/naic_utils.py`, `core/database.py`, `views/create_coi.py`, `modules/coi/`
 
+**Completion note:** §4 resolver logic is fully centralized in `utils/naic_utils.py` (`normalize_naic`, `resolve_naic_number`, `normalize_policy_naic_fields`, `resolve_review_naic`); `PolicyService` and review UI no longer duplicate NAIC normalization.
+
 ---
 
 ## Phase 2 — Platform

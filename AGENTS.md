@@ -30,6 +30,8 @@ When changing any of the following, ALSO update the listed downstream files. Thi
 | `core/gmail_credentials.py` / `GmailOAuthCredential` | `app.py`, `views/create_coi.py`, Alembic migration, backup sanitization, auth/audit tests, docs/DATABASE.md |
 | core/backup_bundle.py / core/db_import.py | `views/settings_backup.py`, `app.py` unified backup section, `tests/test_db_import.py` |
 | modules/coi/holders.py                   | `views/create_coi.py`, `data/coi_holders.json`, `tests/test_coi_holders.py` |
+| `utils/naic_utils.py`                    | `core/services.py`, `core/coi_payload.py`, `views/process_policies.py`, `views/create_coi.py`, `utils/exporter.py`, `tests/test_naic_utils.py`, `tests/test_policy_update_diff.py`, `docs/TODO.md` |
+| `utils/vehicle_utils.py` (VIN contract) | `core/coverage_persistence.py`, `modules/extraction/extraction_assembly.py`, `utils/vehicle_display.py`, `views/create_coi.py`, `tests/test_vehicle_utils.py`, `tests/test_coverage_persistence.py`, `docs/TODO.md` |
 
 ## Cache Version Hash Dependencies
 
@@ -91,7 +93,8 @@ Before merging or closing work on this branch:
 - `modules/coi/holders.py` + COI workflow in `views/create_coi.py`, `views/coi/policy_picker.py`
 - `core/policy_search.py`, `views/policy_search_ui.py` — shared bounded policy search
 - `core/coverage_persistence.py`, `core/coi_payload.py`, `core/policy_limits.py` — integer coverage limits and COI payloads
-- `utils/vehicle_utils.py` — COI vehicle description helpers
+- `utils/vehicle_utils.py` — VIN validation, NHTSA decode cache, vehicle type refinement, COI descriptions
+- `utils/naic_utils.py` — NAIC normalization, carrier registry resolution, review UI warnings
 
 ## Roadmaps
 
@@ -110,6 +113,10 @@ Tracked in the main `InsuranceProject` repository (`docs/ROADMAP.md`, `docs/ENTE
 - **2026-06 — Shared bounded policy search UI.** Canonical `core/policy_search.bounded_policy_search()`, shared `views/policy_search_ui.py`, COI picker in `views/coi/policy_picker.py`; 100-result cap with truncation feedback across Database and Create COI.
 
 - **2026-06 — Cached SQLite engine and serialized init.** `get_db_engine()` reuses one engine per DB path; `init_db()` acquires an exclusive SQLite lock during schema bootstrap so concurrent Streamlit workers cannot race on `create_all()`.
+
+- **2026-06 — VIN normalization contract.** `normalize_vin()` gates NHTSA and coverage identity keys; `_vin_for_storage` preserves invalid visible text for operator review; LRU-cached vPIC decode skips invalid VINs.
+
+- **2026-06 — NAIC utility consolidation.** `normalize_policy_naic_fields`, `resolve_review_naic`, and precomputed fuzzy carrier mappings live in `utils/naic_utils.py`; save, re-extraction preview, manual edit, and review UI share one resolver.
 - **2026-05 — Gemini caching optimization.** Branch `feat/gemini-caching-optimization`. Context-cache lifecycle and budgeted Gemini calls in `gemini_transport.py`; pipeline wired through `GeminiTransport`; local extraction cache scoped and gitignored.
 - **2026-05 — Telemetry.** `AppEvent` table (migration `a1b2c3d4e5f7`), `TelemetryService`, admin telemetry page, correlation IDs on extraction paths.
 - **2026-05 — Ops backup.** Unified app backup bundle + DB import/export in settings (`backup_bundle`, `db_import`, `settings_backup`).

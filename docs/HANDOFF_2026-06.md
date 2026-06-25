@@ -180,13 +180,36 @@ Docs aligned: `AGENTS.md`, `docs/DATABASE.md`, `docs/TODO.md` (§2 limits comple
 
 ---
 
+## 2026-06-26 — daily sync (VIN + NAIC data contracts)
+
+**Branch:** `codex/google-oauth-gmail-drafts-latest` — **4 commits ahead of origin** (not pushed as of sync).
+
+| Commit | What shipped |
+|--------|----------------|
+| `b0c15be` | VIN validation, LRU-cached NHTSA decode, invalid-VIN guardrails |
+| `4d54a8e` | Central VIN storage contract (`normalize_vin`, `_vin_for_storage`) across extraction, coverage persistence, display |
+| `74e1eee` | NAIC resolution + validation (`resolve_naic_number`, review warnings) wired through save/COI/review |
+| `c3e9ea1` | NAIC helpers moved to `utils/naic_utils.py` (`normalize_policy_naic_fields`, `resolve_review_naic`); expanded unit tests |
+
+**User-visible behavior:** Policies get canonical 5-digit NAIC on save (registry fallback when extraction is invalid); review UI warns before COI when NAIC is missing or replaced; invalid VINs no longer trigger NHTSA calls.
+
+**In progress (uncommitted):** `data/coi_holders.json` — one new holder entry; `logs/app.log` only.
+
+Docs aligned today: `AGENTS.md` (blast radius + feature history), `docs/TODO.md` (§4 completion note), this handoff.
+
+**Verification:** `pytest tests/test_naic_utils.py tests/test_exporter.py tests/test_policy_update_diff.py tests/test_policy_search.py` — 41 passed.
+
+---
+
 ## Open next steps
 
-1. Merge `feat/pre-api-platform-roadmap` into working branch if not already merged.
-2. Local Postgres Docker + `alembic upgrade head` + import latest Streamlit backup.
-3. HTMX: telemetry or dashboard page next.
-4. Keep Streamlit Cloud as CCM production until Create COI HTMX parity + backup/restore on Postgres proven.
-5. Brief IT with subdomain + separate-stack ask when HTMX is ~80% ready.
+1. **Push** the 4 local commits on `codex/google-oauth-gmail-drafts-latest` (VIN + NAIC contract work).
+2. Run full suite: `pytest tests/ -v --ignore=tests/test_accuracy.py` before opening a PR.
+3. Merge `feat/pre-api-platform-roadmap` into working branch if not already merged.
+4. Local Postgres Docker + `alembic upgrade head` + import latest Streamlit backup.
+5. HTMX: telemetry or dashboard page next.
+6. Keep Streamlit Cloud as CCM production until Create COI HTMX parity + backup/restore on Postgres proven.
+7. Brief IT with subdomain + separate-stack ask when HTMX is ~80% ready.
 
 ---
 
