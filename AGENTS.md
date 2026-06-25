@@ -1,6 +1,6 @@
 # Insurance Document Platform
 
-Agent context for Cursor. **Active branch:** `feat/gemini-caching-optimization` (Gemini context-cache + telemetry/ops work). Keep aligned with [`CLAUDE.md`](CLAUDE.md) when blast-radius dependencies or feature history change. Phase checklists: [`.cursor/rules/insurance-document-platform-priority.mdc`](.cursor/rules/insurance-document-platform-priority.mdc).
+Agent context for Codex/Cursor. **Active branch:** `codex/google-oauth-gmail-drafts-latest` (Google OAuth, Gmail COI drafts, coverage/search consolidation). Keep this file updated when blast-radius dependencies or feature history change.
 
 **Repo assets:** Sample policy PDFs are not tracked in git (`assets/` holds only shared static files such as `style.css`). Use local PDFs or golden fixtures under `tests/` for manual and accuracy runs.
 
@@ -15,6 +15,7 @@ When changing any of the following, ALSO update the listed downstream files. Thi
 | modules/extraction/schemas.py            | prompts.py, services.py, goldens, docs/PROMPTS.md, ui display    |
 | modules/extraction/prompts.py            | goldens (test_accuracy.py), docs/PROMPTS.md                      |
 | core/database.py (model add/modify)      | Alembic migration, services.py, ui display, docs/DATABASE.md     |
+| core/database.py (engine/init/bootstrap) | `app.py` (`get_db_engine`), `get_session` callers, `docs/DATABASE.md`, `tests/test_policy_recency_schema.py` |
 | core/database.py (relationship change)   | Late imports at file bottom (PolicyHistory pattern)              |
 | modules/extraction/pipeline.py and pipeline helpers (`cache_version.py`, `gemini_transport.py`, `extraction_assembly.py`, `extraction_response.py`, `extraction_local_cache.py`, `extraction_types.py`, `coverage_registry_minify.py`, `pdf_ops.py`) | Grep for call sites; `gemini_transport.py` also ties to `core/telemetry.py` and `UsageService` |
 | views/*.py (Streamlit widgets)           | No key collisions, form vs non-form consistency                  |
@@ -94,8 +95,7 @@ Before merging or closing work on this branch:
 
 ## Roadmaps
 
-- Near-term: [`docs/ROADMAP.md`](docs/ROADMAP.md)
-- Enterprise: [`docs/ENTERPRISE_ROADMAP.md`](docs/ENTERPRISE_ROADMAP.md) (decision doc, not committed delivery)
+Tracked in the main `InsuranceProject` repository (`docs/ROADMAP.md`, `docs/ENTERPRISE_ROADMAP.md`). This deployment copy uses [`docs/TODO.md`](docs/TODO.md) for phased follow-ups.
 
 ## Feature History (this branch)
 
@@ -108,6 +108,8 @@ Before merging or closing work on this branch:
 - **2026-06 — Coverage persistence consolidation.** Extracted `coverage_persistence` and `coi_payload`; canonical integer limits on `coverages` rows; policy flags derived from coverages; K/M limit shorthand in display and migration script (no Gemini deps).
 
 - **2026-06 — Shared bounded policy search UI.** Canonical `core/policy_search.bounded_policy_search()`, shared `views/policy_search_ui.py`, COI picker in `views/coi/policy_picker.py`; 100-result cap with truncation feedback across Database and Create COI.
+
+- **2026-06 — Cached SQLite engine and serialized init.** `get_db_engine()` reuses one engine per DB path; `init_db()` acquires an exclusive SQLite lock during schema bootstrap so concurrent Streamlit workers cannot race on `create_all()`.
 - **2026-05 — Gemini caching optimization.** Branch `feat/gemini-caching-optimization`. Context-cache lifecycle and budgeted Gemini calls in `gemini_transport.py`; pipeline wired through `GeminiTransport`; local extraction cache scoped and gitignored.
 - **2026-05 — Telemetry.** `AppEvent` table (migration `a1b2c3d4e5f7`), `TelemetryService`, admin telemetry page, correlation IDs on extraction paths.
 - **2026-05 — Ops backup.** Unified app backup bundle + DB import/export in settings (`backup_bundle`, `db_import`, `settings_backup`).

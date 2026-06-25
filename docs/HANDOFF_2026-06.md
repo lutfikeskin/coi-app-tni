@@ -166,6 +166,20 @@ Manual: Streamlit login → COI → Gmail draft; after HTMX pages, same flows on
 
 ---
 
+## 2026-06-25 — daily sync (coverage, search, SQLite init)
+
+Shipped on `codex/google-oauth-gmail-drafts-latest`:
+
+- Coverage persistence consolidation (`core/coverage_persistence.py`, `core/coi_payload.py`, integer limits, K/M display)
+- Shared bounded policy search (`core/policy_search.py`, `views/policy_search_ui.py`, `views/coi/policy_picker.py`)
+- COI holders dataset (`data/coi_holders.json`)
+- Cached DB engine + serialized `init_db()` for concurrent Streamlit workers
+- Database page delete-section `NameError` fix (merged PR #2)
+
+Docs aligned: `AGENTS.md`, `docs/DATABASE.md`, `docs/TODO.md` (§2 limits mostly complete).
+
+---
+
 ## Open next steps
 
 1. Merge `feat/pre-api-platform-roadmap` into working branch if not already merged.

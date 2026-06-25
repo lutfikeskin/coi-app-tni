@@ -98,6 +98,23 @@ def test_resolve_med_pay_from_orm_limit_descriptor():
     assert formatted["med_pay_limit"] == "Included"
 
 
+def test_resolve_general_liability_occurrence_formats_coi_amount_without_suffix():
+    policy = SimpleNamespace(
+        coverages=[
+            _coverage(
+                coverage_code="GL_OCCURRENCE",
+                family="general_liability",
+                per_occurrence=2000000,
+            )
+        ],
+    )
+    view = resolve_policy_limits(policy)
+    formatted = format_policy_limits(view)
+    assert formatted["general_liability_limit"] == "$2,000,000 Occ"
+    assert formatted["gl_occurrence_limit"] == "$2,000,000"
+    assert formatted["has_general_liability"] is True
+
+
 def test_derive_coverage_flags_from_families():
     from core.policy_limits import derive_coverage_flags
 

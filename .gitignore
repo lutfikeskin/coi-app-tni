@@ -22,3 +22,13 @@ logs/app.log
 insurance_app_backup_20260624_migrated.zip
 /logs
 logs/app.log
+.codex_migration/cursor-team-kit-rules.md
+.codex_migration/skills/agents-md/SKILL.md
+.codex_migration/skills/ci-watcher/SKILL.md
+.codex_migration/skills/code-review/SKILL.md
+.codex_migration/skills/code-simplifier/SKILL.md
+.codex_migration/skills/commit/SKILL.md
+.codex_migration/skills/daily-doc-sync/SKILL.md
+.codex_migration/skills/senpai/SKILL.md
+logs/app.log
+/logs

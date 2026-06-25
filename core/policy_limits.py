@@ -162,6 +162,12 @@ def format_policy_limits(view: PolicyLimitView) -> dict[str, str | bool]:
     if not gl_text and view.general_liability.amount is not None:
         gl_text = format_currency(view.general_liability.amount)
 
+    gl_occurrence_text = ""
+    if view.general_liability.structured and view.general_liability.structured.get("value") is not None:
+        gl_occurrence_text = format_currency(view.general_liability.structured["value"])
+    elif view.general_liability.amount is not None:
+        gl_occurrence_text = format_currency(view.general_liability.amount)
+
     cargo_text = format_currency(view.cargo.amount) if view.cargo.amount is not None else ""
     cargo_ded_text = format_deductible(view.cargo_deductible.deductible) if view.cargo_deductible.deductible is not None else ""
     if not cargo_ded_text and view.cargo_deductible.amount is not None:
@@ -186,7 +192,7 @@ def format_policy_limits(view: PolicyLimitView) -> dict[str, str | bool]:
     return {
         "liability_limit": auto_text or "",
         "general_liability_limit": gl_text or "",
-        "gl_occurrence_limit": gl_text or "",
+        "gl_occurrence_limit": gl_occurrence_text or "",
         "cargo_limit": cargo_text,
         "cargo_deductible": cargo_ded_text,
         "um_uim_limit": um_text,

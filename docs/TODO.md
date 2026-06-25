@@ -149,6 +149,7 @@ flowchart TD
 
 - [ ] Move from SQLite (`insurance_data.db`) to PostgreSQL for production
 - [ ] Design enterprise-ready schema: constraints, indexes, FK integrity, audit columns, soft-delete where appropriate
+- [x] Serialize SQLite `init_db` across workers (`get_db_engine()` cache + exclusive bootstrap lock — see `docs/DATABASE.md`)
 - [ ] Replace SQLite-only `init_db` column-patching with proper Alembic migrations only
 - [ ] Connection/config via environment (not hardcoded local file path)
 - [ ] Data migration path from existing SQLite deployments
