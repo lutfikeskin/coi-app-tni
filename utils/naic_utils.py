@@ -1,5 +1,9 @@
+import re
+
+NULLISH_NAIC_VALUES = {"", "NULL", "NONE", "N/A", "NA", "NAN", "-"}
 
 NAIC_MAPPINGS = {
+    "PROGRESSIVE": "24260",
     "PROGRESSIVE CASUALTY INS CO": "24260",
     "PROGRESSIVE AMERICAN INS CO": "24252",
     "PROGRESSIVE SPECIALTY INS CO": "32786",
@@ -44,24 +48,60 @@ NAIC_MAPPINGS = {
     "GEICO CASUALTY COMPANY": "41491"
 }
 
-def get_naic_for_carrier(carrier_name):
-    """
-    Attempts to find the NAIC code for a given carrier name.
-    Performs case-insensitive fuzzy-ish matching against the mapped list.
-    """
-    if not carrier_name:
-        return ""
-        
-    c_upper = carrier_name.upper().strip()
-    
-    def normalize(name):
-        return name.replace("INSURANCE", "INS").replace("COMPANY", "CO").replace("CORP", "CO").replace(".", "").replace(",", "").strip()
 
-    c_norm = normalize(c_upper)
-    
-    for k, v in NAIC_MAPPINGS.items():
-        k_norm = normalize(k)
+def normalize_naic(value):
+    """Return a canonical 5-digit NAIC code, or None when invalid/missing."""
+    text = str(value or "").strip()
+    if text.upper() in NULLISH_NAIC_VALUES:
+        return None
+    return text if re.fullmatch(r"\d{5}", text) else None
+
+
+def _normalize_carrier_name(name):
+    return (
+        str(name or "")
+        .upper()
+        .replace("INSURANCE", "INS")
+        .replace("COMPANY", "CO")
+        .replace("CORP", "CO")
+        .replace(".", "")
+        .replace(",", "")
+        .strip()
+    )
+
+
+def _lookup_naic_for_name(name):
+    """Resolve a carrier/underwriter name from the local NAIC registry."""
+    c_norm = _normalize_carrier_name(name)
+    if not c_norm:
+        return None
+
+    normalized_mappings = [
+        (_normalize_carrier_name(k), v) for k, v in NAIC_MAPPINGS.items()
+    ]
+    for k_norm, v in normalized_mappings:
+        if k_norm == c_norm:
+            return v
+
+    for k_norm, v in sorted(
+        normalized_mappings, key=lambda item: len(item[0]), reverse=True
+    ):
         if k_norm in c_norm or c_norm in k_norm:
             return v
-            
-    return ""
+    return None
+
+
+def resolve_naic_number(explicit_naic=None, carrier_name=None, underwriter_name=None):
+    """Resolve NAIC from explicit value, legal underwriter, then carrier brand."""
+    explicit = normalize_naic(explicit_naic)
+    if explicit:
+        return explicit
+    return _lookup_naic_for_name(underwriter_name) or _lookup_naic_for_name(carrier_name)
+
+
+def get_naic_for_carrier(carrier_name):
+    """
+    Compatibility wrapper for older call sites.
+    Prefer resolve_naic_number(...) for new code.
+    """
+    return _lookup_naic_for_name(carrier_name) or ""

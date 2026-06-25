@@ -87,7 +87,7 @@ flowchart TD
 
 - [~] Standardize vehicle fields end-to-end: `year`, `make`, `model`, `vin`, `type`, `chassis`, `body`, `gvw` — VIN/NHTSA storage, lookup, and display contract is complete; legacy backfill/export audit remains
 - [~] Normalize coverage ontology codes and families consistently across extraction, DB, COI output, and exports — canonical coverage rows and integer limits are enforced; remaining work is broader ontology/export audit
-- [~] Single canonical shape in extraction schemas → services save → UI display → COI PDF — coverage limits and VIN normalization are complete; NAIC and legacy record cleanup remain
+- [~] Single canonical shape in extraction schemas → services save → UI display → COI PDF — coverage limits, VIN normalization, and NAIC resolution are complete; legacy record cleanup remains
 - [ ] Backfill / migrate existing records with inconsistent or legacy string values
 
 **Why first:** Every other item assumes a stable contract for vehicles and coverages. NAIC, limits, NHTSA backfill, and Postgres column design all hang off this.
@@ -130,12 +130,12 @@ flowchart TD
 
 ### 4. NAIC — global carrier identifier
 
-- [ ] Treat NAIC as a first-class, globally consistent field (not ad hoc per workflow)
-- [ ] Centralize carrier → NAIC resolution (today: `utils/naic_utils.py` mapping + `Policy.naic_number`)
-- [ ] Ensure NAIC flows through: extraction → database → COI PDF (`data/pdf_fields.txt` insurer fields) → exports
-- [ ] Expand carrier registry beyond Progressive/GEICO hardcoded map; support lookup table or external source
-- [ ] Validate NAIC format (5-digit) on save; surface missing NAIC in review UI before COI issuance
-- [ ] Align COI insurer letter codes (A–F) with resolved NAIC per carrier slot
+- [x] Treat NAIC as a first-class, globally consistent field (not ad hoc per workflow)
+- [x] Centralize carrier → NAIC resolution (today: `utils/naic_utils.py` mapping + `Policy.naic_number`)
+- [x] Ensure NAIC flows through: extraction → database → COI PDF (`data/pdf_fields.txt` insurer fields) → exports
+- [~] Expand carrier registry beyond Progressive/GEICO hardcoded map; resolver supports deterministic local registry, broader carrier data additions remain
+- [x] Validate NAIC format (5-digit) on save; surface missing NAIC in review UI before COI issuance
+- [~] Align COI insurer letter codes (A–F) with resolved NAIC per carrier slot — current single-policy slot A is aligned; multi-insurer A–F expansion remains out of scope for this pass
 
 **Why here:** Depends on a stable policy/insurer model from §1. Can run in parallel with §3.
 

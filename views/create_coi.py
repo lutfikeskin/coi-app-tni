@@ -36,7 +36,7 @@ from core.gmail_credentials import (
 )
 from modules.coi import COIGenerator, append_coi_holder, load_coi_holders
 from modules.coi.holders import COIHolderError
-from utils.naic_utils import get_naic_for_carrier
+from utils.naic_utils import resolve_naic_number
 from utils.vehicle_utils import get_vehicle_model_for_display
 from views.coi.policy_picker import render_coi_policy_picker
 
@@ -1039,7 +1039,12 @@ def _insured_default_values(p, base_p_data: dict, keys: dict[str, str]) -> dict[
         keys["city"]: p.insured_city or "",
         keys["state"]: p.insured_state_code or "",
         keys["zip"]: p.insured_zip or "",
-        keys["naic"]: p.naic_number or get_naic_for_carrier(p.carrier_name) or "",
+        keys["naic"]: resolve_naic_number(
+            explicit_naic=p.naic_number,
+            carrier_name=p.carrier_name,
+            underwriter_name=getattr(p, "underwriter_name", None),
+        )
+        or "",
         keys["insurer"]: base_p_data.get("carrier_name") or "",
     }
 

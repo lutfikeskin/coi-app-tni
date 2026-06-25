@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session, selectinload
 from core.logger import logger
 from core.telemetry import TelemetryService, private_hash
 from core.audit import AuditActor, AuditService
-from utils.naic_utils import get_naic_for_carrier
+from utils.naic_utils import resolve_naic_number
 from utils.vehicle_utils import refine_vehicle_type
 from utils.vehicle_display import normalize_vehicle_record
 from core.coverage_normalization import coerce_limit_int
@@ -1122,6 +1122,7 @@ class PolicyService:
         policy_data['premium_audit_flag'] = (
             (extraction_result.get("audits") or {}).get("premium", {}).get("flag")
         )
+        self._normalize_policy_naic(policy_data)
 
         normalized = {
             "policy": policy_data,
@@ -1461,6 +1462,8 @@ class PolicyService:
              final_payload = updated_data
         else:
              final_payload = {"policy": updated_data}
+
+        self._normalize_policy_naic(final_payload.setdefault("policy", {}), policy)
         
         is_changed, changes, collection_changes = history_svc.compare_and_record(policy, final_payload, source="Manual_Edit", event_type="MANUAL_EDIT")
         
@@ -1532,6 +1535,26 @@ class PolicyService:
     def _norm_vin(v):
         return norm_vin(v)
 
+    @staticmethod
+    def _normalize_policy_naic(policy_data: dict, existing_policy: Policy | None = None) -> None:
+        """Normalize/resolve policy NAIC in-place before persistence or history diff."""
+        keys = {"naic_number", "carrier_name", "underwriter_name"}
+        if existing_policy is None or keys.intersection(policy_data):
+            policy_data["naic_number"] = resolve_naic_number(
+                explicit_naic=policy_data.get(
+                    "naic_number",
+                    getattr(existing_policy, "naic_number", None),
+                ),
+                carrier_name=policy_data.get(
+                    "carrier_name",
+                    getattr(existing_policy, "carrier_name", None),
+                ),
+                underwriter_name=policy_data.get(
+                    "underwriter_name",
+                    getattr(existing_policy, "underwriter_name", None),
+                ),
+            )
+
     def create_policy_from_dict(self, data: dict) -> Policy:
         """
         Factory method to create a Policy object from a dictionary.
@@ -1543,6 +1566,9 @@ class PolicyService:
         
         # Ensure 'status' defaults to Active if missing
         status_val = data.get('status', 'Active')
+
+        data = dict(data)
+        self._normalize_policy_naic(data)
 
         # Handle classification signals (might be list or json string already)
         signals = data.get('classification_signals', [])

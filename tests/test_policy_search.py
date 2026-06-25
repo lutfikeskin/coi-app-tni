@@ -265,3 +265,86 @@ def test_create_policy_from_dict_links_coverage_vehicle_vin(mock_db_session, mon
     assert len(pol.coverages) == 1
     assert pol.coverages[0].vehicle is not None
     assert pol.coverages[0].vehicle.vin == "1XP5DB9X7LN123456"
+
+
+def test_create_policy_from_dict_persists_normalized_explicit_naic(mock_db_session):
+    svc = PolicyService(mock_db_session)
+
+    pol = svc.create_policy_from_dict(
+        {
+            "policy_number": "NAIC-1",
+            "insured_name": "Test",
+            "carrier_name": "Unknown Carrier",
+            "naic_number": " 01234 ",
+            "vehicles": [],
+            "coverages": [],
+            "drivers": [],
+            "additional_interests": [],
+        }
+    )
+
+    assert pol.naic_number == "01234"
+
+
+def test_create_policy_from_dict_resolves_naic_from_underwriter_before_carrier(
+    mock_db_session,
+):
+    svc = PolicyService(mock_db_session)
+
+    pol = svc.create_policy_from_dict(
+        {
+            "policy_number": "NAIC-2",
+            "insured_name": "Test",
+            "carrier_name": "Progressive",
+            "underwriter_name": "United Financial Casualty Co",
+            "naic_number": None,
+            "vehicles": [],
+            "coverages": [],
+            "drivers": [],
+            "additional_interests": [],
+        }
+    )
+
+    assert pol.naic_number == "11770"
+
+
+def test_create_policy_from_dict_drops_invalid_naic_without_mapping(mock_db_session):
+    svc = PolicyService(mock_db_session)
+
+    pol = svc.create_policy_from_dict(
+        {
+            "policy_number": "NAIC-3",
+            "insured_name": "Test",
+            "carrier_name": "Unknown Carrier",
+            "naic_number": "ABCDE",
+            "vehicles": [],
+            "coverages": [],
+            "drivers": [],
+            "additional_interests": [],
+        }
+    )
+
+    assert pol.naic_number is None
+
+
+def test_update_policy_resolves_naic_when_carrier_or_naic_changes(mock_db_session):
+    policy = Policy(
+        policy_number="NAIC-4",
+        insured_name="Test",
+        carrier_name="Unknown Carrier",
+        naic_number=None,
+    )
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+
+    success, _ = PolicyService(mock_db_session).update_policy(
+        policy,
+        {
+            "carrier_name": "Progressive",
+            "underwriter_name": "United Financial Casualty Co",
+            "naic_number": "BAD",
+        },
+    )
+
+    assert success is True
+    assert policy.naic_number == "11770"

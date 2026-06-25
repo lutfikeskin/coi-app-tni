@@ -535,6 +535,33 @@ def test_generation_payload_uses_underwriter_before_carrier():
     assert payload["has_cargo"] is False
 
 
+def test_generation_payload_resolves_naic_from_underwriter_before_carrier():
+    policy = SimpleNamespace(
+        carrier_name="Progressive",
+        underwriter_name="United Financial Casualty Co",
+        naic_number=None,
+        policy_number="P1",
+        effective_date=datetime(2023, 1, 1),
+        expiration_date=datetime(2024, 1, 1),
+        comp_deductible=None,
+        coll_deductible=None,
+        has_general_liability=None,
+        has_auto_liability=None,
+        insured_name="Insured",
+        insured_address="1 Main",
+        insured_city="City",
+        insured_state_code="ST",
+        insured_zip="12345",
+        coverages=[],
+    )
+
+    payload = COIService.build_generation_payload(policy)
+
+    assert payload["carrier_name"] == "United Financial Casualty Co"
+    assert payload["display_carrier_name"] == "Progressive"
+    assert payload["naic_number"] == "11770"
+
+
 def test_nullish_limits_and_slash_emails_are_normalized():
     assert not _has_meaningful_limit("null")
     assert not _has_meaningful_limit("N/A")
