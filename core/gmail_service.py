@@ -6,6 +6,7 @@ import socket
 import ssl
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from email import policy as email_policy
 from email.message import EmailMessage
 from typing import Any, MutableMapping
 from urllib.parse import quote
@@ -33,6 +34,7 @@ GMAIL_DRAFT_FAILED_MESSAGE = (
     "Gmail draft creation failed. "
     "Check your connection and try again, or log out and sign in with Google."
 )
+GMAIL_DRAFT_EMAIL_POLICY = email_policy.SMTP.clone(max_line_length=998)
 
 
 @dataclass(frozen=True)
@@ -109,7 +111,7 @@ def create_draft_body(
     operation_uuid: str | None = None,
     message_id_header: str | None = None,
 ) -> dict[str, dict[str, str]]:
-    message = EmailMessage()
+    message = EmailMessage(policy=GMAIL_DRAFT_EMAIL_POLICY)
     message["To"] = to
     message["From"] = sender_email
     message["Subject"] = subject
@@ -124,7 +126,9 @@ def create_draft_body(
         subtype="pdf",
         filename=attachment_filename,
     )
-    encoded = base64.urlsafe_b64encode(message.as_bytes()).decode("utf-8")
+    encoded = base64.urlsafe_b64encode(
+        message.as_bytes(policy=GMAIL_DRAFT_EMAIL_POLICY)
+    ).decode("utf-8")
     return {"message": {"raw": encoded}}
 
 

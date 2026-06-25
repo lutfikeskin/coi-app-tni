@@ -176,7 +176,7 @@ Shipped on `codex/google-oauth-gmail-drafts-latest`:
 - Cached DB engine + serialized `init_db()` for concurrent Streamlit workers
 - Database page delete-section `NameError` fix (merged PR #2)
 
-Docs aligned: `AGENTS.md`, `docs/DATABASE.md`, `docs/TODO.md` (§2 limits mostly complete).
+Docs aligned: `AGENTS.md`, `docs/DATABASE.md`, `docs/TODO.md` (§2 limits complete).
 
 ---
 

@@ -103,7 +103,7 @@ flowchart TD
 - [x] Coerce string limits from extraction (`"$1,000,000"`, `"1M"`, `"500K"`) and legacy policy columns at save/migration time
 - [x] Display layer formats for humans: `$1M` / `$500K` shorthand and full amounts in `core/display_format.py`
 - [x] COI PDF field population uses formatted strings via `core/coi_payload` + `core/policy_limits`; database stores integers
-- [ ] Golden tests and accuracy fixtures assert normalized values, not display strings
+- [x] Golden tests and accuracy fixtures assert normalized values, not display strings
 
 **Why here:** Part of the same data contract as §1. Decide integer convention before PostgreSQL migration so limit columns are not redesigned later.
 

@@ -12,6 +12,13 @@ from accuracy_config import (
 )
 
 DATA_DIR = Path("tests/data")
+LIMIT_FIELDS = (
+    "per_person",
+    "per_accident",
+    "per_occurrence",
+    "combined_single_limit",
+    "aggregate",
+)
 
 
 def get_golden_pairs():
@@ -41,6 +48,53 @@ def normalize(val):
     return s.strip()
 
 
+def _load_json(path: Path):
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _coverage_by_code(rows):
+    return {
+        row.get("coverage_code"): row
+        for row in (rows or [])
+        if isinstance(row, dict) and row.get("coverage_code")
+    }
+
+
+def _limit_value(row, field):
+    limits = row.get("limits") if isinstance(row.get("limits"), dict) else {}
+    return limits.get(field)
+
+
+def compare_coverage_limits(extracted, golden):
+    errors = []
+    golden_coverages = golden.get("coverages") or []
+    if not golden_coverages:
+        return errors
+
+    extracted_by_code = _coverage_by_code(extracted.get("coverages") or [])
+    for golden_row in golden_coverages:
+        if not isinstance(golden_row, dict):
+            continue
+        code = golden_row.get("coverage_code")
+        if not code:
+            continue
+        extracted_row = extracted_by_code.get(code)
+        if not extracted_row:
+            errors.append(f"CRITICAL coverage {code}: missing from extraction")
+            continue
+        for field in LIMIT_FIELDS:
+            expected = _limit_value(golden_row, field)
+            if expected is None:
+                continue
+            actual = _limit_value(extracted_row, field)
+            if actual != expected:
+                errors.append(
+                    f"CRITICAL coverage {code}.{field}: expected {expected!r} got {actual!r}"
+                )
+    return errors
+
+
 def compare_extraction(extracted, golden):
     config = get_carrier_config(golden)
     critical_errors = []
@@ -67,6 +121,8 @@ def compare_extraction(extracted, golden):
                 f"WARN {coll} count: expected ~{gold_count} got {ext_count}"
             )
 
+    critical_errors.extend(compare_coverage_limits(extracted, golden))
+
     return critical_errors, warnings
 
 
@@ -75,8 +131,7 @@ def compare_extraction(extracted, golden):
 def test_extraction_accuracy(pdf_path, json_path):
     api_key = os.getenv("GEMINI_API_KEY")
 
-    with open(json_path, "r", encoding="utf-8") as f:
-        golden = json.load(f)
+    golden = _load_json(Path(json_path))
 
     with open(pdf_path, "rb") as f:
         pdf_bytes = f.read()
@@ -97,8 +152,7 @@ def test_ontology_golden_fixture_acord_and_codes():
     path = DATA_DIR / "generic" / "ontology_golden.json"
     if not path.exists():
         pytest.skip("ontology_golden.json missing")
-    with open(path, "r", encoding="utf-8") as f:
-        golden = json.load(f)
+    golden = _load_json(path)
     from reporting.acord_view import build_acord_view
 
     v = build_acord_view(golden)
@@ -109,3 +163,84 @@ def test_ontology_golden_fixture_acord_and_codes():
     assert v["acord_127_vehicles"][0].get("covered_auto_symbols") == "1,7"
     codes = {c.get("coverage_code") for c in (golden.get("coverages") or [])}
     assert "MI_PPI" in codes and "TRAILER_INTERCHANGE" in codes
+    coverages = _coverage_by_code(golden.get("coverages") or [])
+    um_bi = coverages["UM_BI"]
+    assert _limit_value(um_bi, "per_person") == 100000
+    assert _limit_value(um_bi, "per_accident") == 300000
+
+
+def test_golden_coverage_limits_are_normalized():
+    """Static JSON: coverage limits are canonical integers; flat policy fields may be display strings."""
+    for json_path in DATA_DIR.rglob("*.json"):
+        golden = _load_json(json_path)
+        for index, row in enumerate(golden.get("coverages") or []):
+            assert isinstance(row, dict), f"{json_path}: coverages[{index}] must be an object"
+            limits = row.get("limits") or {}
+            assert isinstance(limits, dict), f"{json_path}: coverages[{index}].limits must be an object"
+
+            has_numeric_contract = False
+            for field in LIMIT_FIELDS:
+                value = limits.get(field)
+                assert value is None or (
+                    isinstance(value, int) and not isinstance(value, bool)
+                ), f"{json_path}: {row.get('coverage_code')}.{field} must be int or null"
+                has_numeric_contract = has_numeric_contract or value is not None
+
+            if "deductible" in row:
+                deductible = row.get("deductible")
+                assert deductible is None or (
+                    isinstance(deductible, int) and not isinstance(deductible, bool)
+                ), f"{json_path}: {row.get('coverage_code')}.deductible must be int or null"
+                has_numeric_contract = has_numeric_contract or deductible is not None
+
+            if has_numeric_contract:
+                assert row.get("coverage_code"), f"{json_path}: coverages[{index}] missing coverage_code"
+                assert row.get("family"), f"{json_path}: {row.get('coverage_code')} missing family"
+                assert row.get("limit_structure"), f"{json_path}: {row.get('coverage_code')} missing limit_structure"
+
+
+def test_compare_extraction_reports_coverage_limit_mismatches():
+    golden = {
+        "policy": {},
+        "coverages": [
+            {
+                "coverage_code": "AUTO_LIAB_CSL",
+                "family": "auto_liability",
+                "limit_structure": "csl",
+                "limits": {"combined_single_limit": 1000000},
+            }
+        ],
+    }
+    extracted = {
+        "policy": {},
+        "coverages": [
+            {
+                "coverage_code": "AUTO_LIAB_CSL",
+                "family": "auto_liability",
+                "limit_structure": "csl",
+                "limits": {"combined_single_limit": "$1,000,000"},
+            }
+        ],
+    }
+
+    critical_errors, warnings = compare_extraction(extracted, golden)
+
+    assert not warnings
+    assert critical_errors == [
+        "CRITICAL coverage AUTO_LIAB_CSL.combined_single_limit: expected 1000000 got '$1,000,000'"
+    ]
+
+
+@pytest.mark.parametrize(
+    "fixture_path",
+    sorted((DATA_DIR / "progressive" / "declarations_page").glob("*.json")),
+)
+def test_progressive_declarations_fixture_limits_are_canonical(fixture_path):
+    golden = _load_json(fixture_path)
+    coverages = _coverage_by_code(golden.get("coverages") or [])
+
+    assert _limit_value(coverages["AUTO_LIAB_CSL"], "combined_single_limit") == 1000000
+    assert _limit_value(coverages["CARGO_LEGAL_LIAB"], "per_occurrence") == 100000
+    assert coverages["CARGO_LEGAL_LIAB"].get("deductible") == 1000
+    assert coverages["COMP"].get("deductible") == 1000
+    assert coverages["COLL"].get("deductible") == 1000
