@@ -230,7 +230,8 @@ def test_endorsement_save_advances_parent_policy_recency(mock_db_session):
     assert policy.updated_at > old_time
 
 
-def test_create_policy_from_dict_links_coverage_vehicle_vin(mock_db_session):
+def test_create_policy_from_dict_links_coverage_vehicle_vin(mock_db_session, monkeypatch):
+    monkeypatch.setattr("utils.vehicle_utils.decode_vin_nhtsa", lambda vin: None)
     svc = PolicyService(mock_db_session)
     data = {
         "policy_number": "COV-1",
@@ -242,7 +243,7 @@ def test_create_policy_from_dict_links_coverage_vehicle_vin(mock_db_session):
                 "year": 2020,
                 "make": "Freightliner",
                 "model": "Cascadia",
-                "vin": "1XP5DB9X7LN123456",
+                "vin": "1xp5db9x7ln123456",
                 "type": "Tractor",
             }
         ],

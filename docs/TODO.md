@@ -113,12 +113,12 @@ flowchart TD
 
 ### 3. VIN + NHTSA — vehicle make, model, and type
 
-- [ ] Harden VIN validation (17-char, excluded letters) before NHTSA lookup
-- [ ] Fix/enhance NHTSA vPIC decode path (`utils/vehicle_utils.py` → `decode_vin_nhtsa`)
-- [ ] When extraction omits make/model, backfill from NHTSA decode and persist to DB
-- [ ] Unify vehicle `type` classification: NHTSA body class + GVWR + keyword fallback (`refine_vehicle_type`)
-- [ ] Cache NHTSA responses to reduce API calls and handle rate limits / offline gracefully
-- [ ] COI vehicle descriptions should use normalized make/model from DB or NHTSA, not raw extraction strings
+- [x] Harden VIN validation (17-char, excluded letters) before NHTSA lookup
+- [x] Fix/enhance NHTSA vPIC decode path (`utils/vehicle_utils.py` → `decode_vin_nhtsa`)
+- [x] When extraction omits make/model, backfill from NHTSA decode and persist to DB
+- [x] Unify vehicle `type` classification: NHTSA body class + GVWR + keyword fallback (`refine_vehicle_type`)
+- [x] Cache NHTSA responses to reduce API calls and handle rate limits / offline gracefully
+- [x] COI vehicle descriptions should use normalized make/model from DB or NHTSA, not raw extraction strings
 
 **Why here:** Vehicle sub-work under §1. Can run in parallel with §2 and §4 once the vehicle field list is fixed.
 

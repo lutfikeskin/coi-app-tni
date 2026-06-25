@@ -7,6 +7,7 @@ from typing import Any
 from utils.vehicle_utils import (
     format_vehicle_model_for_display,
     get_vehicle_model_for_display,
+    normalize_vin,
     refine_vehicle_type,
 )
 
@@ -60,6 +61,7 @@ def normalize_vehicle_record(vehicle: dict, *, skip_nhtsa: bool = False) -> dict
     out = dict(vehicle)
     out["type"] = refined["final_type"]
     out["vehicle_type"] = refined["final_type"]
+    out["vin"] = normalize_vin(vehicle.get("vin")) or vehicle.get("vin")
     if refined.get("make"):
         out["make"] = refined["make"]
     if refined.get("model"):

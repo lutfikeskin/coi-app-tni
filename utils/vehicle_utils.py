@@ -1,7 +1,13 @@
 import re
 from functools import lru_cache
+import logging
 
 import requests
+
+logger = logging.getLogger(__name__)
+
+NULLISH_VIN_VALUES = {"", "NULL", "NONE", "N/A", "NA", "NAN", "-"}
+VIN_PATTERN = re.compile(r"^[A-HJ-NPR-Z0-9]{17}$", re.IGNORECASE)
 
 # Comprehensive WMI Map (World Manufacturer Identifier)
 WMI_MAP = {
@@ -61,15 +67,28 @@ CAB_CHASSIS_KEYWORDS = [
 # Regex for standalone "M2" (e.g. "M2" but not "PM2500" or "RAM2500")
 M2_PATTERN = re.compile(r'(?<![A-Z])M2(?!\d{3})', re.IGNORECASE)
 
+
+def normalize_vin(vin):
+    """Return a canonical VIN, or None when the value is not a valid VIN."""
+    vin_str = str(vin or "").strip().upper()
+    if vin_str in NULLISH_VIN_VALUES:
+        return None
+    if not VIN_PATTERN.fullmatch(vin_str):
+        return None
+    return vin_str
+
+
+def is_valid_vin(vin):
+    """True when VIN is exactly 17 chars and excludes I/O/Q."""
+    return normalize_vin(vin) is not None
+
+
 @lru_cache(maxsize=512)
-def decode_vin_nhtsa(vin):
+def _decode_vin_nhtsa_cached(vin):
     """
     Decodes VIN using the public NHTSA vPIC API.
     Returns a dict with raw NHTSA data or None if failed.
     """
-    if not vin or len(vin) < 17:
-        return None
-        
     try:
         url = f"https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVin/{vin}?format=json"
         resp = requests.get(url, timeout=3) # Fast timeout to avoid blocking
@@ -85,13 +104,26 @@ def decode_vin_nhtsa(vin):
                 value = item.get('Value')
                 if var_name and value:
                     info[var_name] = value
-            return info
+            return info or None
             
     except Exception as e:
-        print(f"NHTSA API Error: {e}")
+        logger.debug("NHTSA VIN decode failed for %s: %s", vin, e)
         return None
         
     return None
+
+
+def decode_vin_nhtsa(vin):
+    """Decode a valid VIN through NHTSA vPIC, returning None for invalid/offline cases."""
+    normalized_vin = normalize_vin(vin)
+    if not normalized_vin:
+        return None
+    return _decode_vin_nhtsa_cached(normalized_vin)
+
+
+def clear_vin_decode_cache():
+    """Clear the in-memory NHTSA decode cache."""
+    _decode_vin_nhtsa_cached.cache_clear()
 
 def _vehicle_value(vehicle, field):
     if isinstance(vehicle, dict):
@@ -115,7 +147,9 @@ def get_vehicle_model_for_display(vehicle):
     if model:
         return model
 
-    vin = _vehicle_value(vehicle, "vin")
+    vin = normalize_vin(_vehicle_value(vehicle, "vin"))
+    if not vin:
+        return ""
     nhtsa_data = decode_vin_nhtsa(vin)
     if not nhtsa_data:
         return ""
@@ -140,7 +174,9 @@ def refine_vehicle_type(year, make, model, vin, extracted_type=None, extracted_c
     year_str = str(year) if year else ""
     make = str(make).upper() if make else ""
     model = str(model).upper() if model else ""
-    vin = str(vin).upper() if vin else ""
+    raw_vin = str(vin or "").strip().upper()
+    normalized_vin = normalize_vin(vin)
+    vin = normalized_vin or raw_vin
     extracted_type = str(extracted_type) if extracted_type else ""
     extracted_chassis = str(extracted_chassis) if extracted_chassis else ""
     extracted_body = str(extracted_body) if extracted_body else ""
@@ -154,7 +190,7 @@ def refine_vehicle_type(year, make, model, vin, extracted_type=None, extracted_c
             gvw_int = 0
     
     # --- 0a. Try NHTSA Decoding (The Gold Standard) ---
-    nhtsa_data = None if skip_nhtsa else decode_vin_nhtsa(vin)
+    nhtsa_data = None if skip_nhtsa or not normalized_vin else decode_vin_nhtsa(normalized_vin)
     
     nhtsa_gvwr = 0
     if nhtsa_data:
@@ -279,5 +315,6 @@ def refine_vehicle_type(year, make, model, vin, extracted_type=None, extracted_c
         "final_type": final_type,
         "make": make, # Enriched/Normed
         "model": model, # Enriched/Normed
+        "vin": normalized_vin or raw_vin or None,
         "gvw": effective_gvw if effective_gvw else None
     }
