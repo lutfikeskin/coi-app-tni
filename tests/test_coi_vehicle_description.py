@@ -31,9 +31,11 @@ def test_coi_vehicle_label_does_not_decode_invalid_vin(monkeypatch):
     vehicle = SimpleNamespace(year=2020, make="MERCEDES-BENZ", model=None, vin="VIN123")
 
     monkeypatch.setattr(
-        vehicle_utils,
-        "decode_vin_nhtsa",
-        lambda vin: (_ for _ in ()).throw(AssertionError("invalid VIN should not decode")),
+        vehicle_utils.requests,
+        "get",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("invalid VIN should not call NHTSA")
+        ),
     )
 
     assert format_coi_vehicle_label(vehicle) == "2020 MERCEDES-BENZ VIN123"

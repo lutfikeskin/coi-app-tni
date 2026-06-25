@@ -6,12 +6,11 @@ from typing import Any
 
 from core.coverage_normalization import coerce_limit_int
 from core.database import Coverage
+from utils.vehicle_utils import normalize_vin
 
 
 def norm_vin(vin: str | None) -> str | None:
-    if not vin:
-        return None
-    return str(vin).strip().upper()
+    return normalize_vin(vin)
 
 
 def coverage_to_dict(coverage: Any) -> dict:
@@ -50,7 +49,9 @@ def append_coverage_from_dict(policy, c: dict, vin_to_vehicle: dict) -> Coverage
     matched_vehicle = None
     vv = c.get("vehicle_vin")
     if vv:
-        matched_vehicle = vin_to_vehicle.get(norm_vin(vv))
+        normalized_vin = norm_vin(vv)
+        if normalized_vin:
+            matched_vehicle = vin_to_vehicle.get(normalized_vin)
 
     cov = Coverage(
         type=c.get("type") or c.get("display_name"),

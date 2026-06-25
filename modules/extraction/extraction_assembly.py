@@ -111,7 +111,7 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
         v["type"] = refined["final_type"]
         v["make"] = refined["make"]
         v["model"] = refined["model"]
-        v["vin"] = refined.get("vin") or v.get("vin")
+        v["vin"] = refined["vin"]
         v["chassis"] = refined.get("chassis") or v.get("chassis")
         v["body"] = refined.get("body") or v.get("body")
         if refined.get("gvw"):

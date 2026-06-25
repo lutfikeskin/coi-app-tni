@@ -85,9 +85,9 @@ flowchart TD
 
 ### 1. Coverage and vehicle info normalization
 
-- [ ] Standardize vehicle fields end-to-end: `year`, `make`, `model`, `vin`, `type`, `chassis`, `body`, `gvw`
-- [ ] Normalize coverage ontology codes and families consistently across extraction, DB, COI output, and exports
-- [ ] Single canonical shape in extraction schemas → services save → UI display → COI PDF
+- [~] Standardize vehicle fields end-to-end: `year`, `make`, `model`, `vin`, `type`, `chassis`, `body`, `gvw` — VIN/NHTSA storage, lookup, and display contract is complete; legacy backfill/export audit remains
+- [~] Normalize coverage ontology codes and families consistently across extraction, DB, COI output, and exports — canonical coverage rows and integer limits are enforced; remaining work is broader ontology/export audit
+- [~] Single canonical shape in extraction schemas → services save → UI display → COI PDF — coverage limits and VIN normalization are complete; NAIC and legacy record cleanup remain
 - [ ] Backfill / migrate existing records with inconsistent or legacy string values
 
 **Why first:** Every other item assumes a stable contract for vehicles and coverages. NAIC, limits, NHTSA backfill, and Postgres column design all hang off this.
@@ -123,6 +123,8 @@ flowchart TD
 **Why here:** Vehicle sub-work under §1. Can run in parallel with §2 and §4 once the vehicle field list is fixed.
 
 **Touchpoints:** `utils/vehicle_utils.py`, `views/create_coi.py`, `tests/test_coi_vehicle_description.py`
+
+**Completion note:** §3 is complete across the existing implementation plus the 2026-06 VIN contract cleanup: strict `normalize_vin()` gates NHTSA and coverage identity keys; `_vin_for_storage` preserves invalid visible text for operator review; `refine_vehicle_type()` owns the persisted `vin` output.
 
 ---
 

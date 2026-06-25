@@ -1,9 +1,12 @@
 """Tests for coverage dict ↔ ORM persistence helpers."""
 
-from types import SimpleNamespace
-
-from core.coverage_persistence import append_coverage_from_dict, clone_coverage_row, coverage_to_dict
-from core.database import Coverage, Policy
+from core.coverage_persistence import (
+    append_coverage_from_dict,
+    clone_coverage_row,
+    coverage_to_dict,
+    norm_vin,
+)
+from core.database import Coverage, Policy, Vehicle
 
 
 def test_coverage_to_dict_includes_limit_descriptor():
@@ -40,3 +43,50 @@ def test_clone_coverage_row_preserves_limit_descriptor():
     cloned = clone_coverage_row(source)
     assert cloned.limit_descriptor == "Included"
     assert cloned.coverage_code == "MED_PAY"
+
+
+def test_norm_vin_uses_strict_vehicle_vin_contract():
+    assert norm_vin("1hgcm82633a004352") == "1HGCM82633A004352"
+    assert norm_vin("vin123") is None
+    assert norm_vin("N/A") is None
+
+
+def test_append_coverage_from_dict_links_valid_vehicle_vin():
+    policy = Policy(policy_number="P-1")
+    policy.coverages = []
+    vehicle = Vehicle(vin="1HGCM82633A004352")
+    vin_to_vehicle = {norm_vin(vehicle.vin): vehicle}
+
+    append_coverage_from_dict(
+        policy,
+        {
+            "coverage_code": "COMP",
+            "family": "physical_damage",
+            "vehicle_vin": "1hgcm82633a004352",
+        },
+        vin_to_vehicle,
+    )
+
+    assert policy.coverages[0].vehicle is vehicle
+
+
+def test_append_coverage_from_dict_does_not_link_invalid_vehicle_vin():
+    policy = Policy(policy_number="P-1")
+    policy.coverages = []
+    vehicle = Vehicle(vin="VIN123")
+    vin_to_vehicle = {}
+    normalized_vehicle_vin = norm_vin(vehicle.vin)
+    if normalized_vehicle_vin:
+        vin_to_vehicle[normalized_vehicle_vin] = vehicle
+
+    append_coverage_from_dict(
+        policy,
+        {
+            "coverage_code": "COMP",
+            "family": "physical_damage",
+            "vehicle_vin": "VIN123",
+        },
+        vin_to_vehicle,
+    )
+
+    assert policy.coverages[0].vehicle is None

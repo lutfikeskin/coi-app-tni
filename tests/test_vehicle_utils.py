@@ -18,7 +18,6 @@ def clear_vin_cache():
 
 def test_normalize_vin_accepts_lowercase_valid_vin():
     assert vehicle_utils.normalize_vin(VALID_VIN.lower()) == VALID_VIN
-    assert vehicle_utils.is_valid_vin(VALID_VIN.lower())
 
 
 @pytest.mark.parametrize(
@@ -37,7 +36,6 @@ def test_normalize_vin_accepts_lowercase_valid_vin():
 )
 def test_normalize_vin_rejects_invalid_values(vin):
     assert vehicle_utils.normalize_vin(vin) is None
-    assert not vehicle_utils.is_valid_vin(vin)
 
 
 def test_decode_vin_nhtsa_does_not_call_api_for_invalid_vin(monkeypatch):
@@ -81,6 +79,26 @@ def test_decode_vin_nhtsa_uses_normalized_vin_and_parses_values(monkeypatch):
             3,
         )
     ]
+
+
+def test_decode_vin_nhtsa_uses_cache_for_repeated_valid_vin(monkeypatch):
+    calls = []
+
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {"Results": [{"Variable": "Make", "Value": "Honda"}]}
+
+    def fake_get(url, timeout):
+        calls.append(url)
+        return FakeResponse()
+
+    monkeypatch.setattr(vehicle_utils.requests, "get", fake_get)
+
+    assert vehicle_utils.decode_vin_nhtsa(VALID_VIN) == {"Make": "Honda"}
+    assert vehicle_utils.decode_vin_nhtsa(VALID_VIN.lower()) == {"Make": "Honda"}
+    assert len(calls) == 1
 
 
 @pytest.mark.parametrize(
@@ -167,6 +185,72 @@ def test_refine_vehicle_type_skip_nhtsa_keeps_keyword_fallback(monkeypatch):
     assert refined["make"] == "FORD"
     assert refined["model"] == "TRANSIT"
     assert refined["final_type"] == "Cargo Van"
+
+
+def test_refine_vehicle_type_preserves_invalid_visible_vin_without_wmi(monkeypatch):
+    monkeypatch.setattr(
+        vehicle_utils,
+        "decode_vin_nhtsa",
+        lambda vin: (_ for _ in ()).throw(AssertionError("invalid VIN should not decode")),
+    )
+
+    refined = vehicle_utils.refine_vehicle_type(
+        year=2020,
+        make=None,
+        model=None,
+        vin="1hgcm82633i004352",
+    )
+
+    assert refined["vin"] == "1HGCM82633I004352"
+    assert refined["make"] == ""
+
+
+@pytest.mark.parametrize("vin", [None, "", "null", "N/A", "nan", "-"])
+def test_refine_vehicle_type_returns_none_for_nullish_vins(vin):
+    refined = vehicle_utils.refine_vehicle_type(
+        year=2020,
+        make=None,
+        model=None,
+        vin=vin,
+        skip_nhtsa=True,
+    )
+
+    assert refined["vin"] is None
+
+
+def test_normalize_vehicle_record_uses_refined_vin_contract(monkeypatch):
+    monkeypatch.setattr(
+        vehicle_utils,
+        "decode_vin_nhtsa",
+        lambda vin: (_ for _ in ()).throw(AssertionError("invalid VIN should not decode")),
+    )
+
+    refined = vehicle_utils.refine_vehicle_type(
+        year=2020,
+        make=None,
+        model=None,
+        vin="vin123",
+    )
+    normalized = normalize_vehicle_record(
+        {"year": 2020, "make": None, "model": None, "vin": "vin123"}
+    )
+
+    assert refined["vin"] == "VIN123"
+    assert normalized["vin"] == "VIN123"
+
+
+def test_get_vehicle_model_for_display_leaves_decode_as_validity_gate(monkeypatch):
+    monkeypatch.setattr(
+        vehicle_utils.requests,
+        "get",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("invalid VIN should not call NHTSA")
+        ),
+    )
+
+    vehicle = SimpleNamespace(year=2020, make="Ford", model=None, vin="VIN123")
+
+    assert vehicle_utils.get_vehicle_model_for_display(vehicle) == ""
 
 
 def test_normalize_vehicle_record_persists_backfilled_make_model_and_vin(monkeypatch):

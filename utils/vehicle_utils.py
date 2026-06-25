@@ -78,9 +78,12 @@ def normalize_vin(vin):
     return vin_str
 
 
-def is_valid_vin(vin):
-    """True when VIN is exactly 17 chars and excludes I/O/Q."""
-    return normalize_vin(vin) is not None
+def _vin_for_storage(vin):
+    """Return the persisted VIN value, preserving invalid visible text for review."""
+    vin_str = str(vin or "").strip().upper()
+    if vin_str in NULLISH_VIN_VALUES:
+        return None
+    return normalize_vin(vin_str) or vin_str
 
 
 @lru_cache(maxsize=512)
@@ -147,10 +150,7 @@ def get_vehicle_model_for_display(vehicle):
     if model:
         return model
 
-    vin = normalize_vin(_vehicle_value(vehicle, "vin"))
-    if not vin:
-        return ""
-    nhtsa_data = decode_vin_nhtsa(vin)
+    nhtsa_data = decode_vin_nhtsa(_vehicle_value(vehicle, "vin"))
     if not nhtsa_data:
         return ""
     return format_vehicle_model_for_display(nhtsa_data.get("Model"))
@@ -174,9 +174,8 @@ def refine_vehicle_type(year, make, model, vin, extracted_type=None, extracted_c
     year_str = str(year) if year else ""
     make = str(make).upper() if make else ""
     model = str(model).upper() if model else ""
-    raw_vin = str(vin or "").strip().upper()
     normalized_vin = normalize_vin(vin)
-    vin = normalized_vin or raw_vin
+    storage_vin = _vin_for_storage(vin)
     extracted_type = str(extracted_type) if extracted_type else ""
     extracted_chassis = str(extracted_chassis) if extracted_chassis else ""
     extracted_body = str(extracted_body) if extracted_body else ""
@@ -217,8 +216,8 @@ def refine_vehicle_type(year, make, model, vin, extracted_type=None, extracted_c
     effective_gvw = max(gvw_int, nhtsa_gvwr)
 
     # --- 0b. WMI Fixup (Fallback) ---
-    if not make and len(vin) >= 3:
-        wmi = vin[:3]
+    if not make and normalized_vin:
+        wmi = normalized_vin[:3]
         wmi_val = WMI_MAP.get(wmi)
         if wmi_val:
             make = wmi_val.upper()
@@ -315,6 +314,6 @@ def refine_vehicle_type(year, make, model, vin, extracted_type=None, extracted_c
         "final_type": final_type,
         "make": make, # Enriched/Normed
         "model": model, # Enriched/Normed
-        "vin": normalized_vin or raw_vin or None,
+        "vin": storage_vin,
         "gvw": effective_gvw if effective_gvw else None
     }
