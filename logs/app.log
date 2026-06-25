@@ -340,3 +340,67 @@
 2026-06-22 15:05:46 | WARNING  | core.audit:record:153 - Audit event write failed: 'types.SimpleNamespace' object has no attribute 'add'
 2026-06-22 15:06:11 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
 2026-06-22 15:08:31 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 00:45:10 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 00:51:43 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 00:51:57 | INFO     | core.telemetry:log_event:168 - {"event": "admin_app_backup_merge", "metadata": {"imported_api_usage": 349, "imported_app_events": 2023, "imported_holders": 13, "imported_policies": 296}, "status": "success"}
+2026-06-25 01:07:23 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 01:07:28 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 01:12:00 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 01:13:52 | INFO     | core.telemetry:log_event:168 - {"event": "admin_app_backup_merge", "metadata": {"imported_api_usage": 0, "imported_app_events": 0, "imported_holders": 0, "imported_policies": 0}, "status": "success"}
+2026-06-25 01:15:53 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 01:17:29 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 01:38:47 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 01:39:38 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 02:42:22 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 02:42:33 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 02:44:05 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 02:44:15 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 02:46:03 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 02:48:35 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 02:49:21 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 02:53:51 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 02:56:25 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 02:57:39 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 02:58:20 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 02:58:26 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 02:58:35 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 02:58:42 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 03:00:15 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 03:01:47 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 03:02:19 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 03:04:48 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 03:04:51 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 03:05:08 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 03:06:24 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 03:06:58 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 03:16:52 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 03:19:00 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 03:19:13 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 03:19:24 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 03:21:33 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 03:21:44 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 03:22:32 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 03:23:41 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 03:23:51 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 03:25:09 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 03:25:15 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 03:26:34 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 03:26:53 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 03:29:23 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 03:29:50 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 03:34:06 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 03:34:08 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 03:34:14 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-25 03:34:14 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_merge", "duration_ms": 321, "event": "extraction_completed", "metadata": {"file_hash": "abc123def456", "source": "api"}, "status": "success"}
+2026-06-25 03:34:15 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-25 03:34:15 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-25 03:34:15 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-25 03:34:15 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-25 03:34:17 | WARNING  | core.audit:record:153 - Audit event write failed: 'types.SimpleNamespace' object has no attribute 'add'
+2026-06-25 03:34:17 | INFO     | modules.extraction.extraction_assembly:apply_auto_liability_rules:36 - Refactor: Pruning Split limits in favor of CSL.
+2026-06-25 03:34:18 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_abc", "duration_ms": 250, "event": "extraction_completed", "metadata": {"file_hash": "abc123", "source": "api"}, "status": "success"}
+2026-06-25 03:34:18 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1", "event": "extraction_started", "metadata": {"file_hash": "hash1"}, "status": "started"}
+2026-06-25 03:34:18 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1", "duration_ms": 100, "event": "extraction_completed", "metadata": {"file_hash": "hash1", "source": "api"}, "status": "success"}
+2026-06-25 03:34:18 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_2", "event": "extraction_failed", "metadata": {"file_hash": "hash2"}, "status": "exception"}
+2026-06-25 03:34:18 | INFO     | core.telemetry:log_event:168 - {"duration_ms": 0, "event": "unit_test_timing", "status": "success"}
+2026-06-25 03:39:37 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b

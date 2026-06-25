@@ -1573,5 +1573,122 @@
         "state": "PA",
         "zip": "18929",
         "email": ""
+    },
+    {
+        "name": "RTS Financial",
+        "full_address": "9300 Metcalf Ave\nOverland Park,, KS 66212",
+        "address": "9300 Metcalf Ave",
+        "city": "Overland Park,",
+        "state": "KS",
+        "zip": "66212",
+        "email": "jleetch@rtsfinancial.com"
+    },
+    {
+        "name": "DZX Logistics LLC",
+        "full_address": "1813 ADAMS WAY\nJAMISON, PA 18929",
+        "address": "1813 ADAMS WAY",
+        "city": "JAMISON",
+        "state": "PA",
+        "zip": "18929",
+        "email": ""
+    },
+    {
+        "name": "Angel Expediting Inc",
+        "full_address": "13730 W Larkspur Dr\nHomer Glen, IL 60491",
+        "address": "13730 W Larkspur Dr",
+        "city": "Homer Glen",
+        "state": "IL",
+        "zip": "60491",
+        "email": ""
+    },
+    {
+        "name": "Winds Transport LLC",
+        "full_address": "60 Bishopsgate Dr/616\nCincinnati,, OH 45246",
+        "address": "60 Bishopsgate Dr/616",
+        "city": "Cincinnati,",
+        "state": "OH",
+        "zip": "45246",
+        "email": ""
+    },
+    {
+        "name": "123BOUGHT STORE LLC",
+        "full_address": "2321 MYSTIC MAZE LN\nMINNEOLA, FL 34715",
+        "address": "2321 MYSTIC MAZE LN",
+        "city": "MINNEOLA",
+        "state": "FL",
+        "zip": "34715",
+        "email": ""
+    },
+    {
+        "name": "CIB Logistics LLC",
+        "full_address": "PO Box 850033\nYukon, OK 73085",
+        "address": "PO Box 850033",
+        "city": "Yukon",
+        "state": "OK",
+        "zip": "73085",
+        "email": ""
+    },
+    {
+        "name": "Ruling Logistics",
+        "full_address": "2125 Biscayne Blv. Ste. 204,\nMiami, FL 33137",
+        "address": "2125 Biscayne Blv. Ste. 204,",
+        "city": "Miami",
+        "state": "FL",
+        "zip": "33137",
+        "email": ""
+    },
+    {
+        "name": "Eagle Prime Solutions",
+        "full_address": "785 Legacy Dr,\nDavenport,, FL 33896",
+        "address": "785 Legacy Dr,",
+        "city": "Davenport,",
+        "state": "FL",
+        "zip": "33896",
+        "email": ""
+    },
+    {
+        "name": "TIERRAS FRONTERIZAS",
+        "full_address": "322 NORTHSHORE DR, SUITE 200\nPITTSBURG,, PA 15212",
+        "address": "322 NORTHSHORE DR, SUITE 200",
+        "city": "PITTSBURG,",
+        "state": "PA",
+        "zip": "15212",
+        "email": ""
+    },
+    {
+        "name": "RED SKY EXPRESS INC",
+        "full_address": "1830 OLD LINCOLN HWY,\nLANGHORNE,, PA 19047",
+        "address": "1830 OLD LINCOLN HWY,",
+        "city": "LANGHORNE,",
+        "state": "PA",
+        "zip": "19047",
+        "email": ""
+    },
+    {
+        "name": "Taxaidbird LLC DBA Argo expedite",
+        "full_address": "2717 commercial center Blvd suite E200\nKaty,, TX 77494",
+        "address": "2717 commercial center Blvd suite E200",
+        "city": "Katy,",
+        "state": "TX",
+        "zip": "77494",
+        "email": ""
+    },
+    {
+        "name": "Archer Cargo LLC",
+        "full_address": "8301 S Cass Ave\nDarien,, IL 60561",
+        "address": "8301 S Cass Ave",
+        "city": "Darien,",
+        "state": "IL",
+        "zip": "60561",
+        "email": ""
+    },
+    {
+        "name": "MERIDIAN EXPRESS TRUCKING LLC",
+        "full_address": "5107 Madison Dr\nFrisco, TX 75035",
+        "address": "5107 Madison Dr",
+        "city": "Frisco",
+        "state": "TX",
+        "zip": "75035",
+        "email": ""
     }
 ]

@@ -18,3 +18,7 @@ test_filled_coi.pdf
 data/carrier_profiles.json
 /logs
 logs/app.log
+/.migration_work
+insurance_app_backup_20260624_migrated.zip
+/logs
+logs/app.log
