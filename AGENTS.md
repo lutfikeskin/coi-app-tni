@@ -19,6 +19,8 @@ When changing any of the following, ALSO update the listed downstream files. Thi
 | modules/extraction/pipeline.py and pipeline helpers (`cache_version.py`, `gemini_transport.py`, `extraction_assembly.py`, `extraction_response.py`, `extraction_local_cache.py`, `extraction_types.py`, `coverage_registry_minify.py`, `pdf_ops.py`) | Grep for call sites; `gemini_transport.py` also ties to `core/telemetry.py` and `UsageService` |
 | views/*.py (Streamlit widgets)           | No key collisions, form vs non-form consistency                  |
 | core/services.py (save flow)             | Both new-save AND update-save branches                           |
+| Policy recency/search behavior           | `core/policy_search.py`, `core/constants.py`, `views/policy_search_ui.py`, `views/coi/policy_picker.py`, `views/create_coi.py`, `views/database_page.py`, `views/dashboard.py`, `tests/test_policy_search*.py`, `docs/DATABASE.md` |
+| `core/coverage_persistence.py` / `core/coi_payload.py` / `core/policy_limits.py` | `core/services.py` save flow, `views/process_policies.py`, `views/edit_dialog.py`, `reporting/acord_view.py`, `scripts/migrate_policy_limits_to_coverages.py`, `tests/test_coverage_persistence.py`, `tests/test_policy_limits.py`, `docs/DATABASE.md` |
 | core/document_taxonomy.py                | prompts.py classification prompt, accuracy_config.py             |
 | Customer model fields                    | customer_resolver.py, ui display, services.py save flow          |
 | core/telemetry.py / `AppEvent` model     | `views/telemetry.py`, `app.py` settings modal retention controls, `modules/extraction/gemini_transport.py` `log_event` payloads, `tests/test_telemetry.py` |
@@ -85,7 +87,9 @@ Before merging or closing work on this branch:
 - `modules/extraction/knowledge_base.py`, `GeminiExtractionPipeline` + `gemini_transport.py`
 - `core/telemetry.py` + `views/telemetry.py` — usage/events dashboard
 - `core/backup_bundle.py`, `core/db_import.py`, `views/settings_backup.py` — unified export/import
-- `modules/coi/holders.py` + COI workflow in `views/create_coi.py`
+- `modules/coi/holders.py` + COI workflow in `views/create_coi.py`, `views/coi/policy_picker.py`
+- `core/policy_search.py`, `views/policy_search_ui.py` — shared bounded policy search
+- `core/coverage_persistence.py`, `core/coi_payload.py`, `core/policy_limits.py` — integer coverage limits and COI payloads
 - `utils/vehicle_utils.py` — COI vehicle description helpers
 
 ## Roadmaps
@@ -100,6 +104,10 @@ Before merging or closing work on this branch:
 - **2026-06 — Reliable COI Gmail drafts.** Persisted/resumable single and bulk operations, strict recipients, deterministic Message-ID reconciliation, sequential batches, and bounded PDF retention.
 
 - **2026-06 — Production user audit logging.** Separate `AuditEvent` trail with Google-user attribution, redacted metadata, 365-day retention, admin filtering/export, and backup format v2 support.
+
+- **2026-06 — Coverage persistence consolidation.** Extracted `coverage_persistence` and `coi_payload`; canonical integer limits on `coverages` rows; policy flags derived from coverages; K/M limit shorthand in display and migration script (no Gemini deps).
+
+- **2026-06 — Shared bounded policy search UI.** Canonical `core/policy_search.bounded_policy_search()`, shared `views/policy_search_ui.py`, COI picker in `views/coi/policy_picker.py`; 100-result cap with truncation feedback across Database and Create COI.
 - **2026-05 — Gemini caching optimization.** Branch `feat/gemini-caching-optimization`. Context-cache lifecycle and budgeted Gemini calls in `gemini_transport.py`; pipeline wired through `GeminiTransport`; local extraction cache scoped and gitignored.
 - **2026-05 — Telemetry.** `AppEvent` table (migration `a1b2c3d4e5f7`), `TelemetryService`, admin telemetry page, correlation IDs on extraction paths.
 - **2026-05 — Ops backup.** Unified app backup bundle + DB import/export in settings (`backup_bundle`, `db_import`, `settings_backup`).

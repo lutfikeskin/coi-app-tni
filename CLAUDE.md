@@ -31,7 +31,10 @@ When changing any of the following, ALSO update the listed downstream files. Thi
 | modules/extraction/pipeline.py and pipeline helpers (`cache_version.py`, `gemini_transport.py`, `extraction_assembly.py`, `extraction_response.py`, `extraction_local_cache.py`, `coverage_registry_minify.py`, `extraction_types.py`) | Backing module exists, grep for refactored locations |
 | views/*.py (Streamlit widgets)           | No key collisions, form vs non-form consistency                  |
 | core/services.py (save flow)             | Both new-save AND update-save branches                           |
-| Policy recency/search behavior            | `core/database.py`, Alembic migration, SQLite initializer, `views/create_coi.py`, `views/database_page.py`, `views/dashboard.py`, `tests/test_policy_search.py`, `docs/DATABASE.md` |
+| Policy recency/search behavior            | `core/policy_search.py`, `core/constants.py`, `views/policy_search_ui.py`, `views/coi/policy_picker.py`, `views/create_coi.py`, `views/database_page.py`, `views/dashboard.py`, `tests/test_policy_search*.py`, `docs/DATABASE.md` |
+| `core/coverage_persistence.py` / `core/coi_payload.py` / `core/policy_limits.py` | `core/services.py` save flow, `views/process_policies.py`, `views/edit_dialog.py`, `reporting/acord_view.py`, `scripts/migrate_policy_limits_to_coverages.py`, `tests/test_coverage_persistence.py`, `tests/test_policy_limits.py`, `docs/DATABASE.md` |
+| modules/coi/holders.py                   | `views/create_coi.py`, `data/coi_holders.json`, `tests/test_coi_holders.py` |
+| core/backup_bundle.py / core/db_import.py | `views/settings_backup.py`, `app.py` unified backup section, `tests/test_db_import.py` |
 | core/document_taxonomy.py                | prompts.py classification prompt, accuracy_config.py             |
 | Customer model fields                    | customer_resolver.py, ui display, services.py save flow          |
 | core/audit.py / `AuditEvent` model       | Auth/user actions, policy save/edit paths, extraction UI, COI/Gmail actions, admin audit UI, backup bundle, `tests/test_audit.py`, docs/DATABASE.md |
@@ -95,6 +98,8 @@ Before merging or closing a phase, run this checklist:
 
 - **2026-06 — Reliable COI Gmail drafts.** Persisted/resumable operations with strict recipients, idempotent reconciliation, sequential batches, bounded attachment retention, and a two-step bulk review/confirmation flow using durable `prepared` operations.
 
-- **2026-06 — Policy discovery and recency.** Database-backed Create COI search, literal wildcard handling, deterministic recently-modified ordering, `Policy.updated_at` migration/backfill, and backward-compatible import upgrades for older backup databases.
+- **2026-06 — Policy discovery and recency.** Database-backed Create COI search, literal wildcard handling, deterministic recently-modified ordering, `Policy.updated_at` migration/backfill, backward-compatible import upgrades, and shared bounded search via `core/policy_search.py` + `views/policy_search_ui.py`.
+
+- **2026-06 — Coverage persistence consolidation.** Extracted `coverage_persistence` and `coi_payload`; canonical integer limits on `coverages` rows; policy flags derived from coverages; K/M limit shorthand in display and migration script (no Gemini deps).
 
 - **2026-06 — Production user audit logging.** Added Google-user attribution for critical actions, admin audit browsing/export, independent retention, and backup format v2 support.

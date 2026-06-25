@@ -98,11 +98,11 @@ flowchart TD
 
 ### 2. Coverage limits — normalized storage, formatted display
 
-- [ ] Store all limit amounts as integers in minor units or whole dollars (consistent convention — pick one and document)
-- [ ] DB columns already use `Integer` (`per_person`, `per_accident`, `combined_single_limit`, `aggregate`, etc.) — enforce on ingest, not just at rest
-- [ ] Reject or coerce string limits from extraction (`"$1,000,000"`, `"1.000.000"`, `"1M"`) at save time
-- [ ] Display layer formats for humans: `$1,000,000` on COIs and review UI
-- [ ] COI PDF field population uses formatted strings; database and exports use normalized integers
+- [x] Store all limit amounts as integers in whole dollars (`core/coverage_persistence.py`, `coerce_limit_int`)
+- [x] DB columns use `Integer` (`per_person`, `per_accident`, `combined_single_limit`, `aggregate`, etc.) — enforced on ingest via save helpers
+- [x] Coerce string limits from extraction (`"$1,000,000"`, `"1M"`, `"500K"`) and legacy policy columns at save/migration time
+- [x] Display layer formats for humans: `$1M` / `$500K` shorthand and full amounts in `core/display_format.py`
+- [x] COI PDF field population uses formatted strings via `core/coi_payload` + `core/policy_limits`; database stores integers
 - [ ] Golden tests and accuracy fixtures assert normalized values, not display strings
 
 **Why here:** Part of the same data contract as §1. Decide integer convention before PostgreSQL migration so limit columns are not redesigned later.

@@ -37,6 +37,14 @@ Policy-level string limit columns (`liability_limit`, `cargo_limit`, etc.) were 
 
 Do not deploy code that expects dropped columns before step 4 completes on production data. After migration, import older backups through Settings and re-run the migration scripts on the imported copy if limit strings were restored.
 
+The migration script imports only `core/coverage_persistence` and `core/coverage_normalization` — it does not require Gemini or extraction dependencies. String limits such as `$1M`, `500K`, and **Included** coerce to integer columns or `limit_descriptor` via `coerce_limit_int`.
+
+## Coverage persistence
+
+Canonical coverage dict ↔ ORM mapping lives in `core/coverage_persistence.py`. Save paths in `PolicyService` call `append_coverage_from_dict`, `clone_coverage_row`, and `coverage_to_dict` for both new and update flows. Integer coercion uses `core/coverage_normalization.coerce_limit_int`; non-numeric descriptors (e.g. Med Pay **Included**) persist in `coverages.limit_descriptor`.
+
+COI generation payloads are built by `core/coi_payload.COIService.build_generation_payload()`, which resolves display limits and policy flags from coverage rows through `core/policy_limits.py`. Human-facing limit strings (including K/M/B shorthand) are formatted in `core/display_format.py` at render time — the database stores integers only.
+
 ## COI Gmail draft operations
 
 `coi_email_operations` stores durable state for single and bulk Gmail draft creation: unique application and RFC 822 message IDs, optional batch/policy/user references, normalized recipients, frozen email/PDF content, attachment hash and size, provider identifiers, attempt count, status, safe errors, and lifecycle timestamps.
