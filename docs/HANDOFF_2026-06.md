@@ -182,7 +182,7 @@ Docs aligned: `AGENTS.md`, `docs/DATABASE.md`, `docs/TODO.md` (§2 limits comple
 
 ## 2026-06-26 — daily sync (VIN + NAIC data contracts)
 
-**Branch:** `codex/google-oauth-gmail-drafts-latest` — **4 commits ahead of origin** (not pushed as of sync).
+**Branch:** `codex/google-oauth-gmail-drafts-latest` — pushed to origin (includes doc commit `53a0930`).
 
 | Commit | What shipped |
 |--------|----------------|
@@ -190,24 +190,23 @@ Docs aligned: `AGENTS.md`, `docs/DATABASE.md`, `docs/TODO.md` (§2 limits comple
 | `4d54a8e` | Central VIN storage contract (`normalize_vin`, `_vin_for_storage`) across extraction, coverage persistence, display |
 | `74e1eee` | NAIC resolution + validation (`resolve_naic_number`, review warnings) wired through save/COI/review |
 | `c3e9ea1` | NAIC helpers moved to `utils/naic_utils.py` (`normalize_policy_naic_fields`, `resolve_review_naic`); expanded unit tests |
+| `53a0930` | AGENTS blast radius + feature history; TODO §4 completion note; this handoff |
 
 **User-visible behavior:** Policies get canonical 5-digit NAIC on save (registry fallback when extraction is invalid); review UI warns before COI when NAIC is missing or replaced; invalid VINs no longer trigger NHTSA calls.
 
-**In progress (uncommitted):** `data/coi_holders.json` — one new holder entry; `logs/app.log` only.
+Docs aligned: `AGENTS.md`, `docs/TODO.md`, this handoff.
 
-Docs aligned today: `AGENTS.md` (blast radius + feature history), `docs/TODO.md` (§4 completion note), this handoff.
-
-**Verification:** `pytest tests/test_naic_utils.py tests/test_exporter.py tests/test_policy_update_diff.py tests/test_policy_search.py` — 41 passed.
+**Verification:** full suite 270 passed (`pytest tests/ -v --ignore=tests/test_accuracy.py`).
 
 ---
 
 ## Open next steps
 
-1. **Push** the 4 local commits on `codex/google-oauth-gmail-drafts-latest` (VIN + NAIC contract work).
-2. Run full suite: `pytest tests/ -v --ignore=tests/test_accuracy.py` before opening a PR.
-3. Merge `feat/pre-api-platform-roadmap` into working branch if not already merged.
-4. Local Postgres Docker + `alembic upgrade head` + import latest Streamlit backup.
-5. HTMX: telemetry or dashboard page next.
+1. **Phase 1 §1 legacy backfill** — dry-run migration scripts on a Streamlit Cloud backup copy; add NAIC + VIN backfill scripts where missing (see `docs/TODO.md` §1 checklist).
+2. Run full suite before any production apply: `pytest tests/ -v --ignore=tests/test_accuracy.py`.
+3. Merge `feat/pre-api-platform-roadmap` into working branch when starting Phase 2 (Postgres + HTMX scaffold).
+4. Local Postgres Docker + `alembic upgrade head` + import latest Streamlit backup — **after** §1 backfill is proven on SQLite.
+5. HTMX: telemetry or dashboard page next (Phase 4; do not start before §1 backfill).
 6. Keep Streamlit Cloud as CCM production until Create COI HTMX parity + backup/restore on Postgres proven.
 7. Brief IT with subdomain + separate-stack ask when HTMX is ~80% ready.
 

@@ -88,11 +88,21 @@ flowchart TD
 - [~] Standardize vehicle fields end-to-end: `year`, `make`, `model`, `vin`, `type`, `chassis`, `body`, `gvw` — VIN/NHTSA storage, lookup, and display contract is complete; legacy backfill/export audit remains
 - [~] Normalize coverage ontology codes and families consistently across extraction, DB, COI output, and exports — canonical coverage rows and integer limits are enforced; remaining work is broader ontology/export audit
 - [~] Single canonical shape in extraction schemas → services save → UI display → COI PDF — coverage limits, VIN normalization, and NAIC resolution are complete; legacy record cleanup remains
-- [ ] Backfill / migrate existing records with inconsistent or legacy string values
+- [ ] Backfill / migrate existing records with inconsistent or legacy string values (**blocks Phase 2**)
+
+  New saves already normalize; ~282 production policies may still hold pre-contract values. Run on a backup copy first; see `docs/DATABASE.md` deploy order.
+
+  - [ ] Export production SQLite backup from Settings
+  - [ ] Dry-run + apply `scripts/migrate_policy_limits_to_coverages.py` (legacy flat `$1M`/`500K` strings → integer `coverages` rows; fixes `CARGO` → `CARGO_LEGAL_LIAB` aliases)
+  - [ ] Dry-run + apply `scripts/normalize_vehicle_records.py` (make/model/type/chassis/body/GVW; use `--skip-nhtsa` to avoid vPIC rate limits)
+  - [ ] Add + run policy NAIC backfill script (`normalize_policy_naic_fields` over existing `policies` rows — script not yet written)
+  - [ ] Re-normalize stored `vehicles.vin` under the 2026-06 VIN contract (`normalize_vin` / `_vin_for_storage`)
+  - [ ] `alembic upgrade head` after coverage migration (drops legacy `policies.*_limit` columns)
+  - [ ] Re-run scripts after Settings backup imports that restore pre-migration strings
 
 **Why first:** Every other item assumes a stable contract for vehicles and coverages. NAIC, limits, NHTSA backfill, and Postgres column design all hang off this.
 
-**Touchpoints:** `modules/extraction/schemas.py`, `core/database.py` (`Vehicle`, `Coverage`), `utils/vehicle_utils.py`, `utils/exporter.py`
+**Touchpoints:** `scripts/migrate_policy_limits_to_coverages.py`, `scripts/normalize_vehicle_records.py`, `utils/naic_utils.py`, `utils/vehicle_utils.py`, `core/database.py` (`Vehicle`, `Coverage`, `Policy`), `utils/exporter.py`, `docs/DATABASE.md`
 
 ---
 
