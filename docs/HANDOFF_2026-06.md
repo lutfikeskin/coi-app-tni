@@ -182,33 +182,49 @@ Docs aligned: `AGENTS.md`, `docs/DATABASE.md`, `docs/TODO.md` (§2 limits comple
 
 ## 2026-06-26 — daily sync (VIN + NAIC data contracts)
 
-**Branch:** `codex/google-oauth-gmail-drafts-latest` — pushed to origin (includes doc commit `53a0930`).
+**Branch:** `codex/google-oauth-gmail-drafts-latest` — **up to date with origin** (HEAD `aa33c26`).
 
 | Commit | What shipped |
 |--------|----------------|
-| `b0c15be` | VIN validation, LRU-cached NHTSA decode, invalid-VIN guardrails |
-| `4d54a8e` | Central VIN storage contract (`normalize_vin`, `_vin_for_storage`) across extraction, coverage persistence, display |
-| `74e1eee` | NAIC resolution + validation (`resolve_naic_number`, review warnings) wired through save/COI/review |
 | `c3e9ea1` | NAIC helpers moved to `utils/naic_utils.py` (`normalize_policy_naic_fields`, `resolve_review_naic`); expanded unit tests |
-| `53a0930` | AGENTS blast radius + feature history; TODO §4 completion note; this handoff |
+| `53a0930` | AGENTS blast radius + feature history; TODO §4 completion note |
+| `355a7ba` | TODO §1 backfill sub-checklist; handoff next steps reprioritized |
+| `aa33c26` | Thermo-nuclear code quality review anchored at `355a7ba` (`docs/CODE_QUALITY_REVIEW_2026-06-26.md`) |
+
+**Also on branch (2026-06-25, already pushed):** `b0c15be` VIN/NHTSA cache, `4d54a8e` VIN storage contract, `74e1eee` NAIC resolution.
 
 **User-visible behavior:** Policies get canonical 5-digit NAIC on save (registry fallback when extraction is invalid); review UI warns before COI when NAIC is missing or replaced; invalid VINs no longer trigger NHTSA calls.
 
-Docs aligned: `AGENTS.md`, `docs/TODO.md`, this handoff.
+**Docs aligned:** `AGENTS.md`, `docs/TODO.md`, `docs/CODE_QUALITY_REVIEW_2026-06-26.md`, this handoff.
 
-**Verification:** full suite 270 passed (`pytest tests/ -v --ignore=tests/test_accuracy.py`).
+**Verification (2026-06-26 EOD):** 270 passed, 2 skipped — `.venv/bin/python -m pytest tests/ -v --ignore=tests/test_accuracy.py`
+
+**Working tree:** clean · **Uncommitted:** none
+
+---
+
+## Continue on another machine
+
+1. `git clone` or `git pull` on branch `codex/google-oauth-gmail-drafts-latest` (expect HEAD `aa33c26` or later).
+2. Python 3.10+ venv: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`
+3. Env: `GEMINI_API_KEY` (shell or `.streamlit/secrets.toml`); Gmail OAuth secrets if testing COI drafts — see `README.md`.
+4. Run: `streamlit run app.py` · Tests: `.venv/bin/python -m pytest tests/ -v --ignore=tests/test_accuracy.py`
+5. Read before coding: `AGENTS.md`, `docs/TODO.md` §1 backfill checklist, `docs/CODE_QUALITY_REVIEW_2026-06-26.md` (structural debt notes on `create_coi.py` / `PolicyService`).
+6. **Do not** start Phase 2 (Postgres) or HTMX until §1 legacy backfill is dry-run on a Streamlit backup copy.
+
+Local DB (`insurance_data.db`) and `.streamlit/secrets.toml` are **not** in git — copy manually or re-export backup from Streamlit Cloud on the new machine.
 
 ---
 
 ## Open next steps
 
-1. **Phase 1 §1 legacy backfill** — dry-run migration scripts on a Streamlit Cloud backup copy; add NAIC + VIN backfill scripts where missing (see `docs/TODO.md` §1 checklist).
-2. Run full suite before any production apply: `pytest tests/ -v --ignore=tests/test_accuracy.py`.
-3. Merge `feat/pre-api-platform-roadmap` into working branch when starting Phase 2 (Postgres + HTMX scaffold).
-4. Local Postgres Docker + `alembic upgrade head` + import latest Streamlit backup — **after** §1 backfill is proven on SQLite.
-5. HTMX: telemetry or dashboard page next (Phase 4; do not start before §1 backfill).
-6. Keep Streamlit Cloud as CCM production until Create COI HTMX parity + backup/restore on Postgres proven.
-7. Brief IT with subdomain + separate-stack ask when HTMX is ~80% ready.
+1. **[P1] Phase 1 §1 legacy backfill** — export Streamlit Cloud backup; dry-run `scripts/migrate_policy_limits_to_coverages.py` and `scripts/normalize_vehicle_records.py` on the copy (see `docs/TODO.md` §1).
+2. **[P1] Add NAIC + VIN backfill scripts** — gaps called out in TODO §1 and code quality review (`normalize_vehicle_records.py` does not persist VIN today).
+3. **[P2] Address code quality review blockers** before large COI/features PR — decompose `views/create_coi.py` (2,378 lines); see `docs/CODE_QUALITY_REVIEW_2026-06-26.md`.
+4. **[P2] Run full suite** before any production migration apply.
+5. **[P3] Merge `feat/pre-api-platform-roadmap`** when starting Phase 2 (Postgres + HTMX scaffold) — **after** §1 backfill proven on SQLite.
+6. **[P3] Local Postgres Docker** + `alembic upgrade head` + import latest Streamlit backup.
+7. Keep Streamlit Cloud as CCM production until Create COI HTMX parity + backup/restore on Postgres proven.
 
 ---
 
