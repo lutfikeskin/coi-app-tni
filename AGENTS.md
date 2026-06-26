@@ -30,7 +30,7 @@ When changing any of the following, ALSO update the listed downstream files. Thi
 | `core/gmail_credentials.py` / `GmailOAuthCredential` | `app.py`, `views/create_coi.py`, Alembic migration, backup sanitization, auth/audit tests, docs/DATABASE.md |
 | core/backup_bundle.py / core/db_import.py | `views/settings_backup.py`, `app.py` unified backup section, `tests/test_db_import.py` |
 | modules/coi/holders.py                   | `views/create_coi.py`, `data/coi_holders.json`, `tests/test_coi_holders.py` |
-| `utils/naic_utils.py`                    | `core/services.py`, `core/coi_payload.py`, `views/process_policies.py`, `views/create_coi.py`, `utils/exporter.py`, `tests/test_naic_utils.py`, `tests/test_policy_update_diff.py`, `docs/TODO.md` |
+| `utils/naic_utils.py`                    | `core/services.py`, `core/coi_payload.py`, `views/process_policies.py`, `views/create_coi.py`, `utils/exporter.py`, `tests/test_naic_utils.py`, `tests/test_policy_update_diff.py`, `docs/TODO.md`, `docs/DATABASE.md` |
 | `utils/vehicle_utils.py` (VIN contract) | `core/coverage_persistence.py`, `modules/extraction/extraction_assembly.py`, `utils/vehicle_display.py`, `views/create_coi.py`, `tests/test_vehicle_utils.py`, `tests/test_coverage_persistence.py`, `docs/TODO.md` |
 
 ## Cache Version Hash Dependencies

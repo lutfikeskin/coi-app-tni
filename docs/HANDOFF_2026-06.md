@@ -182,7 +182,7 @@ Docs aligned: `AGENTS.md`, `docs/DATABASE.md`, `docs/TODO.md` (§2 limits comple
 
 ## 2026-06-26 — daily sync (VIN + NAIC data contracts)
 
-**Branch:** `codex/google-oauth-gmail-drafts-latest` — **up to date with origin** (HEAD `aa33c26`).
+**Branch:** `codex/google-oauth-gmail-drafts-latest` — **up to date with origin** (HEAD `261f957`).
 
 | Commit | What shipped |
 |--------|----------------|
@@ -190,22 +190,23 @@ Docs aligned: `AGENTS.md`, `docs/DATABASE.md`, `docs/TODO.md` (§2 limits comple
 | `53a0930` | AGENTS blast radius + feature history; TODO §4 completion note |
 | `355a7ba` | TODO §1 backfill sub-checklist; handoff next steps reprioritized |
 | `aa33c26` | Thermo-nuclear code quality review anchored at `355a7ba` (`docs/CODE_QUALITY_REVIEW_2026-06-26.md`) |
+| `261f957` | EOD handoff refresh — machine continuation steps, reprioritized §1 backfill next steps |
 
 **Also on branch (2026-06-25, already pushed):** `b0c15be` VIN/NHTSA cache, `4d54a8e` VIN storage contract, `74e1eee` NAIC resolution.
 
 **User-visible behavior:** Policies get canonical 5-digit NAIC on save (registry fallback when extraction is invalid); review UI warns before COI when NAIC is missing or replaced; invalid VINs no longer trigger NHTSA calls.
 
-**Docs aligned:** `AGENTS.md`, `docs/TODO.md`, `docs/CODE_QUALITY_REVIEW_2026-06-26.md`, this handoff.
+**Docs aligned:** `AGENTS.md`, `docs/DATABASE.md` (Policy NAIC section), `docs/TODO.md`, `docs/CODE_QUALITY_REVIEW_2026-06-26.md`, this handoff.
 
 **Verification (2026-06-26 EOD):** 270 passed, 2 skipped — `.venv/bin/python -m pytest tests/ -v --ignore=tests/test_accuracy.py`
 
-**Working tree:** clean · **Uncommitted:** none
+**Working tree:** clean except `logs/app.log` (runtime noise — do not commit)
 
 ---
 
 ## Continue on another machine
 
-1. `git clone` or `git pull` on branch `codex/google-oauth-gmail-drafts-latest` (expect HEAD `aa33c26` or later).
+1. `git clone` or `git pull` on branch `codex/google-oauth-gmail-drafts-latest` (expect HEAD `261f957` or later).
 2. Python 3.10+ venv: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`
 3. Env: `GEMINI_API_KEY` (shell or `.streamlit/secrets.toml`); Gmail OAuth secrets if testing COI drafts — see `README.md`.
 4. Run: `streamlit run app.py` · Tests: `.venv/bin/python -m pytest tests/ -v --ignore=tests/test_accuracy.py`

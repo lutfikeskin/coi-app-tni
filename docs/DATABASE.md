@@ -39,6 +39,12 @@ Do not deploy code that expects dropped columns before step 4 completes on produ
 
 The migration script imports only `core/coverage_persistence` and `core/coverage_normalization` — it does not require Gemini or extraction dependencies. String limits such as `$1M`, `500K`, and **Included** coerce to integer columns or `limit_descriptor` via `coerce_limit_int`.
 
+## Policy NAIC normalization
+
+`policies.naic_number` stores a 5-digit NAIC carrier code. New saves, re-extraction previews, and manual edits resolve NAIC in place through `utils/naic_utils.normalize_policy_naic_fields()` before persistence or history diff. Resolution order: valid explicit NAIC from extraction or edit → local carrier registry (`NAIC_MAPPINGS`) by underwriter then carrier name → empty when unresolved.
+
+The review UI (`resolve_review_naic`) warns when extraction supplied an invalid NAIC (replaced from registry) or when NAIC is missing before COI issuance. Legacy policies created before the 2026-06 consolidation may still hold null or pre-registry values; a dedicated backfill script is planned (see `docs/TODO.md` §1). New saves already normalize — backfill is required only for existing rows on production SQLite copies.
+
 ## Coverage persistence
 
 Canonical coverage dict ↔ ORM mapping lives in `core/coverage_persistence.py`. Save paths in `PolicyService` call `append_coverage_from_dict`, `clone_coverage_row`, and `coverage_to_dict` for both new and update flows. Integer coercion uses `core/coverage_normalization.coerce_limit_int`; non-numeric descriptors (e.g. Med Pay **Included**) persist in `coverages.limit_descriptor`.
