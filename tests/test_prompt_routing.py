@@ -1,6 +1,9 @@
-from types import SimpleNamespace
-
-from modules.extraction.pipeline import GeminiExtractionPipeline
+from modules.extraction.document_routing import (
+    infer_document_type_hint,
+    infer_policy_type_hint,
+    resolve_routing,
+)
+from modules.extraction.extraction_response import normalize_coi_result
 from modules.extraction.prompts import get_extract_all_prompt, get_extract_coi_prompt
 
 
@@ -8,16 +11,21 @@ class _StubProcessor:
     def __init__(self, text: str):
         self._text = text
 
+    def early_page_text(self) -> str:
+        return self._text
+
+    def early_page_text_lower(self) -> str:
+        return self._text.lower()
+
     def extract_text(self, _pages):
         return self._text
 
 
 def _hints(text: str):
-    pipe = GeminiExtractionPipeline.__new__(GeminiExtractionPipeline)
     proc = _StubProcessor(text)
     return (
-        pipe._infer_document_type_hint(proc),
-        pipe._infer_policy_type_hint(proc),
+        infer_document_type_hint(proc),
+        infer_policy_type_hint(proc),
     )
 
 
@@ -72,16 +80,15 @@ def test_doc_type_hint_renewal_wins_over_dec_when_both_present():
 
 
 def test_manual_policy_type_preserves_detected_document_type():
-    classification = GeminiExtractionPipeline._classification_with_user_policy_type(
-        {
-            "document_type": "certificate_of_insurance",
-            "policy_type": "unknown",
-            "confidence": "medium",
-            "signals": ["ACORD certificate", "Certificate Holder"],
-        },
-        "commercial_auto",
+    decision = resolve_routing(
+        processor=_StubProcessor(
+            "certificate holder acord 25 certificate of liability insurance"
+        ),
+        user_policy_type="commercial_auto",
+        classify_fn=lambda: {},
     )
 
+    classification = decision.classification
     assert classification["document_type"] == "certificate_of_insurance"
     assert classification["policy_type"] == "commercial_auto"
     assert classification["confidence"] == "high"
@@ -122,9 +129,7 @@ def test_coi_prompt_keeps_compact_producer_and_underwriter_rules():
 
 
 def test_coi_normalization_handles_nullish_producer_and_underwriter():
-    pipeline = GeminiExtractionPipeline.__new__(GeminiExtractionPipeline)
-
-    normalized = pipeline._normalize_coi_result(
+    normalized = normalize_coi_result(
         {
             "classification": {
                 "document_type": "certificate_of_insurance",
@@ -155,9 +160,7 @@ def test_coi_normalization_handles_nullish_producer_and_underwriter():
 
 
 def test_coi_normalization_splits_insured_address_city_state_zip():
-    pipeline = GeminiExtractionPipeline.__new__(GeminiExtractionPipeline)
-
-    normalized = pipeline._normalize_coi_result(
+    normalized = normalize_coi_result(
         {
             "classification": {
                 "document_type": "memorandum",
@@ -182,9 +185,7 @@ def test_coi_normalization_splits_insured_address_city_state_zip():
 
 
 def test_coi_normalization_prefers_structured_insured_address_fields():
-    pipeline = GeminiExtractionPipeline.__new__(GeminiExtractionPipeline)
-
-    normalized = pipeline._normalize_coi_result(
+    normalized = normalize_coi_result(
         {
             "classification": {
                 "document_type": "certificate_of_insurance",
@@ -212,9 +213,7 @@ def test_coi_normalization_prefers_structured_insured_address_fields():
 
 
 def test_coi_normalization_preserves_medical_payments_included_and_gl_false():
-    pipeline = GeminiExtractionPipeline.__new__(GeminiExtractionPipeline)
-
-    normalized = pipeline._normalize_coi_result(
+    normalized = normalize_coi_result(
         {
             "classification": {
                 "document_type": "memorandum",

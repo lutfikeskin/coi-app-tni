@@ -1,0 +1,100 @@
+from modules.extraction.extraction_response import (
+    normalize_coi_result,
+    normalize_endorsement_result,
+    parse_json_response,
+)
+from modules.extraction.extraction_types import ExtractionContext
+
+
+class TestParseJsonResponse:
+    def test_unwraps_single_element_list(self):
+        ctx = ExtractionContext(file_bytes=b"x", file_hash="h")
+        result = parse_json_response('[{"policy": {"carrier_name": "Acme"}}]', ctx)
+        assert result == {"policy": {"carrier_name": "Acme"}}
+        assert ctx.usage_metadata["json_unwraps"] == 1
+
+    def test_invalid_json_returns_empty_dict(self):
+        ctx = ExtractionContext(file_bytes=b"x", file_hash="h")
+        result = parse_json_response("not json", ctx)
+        assert result == {}
+        assert ctx.errors
+
+
+class TestNormalizeCoiResult:
+    def test_aggregates_limits_across_policies(self):
+        raw = {
+            "policies": [
+                {
+                    "carrier_name": "Carrier A",
+                    "limits": {"liability_limit": "$1,000,000"},
+                },
+                {
+                    "limits": {"general_liability_limit": "$2,000,000"},
+                },
+            ],
+            "insured": {"name": "Test Insured"},
+        }
+        result = normalize_coi_result(raw, {"policy_type": "commercial_auto"})
+        assert result["policy"]["liability_limit"] == "$1,000,000"
+        assert result["policy"]["general_liability_limit"] == "$2,000,000"
+        assert result["policy"]["carrier_name"] == "Carrier A"
+
+    def test_med_pay_included_from_row_evidence(self):
+        raw = {
+            "policies": [
+                {
+                    "policy_type": "commercial_auto",
+                    "limits": {},
+                    "notes": "Medical Payments Included",
+                }
+            ],
+            "insured": {"name": "Test"},
+        }
+        result = normalize_coi_result(raw, {"policy_type": "commercial_auto"})
+        assert result["policy"]["med_pay_limit"] == "Included"
+
+    def test_address_without_parseable_pattern_keeps_full_string(self):
+        raw = {
+            "policies": [],
+            "insured": {
+                "name": "Acme LLC",
+                "address": "123 Main St, Springfield, IL 62701",
+            },
+        }
+        result = normalize_coi_result(raw, {})
+        assert result["policy"]["insured_address"] == "123 Main St, Springfield, IL 62701"
+        assert result["policy"]["insured_city"] is None
+
+    def test_parses_us_address_with_standard_format(self):
+        raw = {
+            "policies": [],
+            "insured": {
+                "name": "Acme LLC",
+                "address": "123 Main St Springfield, IL 62701",
+            },
+        }
+        result = normalize_coi_result(raw, {})
+        assert result["policy"]["insured_address"] == "123 Main St"
+        assert result["policy"]["insured_city"] == "Springfield"
+        assert result["policy"]["insured_state_code"] == "IL"
+        assert result["policy"]["insured_zip"] == "62701"
+
+    def test_defaults_document_type_in_classification(self):
+        raw = {"policies": [], "insured": {"name": "X"}}
+        result = normalize_coi_result(raw, {"policy_type": "personal_auto"})
+        assert result["classification"]["document_type"] == "certificate_of_insurance"
+
+
+class TestNormalizeEndorsementResult:
+    def test_shapes_endorsement_payload(self):
+        raw = {
+            "parent_policy_number": "POL-1",
+            "endorsement_type": "additional_insured",
+            "endorsement_form_number": "CA 20 01",
+            "effective_date": "2026-01-01",
+            "changes_summary": "Adds holder",
+        }
+        result = normalize_endorsement_result(raw, {}, "filehash123")
+        assert result["classification"]["document_type"] == "endorsement"
+        assert result["endorsement"]["parent_policy_number"] == "POL-1"
+        assert result["endorsement"]["file_hash"] == "filehash123"

@@ -1,0 +1,151 @@
+import pytest
+
+from modules.extraction.document_routing import (
+    effective_extraction_goal,
+    infer_document_type_hint,
+    infer_policy_type_hint,
+    resolve_routing,
+    routing_needs_llm_classifier,
+)
+
+
+class StubPdfProcessor:
+    def __init__(self, text: str):
+        self._text = text
+        self._early_page_text = text
+
+    def early_page_text(self) -> str:
+        return self._early_page_text
+
+    def early_page_text_lower(self) -> str:
+        return self._early_page_text.lower()
+
+
+@pytest.fixture
+def stub_pdf_processor():
+    def _factory(text: str) -> StubPdfProcessor:
+        return StubPdfProcessor(text)
+
+    return _factory
+
+
+class TestInferDocumentTypeHint:
+    def test_certificate_of_insurance(self, stub_pdf_processor):
+        text = (
+            "ACORD 25 certificate of liability insurance "
+            "certificate holder this certificate is issued as a matter of information"
+        )
+        assert infer_document_type_hint(stub_pdf_processor(text)) == (
+            "certificate_of_insurance"
+        )
+
+    def test_renewal_declarations(self, stub_pdf_processor):
+        text = "renewal policy declarations page effective date"
+        assert infer_document_type_hint(stub_pdf_processor(text)) == (
+            "renewal_declarations"
+        )
+
+    def test_declarations_page_only(self, stub_pdf_processor):
+        text = "automobile policy declarations named insured"
+        assert infer_document_type_hint(stub_pdf_processor(text)) == (
+            "declarations_page"
+        )
+
+    def test_ambiguous_coi_and_quote_returns_none(self, stub_pdf_processor):
+        text = (
+            "certificate holder certificate of liability insurance "
+            "this is a quote quotation"
+        )
+        assert infer_document_type_hint(stub_pdf_processor(text)) is None
+
+    def test_empty_text_returns_none(self, stub_pdf_processor):
+        assert infer_document_type_hint(stub_pdf_processor("")) is None
+
+
+class TestInferPolicyTypeHint:
+    def test_motor_truck_cargo(self, stub_pdf_processor):
+        text = "motor truck cargo policy declarations"
+        assert infer_policy_type_hint(stub_pdf_processor(text)) == "motor_truck_cargo"
+
+    def test_commercial_auto_from_cargo_keyword(self, stub_pdf_processor):
+        text = "cargo coverage schedule"
+        assert infer_policy_type_hint(stub_pdf_processor(text)) == "commercial_auto"
+
+    def test_personal_auto(self, stub_pdf_processor):
+        text = "personal auto policy your car automobile insurance"
+        assert infer_policy_type_hint(stub_pdf_processor(text)) == "personal_auto"
+
+    def test_general_liability(self, stub_pdf_processor):
+        text = "commercial general liability coverage form"
+        assert infer_policy_type_hint(stub_pdf_processor(text)) == "general_liability"
+
+    def test_cargo_before_auto_still_commercial_auto(self, stub_pdf_processor):
+        text = "cargo and auto liability schedule"
+        assert infer_policy_type_hint(stub_pdf_processor(text)) == "commercial_auto"
+
+
+class TestRoutingNeedsLlmClassifier:
+    def test_skips_when_user_pinned(self):
+        assert not routing_needs_llm_classifier("commercial_auto", None, None)
+
+    def test_skips_when_both_hints_present(self):
+        assert not routing_needs_llm_classifier(
+            None, "declarations_page", "commercial_auto"
+        )
+
+    def test_needs_classifier_when_hints_incomplete(self):
+        assert routing_needs_llm_classifier(None, "declarations_page", None)
+
+
+class TestResolveRoutingLlmPath:
+    def test_scoped_policy_from_high_confidence_classify(self, stub_pdf_processor):
+        decision = resolve_routing(
+            processor=stub_pdf_processor("random doc"),
+            user_policy_type=None,
+            classify_fn=lambda: {
+                "document_type": "declarations_page",
+                "policy_type": "commercial_auto",
+                "confidence": "high",
+            },
+        )
+        assert decision.scoped_policy_type == "commercial_auto"
+        assert decision.skip_reason == "llm"
+
+    def test_fallback_to_commercial_auto_hint_when_unknown(self, stub_pdf_processor):
+        decision = resolve_routing(
+            processor=stub_pdf_processor("commercial auto cargo schedule"),
+            user_policy_type=None,
+            classify_fn=lambda: {
+                "document_type": "declarations_page",
+                "policy_type": "unknown",
+                "confidence": "low",
+            },
+        )
+        assert decision.scoped_policy_type == "commercial_auto"
+
+    def test_fallback_to_gl_hint_on_low_confidence(self, stub_pdf_processor):
+        text = "commercial general liability coverage form extra words"
+        decision = resolve_routing(
+            processor=stub_pdf_processor(text),
+            user_policy_type=None,
+            classify_fn=lambda: {
+                "document_type": "declarations_page",
+                "policy_type": "unknown",
+                "confidence": "low",
+            },
+        )
+        assert decision.scoped_policy_type == "general_liability"
+
+
+class TestEffectiveExtractionGoal:
+    def test_returns_taxonomy_goal(self):
+        from modules.extraction.document_routing import RoutingDecision
+
+        decision = RoutingDecision(
+            classification={"document_type": "certificate_of_insurance"},
+            scoped_policy_type="commercial_auto",
+            extraction_goal="coi_summary",
+            extractable=True,
+            skip_reason="text_hints",
+        )
+        assert effective_extraction_goal(decision) == "coi_summary"

@@ -23,11 +23,6 @@ class ExtractionContext:
     classification: dict = field(default_factory=dict)
     extracted_data: dict = field(default_factory=dict)
 
-    final_policy: dict = field(default_factory=dict)
-    final_coverages: list = field(default_factory=list)
-    final_vehicles: list = field(default_factory=list)
-    final_drivers: list = field(default_factory=list)
-
     usage_metadata: dict = field(default_factory=dict)
     errors: list = field(default_factory=list)
     carrier_hints: str = ""

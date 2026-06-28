@@ -17,7 +17,7 @@ When changing any of the following, ALSO update the listed downstream files. Thi
 | core/database.py (model add/modify)      | Alembic migration, services.py, ui display, docs/DATABASE.md     |
 | core/database.py (engine/init/bootstrap) | `app.py` (`get_db_engine`), `get_session` callers, `docs/DATABASE.md`, `tests/test_policy_recency_schema.py` |
 | core/database.py (relationship change)   | Late imports at file bottom (PolicyHistory pattern)              |
-| modules/extraction/pipeline.py and pipeline helpers (`cache_version.py`, `gemini_transport.py`, `extraction_assembly.py`, `extraction_response.py`, `extraction_local_cache.py`, `extraction_types.py`, `coverage_registry_minify.py`, `pdf_ops.py`) | Grep for call sites; `gemini_transport.py` also ties to `core/telemetry.py` and `UsageService` |
+| modules/extraction/pipeline.py and pipeline helpers (`cache_version.py`, `gemini_transport.py`, `extraction_assembly.py`, `extraction_response.py`, `extraction_postprocess.py`, `extraction_invoke.py`, `extraction_outcomes.py`, `extraction_hints.py`, `document_routing.py`, `extraction_local_cache.py`, `extraction_types.py`, `coverage_registry_minify.py`, `pdf_ops.py`) | Grep for call sites; `gemini_transport.py` also ties to `core/telemetry.py` and `UsageService`; UI uses `core/extraction_service.py` |
 | views/*.py (Streamlit widgets)           | No key collisions, form vs non-form consistency                  |
 | core/services.py (save flow)             | Both new-save AND update-save branches                           |
 | Policy recency/search behavior           | `core/policy_search.py`, `core/constants.py`, `views/policy_search_ui.py`, `views/coi/policy_picker.py`, `views/create_coi.py`, `views/database_page.py`, `views/dashboard.py`, `tests/test_policy_search*.py`, `docs/DATABASE.md` |
@@ -87,7 +87,7 @@ Before merging or closing work on this branch:
 
 - Customer, CustomerEntity, PolicyRelationship, PolicyEndorsement (`core/database.py`)
 - `core/document_taxonomy.py`, `core/customer_resolver.py`
-- `modules/extraction/knowledge_base.py`, `GeminiExtractionPipeline` + `gemini_transport.py`
+- `modules/extraction/knowledge_base.py`, decomposed extraction (`document_routing.py`, `extraction_invoke.py`, `extraction_postprocess.py`, `extraction_outcomes.py`, `extraction_hints.py`, `gemini_transport.py`); UI entry via `core/extraction_service.py`
 - `core/telemetry.py` + `views/telemetry.py` — usage/events dashboard
 - `core/backup_bundle.py`, `core/db_import.py`, `views/settings_backup.py` — unified export/import
 - `modules/coi/holders.py` + COI workflow in `views/create_coi.py`, `views/coi/policy_picker.py`
@@ -101,6 +101,10 @@ Before merging or closing work on this branch:
 Tracked in the main `InsuranceProject` repository (`docs/ROADMAP.md`, `docs/ENTERPRISE_ROADMAP.md`). This deployment copy uses [`docs/TODO.md`](docs/TODO.md) for phased follow-ups.
 
 ## Feature History (this branch)
+
+- **2026-06 — Extraction pipeline polish.** Collapsed telemetry exits into `extraction_outcomes.py`; carrier hints in `extraction_hints.py`; `classify_policy` and consolidated `resolve_routing` in `document_routing.py`; `PdfProcessor.early_page_text()` cache; `pipeline.py` under 300 lines. See [`docs/EXTRACTION.md`](docs/EXTRACTION.md).
+
+- **2026-06 — Extraction pipeline decomposition.** Split monolithic `pipeline.run()` into `document_routing`, `extraction_invoke`, and `extraction_postprocess`; added `core/extraction_service.py` with session injection from Streamlit; fixed parse-error telemetry bug; added routing/normalization unit tests. See [`docs/EXTRACTION.md`](docs/EXTRACTION.md).
 
 - **2026-06 — Persistent progressive Google authorization.** Native 30-day OIDC login, one-time Gmail compose connection, encrypted refresh-token persistence, explicit disconnect, and credential-free downloadable backups.
 

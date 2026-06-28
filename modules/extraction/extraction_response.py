@@ -2,11 +2,23 @@
 
 import json
 import re
-from typing import Optional
+from typing import Any, Optional
 
 from core.logger import logger
 
 from .extraction_types import ExtractionContext
+
+_STREET_SUFFIXES = (
+    "AVE|AVENUE|BLVD|BOULEVARD|CIR|CIRCLE|CT|COURT|DR|DRIVE|HWY|HIGHWAY|"
+    "LN|LANE|PKWY|PARKWAY|PL|PLACE|RD|ROAD|ST|STREET|TER|TERRACE|TRL|TRAIL|WAY"
+)
+_US_ADDRESS_RE = re.compile(
+    rf"^(?P<street>.+?\b(?:{_STREET_SUFFIXES})\.?"
+    rf"(?:\s+(?:APT|UNIT|STE|SUITE|#)\s*\w+)?)\s+"
+    rf"(?P<city>[A-Za-z][A-Za-z .'-]+),\s*(?P<state>[A-Z]{{2}})\s+"
+    rf"(?P<zip>\d{{5}}(?:-\d{{4}})?)$",
+    flags=re.IGNORECASE,
+)
 
 
 def parse_json_response(
@@ -36,56 +48,49 @@ def parse_json_response(
         return {}
 
 
-def normalize_coi_result(raw_data: dict, fallback_classification: dict) -> dict:
-    policies = raw_data.get("policies") or []
-    policy_rows = [p for p in policies if isinstance(p, dict)]
-
-    def _clean_text(value):
-        if value is None:
-            return None
-        if not isinstance(value, str):
-            return value
-        compact = " ".join(value.replace("\u200b", "").split()).strip()
-        if not compact:
-            return None
-        if compact.lower() in {"null", "none", "n/a", "-"}:
-            return None
-        return compact
-
-    def _pick_first_nonempty(key: str):
-        for row in policy_rows:
-            val = _clean_text(row.get(key))
-            if val is not None:
-                return val
+def _clean_text(value: Any) -> Any:
+    if value is None:
         return None
+    if not isinstance(value, str):
+        return value
+    compact = " ".join(value.replace("\u200b", "").split()).strip()
+    if not compact:
+        return None
+    if compact.lower() in {"null", "none", "n/a", "-"}:
+        return None
+    return compact
 
-    def _object_section(key: str) -> dict:
-        section = raw_data.get(key)
-        return section if isinstance(section, dict) else {}
 
-    def _parse_us_address(address: str | None) -> dict:
-        clean = _clean_text(address)
-        if not isinstance(clean, str):
-            return {"address": clean, "city": None, "state_code": None, "zip": None}
-        street_suffixes = (
-            "AVE|AVENUE|BLVD|BOULEVARD|CIR|CIRCLE|CT|COURT|DR|DRIVE|HWY|HIGHWAY|"
-            "LN|LANE|PKWY|PARKWAY|PL|PLACE|RD|ROAD|ST|STREET|TER|TERRACE|TRL|TRAIL|WAY"
-        )
-        match = re.match(
-            rf"^(?P<street>.+?\b(?:{street_suffixes})\.?(?:\s+(?:APT|UNIT|STE|SUITE|#)\s*\w+)?)\s+(?P<city>[A-Za-z][A-Za-z .'-]+),\s*(?P<state>[A-Z]{{2}})\s+(?P<zip>\d{{5}}(?:-\d{{4}})?)$",
-            clean,
-            flags=re.IGNORECASE,
-        )
-        if not match:
-            return {"address": clean, "city": None, "state_code": None, "zip": None}
-        return {
-            "address": match.group("street").strip(),
-            "city": match.group("city").strip(),
-            "state_code": match.group("state").strip(),
-            "zip": match.group("zip").strip(),
-        }
+def _object_section(raw_data: dict, key: str) -> dict:
+    section = raw_data.get(key)
+    return section if isinstance(section, dict) else {}
 
-    aggregated_limits = {}
+
+def _pick_first_nonempty(policy_rows: list[dict], key: str):
+    for row in policy_rows:
+        val = _clean_text(row.get(key))
+        if val is not None:
+            return val
+    return None
+
+
+def _parse_us_address(address: str | None) -> dict:
+    clean = _clean_text(address)
+    if not isinstance(clean, str):
+        return {"address": clean, "city": None, "state_code": None, "zip": None}
+    match = _US_ADDRESS_RE.match(clean)
+    if not match:
+        return {"address": clean, "city": None, "state_code": None, "zip": None}
+    return {
+        "address": match.group("street").strip(),
+        "city": match.group("city").strip(),
+        "state_code": match.group("state").strip(),
+        "zip": match.group("zip").strip(),
+    }
+
+
+def _aggregate_coi_limits(policy_rows: list[dict]) -> dict[str, Any]:
+    aggregated_limits: dict[str, Any] = {}
     for row in policy_rows:
         limits = row.get("limits") if isinstance(row.get("limits"), dict) else {}
         for limit_key, limit_val in limits.items():
@@ -96,9 +101,7 @@ def normalize_coi_result(raw_data: dict, fallback_classification: dict) -> dict:
             ):
                 aggregated_limits[limit_key] = clean_limit
         row_text = " ".join(
-            str(v)
-            for v in row.values()
-            if not isinstance(v, (dict, list)) and v
+            str(v) for v in row.values() if not isinstance(v, (dict, list)) and v
         )
         limit_text = " ".join(str(v) for v in limits.values() if v)
         medpay_evidence = f"{row_text} {limit_text}".lower()
@@ -108,12 +111,19 @@ def normalize_coi_result(raw_data: dict, fallback_classification: dict) -> dict:
             and ("incl" in medpay_evidence or "included" in medpay_evidence)
         ):
             aggregated_limits["med_pay_limit"] = "Included"
+    return aggregated_limits
+
+
+def normalize_coi_result(raw_data: dict, fallback_classification: dict) -> dict:
+    policies = raw_data.get("policies") or []
+    policy_rows = [p for p in policies if isinstance(p, dict)]
+    aggregated_limits = _aggregate_coi_limits(policy_rows)
 
     classification = raw_data.get("classification") or fallback_classification or {}
     if "document_type" not in classification:
         classification["document_type"] = "certificate_of_insurance"
 
-    insured_section = _object_section("insured")
+    insured_section = _object_section(raw_data, "insured")
     parsed_insured_address = _parse_us_address(insured_section.get("address"))
     insured_city = _clean_text(insured_section.get("city")) or parsed_insured_address[
         "city"
@@ -139,19 +149,19 @@ def normalize_coi_result(raw_data: dict, fallback_classification: dict) -> dict:
     )
 
     normalized_policy = {
-        "carrier_name": _pick_first_nonempty("carrier_name"),
-        "underwriter_name": _pick_first_nonempty("underwriter_name"),
-        "naic_number": _pick_first_nonempty("naic_number"),
-        "policy_number": _pick_first_nonempty("policy_number"),
-        "effective_date": _pick_first_nonempty("effective_date"),
-        "expiration_date": _pick_first_nonempty("expiration_date"),
+        "carrier_name": _pick_first_nonempty(policy_rows, "carrier_name"),
+        "underwriter_name": _pick_first_nonempty(policy_rows, "underwriter_name"),
+        "naic_number": _pick_first_nonempty(policy_rows, "naic_number"),
+        "policy_number": _pick_first_nonempty(policy_rows, "policy_number"),
+        "effective_date": _pick_first_nonempty(policy_rows, "effective_date"),
+        "expiration_date": _pick_first_nonempty(policy_rows, "expiration_date"),
         "insured_name": _clean_text(insured_section.get("name")),
         "insured_address": parsed_insured_address["address"],
         "insured_city": insured_city,
         "insured_state_code": insured_state_code,
         "insured_zip": insured_zip,
         "financial_responsibility_name": _clean_text(
-            _object_section("producer").get("name")
+            _object_section(raw_data, "producer").get("name")
         ),
         "liability_limit": aggregated_limits.get("liability_limit"),
         "general_liability_limit": aggregated_limits.get("general_liability_limit"),
@@ -178,7 +188,7 @@ def normalize_coi_result(raw_data: dict, fallback_classification: dict) -> dict:
         if isinstance(raw_data.get("drivers"), list)
         else [],
         "coi_summary": {
-            "certificate_holder": _object_section("certificate_holder"),
+            "certificate_holder": _object_section(raw_data, "certificate_holder"),
             "insured": {
                 **insured_section,
                 "address": parsed_insured_address["address"],
@@ -186,7 +196,7 @@ def normalize_coi_result(raw_data: dict, fallback_classification: dict) -> dict:
                 "state_code": insured_state_code,
                 "zip": insured_zip,
             },
-            "producer": _object_section("producer"),
+            "producer": _object_section(raw_data, "producer"),
             "policies": policies,
             "additional_insured_text": raw_data.get("additional_insured_text"),
             "cancellation_notice_days": raw_data.get("cancellation_notice_days"),
@@ -221,7 +231,7 @@ def clean_coverage_zeros(coverages: list) -> list:
     Since $0 limits and $0 deductibles don't exist in real insurance documents,
     we safely convert them to None so downstream logic (summaries, validation) works correctly.
     """
-    LIMIT_KEYS = {
+    limit_keys = {
         "per_person",
         "per_accident",
         "per_occurrence",
@@ -230,7 +240,7 @@ def clean_coverage_zeros(coverages: list) -> list:
     }
     for c in coverages:
         if isinstance(c.get("limits"), dict):
-            for k in LIMIT_KEYS:
+            for k in limit_keys:
                 if c["limits"].get(k) == 0:
                     c["limits"][k] = None
         if c.get("deductible") == 0:

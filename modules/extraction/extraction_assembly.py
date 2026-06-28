@@ -81,7 +81,7 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
         "compliance": comp,
         "coverages": [],
         "vehicles": [],
-        "drivers": ctx.extracted_data.get("drivers", {}).get("drivers", []),
+        "drivers": ctx.extracted_data.get("drivers", []),
         "audits": {},
         "classification": ctx.classification,
         "page_dimensions": processor.get_dimensions(),
@@ -96,7 +96,9 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
             ctx.user_selected_policy_type
         )
 
-    raw_vehs = ctx.extracted_data.get("vehicles", {}).get("vehicles", [])
+    raw_vehs = ctx.extracted_data.get("vehicles", [])
+    if not isinstance(raw_vehs, list):
+        raw_vehs = []
     for v in raw_vehs:
         refined = refine_vehicle_type(
             year=v.get("year"),
@@ -118,9 +120,9 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
             v["gvw"] = refined["gvw"]
         final["vehicles"].append(v)
 
-    raw_covs = clean_coverage_zeros(
-        ctx.extracted_data.get("coverages", {}).get("coverages", [])
-    )
+    raw_covs = clean_coverage_zeros(ctx.extracted_data.get("coverages", []))
+    if not isinstance(raw_covs, list):
+        raw_covs = []
     raw_covs = apply_alias_resolution(raw_covs)
     raw_covs = normalize_limit_descriptors(raw_covs)
     raw_covs, liab_notes = merge_autoliability_split_rows(raw_covs)

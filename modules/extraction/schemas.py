@@ -266,32 +266,6 @@ DRIVER_SCHEMA = {
     }
 }
 
-UNIVERSAL_SCOUT_SCHEMA = {
-    "type": "OBJECT",
-    "properties": {
-        "premium_signals": {
-            "type": "ARRAY",
-            "items": {
-                "type": "OBJECT",
-                "properties": {
-                    "label": {"type": "STRING"},
-                    "page": {"type": "INTEGER"},
-                },
-                "required": ["label", "page"],
-            },
-        },
-        "vehicle_schedule_signals": {"type": "ARRAY", "items": {"type": "INTEGER"}},
-        "driver_schedule_signals": {"type": "ARRAY", "items": {"type": "INTEGER"}},
-        "coverage_schedule_signals": {"type": "ARRAY", "items": {"type": "INTEGER"}},
-    },
-    "required": [
-        "premium_signals",
-        "vehicle_schedule_signals",
-        "driver_schedule_signals",
-        "coverage_schedule_signals",
-    ],
-}
-
 
 COMPLETE_POLICY_SCHEMA = {
     "type": "OBJECT",

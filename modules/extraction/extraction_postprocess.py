@@ -1,0 +1,75 @@
+"""Post-parse extraction response normalization and context population."""
+
+from typing import Optional
+
+from core.logger import logger
+
+from .extraction_response import (
+    normalize_coi_result,
+    normalize_endorsement_result,
+)
+from .extraction_types import ExtractionContext
+
+
+def apply_parsed_extraction(
+    raw_data: dict,
+    ctx: ExtractionContext,
+    extraction_goal: str,
+    *,
+    user_policy_type: Optional[str] = None,
+) -> Optional[str]:
+    """
+    Normalize parsed LLM payload into ctx and merge classification.
+
+    Returns an early-exit error message, or None when processing should continue.
+    """
+    if extraction_goal == "coi_summary":
+        raw_data = normalize_coi_result(raw_data, ctx.classification)
+    elif extraction_goal == "endorsement_summary":
+        raw_data = normalize_endorsement_result(
+            raw_data, ctx.classification, ctx.file_hash
+        )
+
+    extracted_classification = raw_data.get("classification", {}) or {}
+    if user_policy_type:
+        model_pt = extracted_classification.get("policy_type")
+        if model_pt and model_pt != user_policy_type and model_pt != "unknown":
+            ctx.classification_warnings.append(
+                f"Model classification ({model_pt}) differs from user-selected ({user_policy_type})."
+            )
+        ctx.classification = {
+            "document_type": (
+                extracted_classification.get("document_type")
+                or ctx.classification.get("document_type", "unknown")
+            ),
+            "policy_type": user_policy_type,
+            "confidence": "high",
+            "signals": ctx.classification.get("signals", ["user_selected"]),
+        }
+    elif extracted_classification and extracted_classification.get("policy_type"):
+        ctx.classification = extracted_classification
+
+    if extraction_goal == "endorsement_summary":
+        ctx.usage_metadata["policy_data_source"] = "endorsement_summary"
+        ctx.extracted_data["endorsement"] = raw_data.get("endorsement", {})
+    else:
+        ctx.extracted_data["policy"] = raw_data.get("policy", {})
+        ctx.extracted_data["compliance"] = raw_data.get("compliance") or {}
+        ctx.extracted_data["coverages"] = raw_data.get("coverages", [])
+        vehicle_rows = raw_data.get("vehicles")
+        driver_rows = raw_data.get("drivers")
+        ctx.extracted_data["vehicles"] = (
+            vehicle_rows if isinstance(vehicle_rows, list) else []
+        )
+        ctx.extracted_data["drivers"] = (
+            driver_rows if isinstance(driver_rows, list) else []
+        )
+        ctx.usage_metadata["policy_data_source"] = (
+            "coi_summary" if extraction_goal == "coi_summary" else "full_policy"
+        )
+
+    logger.info(f"Policy Classified: {ctx.policy_type} ({ctx.confidence})")
+
+    if extraction_goal != "endorsement_summary" and ctx.policy_type == "unknown":
+        return "Unknown Policy Type"
+    return None

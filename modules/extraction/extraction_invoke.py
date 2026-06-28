@@ -1,0 +1,96 @@
+"""Unified LLM extraction dispatch by document extraction goal."""
+
+from typing import Any, Callable, Optional
+
+from google.genai import types
+
+from .gemini_transport import EXTRACTION_MODEL, GeminiTransport
+from .prompts import (
+    get_extract_all_prompt,
+    get_extract_coi_prompt,
+    get_extract_endorsement_prompt,
+)
+from .schemas import (
+    COI_SUMMARY_SCHEMA,
+    ENDORSEMENT_SCHEMA,
+    build_complete_policy_schema,
+)
+
+_EXTRACTION_DISPATCH: dict[
+    str,
+    tuple[Callable[..., str], Callable[..., dict], str],
+] = {
+    "coi_summary": (
+        lambda **kw: get_extract_coi_prompt(
+            user_policy_type=kw["user_policy_type"],
+            carrier_hints_suffix=kw["carrier_hint_block"],
+        ),
+        lambda _scoped: COI_SUMMARY_SCHEMA,
+        "coi_summary",
+    ),
+    "endorsement_summary": (
+        lambda **kw: get_extract_endorsement_prompt(
+            user_policy_type=kw["user_policy_type"],
+            carrier_hints_suffix=kw["carrier_hint_block"],
+        ),
+        lambda _scoped: ENDORSEMENT_SCHEMA,
+        "endorsement_summary",
+    ),
+    "full_policy": (
+        lambda **kw: get_extract_all_prompt(
+            kw["registry_json"],
+            user_policy_type=kw["user_policy_type"],
+            scoped_policy_type=kw["scoped_policy_type"],
+            carrier_hints_suffix=kw["carrier_hint_block"],
+            unreliable_fields=kw["unreliable_fields"],
+        ),
+        lambda scoped: build_complete_policy_schema(scoped),
+        "universal_one_shot",
+    ),
+}
+
+
+def invoke_extraction(
+    extraction_goal: str,
+    *,
+    transport: GeminiTransport,
+    active_cache,
+    uploaded_file,
+    user_policy_type: Optional[str],
+    scoped_policy_type: Optional[str],
+    carrier_hint_block: str,
+    registry_json: str = "",
+    unreliable_fields: Optional[list[str]] = None,
+    correlation_id: Optional[str] = None,
+):
+    """Run the one-shot extraction LLM call for the given taxonomy goal."""
+    dispatch_key = extraction_goal if extraction_goal in _EXTRACTION_DISPATCH else "full_policy"
+    prompt_fn, schema_fn, request_type = _EXTRACTION_DISPATCH[dispatch_key]
+    prompt_kwargs: dict[str, Any] = {
+        "user_policy_type": user_policy_type,
+        "carrier_hint_block": carrier_hint_block,
+        "scoped_policy_type": scoped_policy_type,
+        "registry_json": registry_json,
+        "unreliable_fields": unreliable_fields,
+    }
+    prompt = prompt_fn(**prompt_kwargs)
+    schema = schema_fn(scoped_policy_type)
+
+    config = types.GenerateContentConfig(
+        response_mime_type="application/json",
+        response_schema=schema,
+        thinking_config=types.ThinkingConfig(thinking_budget=0),
+    )
+    contents = [prompt]
+    if active_cache:
+        config.cached_content = active_cache.name
+    else:
+        contents.insert(0, uploaded_file)
+
+    return transport.call_gemini(
+        model=EXTRACTION_MODEL,
+        contents=contents,
+        config=config,
+        request_type=request_type,
+        correlation_id=correlation_id,
+    )

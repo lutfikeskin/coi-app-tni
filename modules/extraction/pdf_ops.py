@@ -11,7 +11,8 @@ class PdfProcessor:
     
     def __init__(self, file_bytes: bytes):
         self.file_bytes = file_bytes
-        self._reader = None # Lazy load
+        self._reader = None
+        self._early_page_text: str | None = None
 
     @property
     def reader(self):
@@ -69,6 +70,15 @@ class PdfProcessor:
 
     def get_page_count(self) -> int:
         return len(self.reader.pages)
+
+    def early_page_text(self) -> str:
+        """Cached text from pages 0-1 for routing hints and carrier matching."""
+        if self._early_page_text is None:
+            self._early_page_text = self.extract_text([0, 1])
+        return self._early_page_text
+
+    def early_page_text_lower(self) -> str:
+        return self.early_page_text().lower()
 
     def extract_text(self, page_indices: list[int]) -> str:
         """

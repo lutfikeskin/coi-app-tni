@@ -13,7 +13,7 @@ from core.audit import AuditService, current_audit_actor
 from datetime import date
 from core.database import get_session, Policy, Vehicle, Driver, Coverage, AdditionalInterest, Customer
 from core.customer_resolver import CustomerResolver
-from modules.extraction import process_pdf
+from core.extraction_service import ExtractionService
 from modules.extraction.pipeline import POLICY_TYPE_ENUM
 from core.policy_limits import format_policy_limits, resolve_limits_from_coverages
 from utils.naic_utils import resolve_review_naic
@@ -197,10 +197,12 @@ def _process_one_pdf(
     force_refresh: bool,
     user_policy_type: str | None,
     correlation_id: str,
+    db_engine,
 ):
-    """Worker for parallel extraction; each call uses its own stack (process_pdf creates its own client)."""
+    """Worker for parallel extraction; each call uses its own DB session."""
+    session = get_session(db_engine)
     try:
-        data, usage, error_msg = process_pdf(
+        data, usage, error_msg = ExtractionService(session).process_pdf(
             content,
             api_key,
             status_callback=None,
@@ -211,6 +213,8 @@ def _process_one_pdf(
         return fname, data, usage, error_msg, None
     except Exception as e:
         return fname, None, None, None, str(e)
+    finally:
+        session.close()
 
 
 def _record_extraction_audit(
@@ -506,6 +510,7 @@ def page_process_policies(api_key):
                                 force_refresh,
                                 user_policy_type,
                                 extraction_correlation_ids[fn],
+                                st.session_state.db_engine,
                             ): fn
                             for fn in files_map
                         }
@@ -603,14 +608,18 @@ def page_process_policies(api_key):
                                     _record_batch(fname, True, "session_memory", "", retries=0)
                                     continue
 
-                                data, usage, error_msg = process_pdf(
-                                    content,
-                                    api_key,
-                                    status_callback=update_status,
-                                    force_refresh=force_refresh,
-                                    user_policy_type=user_policy_type,
-                                    correlation_id=extraction_correlation_ids[fname],
-                                )
+                                session = get_session(st.session_state.db_engine)
+                                try:
+                                    data, usage, error_msg = ExtractionService(session).process_pdf(
+                                        content,
+                                        api_key,
+                                        status_callback=update_status,
+                                        force_refresh=force_refresh,
+                                        user_policy_type=user_policy_type,
+                                        correlation_id=extraction_correlation_ids[fname],
+                                    )
+                                finally:
+                                    session.close()
 
                                 if usage and usage.get("source") == "cache":
                                     status.write("Loaded from file hash cache (no API call).")

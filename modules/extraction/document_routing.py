@@ -1,0 +1,265 @@
+"""Deterministic document and policy routing before LLM extraction."""
+
+import re
+from dataclasses import dataclass
+from typing import Callable, Optional
+
+from google.genai import types
+
+from core.document_taxonomy import DOCUMENT_TYPES
+from core.logger import logger
+
+from .extraction_response import parse_json_response
+from .gemini_transport import ROUTING_MODEL, GeminiTransport
+from .pdf_ops import PdfProcessor
+from .prompts import CLASSIFY_POLICY_PROMPT
+from .schemas import CLASSIFICATION_SCHEMA
+
+ENDORSEMENT_FORM_RE = re.compile(
+    r"\b(ca|cg|cp|bp|il|gl|um|ue|ur|mp|ho)\s*\d{2}\s*\d{2}\b"
+)
+
+
+@dataclass(frozen=True)
+class RoutingDecision:
+    classification: dict
+    scoped_policy_type: Optional[str]
+    extraction_goal: Optional[str]
+    extractable: bool
+    skip_reason: str
+
+
+def routing_needs_llm_classifier(
+    user_policy_type: Optional[str],
+    doc_type_hint: Optional[str],
+    policy_type_hint: Optional[str],
+) -> bool:
+    return not user_policy_type and not (doc_type_hint and policy_type_hint)
+
+
+def infer_policy_type_hint(processor: PdfProcessor) -> Optional[str]:
+    """Deterministic pre-pass: infer likely policy type from early-page text."""
+    text = processor.early_page_text_lower()
+    if not text:
+        return None
+    if "motor truck cargo" in text or "motor carrier cargo" in text:
+        return "motor_truck_cargo"
+    if "commercial auto" in text or "motor carrier" in text:
+        return "commercial_auto"
+    if "cargo" in text:
+        return "commercial_auto"
+    if (
+        "personal auto" in text
+        or "personal automobile" in text
+        or "private passenger auto" in text
+    ):
+        return "personal_auto"
+    if (
+        "general liability coverage part" in text
+        or "general liability coverage form" in text
+        or "commercial general liability" in text
+        or "cgl declarations" in text
+    ):
+        return "general_liability"
+    if (
+        "businessowners policy" in text
+        or "business owners policy" in text
+        or "businessowner policy" in text
+    ):
+        return "bop"
+    if " bop " in f" {text} ":
+        return "bop"
+    if "umbrella" in text:
+        return "umbrella"
+    if "your car" in text and (
+        "automobile policy" in text or "automobile insurance" in text
+    ):
+        return "personal_auto"
+    return None
+
+
+def infer_document_type_hint(processor: PdfProcessor) -> Optional[str]:
+    """
+    Deterministic pre-pass: infer document_type from early-page text.
+
+    Returns one of declarations_page, renewal_declarations,
+    certificate_of_insurance, memorandum, endorsement, quote, application,
+    or None when ambiguous (multiple competing signals).
+    """
+    text = processor.early_page_text_lower()
+    if not text:
+        return None
+
+    matches: list[str] = []
+
+    if "memorandum of insurance" in text:
+        matches.append("memorandum")
+    if (
+        "this certificate is issued as a matter of information" in text
+        or "certificate of liability insurance" in text
+        or ("acord" in text and re.search(r"\bacord\s*25\b", text))
+        or "certificate holder" in text
+    ):
+        matches.append("certificate_of_insurance")
+    if (
+        "this is not a binder" in text
+        or "this is a quote" in text
+        or "quotation" in text
+        or "indication of coverage" in text
+    ):
+        matches.append("quote")
+    if "application for insurance" in text or "applicant signature" in text:
+        matches.append("application")
+
+    has_dec_marker = (
+        "declarations page" in text
+        or "policy declarations" in text
+        or "automobile policy declarations" in text
+        or "auto policy declarations" in text
+    )
+    has_renewal_marker = "renewal" in text and has_dec_marker
+    has_endorsement_marker = bool(
+        "endorsement" in text and ENDORSEMENT_FORM_RE.search(text)
+    )
+
+    if has_renewal_marker:
+        matches.append("renewal_declarations")
+    elif has_dec_marker:
+        matches.append("declarations_page")
+
+    if has_endorsement_marker and not has_dec_marker:
+        matches.append("endorsement")
+
+    matches = list(dict.fromkeys(matches))
+    if not matches:
+        return None
+    if len(matches) == 1:
+        return matches[0]
+    if set(matches) == {"declarations_page", "renewal_declarations"}:
+        return "renewal_declarations"
+    return None
+
+
+def carrier_name_from_early_text(text_lower: str, carrier_keys: list[str]) -> str:
+    """Match longest carrier key contained in early-page text (deterministic)."""
+    if not text_lower.strip():
+        return ""
+    names = sorted(carrier_keys, key=len, reverse=True)
+    for name in names:
+        if name.lower() in text_lower:
+            return name
+    return ""
+
+
+def classify_policy(
+    transport: GeminiTransport,
+    *,
+    active_cache,
+    uploaded_file,
+    correlation_id: Optional[str] = None,
+) -> dict:
+    """Lightweight LLM classification pass using context cache when available."""
+    config = types.GenerateContentConfig(
+        response_mime_type="application/json",
+        response_schema=CLASSIFICATION_SCHEMA,
+        thinking_config=types.ThinkingConfig(thinking_budget=0),
+    )
+    contents = [CLASSIFY_POLICY_PROMPT]
+    if active_cache:
+        config.cached_content = active_cache.name
+    elif uploaded_file:
+        contents.insert(0, uploaded_file)
+
+    response = transport.call_gemini(
+        model=ROUTING_MODEL,
+        contents=contents,
+        config=config,
+        request_type="classification",
+        correlation_id=correlation_id,
+    )
+    return parse_json_response(response.text)
+
+
+def _lookup_taxonomy(doc_type: str) -> tuple[Optional[str], bool]:
+    doc_meta = DOCUMENT_TYPES.get(doc_type, DOCUMENT_TYPES["unknown"])
+    return doc_meta.get("extraction_goal"), doc_meta.get("extractable") is not False
+
+
+def effective_extraction_goal(decision: RoutingDecision) -> str:
+    """Resolve taxonomy goal for extractable documents."""
+    if not decision.extractable:
+        return decision.extraction_goal or "full_policy"
+    if decision.extraction_goal:
+        return decision.extraction_goal
+    logger.warning(
+        "Extractable document missing extraction_goal; defaulting to full_policy "
+        f"(document_type={decision.classification.get('document_type')})"
+    )
+    return "full_policy"
+
+
+def resolve_routing(
+    *,
+    processor: PdfProcessor,
+    user_policy_type: Optional[str],
+    classify_fn: Callable[[], dict],
+) -> RoutingDecision:
+    """Resolve classification, scoped policy type, and extraction goal."""
+    doc_type_hint = infer_document_type_hint(processor)
+    policy_type_hint = infer_policy_type_hint(processor)
+
+    if user_policy_type:
+        detected_doc = doc_type_hint or "declarations_page"
+        classification = {
+            "document_type": detected_doc,
+            "policy_type": user_policy_type,
+            "confidence": "high",
+            "signals": ["user_selected"]
+            + ([f"text_hint:{doc_type_hint}"] if doc_type_hint else []),
+        }
+        scoped_policy_type = user_policy_type
+        skip_reason = "user_pinned"
+        logger.info(
+            "User-selected policy type: "
+            f"{user_policy_type}; classifier skipped "
+            f"(document_type={detected_doc}, source={'text_hint' if doc_type_hint else 'default'})"
+        )
+    elif doc_type_hint and policy_type_hint:
+        classification = {
+            "document_type": doc_type_hint,
+            "policy_type": policy_type_hint,
+            "confidence": "high",
+            "signals": ["text_hint"],
+        }
+        scoped_policy_type = policy_type_hint
+        skip_reason = "text_hints"
+        logger.info(
+            "Classifier skipped via text hints: "
+            f"document_type={doc_type_hint}, policy_type={policy_type_hint}"
+        )
+    else:
+        classification = classify_fn()
+        policy_type = classification.get("policy_type", "unknown")
+        confidence = classification.get("confidence", "unknown")
+        logger.info(f"Routing classification: {policy_type} ({confidence})")
+
+        scoped_policy_type = None
+        if policy_type != "unknown" and confidence in {"high", "medium"}:
+            scoped_policy_type = policy_type
+        elif policy_type_hint in {"personal_auto", "commercial_auto"}:
+            scoped_policy_type = policy_type_hint
+        elif policy_type_hint in {"general_liability", "bop"} and (
+            policy_type == "unknown" or confidence == "low"
+        ):
+            scoped_policy_type = policy_type_hint
+        skip_reason = "llm"
+
+    doc_type = classification.get("document_type", "unknown")
+    extraction_goal, extractable = _lookup_taxonomy(doc_type)
+    return RoutingDecision(
+        classification=classification,
+        scoped_policy_type=scoped_policy_type,
+        extraction_goal=extraction_goal,
+        extractable=extractable,
+        skip_reason=skip_reason,
+    )
