@@ -617,3 +617,57 @@
 2026-06-28 00:52:25 | DEBUG    | modules.extraction.extraction_local_cache:save:55 - CACHE SAVED: v_auto_a1fef12b_manual_commercial_auto_ad16ff573b746d0601753d78e6bea0ef77c39b3f255280cdde1840eacd3654f0
 2026-06-28 00:52:25 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_7f174c6404bf", "duration_ms": 9939, "event": "extraction_completed", "metadata": {"confidence": "high", "document_type": "memorandum", "file_hash": "fbfebd4016bd", "policy_type": "commercial_auto", "source": "api", "variant_status": "new_carrier"}, "status": "success"}
 2026-06-28 00:52:25 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "batch_29f16a4719da", "duration_ms": 10068, "event": "extraction_batch_summary", "metadata": {"cache_hits": 0, "failures": 0, "parallel": false, "retries": 0, "successes": 1, "total_files": 1}, "status": "success"}
+2026-06-29 09:59:28 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-29 09:59:43 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-29 09:59:43 | INFO     | core.telemetry:log_event:168 - {"event": "admin_usage_reset", "message": "Usage logs cleared.", "status": "success"}
+2026-06-29 10:01:34 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-29 10:01:35 | INFO     | core.telemetry:log_event:168 - {"event": "admin_usage_reset", "message": "Usage logs cleared.", "status": "success"}
+2026-06-29 10:01:36 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 10:01:36 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 10:01:37 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 10:01:37 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 10:01:39 | WARNING  | core.audit:record:153 - Audit event write failed: 'types.SimpleNamespace' object has no attribute 'add'
+2026-06-29 10:03:40 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-29 10:03:42 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 10:03:42 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 10:03:43 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 10:03:43 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 10:03:46 | WARNING  | core.audit:record:153 - Audit event write failed: 'types.SimpleNamespace' object has no attribute 'add'
+2026-06-29 10:03:46 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_merge", "duration_ms": 321, "event": "extraction_completed", "metadata": {"file_hash": "abc123def456", "source": "api"}, "status": "success"}
+2026-06-29 10:03:46 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_abc", "duration_ms": 250, "event": "extraction_completed", "metadata": {"file_hash": "abc123", "source": "api"}, "status": "success"}
+2026-06-29 10:03:46 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1", "event": "extraction_started", "metadata": {"file_hash": "hash1"}, "status": "started"}
+2026-06-29 10:03:46 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1", "duration_ms": 100, "event": "extraction_completed", "metadata": {"file_hash": "hash1", "source": "api"}, "status": "success"}
+2026-06-29 10:03:46 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_2", "event": "extraction_failed", "metadata": {"file_hash": "hash2"}, "status": "exception"}
+2026-06-29 10:03:46 | INFO     | core.telemetry:log_event:168 - {"duration_ms": 0, "event": "unit_test_timing", "status": "success"}
+2026-06-29 10:03:56 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-29 10:03:57 | INFO     | core.telemetry:log_event:168 - {"event": "admin_usage_reset", "message": "Usage logs cleared.", "status": "success"}
+2026-06-29 10:03:58 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_merge", "duration_ms": 321, "event": "extraction_completed", "metadata": {"file_hash": "abc123def456", "source": "api"}, "status": "success"}
+2026-06-29 10:03:59 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 10:03:59 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 10:03:59 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 10:03:59 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 10:04:02 | WARNING  | core.audit:record:153 - Audit event write failed: 'types.SimpleNamespace' object has no attribute 'add'
+2026-06-29 10:04:03 | INFO     | modules.extraction.document_routing:resolve_routing:244 - Routing classification: commercial_auto (high)
+2026-06-29 10:04:03 | INFO     | modules.extraction.document_routing:resolve_routing:244 - Routing classification: unknown (low)
+2026-06-29 10:04:03 | INFO     | modules.extraction.document_routing:resolve_routing:244 - Routing classification: unknown (low)
+2026-06-29 10:04:03 | INFO     | modules.extraction.extraction_assembly:apply_auto_liability_rules:36 - Refactor: Pruning Split limits in favor of CSL.
+2026-06-29 10:04:03 | ERROR    | modules.extraction.extraction_response:parse_json_response:44 - JSON Parse Error: Expecting value: line 1 column 1 (char 0)
+2026-06-29 10:04:04 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_b94d190428cc", "event": "extraction_started", "metadata": {"file_hash": "6ca13d52ca70", "force_refresh": true, "mode": "auto", "page_count": 2, "user_policy_type": null}, "status": "started"}
+2026-06-29 10:04:04 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:227 - Uploading to Gemini File API...
+2026-06-29 10:04:04 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:231 - File uploaded: files/mock
+2026-06-29 10:04:04 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:250 - Skipping cache create (small/non-cacheable document).
+2026-06-29 10:04:04 | ERROR    | modules.extraction.extraction_response:parse_json_response:44 - JSON Parse Error: Expecting value: line 1 column 1 (char 0)
+2026-06-29 10:04:04 | ERROR    | core.telemetry:log_event:168 - {"correlation_id": "extract_b94d190428cc", "duration_ms": 2, "event": "extraction_failed", "metadata": {"document_type": "declarations_page", "file_hash": "6ca13d52ca70", "policy_type": "commercial_auto"}, "status": "parse_error"}
+2026-06-29 10:04:04 | INFO     | modules.extraction.document_routing:resolve_routing:222 - User-selected policy type: commercial_auto; classifier skipped (document_type=certificate_of_insurance, source=text_hint)
+2026-06-29 10:04:04 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_abc", "duration_ms": 250, "event": "extraction_completed", "metadata": {"file_hash": "abc123", "source": "api"}, "status": "success"}
+2026-06-29 10:04:05 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1", "event": "extraction_started", "metadata": {"file_hash": "hash1"}, "status": "started"}
+2026-06-29 10:04:05 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1", "duration_ms": 100, "event": "extraction_completed", "metadata": {"file_hash": "hash1", "source": "api"}, "status": "success"}
+2026-06-29 10:04:05 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_2", "event": "extraction_failed", "metadata": {"file_hash": "hash2"}, "status": "exception"}
+2026-06-29 10:04:05 | INFO     | core.telemetry:log_event:168 - {"duration_ms": 0, "event": "unit_test_timing", "status": "success"}
+2026-06-29 10:04:55 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-29 10:04:56 | INFO     | core.telemetry:log_event:168 - {"event": "admin_usage_reset", "message": "Usage logs cleared.", "status": "success"}
+2026-06-29 10:04:56 | WARNING  | core.audit:record:153 - Audit event write failed: 'types.SimpleNamespace' object has no attribute 'add'
+2026-06-29 10:07:59 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-29 10:29:01 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-29 10:29:34 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-29 10:30:20 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b

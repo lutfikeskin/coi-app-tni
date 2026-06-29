@@ -1,6 +1,5 @@
 import hashlib
 import os
-import pickle
 import re
 import time
 import uuid
@@ -13,6 +12,12 @@ from streamlit_pdf_viewer import pdf_viewer
 import io
 import zipfile
 from core.services import PolicyService, COIService
+from core.application.coi_workflow import (
+    safe_bulk_zip_filename as workflow_safe_bulk_zip_filename,
+    safe_coi_pdf_filename as workflow_safe_coi_pdf_filename,
+    single_coi_input_signature as workflow_single_coi_input_signature,
+    validate_coi_generation as workflow_validate_coi_generation,
+)
 from core.telemetry import TelemetryService, log_event, new_correlation_id
 from core.audit import AuditService, current_audit_actor
 from core.database import get_session
@@ -331,9 +336,7 @@ def _single_coi_input_signature(
     holder_data: dict,
     desc_font_size: int,
 ) -> str:
-    return hashlib.sha256(
-        pickle.dumps((policy_data, holder_data, desc_font_size), protocol=5)
-    ).hexdigest()
+    return workflow_single_coi_input_signature(policy_data, holder_data, desc_font_size)
 
 
 def _record_single_coi_telemetry_once(
@@ -779,23 +782,12 @@ def _build_default_desc(coi_service, p, coi_type, selected_vehicle_objs, holder_
 
 def _safe_coi_pdf_filename(insured_name: str, holder_name: str) -> str:
     """Build a Windows-safe COI PDF filename."""
-    safe_insured = (insured_name or "").strip() or "Unknown Insured"
-    safe_holder = (holder_name or "").strip() or "Unknown Holder"
-
-    filename = f"COI - {safe_insured} - {safe_holder}.pdf"
-    # Replace Windows-invalid filename characters, then collapse extra whitespace.
-    filename = re.sub(r'[\\/:*?"<>|]+', " ", filename)
-    filename = re.sub(r"\s+", " ", filename).strip()
-    return filename
+    return workflow_safe_coi_pdf_filename(insured_name, holder_name)
 
 
 def _safe_bulk_zip_filename(insured_name: str) -> str:
     """Build a Windows-safe bulk ZIP filename."""
-    safe_insured = (insured_name or "").strip() or "Unknown Insured"
-    filename = f"COIs - {safe_insured} - Bulk.zip"
-    filename = re.sub(r'[\\/:*?"<>|]+', " ", filename)
-    filename = re.sub(r"\s+", " ", filename).strip()
-    return filename
+    return workflow_safe_bulk_zip_filename(insured_name)
 
 
 def _default_gl_limits_choice(policy) -> str:
@@ -868,51 +860,7 @@ def _coverage_default(flag_value, *evidence_values) -> bool:
 
 
 def _validate_coi_generation(p_data: dict, h_data: dict, coi_type: str, selected_vehicle_objs) -> tuple[list[str], list[str]]:
-    errors: list[str] = []
-    warnings: list[str] = []
-
-    required = {
-        "Holder Name": h_data.get("name"),
-        "Insured Name": p_data.get("insured_name"),
-        "Insurer Legal Name": p_data.get("carrier_name"),
-        "Policy Number": p_data.get("policy_number"),
-        "Effective Date": p_data.get("effective_date"),
-        "Expiration Date": p_data.get("expiration_date"),
-    }
-    for label, value in required.items():
-        if not _clean_coi_text(value):
-            errors.append(f"{label} is required.")
-
-    if p_data.get("has_general_liability"):
-        if p_data.get("gl_limits_preset") == "Custom":
-            for _key, payload_key, label, _default in GL_CUSTOM_FIELD_SPECS:
-                if not _has_meaningful_limit(p_data.get(payload_key)):
-                    errors.append(f"General Liability Custom: {label} is required.")
-        elif not _has_meaningful_limit(p_data.get("gl_general_aggregate")):
-            errors.append("General Liability is selected but limits are missing.")
-    if p_data.get("has_auto_liability") and not _has_meaningful_limit(p_data.get("liability_limit")):
-        errors.append("Automobile Liability is selected but auto combined-single limit is missing.")
-    if p_data.get("has_cargo") and not _has_meaningful_limit(p_data.get("cargo_limit")):
-        errors.append("Motor Truck Cargo is selected but cargo limit is missing.")
-    if coi_type == "Lienholder":
-        if not selected_vehicle_objs:
-            errors.append("Lienholder COIs require at least one selected vehicle.")
-        if not _has_meaningful_limit(p_data.get("comp_deductible")):
-            warnings.append("Comp deductible is missing; the PDF will show a blank/placeholder value.")
-        if not _has_meaningful_limit(p_data.get("coll_deductible")):
-            warnings.append("Collision deductible is missing; the PDF will show a blank/placeholder value.")
-
-    for label, value in {
-        "NAIC number": p_data.get("naic_number"),
-        "Insured address": p_data.get("insured_address"),
-    }.items():
-        if not _clean_coi_text(value):
-            warnings.append(f"{label} is blank.")
-
-    if not (p_data.get("has_general_liability") or p_data.get("has_auto_liability") or p_data.get("has_cargo")):
-        warnings.append("No coverage sections are selected.")
-
-    return errors, warnings
+    return workflow_validate_coi_generation(p_data, h_data, coi_type, selected_vehicle_objs)
 
 
 def _render_validation_summary(errors: list[str], warnings: list[str]) -> None:

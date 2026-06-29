@@ -277,4 +277,29 @@ Local DB (`insurance_data.db`) and `.streamlit/secrets.toml` are **not** in git 
 
 ---
 
+## 2026-06-29 - backend/domain platform decoupling pass
+
+**Branch:** `wip/extraction-pipeline-decompose`
+
+**User-visible behavior:** intended unchanged. Streamlit + SQLite remains the active app path; no HTMX/Postgres cutover, billing, payment, prompt, schema, or migration changes.
+
+**What changed:**
+
+- Added living ExecPlan: `docs/execplans/backend_domain_platform.md`
+- Added framework-neutral runtime and service boundary: `core/platform/config.py`, `core/platform/runtime.py`
+- Added application service modules: `core/application/context.py`, `policy_services.py`, `coi_workflow.py`, `admin_service.py`, `telemetry_queries.py`
+- Added tests and backend import guardrails: `tests/test_platform_runtime.py`, `tests/test_application_services.py`, `tests/test_architecture_boundaries.py`
+- Narrowly routed COI filename/signature/validation helpers in `views/create_coi.py` through `core.application.coi_workflow`
+
+**Verification so far:**
+
+- `python -m pytest tests/test_platform_runtime.py tests/test_application_services.py tests/test_architecture_boundaries.py tests/test_bulk_logic.py tests/test_coi_gmail_actions.py tests/test_create_coi_gmail_ui.py -v` - 49 passed
+- `python -m pytest tests/ -v --ignore=tests/test_accuracy.py` - 312 passed, 1 skipped
+- `streamlit run app.py` smoke on `http://127.0.0.1:8599` - HTTP 200, process stopped
+- Playwright CLI smoke on `http://127.0.0.1:8605` with `--browser msedge` - rendered Sign in screen, saved `output/playwright/streamlit-sign-in.png`, console check reported 0 warnings/errors
+
+**Playwright note:** The `.sh` wrapper cannot run in this Windows shell because `bash` is unavailable, so the smoke used `npx --yes --package @playwright/cli playwright-cli` directly. System Chrome was unavailable; Microsoft Edge worked.
+
+---
+
 *Generated from Cursor session handoff request. Do not edit the plan file `pre-api_platform_roadmap_d7501874.plan.md` — use this doc for team onboarding instead.*

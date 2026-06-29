@@ -1,0 +1,164 @@
+# Backend/Domain Platform Decoupling
+
+This ExecPlan is a living document. The sections `Progress`, `Surprises & Discoveries`, `Decision Log`, and `Outcomes & Retrospective` must be kept up to date as work proceeds.
+
+This document follows `.agent/PLANS.md` from the repository root. It is self-contained so a future contributor can continue from only this file and the current working tree.
+
+## Purpose / Big Picture
+
+The current application is a working Streamlit and SQLite system for insurance document extraction, policy review, certificates of insurance, Gmail drafts, audit, telemetry, and backup operations. The user-visible goal is to keep that app working while creating backend boundaries that future Streamlit, HTMX, API, worker, and integration callers can share.
+
+After this change, developers can instantiate backend services through `core.platform.runtime.AppRuntime` and `core.application.*` modules without importing Streamlit. The current Streamlit pages remain the production-compatible UI, but new code has a clean service entry point for policy queries, policy persistence, COI workflow behavior, admin actions, telemetry queries, audit, and extraction.
+
+This phase intentionally does not add payment, billing, Stripe, product pricing, Postgres cutover, HTMX screens, or Gemini prompt/schema changes.
+
+## Progress
+
+- [x] (2026-06-29 00:00Z) Read `.agent/PLANS.md`, repository guide, research report, and current Streamlit/service modules.
+- [x] (2026-06-29 00:00Z) Confirmed scope: backend/domain decoupling first, Streamlit and SQLite remain usable, no billing/payment work.
+- [x] (2026-06-29 00:00Z) Added this living ExecPlan and the first additive platform/application service modules.
+- [x] (2026-06-29 00:00Z) Added tests for runtime config/session behavior, service factory wiring, COI workflow helpers, admin services, telemetry query services, and architecture guardrails.
+- [x] (2026-06-29 00:00Z) Ran full non-accuracy regression suite: `python -m pytest tests/ -v --ignore=tests/test_accuracy.py` passed with 312 passed and 1 skipped.
+- [x] (2026-06-29 00:00Z) Ran Streamlit startup smoke on `http://127.0.0.1:8599`; app responded with HTTP 200 and the temporary process was stopped.
+- [x] (2026-06-29 00:00Z) Ran Playwright CLI smoke with Microsoft Edge on temporary Streamlit port `8605`; rendered Sign in screen, saved `output/playwright/streamlit-sign-in.png`, and console check reported 0 warnings/errors.
+- [ ] Migrate high-risk Streamlit COI and admin call sites to the new services after the additive boundary is proven.
+- [ ] Continue splitting `core/services.py` internals so query and persistence code live directly in application services instead of compatibility delegation.
+
+## Surprises & Discoveries
+
+- Observation: The repository already contains `feat/pre-api-platform-roadmap` with a Flask/HTMX preview scaffold.
+  Evidence: `git branch --all --list *feat/pre-api-platform-roadmap*` shows the branch locally and on origin, but this plan keeps it out of scope.
+- Observation: Playwright CLI can run through `npx`, but the bundled `.sh` wrapper is not usable in this Windows shell because `bash` is not installed.
+  Evidence: `npx --package @playwright/cli playwright-cli --help` succeeds; `bash -lc ...playwright_cli.sh` fails with "bash is not recognized".
+- Observation: Playwright default browser looked for system Chrome, which was not installed. System-level Chrome install failed due privileges, but cached Chromium installed and the final smoke used Microsoft Edge successfully.
+  Evidence: `playwright-cli open` first failed with "Chromium distribution 'chrome' is not found"; `playwright-cli install-browser chrome` failed; `playwright-cli install-browser chromium` succeeded; final `playwright-cli open ... --browser msedge` passed.
+- Observation: Test and Streamlit smoke runs append operational entries to `logs/app.log`.
+  Evidence: `git diff -- logs/app.log` shows only timestamped log entries from 2026-06-29 verification commands.
+- Observation: `core/services.py` is currently both a service facade and a large implementation module.
+  Evidence: `rg -n "^class |^    def |^def " core/services.py` shows `PolicyService` owns search, metrics, save/update/delete, relationship handling, COI summary save, history, duplicate detection, and Gemini SQL querying.
+
+## Decision Log
+
+- Decision: Keep this phase backend-only and do not merge `feat/pre-api-platform-roadmap`.
+  Rationale: The user asked to make the backend modular first, and the repo handoff says Streamlit Cloud must keep working while backfill and service boundaries are stabilized.
+  Date/Author: 2026-06-29 / Codex.
+- Decision: Add new platform/application APIs as compatibility wrappers before moving large methods.
+  Rationale: This preserves current behavior and tests while giving future callers stable import paths. Deeper extraction can happen method group by method group with less risk.
+  Date/Author: 2026-06-29 / Codex.
+- Decision: Keep existing Gemini usage logging but exclude payment/billing features.
+  Rationale: Usage logging is operational telemetry already used by the app; product billing is explicitly out of scope.
+  Date/Author: 2026-06-29 / Codex.
+- Decision: Add Playwright CLI instructions to validation but do not commit Playwright test specs.
+  Rationale: The local Playwright skill recommends CLI-driven smoke tests unless the user explicitly asks for `@playwright/test` files.
+  Date/Author: 2026-06-29 / Codex.
+
+## Outcomes & Retrospective
+
+The first implementation pass created a modular service surface without changing user-facing workflows. It proved the new services can be imported and used without Streamlit, and it added guardrails that prevent Streamlit from leaking into `core.application`, `core.platform`, or `modules`. The full non-accuracy test suite passed, Streamlit responded on a temporary local port, and Playwright verified the rendered Sign in screen with no console warnings/errors. Remaining work is mostly mechanical migration of existing view logic into those services and direct decomposition of `PolicyService`.
+
+## Context and Orientation
+
+`app.py` is the Streamlit entry point. It owns page setup, authentication, Gmail OAuth callback handling, daily retention cleanup, admin settings, sidebar navigation, and page dispatch. Streamlit pages live in `views/`. They render widgets and frequently open database sessions directly through `core.database.get_session(st.session_state.db_engine)`.
+
+`core/services.py` currently defines `PolicyService` and `UsageService`. `PolicyService` is the largest mixed boundary: it handles policy search, customer search, dashboard metrics, policy save/update/delete, duplicate detection, relationship handling, endorsement save, customer matching, SQL question answering, and some COI-related behavior. The new `core.application.policy_services` module starts by providing smaller service names that delegate to this facade, so old imports and behavior remain intact.
+
+`core/coi_payload.py` defines `COIService`, which builds canonical payloads for COI generation from ORM policies. `views/create_coi.py` currently contains both Streamlit rendering and pure COI helper behavior such as safe filenames, validation, email subject/body construction, and PDF generation caching. The new `core.application.coi_workflow` module extracts reusable non-UI behavior for new callers.
+
+`modules/extraction/` contains the decomposed Gemini extraction pipeline. This phase must not change extraction prompts, schemas, cache versioning, or the one-shot `GeminiExtractionPipeline` architecture.
+
+In this plan, "adapter" means code that talks to an external system or framework, such as Streamlit, Gmail, Gemini, SQLite, or a future Flask app. "Application service" means Python code that coordinates a use case, such as searching policies or preparing a COI, without depending on Streamlit widgets.
+
+## Plan of Work
+
+First, keep behavior stable and add the new backend surface. Create `core/platform/config.py` for runtime settings, `core/platform/runtime.py` for session scoping and service factories, and `core/application/context.py` for request context. These files must import no Streamlit code. They provide the construction path future HTMX routes will use.
+
+Second, create `core/application/policy_services.py` with `PolicyQueryService` and `PolicyPersistenceService`. Initially these delegate to the existing `PolicyService` inside `core/services.py`. This is deliberate because it proves the boundary without moving hundreds of lines at once. Future work should move methods from the facade into these services once tests cover each group.
+
+Third, create `core/application/coi_workflow.py` with `COIWorkflowService`. It should call `core.coi_payload.COIService` and `modules.coi.COIGenerator`, expose deterministic helpers for subject/body/filename/validation, and offer a `prepare_draft_operation` method that uses `COIDraftOperationService.prepare` for persisted draft preparation.
+
+Fourth, create `core/application/admin_service.py` and `core/application/telemetry_queries.py`. Admin service wraps usage reset and retention cleanup. Telemetry query service owns read-only dashboard aggregates now duplicated in `views/telemetry.py` so later UI migration can render the same data.
+
+Fifth, add tests and guardrails. New tests should prove the modules work without Streamlit, session scopes close/rollback correctly, runtime factory methods return the intended services, COI workflow helpers match current behavior, admin actions record expected data, telemetry query summaries count events, and no forbidden Streamlit imports exist under backend packages.
+
+## Concrete Steps
+
+Run commands from `C:\Users\Lutfy\Projects\coi-app-tni`.
+
+1. Inspect current status:
+
+        git status --short --branch
+
+2. Run focused tests while editing:
+
+        python -m pytest tests/test_platform_runtime.py tests/test_application_services.py tests/test_architecture_boundaries.py -v
+
+3. Run existing focused suites that cover preserved behavior:
+
+        python -m pytest tests/test_policy_search.py tests/test_policy_update_diff.py tests/test_policy_limits.py tests/test_bulk_logic.py tests/test_coi_gmail_actions.py tests/test_audit.py tests/test_telemetry.py tests/test_db_import.py -v
+
+4. Run the repo suite excluding live Gemini accuracy:
+
+        python -m pytest tests/ -v --ignore=tests/test_accuracy.py
+
+5. Start the Streamlit app:
+
+        streamlit run app.py
+
+Expected result: the app starts without import errors, and the existing login or dashboard appears.
+
+## Validation and Acceptance
+
+Acceptance for this phase is internal but observable. The new tests must pass. Existing policy search, policy update diff, coverage/COI payload, Gmail action, audit, telemetry, and backup import tests must continue passing. Streamlit must start without import errors.
+
+Playwright browser smoke validation can run through `npx`. The bundled `.sh` wrapper is not usable in this Windows shell because `bash` is not installed. If `npx` is missing on a future machine, install Node/npm first:
+
+        node --version
+        npm --version
+        npm install -g @playwright/cli@latest
+        playwright-cli --help
+
+Then run the CLI directly or through the wrapper if `bash` is available. The passing Windows command shape was:
+
+        streamlit run app.py
+        npx --yes --package @playwright/cli playwright-cli open http://localhost:8501 --browser msedge
+        npx --yes --package @playwright/cli playwright-cli run-code "(page) => page.waitForTimeout(7000)"
+        npx --yes --package @playwright/cli playwright-cli snapshot
+        npx --yes --package @playwright/cli playwright-cli screenshot --filename output/playwright/streamlit-sign-in.png --full-page
+        npx --yes --package @playwright/cli playwright-cli console warning
+
+A successful smoke test shows either the configured login screen or the app dashboard, then allows navigation through the visible Streamlit sidebar pages permitted for the current user.
+
+## Idempotence and Recovery
+
+The new modules are additive and do not change database schema or existing migrations. If a test fails, revert only the specific new module or wiring change under investigation; do not reset the worktree. Because this phase does not modify production data, retrying tests and imports is safe. Runtime artifacts such as logs, caches, local SQLite databases, and Playwright screenshots should not be committed unless a future task explicitly asks for evidence artifacts.
+
+## Artifacts and Notes
+
+The key files introduced by this phase are:
+
+        core/platform/config.py
+        core/platform/runtime.py
+        core/application/context.py
+        core/application/policy_services.py
+        core/application/coi_workflow.py
+        core/application/admin_service.py
+        core/application/telemetry_queries.py
+        tests/test_platform_runtime.py
+        tests/test_application_services.py
+        tests/test_architecture_boundaries.py
+
+This implementation does not yet remove the large `PolicyService` facade. That is intentional; it creates a stable migration target first.
+
+## Interfaces and Dependencies
+
+`core.platform.config.RuntimeSettings` is a dataclass with `gemini_api_key`, `gmail_token_encryption_key`, `admin_emails`, `auto_approved_domains`, `audit_retention_days`, and `event_retention_days`. It has `from_env()` for non-Streamlit callers.
+
+`core.platform.runtime.AppRuntime` accepts an engine and settings. It exposes `session_scope()`, `policy_queries(session)`, `policy_persistence(session, actor=None)`, `coi_workflow(session, actor=None)`, `audit(session)`, `telemetry(session)`, and `usage(session)`.
+
+`core.application.context.RequestContext` carries optional actor, correlation id, user email, and admin flag for future Streamlit/HTMX/API call sites.
+
+`core.application.coi_workflow.COIWorkflowService` exposes `build_generation_payload(policy, overrides=None)`, `validate_generation(payload, holder, coi_type, selected_vehicles)`, `generate_pdf(policy, holder, options)`, and `prepare_draft_operation(...)`.
+
+`core.application.policy_services.PolicyQueryService` exposes read methods matching the policy/search/dashboard methods already used by views. `core.application.policy_services.PolicyPersistenceService` exposes save/update/delete/duplicate/relationship methods. Both are compatibility boundaries that currently delegate to `core.services.PolicyService`.
+
+Revision note, 2026-06-29: Created the initial living ExecPlan and marked the additive service-boundary implementation as complete. The remaining direct method migration is explicitly tracked as future work because moving the entire god service in one pass would create unnecessary production risk.

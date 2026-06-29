@@ -1,0 +1,70 @@
+"""Service factory and session lifecycle helpers for backend callers."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+
+from sqlalchemy.engine import Engine
+
+from core.application.admin_service import AdminService
+from core.application.coi_workflow import COIWorkflowService
+from core.application.policy_services import PolicyPersistenceService, PolicyQueryService
+from core.audit import AuditActor, AuditService
+from core.database import get_db_engine, get_session
+from core.platform.config import RuntimeSettings
+from core.services import UsageService
+from core.telemetry import TelemetryService
+
+
+class AppRuntime:
+    """Backend service factory shared by Streamlit and future frontends."""
+
+    def __init__(
+        self,
+        engine: Engine | None = None,
+        settings: RuntimeSettings | None = None,
+    ) -> None:
+        self.engine = engine if engine is not None else get_db_engine()
+        self.settings = settings if settings is not None else RuntimeSettings.from_env()
+
+    @contextmanager
+    def session_scope(self) -> Iterator:
+        session = get_session(self.engine)
+        try:
+            yield session
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def policy_queries(self, session) -> PolicyQueryService:
+        return PolicyQueryService(session)
+
+    def policy_persistence(
+        self,
+        session,
+        actor: AuditActor | None = None,
+    ) -> PolicyPersistenceService:
+        return PolicyPersistenceService(session, actor=actor)
+
+    def coi_workflow(
+        self,
+        session,
+        actor: AuditActor | None = None,
+    ) -> COIWorkflowService:
+        return COIWorkflowService(session=session, actor=actor)
+
+    def admin(self, session, actor: AuditActor | None = None) -> AdminService:
+        return AdminService(session, actor=actor, settings=self.settings)
+
+    def audit(self, session) -> AuditService:
+        return AuditService(session)
+
+    def telemetry(self, session) -> TelemetryService:
+        return TelemetryService(session)
+
+    def usage(self, session) -> UsageService:
+        return UsageService(session)

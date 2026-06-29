@@ -252,6 +252,8 @@ Persist the contracts in a production-grade database and isolate business logic 
 
 **Simple explanation:** This is the control point for the whole migration. If business logic lives in shared services, Streamlit can keep working while Flask/HTMX pages and integrations are added around the same tested behavior.
 
+**Implementation note (2026-06-29):** `docs/execplans/backend_domain_platform.md` is the living ExecPlan for the backend-first decoupling pass. `core.platform.runtime.AppRuntime` now creates framework-neutral services, `core/application` contains the first policy/COI/admin/telemetry service boundaries, and `tests/test_architecture_boundaries.py` prevents Streamlit imports under backend packages.
+
 ---
 
 ## Phase 3 - Ops and deployment
