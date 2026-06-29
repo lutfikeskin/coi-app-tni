@@ -674,11 +674,11 @@ with st.sidebar:
         st.warning("API Missing", icon="⚠️")
 
 if selected == "Dashboard":
-    page_dashboard()
+    page_dashboard(app_runtime)
 elif selected == "Process Policies":
     page_process_policies(api_key, app_runtime)
 elif selected == "Database":
-    page_database()
+    page_database(app_runtime)
 elif selected == "Create COI":
     page_create_coi()
 elif selected == "Telemetry":

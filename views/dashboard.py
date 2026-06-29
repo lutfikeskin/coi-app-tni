@@ -1,6 +1,5 @@
 import streamlit as st
 import pandas as pd
-from core.services import PolicyService, UsageService
 from core.database import get_session
 from views.edit_dialog import edit_policy_dialog
 from core.constants import (
@@ -11,14 +10,16 @@ from core.constants import (
 )
 from datetime import date
 
-def page_dashboard():
+def page_dashboard(app_runtime):
     session = get_session(st.session_state.db_engine)
-    service = PolicyService(session)
-    usage_service = UsageService(session)
+    service = app_runtime.portfolio(session)
     
     try:
-        total_policies, total_vehicles, total_premium = service.get_dashboard_metrics()
-        daily_spend = usage_service.get_daily_usage()
+        dashboard = service.dashboard()
+        total_policies = dashboard.total_policies
+        total_vehicles = dashboard.total_vehicles
+        total_premium = dashboard.total_premium
+        daily_spend = dashboard.daily_spend
         budget_limit = DEFAULT_DAILY_BUDGET
         
         today = date.today()
@@ -42,11 +43,8 @@ def page_dashboard():
         with m_col3:
             st.metric("Total Premium", f"${total_premium:,.2f}")
 
-        expiring_30 = service.get_expiring_policies(days=30)
-        expiring_60 = service.get_expiring_policies(days=60)
-        
-        # Only show policies in the 31-60 day window for the second bucket
-        expiring_31_60 = [p for p in expiring_60 if p not in expiring_30]
+        expiring_30 = dashboard.expiring_soon
+        expiring_31_60 = dashboard.expiring_later
         
         if expiring_30 or expiring_31_60:
             st.divider()
@@ -104,7 +102,7 @@ def page_dashboard():
             
             with chart_col1:
                 st.markdown("**Policies by Carrier**")
-                carrier_data = service.get_carrier_distribution()
+                carrier_data = dashboard.carrier_distribution
                 if carrier_data:
                     carrier_df = pd.DataFrame(
                         list(carrier_data.items()), 
@@ -116,7 +114,7 @@ def page_dashboard():
             
             with chart_col2:
                 st.markdown("**Expiration Timeline (Next 6 Months)**")
-                timeline_data = service.get_expiration_timeline(months=6)
+                timeline_data = dashboard.expiration_timeline
                 if timeline_data and any(v > 0 for v in timeline_data.values()):
                     timeline_df = pd.DataFrame(
                         list(timeline_data.items()),
@@ -133,7 +131,7 @@ def page_dashboard():
         with c1:
             st.subheader("🕒 Recent Activity")
             if total_policies > 0:
-                recent_policies = service.get_recent_policies(5)
+                recent_policies = dashboard.recent_policies
                 for p in recent_policies:
                     with st.container():
                         st.markdown(f"""

@@ -1,5 +1,4 @@
 import streamlit as st
-from core.services import PolicyService
 import pandas as pd
 from core.constants import POLICY_TYPES, STATUS_OPTIONS, CONFIDENCE_OPTIONS, VEHICLE_TYPES, INTEREST_TYPES, VIN_REGEX
 from core.display_format import format_coverage_limit, format_deductible
@@ -7,7 +6,7 @@ from core.policy_limits import format_policy_limits, resolve_policy_limits
 
 
 @st.dialog("✏️ Edit Policy Details", width="large")
-def edit_policy_dialog(policy, service: PolicyService):
+def edit_policy_dialog(policy, service):
     st.write(f"Editing Policy: **{policy.policy_number}**")
     
     tab_details, tab_covs, tab_vehs, tab_drvs, tab_ais, tab_history = st.tabs(["📝 Details", "🛡️ Coverages", "🚙 Vehicles", "👤 Drivers", "🏢 Add'l Interests", "📜 History"])

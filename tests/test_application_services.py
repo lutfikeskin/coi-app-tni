@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
@@ -9,9 +9,10 @@ from core.application.coi_workflow import COIGenerationOptions, COIWorkflowServi
 from core.application.context import RequestContext
 from core.application.policy_review import PolicyReviewService
 from core.application.policy_services import PolicyPersistenceService, PolicyQueryService
+from core.application.portfolio import PortfolioService
 from core.application.telemetry_queries import TelemetryQueryService
 from core.audit import AuditActor
-from core.database import ApiUsage, AppEvent, Policy
+from core.database import ApiUsage, AppEvent, Customer, CustomerEntity, Policy, Vehicle
 from core.platform.streamlit_adapter import runtime_settings_from_streamlit
 from core.services import PolicyService
 
@@ -197,6 +198,103 @@ def test_policy_review_manual_save_preserves_account_type_behavior(mock_db_sessi
     assert success is True
     assert message == "Saved policy manually."
     assert saved.account_type == "Personal"
+
+
+def _portfolio_customer_with_entity(mock_db_session, name="Owner", source="extraction"):
+    customer = Customer(full_name=name)
+    mock_db_session.add(customer)
+    mock_db_session.flush()
+    mock_db_session.add(
+        CustomerEntity(
+            customer_id=customer.id,
+            entity_name=name,
+            entity_type="personal",
+            is_primary=True,
+            source=source,
+        )
+    )
+    return customer
+
+
+def _portfolio_policy(mock_db_session, customer, number, **overrides):
+    data = {
+        "customer_id": customer.id if customer else None,
+        "policy_number": number,
+        "insured_name": customer.full_name if customer else "Portfolio Insured",
+        "carrier_name": "Portfolio Carrier",
+        "premium": "$1,200.00",
+        "expiration_date": date.today() + timedelta(days=10),
+    }
+    data.update(overrides)
+    policy = Policy(**data)
+    mock_db_session.add(policy)
+    mock_db_session.flush()
+    return policy
+
+
+def test_portfolio_dashboard_data_includes_totals_usage_and_buckets(mock_db_session):
+    customer = _portfolio_customer_with_entity(mock_db_session, "Portfolio Owner")
+    soon = _portfolio_policy(mock_db_session, customer, "PORT-SOON")
+    later = _portfolio_policy(
+        mock_db_session,
+        customer,
+        "PORT-LATER",
+        premium="$300",
+        expiration_date=date.today() + timedelta(days=45),
+    )
+    mock_db_session.add(Vehicle(policy_id=soon.id, vin="1M8GDM9AXKP042788"))
+    mock_db_session.add(
+        ApiUsage(
+            timestamp=datetime.utcnow(),
+            model_name="gemini-3.1-flash-lite",
+            input_tokens=100,
+            output_tokens=20,
+            cost=0.25,
+            status="success",
+            request_type="extraction",
+        )
+    )
+    mock_db_session.commit()
+
+    dashboard = PortfolioService(mock_db_session).dashboard()
+
+    assert dashboard.total_policies == 2
+    assert dashboard.total_vehicles == 1
+    assert dashboard.total_premium == 1500.0
+    assert dashboard.daily_spend == 0.25
+    assert [policy.policy_number for policy in dashboard.expiring_soon] == ["PORT-SOON"]
+    assert [policy.policy_number for policy in dashboard.expiring_later] == ["PORT-LATER"]
+    assert dashboard.carrier_distribution == {"Portfolio Carrier": 2}
+    assert dashboard.recent_policies
+
+
+def test_portfolio_customer_search_and_count_respect_orphan_filter(mock_db_session):
+    active = _portfolio_customer_with_entity(mock_db_session, "Active Portfolio")
+    orphan = _portfolio_customer_with_entity(mock_db_session, "Orphan Portfolio")
+    _portfolio_policy(mock_db_session, active, "PORT-ACTIVE")
+    mock_db_session.commit()
+
+    service = PortfolioService(mock_db_session)
+
+    assert [c.full_name for c in service.search_customers(None)] == ["Active Portfolio"]
+    assert [c.full_name for c in service.search_customers(None, orphan_filter="orphans")] == [
+        "Orphan Portfolio"
+    ]
+    assert service.count_customers(None, orphan_filter="all") == 2
+    assert service.count_customers("Active", orphan_filter="all") == 1
+
+
+def test_portfolio_delete_policy_returns_customer_cleanup_shape(mock_db_session):
+    customer = _portfolio_customer_with_entity(mock_db_session, "Delete Portfolio")
+    policy = _portfolio_policy(mock_db_session, customer, "PORT-DEL")
+    mock_db_session.commit()
+
+    result = PortfolioService(mock_db_session).delete_policy(policy)
+
+    assert result["deleted_policy_number"] == "PORT-DEL"
+    assert result["customer_cleanup"]["deleted"] is True
+    assert mock_db_session.query(Policy).count() == 0
+    assert mock_db_session.query(Customer).count() == 0
 
 
 def test_coi_workflow_helpers_match_current_coi_contract(mock_db_session):

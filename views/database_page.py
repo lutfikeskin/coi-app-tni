@@ -1,10 +1,8 @@
 import streamlit as st
 import pandas as pd
 from datetime import date
-from sqlalchemy import or_
-from core.services import PolicyService
 from core.audit import AuditService, current_audit_actor
-from core.database import Customer, CustomerEntity, Policy, PolicyRelationship, get_session
+from core.database import Customer, CustomerEntity, Policy, get_session
 from core.customer_resolver import CustomerResolver
 from utils.exporter import create_excel_report
 
@@ -51,7 +49,7 @@ def _carrier_display(carrier_name: str | None, underwriter_name: str | None) -> 
     return carrier or underwriter or "Unknown Carrier"
 
 
-def _build_policy_table_rows(policies) -> tuple[list[dict], list[dict]]:
+def _build_policy_table_rows(policies, completeness_score) -> tuple[list[dict], list[dict]]:
     """Build AgGrid rows and nested export payloads for policy table pages."""
     data_list: list[dict] = []
     export_data: list[dict] = []
@@ -59,7 +57,7 @@ def _build_policy_table_rows(policies) -> tuple[list[dict], list[dict]]:
     for p in policies:
         limit_view = resolve_policy_limits(p)
         limit_display = format_policy_limits(limit_view)
-        completeness = PolicyService.compute_completeness_score(
+        completeness = completeness_score(
             {
                 "carrier_name": p.carrier_name,
                 "underwriter_name": p.underwriter_name,
@@ -269,9 +267,9 @@ def render_customer_row(customer, session):
                 st.rerun()
 
 
-def render_customers_view(session):
+def render_customers_view(session, app_runtime):
     st.subheader("👥 Customer Portfolio")
-    service = PolicyService(session, actor=current_audit_actor(st.session_state))
+    service = app_runtime.portfolio(session, actor=current_audit_actor(st.session_state))
     col_search, col_filter = st.columns([3, 1])
     with col_search:
         search = st.text_input("🔍 Search by name or business", key="customer_search")
@@ -337,24 +335,15 @@ def render_customers_view(session):
         render_customer_row(customer, session)
 
 
-def render_related_section(policy, session):
-    relationships = (
-        session.query(PolicyRelationship)
-        .filter(
-            or_(
-                PolicyRelationship.policy_id == policy.id,
-                PolicyRelationship.related_policy_id == policy.id,
-            )
-        )
-        .all()
-    )
+def render_related_section(policy, service):
+    relationships = service.get_policy_relationships(policy.id)
     if not relationships:
         return
 
     st.markdown("#### Related Policies")
     for rel in relationships:
         other_id = rel.related_policy_id if rel.policy_id == policy.id else rel.policy_id
-        other = session.query(Policy).get(other_id)
+        other = service.get_policy(other_id)
         if not other:
             continue
         icon = RELATIONSHIP_DISPLAY.get(rel.relationship_type, ("🔗", "Related"))[0]
@@ -367,15 +356,15 @@ def render_related_section(policy, session):
         )
 
 
-def _render_policies_tab():
+def _render_policies_tab(app_runtime):
     st.title("🗃️ Policy Database")
-    _policy_database_workspace()
+    _policy_database_workspace(app_runtime)
 
 
 @st.fragment
-def _policy_database_workspace():
+def _policy_database_workspace(app_runtime):
     session = get_session(st.session_state.db_engine)
-    service = PolicyService(session, actor=current_audit_actor(st.session_state))
+    service = app_runtime.portfolio(session, actor=current_audit_actor(st.session_state))
     
     try:
         selection = render_policy_search_selectbox(service, key="db_policy_search")
@@ -398,7 +387,10 @@ def _policy_database_workspace():
             st.info("No records found in database for this search.")
             return
 
-        data_list, export_data = _build_policy_table_rows(policies)
+        data_list, export_data = _build_policy_table_rows(
+            policies,
+            service.policy_completeness,
+        )
 
         if not data_list:
             st.warning("No policy rows to display.")
@@ -529,7 +521,7 @@ def _policy_database_workspace():
                         st.dataframe(pd.DataFrame(end_rows), hide_index=True, width="stretch")
                     else:
                         st.caption("No endorsements linked to this policy yet.")
-                    render_related_section(target_pol, session)
+                    render_related_section(target_pol, service)
             else:
                 st.button("✏️ Select a policy above to edit", disabled=True, width="stretch")
 
@@ -592,13 +584,13 @@ def _policy_database_workspace():
         session.close()
 
 
-def page_database():
+def page_database(app_runtime):
     tab_policies, tab_customers = st.tabs(["📄 Policies", "👥 Customers"])
     with tab_policies:
-        _render_policies_tab()
+        _render_policies_tab(app_runtime)
     with tab_customers:
         session = get_session(st.session_state.db_engine)
         try:
-            render_customers_view(session)
+            render_customers_view(session, app_runtime)
         finally:
             session.close()

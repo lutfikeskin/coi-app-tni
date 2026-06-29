@@ -11,6 +11,7 @@ from core.application.admin_service import AdminService
 from core.application.coi_workflow import COIWorkflowService
 from core.application.policy_services import PolicyPersistenceService, PolicyQueryService
 from core.application.policy_review import PolicyReviewService
+from core.application.portfolio import PortfolioService
 from core.audit import AuditActor, AuditService
 from core.database import get_db_engine, get_session
 from core.platform.config import RuntimeSettings
@@ -57,6 +58,13 @@ class AppRuntime:
         actor: AuditActor | None = None,
     ) -> PolicyReviewService:
         return PolicyReviewService(session, actor=actor)
+
+    def portfolio(
+        self,
+        session,
+        actor: AuditActor | None = None,
+    ) -> PortfolioService:
+        return PortfolioService(session, actor=actor)
 
     def coi_workflow(
         self,

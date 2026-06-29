@@ -158,7 +158,7 @@ Manual: Streamlit login → COI → Gmail draft; after HTMX pages, same flows on
 |------|------|
 | Streamlit entry | `app.py` |
 | HTMX entry | `webapp/app.py`, `scripts/run_webapp.py` |
-| Policy / COI logic | `core/services.py` |
+| Policy / COI logic | `core/services.py`, `core/application/policy_services.py`, `core/application/policy_review.py`, `core/application/portfolio.py`, `core/application/coi_workflow.py` |
 | Extraction entry (UI) | `core/extraction_service.py` — see `docs/EXTRACTION.md` |
 | Postgres URL | `core/db_config.py` |
 | Coverage dual-write | `core/coverage_projection.py` |
@@ -320,6 +320,15 @@ Local DB (`insurance_data.db`) and `.streamlit/secrets.toml` are **not** in git 
 - The Streamlit page still owns widgets, PDF preview, toasts, review queue state, and reruns; no HTMX/Postgres cutover, Alembic migration, extraction prompt/schema, or coverage ontology change.
 - Focused verification: `pytest tests/test_platform_runtime.py tests/test_application_services.py tests/test_architecture_boundaries.py -q` - 20 passed; `pytest tests/test_policy_search.py tests/test_policy_update_diff.py tests/test_duplicate_detection.py -q` - 26 passed.
 - Full continuation verification: `pytest tests/ -v --ignore=tests/test_accuracy.py` - 321 passed, 1 skipped; Streamlit smoke on `http://127.0.0.1:8613` returned HTTP 200 and the temporary process was stopped.
+
+**Portfolio/database boundary continuation:**
+
+- Added `core.application.portfolio.PortfolioService` and `AppRuntime.portfolio()`.
+- `views/dashboard.py` now receives `app_runtime` and uses `PortfolioService.dashboard()` for totals, daily usage spend, expiration buckets, carrier distribution, expiration timeline, and recent policies.
+- `views/database_page.py` now receives `app_runtime` and routes policy/customer search and count, policy update/delete, related-policy display, and completeness scoring through `PortfolioService`.
+- `views/edit_dialog.py` accepts the portfolio service without importing the legacy `PolicyService` type. Streamlit still owns AgGrid/table rendering, tabs, dialogs, customer pagination state, exports, delete confirmation, session cleanup, and reruns.
+- Focused verification: `pytest tests/test_platform_runtime.py tests/test_application_services.py tests/test_architecture_boundaries.py -q` - 23 passed; `pytest tests/test_customer_database.py tests/test_policy_search.py tests/test_policy_search_bounded.py -q` - 30 passed.
+- Final portfolio verification: `pytest tests/ -v --ignore=tests/test_accuracy.py` - 324 passed, 1 skipped; Streamlit smoke on `http://127.0.0.1:8614` returned HTTP 200 and the temporary process was stopped.
 
 ---
 
