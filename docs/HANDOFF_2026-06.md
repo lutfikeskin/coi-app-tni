@@ -313,6 +313,14 @@ Local DB (`insurance_data.db`) and `.streamlit/secrets.toml` are **not** in git 
 - Streamlit smoke on `http://127.0.0.1:8611` - HTTP 200, process stopped
 - Playwright CLI smoke on `http://127.0.0.1:8612` with `--browser msedge` - rendered Sign in screen, console check reported 0 warnings/errors
 
+**Policy review boundary continuation:**
+
+- Added `core.application.policy_review.PolicyReviewService` and `AppRuntime.policy_review()`.
+- `views/process_policies.py` now routes bulk extracted-policy save, manual policy save, endorsement save, related-policy save, duplicate preview, and reviewed save through `PolicyReviewService`.
+- The Streamlit page still owns widgets, PDF preview, toasts, review queue state, and reruns; no HTMX/Postgres cutover, Alembic migration, extraction prompt/schema, or coverage ontology change.
+- Focused verification: `pytest tests/test_platform_runtime.py tests/test_application_services.py tests/test_architecture_boundaries.py -q` - 20 passed; `pytest tests/test_policy_search.py tests/test_policy_update_diff.py tests/test_duplicate_detection.py -q` - 26 passed.
+- Full continuation verification: `pytest tests/ -v --ignore=tests/test_accuracy.py` - 321 passed, 1 skipped; Streamlit smoke on `http://127.0.0.1:8613` returned HTTP 200 and the temporary process was stopped.
+
 ---
 
 *Generated from Cursor session handoff request. Do not edit the plan file `pre-api_platform_roadmap_d7501874.plan.md` — use this doc for team onboarding instead.*

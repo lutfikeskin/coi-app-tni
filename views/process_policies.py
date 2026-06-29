@@ -7,9 +7,9 @@ import pandas as pd
 from core.constants import VEHICLE_TYPES, INTEREST_TYPES, VIN_REGEX
 import json
 import hashlib
-from core.services import PolicyService
 from core.telemetry import TelemetryService, log_event, new_correlation_id
 from core.audit import AuditService, current_audit_actor
+from core.application.policy_review import PolicyReviewService
 from datetime import date
 from core.database import get_session, Policy, Vehicle, Driver, Coverage, AdditionalInterest, Customer
 from core.customer_resolver import CustomerResolver
@@ -335,7 +335,7 @@ def render_related_policy(match, current_item, service):
             st.rerun()
 
 
-def page_process_policies(api_key):
+def page_process_policies(api_key, app_runtime):
     st.title("📤 Process Policies")
     st.markdown("Upload policies, review the extraction, and save to your database.")
     
@@ -792,54 +792,22 @@ def page_process_policies(api_key):
                 st.rerun()
                 
             if d_col2.button("💾 Save All to Database (Skip Review)", type="primary", width='stretch'):
-                processed_count = 0
-                skipped_count = 0
-                updated_count = 0
                 session = get_session(st.session_state.db_engine)
-                service = PolicyService(session, actor=current_audit_actor(st.session_state))
+                service = app_runtime.policy_review(
+                    session,
+                    actor=current_audit_actor(st.session_state),
+                )
                 
                 try:
-                    for item in st.session_state["temp_extracted"]:
-                        if item["data"].get("extractable") is False:
-                            skipped_count += 1
-                            st.toast(
-                                f"Skipped {item['filename']}: {item['data'].get('message', 'document not extractable')}",
-                                icon="⚠️",
-                            )
-                            continue
-                        duplicate_info = service.detect_duplicate_for_extraction(item["data"])
-                        if duplicate_info.get("status") == "exact_number_carrier_conflict":
-                            st.session_state["review_queue"].append(item)
-                            skipped_count += 1
-                            st.toast(
-                                f"Sent {item['filename']} to review: {duplicate_info.get('reason')}",
-                                icon="⚠️",
-                            )
-                            continue
-                        
-                        success, msg = service.save_policy_from_extraction(item['data'])
-                        
-                        if success:
-                            if duplicate_info.get("status") == "exact_policy_match":
-                                updated_count += 1
-                            else:
-                                processed_count += 1
-                        else:
-                            skipped_count += 1
-                            st.toast(msg, icon="⚠️")
-                    
-                    parts = []
-                    if processed_count:
-                        parts.append(f"**{processed_count}** new {'policy' if processed_count == 1 else 'policies'} saved")
-                    if updated_count:
-                        parts.append(f"**{updated_count}** existing {'policy' if updated_count == 1 else 'policies'} updated")
-                    if skipped_count:
-                        parts.append(f"**{skipped_count}** skipped or routed to review")
-                    
-                    st.success(" • ".join(parts) if parts else "No changes made.")
+                    result = service.save_extracted_batch(st.session_state["temp_extracted"])
+                    st.session_state["review_queue"].extend(result.review_items)
+                    for notice in result.notices:
+                        st.toast(notice.message, icon="⚠️")
+
+                    st.success(result.summary_message)
                     st.session_state["temp_extracted"] = []
                     st.rerun()
-                    
+
                 except Exception as e:
                     st.error(f"Bulk Save Error: {e}")
                 finally:
@@ -898,10 +866,12 @@ def page_process_policies(api_key):
                     st.error("Policy Number and Insured Name are required.")
                 else:
                     session = get_session(st.session_state.db_engine)
-                    service = PolicyService(session, actor=current_audit_actor(st.session_state))
+                    service = app_runtime.policy_review(
+                        session,
+                        actor=current_audit_actor(st.session_state),
+                    )
                     try:
-                        from core.services import ACCOUNT_TYPE_BY_POLICY
-                        acc_type = ACCOUNT_TYPE_BY_POLICY.get(m_type, "Commercial")
+                        acc_type = service.account_type_for_policy_type(m_type)
                         
                         policy_payload = {
                             "carrier_name": m_carrier,
@@ -931,9 +901,7 @@ def page_process_policies(api_key):
                             "classification_signals": ["Manual Entry"]
                         }
                         
-                        policy = service.create_policy_from_dict(policy_payload)
-                        
-                        success, msg = service.save_policy_object(policy)
+                        success, msg = service.save_manual_policy(policy_payload)
                         if success:
                             st.toast(f"Policy {m_pol_num} saved successfully!", icon="✅")
                         else:
@@ -1042,7 +1010,10 @@ def page_process_policies(api_key):
                     )
 
                     session = get_session(st.session_state.db_engine)
-                    service = PolicyService(session, actor=current_audit_actor(st.session_state))
+                    service = app_runtime.policy_review(
+                        session,
+                        actor=current_audit_actor(st.session_state),
+                    )
                     all_policies = service.search_policies(None, limit=5000, offset=0)
                     matched_parent = service.get_policy_by_number(e_parent_number) if e_parent_number else None
                     if matched_parent:
@@ -1083,7 +1054,7 @@ def page_process_policies(api_key):
                                     "file_hash": endorsement.get("file_hash"),
                                 },
                             }
-                            success, msg = service.save_policy_from_extraction(payload)
+                            success, msg = service.save_endorsement(payload)
                             if success:
                                 st.toast("✅ Endorsement saved.")
                                 st.session_state["review_queue"].pop(0)
@@ -1184,7 +1155,7 @@ def page_process_policies(api_key):
             elif medium_fields:
                 st.caption("◐ Some fields are medium confidence. Verify if ambiguous.")
 
-            completeness = PolicyService.compute_completeness_score(p, document_type)
+            completeness = PolicyReviewService.completeness_score(p, document_type)
             coi_badge = "✅ COI Ready" if completeness["coi_ready"] else "⚠️ COI Needs Review"
             st.caption(
                 f"Completeness Score: **{completeness['score']}** | {coi_badge} | "
@@ -1497,7 +1468,10 @@ def page_process_policies(api_key):
                 st.subheader("🔗 Potential Related Policies")
                 st.caption("Found existing policies that may be related to this one.")
                 relationship_session = get_session(st.session_state.db_engine)
-                relationship_service = PolicyService(relationship_session, actor=current_audit_actor(st.session_state))
+                relationship_service = app_runtime.policy_review(
+                    relationship_session,
+                    actor=current_audit_actor(st.session_state),
+                )
                 try:
                     for match in related:
                         render_related_policy(match, current_item, relationship_service)
@@ -1564,17 +1538,14 @@ def page_process_policies(api_key):
             duplicate_info = {"status": "no_match"}
             diff_preview = None
             duplicate_session = get_session(st.session_state.db_engine)
-            duplicate_service = PolicyService(duplicate_session, actor=current_audit_actor(st.session_state))
+            duplicate_service = app_runtime.policy_review(
+                duplicate_session,
+                actor=current_audit_actor(st.session_state),
+            )
             try:
-                duplicate_info = duplicate_service.detect_duplicate_for_extraction(review_extraction_result)
-                existing_id = duplicate_info.get("existing_policy_id")
-                if existing_id:
-                    existing_policy = duplicate_service.get_policy_by_id(existing_id)
-                    if existing_policy:
-                        diff_preview = duplicate_service.preview_update_from_extraction(
-                            existing_policy,
-                            review_extraction_result,
-                        )
+                review_preview = duplicate_service.preview(review_extraction_result)
+                duplicate_info = review_preview.duplicate_info
+                diff_preview = review_preview.diff_preview
             finally:
                 duplicate_session.close()
 
@@ -1582,13 +1553,9 @@ def page_process_policies(api_key):
                 _render_duplicate_preview(duplicate_info, diff_preview)
             
             b_col1, b_col2, b_col3 = st.columns([1, 1, 1])
-            duplicate_status = duplicate_info.get("status")
-            has_existing_policy = duplicate_status in {
-                "exact_policy_match",
-                "exact_number_carrier_conflict",
-            }
-            primary_label = "Update Current Policy" if has_existing_policy else "Create New Policy"
-            next_label = "Update & Next" if has_existing_policy else "Create & Next"
+            has_existing_policy = review_preview.has_existing_policy
+            primary_label = review_preview.primary_label
+            next_label = review_preview.next_label
             saved = b_col1.button(primary_label, type="secondary", key=f"save_review_{fname}")
             save_next = b_col2.button(next_label, type="primary", key=f"save_next_review_{fname}")
             discarded = b_col3.button("🗑️ Discard", key=f"discard_review_{fname}")
@@ -1597,21 +1564,24 @@ def page_process_policies(api_key):
             
             if saved or save_next:
                 session = get_session(st.session_state.db_engine)
-                service = PolicyService(session, actor=current_audit_actor(st.session_state))
+                service = app_runtime.policy_review(
+                    session,
+                    actor=current_audit_actor(st.session_state),
+                )
                 try:
-                    review_extraction_result["_duplicate_action"] = (
-                        "update_existing" if has_existing_policy else "create_new"
+                    result = service.save_reviewed(
+                        review_extraction_result,
+                        has_existing_policy=has_existing_policy,
                     )
-                    success, msg = service.save_policy_from_extraction(review_extraction_result)
                     
-                    if success:
+                    if result.success:
                         st.toast(f"✅ Saved {r_pol_num}!")
                         st.session_state.pop(confirm_key, None)
                         st.session_state.pop(owner_storage_key, None)
                         st.session_state["review_queue"].pop(0)
                         st.rerun()
                     else:
-                        st.toast(f"⚠️ Could not save: {msg}", icon="⚠️")
+                        st.toast(f"⚠️ Could not save: {result.message}", icon="⚠️")
                     
                 except Exception as e:
                     st.toast(f"❌ Save failed: {e}", icon="❌")

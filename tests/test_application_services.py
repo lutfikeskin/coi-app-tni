@@ -7,10 +7,11 @@ from urllib.parse import parse_qs, urlparse
 from core.application.admin_service import AdminService
 from core.application.coi_workflow import COIGenerationOptions, COIWorkflowService
 from core.application.context import RequestContext
+from core.application.policy_review import PolicyReviewService
 from core.application.policy_services import PolicyPersistenceService, PolicyQueryService
 from core.application.telemetry_queries import TelemetryQueryService
 from core.audit import AuditActor
-from core.database import ApiUsage, AppEvent
+from core.database import ApiUsage, AppEvent, Policy
 from core.platform.streamlit_adapter import runtime_settings_from_streamlit
 from core.services import PolicyService
 
@@ -52,6 +53,150 @@ def test_policy_service_facade_uses_split_services(mock_db_session):
     assert isinstance(facade._query, PolicyQueryService)
     assert isinstance(facade._persistence, PolicyPersistenceService)
     assert facade.count_policies("missing") == 0
+
+
+def _review_extraction(
+    *,
+    policy_number: str = "REV-100",
+    carrier_name: str = "Review Carrier",
+    insured_name: str = "Review Logistics LLC",
+    premium: str = "$100",
+) -> dict:
+    return {
+        "classification": {"policy_type": "commercial_auto"},
+        "policy": {
+            "policy_number": policy_number,
+            "carrier_name": carrier_name,
+            "insured_name": insured_name,
+            "premium": premium,
+        },
+        "vehicles": [],
+        "drivers": [],
+        "coverages": [],
+        "additional_interests": [],
+    }
+
+
+def test_policy_review_preview_labels_existing_policy(mock_db_session):
+    mock_db_session.add(
+        Policy(
+            policy_number="REV-EXISTING",
+            carrier_name="Review Carrier",
+            insured_name="Review Logistics LLC",
+        )
+    )
+    mock_db_session.commit()
+
+    preview = PolicyReviewService(mock_db_session).preview(
+        _review_extraction(policy_number="REV-EXISTING")
+    )
+
+    assert preview.has_existing_policy is True
+    assert preview.duplicate_action == "update_existing"
+    assert preview.primary_label == "Update Current Policy"
+    assert preview.next_label == "Update & Next"
+    assert preview.diff_preview is not None
+
+
+def test_policy_review_save_reviewed_copies_payload_and_sets_duplicate_action(mock_db_session):
+    existing = Policy(
+        policy_number="REV-SAVE",
+        carrier_name="Review Carrier",
+        insured_name="Review Logistics LLC",
+        premium="$100",
+    )
+    mock_db_session.add(existing)
+    mock_db_session.commit()
+    payload = _review_extraction(policy_number="REV-SAVE", premium="$250")
+
+    result = PolicyReviewService(mock_db_session).save_reviewed(
+        payload,
+        has_existing_policy=True,
+    )
+
+    mock_db_session.refresh(existing)
+    assert result.success is True
+    assert result.duplicate_action == "update_existing"
+    assert result.updated_existing is True
+    assert existing.premium == "$250"
+    assert "_duplicate_action" not in payload
+
+
+def test_policy_review_bulk_save_counts_new_updated_skipped_and_review(mock_db_session):
+    mock_db_session.add_all(
+        [
+            Policy(
+                policy_number="BULK-UPD",
+                carrier_name="Carrier A",
+                insured_name="Existing Update LLC",
+                premium="$100",
+            ),
+            Policy(
+                policy_number="BULK-CONFLICT",
+                carrier_name="Carrier A",
+                insured_name="Conflict LLC",
+            ),
+        ]
+    )
+    mock_db_session.commit()
+
+    result = PolicyReviewService(mock_db_session).save_extracted_batch(
+        [
+            {
+                "filename": "skip.pdf",
+                "data": {"extractable": False, "message": "not a policy"},
+            },
+            {
+                "filename": "conflict.pdf",
+                "data": _review_extraction(
+                    policy_number="BULK-CONFLICT",
+                    carrier_name="Carrier B",
+                    insured_name="Conflict LLC",
+                ),
+            },
+            {
+                "filename": "update.pdf",
+                "data": _review_extraction(
+                    policy_number="BULK-UPD",
+                    carrier_name="Carrier A",
+                    insured_name="Existing Update LLC",
+                    premium="$200",
+                ),
+            },
+            {
+                "filename": "new.pdf",
+                "data": _review_extraction(
+                    policy_number="BULK-NEW",
+                    insured_name="Brand New LLC",
+                ),
+            },
+        ]
+    )
+
+    assert result.processed_count == 1
+    assert result.updated_count == 1
+    assert result.skipped_count == 2
+    assert [item["filename"] for item in result.review_items] == ["conflict.pdf"]
+    assert "**1** new policy saved" in result.summary_message
+    assert "**1** existing policy updated" in result.summary_message
+
+
+def test_policy_review_manual_save_preserves_account_type_behavior(mock_db_session):
+    service = PolicyReviewService(mock_db_session)
+    payload = {
+        "policy_number": "MANUAL-REV",
+        "carrier_name": "Manual Carrier",
+        "insured_name": "Manual Insured",
+        "policy_type": "personal_auto",
+        "account_type": service.account_type_for_policy_type("personal_auto"),
+    }
+
+    success, message = service.save_manual_policy(payload)
+
+    saved = mock_db_session.query(Policy).filter_by(policy_number="MANUAL-REV").one()
+    assert success is True
+    assert message == "Saved policy manually."
+    assert saved.account_type == "Personal"
 
 
 def test_coi_workflow_helpers_match_current_coi_contract(mock_db_session):

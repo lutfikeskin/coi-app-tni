@@ -5,6 +5,7 @@ import pytest
 from core.application.admin_service import AdminService
 from core.application.coi_workflow import COIWorkflowService
 from core.application.policy_services import PolicyPersistenceService, PolicyQueryService
+from core.application.policy_review import PolicyReviewService
 from core.audit import AuditService
 from core.database import Base, Policy, create_engine
 from core.platform import AppRuntime, RuntimeSettings
@@ -63,6 +64,7 @@ def test_runtime_service_factories(mock_db_session):
 
     assert isinstance(runtime.policy_queries(mock_db_session), PolicyQueryService)
     assert isinstance(runtime.policy_persistence(mock_db_session), PolicyPersistenceService)
+    assert isinstance(runtime.policy_review(mock_db_session), PolicyReviewService)
     assert isinstance(runtime.coi_workflow(mock_db_session), COIWorkflowService)
     assert isinstance(runtime.admin(mock_db_session), AdminService)
     assert isinstance(runtime.audit(mock_db_session), AuditService)

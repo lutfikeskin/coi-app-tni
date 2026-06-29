@@ -676,7 +676,7 @@ with st.sidebar:
 if selected == "Dashboard":
     page_dashboard()
 elif selected == "Process Policies":
-    page_process_policies(api_key)
+    page_process_policies(api_key, app_runtime)
 elif selected == "Database":
     page_database()
 elif selected == "Create COI":
