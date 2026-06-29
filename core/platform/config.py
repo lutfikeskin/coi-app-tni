@@ -17,6 +17,15 @@ def parse_csv(value: str | None) -> tuple[str, ...]:
     return tuple(item.strip() for item in value.split(",") if item.strip())
 
 
+def resolve_event_retention_days(source: Mapping[str, str]) -> int:
+    """Prefer EVENT_RETENTION_DAYS, then APP_EVENT_RETENTION_DAYS, then module default."""
+    if source.get("EVENT_RETENTION_DAYS"):
+        return _positive_int(source.get("EVENT_RETENTION_DAYS"), DEFAULT_EVENT_RETENTION_DAYS)
+    if source.get("APP_EVENT_RETENTION_DAYS"):
+        return _positive_int(source.get("APP_EVENT_RETENTION_DAYS"), DEFAULT_EVENT_RETENTION_DAYS)
+    return DEFAULT_EVENT_RETENTION_DAYS
+
+
 @dataclass(frozen=True)
 class RuntimeSettings:
     """Framework-neutral runtime settings for application services."""
@@ -42,10 +51,7 @@ class RuntimeSettings:
                 source.get("AUDIT_RETENTION_DAYS"),
                 DEFAULT_AUDIT_RETENTION_DAYS,
             ),
-            event_retention_days=_positive_int(
-                source.get("EVENT_RETENTION_DAYS"),
-                DEFAULT_EVENT_RETENTION_DAYS,
-            ),
+            event_retention_days=resolve_event_retention_days(source),
         )
 
 

@@ -1,18 +1,15 @@
-"""Framework-neutral portfolio and database page use cases."""
+"""Framework-neutral portfolio dashboard use cases."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
 
-from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from core.application.policy_review import PolicyReviewService
-from core.application.policy_services import PolicyPersistenceService, PolicyQueryService
+from core.application.policy_query import PolicyQueryService
+from core.application.usage_service import UsageService
 from core.audit import AuditActor
-from core.database import Policy, PolicyRelationship
-from core.services import UsageService
+from core.database import Policy
 
 
 @dataclass(frozen=True)
@@ -29,13 +26,12 @@ class PortfolioDashboardData:
 
 
 class PortfolioService:
-    """Application service for portfolio dashboards and database browsing."""
+    """Application service for portfolio dashboard metrics."""
 
     def __init__(self, session: Session, actor: AuditActor | None = None):
         self.session = session
         self.actor = actor
         self.query = PolicyQueryService(session, actor=actor)
-        self.persistence = PolicyPersistenceService(session, actor=actor)
         self.usage = UsageService(session)
 
     def dashboard(
@@ -62,62 +58,3 @@ class PortfolioService:
             expiration_timeline=self.query.get_expiration_timeline(months=timeline_months),
             recent_policies=list(self.query.get_recent_policies(recent_limit)),
         )
-
-    def search_policies(
-        self,
-        term: str | None = None,
-        *,
-        limit: int = 100,
-        offset: int = 0,
-        eager: bool = False,
-    ):
-        return self.query.search_policies(term, limit=limit, offset=offset, eager=eager)
-
-    def count_policies(self, term: str | None = None) -> int:
-        return self.query.count_policies(term)
-
-    def get_policy_by_id(self, policy_id: int):
-        return self.query.get_policy_by_id(policy_id)
-
-    def get_policy(self, policy_id: int):
-        return self.get_policy_by_id(policy_id)
-
-    def search_customers(
-        self,
-        term: str | None = None,
-        *,
-        orphan_filter: str = "active",
-        limit: int = 25,
-        offset: int = 0,
-    ):
-        return self.query.search_customers(
-            term,
-            orphan_filter=orphan_filter,
-            limit=limit,
-            offset=offset,
-        )
-
-    def count_customers(self, term: str | None = None, *, orphan_filter: str = "active") -> int:
-        return self.query.count_customers(term, orphan_filter=orphan_filter)
-
-    def delete_policy(self, policy: Policy) -> dict[str, Any]:
-        return self.persistence.delete_policy(policy)
-
-    def update_policy(self, policy: Policy, payload: dict[str, Any]):
-        return self.persistence.update_policy(policy, payload)
-
-    def get_policy_relationships(self, policy_id: int):
-        return (
-            self.session.query(PolicyRelationship)
-            .filter(
-                or_(
-                    PolicyRelationship.policy_id == policy_id,
-                    PolicyRelationship.related_policy_id == policy_id,
-                )
-            )
-            .all()
-        )
-
-    @staticmethod
-    def policy_completeness(policy_data: dict[str, Any], document_type: str | None) -> dict[str, Any]:
-        return PolicyReviewService.completeness_score(policy_data, document_type)

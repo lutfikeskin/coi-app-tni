@@ -286,6 +286,7 @@ Local DB (`insurance_data.db`) and `.streamlit/secrets.toml` are **not** in git 
 **What changed:**
 
 - Added living ExecPlan: `docs/execplans/backend_domain_platform.md`
+- Thermos remediation (2026-06-29): `docs/execplans/thermos_remediation_2026-06-29.md` — policy service split, export-audit fix, portfolio boundary, shared normalization/COI constants
 - Added framework-neutral runtime and service boundary: `core/platform/config.py`, `core/platform/runtime.py`
 - Added application service modules: `core/application/context.py`, `policy_services.py`, `coi_workflow.py`, `admin_service.py`, `telemetry_queries.py`
 - Added tests and backend import guardrails: `tests/test_platform_runtime.py`, `tests/test_application_services.py`, `tests/test_architecture_boundaries.py`

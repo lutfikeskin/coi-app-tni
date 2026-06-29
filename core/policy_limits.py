@@ -26,6 +26,25 @@ from core.display_format import (
     format_um_uim_summary,
 )
 
+FLAT_LIMIT_POLICY_KEYS = (
+    "liability_limit",
+    "general_liability_limit",
+    "cargo_limit",
+    "cargo_deductible",
+    "um_uim_limit",
+    "med_pay_limit",
+    "pip_limit",
+    "comp_deductible",
+    "coll_deductible",
+)
+
+COVERAGE_FLAG_POLICY_KEYS = (
+    "has_auto_liability",
+    "has_general_liability",
+    "has_cargo",
+    "has_full_collision",
+)
+
 
 @dataclass
 class LimitSlot:
@@ -205,3 +224,21 @@ def format_policy_limits(view: PolicyLimitView) -> dict[str, str | bool]:
         "has_cargo": view.has_cargo,
         "has_full_collision": view.has_full_collision,
     }
+
+
+def derive_policy_limit_display(coverages: list) -> dict[str, str | bool]:
+    """Return formatted flat limit fields from structured coverage rows."""
+    return format_policy_limits(resolve_limits_from_coverages(coverages))
+
+
+def apply_derived_limit_display(policy: dict, coverages: list) -> None:
+    """Overwrite flat limit keys when coverages[] is non-empty."""
+    if not coverages:
+        return
+    derived = derive_policy_limit_display(coverages)
+    for key in FLAT_LIMIT_POLICY_KEYS:
+        if key in derived:
+            policy[key] = derived[key]
+    for key in COVERAGE_FLAG_POLICY_KEYS:
+        if key in derived:
+            policy[key] = derived[key]

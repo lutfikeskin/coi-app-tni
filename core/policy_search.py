@@ -9,7 +9,7 @@ from core.constants import POLICY_SEARCH_PAGE_LIMIT
 from core.database import Policy
 
 if TYPE_CHECKING:
-    from core.services import PolicyService
+    from core.application.protocols import PolicyQueryPort
 
 
 @dataclass(frozen=True)
@@ -45,7 +45,7 @@ def _inject_focus_policy(
 
 
 def bounded_policy_search(
-    service: PolicyService,
+    service: PolicyQueryPort,
     term: str | None,
     *,
     focus_policy_id: int | None = None,
@@ -69,7 +69,7 @@ def bounded_policy_search(
 
 
 def _policy_from_list_or_service(
-    service: PolicyService,
+    service: PolicyQueryPort,
     policy_id: int,
     policies: list[Policy],
 ) -> Policy | None:
@@ -80,7 +80,7 @@ def _policy_from_list_or_service(
 
 
 def resolve_active_policy(
-    service: PolicyService,
+    service: PolicyQueryPort,
     selection: PolicySearchSelection,
     result: BoundedPolicySearchResult,
     *,

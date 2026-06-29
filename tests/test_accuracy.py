@@ -1,11 +1,17 @@
 import json
 import os
-import re
 from pathlib import Path
 
 import pytest
 
 from core.coverage_ontology import COVERAGE_REGISTRY, validate_coverage
+from core.extraction_canonical import canonicalize_extraction_payload
+from core.extraction_compare import (
+    LIMIT_FIELDS,
+    compare_extraction,
+    get_compare_mode,
+    normalize,
+)
 from modules.extraction import process_pdf
 from accuracy_config import (
     CARRIER_FIELD_WEIGHTS,
@@ -13,16 +19,6 @@ from accuracy_config import (
 )
 
 DATA_DIR = Path("tests/data")
-LIMIT_FIELDS = tuple(
-    sorted(
-        {
-            field
-            for coverage in COVERAGE_REGISTRY.values()
-            for field in coverage.get("allowed_limits", [])
-        }
-    )
-)
-COVERAGE_IDENTITY_FIELDS = ("coverage_code", "vehicle_vin", "hnoa_basis", "hnoa_attached_to")
 
 
 def get_golden_pairs():
@@ -38,18 +34,9 @@ def get_golden_pairs():
 
 def get_carrier_config(golden_data):
     carrier = golden_data.get("_meta", {}).get("carrier", "default")
-    return CARRIER_FIELD_WEIGHTS.get(carrier, CARRIER_FIELD_WEIGHTS["default"])
-
-
-def normalize(val):
-    if val is None:
-        return ""
-    s = str(val).strip().lower()
-    # Strip currency symbols and thousand separators for numeric comparison.
-    s = s.replace("$", "").replace(",", "")
-    # Collapse multiple spaces.
-    s = re.sub(r"\s+", " ", s)
-    return s.strip()
+    config = dict(CARRIER_FIELD_WEIGHTS.get(carrier, CARRIER_FIELD_WEIGHTS["default"]))
+    config["variable_count_tolerance"] = VARIABLE_COUNT_TOLERANCE
+    return config
 
 
 def _load_json(path: Path):
@@ -65,131 +52,36 @@ def _coverage_by_code(rows):
     }
 
 
-def _coverage_identity(row):
-    return tuple(row.get(field) for field in COVERAGE_IDENTITY_FIELDS)
-
-
-def _has_specific_coverage_identity(row):
-    return any(row.get(field) is not None for field in COVERAGE_IDENTITY_FIELDS[1:])
-
-
-def _find_matching_coverage(extracted_rows, golden_row):
-    code = golden_row.get("coverage_code")
-    candidates = [
-        row
-        for row in (extracted_rows or [])
-        if isinstance(row, dict) and row.get("coverage_code") == code
-    ]
-    if not candidates:
-        return None, f"missing from extraction"
-
-    golden_identity = _coverage_identity(golden_row)
-    exact = [row for row in candidates if _coverage_identity(row) == golden_identity]
-    if exact:
-        return exact[0], None
-    if _has_specific_coverage_identity(golden_row):
-        return None, f"identity mismatch for {golden_identity!r}"
-    if len(candidates) == 1:
-        return candidates[0], None
-
-    return None, f"ambiguous match for identity {golden_identity!r}"
-
-
 def _limit_value(row, field):
     limits = row.get("limits") if isinstance(row.get("limits"), dict) else {}
     return limits.get(field)
-
-
-def _coverage_limit_fields(row):
-    code = row.get("coverage_code")
-    if code in COVERAGE_REGISTRY:
-        return tuple(COVERAGE_REGISTRY[code].get("allowed_limits", []))
-    limits = row.get("limits") if isinstance(row.get("limits"), dict) else {}
-    return tuple(field for field in LIMIT_FIELDS if limits.get(field) is not None)
-
-
-def compare_coverage_limits(extracted, golden):
-    errors = []
-    golden_coverages = golden.get("coverages") or []
-    if not golden_coverages:
-        return errors
-
-    extracted_coverages = extracted.get("coverages") or []
-    for golden_row in golden_coverages:
-        if not isinstance(golden_row, dict):
-            continue
-        code = golden_row.get("coverage_code")
-        if not code:
-            continue
-        extracted_row, match_error = _find_matching_coverage(extracted_coverages, golden_row)
-        if not extracted_row:
-            errors.append(f"CRITICAL coverage {code}: {match_error}")
-            continue
-        for field in _coverage_limit_fields(golden_row):
-            expected = _limit_value(golden_row, field)
-            if expected is None:
-                continue
-            actual = _limit_value(extracted_row, field)
-            if actual != expected:
-                errors.append(
-                    f"CRITICAL coverage {code}.{field}: expected {expected!r} got {actual!r}"
-                )
-        expected_deductible = golden_row.get("deductible")
-        if expected_deductible is not None:
-            actual_deductible = extracted_row.get("deductible")
-            if actual_deductible != expected_deductible:
-                errors.append(
-                    f"CRITICAL coverage {code}.deductible: expected {expected_deductible!r} got {actual_deductible!r}"
-                )
-    return errors
-
-
-def compare_extraction(extracted, golden):
-    """Compare flat display policy fields leniently and structured coverage amounts strictly."""
-    config = get_carrier_config(golden)
-    critical_errors = []
-    warnings = []
-
-    policy_ext = extracted.get("policy", {})
-    policy_gold = golden.get("policy", {})
-
-    for field in config["critical"]:
-        if field in config["skip"]:
-            continue
-        ext_val = normalize(policy_ext.get(field))
-        gold_val = normalize(policy_gold.get(field))
-        if ext_val != gold_val:
-            critical_errors.append(
-                f"CRITICAL {field}: expected '{gold_val}' got '{ext_val}'"
-            )
-
-    for coll in config["variable"]:
-        ext_count = len(extracted.get(coll, []) or [])
-        gold_count = len(golden.get(coll, []) or [])
-        if abs(ext_count - gold_count) > VARIABLE_COUNT_TOLERANCE:
-            warnings.append(
-                f"WARN {coll} count: expected ~{gold_count} got {ext_count}"
-            )
-
-    critical_errors.extend(compare_coverage_limits(extracted, golden))
-
-    return critical_errors, warnings
 
 
 @pytest.mark.skipif(not os.getenv("GEMINI_API_KEY"), reason="Requires GEMINI_API_KEY env var")
 @pytest.mark.parametrize("pdf_path,json_path", get_golden_pairs())
 def test_extraction_accuracy(pdf_path, json_path):
     api_key = os.getenv("GEMINI_API_KEY")
+    force_refresh = os.getenv("ACCURACY_FORCE_REFRESH", "").lower() in ("1", "true")
 
     golden = _load_json(Path(json_path))
 
     with open(pdf_path, "rb") as f:
         pdf_bytes = f.read()
 
-    result, _, error = process_pdf(pdf_bytes, api_key=api_key)
+    result, _, error = process_pdf(
+        pdf_bytes,
+        api_key=api_key,
+        force_refresh=force_refresh,
+    )
     assert error is None, f"Extraction failed: {error}"
 
-    critical_errors, warnings = compare_extraction(result, golden)
+    extracted = canonicalize_extraction_payload(result)
+    golden_canon = canonicalize_extraction_payload(golden)
+    critical_errors, warnings = compare_extraction(
+        extracted,
+        golden_canon,
+        carrier_config=get_carrier_config(golden),
+    )
 
     for warning in warnings:
         print(f"WARN {warning}")
@@ -220,7 +112,7 @@ def test_ontology_golden_fixture_acord_and_codes():
 
 
 def test_golden_coverage_limits_are_normalized():
-    """Static JSON: coverage limits are canonical integers; flat policy fields may be display strings."""
+    """Static JSON: coverage limits are canonical integers; flat policy limits are COI-only legacy."""
     for json_path in DATA_DIR.rglob("*.json"):
         golden = _load_json(json_path)
         for index, row in enumerate(golden.get("coverages") or []):
@@ -252,8 +144,15 @@ def test_golden_coverage_limits_are_normalized():
                     assert valid, f"{json_path}: {reason}"
 
 
+def test_get_compare_mode_defaults():
+    assert get_compare_mode({"coverages": [{"coverage_code": "COMP"}]}) == "structured"
+    assert get_compare_mode({"coverages": [], "_meta": {}}) == "flat"
+    assert get_compare_mode({"coverages": [], "_meta": {"compare_mode": "flat"}}) == "flat"
+
+
 def test_compare_extraction_reports_coverage_limit_mismatches():
     golden = {
+        "_meta": {"compare_mode": "structured"},
         "policy": {},
         "coverages": [
             {
@@ -278,7 +177,11 @@ def test_compare_extraction_reports_coverage_limit_mismatches():
         ],
     }
 
-    critical_errors, warnings = compare_extraction(extracted, golden)
+    critical_errors, warnings = compare_extraction(
+        extracted,
+        golden,
+        carrier_config=CARRIER_FIELD_WEIGHTS["default"],
+    )
 
     assert not warnings
     assert critical_errors == [
@@ -289,6 +192,10 @@ def test_compare_extraction_reports_coverage_limit_mismatches():
 
 def test_compare_extraction_requires_identity_match_when_golden_has_vehicle_vin():
     golden = {
+        "_meta": {
+            "compare_mode": "structured",
+            "identity_required": ["COMP"],
+        },
         "policy": {},
         "coverages": [
             {
@@ -315,8 +222,40 @@ def test_compare_extraction_requires_identity_match_when_golden_has_vehicle_vin(
         ],
     }
 
-    critical_errors, _ = compare_extraction(extracted, golden)
+    critical_errors, _ = compare_extraction(
+        extracted,
+        golden,
+        carrier_config=CARRIER_FIELD_WEIGHTS["default"],
+    )
 
     assert critical_errors == [
         "CRITICAL coverage COMP: identity mismatch for ('COMP', 'VIN-A', None, None)"
     ]
+
+
+def test_compare_extraction_optional_coverage_missing_is_warning():
+    golden = {
+        "_meta": {
+            "compare_mode": "structured",
+            "optional_coverages": ["PIP"],
+        },
+        "policy": {},
+        "coverages": [
+            {
+                "coverage_code": "PIP",
+                "family": "pip",
+                "limit_structure": "csl",
+                "limits": {"per_person": 8000},
+            }
+        ],
+    }
+    extracted = {"policy": {}, "coverages": []}
+
+    critical_errors, warnings = compare_extraction(
+        extracted,
+        golden,
+        carrier_config=CARRIER_FIELD_WEIGHTS["default"],
+    )
+
+    assert not critical_errors
+    assert warnings == ["WARN coverage PIP: missing from extraction"]

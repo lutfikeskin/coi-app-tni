@@ -14,29 +14,11 @@ from sqlalchemy.orm import Session
 from core.audit import AuditActor
 from core.coi_draft_operations import COIDraftOperationService, validate_recipients
 from core.coi_payload import COIService
+from core.policy_limits import format_policy_limits, resolve_policy_limits
 from core.telemetry import TelemetryService, new_correlation_id
 from modules.coi import COIGenerator
-
-
-GL_LIMITS_OPTION_1M = "$1,000,000"
-GL_LIMITS_OPTION_2M = "$2,000,000"
-GL_LIMITS_OPTIONS = (GL_LIMITS_OPTION_1M, GL_LIMITS_OPTION_2M, "Custom")
-GL_PRESET_AGGREGATE = {
-    GL_LIMITS_OPTION_1M: "$1,000,000",
-    GL_LIMITS_OPTION_2M: "$2,000,000",
-}
-GL_OCCURRENCE_PRESET = "$1,000,000"
-GL_LIMITS_DEFAULT = GL_LIMITS_OPTION_2M
-GL_FIRE_DEFAULT = "$100,000"
-GL_MED_DEFAULT = "$5,000"
-GL_CUSTOM_FIELD_SPECS = (
-    ("occ", "gl_occurrence_limit", "Each Occurrence", GL_OCCURRENCE_PRESET),
-    ("fire", "gl_fire_damage_limit", "Damage to Rented Premises", GL_FIRE_DEFAULT),
-    ("med", "gl_med_exp_limit", "Med Exp", GL_MED_DEFAULT),
-    ("personal", "gl_personal_adv_limit", "Personal & Adv Injury", GL_OCCURRENCE_PRESET),
-    ("agg", "gl_general_aggregate", "General Aggregate", GL_PRESET_AGGREGATE[GL_LIMITS_OPTION_2M]),
-    ("products", "gl_products_aggregate", "Products - Comp/OP Agg", GL_PRESET_AGGREGATE[GL_LIMITS_OPTION_2M]),
-)
+from modules.coi.constants import GL_CUSTOM_FIELD_SPECS
+from utils.vehicle_utils import get_vehicle_model_for_display
 
 
 @dataclass(frozen=True)
@@ -107,8 +89,6 @@ class COIWorkflowService:
             )
             if not veh_str:
                 veh_str = "[Selected Vehicles]"
-            from core.policy_limits import format_policy_limits, resolve_policy_limits
-
             limits = format_policy_limits(resolve_policy_limits(policy))
             comp = limits.get("comp_deductible") or "-"
             coll = limits.get("coll_deductible") or "-"
@@ -161,37 +141,12 @@ class COIWorkflowService:
     ) -> COIGenerationResult:
         options = options or COIGenerationOptions()
         policy_data = self.build_generation_payload(policy, overrides=payload_overrides)
-        signature = single_coi_input_signature(policy_data, holder, options.desc_font_size)
-        run_id = new_correlation_id("coi")
-        started_at = time.perf_counter()
-        pdf = self.generator_factory().generate_coi(
+        return _generate_pdf_core(
+            self.generator_factory,
             policy_data,
             holder,
-            desc_font_size=options.desc_font_size,
-        )
-        duration_ms = int((time.perf_counter() - started_at) * 1000)
-        if options.telemetry is not None:
-            options.telemetry.record_event(
-                "coi_generated_single",
-                category="coi",
-                status="success" if pdf else "failure",
-                correlation_id=run_id,
-                object_type="policy",
-                object_id=getattr(policy, "id", None),
-                duration_ms=duration_ms,
-                count_value=1 if pdf else None,
-                message=None if pdf else "COI generator returned no PDF.",
-                metadata={
-                    "coi_type": options.coi_type,
-                    "selected_vehicle_count": options.selected_vehicle_count,
-                    "output_bytes": len(pdf) if pdf else 0,
-                },
-            )
-        return COIGenerationResult(
-            pdf=pdf,
-            signature=signature,
-            correlation_id=run_id,
-            duration_ms=duration_ms,
+            options,
+            policy_id=getattr(policy, "id", None),
         )
 
     def generate_pdf_from_payload(
@@ -203,41 +158,12 @@ class COIWorkflowService:
         policy_id: int | None = None,
     ) -> COIGenerationResult:
         options = options or COIGenerationOptions()
-        signature = single_coi_input_signature(
+        return _generate_pdf_core(
+            self.generator_factory,
             policy_data,
             holder,
-            options.desc_font_size,
-        )
-        run_id = new_correlation_id("coi")
-        started_at = time.perf_counter()
-        pdf = self.generator_factory().generate_coi(
-            policy_data,
-            holder,
-            desc_font_size=options.desc_font_size,
-        )
-        duration_ms = int((time.perf_counter() - started_at) * 1000)
-        if options.telemetry is not None:
-            options.telemetry.record_event(
-                "coi_generated_single",
-                category="coi",
-                status="success" if pdf else "failure",
-                correlation_id=run_id,
-                object_type="policy" if policy_id is not None else None,
-                object_id=policy_id,
-                duration_ms=duration_ms,
-                count_value=1 if pdf else None,
-                message=None if pdf else "COI generator returned no PDF.",
-                metadata={
-                    "coi_type": options.coi_type or policy_data.get("coi_type"),
-                    "selected_vehicle_count": options.selected_vehicle_count,
-                    "output_bytes": len(pdf) if pdf else 0,
-                },
-            )
-        return COIGenerationResult(
-            pdf=pdf,
-            signature=signature,
-            correlation_id=run_id,
-            duration_ms=duration_ms,
+            options,
+            policy_id=policy_id,
         )
 
     def prepare_bulk_pdf(
@@ -289,6 +215,49 @@ class COIWorkflowService:
         if self.session is None:
             raise ValueError("A database session is required to prepare draft operations.")
         return COIDraftOperationService(self.session).prepare(**kwargs)
+
+
+def _generate_pdf_core(
+    generator_factory,
+    policy_data: dict,
+    holder: dict,
+    options: COIGenerationOptions,
+    *,
+    policy_id: int | None = None,
+) -> COIGenerationResult:
+    signature = single_coi_input_signature(policy_data, holder, options.desc_font_size)
+    run_id = new_correlation_id("coi")
+    started_at = time.perf_counter()
+    pdf = generator_factory().generate_coi(
+        policy_data,
+        holder,
+        desc_font_size=options.desc_font_size,
+    )
+    duration_ms = int((time.perf_counter() - started_at) * 1000)
+    if options.telemetry is not None:
+        coi_type = options.coi_type or policy_data.get("coi_type")
+        options.telemetry.record_event(
+            "coi_generated_single",
+            category="coi",
+            status="success" if pdf else "failure",
+            correlation_id=run_id,
+            object_type="policy" if policy_id is not None else None,
+            object_id=policy_id,
+            duration_ms=duration_ms,
+            count_value=1 if pdf else None,
+            message=None if pdf else "COI generator returned no PDF.",
+            metadata={
+                "coi_type": coi_type,
+                "selected_vehicle_count": options.selected_vehicle_count,
+                "output_bytes": len(pdf) if pdf else 0,
+            },
+        )
+    return COIGenerationResult(
+        pdf=pdf,
+        signature=signature,
+        correlation_id=run_id,
+        duration_ms=duration_ms,
+    )
 
 
 def build_coi_email_subject(insured_name: str) -> str:
@@ -409,8 +378,6 @@ def validate_coi_generation(
 
 
 def _format_vehicle_for_description(vehicle) -> str:
-    from utils.vehicle_utils import get_vehicle_model_for_display
-
     parts = [
         str(getattr(vehicle, "year", "") or "").strip(),
         str(getattr(vehicle, "make", "") or "").strip(),

@@ -6,7 +6,7 @@ from google import genai
 from core.database import get_db_engine, get_session
 from core.logger import logger
 from core.telemetry import persist_event, new_correlation_id, short_hash
-from core.services import UsageService
+from core.application.usage_service import UsageService
 from core.variant_tracker import VariantTracker
 
 from .knowledge_base import CarrierKnowledgeBase

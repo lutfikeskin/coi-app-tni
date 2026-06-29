@@ -53,20 +53,36 @@ Taxonomy routing uses `core.document_taxonomy.DOCUMENT_TYPES` → `extraction_go
 | `extraction_invoke.py` | `EXTRACTION_DISPATCH` map + unified LLM dispatch |
 | `extraction_postprocess.py` | Post-parse normalization and `ExtractionContext` population |
 | `extraction_response.py` | JSON parse, COI/endorsement shaping |
-| `extraction_assembly.py` | Ontology validation, vehicle refinement, coverage backfill |
+| `extraction_assembly.py` | Ontology validation, vehicle refinement, coverage backfill, canonical limit display |
 | `gemini_transport.py` | File upload, context cache, budgeted `generate_content` |
 | `pdf_ops.py` | PDF I/O; `early_page_text()` caches pages 0–1 text |
 | `extraction_local_cache.py` | Disk JSON cache + Gemini cache metadata index |
-| `cache_version.py` | Auto-derived cache version from prompt + schema hash |
+| `cache_version.py` | Auto-derived cache version from prompt, schema, and assembly hash |
+| `core/extraction_canonical.py` | VIN bind + canonical payload helper shared with accuracy tests |
+| `core/extraction_compare.py` | Golden vs extraction comparator (`structured` / `flat` modes) |
 | `prompts.py` / `schemas.py` | Declarative LLM contracts (do not change casually) |
 
 ## Session injection
 
 `GeminiExtractionPipeline` requires a caller-provided SQLAlchemy session for usage logging and telemetry. The Streamlit app passes `get_session(st.session_state.db_engine)` via `ExtractionService`. Parallel batch workers each open and close their own session against the shared cached engine.
 
+## Canonical limits contract
+
+When `coverages[]` is non-empty (full-policy extractions), **structured coverage rows are the single source of truth** for limit amounts and structures (`limit_structure`: csl, split, per_occurrence, deductible_only). Integer limits live under each row's `limits` object.
+
+At the end of `assemble_extraction_result()`:
+
+1. Coverage backfill may synthesize missing rows from flat LLM fields.
+2. `bind_single_vehicle_coverage_vins()` attaches the sole vehicle VIN to physical-damage rows when unambiguous.
+3. `apply_derived_limit_display()` overwrites flat `policy.*` limit strings and `has_*` flags from `core/policy_limits.py` (`resolve_limits_from_coverages` → `format_policy_limits`).
+
+COI summaries (`policy_data_source: coi_summary`) with empty `coverages[]` keep LLM flat fields; per-policy backfill happens on save via `reconcile_flat_limits_into_coverages()`.
+
+UI, COI, and accuracy tests should resolve limits through the same path (`canonicalize_extraction_payload()` for tests).
+
 ## Cache versioning
 
-Local extraction cache keys include `CACHE_VERSION` from `cache_version.py`, derived from all prompt and schema variants. Changing prompts or schemas invalidates cached results automatically.
+Local extraction cache keys include `CACHE_VERSION` from `cache_version.py`, derived from all prompt and schema variants **plus** a hash of assembly/normalization modules (`extraction_assembly.py`, `coverage_backfill.py`, `core/coverage_normalization.py`, `core/policy_limits.py`, `core/extraction_canonical.py`). Changing prompts, schemas, or post-assembly canonicalization invalidates cached results automatically.
 
 ## Known follow-up
 
@@ -81,4 +97,13 @@ pytest tests/test_document_routing.py tests/test_extraction_invoke.py tests/test
 
 Optional live accuracy: `pytest tests/test_accuracy.py` with `GEMINI_API_KEY` set.
 
-**Accuracy status (2026-06-27):** With `GEMINI_API_KEY`, 6/8 accuracy tests pass. COI goldens (`generic/coi_generic_seed`, `geico/coi_standard`) pass. Progressive `declarations_page/commercial_auto_*` fail on coverage-row and `liability_limit` format mismatches vs golden JSON — triage whether to update goldens or tune prompts/post-process (prompts/schemas unchanged in the refactor). Re-run with `force_refresh=True` or clear `.cache/extraction_cache/` after prompt changes.
+Set `ACCURACY_FORCE_REFRESH=1` when authoring or re-baselining goldens to bypass the local extraction cache.
+
+**Accuracy compare modes** (golden `_meta`):
+
+| Mode | When | Compares |
+|------|------|----------|
+| `structured` | Full-policy fixtures with `coverages[]` (default when coverages present) | Canonicalized payloads: derived flat limits + strict integer coverage rows; `_meta.required_coverages`, `optional_coverages`, `identity_required` |
+| `flat` | COI fixtures with empty `coverages[]` | Flat `policy.*` limit strings and metadata |
+
+Both sides are passed through `canonicalize_extraction_payload()` before compare.

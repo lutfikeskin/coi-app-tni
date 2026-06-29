@@ -16,7 +16,7 @@ from core.application.portfolio import PortfolioService
 from core.audit import AuditActor, AuditService
 from core.database import get_db_engine, get_session
 from core.platform.config import RuntimeSettings
-from core.services import UsageService
+from core.application.usage_service import UsageService
 from core.telemetry import TelemetryService
 
 
@@ -33,6 +33,11 @@ class AppRuntime:
 
     @contextmanager
     def session_scope(self) -> Iterator:
+        """Open a session, commit on success, rollback on error, always close.
+
+        Callers that only read should avoid mutating ORM state before exit;
+        services opened inside the scope may also commit independently.
+        """
         session = get_session(self.engine)
         try:
             yield session

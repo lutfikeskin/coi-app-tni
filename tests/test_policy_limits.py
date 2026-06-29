@@ -2,7 +2,12 @@
 
 from types import SimpleNamespace
 
-from core.policy_limits import format_policy_limits, resolve_policy_limits, resolve_limits_from_coverages
+from core.policy_limits import (
+    apply_derived_limit_display,
+    format_policy_limits,
+    resolve_policy_limits,
+    resolve_limits_from_coverages,
+)
 
 
 def _coverage(**kwargs):
@@ -96,6 +101,25 @@ def test_resolve_med_pay_from_orm_limit_descriptor():
     view = resolve_policy_limits(policy)
     formatted = format_policy_limits(view)
     assert formatted["med_pay_limit"] == "Included"
+
+
+def test_apply_derived_limit_display_sets_flags_and_cargo():
+    policy = {}
+    coverages = [
+        {
+            "coverage_code": "CARGO_LEGAL_LIAB",
+            "family": "cargo",
+            "limit_structure": "per_occurrence",
+            "limits": {"per_occurrence": 100000},
+            "deductible": 1000,
+        }
+    ]
+
+    apply_derived_limit_display(policy, coverages)
+
+    assert policy["cargo_limit"] == "$100,000"
+    assert policy["cargo_deductible"] == "$1,000"
+    assert policy["has_cargo"] is True
 
 
 def test_resolve_general_liability_occurrence_formats_coi_amount_without_suffix():

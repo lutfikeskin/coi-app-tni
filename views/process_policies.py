@@ -9,7 +9,9 @@ import json
 import hashlib
 from core.telemetry import TelemetryService, log_event, new_correlation_id
 from core.audit import AuditService, current_audit_actor
-from core.application.policy_review import PolicyReviewService
+from core.application.policy_normalization import ACCOUNT_TYPE_BY_POLICY
+from core.application.policy_review import PolicyReviewPreview, PolicyReviewService
+from core.application.policy_service_support import compute_completeness_score
 from datetime import date
 from core.database import get_session, Policy, Vehicle, Driver, Coverage, AdditionalInterest, Customer
 from core.customer_resolver import CustomerResolver
@@ -28,6 +30,12 @@ RELATIONSHIP_DISPLAY = {
     "rewrite": ("✏️", "Possible Rewrite"),
     "same_customer_new_policy": ("👤", "Same Customer, New Policy"),
 }
+
+
+def _review_button_labels(has_existing_policy: bool) -> tuple[str, str]:
+    if has_existing_policy:
+        return "Update Current Policy", "Update & Next"
+    return "Create New Policy", "Create & Next"
 
 
 def _carrier_display(carrier_name: str | None, underwriter_name: str | None) -> str:
@@ -241,7 +249,7 @@ def _record_extraction_audit(
         audit_session.close()
 
 
-def render_related_policy(match, current_item, service):
+def render_related_policy(match, current_item, persistence):
     existing = match.get("policy") or {}
     rel_type = match.get("relationship_type")
     confidence = float(match.get("score") or 0.0)
@@ -288,7 +296,7 @@ def render_related_policy(match, current_item, service):
 
         if rel_type == "renewal":
             if b1.button("🔄 Save as Renewal", key=f"act_renewal_{existing_id}"):
-                success, msg = service.save_with_relationship(
+                success, msg = persistence.save_with_relationship(
                     current_item["data"], existing_id, "renewal"
                 )
                 if success:
@@ -300,7 +308,7 @@ def render_related_policy(match, current_item, service):
 
         elif rel_type in ("canceled_replaced", "rewrite"):
             if b1.button("📋 Save as Replacement", key=f"act_replace_{existing_id}"):
-                success, msg = service.save_with_relationship(
+                success, msg = persistence.save_with_relationship(
                     current_item["data"], existing_id, rel_type
                 )
                 if success:
@@ -312,7 +320,7 @@ def render_related_policy(match, current_item, service):
 
         elif rel_type == "same_customer_new_policy":
             if b1.button("👤 Link as Same Customer", key=f"act_link_{existing_id}"):
-                success, msg = service.save_with_relationship(
+                success, msg = persistence.save_with_relationship(
                     current_item["data"], existing_id, "same_customer_new_policy"
                 )
                 if success:
@@ -871,7 +879,7 @@ def page_process_policies(api_key, app_runtime):
                         actor=current_audit_actor(st.session_state),
                     )
                     try:
-                        acc_type = service.account_type_for_policy_type(m_type)
+                        acc_type = ACCOUNT_TYPE_BY_POLICY.get(m_type, "Commercial")
                         
                         policy_payload = {
                             "carrier_name": m_carrier,
@@ -1010,12 +1018,13 @@ def page_process_policies(api_key, app_runtime):
                     )
 
                     session = get_session(st.session_state.db_engine)
-                    service = app_runtime.policy_review(
+                    queries = app_runtime.policy_queries(session)
+                    persistence = app_runtime.policy_persistence(
                         session,
                         actor=current_audit_actor(st.session_state),
                     )
-                    all_policies = service.search_policies(None, limit=5000, offset=0)
-                    matched_parent = service.get_policy_by_number(e_parent_number) if e_parent_number else None
+                    all_policies = queries.search_policies(None, limit=5000, offset=0)
+                    matched_parent = queries.get_policy_by_number(e_parent_number) if e_parent_number else None
                     if matched_parent:
                         st.success(
                             f"Matched parent policy: {matched_parent.policy_number} ({matched_parent.insured_name})"
@@ -1054,7 +1063,7 @@ def page_process_policies(api_key, app_runtime):
                                     "file_hash": endorsement.get("file_hash"),
                                 },
                             }
-                            success, msg = service.save_endorsement(payload)
+                            success, msg = persistence.save_endorsement_from_extraction(payload)
                             if success:
                                 st.toast("✅ Endorsement saved.")
                                 st.session_state["review_queue"].pop(0)
@@ -1155,7 +1164,7 @@ def page_process_policies(api_key, app_runtime):
             elif medium_fields:
                 st.caption("◐ Some fields are medium confidence. Verify if ambiguous.")
 
-            completeness = PolicyReviewService.completeness_score(p, document_type)
+            completeness = compute_completeness_score(p, document_type)
             coi_badge = "✅ COI Ready" if completeness["coi_ready"] else "⚠️ COI Needs Review"
             st.caption(
                 f"Completeness Score: **{completeness['score']}** | {coi_badge} | "
@@ -1468,13 +1477,13 @@ def page_process_policies(api_key, app_runtime):
                 st.subheader("🔗 Potential Related Policies")
                 st.caption("Found existing policies that may be related to this one.")
                 relationship_session = get_session(st.session_state.db_engine)
-                relationship_service = app_runtime.policy_review(
+                relationship_persistence = app_runtime.policy_persistence(
                     relationship_session,
                     actor=current_audit_actor(st.session_state),
                 )
                 try:
                     for match in related:
-                        render_related_policy(match, current_item, relationship_service)
+                        render_related_policy(match, current_item, relationship_persistence)
                 finally:
                     relationship_session.close()
 
@@ -1537,62 +1546,73 @@ def page_process_policies(api_key, app_runtime):
 
             duplicate_info = {"status": "no_match"}
             diff_preview = None
+            review_preview = PolicyReviewPreview(
+                duplicate_info=duplicate_info,
+                diff_preview=None,
+                has_existing_policy=False,
+                duplicate_action="create_new",
+            )
             duplicate_session = get_session(st.session_state.db_engine)
             duplicate_service = app_runtime.policy_review(
                 duplicate_session,
                 actor=current_audit_actor(st.session_state),
             )
+            preview_error: str | None = None
             try:
                 review_preview = duplicate_service.preview(review_extraction_result)
                 duplicate_info = review_preview.duplicate_info
                 diff_preview = review_preview.diff_preview
+            except Exception as exc:
+                preview_error = str(exc)
             finally:
                 duplicate_session.close()
 
             with b_col_warn:
                 _render_duplicate_preview(duplicate_info, diff_preview)
-            
-            b_col1, b_col2, b_col3 = st.columns([1, 1, 1])
-            has_existing_policy = review_preview.has_existing_policy
-            primary_label = review_preview.primary_label
-            next_label = review_preview.next_label
-            saved = b_col1.button(primary_label, type="secondary", key=f"save_review_{fname}")
-            save_next = b_col2.button(next_label, type="primary", key=f"save_next_review_{fname}")
-            discarded = b_col3.button("🗑️ Discard", key=f"discard_review_{fname}")
-            if has_existing_policy:
-                st.caption("To create a separate policy entry instead, edit the incoming policy number first.")
-            
-            if saved or save_next:
-                session = get_session(st.session_state.db_engine)
-                service = app_runtime.policy_review(
-                    session,
-                    actor=current_audit_actor(st.session_state),
-                )
-                try:
-                    result = service.save_reviewed(
-                        review_extraction_result,
-                        has_existing_policy=has_existing_policy,
+
+            if preview_error:
+                st.error(f"Could not load duplicate preview: {preview_error}")
+            else:
+                b_col1, b_col2, b_col3 = st.columns([1, 1, 1])
+                has_existing_policy = review_preview.has_existing_policy
+                primary_label, next_label = _review_button_labels(has_existing_policy)
+                saved = b_col1.button(primary_label, type="secondary", key=f"save_review_{fname}")
+                save_next = b_col2.button(next_label, type="primary", key=f"save_next_review_{fname}")
+                discarded = b_col3.button("🗑️ Discard", key=f"discard_review_{fname}")
+                if has_existing_policy:
+                    st.caption("To create a separate policy entry instead, edit the incoming policy number first.")
+
+                if saved or save_next:
+                    session = get_session(st.session_state.db_engine)
+                    service = app_runtime.policy_review(
+                        session,
+                        actor=current_audit_actor(st.session_state),
                     )
-                    
-                    if result.success:
-                        st.toast(f"✅ Saved {r_pol_num}!")
-                        st.session_state.pop(confirm_key, None)
-                        st.session_state.pop(owner_storage_key, None)
-                        st.session_state["review_queue"].pop(0)
-                        st.rerun()
-                    else:
-                        st.toast(f"⚠️ Could not save: {result.message}", icon="⚠️")
-                    
-                except Exception as e:
-                    st.toast(f"❌ Save failed: {e}", icon="❌")
-                finally:
-                    session.close()
-            
-            if discarded:
-                st.session_state.pop(confirm_key, None)
-                st.session_state.pop(owner_storage_key, None)
-                st.session_state["review_queue"].pop(0)
-                st.rerun()
+                    try:
+                        result = service.save_reviewed(
+                            review_extraction_result,
+                            has_existing_policy=has_existing_policy,
+                        )
+
+                        if result.success:
+                            st.toast(f"✅ Saved {r_pol_num}!")
+                            st.session_state.pop(confirm_key, None)
+                            st.session_state.pop(owner_storage_key, None)
+                            st.session_state["review_queue"].pop(0)
+                            st.rerun()
+                        else:
+                            st.toast(f"⚠️ Could not save: {result.message}", icon="⚠️")
+
+                    except Exception as e:
+                        st.toast(f"❌ Save failed: {e}", icon="❌")
+                    finally:
+                        session.close()
+
+                if discarded:
+                    st.session_state.pop(confirm_key, None)
+                    st.session_state.pop(owner_storage_key, None)
+                    st.session_state["review_queue"].pop(0)
+                    st.rerun()
     else:
         if "review_queue" in st.session_state and isinstance(st.session_state["review_queue"], list):
              st.info("No policies pending review.")

@@ -33,3 +33,6 @@ logs/app.log
 logs/app.log
 /logs
 docs/deep-research-report.md
+*.msi
+output/playwright/
+.playwright-cli/

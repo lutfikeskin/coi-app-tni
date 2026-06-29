@@ -13,7 +13,9 @@ from core.application.backup_service import BackupService
 from core.application.coi_workflow import COIGenerationOptions, COIWorkflowService
 from core.application.context import RequestContext
 from core.application.policy_review import PolicyReviewService
-from core.application.policy_services import PolicyPersistenceService, PolicyQueryService
+from core.application.policy_normalization import ACCOUNT_TYPE_BY_POLICY
+from core.application.policy_persistence import PolicyPersistenceService
+from core.application.policy_query import PolicyQueryService
 from core.application.portfolio import PortfolioService
 from core.application.telemetry_queries import TelemetryQueryService
 from core.audit import AuditActor
@@ -30,6 +32,7 @@ from core.database import (
     get_session,
     init_db,
 )
+from core.platform.runtime import AppRuntime
 from core.platform.streamlit_adapter import runtime_settings_from_streamlit
 from core.services import PolicyService
 
@@ -95,7 +98,7 @@ def _review_extraction(
     }
 
 
-def test_policy_review_preview_labels_existing_policy(mock_db_session):
+def test_policy_review_preview_detects_existing_policy(mock_db_session):
     mock_db_session.add(
         Policy(
             policy_number="REV-EXISTING",
@@ -111,8 +114,6 @@ def test_policy_review_preview_labels_existing_policy(mock_db_session):
 
     assert preview.has_existing_policy is True
     assert preview.duplicate_action == "update_existing"
-    assert preview.primary_label == "Update Current Policy"
-    assert preview.next_label == "Update & Next"
     assert preview.diff_preview is not None
 
 
@@ -206,7 +207,7 @@ def test_policy_review_manual_save_preserves_account_type_behavior(mock_db_sessi
         "carrier_name": "Manual Carrier",
         "insured_name": "Manual Insured",
         "policy_type": "personal_auto",
-        "account_type": service.account_type_for_policy_type("personal_auto"),
+        "account_type": ACCOUNT_TYPE_BY_POLICY.get("personal_auto", "Commercial"),
     }
 
     success, message = service.save_manual_policy(payload)
@@ -291,14 +292,14 @@ def test_portfolio_customer_search_and_count_respect_orphan_filter(mock_db_sessi
     _portfolio_policy(mock_db_session, active, "PORT-ACTIVE")
     mock_db_session.commit()
 
-    service = PortfolioService(mock_db_session)
+    query = PolicyQueryService(mock_db_session)
 
-    assert [c.full_name for c in service.search_customers(None)] == ["Active Portfolio"]
-    assert [c.full_name for c in service.search_customers(None, orphan_filter="orphans")] == [
+    assert [c.full_name for c in query.search_customers(None)] == ["Active Portfolio"]
+    assert [c.full_name for c in query.search_customers(None, orphan_filter="orphans")] == [
         "Orphan Portfolio"
     ]
-    assert service.count_customers(None, orphan_filter="all") == 2
-    assert service.count_customers("Active", orphan_filter="all") == 1
+    assert query.count_customers(None, orphan_filter="all") == 2
+    assert query.count_customers("Active", orphan_filter="all") == 1
 
 
 def test_portfolio_delete_policy_returns_customer_cleanup_shape(mock_db_session):
@@ -306,7 +307,7 @@ def test_portfolio_delete_policy_returns_customer_cleanup_shape(mock_db_session)
     policy = _portfolio_policy(mock_db_session, customer, "PORT-DEL")
     mock_db_session.commit()
 
-    result = PortfolioService(mock_db_session).delete_policy(policy)
+    result = PolicyPersistenceService(mock_db_session).delete_policy(policy)
 
     assert result["deleted_policy_number"] == "PORT-DEL"
     assert result["customer_cleanup"]["deleted"] is True
@@ -565,6 +566,42 @@ def test_backup_service_previews_merges_database_bytes_and_cleans_temp(
     assert all(not Path(path).exists() for path in created_paths)
     assert mock_db_session.query(AppEvent).filter_by(event_name="admin_database_merge").count() == 1
     assert mock_db_session.query(AuditEvent).filter_by(action="admin.database_imported").count() == 1
+
+
+def test_backup_export_audit_uses_fresh_session_after_close(mock_db_session):
+    """Mirrors settings download on_click: closed modal session must not block audit writes."""
+    actor = AuditActor(user_id=1, email="admin@example.com", role="admin")
+    engine = mock_db_session.get_bind()
+    runtime = AppRuntime(engine=engine)
+
+    stale = BackupService(mock_db_session, actor=actor)
+    stale.record_backup_export(
+        "admin.backup_exported",
+        "success",
+        {"source": "unified_backup"},
+    )
+    mock_db_session.close()
+
+    with runtime.session_scope() as fresh_session:
+        runtime.backup(fresh_session, actor=actor).record_backup_export(
+            "admin.holder_exported",
+            "success",
+            {"source": "holder_library"},
+        )
+
+    verify = get_session(engine)
+    try:
+        actions = {
+            row.action
+            for row in verify.query(AuditEvent).filter(
+                AuditEvent.action.in_(
+                    ("admin.backup_exported", "admin.holder_exported")
+                )
+            )
+        }
+        assert actions == {"admin.backup_exported", "admin.holder_exported"}
+    finally:
+        verify.close()
 
 
 def test_backup_service_unified_import_failure_records_audit_and_telemetry(mock_db_session):

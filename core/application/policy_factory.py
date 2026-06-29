@@ -1,0 +1,194 @@
+"""Policy object factory helpers for extraction and manual entry."""
+
+from __future__ import annotations
+
+import json
+
+import pandas as pd
+
+from core.application.policy_normalization import (
+    ACCOUNT_TYPE_BY_POLICY,
+    build_extraction_extras_json,
+    reconcile_flat_limits_into_coverages,
+)
+from core.application.policy_service_support import extract_field_confidences
+from core.coverage_persistence import append_coverage_from_dict, norm_vin
+from core.database import AdditionalInterest, Coverage, Driver, Policy, Vehicle
+from core.policy_limits import derive_coverage_flags
+from utils.naic_utils import normalize_policy_naic_fields
+from utils.vehicle_display import normalize_vehicle_record
+
+
+def normalize_policy_data(extraction_result: dict) -> dict:
+    """Normalizes raw extraction data into a standard structure for persistence."""
+    policy_data = extraction_result.get("policy", {})
+    classification = extraction_result.get("classification", {})
+    policy_type = classification.get("policy_type", "unknown")
+
+    account_type = ACCOUNT_TYPE_BY_POLICY.get(policy_type, "Commercial")
+    policy_data["account_type"] = account_type
+
+    policy_data["policy_type"] = policy_type
+    policy_data["document_type"] = classification.get("document_type")
+    policy_data["classification_confidence"] = classification.get("confidence")
+    policy_data["classification_signals"] = json.dumps(classification.get("signals", []))
+    policy_data["field_confidences"] = extract_field_confidences(policy_data)
+    policy_data["premium_audit_flag"] = (
+        (extraction_result.get("audits") or {}).get("premium", {}).get("flag")
+    )
+    normalized = {
+        "policy": policy_data,
+        "vehicles": extraction_result.get("vehicles", []),
+        "coverages": extraction_result.get("coverages", []),
+        "drivers": extraction_result.get("drivers", []),
+        "additional_interests": extraction_result.get("additional_interests", []),
+        "policy_data_source": extraction_result.get("policy_data_source"),
+        "classification": classification,
+    }
+    reconcile_flat_limits_into_coverages(normalized)
+    extras_src = dict(extraction_result)
+    extras_src["coverages"] = normalized["coverages"]
+    extras_src["policy"] = normalized["policy"]
+    normalized["extraction_extras"] = build_extraction_extras_json(extras_src)
+    return normalized
+
+
+def create_policy_from_dict(data: dict) -> Policy:
+    """
+    Factory method to create a Policy object from a dictionary.
+    Handles creating nested objects (Vehicles, Drivers, Coverages, AIs).
+    """
+    effective_dt = pd.to_datetime(data.get("effective_date"), errors="coerce")
+    expiration_dt = pd.to_datetime(data.get("expiration_date"), errors="coerce")
+
+    status_val = data.get("status", "Active")
+
+    data = dict(data)
+    normalize_policy_naic_fields(data)
+
+    signals = data.get("classification_signals", [])
+    if isinstance(signals, list):
+        signals_json = json.dumps(signals)
+    else:
+        signals_json = signals
+
+    policy = Policy(
+        carrier_name=data.get("carrier_name"),
+        underwriter_name=data.get("underwriter_name"),
+        naic_number=data.get("naic_number"),
+        policy_number=data.get("policy_number"),
+        effective_date=effective_dt.date() if pd.notnull(effective_dt) else None,
+        expiration_date=expiration_dt.date() if pd.notnull(expiration_dt) else None,
+        insured_name=data.get("insured_name"),
+        business_name=data.get("business_name"),
+        insured_address=data.get("insured_address"),
+        insured_city=data.get("insured_city"),
+        insured_state_code=data.get("insured_state_code"),
+        insured_zip=data.get("insured_zip"),
+        premium=data.get("premium"),
+        state=data.get("state"),
+        financial_responsibility_name=data.get("financial_responsibility_name"),
+        account_type=data.get("account_type"),
+        document_type=data.get("document_type"),
+        policy_data_source=data.get("policy_data_source"),
+        field_confidences=data.get("field_confidences"),
+        premium_audit_flag=data.get("premium_audit_flag"),
+        policy_type=data.get("policy_type"),
+        classification_confidence=data.get("classification_confidence"),
+        classification_signals=signals_json,
+        status=status_val,
+        extraction_extras=data.get("extraction_extras"),
+    )
+
+    for v in data.get("vehicles", []):
+        if isinstance(v, dict):
+            if not v.get("vin") and not v.get("make"):
+                continue
+            v = normalize_vehicle_record(v)
+            policy.vehicles.append(
+                Vehicle(
+                    year=v.get("year"),
+                    make=v.get("make"),
+                    model=v.get("model"),
+                    vin=v.get("vin"),
+                    gvw=v.get("gvw"),
+                    vehicle_type=v.get("vehicle_type") or v.get("type"),
+                    chassis=v.get("chassis"),
+                    body=v.get("body"),
+                )
+            )
+        elif isinstance(v, Vehicle):
+            policy.vehicles.append(v)
+
+    for d in data.get("drivers", []):
+        if isinstance(d, dict):
+            if not d.get("full_name"):
+                continue
+            policy.drivers.append(
+                Driver(
+                    full_name=d.get("full_name"),
+                    license_number=d.get("license_number"),
+                    is_excluded=d.get("is_excluded", False),
+                )
+            )
+        elif isinstance(d, Driver):
+            policy.drivers.append(d)
+
+    vin_to_vehicle = {}
+    for veh in policy.vehicles:
+        nv = norm_vin(getattr(veh, "vin", None))
+        if nv:
+            vin_to_vehicle[nv] = veh
+
+    if not data.get("coverages"):
+        # Circular import: modules.extraction.__init__ pulls pipeline which pulls services.
+        from modules.extraction.coverage_backfill import synthesize_missing_coverages
+
+        synth = synthesize_missing_coverages(
+            existing=[], flat=data, policy_type=data.get("policy_type"),
+        )
+        if synth:
+            for entry in synth:
+                entry.pop("_backfill_source", None)
+            data["coverages"] = synth
+
+    for c in data.get("coverages", []):
+        if isinstance(c, dict):
+            append_coverage_from_dict(policy, c, vin_to_vehicle)
+        elif isinstance(c, Coverage):
+            policy.coverages.append(c)
+
+    derive_coverage_flags(policy)
+
+    for a in data.get("additional_interests", []):
+        if isinstance(a, dict):
+            if not a.get("name"):
+                continue
+            policy.additional_interests.append(
+                AdditionalInterest(
+                    name=a.get("name"),
+                    address=a.get("address"),
+                    interest_type=a.get("interest_type"),
+                )
+            )
+        elif isinstance(a, AdditionalInterest):
+            policy.additional_interests.append(a)
+
+    return policy
+
+
+def create_policy_instance(extraction_result: dict) -> Policy:
+    """Create a transient Policy object from extraction data."""
+    normalized = normalize_policy_data(extraction_result)
+
+    flat_data = normalized["policy"].copy()
+    flat_data["vehicles"] = normalized["vehicles"]
+    flat_data["coverages"] = normalized["coverages"]
+    flat_data["drivers"] = normalized["drivers"]
+    flat_data["additional_interests"] = normalized["additional_interests"]
+    if normalized.get("policy_data_source"):
+        flat_data["policy_data_source"] = normalized["policy_data_source"]
+    if normalized.get("extraction_extras"):
+        flat_data["extraction_extras"] = normalized["extraction_extras"]
+
+    return create_policy_from_dict(flat_data)

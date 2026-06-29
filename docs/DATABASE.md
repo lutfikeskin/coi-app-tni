@@ -22,9 +22,13 @@ Audit metadata must never contain OAuth credentials, API keys, generated files, 
 
 The default audit retention is 365 days and can be changed with `AUDIT_RETENTION_DAYS`. Cleanup is independent from telemetry retention. Unified backup format v2 includes audit events, deduplicates them by UUID, and remaps actors by normalized email. Version-1 bundles remain importable.
 
+## Telemetry retention
+
+Operational `app_events` and `api_usage` rows use a default 90-day retention window. `RuntimeSettings.event_retention_days` (and auto-purge in admin settings) resolve the retention period in this order: `EVENT_RETENTION_DAYS` if set, else `APP_EVENT_RETENTION_DAYS`, else the module default (90). `EVENT_RETENTION_DAYS` is the canonical name for new deployments; `APP_EVENT_RETENTION_DAYS` remains supported for existing Streamlit Cloud secrets.
+
 ## Coverage limit migration (integer-backed coverages)
 
-Policy-level string limit columns (`liability_limit`, `cargo_limit`, etc.) were removed from the `policies` model. Canonical limit amounts live as integers on `coverages` rows; UI and COI format at display time. Non-numeric values such as Med Pay **Included** use `coverages.limit_descriptor`.
+Policy-level string limit columns (`liability_limit`, `cargo_limit`, etc.) were removed from the `policies` model. Canonical limit amounts live as integers on `coverages` rows; UI and COI format at display time via `core/policy_limits.py`. Extraction assembly also derives flat `policy.*` limit display strings from `coverages[]` when present so review JSON matches DB/COI output. Non-numeric values such as Med Pay **Included** use `coverages.limit_descriptor`.
 
 **Deploy order (required for existing Streamlit Cloud databases):**
 

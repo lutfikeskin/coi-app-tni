@@ -9,6 +9,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from core.application.admin_operations import record_admin_operation
 from core.audit import AuditActor, AuditService
 from core.backup_bundle import (
     BackupImportResult,
@@ -16,7 +17,7 @@ from core.backup_bundle import (
     import_backup_bundle,
 )
 from core.db_import import DbImportPreview, MergeResult, merge_database_from_file, validate_sqlite_db
-from core.telemetry import TelemetryService, log_event
+from core.telemetry import TelemetryService
 from modules.coi.holders import (
     HolderMergeResult,
     export_coi_holders_bytes,
@@ -51,33 +52,33 @@ class BackupService:
         try:
             result = import_backup_bundle(self.target_engine, self.session, data)
         except Exception as exc:
-            self._record_audit("admin.backup_imported", "failure", {"reason": str(exc)})
-            self.telemetry.record_event(
-                "admin_app_backup_merge",
-                category="admin",
-                status="failure",
-                message=str(exc),
+            self._record_operation(
+                audit_action="admin.backup_imported",
+                audit_outcome="failure",
+                audit_metadata={"reason": str(exc)},
+                event_name="admin_app_backup_merge",
+                event_status="failure",
+                event_message=str(exc),
+                log_name="admin_app_backup_merge",
+                log_level="error",
+                log_status="failure",
+                log_message=str(exc),
             )
-            log_event("admin_app_backup_merge", level="error", status="failure", message=str(exc))
             raise
 
-        self._record_audit(
-            "admin.backup_imported",
-            "success",
-            {
+        self._record_operation(
+            audit_action="admin.backup_imported",
+            audit_outcome="success",
+            audit_metadata={
                 "source": "unified_backup",
                 "imported_policies": result.database.imported_policies,
                 "imported_customers": result.database.imported_customers,
                 "imported_holders": result.holders.imported,
                 "imported_audit_events": result.telemetry.imported_audit_events,
             },
-        )
-        self.telemetry.record_event(
-            "admin_app_backup_merge",
-            category="admin",
-            status="success",
-            count_value=result.database.imported_policies,
-            metadata={
+            event_name="admin_app_backup_merge",
+            event_count=result.database.imported_policies,
+            event_metadata={
                 "imported_customers": result.database.imported_customers,
                 "imported_holders": result.holders.imported,
                 "imported_app_events": result.telemetry.imported_app_events,
@@ -87,11 +88,8 @@ class BackupService:
                 "skipped_app_event_duplicates": result.telemetry.skipped_app_events,
                 "skipped_api_usage_duplicates": result.telemetry.skipped_api_usage,
             },
-        )
-        log_event(
-            "admin_app_backup_merge",
-            status="success",
-            metadata={
+            log_name="admin_app_backup_merge",
+            log_metadata={
                 "imported_policies": result.database.imported_policies,
                 "imported_holders": result.holders.imported,
                 "imported_app_events": result.telemetry.imported_app_events,
@@ -110,46 +108,43 @@ class BackupService:
                 lambda path: merge_database_from_file(self.target_engine, path),
             )
         except Exception as exc:
-            self._record_audit("admin.database_imported", "failure", {"reason": str(exc)})
-            self.telemetry.record_event(
-                "admin_database_merge",
-                category="admin",
-                status="failure",
-                message=str(exc),
-                metadata={"action": "merge"},
+            self._record_operation(
+                audit_action="admin.database_imported",
+                audit_outcome="failure",
+                audit_metadata={"reason": str(exc)},
+                event_name="admin_database_merge",
+                event_status="failure",
+                event_message=str(exc),
+                event_metadata={"action": "merge"},
+                log_name="admin_database_merge",
+                log_level="error",
+                log_status="failure",
+                log_message=str(exc),
             )
-            log_event("admin_database_merge", level="error", status="failure", message=str(exc))
             raise
 
-        self.telemetry.record_event(
-            "admin_database_merge",
-            category="admin",
-            status="success",
-            count_value=result.imported_policies,
-            metadata={
+        self._record_operation(
+            audit_action="admin.database_imported",
+            audit_outcome="success",
+            audit_metadata={
+                "source": "database_backup",
+                "imported_policies": result.imported_policies,
+                "imported_customers": result.imported_customers,
+            },
+            event_name="admin_database_merge",
+            event_count=result.imported_policies,
+            event_metadata={
                 "skipped_duplicates": result.skipped_duplicates,
                 "imported_customers": result.imported_customers,
                 "imported_relationships": result.imported_relationships,
                 "error_count": len(result.errors or []),
             },
-        )
-        log_event(
-            "admin_database_merge",
-            status="success",
-            metadata={
+            log_name="admin_database_merge",
+            log_metadata={
                 "imported_policies": result.imported_policies,
                 "skipped_duplicates": result.skipped_duplicates,
                 "imported_customers": result.imported_customers,
                 "imported_relationships": result.imported_relationships,
-            },
-        )
-        self._record_audit(
-            "admin.database_imported",
-            "success",
-            {
-                "source": "database_backup",
-                "imported_policies": result.imported_policies,
-                "imported_customers": result.imported_customers,
             },
         )
         return result
@@ -161,38 +156,35 @@ class BackupService:
         try:
             result = merge_coi_holders_from_bytes(data)
         except Exception as exc:
-            self._record_audit("admin.holder_imported", "failure", {"reason": str(exc)})
-            self.telemetry.record_event(
-                "admin_holder_library_merge",
-                category="admin",
-                status="failure",
-                message=str(exc),
+            self._record_operation(
+                audit_action="admin.holder_imported",
+                audit_outcome="failure",
+                audit_metadata={"reason": str(exc)},
+                event_name="admin_holder_library_merge",
+                event_status="failure",
+                event_message=str(exc),
+                log_name="admin_holder_library_merge",
+                log_level="error",
+                log_status="failure",
+                log_message=str(exc),
             )
-            log_event("admin_holder_library_merge", level="error", status="failure", message=str(exc))
             raise
 
-        self.telemetry.record_event(
-            "admin_holder_library_merge",
-            category="admin",
-            status="success",
-            count_value=result.imported,
-            metadata={
+        self._record_operation(
+            audit_action="admin.holder_imported",
+            audit_outcome="success",
+            audit_metadata={"source": "holder_library", "imported_holders": result.imported},
+            event_name="admin_holder_library_merge",
+            event_count=result.imported,
+            event_metadata={
                 "skipped_duplicates": result.skipped_duplicates,
                 "error_count": len(result.errors or []),
             },
-        )
-        log_event(
-            "admin_holder_library_merge",
-            status="success",
-            metadata={
+            log_name="admin_holder_library_merge",
+            log_metadata={
                 "imported": result.imported,
                 "skipped_duplicates": result.skipped_duplicates,
             },
-        )
-        self._record_audit(
-            "admin.holder_imported",
-            "success",
-            {"source": "holder_library", "imported_holders": result.imported},
         )
         return result
 
@@ -208,30 +200,25 @@ class BackupService:
         outcome: str = "success",
         metadata: dict[str, Any] | None = None,
     ) -> None:
-        self._record_audit(action, outcome, metadata)
+        self._record_operation(
+            audit_action=action,
+            audit_outcome=outcome,
+            audit_metadata=metadata,
+        )
 
     def record_holder_reload(self) -> None:
-        self.telemetry.record_event(
-            "admin_holder_library_reload",
-            category="admin",
-            status="success",
+        self._record_operation(
+            event_name="admin_holder_library_reload",
+            log_name="admin_holder_library_reload",
         )
-        log_event("admin_holder_library_reload", status="success")
 
-    def _record_audit(
-        self,
-        action: str,
-        outcome: str,
-        metadata: dict[str, Any] | None = None,
-    ) -> None:
-        self.audit.record(
-            action,
-            category="admin",
-            outcome=outcome,
+    def _record_operation(self, **kwargs: Any) -> None:
+        record_admin_operation(
+            self.session,
+            audit=self.audit,
+            telemetry=self.telemetry,
             actor=self.actor,
-            object_type="backup",
-            object_id="application",
-            metadata=metadata,
+            **kwargs,
         )
 
     @staticmethod

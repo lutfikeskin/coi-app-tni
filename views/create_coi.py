@@ -45,6 +45,14 @@ from core.gmail_credentials import (
     GmailCredentialService,
 )
 from modules.coi import COIGenerator, append_coi_holder, load_coi_holders
+from modules.coi.constants import (
+    GL_CUSTOM_FIELD_SPECS,
+    GL_LIMITS_DEFAULT,
+    GL_LIMITS_OPTION_1M,
+    GL_LIMITS_OPTION_2M,
+    GL_LIMITS_OPTIONS,
+    GL_PRESET_AGGREGATE,
+)
 from modules.coi.holders import COIHolderError
 from utils.naic_utils import resolve_naic_number
 from utils.vehicle_utils import get_vehicle_model_for_display
@@ -65,25 +73,6 @@ def _reset_coi_holder_session():
             del st.session_state[k]
 
 
-GL_LIMITS_OPTION_1M = "$1,000,000"
-GL_LIMITS_OPTION_2M = "$2,000,000"
-GL_LIMITS_OPTIONS = (GL_LIMITS_OPTION_1M, GL_LIMITS_OPTION_2M, "Custom")
-GL_PRESET_AGGREGATE = {
-    GL_LIMITS_OPTION_1M: "$1,000,000",
-    GL_LIMITS_OPTION_2M: "$2,000,000",
-}
-GL_OCCURRENCE_PRESET = "$1,000,000"
-GL_LIMITS_DEFAULT = GL_LIMITS_OPTION_2M
-GL_FIRE_DEFAULT = "$100,000"
-GL_MED_DEFAULT = "$5,000"
-GL_CUSTOM_FIELD_SPECS = (
-    ("occ", "gl_occurrence_limit", "Each Occurrence", GL_OCCURRENCE_PRESET),
-    ("fire", "gl_fire_damage_limit", "Damage to Rented Premises", GL_FIRE_DEFAULT),
-    ("med", "gl_med_exp_limit", "Med Exp", GL_MED_DEFAULT),
-    ("personal", "gl_personal_adv_limit", "Personal & Adv Injury", GL_OCCURRENCE_PRESET),
-    ("agg", "gl_general_aggregate", "General Aggregate", GL_PRESET_AGGREGATE[GL_LIMITS_OPTION_2M]),
-    ("products", "gl_products_aggregate", "Products – Comp/OP Agg", GL_PRESET_AGGREGATE[GL_LIMITS_OPTION_2M]),
-)
 COI_TYPE_OPTIONS = ("Additional Insured", "Certificate Holder", "Lienholder")
 LIENHOLDER_HOLDER_PLACEHOLDER = "[Certificate Holder Name]"
 GMAIL_COMPOSE_URL_WARNING = (

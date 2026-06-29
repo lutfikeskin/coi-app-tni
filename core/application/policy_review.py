@@ -9,13 +9,9 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from core.audit import AuditActor
-from core.application.policy_services import ACCOUNT_TYPE_BY_POLICY, PolicyPersistenceService
-
-
-EXISTING_POLICY_STATUSES = {
-    "exact_policy_match",
-    "exact_number_carrier_conflict",
-}
+from core.application.policy_normalization import EXISTING_POLICY_STATUSES
+from core.application.policy_persistence import PolicyPersistenceService
+from core.application.policy_query import PolicyQueryService
 
 
 @dataclass(frozen=True)
@@ -24,8 +20,6 @@ class PolicyReviewPreview:
     diff_preview: dict[str, Any] | None
     has_existing_policy: bool
     duplicate_action: str
-    primary_label: str
-    next_label: str
 
 
 @dataclass(frozen=True)
@@ -62,7 +56,7 @@ class PolicyBatchSaveResult:
             parts.append(f"**{self.updated_count}** existing {label} updated")
         if self.skipped_count:
             parts.append(f"**{self.skipped_count}** skipped or routed to review")
-        return " * ".join(parts) if parts else "No changes made."
+        return " • ".join(parts) if parts else "No changes made."
 
 
 class PolicyReviewService:
@@ -71,16 +65,17 @@ class PolicyReviewService:
     def __init__(self, session: Session, actor: AuditActor | None = None):
         self.session = session
         self.actor = actor
+        self.queries = PolicyQueryService(session, actor=actor)
         self.persistence = PolicyPersistenceService(session, actor=actor)
 
     def preview(self, extraction_result: dict[str, Any]) -> PolicyReviewPreview:
-        duplicate_info = self.persistence.detect_duplicate_for_extraction(extraction_result)
+        duplicate_info = self.queries.detect_duplicate_for_extraction(extraction_result)
         diff_preview = None
         existing_id = duplicate_info.get("existing_policy_id")
         if existing_id:
-            existing_policy = self.persistence.get_policy_by_id(existing_id)
+            existing_policy = self.queries.get_policy_by_id(existing_id)
             if existing_policy:
-                diff_preview = self.persistence.preview_update_from_extraction(
+                diff_preview = self.queries.preview_update_from_extraction(
                     existing_policy,
                     extraction_result,
                 )
@@ -92,8 +87,6 @@ class PolicyReviewService:
             diff_preview=diff_preview,
             has_existing_policy=has_existing_policy,
             duplicate_action="update_existing" if has_existing_policy else "create_new",
-            primary_label="Update Current Policy" if has_existing_policy else "Create New Policy",
-            next_label="Update & Next" if has_existing_policy else "Create & Next",
         )
 
     def save_reviewed(
@@ -115,38 +108,9 @@ class PolicyReviewService:
             updated_existing=bool(has_existing_policy and success),
         )
 
-    def save_with_relationship(
-        self,
-        extraction_result: dict[str, Any],
-        related_policy_id: int,
-        relationship_type: str,
-    ) -> tuple[bool, str]:
-        return self.persistence.save_with_relationship(
-            copy.deepcopy(extraction_result),
-            related_policy_id,
-            relationship_type,
-        )
-
     def save_manual_policy(self, policy_payload: dict[str, Any]) -> tuple[bool, str]:
         policy = self.persistence.create_policy_from_dict(copy.deepcopy(policy_payload))
         return self.persistence.save_policy_object(policy)
-
-    def save_endorsement(self, payload: dict[str, Any]) -> tuple[bool, str]:
-        return self.persistence.save_policy_from_extraction(copy.deepcopy(payload))
-
-    def search_policies(self, term: str | None = None, *, limit: int = 100, offset: int = 0):
-        return self.persistence.search_policies(term, limit=limit, offset=offset)
-
-    def get_policy_by_number(self, policy_number: str):
-        return self.persistence.get_policy_by_number(policy_number)
-
-    @classmethod
-    def completeness_score(cls, policy_data: dict[str, Any], document_type: str | None) -> dict[str, Any]:
-        return PolicyPersistenceService.compute_completeness_score(policy_data, document_type)
-
-    @staticmethod
-    def account_type_for_policy_type(policy_type: str) -> str:
-        return ACCOUNT_TYPE_BY_POLICY.get(policy_type, "Commercial")
 
     def save_extracted_batch(self, items: list[dict[str, Any]]) -> PolicyBatchSaveResult:
         processed_count = 0
@@ -168,7 +132,7 @@ class PolicyReviewService:
                 )
                 continue
 
-            duplicate_info = self.persistence.detect_duplicate_for_extraction(data)
+            duplicate_info = self.queries.detect_duplicate_for_extraction(data)
             if duplicate_info.get("status") == "exact_number_carrier_conflict":
                 review_items.append(item)
                 skipped_count += 1

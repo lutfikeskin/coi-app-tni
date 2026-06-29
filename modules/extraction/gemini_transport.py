@@ -10,7 +10,7 @@ from google.genai import types
 from core.constants import DEFAULT_DAILY_BUDGET
 from core.logger import logger
 from core.telemetry import TelemetryService, log_event, new_correlation_id
-from core.services import UsageService
+from core.application.usage_service import UsageService
 
 from .extraction_local_cache import ExtractionCache
 

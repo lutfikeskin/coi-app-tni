@@ -18,7 +18,7 @@ from core.app_auth import (
 from core.audit import AuditActor, AuditService
 from core.database import AppUser
 from core.platform.config import RuntimeSettings
-from core.services import UsageService
+from core.application.usage_service import UsageService
 from core.telemetry import TelemetryService, log_event
 
 
@@ -99,8 +99,26 @@ class AdminService:
             admin_actor=admin_actor,
         )
 
+    def _can_administer_users(self, admin_email: str) -> bool:
+        normalized = (admin_email or "").strip().lower()
+        if normalized in self.settings.admin_emails:
+            return True
+        if self.actor and self.actor.role == "admin":
+            return (self.actor.email or "").strip().lower() == normalized
+        admin_user = (
+            self.session.query(AppUser)
+            .filter(AppUser.email == normalized)
+            .one_or_none()
+        )
+        return (
+            admin_user is not None
+            and admin_user.role == "admin"
+            and admin_user.status == "approved"
+        )
+
     def approve_app_user(self, user_id: int, admin_email: str) -> AdminActionResult:
-        overview = self.user_approval_overview(admin_email)
+        if not self._can_administer_users(admin_email):
+            return AdminActionResult(False, "Only configured admins can approve users.")
         user = self.session.query(AppUser).filter(AppUser.id == user_id).one()
         previous_status = user.status
         approved = approve_user(
@@ -112,7 +130,7 @@ class AdminService:
             "admin.user_approved",
             category="users",
             outcome="success",
-            actor=overview.admin_actor,
+            actor=self.actor,
             object_type="app_user",
             object_id=approved.id,
             metadata={"previous_status": previous_status, "status": "approved"},
@@ -124,7 +142,8 @@ class AdminService:
         )
 
     def deny_app_user(self, user_id: int, admin_email: str) -> AdminActionResult:
-        overview = self.user_approval_overview(admin_email)
+        if not self._can_administer_users(admin_email):
+            return AdminActionResult(False, "Only configured admins can deny users.")
         user = self.session.query(AppUser).filter(AppUser.id == user_id).one()
         previous_status = user.status
         denied = deny_user(
@@ -136,7 +155,7 @@ class AdminService:
             "admin.user_denied",
             category="users",
             outcome="success",
-            actor=overview.admin_actor,
+            actor=self.actor,
             object_type="app_user",
             object_id=denied.id,
             metadata={"previous_status": previous_status, "status": "denied"},

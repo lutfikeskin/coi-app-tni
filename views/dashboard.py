@@ -1,6 +1,7 @@
 import streamlit as st
 import pandas as pd
 from core.database import get_session
+from core.audit import current_audit_actor
 from views.edit_dialog import edit_policy_dialog
 from core.constants import (
     DEFAULT_DAILY_BUDGET,
@@ -12,7 +13,10 @@ from datetime import date
 
 def page_dashboard(app_runtime):
     session = get_session(st.session_state.db_engine)
-    service = app_runtime.portfolio(session)
+    actor = current_audit_actor(st.session_state)
+    service = app_runtime.portfolio(session, actor=actor)
+    query = app_runtime.policy_queries(session)
+    persistence = app_runtime.policy_persistence(session, actor=actor)
     
     try:
         dashboard = service.dashboard()
@@ -42,6 +46,12 @@ def page_dashboard(app_runtime):
             st.metric("Total Vehicles", total_vehicles)
         with m_col3:
             st.metric("Total Premium", f"${total_premium:,.2f}")
+
+        spend_col1, spend_col2 = st.columns(2)
+        with spend_col1:
+            st.metric("Today's API Spend", f"${daily_spend:.4f}")
+        with spend_col2:
+            st.metric("Daily Budget", f"${budget_limit:.2f}")
 
         expiring_30 = dashboard.expiring_soon
         expiring_31_60 = dashboard.expiring_later
@@ -159,7 +169,7 @@ def page_dashboard(app_runtime):
                     placeholder="Type to search…",
                 )
                 term_l = q_lookup.strip() or None
-                policies_l = service.search_policies(term_l, limit=POLICY_SEARCH_PAGE_LIMIT)
+                policies_l = query.search_policies(term_l, limit=POLICY_SEARCH_PAGE_LIMIT)
                 if not policies_l:
                     st.caption("No matches.")
                 else:
@@ -173,7 +183,7 @@ def page_dashboard(app_runtime):
                     if selected_p_key:
                         st.caption(f"Showing up to {POLICY_SEARCH_PAGE_LIMIT} recently modified matches.")
                         if st.button("Edit Policy", type="primary", width="stretch"):
-                            edit_policy_dialog(policy_map[selected_p_key], service)
+                            edit_policy_dialog(policy_map[selected_p_key], persistence)
                         if st.button("Open in Create COI", width="stretch"):
                             st.session_state["nav_request"] = "Create COI"
                             st.session_state["coi_policy_id"] = policy_map[selected_p_key].id

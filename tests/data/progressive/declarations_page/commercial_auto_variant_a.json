@@ -5,6 +5,25 @@
     "policy_type": "commercial_auto",
     "layout_fingerprint": "5cc4c030e8c72d4338c303e91e343dffefd5666d35b4a625842e4dd6abfe5818",
     "state": "MA",
+    "compare_mode": "structured",
+    "required_coverages": [
+      "AUTO_LIAB_PD",
+      "AUTO_LIAB_CSL",
+      "UM_CSL",
+      "UIM_CSL",
+      "MED_PAY",
+      "COMP",
+      "COLL",
+      "RENTAL",
+      "CARGO_LEGAL_LIAB"
+    ],
+    "optional_coverages": [
+      "PIP"
+    ],
+    "identity_required": [
+      "COMP",
+      "COLL"
+    ],
     "covers_variants": [
       "single vehicle",
       "baseline variant"
@@ -34,20 +53,20 @@
     "premium_confidence": "high",
     "financial_responsibility_name": "null",
     "state": "MA",
-    "liability_limit": "1,000,000 CSL",
+    "liability_limit": null,
     "liability_limit_confidence": "high",
-    "cargo_limit": "$100,000",
+    "cargo_limit": null,
     "cargo_limit_confidence": "high",
     "mcs90_noted": "null",
     "motor_carrier_id": "null",
     "dot_number": "null",
     "drive_other_car_note": "null",
-    "cargo_deductible": "1000",
-    "um_uim_limit": "100,000 CSL",
-    "med_pay_limit": "1,000",
+    "cargo_deductible": null,
+    "um_uim_limit": null,
+    "med_pay_limit": null,
     "pip_limit": null,
-    "comp_deductible": "1000",
-    "coll_deductible": "1000",
+    "comp_deductible": null,
+    "coll_deductible": null,
     "has_auto_liability": true,
     "has_general_liability": false,
     "has_full_collision": true

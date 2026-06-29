@@ -4,6 +4,7 @@ from datetime import date
 from core.audit import AuditService, current_audit_actor
 from core.database import Customer, CustomerEntity, Policy, get_session
 from core.customer_resolver import CustomerResolver
+from core.application.policy_service_support import compute_completeness_score
 from utils.exporter import create_excel_report
 
 from core.policy_limits import format_policy_limits, resolve_policy_limits, numeric_limit_amount
@@ -269,7 +270,7 @@ def render_customer_row(customer, session):
 
 def render_customers_view(session, app_runtime):
     st.subheader("👥 Customer Portfolio")
-    service = app_runtime.portfolio(session, actor=current_audit_actor(st.session_state))
+    query = app_runtime.policy_queries(session)
     col_search, col_filter = st.columns([3, 1])
     with col_search:
         search = st.text_input("🔍 Search by name or business", key="customer_search")
@@ -302,8 +303,8 @@ def render_customers_view(session, app_runtime):
         st.session_state[last_search_key] = search_lower
         st.session_state[last_filter_key] = orphan_filter
 
-    total_customers = service.count_customers(search_lower or None, orphan_filter=orphan_filter)
-    customers = service.search_customers(
+    total_customers = query.count_customers(search_lower or None, orphan_filter=orphan_filter)
+    customers = query.search_customers(
         search_lower or None,
         orphan_filter=orphan_filter,
         offset=st.session_state[page_key] * CUSTOMER_PAGE_SIZE,
@@ -335,15 +336,15 @@ def render_customers_view(session, app_runtime):
         render_customer_row(customer, session)
 
 
-def render_related_section(policy, service):
-    relationships = service.get_policy_relationships(policy.id)
+def render_related_section(policy, query):
+    relationships = query.get_policy_relationships(policy.id)
     if not relationships:
         return
 
     st.markdown("#### Related Policies")
     for rel in relationships:
         other_id = rel.related_policy_id if rel.policy_id == policy.id else rel.policy_id
-        other = service.get_policy(other_id)
+        other = query.get_policy_by_id(other_id)
         if not other:
             continue
         icon = RELATIONSHIP_DISPLAY.get(rel.relationship_type, ("🔗", "Related"))[0]
@@ -364,12 +365,14 @@ def _render_policies_tab(app_runtime):
 @st.fragment
 def _policy_database_workspace(app_runtime):
     session = get_session(st.session_state.db_engine)
-    service = app_runtime.portfolio(session, actor=current_audit_actor(st.session_state))
+    actor = current_audit_actor(st.session_state)
+    query = app_runtime.policy_queries(session)
+    persistence = app_runtime.policy_persistence(session, actor=actor)
     
     try:
-        selection = render_policy_search_selectbox(service, key="db_policy_search")
+        selection = render_policy_search_selectbox(query, key="db_policy_search")
         result = bounded_policy_search(
-            service,
+            query,
             selection.term,
             focus_policy_id=selection.policy_id,
             limit=POLICY_SEARCH_PAGE_LIMIT,
@@ -389,7 +392,7 @@ def _policy_database_workspace(app_runtime):
 
         data_list, export_data = _build_policy_table_rows(
             policies,
-            service.policy_completeness,
+            compute_completeness_score,
         )
 
         if not data_list:
@@ -497,7 +500,7 @@ def _policy_database_workspace(app_runtime):
                             type="primary",
                             width="stretch",
                         ):
-                            edit_policy_dialog(target_pol, service)
+                            edit_policy_dialog(target_pol, persistence)
                     with b2:
                         if st.button("📄 Open in Create COI", width="stretch"):
                             st.session_state["nav_request"] = "Create COI"
@@ -521,14 +524,14 @@ def _policy_database_workspace(app_runtime):
                         st.dataframe(pd.DataFrame(end_rows), hide_index=True, width="stretch")
                     else:
                         st.caption("No endorsements linked to this policy yet.")
-                    render_related_section(target_pol, service)
+                    render_related_section(target_pol, query)
             else:
                 st.button("✏️ Select a policy above to edit", disabled=True, width="stretch")
 
         if not selection.term:
             st.divider()
             with st.expander("🗑️ Danger Zone: Delete Policies"):
-                del_candidates = service.search_policies(None, limit=POLICY_DELETE_CANDIDATE_LIMIT)
+                del_candidates = query.search_policies(None, limit=POLICY_DELETE_CANDIDATE_LIMIT)
                 policy_map_del = {
                     f"{p.policy_number} | {p.insured_name}": p for p in del_candidates
                 }
@@ -565,7 +568,7 @@ def _policy_database_workspace(app_runtime):
                     cleanup_retained = []
                     for k in selected_to_delete:
                         pol = policy_map_del[k]
-                        result = service.delete_policy(pol)
+                        result = persistence.delete_policy(pol)
                         cleanup = result.get("customer_cleanup", {})
                         customer_name = cleanup.get("customer_name")
                         if cleanup.get("deleted") and customer_name:

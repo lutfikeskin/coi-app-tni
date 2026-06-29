@@ -71,6 +71,7 @@ When changing any row below, also update the listed downstream files.
 | `core/services.py` (save flow) | Both new-save **and** update-save branches |
 | Policy recency/search | `core/policy_search.py`, `core/constants.py`, `views/policy_search_ui.py`, `views/coi/policy_picker.py`, `views/create_coi.py`, `views/database_page.py`, `views/dashboard.py`, `tests/test_policy_search*.py`, [`docs/DATABASE.md`](docs/DATABASE.md) |
 | `core/coverage_persistence.py` / `core/coi_payload.py` / `core/policy_limits.py` | `services.py` save flow, `views/process_policies.py`, `views/edit_dialog.py`, `reporting/acord_view.py`, `scripts/migrate_policy_limits_to_coverages.py`, `tests/test_coverage_persistence.py`, `tests/test_policy_limits.py`, [`docs/DATABASE.md`](docs/DATABASE.md) |
+| `core/extraction_canonical.py` / `core/extraction_compare.py` | `extraction_assembly.py`, `cache_version.py`, `tests/test_accuracy.py`, `tests/test_extraction_canonical.py`, Progressive goldens, [`docs/EXTRACTION.md`](docs/EXTRACTION.md) |
 | `core/document_taxonomy.py` | `prompts.py` classification prompt, `accuracy_config.py` |
 | Customer model fields | `customer_resolver.py`, UI display, `services.py` save flow |
 | `core/telemetry.py` / `AppEvent` | `views/telemetry.py`, `app.py` retention controls, `gemini_transport.py` `log_event` payloads, `tests/test_telemetry.py` |
@@ -81,6 +82,12 @@ When changing any row below, also update the listed downstream files.
 | `modules/coi/holders.py` | `views/create_coi.py`, `data/coi_holders.json`, `tests/test_coi_holders.py` |
 | `utils/naic_utils.py` | `core/services.py`, `core/coi_payload.py`, `views/process_policies.py`, `views/create_coi.py`, `utils/exporter.py`, `tests/test_naic_utils.py`, `tests/test_policy_update_diff.py`, [`docs/DATABASE.md`](docs/DATABASE.md), [`docs/TODO.md`](docs/TODO.md) |
 | `utils/vehicle_utils.py` (VIN contract) | `core/coverage_persistence.py`, `extraction_assembly.py`, `utils/vehicle_display.py`, `views/create_coi.py`, `tests/test_vehicle_utils.py`, `tests/test_coverage_persistence.py`, [`docs/TODO.md`](docs/TODO.md) |
+| `core/application/policy_query.py` / `policy_persistence.py` / `policy_factory.py` / `policy_service_support.py` | `policy_services.py` shim, `core/services.py` facade, `AppRuntime` factories, `policy_review.py`, `portfolio.py`, `views/database_page.py`, `views/process_policies.py`, `tests/test_application_services.py`, `tests/test_policy_search*.py` |
+| `core/application/policy_normalization.py` | `policy_persistence.py`, `policy_factory.py`, `core/services.py`, `policy_review.py`, [`docs/DATABASE.md`](docs/DATABASE.md) retention env names |
+| `core/application/protocols.py` | `core/policy_search.py`, `views/policy_search_ui.py`, `views/edit_dialog.py` |
+| `core/application/usage_service.py` | `core/services.py` re-export, `portfolio.py`, `admin_service.py`, `gemini_transport.py` callers, `app.py` sidebar spend |
+| `modules/coi/constants.py` | `coi_workflow.py`, `views/create_coi.py` |
+| `core/application/admin_operations.py` | `backup_service.py`, `admin_service.py` purge paths |
 
 **When to update this file:** Add or change blast-radius rows when new cross-module dependencies are discovered. Chronological feature notes belong in [`docs/HANDOFF_2026-06.md`](docs/HANDOFF_2026-06.md) or [`docs/TODO.md`](docs/TODO.md), not here.
 

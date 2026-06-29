@@ -1,6 +1,8 @@
 """Build validated extraction payload returned to callers."""
 
+from core.extraction_canonical import bind_single_vehicle_coverage_vins
 from core.logger import logger
+from core.policy_limits import apply_derived_limit_display
 from core.coverage_ontology import (
     is_coverage_allowed_for_policy_type,
     validate_coverage,
@@ -185,6 +187,9 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
             })
 
     enrich_statutory_policy_display(final)
+
+    bind_single_vehicle_coverage_vins(final["coverages"], final["vehicles"])
+    apply_derived_limit_display(final["policy"], final["coverages"])
 
     final["audits"]["premium"] = audit_premium_vs_fleet(
         premium_str=final["policy"].get("premium"),

@@ -7,9 +7,9 @@ from typing import Any
 
 import streamlit as st
 
+from core.application.protocols import PolicyQueryPort
 from core.constants import POLICY_SEARCH_PAGE_LIMIT
 from core.policy_search import PolicySearchSelection
-from core.services import PolicyService
 
 _POLICY_SEARCH_LABEL = "Search by Policy # or Insured Name"
 _POLICY_SEARCH_PLACEHOLDER = "Type a policy number or insured name…"
@@ -63,7 +63,7 @@ def _build_policy_option_maps(
 
 
 def _load_policy_select_options(
-    service: PolicyService,
+    service: PolicyQueryPort,
     *,
     focus_policy_id: int | None = None,
 ) -> tuple[list[str], dict[str, Any], dict[int, Any]]:
@@ -93,7 +93,7 @@ def _parse_disambiguated_policy_id(option: str) -> int | None:
 
 
 def resolve_policy_search_selection(
-    service: PolicyService,
+    service: PolicyQueryPort,
     selected: object | None,
     policies_by_option: dict[str, Any],
     policies_by_id: dict[int, Any],
@@ -115,7 +115,7 @@ def resolve_policy_search_selection(
 
 
 def option_value_for_policy_id(
-    service: PolicyService,
+    service: PolicyQueryPort,
     policies_by_option: dict[str, Any],
     policies_by_id: dict[int, Any],
     policy_id: int,
@@ -135,7 +135,7 @@ def init_policy_search_widget_state(
     *,
     key: str,
     session_state,
-    service: PolicyService,
+    service: PolicyQueryPort,
     default_policy_id: int | None,
     focus_policy_id: int | None = None,
 ) -> None:
@@ -159,7 +159,7 @@ def init_policy_search_widget_state(
 
 
 def render_policy_search_selectbox(
-    service: PolicyService,
+    service: PolicyQueryPort,
     *,
     key: str,
     focus_policy_id: int | None = None,

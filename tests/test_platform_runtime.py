@@ -35,6 +35,11 @@ def test_runtime_settings_parse_env_values():
     assert settings.event_retention_days == 7
 
 
+def test_runtime_settings_falls_back_to_app_event_retention_days():
+    settings = RuntimeSettings.from_env({"APP_EVENT_RETENTION_DAYS": "45"})
+    assert settings.event_retention_days == 45
+
+
 def test_runtime_session_scope_commits_and_closes():
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)

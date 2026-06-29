@@ -1,7 +1,8 @@
-"""Auto-derived extraction cache version (prompt + schema hash)."""
+"""Auto-derived extraction cache version (prompt + schema + assembly hash)."""
 
 import hashlib
 import json
+from pathlib import Path
 from typing import Tuple
 
 from core.logger import logger
@@ -24,6 +25,20 @@ POLICY_TYPE_ENUM: Tuple[str, ...] = tuple(
     CLASSIFICATION_SCHEMA["properties"]["policy_type"]["enum"]
 )
 
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_ASSEMBLY_HASH_FILES = (
+    Path(__file__).resolve().parent / "extraction_assembly.py",
+    Path(__file__).resolve().parent / "coverage_backfill.py",
+    _REPO_ROOT / "core" / "coverage_normalization.py",
+    _REPO_ROOT / "core" / "policy_limits.py",
+    _REPO_ROOT / "core" / "extraction_canonical.py",
+)
+
+
+def _assembly_content_hash() -> str:
+    content = "".join(path.read_text(encoding="utf-8") for path in _ASSEMBLY_HASH_FILES)
+    return hashlib.md5(content.encode()).hexdigest()[:8]
+
 
 def _compute_cache_version() -> str:
     full_prompt_variants = "".join(
@@ -43,6 +58,7 @@ def _compute_cache_version() -> str:
         + json.dumps(PERSONAL_AUTO_POLICY_SCHEMA, sort_keys=True)
         + json.dumps(COI_SUMMARY_SCHEMA, sort_keys=True)
         + json.dumps(ENDORSEMENT_SCHEMA, sort_keys=True)
+        + _assembly_content_hash()
     )
     return hashlib.md5(content.encode()).hexdigest()[:8]
 
