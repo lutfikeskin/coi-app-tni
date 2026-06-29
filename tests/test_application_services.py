@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
+import pytest
+
 from core.application.admin_service import AdminService
+from core.application import backup_service as backup_service_module
+from core.application.backup_service import BackupService
 from core.application.coi_workflow import COIGenerationOptions, COIWorkflowService
 from core.application.context import RequestContext
 from core.application.policy_review import PolicyReviewService
@@ -12,7 +17,19 @@ from core.application.policy_services import PolicyPersistenceService, PolicyQue
 from core.application.portfolio import PortfolioService
 from core.application.telemetry_queries import TelemetryQueryService
 from core.audit import AuditActor
-from core.database import ApiUsage, AppEvent, Customer, CustomerEntity, Policy, Vehicle
+from core.backup_bundle import BackupBundleError
+from core.database import (
+    ApiUsage,
+    AppEvent,
+    AppUser,
+    AuditEvent,
+    Customer,
+    CustomerEntity,
+    Policy,
+    Vehicle,
+    get_session,
+    init_db,
+)
 from core.platform.streamlit_adapter import runtime_settings_from_streamlit
 from core.services import PolicyService
 
@@ -428,6 +445,136 @@ def test_admin_service_can_skip_empty_retention_audit(mock_db_session):
     assert result.success is True
     assert result.count == 0
     assert mock_db_session.query(AppEvent).count() == 0
+
+
+def test_admin_service_approves_denies_users_and_records_audit(mock_db_session):
+    admin = AppUser(email="owner@example.com", role="admin", status="approved")
+    pending = AppUser(email="pending@example.com", role="user", status="pending")
+    denied_candidate = AppUser(email="deny@example.com", role="user", status="pending")
+    mock_db_session.add_all([admin, pending, denied_candidate])
+    mock_db_session.commit()
+
+    service = AdminService(mock_db_session)
+    overview = service.user_approval_overview("owner@example.com")
+
+    assert {user.email for user in overview.pending} == {
+        "deny@example.com",
+        "pending@example.com",
+    }
+    assert overview.admin_actor.email == "owner@example.com"
+
+    approved = service.approve_app_user(pending.id, "owner@example.com")
+    denied = service.deny_app_user(denied_candidate.id, "owner@example.com")
+
+    assert approved.success is True
+    assert denied.success is True
+    assert pending.status == "approved"
+    assert denied_candidate.status == "denied"
+    actions = {
+        action
+        for (action,) in mock_db_session.query(AuditEvent.action).all()
+    }
+    assert {"admin.user_approved", "admin.user_denied"} <= actions
+
+
+def test_admin_service_records_api_key_update(mock_db_session):
+    actor = AuditActor(user_id=None, email="owner@example.com", role="admin")
+
+    result = AdminService(mock_db_session, actor=actor).record_api_key_updated()
+
+    event = mock_db_session.query(AuditEvent).filter_by(action="admin.api_key_updated").one()
+    assert result.success is True
+    assert event.actor_email == "owner@example.com"
+    assert event.object_id == "gemini_api_key"
+
+
+def test_audit_service_filter_options_and_export_recording(mock_db_session):
+    actor = AuditActor(user_id=None, email="auditor@example.com", role="admin")
+    service = AdminService(mock_db_session, actor=actor).audit
+    service.record(
+        "policy.saved",
+        category="policy",
+        outcome="success",
+        actor=actor,
+        object_type="policy",
+        object_id="P1",
+    )
+
+    options = service.filter_options()
+    service.record_export(actor=actor)
+    exported = service.export_sanitized(action="policy.saved")
+
+    assert options.actions == ["policy.saved"]
+    assert options.categories == ["policy"]
+    assert options.outcomes == ["success"]
+    assert options.users == ["auditor@example.com"]
+    assert options.object_types == ["policy"]
+    assert b"policy.saved" in exported
+    assert mock_db_session.query(AuditEvent).filter_by(action="audit.exported").count() == 1
+
+
+def _source_db_bytes(tmp_path, policy_number="OPS-IMPORT") -> bytes:
+    source_path = tmp_path / "source.db"
+    engine = init_db(str(source_path))
+    session = get_session(engine)
+    try:
+        customer = Customer(full_name="Operations Import")
+        session.add(customer)
+        session.flush()
+        session.add(
+            Policy(
+                customer_id=customer.id,
+                policy_number=policy_number,
+                insured_name="Operations Import",
+                carrier_name="Operations Carrier",
+                effective_date=date(2026, 1, 1),
+                expiration_date=date(2027, 1, 1),
+            )
+        )
+        session.commit()
+    finally:
+        session.close()
+        engine.dispose()
+    return source_path.read_bytes()
+
+
+def test_backup_service_previews_merges_database_bytes_and_cleans_temp(
+    mock_db_session,
+    tmp_path,
+    monkeypatch,
+):
+    created_paths: list[str] = []
+    real_mkstemp = backup_service_module.tempfile.mkstemp
+
+    def fake_mkstemp(*, suffix):
+        fd, path = real_mkstemp(suffix=suffix, dir=tmp_path)
+        created_paths.append(path)
+        return fd, path
+
+    monkeypatch.setattr(backup_service_module.tempfile, "mkstemp", fake_mkstemp)
+    service = BackupService(mock_db_session)
+    data = _source_db_bytes(tmp_path)
+
+    preview = service.preview_database_import(data)
+    result = service.merge_database_import(data)
+
+    assert preview.policy_count == 1
+    assert result.imported_policies == 1
+    assert mock_db_session.query(Policy).filter_by(policy_number="OPS-IMPORT").count() == 1
+    assert created_paths
+    assert all(not Path(path).exists() for path in created_paths)
+    assert mock_db_session.query(AppEvent).filter_by(event_name="admin_database_merge").count() == 1
+    assert mock_db_session.query(AuditEvent).filter_by(action="admin.database_imported").count() == 1
+
+
+def test_backup_service_unified_import_failure_records_audit_and_telemetry(mock_db_session):
+    service = BackupService(mock_db_session)
+
+    with pytest.raises(BackupBundleError):
+        service.import_unified_backup(b"not a zip")
+
+    assert mock_db_session.query(AuditEvent).filter_by(action="admin.backup_imported").count() == 1
+    assert mock_db_session.query(AppEvent).filter_by(event_name="admin_app_backup_merge").count() == 1
 
 
 def test_telemetry_query_service_builds_dashboard_counts(mock_db_session):

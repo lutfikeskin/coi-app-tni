@@ -3,42 +3,16 @@
 from __future__ import annotations
 
 import os
-import uuid
 from datetime import datetime
 
 import streamlit as st
 
-from core.backup_bundle import BackupBundleError, build_backup_bundle, import_backup_bundle
-from core.db_import import DbImportError, merge_database_from_file, validate_sqlite_db
-from core.telemetry import log_event
-from core.audit import AuditService, current_audit_actor
-from core.database import get_session
-from modules.coi.holders import (
-    COIHolderError,
-    export_coi_holders_bytes,
-    holder_library_path_display,
-    load_coi_holders,
-    merge_coi_holders_from_bytes,
-)
+from core.backup_bundle import BackupBundleError
+from core.db_import import DbImportError
+from modules.coi.holders import COIHolderError
 
 
-def _record_backup_audit(action: str, outcome: str, metadata: dict | None = None) -> None:
-    session = get_session(st.session_state.db_engine)
-    try:
-        AuditService(session).record(
-            action,
-            category="admin",
-            outcome=outcome,
-            actor=current_audit_actor(st.session_state),
-            object_type="backup",
-            object_id="application",
-            metadata=metadata,
-        )
-    finally:
-        session.close()
-
-
-def render_unified_backup_section(telemetry=None) -> None:
+def render_unified_backup_section(backup_service) -> None:
     st.caption(
         "One local backup file includes insurance_data.db, COI holder library, "
         "and telemetry tables. Import merges records back after restart or move."
@@ -46,7 +20,7 @@ def render_unified_backup_section(telemetry=None) -> None:
 
     if os.path.exists("insurance_data.db"):
         try:
-            backup_bytes = build_backup_bundle(telemetry.session if telemetry else None)
+            backup_bytes = backup_service.build_unified_backup()
             st.download_button(
                 "Backup app data (.zip)",
                 data=backup_bytes,
@@ -54,7 +28,7 @@ def render_unified_backup_section(telemetry=None) -> None:
                 mime="application/zip",
                 key="settings_unified_backup_download",
                 width="stretch",
-                on_click=_record_backup_audit,
+                on_click=backup_service.record_backup_export,
                 args=("admin.backup_exported", "success", {"source": "unified_backup"}),
             )
         except BackupBundleError as exc:
@@ -77,12 +51,8 @@ def render_unified_backup_section(telemetry=None) -> None:
         width="stretch",
     ):
         try:
-            result = import_backup_bundle(
-                st.session_state.db_engine,
-                telemetry.session,
-                uploaded_bundle.getvalue(),
-            )
-            st.session_state.coi_companies = load_coi_holders()
+            result = backup_service.import_unified_backup(uploaded_bundle.getvalue())
+            st.session_state.coi_companies = backup_service.load_holder_library()
             st.success(
                 "Imported backup: "
                 f"{result.database.imported_policies} policies, "
@@ -92,65 +62,19 @@ def render_unified_backup_section(telemetry=None) -> None:
                 f"{result.telemetry.imported_api_usage} API usage rows, "
                 f"{result.telemetry.imported_audit_events} audit events."
             )
-            _record_backup_audit(
-                "admin.backup_imported",
-                "success",
-                {
-                    "source": "unified_backup",
-                    "imported_policies": result.database.imported_policies,
-                    "imported_customers": result.database.imported_customers,
-                    "imported_holders": result.holders.imported,
-                    "imported_audit_events": result.telemetry.imported_audit_events,
-                },
-            )
             warnings = []
             warnings.extend(result.database.errors[:5])
             warnings.extend(result.holders.errors[:5])
             warnings.extend(result.telemetry.errors[:5])
             if warnings:
                 st.warning("\n".join(warnings[:10]))
-            telemetry.record_event(
-                "admin_app_backup_merge",
-                category="admin",
-                status="success",
-                count_value=result.database.imported_policies,
-                metadata={
-                    "imported_customers": result.database.imported_customers,
-                    "imported_holders": result.holders.imported,
-                    "imported_app_events": result.telemetry.imported_app_events,
-                    "imported_api_usage": result.telemetry.imported_api_usage,
-                    "skipped_policy_duplicates": result.database.skipped_duplicates,
-                    "skipped_holder_duplicates": result.holders.skipped_duplicates,
-                    "skipped_app_event_duplicates": result.telemetry.skipped_app_events,
-                    "skipped_api_usage_duplicates": result.telemetry.skipped_api_usage,
-                },
-            )
-            log_event(
-                "admin_app_backup_merge",
-                status="success",
-                metadata={
-                    "imported_policies": result.database.imported_policies,
-                    "imported_holders": result.holders.imported,
-                    "imported_app_events": result.telemetry.imported_app_events,
-                    "imported_api_usage": result.telemetry.imported_api_usage,
-                },
-            )
             st.rerun()
         except (BackupBundleError, COIHolderError, DbImportError) as exc:
-            _record_backup_audit("admin.backup_imported", "failure", {"reason": str(exc)})
-            if telemetry:
-                telemetry.record_event(
-                    "admin_app_backup_merge",
-                    category="admin",
-                    status="failure",
-                    message=str(exc),
-                )
-            log_event("admin_app_backup_merge", level="error", status="failure", message=str(exc))
             st.error(str(exc))
 
 
 # Legacy split controls kept for direct calls/tests; Settings uses unified section.
-def render_database_backup_section(telemetry=None) -> None:
+def render_database_backup_section(backup_service) -> None:
     st.caption(
         "Back up or merge policies from another insurance_data.db file. "
         "Merge skips policies whose policy number already exists."
@@ -163,7 +87,7 @@ def render_database_backup_section(telemetry=None) -> None:
                 file_name="insurance_data.db",
                 key="settings_db_backup_download",
                 width="stretch",
-                on_click=_record_backup_audit,
+                on_click=backup_service.record_backup_export,
                 args=("admin.backup_exported", "success", {"source": "database_backup"}),
             )
     else:
@@ -178,13 +102,8 @@ def render_database_backup_section(telemetry=None) -> None:
         return
 
     preview = None
-    preview_path = None
     try:
-        os.makedirs(".cache", exist_ok=True)
-        preview_path = os.path.join(".cache", f"import_preview_{uuid.uuid4().hex}.db")
-        with open(preview_path, "wb") as tmp:
-            tmp.write(uploaded_db.getvalue())
-        preview = validate_sqlite_db(preview_path)
+        preview = backup_service.preview_database_import(uploaded_db.getvalue())
         st.caption(
             f"File has {preview.policy_count} policies and "
             f"{preview.customer_count} customers."
@@ -192,9 +111,6 @@ def render_database_backup_section(telemetry=None) -> None:
     except DbImportError as exc:
         st.error(str(exc))
         return
-    finally:
-        if preview_path and os.path.exists(preview_path):
-            os.unlink(preview_path)
 
     if st.button(
         "Merge imported database",
@@ -202,14 +118,8 @@ def render_database_backup_section(telemetry=None) -> None:
         disabled=preview is None,
         key="settings_db_import_merge_btn",
     ):
-        merge_path = None
         try:
-            merge_path = os.path.join(".cache", f"import_{uuid.uuid4().hex}.db")
-            with open(merge_path, "wb") as tmp:
-                tmp.write(uploaded_db.getvalue())
-            merge_result = merge_database_from_file(
-                st.session_state.db_engine, merge_path
-            )
+            merge_result = backup_service.merge_database_import(uploaded_db.getvalue())
             st.success(
                 f"Imported {merge_result.imported_policies} policies, "
                 f"skipped {merge_result.skipped_duplicates} duplicates, "
@@ -218,83 +128,32 @@ def render_database_backup_section(telemetry=None) -> None:
             )
             if merge_result.errors:
                 st.warning("\n".join(merge_result.errors[:5]))
-            if telemetry:
-                telemetry.record_event(
-                    "admin_database_merge",
-                    category="admin",
-                    status="success",
-                    count_value=merge_result.imported_policies,
-                    metadata={
-                        "skipped_duplicates": merge_result.skipped_duplicates,
-                        "imported_customers": merge_result.imported_customers,
-                        "imported_relationships": merge_result.imported_relationships,
-                        "error_count": len(merge_result.errors or []),
-                    },
-                )
-            log_event(
-                "admin_database_merge",
-                status="success",
-                metadata={
-                    "imported_policies": merge_result.imported_policies,
-                    "skipped_duplicates": merge_result.skipped_duplicates,
-                    "imported_customers": merge_result.imported_customers,
-                    "imported_relationships": merge_result.imported_relationships,
-                },
-            )
-            _record_backup_audit(
-                "admin.database_imported",
-                "success",
-                {
-                    "source": "database_backup",
-                    "imported_policies": merge_result.imported_policies,
-                    "imported_customers": merge_result.imported_customers,
-                },
-            )
             st.rerun()
         except DbImportError as exc:
-            _record_backup_audit("admin.database_imported", "failure", {"reason": str(exc)})
-            if telemetry:
-                telemetry.record_event(
-                    "admin_database_merge",
-                    category="admin",
-                    status="failure",
-                    message=str(exc),
-                    metadata={"action": "merge"},
-                )
-            log_event("admin_database_merge", level="error", status="failure", message=str(exc))
             st.error(str(exc))
-        finally:
-            if merge_path and os.path.exists(merge_path):
-                os.unlink(merge_path)
 
 
-def render_holder_library_section(telemetry=None) -> None:
+def render_holder_library_section(backup_service) -> None:
     st.caption(
-        f"Holder library file: {holder_library_path_display()}. "
+        f"Holder library file: {backup_service.holder_library_path_display()}. "
         "Saves persist across restarts. Export before moving to another machine."
     )
     col1, col2 = st.columns(2)
     with col1:
         st.download_button(
             "Export holder library (JSON)",
-            data=export_coi_holders_bytes(),
+            data=backup_service.export_holder_library(),
             file_name="coi_holders.json",
             mime="application/json",
             key="settings_holder_export",
             width="stretch",
-            on_click=_record_backup_audit,
+            on_click=backup_service.record_backup_export,
             args=("admin.holder_exported", "success", {"source": "holder_library"}),
         )
     with col2:
         if st.button("Reload holder library", key="settings_holder_reload", width="stretch"):
-            st.session_state.coi_companies = load_coi_holders()
-            if telemetry:
-                telemetry.record_event(
-                    "admin_holder_library_reload",
-                    category="admin",
-                    status="success",
-                )
-            log_event("admin_holder_library_reload", status="success")
+            st.session_state.coi_companies = backup_service.load_holder_library()
+            backup_service.record_holder_reload()
             st.rerun()
 
     uploaded_json = st.file_uploader(
@@ -307,47 +166,14 @@ def render_holder_library_section(telemetry=None) -> None:
 
     if st.button("Merge imported holder library", key="settings_holder_merge_btn"):
         try:
-            result = merge_coi_holders_from_bytes(uploaded_json.getvalue())
-            st.session_state.coi_companies = load_coi_holders()
+            result = backup_service.merge_holder_library(uploaded_json.getvalue())
+            st.session_state.coi_companies = backup_service.load_holder_library()
             st.success(
                 f"Imported {result.imported} holders, "
                 f"skipped {result.skipped_duplicates} duplicates."
             )
             if result.errors:
                 st.warning("\n".join(result.errors[:5]))
-            if telemetry:
-                telemetry.record_event(
-                    "admin_holder_library_merge",
-                    category="admin",
-                    status="success",
-                    count_value=result.imported,
-                    metadata={
-                        "skipped_duplicates": result.skipped_duplicates,
-                        "error_count": len(result.errors or []),
-                    },
-                )
-            log_event(
-                "admin_holder_library_merge",
-                status="success",
-                metadata={
-                    "imported": result.imported,
-                    "skipped_duplicates": result.skipped_duplicates,
-                },
-            )
-            _record_backup_audit(
-                "admin.holder_imported",
-                "success",
-                {"source": "holder_library", "imported_holders": result.imported},
-            )
             st.rerun()
         except COIHolderError as exc:
-            _record_backup_audit("admin.holder_imported", "failure", {"reason": str(exc)})
-            if telemetry:
-                telemetry.record_event(
-                    "admin_holder_library_merge",
-                    category="admin",
-                    status="failure",
-                    message=str(exc),
-                )
-            log_event("admin_holder_library_merge", level="error", status="failure", message=str(exc))
             st.error(str(exc))

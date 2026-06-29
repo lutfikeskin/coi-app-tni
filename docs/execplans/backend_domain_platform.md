@@ -8,7 +8,7 @@ This document follows `.agent/PLANS.md` from the repository root. It is self-con
 
 The current application is a working Streamlit and SQLite system for insurance document extraction, policy review, certificates of insurance, Gmail drafts, audit, telemetry, and backup operations. The user-visible goal is to keep that app working while creating backend boundaries that future Streamlit, HTMX, API, worker, and integration callers can share.
 
-After this change, developers can instantiate backend services through `core.platform.runtime.AppRuntime` and `core.application.*` modules without importing Streamlit. The current Streamlit pages remain the production-compatible UI, but new code has a clean service entry point for policy queries, policy persistence, policy review, portfolio/dashboard/database browsing, COI workflow behavior, admin actions, telemetry queries, audit, and extraction.
+After this change, developers can instantiate backend services through `core.platform.runtime.AppRuntime` and `core.application.*` modules without importing Streamlit. The current Streamlit pages remain the production-compatible UI, but new code has a clean service entry point for policy queries, policy persistence, policy review, portfolio/dashboard/database browsing, COI workflow behavior, admin actions, backup/import operations, telemetry queries, audit, and extraction.
 
 This phase intentionally does not add payment, billing, Stripe, product pricing, Postgres cutover, HTMX screens, or Gemini prompt/schema changes.
 
@@ -34,6 +34,11 @@ This phase intentionally does not add payment, billing, Stripe, product pricing,
 - [x] (2026-06-29 17:00Z) Loosened `views/edit_dialog.py` to accept the portfolio service without depending on the legacy `PolicyService` type.
 - [x] (2026-06-29 17:00Z) Added focused portfolio-service and runtime factory tests. `pytest tests/test_platform_runtime.py tests/test_application_services.py tests/test_architecture_boundaries.py -q` passed with 23 passed; `pytest tests/test_customer_database.py tests/test_policy_search.py tests/test_policy_search_bounded.py -q` passed with 30 passed.
 - [x] (2026-06-29 17:00Z) Ran full portfolio continuation validation: `pytest tests/ -v --ignore=tests/test_accuracy.py` passed with 324 passed and 1 skipped; Streamlit returned HTTP 200 on `http://127.0.0.1:8614` and the temporary process was stopped.
+- [x] (2026-06-29 18:00Z) Added `core.application.backup_service.BackupService` and `AppRuntime.backup()` for backup/import/holder-library operations.
+- [x] (2026-06-29 18:00Z) Extended `AdminService` with user approval/denial and API-key audit recording, and extended `AuditService` with filter options and export audit recording.
+- [x] (2026-06-29 18:00Z) Migrated `views/settings_backup.py`, `views/admin_users.py`, and `views/audit_log.py` away from direct backend orchestration. Streamlit still owns modals, widgets, upload/download controls, pagination state, success/error rendering, and reruns.
+- [x] (2026-06-29 18:00Z) Added focused operational-service and runtime factory tests. `pytest tests/test_platform_runtime.py tests/test_application_services.py tests/test_architecture_boundaries.py -q` passed with 28 passed; `pytest tests/test_app_auth.py tests/test_audit.py tests/test_db_import.py tests/test_backup_credentials.py tests/test_coi_holders.py -q` passed with 29 passed.
+- [x] (2026-06-29 18:00Z) Ran full operational continuation validation: `pytest tests/ -v --ignore=tests/test_accuracy.py` passed with 329 passed and 1 skipped; Streamlit returned HTTP 200 on `http://127.0.0.1:8615` and the temporary process was stopped.
 
 ## Surprises & Discoveries
 
@@ -53,6 +58,8 @@ This phase intentionally does not add payment, billing, Stripe, product pricing,
   Evidence: `PolicyReviewService` now owns duplicate preview labels/actions, copy-on-save reviewed payloads, bulk save counts, manual save, endorsement save, and relationship save; the focused tests passed.
 - Observation: Dashboard and database pages needed a higher-level read/use-case boundary instead of only lower-level query and persistence services.
   Evidence: `PortfolioService.dashboard()` now returns totals, daily usage spend, expiration buckets, carrier distribution, timeline data, and recent policies in one framework-neutral object; database-page search/count/update/delete/relationship calls now route through `AppRuntime.portfolio()`.
+- Observation: Settings backup/import and audit-log pages were smaller, lower-risk seams than deep Create COI/Gmail state.
+  Evidence: `BackupService` now wraps unified backup import/export, database import preview/merge, holder import/export, and operational audit/telemetry recording; `AdminService` owns user approval/denial and API-key audit behavior.
 
 ## Decision Log
 
@@ -77,16 +84,19 @@ This phase intentionally does not add payment, billing, Stripe, product pricing,
 - Decision: Add `PortfolioService` instead of wiring Dashboard and Database pages directly to `PolicyQueryService` plus `PolicyPersistenceService`.
   Rationale: The pages need a coherent portfolio use case: dashboard summary composition, database browsing, policy edits, relationship display, customer filters, and completeness scoring. A single service factory keeps Streamlit as an adapter and gives future HTMX/API callers a stable boundary.
   Date/Author: 2026-06-29 / Codex.
+- Decision: Add a dedicated `BackupService` and extend existing admin/audit services for operational pages instead of decomposing `views/create_coi.py` next.
+  Rationale: Backup, audit, and user approval workflows have clear backend boundaries and smaller blast radius. Create COI still mixes Gmail credentials, draft resumability, holder state, PDF preview, and bulk generation, so it should be handled in a later focused pass.
+  Date/Author: 2026-06-29 / Codex.
 
 ## Outcomes & Retrospective
 
-The first implementation pass created a modular service surface without changing user-facing workflows. The second pass moved policy implementation into application services, migrated telemetry/admin behavior onto service APIs, and routed more COI generation behavior through `COIWorkflowService`. The continuation pass added a policy review boundary and moved `views/process_policies.py` save/review orchestration to `PolicyReviewService` while leaving Streamlit rendering and session-state behavior in the view. The next continuation added a portfolio boundary for Dashboard and Database pages, so those views no longer construct `PolicyService` directly. Guardrails prevent Streamlit from leaking into `core.application`, `core.platform`, or `modules`. Full non-accuracy regression and Streamlit startup smoke passed for this portfolio continuation.
+The first implementation pass created a modular service surface without changing user-facing workflows. The second pass moved policy implementation into application services, migrated telemetry/admin behavior onto service APIs, and routed more COI generation behavior through `COIWorkflowService`. The continuation pass added a policy review boundary and moved `views/process_policies.py` save/review orchestration to `PolicyReviewService` while leaving Streamlit rendering and session-state behavior in the view. The next continuation added a portfolio boundary for Dashboard and Database pages, so those views no longer construct `PolicyService` directly. The operational continuation added backup/import, user approval, API-key audit, and audit-log query boundaries while keeping Streamlit as the UI adapter. Guardrails prevent Streamlit from leaking into `core.application`, `core.platform`, or `modules`. Full non-accuracy regression and Streamlit startup smoke passed for this operational continuation.
 
 ## Context and Orientation
 
 `app.py` is the Streamlit entry point. It owns page setup, authentication, Gmail OAuth callback handling, daily retention cleanup, admin settings, sidebar navigation, and page dispatch. Streamlit pages live in `views/`. They render widgets and frequently open database sessions directly through `core.database.get_session(st.session_state.db_engine)`.
 
-`core/services.py` currently defines `UsageService` and a `PolicyService` compatibility facade. Policy search, customer search, dashboard metrics, policy save/update/delete, duplicate detection, relationship handling, endorsement save, customer matching, SQL question answering, and related helpers now live in `core.application.policy_services`. Review-specific extraction save orchestration now lives in `core.application.policy_review`. Dashboard and database-page portfolio orchestration now lives in `core.application.portfolio`.
+`core/services.py` currently defines `UsageService` and a `PolicyService` compatibility facade. Policy search, customer search, dashboard metrics, policy save/update/delete, duplicate detection, relationship handling, endorsement save, customer matching, SQL question answering, and related helpers now live in `core.application.policy_services`. Review-specific extraction save orchestration now lives in `core.application.policy_review`. Dashboard and database-page portfolio orchestration now lives in `core.application.portfolio`. Backup/import and holder-library operations now live in `core.application.backup_service`.
 
 `core/coi_payload.py` defines `COIService`, which builds canonical payloads for COI generation from ORM policies. `views/create_coi.py` currently contains both Streamlit rendering and pure COI helper behavior such as safe filenames, validation, email subject/body construction, and PDF generation caching. The new `core.application.coi_workflow` module extracts reusable non-UI behavior for new callers.
 
@@ -109,6 +119,8 @@ Fifth, add tests and guardrails. New tests should prove the modules work without
 Sixth, continue the backend boundary by creating `core/application/policy_review.py` and exposing it from `AppRuntime.policy_review(session, actor=None)`. This service owns extraction review use cases: duplicate preview, reviewed save, bulk skip-review save, manual policy save, endorsement save, relationship save, account-type lookup, and completeness scoring. `views/process_policies.py` should call this service for backend decisions while retaining Streamlit-only rendering, PDF preview, widget, toast, session-state, and rerun behavior.
 
 Seventh, continue the backend boundary by creating `core/application/portfolio.py` and exposing it from `AppRuntime.portfolio(session, actor=None)`. This service owns dashboard composition and database-page backend calls: policy/customer search and count, dashboard totals and timelines, policy lookup/update/delete, related-policy display data, and policy completeness scoring. `views/dashboard.py`, `views/database_page.py`, and `views/edit_dialog.py` should call this service while retaining Streamlit rendering, grids, dialogs, tabs, form state, downloads, delete confirmation, and rerun behavior.
+
+Eighth, continue the backend boundary by creating `core/application/backup_service.py` and exposing it from `AppRuntime.backup(session, actor=None)`. This service owns backup/import/holder-library backend work and operational audit/telemetry side effects. Extend `AdminService` for user approvals and API-key audit recording, and extend `AuditService` for audit-log filter options and export recording. `views/settings_backup.py`, `views/admin_users.py`, and `views/audit_log.py` should call these services while retaining Streamlit rendering, upload/download controls, pagination state, modal behavior, and reruns.
 
 ## Concrete Steps
 
@@ -169,6 +181,7 @@ The key files introduced by this phase are:
         core/platform/config.py
         core/platform/runtime.py
         core/application/context.py
+        core/application/backup_service.py
         core/application/policy_services.py
         core/application/policy_review.py
         core/application/portfolio.py
@@ -179,13 +192,13 @@ The key files introduced by this phase are:
         tests/test_application_services.py
         tests/test_architecture_boundaries.py
 
-This implementation keeps `core.services.PolicyService` as a small compatibility facade so old imports continue to work while future callers use `PolicyQueryService`, `PolicyPersistenceService`, `PolicyReviewService`, and `PortfolioService` directly.
+This implementation keeps `core.services.PolicyService` as a small compatibility facade so old imports continue to work while future callers use `PolicyQueryService`, `PolicyPersistenceService`, `PolicyReviewService`, `PortfolioService`, and `BackupService` directly.
 
 ## Interfaces and Dependencies
 
 `core.platform.config.RuntimeSettings` is a dataclass with `gemini_api_key`, `gmail_token_encryption_key`, `admin_emails`, `auto_approved_domains`, `audit_retention_days`, and `event_retention_days`. It has `from_env()` for non-Streamlit callers.
 
-`core.platform.runtime.AppRuntime` accepts an engine and settings. It exposes `session_scope()`, `policy_queries(session)`, `policy_persistence(session, actor=None)`, `policy_review(session, actor=None)`, `portfolio(session, actor=None)`, `coi_workflow(session, actor=None)`, `audit(session)`, `telemetry(session)`, and `usage(session)`.
+`core.platform.runtime.AppRuntime` accepts an engine and settings. It exposes `session_scope()`, `policy_queries(session)`, `policy_persistence(session, actor=None)`, `policy_review(session, actor=None)`, `portfolio(session, actor=None)`, `backup(session, actor=None)`, `coi_workflow(session, actor=None)`, `audit(session)`, `telemetry(session)`, and `usage(session)`.
 
 `core.application.context.RequestContext` carries optional actor, correlation id, user email, and admin flag for future Streamlit/HTMX/API call sites.
 
@@ -197,8 +210,14 @@ This implementation keeps `core.services.PolicyService` as a small compatibility
 
 `core.application.portfolio.PortfolioService` exposes `dashboard(days_soon=30, days_later=60, recent_limit=5, timeline_months=6)`, `search_policies(...)`, `count_policies(...)`, `get_policy_by_id(policy_id)`, `get_policy(policy_id)`, `search_customers(...)`, `count_customers(...)`, `delete_policy(policy)`, `update_policy(policy, payload)`, `get_policy_relationships(policy_id)`, and `policy_completeness(policy_data, document_type)`.
 
+`core.application.backup_service.BackupService` exposes `build_unified_backup()`, `import_unified_backup(data)`, `preview_database_import(data)`, `merge_database_import(data)`, `export_holder_library()`, `merge_holder_library(data)`, `load_holder_library()`, `holder_library_path_display()`, `record_backup_export(action, outcome, metadata)`, and `record_holder_reload()`.
+
+`core.application.admin_service.AdminService` additionally exposes `user_approval_overview(admin_email)`, `approve_app_user(user_id, admin_email)`, `deny_app_user(user_id, admin_email)`, and `record_api_key_updated()`. `core.audit.AuditService` additionally exposes `filter_options()` and `record_export(actor=None, source="audit_page")`.
+
 Revision note, 2026-06-29: Created the initial living ExecPlan and marked the additive service-boundary implementation as complete. The remaining direct method migration is explicitly tracked as future work because moving the entire god service in one pass would create unnecessary production risk.
 
 Revision note, 2026-06-29: Continued the plan by adding the policy review boundary and moving `views/process_policies.py` save/review backend calls to `PolicyReviewService`. This keeps the page as a Streamlit adapter and preserves the compatibility facade for other views.
 
 Revision note, 2026-06-29: Continued the plan by adding the portfolio/database boundary and moving `views/dashboard.py` and `views/database_page.py` backend calls to `PortfolioService`. This keeps dashboard and database UI concerns in Streamlit while future HTMX/API callers get a reusable portfolio use-case service.
+
+Revision note, 2026-06-29: Continued the plan by adding the operational admin/backup boundary and moving settings backup/import, user approvals, API-key audit recording, and audit-log backend calls into application/audit services. This keeps operational UI concerns in Streamlit while future HTMX/API callers can reuse the same service contracts.

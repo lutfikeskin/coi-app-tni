@@ -158,7 +158,7 @@ Manual: Streamlit login → COI → Gmail draft; after HTMX pages, same flows on
 |------|------|
 | Streamlit entry | `app.py` |
 | HTMX entry | `webapp/app.py`, `scripts/run_webapp.py` |
-| Policy / COI logic | `core/services.py`, `core/application/policy_services.py`, `core/application/policy_review.py`, `core/application/portfolio.py`, `core/application/coi_workflow.py` |
+| Policy / COI logic | `core/services.py`, `core/application/policy_services.py`, `core/application/policy_review.py`, `core/application/portfolio.py`, `core/application/backup_service.py`, `core/application/coi_workflow.py` |
 | Extraction entry (UI) | `core/extraction_service.py` — see `docs/EXTRACTION.md` |
 | Postgres URL | `core/db_config.py` |
 | Coverage dual-write | `core/coverage_projection.py` |
@@ -329,6 +329,16 @@ Local DB (`insurance_data.db`) and `.streamlit/secrets.toml` are **not** in git 
 - `views/edit_dialog.py` accepts the portfolio service without importing the legacy `PolicyService` type. Streamlit still owns AgGrid/table rendering, tabs, dialogs, customer pagination state, exports, delete confirmation, session cleanup, and reruns.
 - Focused verification: `pytest tests/test_platform_runtime.py tests/test_application_services.py tests/test_architecture_boundaries.py -q` - 23 passed; `pytest tests/test_customer_database.py tests/test_policy_search.py tests/test_policy_search_bounded.py -q` - 30 passed.
 - Final portfolio verification: `pytest tests/ -v --ignore=tests/test_accuracy.py` - 324 passed, 1 skipped; Streamlit smoke on `http://127.0.0.1:8614` returned HTTP 200 and the temporary process was stopped.
+
+**Operational admin/backup boundary continuation:**
+
+- Added `core.application.backup_service.BackupService` and `AppRuntime.backup()`.
+- `views/settings_backup.py` now routes unified backup import/export, database import preview/merge, holder import/export, and holder reload telemetry through `BackupService`.
+- `views/admin_users.py` now routes pending-user overview, approve, and deny actions through `AdminService`; API-key update audit recording also moved to `AdminService`.
+- `views/audit_log.py` now receives `app_runtime` and routes filter option loading, paged queries, sanitized export, and export audit recording through `AuditService`.
+- Streamlit still owns settings modal rendering, upload/download widgets, button clicks, pagination state, session-state holder refresh, success/error display, and reruns.
+- Focused verification: `pytest tests/test_platform_runtime.py tests/test_application_services.py tests/test_architecture_boundaries.py -q` - 28 passed; `pytest tests/test_app_auth.py tests/test_audit.py tests/test_db_import.py tests/test_backup_credentials.py tests/test_coi_holders.py -q` - 29 passed.
+- Final operational verification: `pytest tests/ -v --ignore=tests/test_accuracy.py` - 329 passed, 1 skipped; Streamlit smoke on `http://127.0.0.1:8615` returned HTTP 200 and the temporary process was stopped.
 
 ---
 

@@ -484,14 +484,17 @@ def settings_modal():
         st.error("Admin access is required for Settings.")
         return
     admin_session = get_session(st.session_state.db_engine)
-    telemetry = app_runtime.telemetry(admin_session)
     admin_service = app_runtime.admin(
+        admin_session,
+        actor=current_audit_actor(st.session_state),
+    )
+    backup_service = app_runtime.backup(
         admin_session,
         actor=current_audit_actor(st.session_state),
     )
     try:
         current_admin_email = st.session_state.get("current_app_user_email", "")
-        render_user_approval_section(admin_session, admin_email=current_admin_email)
+        render_user_approval_section(admin_service, admin_email=current_admin_email)
 
         st.divider()
         st.write("Configure your application settings below.")
@@ -501,15 +504,8 @@ def settings_modal():
         if st.button("Save & Refresh", width='stretch', type="primary"):
             if new_key:
                 st.session_state["GEMINI_API_KEY"] = new_key
-                AuditService(admin_session).record(
-                    "admin.api_key_updated",
-                    category="admin",
-                    outcome="success",
-                    actor=current_audit_actor(st.session_state),
-                    object_type="setting",
-                    object_id="gemini_api_key",
-                )
-                st.success("Settings saved successfully!")
+                result = admin_service.record_api_key_updated()
+                st.success(result.message)
                 st.rerun()
             else:
                 st.warning("Please enter a valid key.")
@@ -548,7 +544,7 @@ def settings_modal():
 
         st.divider()
         st.markdown("##### Local backup and restore")
-        render_unified_backup_section(telemetry=telemetry)
+        render_unified_backup_section(backup_service)
     finally:
         admin_session.close()
 
@@ -684,4 +680,4 @@ elif selected == "Create COI":
 elif selected == "Telemetry":
     page_telemetry()
 elif selected == "Audit Log":
-    page_audit_log()
+    page_audit_log(app_runtime)

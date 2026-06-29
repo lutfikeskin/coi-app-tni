@@ -6,35 +6,19 @@ from datetime import date, timedelta
 import pandas as pd
 import streamlit as st
 
-from core.audit import AuditService, current_audit_actor
-from core.database import AuditEvent, get_session
+from core.audit import current_audit_actor
+from core.database import get_session
 
 
-def _record_export() -> None:
-    session = get_session(st.session_state.db_engine)
-    try:
-        AuditService(session).record(
-            "audit.exported",
-            category="admin",
-            outcome="success",
+def _record_export(app_runtime) -> None:
+    with app_runtime.session_scope() as session:
+        app_runtime.audit(session).record_export(
             actor=current_audit_actor(st.session_state),
-            object_type="audit_log",
-            object_id="sanitized_csv",
-            metadata={"source": "audit_page"},
+            source="audit_page",
         )
-    finally:
-        session.close()
 
 
-def _options(session, column) -> list[str]:
-    return [
-        value
-        for (value,) in session.query(column).filter(column.isnot(None)).distinct().order_by(column.asc()).all()
-        if value
-    ]
-
-
-def page_audit_log() -> None:
+def page_audit_log(app_runtime) -> None:
     if not st.session_state.get("current_app_user_is_admin"):
         st.error("Admin access is required for the audit log.")
         return
@@ -43,12 +27,8 @@ def page_audit_log() -> None:
     st.caption("Append-only record of critical authenticated actions. Sensitive business values are excluded.")
     session = get_session(st.session_state.db_engine)
     try:
-        service = AuditService(session)
-        actions = _options(session, AuditEvent.action)
-        categories = _options(session, AuditEvent.category)
-        outcomes = _options(session, AuditEvent.outcome)
-        users = _options(session, AuditEvent.actor_email)
-        object_types = _options(session, AuditEvent.object_type)
+        service = app_runtime.audit(session)
+        options = service.filter_options()
 
         date_col, user_col, action_col = st.columns(3)
         date_range = date_col.date_input(
@@ -56,13 +36,13 @@ def page_audit_log() -> None:
             value=(date.today() - timedelta(days=30), date.today()),
             key="audit_date_range",
         )
-        user_value = user_col.selectbox("User", ["All"] + users, key="audit_user_filter")
-        action_value = action_col.selectbox("Action", ["All"] + actions, key="audit_action_filter")
+        user_value = user_col.selectbox("User", ["All"] + options.users, key="audit_user_filter")
+        action_value = action_col.selectbox("Action", ["All"] + options.actions, key="audit_action_filter")
 
         cat_col, outcome_col, object_col = st.columns(3)
-        category_value = cat_col.selectbox("Category", ["All"] + categories, key="audit_category_filter")
-        outcome_value = outcome_col.selectbox("Outcome", ["All"] + outcomes, key="audit_outcome_filter")
-        object_value = object_col.selectbox("Object", ["All"] + object_types, key="audit_object_filter")
+        category_value = cat_col.selectbox("Category", ["All"] + options.categories, key="audit_category_filter")
+        outcome_value = outcome_col.selectbox("Outcome", ["All"] + options.outcomes, key="audit_outcome_filter")
+        object_value = object_col.selectbox("Object", ["All"] + options.object_types, key="audit_object_filter")
 
         if isinstance(date_range, (tuple, list)) and len(date_range) == 2:
             start_date, end_date = date_range
@@ -117,6 +97,7 @@ def page_audit_log() -> None:
             file_name="user_audit_log.csv",
             mime="text/csv",
             on_click=_record_export,
+            args=(app_runtime,),
             key="audit_export_csv",
         )
     finally:

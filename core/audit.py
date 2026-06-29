@@ -64,6 +64,15 @@ class AuditActor:
         object.__setattr__(self, "email", (self.email or "").strip().lower())
 
 
+@dataclass(frozen=True)
+class AuditFilterOptions:
+    actions: list[str]
+    categories: list[str]
+    outcomes: list[str]
+    users: list[str]
+    object_types: list[str]
+
+
 def current_audit_actor(session_state: Mapping[str, Any]) -> AuditActor | None:
     def state_get(key: str, default: Any = None) -> Any:
         getter = getattr(session_state, "get", None)
@@ -109,6 +118,39 @@ def sanitize_audit_metadata(metadata: dict[str, Any] | None) -> dict[str, Any] |
 class AuditService:
     def __init__(self, session):
         self.session = session
+
+    def filter_options(self) -> AuditFilterOptions:
+        return AuditFilterOptions(
+            actions=self._distinct_values(AuditEvent.action),
+            categories=self._distinct_values(AuditEvent.category),
+            outcomes=self._distinct_values(AuditEvent.outcome),
+            users=self._distinct_values(AuditEvent.actor_email),
+            object_types=self._distinct_values(AuditEvent.object_type),
+        )
+
+    def record_export(self, *, actor: AuditActor | None = None, source: str = "audit_page") -> None:
+        self.record(
+            "audit.exported",
+            category="admin",
+            outcome="success",
+            actor=actor,
+            object_type="audit_log",
+            object_id="sanitized_csv",
+            metadata={"source": source},
+        )
+
+    def _distinct_values(self, column) -> list[str]:
+        return [
+            value
+            for (value,) in (
+                self.session.query(column)
+                .filter(column.isnot(None))
+                .distinct()
+                .order_by(column.asc())
+                .all()
+            )
+            if value
+        ]
 
     def record(
         self,

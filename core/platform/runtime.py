@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from sqlalchemy.engine import Engine
 
 from core.application.admin_service import AdminService
+from core.application.backup_service import BackupService
 from core.application.coi_workflow import COIWorkflowService
 from core.application.policy_services import PolicyPersistenceService, PolicyQueryService
 from core.application.policy_review import PolicyReviewService
@@ -75,6 +76,9 @@ class AppRuntime:
 
     def admin(self, session, actor: AuditActor | None = None) -> AdminService:
         return AdminService(session, actor=actor, settings=self.settings)
+
+    def backup(self, session, actor: AuditActor | None = None) -> BackupService:
+        return BackupService(session, actor=actor, target_engine=self.engine)
 
     def audit(self, session) -> AuditService:
         return AuditService(session)

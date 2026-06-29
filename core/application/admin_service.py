@@ -3,10 +3,20 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from sqlalchemy.orm import Session
 
+from core.app_auth import (
+    STATUS_DENIED,
+    STATUS_PENDING,
+    approve_user,
+    deny_user,
+    list_recent_app_users,
+    list_users_by_status,
+)
 from core.audit import AuditActor, AuditService
+from core.database import AppUser
 from core.platform.config import RuntimeSettings
 from core.services import UsageService
 from core.telemetry import TelemetryService, log_event
@@ -17,6 +27,15 @@ class AdminActionResult:
     success: bool
     message: str
     count: int | None = None
+    data: Any | None = None
+
+
+@dataclass(frozen=True)
+class UserApprovalData:
+    pending: list[AppUser]
+    recent: list[AppUser]
+    admin_user: AppUser | None
+    admin_actor: AuditActor
 
 
 class AdminService:
@@ -55,6 +74,89 @@ class AdminService:
             message=message,
         )
         return AdminActionResult(success=success, message=message)
+
+    def user_approval_overview(self, admin_email: str) -> UserApprovalData:
+        normalized = (admin_email or "").strip().lower()
+        admin_user = (
+            self.session.query(AppUser)
+            .filter(AppUser.email == normalized)
+            .one_or_none()
+        )
+        admin_actor = AuditActor(
+            admin_user.id if admin_user else None,
+            normalized,
+            "admin",
+        )
+        recent = [
+            user
+            for user in list_recent_app_users(self.session)
+            if user.status != STATUS_DENIED or user.email == normalized
+        ]
+        return UserApprovalData(
+            pending=list_users_by_status(self.session, STATUS_PENDING),
+            recent=recent,
+            admin_user=admin_user,
+            admin_actor=admin_actor,
+        )
+
+    def approve_app_user(self, user_id: int, admin_email: str) -> AdminActionResult:
+        overview = self.user_approval_overview(admin_email)
+        user = self.session.query(AppUser).filter(AppUser.id == user_id).one()
+        previous_status = user.status
+        approved = approve_user(
+            self.session,
+            user_id=user_id,
+            approved_by=admin_email,
+        )
+        self.audit.record(
+            "admin.user_approved",
+            category="users",
+            outcome="success",
+            actor=overview.admin_actor,
+            object_type="app_user",
+            object_id=approved.id,
+            metadata={"previous_status": previous_status, "status": "approved"},
+        )
+        return AdminActionResult(
+            True,
+            f"Approved {approved.email}.",
+            data=approved,
+        )
+
+    def deny_app_user(self, user_id: int, admin_email: str) -> AdminActionResult:
+        overview = self.user_approval_overview(admin_email)
+        user = self.session.query(AppUser).filter(AppUser.id == user_id).one()
+        previous_status = user.status
+        denied = deny_user(
+            self.session,
+            user_id=user_id,
+            denied_by=admin_email,
+        )
+        self.audit.record(
+            "admin.user_denied",
+            category="users",
+            outcome="success",
+            actor=overview.admin_actor,
+            object_type="app_user",
+            object_id=denied.id,
+            metadata={"previous_status": previous_status, "status": "denied"},
+        )
+        return AdminActionResult(
+            True,
+            f"Denied {denied.email}.",
+            data=denied,
+        )
+
+    def record_api_key_updated(self) -> AdminActionResult:
+        self.audit.record(
+            "admin.api_key_updated",
+            category="admin",
+            outcome="success",
+            actor=self.actor,
+            object_type="setting",
+            object_id="gemini_api_key",
+        )
+        return AdminActionResult(True, "Settings saved successfully!")
 
     def purge_telemetry(
         self,
