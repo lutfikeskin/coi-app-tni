@@ -21,10 +21,9 @@ from core.gmail_service import (
     verify_google_identity,
 )
 from core.gmail_credentials import GmailCredentialError, GmailCredentialService
-from core.services import UsageService
-from core.telemetry import DEFAULT_EVENT_RETENTION_DAYS, TelemetryService, log_event
+from core.platform.runtime import AppRuntime
+from core.platform.streamlit_adapter import runtime_settings_from_streamlit
 from core.audit import (
-    DEFAULT_AUDIT_RETENTION_DAYS,
     AuditActor,
     AuditService,
     current_audit_actor,
@@ -205,6 +204,11 @@ def _record_auth_audit(
 
 if 'db_engine' not in st.session_state:
     st.session_state.db_engine = get_db_engine()
+
+app_runtime = AppRuntime(
+    engine=st.session_state.db_engine,
+    settings=runtime_settings_from_streamlit(st),
+)
 
 
 def ensure_google_app_auth():
@@ -440,48 +444,28 @@ handle_gmail_oauth_callback()
 
 _audit_retention_key = f"audit_retention_{__import__('datetime').date.today().isoformat()}"
 if not st.session_state.get(_audit_retention_key):
-    retention_session = get_session(st.session_state.db_engine)
-    try:
-        deleted_audit_events = AuditService(retention_session).purge_expired(
-            DEFAULT_AUDIT_RETENTION_DAYS
+    with app_runtime.session_scope() as retention_session:
+        app_runtime.admin(
+            retention_session,
+            actor=current_audit_actor(st.session_state),
+        ).purge_audit(
+            app_runtime.settings.audit_retention_days,
+            record_when_empty=False,
         )
-        if deleted_audit_events:
-            AuditService(retention_session).record(
-                "audit.retention_cleanup",
-                category="admin",
-                outcome="success",
-                actor=current_audit_actor(st.session_state),
-                object_type="audit_log",
-                object_id="retention",
-                metadata={"retention_days": DEFAULT_AUDIT_RETENTION_DAYS},
-            )
-    finally:
-        retention_session.close()
     st.session_state[_audit_retention_key] = True
 
 _telemetry_retention_key = f"telemetry_retention_{__import__('datetime').date.today().isoformat()}"
 if not st.session_state.get(_telemetry_retention_key):
-    telemetry_retention_session = get_session(st.session_state.db_engine)
-    try:
-        deleted_telemetry_events = TelemetryService(telemetry_retention_session).purge_old_events(
-            DEFAULT_EVENT_RETENTION_DAYS
+    with app_runtime.session_scope() as telemetry_retention_session:
+        app_runtime.admin(
+            telemetry_retention_session,
+            actor=current_audit_actor(st.session_state),
+        ).purge_telemetry(
+            app_runtime.settings.event_retention_days,
+            audit_action="admin.telemetry_retention_cleanup",
+            record_when_empty=False,
+            source="auto",
         )
-        if deleted_telemetry_events:
-            AuditService(telemetry_retention_session).record(
-                "admin.telemetry_retention_cleanup",
-                category="admin",
-                outcome="success",
-                actor=current_audit_actor(st.session_state),
-                object_type="telemetry",
-                object_id="retention",
-                metadata={
-                    "retention_days": DEFAULT_EVENT_RETENTION_DAYS,
-                    "deleted": deleted_telemetry_events,
-                    "source": "auto",
-                },
-            )
-    finally:
-        telemetry_retention_session.close()
     st.session_state[_telemetry_retention_key] = True
 
 api_key = st.session_state.get("GEMINI_API_KEY", os.getenv("GEMINI_API_KEY", ""))
@@ -500,7 +484,11 @@ def settings_modal():
         st.error("Admin access is required for Settings.")
         return
     admin_session = get_session(st.session_state.db_engine)
-    telemetry = TelemetryService(admin_session)
+    telemetry = app_runtime.telemetry(admin_session)
+    admin_service = app_runtime.admin(
+        admin_session,
+        actor=current_audit_actor(st.session_state),
+    )
     try:
         current_admin_email = st.session_state.get("current_app_user_email", "")
         render_user_approval_section(admin_session, admin_email=current_admin_email)
@@ -529,80 +517,33 @@ def settings_modal():
         st.divider()
         st.markdown("##### 📊 Usage Management")
         if st.button("Reset Daily Usage Meter", width='stretch', type="secondary"):
-            usage_svc = UsageService(admin_session)
-            success, msg = usage_svc.clear_usage()
-            AuditService(admin_session).record(
-                "admin.usage_reset",
-                category="admin",
-                outcome="success" if success else "failure",
-                actor=current_audit_actor(st.session_state),
-                object_type="usage_meter",
-                object_id="daily",
-            )
-            telemetry.record_event(
-                "admin_usage_reset",
-                category="admin",
-                status="success" if success else "failure",
-                metadata={"message": msg},
-            )
-            log_event(
-                "admin_usage_reset",
-                status="success" if success else "failure",
-                message=msg,
-            )
-            if success:
+            result = admin_service.reset_daily_usage_meter()
+            if result.success:
                 st.success("Usage meter reset successfully!")
                 st.rerun()
             else:
-                st.error(f"Error: {msg}")
+                st.error(f"Error: {result.message}")
 
         if st.button(
-            f"Clear telemetry events older than {DEFAULT_EVENT_RETENTION_DAYS} days",
+            f"Clear telemetry events older than {app_runtime.settings.event_retention_days} days",
             width='stretch',
             type="secondary",
         ):
-            deleted = telemetry.purge_old_events(DEFAULT_EVENT_RETENTION_DAYS)
-            AuditService(admin_session).record(
-                "admin.telemetry_cleanup",
-                category="admin",
-                outcome="success",
-                actor=current_audit_actor(st.session_state),
-                object_type="telemetry",
-                object_id="retention",
-                metadata={"retention_days": DEFAULT_EVENT_RETENTION_DAYS},
+            result = admin_service.purge_telemetry(
+                app_runtime.settings.event_retention_days
             )
-            telemetry.record_event(
-                "admin_telemetry_retention_cleanup",
-                category="admin",
-                status="success",
-                count_value=deleted,
-                metadata={"retention_days": DEFAULT_EVENT_RETENTION_DAYS},
-            )
-            log_event(
-                "admin_telemetry_retention_cleanup",
-                status="success",
-                metadata={"deleted": deleted, "retention_days": DEFAULT_EVENT_RETENTION_DAYS},
-            )
-            st.success(f"Deleted {deleted} old telemetry events.")
+            st.success(result.message)
             st.rerun()
 
         if st.button(
-            f"Clear audit events older than {DEFAULT_AUDIT_RETENTION_DAYS} days",
+            f"Clear audit events older than {app_runtime.settings.audit_retention_days} days",
             width="stretch",
             type="secondary",
         ):
-            audit_service = AuditService(admin_session)
-            deleted = audit_service.purge_expired(DEFAULT_AUDIT_RETENTION_DAYS)
-            audit_service.record(
-                "audit.retention_cleanup",
-                category="admin",
-                outcome="success",
-                actor=current_audit_actor(st.session_state),
-                object_type="audit_log",
-                object_id="retention",
-                metadata={"retention_days": DEFAULT_AUDIT_RETENTION_DAYS},
+            result = admin_service.purge_audit(
+                app_runtime.settings.audit_retention_days
             )
-            st.success(f"Deleted {deleted} expired audit events.")
+            st.success(result.message)
             st.rerun()
 
         st.divider()
@@ -689,14 +630,18 @@ with st.sidebar:
         st.success("API Active", icon="✅")
 
         try:
-            from core.services import UsageService
             from zoneinfo import ZoneInfo
 
             ET = ZoneInfo("America/New_York")
-            usage_service = UsageService(get_session(st.session_state.db_engine))
-            daily_spend = usage_service.get_daily_usage()
-            calls_today = usage_service.get_todays_call_count()
-            in_tok, out_tok = usage_service.get_todays_token_stats()
+            usage_session = get_session(st.session_state.db_engine)
+            try:
+                usage_service = app_runtime.usage(usage_session)
+                daily_spend = usage_service.get_daily_usage()
+                calls_today = usage_service.get_todays_call_count()
+                in_tok, out_tok = usage_service.get_todays_token_stats()
+                recent_logs = usage_service.get_recent_usage(limit=5)
+            finally:
+                usage_session.close()
             budget_limit = DEFAULT_DAILY_BUDGET
             progress = min(daily_spend / budget_limit, 1.0) if budget_limit else 0.0
 
@@ -713,7 +658,6 @@ with st.sidebar:
 
             st.caption(f"Tokens — in: {in_tok:,} · out: {out_tok:,}")
 
-            recent_logs = usage_service.get_recent_usage(limit=5)
             if recent_logs:
                 with st.expander("Recent activity", expanded=False):
                     for log in recent_logs:

@@ -5,7 +5,6 @@ import time
 import uuid
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlencode
 
 import streamlit as st
 from streamlit_pdf_viewer import pdf_viewer
@@ -13,6 +12,12 @@ import io
 import zipfile
 from core.services import PolicyService, COIService
 from core.application.coi_workflow import (
+    COIGenerationOptions,
+    COIWorkflowService,
+    build_coi_email_body as workflow_build_coi_email_body,
+    build_coi_email_subject as workflow_build_coi_email_subject,
+    build_gmail_compose_url as workflow_build_gmail_compose_url,
+    normalize_email_recipients as workflow_normalize_email_recipients,
     safe_bulk_zip_filename as workflow_safe_bulk_zip_filename,
     safe_coi_pdf_filename as workflow_safe_coi_pdf_filename,
     single_coi_input_signature as workflow_single_coi_input_signature,
@@ -91,21 +96,16 @@ GMAIL_API_DRAFT_CAPTION = (
 
 
 def _build_coi_email_subject(insured_name: str) -> str:
-    safe_insured = (insured_name or "").strip() or "Insured"
-    return f"COI for {safe_insured} - Truckers National Insurance 🚚📋"
+    return workflow_build_coi_email_subject(insured_name)
 
 
 def _build_coi_email_body(insured_name: str) -> str:
-    safe_insured = (insured_name or "").strip() or "the insured"
-    return (
-        f"Good day,\n\nPlease see the COI for {safe_insured}.\n\nBest Regards,"
-    )
+    return workflow_build_coi_email_body(insured_name)
 
 
 def _normalize_email_recipients(recipient_email: str | None = None) -> str:
     """Return validated, deduplicated Gmail recipients or an empty string."""
-    result = validate_recipients(recipient_email)
-    return result.normalized if not result.invalid_tokens else ""
+    return workflow_normalize_email_recipients(recipient_email)
 
 
 def _build_gmail_compose_url(
@@ -113,14 +113,7 @@ def _build_gmail_compose_url(
     recipient_email: str | None = None,
 ) -> str:
     """Build a Gmail compose URL with COI subject/body and optional recipient."""
-    params = {
-        "view": "cm",
-        "fs": "1",
-        "to": _normalize_email_recipients(recipient_email),
-        "su": _build_coi_email_subject(insured_name),
-        "body": _build_coi_email_body(insured_name),
-    }
-    return "https://mail.google.com/mail/?" + urlencode(params)
+    return workflow_build_gmail_compose_url(insured_name, recipient_email)
 
 
 def _render_gmail_compose_link(label: str, url: str) -> None:
@@ -389,14 +382,17 @@ def _get_or_generate_single_coi_pdf(
     if isinstance(cached, dict) and cached.get("signature") == signature:
         return cached["pdf"]
 
-    run_id = new_correlation_id("coi")
-    started_at = time.perf_counter()
-    pdf = COIGenerator().generate_coi(
+    result = COIWorkflowService(generator_factory=COIGenerator).generate_pdf_from_payload(
         policy_data,
         holder_data,
-        desc_font_size=desc_font_size,
+        COIGenerationOptions(
+            desc_font_size=desc_font_size,
+            coi_type=coi_type or policy_data.get("coi_type"),
+            selected_vehicle_count=selected_vehicle_count,
+        ),
+        policy_id=policy_id,
     )
-    duration_ms = int((time.perf_counter() - started_at) * 1000)
+    pdf = result.pdf
     telemetry_metadata = {
         "coi_type": coi_type or policy_data.get("coi_type"),
         "selected_vehicle_count": selected_vehicle_count,
@@ -409,8 +405,8 @@ def _get_or_generate_single_coi_pdf(
             signature=signature,
             policy_id=policy_id,
             status="success",
-            correlation_id=run_id,
-            duration_ms=duration_ms,
+            correlation_id=result.correlation_id,
+            duration_ms=result.duration_ms,
             metadata=telemetry_metadata,
         )
     else:
@@ -419,8 +415,8 @@ def _get_or_generate_single_coi_pdf(
             signature=signature,
             policy_id=policy_id,
             status="failure",
-            correlation_id=run_id,
-            duration_ms=duration_ms,
+            correlation_id=result.correlation_id,
+            duration_ms=result.duration_ms,
             message="COI generator returned no PDF.",
             metadata=telemetry_metadata,
         )
@@ -1954,7 +1950,6 @@ def _render_bulk_generation(
             st.error("Please select at least one company.")
             return
 
-        gen = COIGenerator()
         run_id = new_correlation_id("coi")
         started_at = time.perf_counter()
         zip_buffer = io.BytesIO()
@@ -1972,33 +1967,45 @@ def _render_bulk_generation(
                 for comp_name in selected_companies:
                     comp_data = st.session_state.coi_companies.get(comp_name, {})
                     h_data = _build_bulk_holder_data(comp_data, holder)
-                    errors, warnings = _validate_coi_generation(
-                        p_data, h_data, coi_type, holder.selected_vehicle_objs
+                    prepared_pdf = COIWorkflowService(
+                        generator_factory=COIGenerator
+                    ).prepare_bulk_pdf(
+                        policy_data=p_data,
+                        holder_data=h_data,
+                        insured_name=insured.i_name,
+                        holder_name=comp_data.get("name", ""),
+                        recipient_email=comp_data.get("email", ""),
+                        coi_type=coi_type,
+                        selected_vehicles=holder.selected_vehicle_objs,
+                        desc_font_size=holder.h_desc_font_size,
                     )
-                    if errors:
+                    if prepared_pdf.errors:
                         failed_count += 1
-                        failed_rows.append({"holder": comp_name, "error": "; ".join(errors)})
+                        failed_rows.append(
+                            {"holder": comp_name, "error": "; ".join(prepared_pdf.errors)}
+                        )
                         review_rows.append(
                             _bulk_review_row(
                                 holder_name=comp_name,
                                 recipient=comp_data.get("email", ""),
                                 pdf_status="Failed",
                                 draft_status="Skipped",
-                                issue="; ".join(errors),
+                                issue="; ".join(prepared_pdf.errors),
                             )
                         )
                         continue
-                    if warnings:
-                        failed_rows.append({"holder": comp_name, "warning": "; ".join(warnings)})
-                    try:
-                        pdf = gen.generate_coi(
-                            p_data, h_data, desc_font_size=holder.h_desc_font_size
+                    if prepared_pdf.warnings:
+                        failed_rows.append(
+                            {"holder": comp_name, "warning": "; ".join(prepared_pdf.warnings)}
                         )
+                    try:
+                        pdf = prepared_pdf.pdf
                         if not pdf:
                             raise ValueError("Generator returned no PDF.")
                         generated_count += 1
-                        filename = _safe_coi_pdf_filename(
-                            insured.i_name, comp_data.get("name", "")
+                        filename = prepared_pdf.filename or _safe_coi_pdf_filename(
+                            insured.i_name,
+                            comp_data.get("name", ""),
                         )
                         zf.writestr(filename, pdf)
                         review_row = _bulk_review_row(

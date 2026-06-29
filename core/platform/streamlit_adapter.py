@@ -1,0 +1,48 @@
+"""Streamlit-specific adapters for framework-neutral runtime settings."""
+
+from __future__ import annotations
+
+import os
+from typing import Any
+
+from core.platform.config import RuntimeSettings, parse_csv
+
+
+def _streamlit_secret(st_module: Any, name: str, default: str = "") -> str:
+    try:
+        return str(st_module.secrets.get(name, default) or "")
+    except Exception:
+        return default
+
+
+def runtime_settings_from_streamlit(st_module: Any) -> RuntimeSettings:
+    """Build runtime settings from Streamlit secrets/session state plus env fallback."""
+    env_settings = RuntimeSettings.from_env()
+    gemini_key = (
+        str(st_module.session_state.get("GEMINI_API_KEY", "") or "").strip()
+        or _streamlit_secret(st_module, "GEMINI_API_KEY", "").strip()
+        or env_settings.gemini_api_key
+    )
+    gmail_token_key = (
+        _streamlit_secret(st_module, "GMAIL_TOKEN_ENCRYPTION_KEY", "").strip()
+        or env_settings.gmail_token_encryption_key
+    )
+    admin_emails = parse_csv(
+        _streamlit_secret(st_module, "ADMIN_EMAILS", os.getenv("ADMIN_EMAILS", ""))
+    )
+    auto_approved_domains = parse_csv(
+        _streamlit_secret(
+            st_module,
+            "AUTO_APPROVED_DOMAINS",
+            os.getenv("AUTO_APPROVED_DOMAINS", ""),
+        )
+    )
+    return RuntimeSettings(
+        gemini_api_key=gemini_key,
+        gmail_token_encryption_key=gmail_token_key,
+        admin_emails=admin_emails or env_settings.admin_emails,
+        auto_approved_domains=auto_approved_domains
+        or env_settings.auto_approved_domains,
+        audit_retention_days=env_settings.audit_retention_days,
+        event_retention_days=env_settings.event_retention_days,
+    )

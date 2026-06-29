@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 from datetime import datetime
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 from core.application.admin_service import AdminService
-from core.application.coi_workflow import COIWorkflowService
+from core.application.coi_workflow import COIGenerationOptions, COIWorkflowService
 from core.application.context import RequestContext
 from core.application.policy_services import PolicyPersistenceService, PolicyQueryService
 from core.application.telemetry_queries import TelemetryQueryService
 from core.audit import AuditActor
 from core.database import ApiUsage, AppEvent
+from core.platform.streamlit_adapter import runtime_settings_from_streamlit
+from core.services import PolicyService
 
 
 def test_request_context_from_actor():
@@ -23,7 +26,7 @@ def test_request_context_from_actor():
     assert ctx.is_admin is True
 
 
-def test_policy_query_and_persistence_services_delegate_to_current_behavior(mock_db_session):
+def test_policy_query_and_persistence_services_own_current_behavior(mock_db_session):
     persistence = PolicyPersistenceService(mock_db_session)
     policy = persistence.create_policy_from_dict(
         {
@@ -41,6 +44,14 @@ def test_policy_query_and_persistence_services_delegate_to_current_behavior(mock
     assert [row.policy_number for row in rows] == ["DEC-100"]
     assert query.count_policies("Decoupled") == 1
     assert query.get_policy_by_number("DEC-100").insured_name == "Decoupled Logistics LLC"
+
+
+def test_policy_service_facade_uses_split_services(mock_db_session):
+    facade = PolicyService(mock_db_session)
+
+    assert isinstance(facade._query, PolicyQueryService)
+    assert isinstance(facade._persistence, PolicyPersistenceService)
+    assert facade.count_policies("missing") == 0
 
 
 def test_coi_workflow_helpers_match_current_coi_contract(mock_db_session):
@@ -100,6 +111,51 @@ def test_coi_workflow_prepares_draft_operation(mock_db_session):
     assert op.attachment_sha256
 
 
+def test_coi_workflow_generates_from_payload_and_prepares_bulk_pdf():
+    generated = []
+
+    class _Generator:
+        def generate_coi(self, policy_data, holder_data, desc_font_size):
+            generated.append((policy_data, holder_data, desc_font_size))
+            return b"%PDF-test"
+
+    service = COIWorkflowService(generator_factory=_Generator)
+    policy_data = {
+        "insured_name": "Acme Logistics",
+        "carrier_name": "Carrier",
+        "policy_number": "P1",
+        "effective_date": "2026-01-01",
+        "expiration_date": "2027-01-01",
+        "has_general_liability": False,
+        "has_auto_liability": False,
+        "has_cargo": False,
+    }
+    holder = {"name": "Holder"}
+
+    result = service.generate_pdf_from_payload(
+        policy_data,
+        holder,
+        COIGenerationOptions(desc_font_size=9),
+    )
+    bulk = service.prepare_bulk_pdf(
+        policy_data=policy_data,
+        holder_data=holder,
+        insured_name="Acme Logistics",
+        holder_name="Holder",
+        recipient_email="holder@example.com",
+        coi_type="Certificate Holder",
+        selected_vehicles=[],
+        desc_font_size=9,
+    )
+
+    assert result.pdf == b"%PDF-test"
+    assert result.signature
+    assert bulk.pdf == b"%PDF-test"
+    assert bulk.filename == "COI - Acme Logistics - Holder.pdf"
+    assert bulk.errors == []
+    assert generated[0][2] == 9
+
+
 def test_admin_service_resets_usage_and_records_events(mock_db_session):
     mock_db_session.add(
         ApiUsage(
@@ -118,6 +174,17 @@ def test_admin_service_resets_usage_and_records_events(mock_db_session):
     assert result.success is True
     assert mock_db_session.query(ApiUsage).count() == 0
     assert mock_db_session.query(AppEvent).filter_by(event_name="admin_usage_reset").count() == 1
+
+
+def test_admin_service_can_skip_empty_retention_audit(mock_db_session):
+    result = AdminService(mock_db_session).purge_audit(
+        retention_days=365,
+        record_when_empty=False,
+    )
+
+    assert result.success is True
+    assert result.count == 0
+    assert mock_db_session.query(AppEvent).count() == 0
 
 
 def test_telemetry_query_service_builds_dashboard_counts(mock_db_session):
@@ -165,3 +232,59 @@ def test_telemetry_query_service_builds_dashboard_counts(mock_db_session):
     assert dashboard.extraction["avg_duration_ms"] == 200
     assert dashboard.coi["total"] == 1
     assert dashboard.health_label == "Healthy"
+
+
+def test_telemetry_query_service_exposes_view_dataframes(mock_db_session):
+    now = datetime.utcnow()
+    mock_db_session.add_all(
+        [
+            AppEvent(
+                timestamp=now,
+                event_name="extraction_failed",
+                category="extraction",
+                status="failure",
+                message="failed",
+            ),
+            ApiUsage(
+                timestamp=now,
+                model_name="gemini-3.1-flash-lite",
+                input_tokens=10,
+                output_tokens=2,
+                cost=0.01,
+                status="failure",
+                request_type="extraction",
+                error_message="timeout",
+                latency_ms=50,
+            ),
+        ]
+    )
+    mock_db_session.commit()
+
+    service = TelemetryQueryService(mock_db_session)
+    window = service.build_window("Last 24 hours")
+
+    by_type = service.usage_by_type_dataframe(window)
+    incidents = service.incident_dataframe(window)
+    summary = service.event_summary_dataframe(days=1)
+
+    assert by_type.iloc[0]["request_type"] == "extraction"
+    assert set(incidents["source"]) == {"app_event", "llm_usage"}
+    assert summary.iloc[0]["event_name"] == "extraction_failed"
+
+
+def test_runtime_settings_from_streamlit_adapter_prefers_session_and_secrets(monkeypatch):
+    monkeypatch.setenv("ADMIN_EMAILS", "env-admin@example.com")
+    fake_st = SimpleNamespace(
+        session_state={"GEMINI_API_KEY": "session-key"},
+        secrets={
+            "GMAIL_TOKEN_ENCRYPTION_KEY": "token-key",
+            "AUTO_APPROVED_DOMAINS": "agency.test",
+        },
+    )
+
+    settings = runtime_settings_from_streamlit(fake_st)
+
+    assert settings.gemini_api_key == "session-key"
+    assert settings.gmail_token_encryption_key == "token-key"
+    assert settings.admin_emails == ("env-admin@example.com",)
+    assert settings.auto_approved_domains == ("agency.test",)

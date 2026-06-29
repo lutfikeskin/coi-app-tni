@@ -136,6 +136,113 @@ class TelemetryQueryService:
             ]
         )
 
+    def usage_by_type_dataframe(self, window: TelemetryWindow) -> pd.DataFrame:
+        rows = (
+            usage_query(self.session, window)
+            .with_entities(
+                ApiUsage.request_type,
+                ApiUsage.status,
+                func.count(ApiUsage.id),
+                func.sum(ApiUsage.cost),
+                func.avg(ApiUsage.latency_ms),
+            )
+            .group_by(ApiUsage.request_type, ApiUsage.status)
+            .all()
+        )
+        return pd.DataFrame(
+            [
+                {
+                    "request_type": request_type,
+                    "status": status,
+                    "calls": int(count or 0),
+                    "cost": f"${float(cost or 0.0):.5f}",
+                    "avg_latency_ms": int(avg_latency or 0),
+                }
+                for request_type, status, count, cost, avg_latency in rows
+            ]
+        )
+
+    def incident_dataframe(self, window: TelemetryWindow) -> pd.DataFrame:
+        event_rows = (
+            apply_window(self.session.query(AppEvent), AppEvent, window)
+            .filter(
+                (AppEvent.event_name == "extraction_failed")
+                | (
+                    AppEvent.event_name.in_(
+                        ["coi_generated_single", "coi_generated_bulk"]
+                    )
+                    & (AppEvent.status == "failure")
+                )
+            )
+            .order_by(AppEvent.timestamp.desc())
+            .limit(40)
+            .all()
+        )
+        usage_rows = (
+            usage_query(self.session, window)
+            .filter(ApiUsage.status != "success")
+            .order_by(ApiUsage.timestamp.desc())
+            .limit(40)
+            .all()
+        )
+        rows: list[dict[str, Any]] = []
+        for event in event_rows:
+            meta = metadata_dict(event.metadata_json)
+            rows.append(
+                {
+                    "timestamp": event.timestamp,
+                    "source": "app_event",
+                    "event": event.event_name,
+                    "status": event.status,
+                    "detail": event.message
+                    or meta.get("error")
+                    or meta.get("document_type")
+                    or "",
+                    "correlation_id": event.correlation_id,
+                }
+            )
+        for usage in usage_rows:
+            rows.append(
+                {
+                    "timestamp": usage.timestamp,
+                    "source": "llm_usage",
+                    "event": usage.request_type,
+                    "status": usage.status,
+                    "detail": usage.error_message or "",
+                    "correlation_id": usage.correlation_id,
+                }
+            )
+        rows.sort(key=lambda row: row.get("timestamp") or datetime.min, reverse=True)
+        return pd.DataFrame(rows[:50])
+
+    def event_summary_dataframe(self, days: int) -> pd.DataFrame:
+        cutoff = datetime.utcnow() - timedelta(days=max(1, int(days)))
+        rows = (
+            self.session.query(
+                AppEvent.event_name,
+                AppEvent.category,
+                AppEvent.status,
+                func.count(AppEvent.id),
+                func.sum(AppEvent.count_value),
+            )
+            .filter(AppEvent.timestamp >= cutoff)
+            .group_by(AppEvent.event_name, AppEvent.category, AppEvent.status)
+            .order_by(AppEvent.event_name.asc())
+            .all()
+        )
+        return pd.DataFrame(
+            [
+                {
+                    "event_name": event_name,
+                    "category": category,
+                    "status": status,
+                    "events": int(count or 0),
+                    "count_value": int(total or 0),
+                }
+                for event_name, category, status, count, total in rows
+            ]
+        )
+
 
 def metadata_dict(value: Any) -> dict:
     return value if isinstance(value, dict) else {}

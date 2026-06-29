@@ -56,42 +56,61 @@ class AdminService:
         )
         return AdminActionResult(success=success, message=message)
 
-    def purge_telemetry(self, retention_days: int | None = None) -> AdminActionResult:
+    def purge_telemetry(
+        self,
+        retention_days: int | None = None,
+        *,
+        audit_action: str = "admin.telemetry_cleanup",
+        record_when_empty: bool = True,
+        source: str | None = None,
+    ) -> AdminActionResult:
         days = retention_days or self.settings.event_retention_days
         deleted = self.telemetry.purge_old_events(days)
-        self.audit.record(
-            "admin.telemetry_cleanup",
-            category="admin",
-            outcome="success",
-            actor=self.actor,
-            object_type="telemetry",
-            object_id="retention",
-            metadata={"retention_days": days},
-        )
-        self.telemetry.record_event(
-            "admin_telemetry_retention_cleanup",
-            category="admin",
-            status="success",
-            count_value=deleted,
-            metadata={"retention_days": days},
-        )
-        log_event(
-            "admin_telemetry_retention_cleanup",
-            status="success",
-            metadata={"deleted": deleted, "retention_days": days},
-        )
+        metadata = {"retention_days": days}
+        if source:
+            metadata["source"] = source
+        if deleted or record_when_empty:
+            self.audit.record(
+                audit_action,
+                category="admin",
+                outcome="success",
+                actor=self.actor,
+                object_type="telemetry",
+                object_id="retention",
+                metadata={**metadata, "deleted": deleted}
+                if source
+                else metadata,
+            )
+            self.telemetry.record_event(
+                "admin_telemetry_retention_cleanup",
+                category="admin",
+                status="success",
+                count_value=deleted,
+                metadata=metadata,
+            )
+            log_event(
+                "admin_telemetry_retention_cleanup",
+                status="success",
+                metadata={**metadata, "deleted": deleted},
+            )
         return AdminActionResult(True, f"Deleted {deleted} old telemetry events.", deleted)
 
-    def purge_audit(self, retention_days: int | None = None) -> AdminActionResult:
+    def purge_audit(
+        self,
+        retention_days: int | None = None,
+        *,
+        record_when_empty: bool = True,
+    ) -> AdminActionResult:
         days = retention_days or self.settings.audit_retention_days
         deleted = self.audit.purge_expired(days)
-        self.audit.record(
-            "audit.retention_cleanup",
-            category="admin",
-            outcome="success",
-            actor=self.actor,
-            object_type="audit_log",
-            object_id="retention",
-            metadata={"retention_days": days},
-        )
+        if deleted or record_when_empty:
+            self.audit.record(
+                "audit.retention_cleanup",
+                category="admin",
+                outcome="success",
+                actor=self.actor,
+                object_type="audit_log",
+                object_id="retention",
+                metadata={"retention_days": days},
+            )
         return AdminActionResult(True, f"Deleted {deleted} expired audit events.", deleted)

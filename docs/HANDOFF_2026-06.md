@@ -300,6 +300,19 @@ Local DB (`insurance_data.db`) and `.streamlit/secrets.toml` are **not** in git 
 
 **Playwright note:** The `.sh` wrapper cannot run in this Windows shell because `bash` is unavailable, so the smoke used `npx --yes --package @playwright/cli playwright-cli` directly. System Chrome was unavailable; Microsoft Edge worked.
 
+**Second-stage backend/domain update:**
+
+- `core.services.PolicyService` is now a compatibility facade; policy query and persistence implementation lives in `core.application.policy_services`.
+- `views/telemetry.py` renders data from `TelemetryQueryService`; the remaining private helper names are backend aliases for existing tests.
+- Admin reset and retention controls in `app.py` call `AdminService` through `AppRuntime`, with `core.platform.streamlit_adapter` translating Streamlit secrets/session values into `RuntimeSettings`.
+- `views/create_coi.py` now uses `COIWorkflowService` for COI email helpers, single PDF payload generation, and bulk holder PDF preparation while keeping Streamlit cache/ZIP/table rendering in the view.
+
+**Second-stage verification:**
+
+- `python -m pytest tests/ -v --ignore=tests/test_accuracy.py` - 317 passed, 1 skipped
+- Streamlit smoke on `http://127.0.0.1:8611` - HTTP 200, process stopped
+- Playwright CLI smoke on `http://127.0.0.1:8612` with `--browser msedge` - rendered Sign in screen, console check reported 0 warnings/errors
+
 ---
 
 *Generated from Cursor session handoff request. Do not edit the plan file `pre-api_platform_roadmap_d7501874.plan.md` — use this doc for team onboarding instead.*

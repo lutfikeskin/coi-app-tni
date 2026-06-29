@@ -55,13 +55,31 @@ class COIGenerationResult:
     duration_ms: int
 
 
+@dataclass(frozen=True)
+class COIBulkPreparationResult:
+    holder_name: str
+    recipient_email: str
+    errors: list[str]
+    warnings: list[str]
+    pdf: bytes | None = None
+    filename: str | None = None
+    correlation_id: str | None = None
+    duration_ms: int | None = None
+
+
 class COIWorkflowService:
     """Application service for COI payloads, validation, PDFs, and draft prep."""
 
-    def __init__(self, session: Session | None = None, actor: AuditActor | None = None):
+    def __init__(
+        self,
+        session: Session | None = None,
+        actor: AuditActor | None = None,
+        generator_factory=COIGenerator,
+    ):
         self.session = session
         self.actor = actor
         self.payload_service = COIService()
+        self.generator_factory = generator_factory
 
     def build_generation_payload(self, policy, overrides: dict | None = None) -> dict:
         return self.payload_service.build_generation_payload(policy, overrides=overrides)
@@ -146,7 +164,7 @@ class COIWorkflowService:
         signature = single_coi_input_signature(policy_data, holder, options.desc_font_size)
         run_id = new_correlation_id("coi")
         started_at = time.perf_counter()
-        pdf = COIGenerator().generate_coi(
+        pdf = self.generator_factory().generate_coi(
             policy_data,
             holder,
             desc_font_size=options.desc_font_size,
@@ -174,6 +192,97 @@ class COIWorkflowService:
             signature=signature,
             correlation_id=run_id,
             duration_ms=duration_ms,
+        )
+
+    def generate_pdf_from_payload(
+        self,
+        policy_data: dict,
+        holder: dict,
+        options: COIGenerationOptions | None = None,
+        *,
+        policy_id: int | None = None,
+    ) -> COIGenerationResult:
+        options = options or COIGenerationOptions()
+        signature = single_coi_input_signature(
+            policy_data,
+            holder,
+            options.desc_font_size,
+        )
+        run_id = new_correlation_id("coi")
+        started_at = time.perf_counter()
+        pdf = self.generator_factory().generate_coi(
+            policy_data,
+            holder,
+            desc_font_size=options.desc_font_size,
+        )
+        duration_ms = int((time.perf_counter() - started_at) * 1000)
+        if options.telemetry is not None:
+            options.telemetry.record_event(
+                "coi_generated_single",
+                category="coi",
+                status="success" if pdf else "failure",
+                correlation_id=run_id,
+                object_type="policy" if policy_id is not None else None,
+                object_id=policy_id,
+                duration_ms=duration_ms,
+                count_value=1 if pdf else None,
+                message=None if pdf else "COI generator returned no PDF.",
+                metadata={
+                    "coi_type": options.coi_type or policy_data.get("coi_type"),
+                    "selected_vehicle_count": options.selected_vehicle_count,
+                    "output_bytes": len(pdf) if pdf else 0,
+                },
+            )
+        return COIGenerationResult(
+            pdf=pdf,
+            signature=signature,
+            correlation_id=run_id,
+            duration_ms=duration_ms,
+        )
+
+    def prepare_bulk_pdf(
+        self,
+        *,
+        policy_data: dict,
+        holder_data: dict,
+        insured_name: str,
+        holder_name: str,
+        recipient_email: str,
+        coi_type: str,
+        selected_vehicles,
+        desc_font_size: int,
+    ) -> COIBulkPreparationResult:
+        errors, warnings = self.validate_generation(
+            policy_data,
+            holder_data,
+            coi_type,
+            selected_vehicles,
+        )
+        if errors:
+            return COIBulkPreparationResult(
+                holder_name=holder_name,
+                recipient_email=recipient_email,
+                errors=errors,
+                warnings=warnings,
+            )
+        result = self.generate_pdf_from_payload(
+            policy_data,
+            holder_data,
+            COIGenerationOptions(
+                desc_font_size=desc_font_size,
+                coi_type=coi_type,
+                selected_vehicle_count=len(selected_vehicles or []),
+            ),
+        )
+        return COIBulkPreparationResult(
+            holder_name=holder_name,
+            recipient_email=recipient_email,
+            errors=[],
+            warnings=warnings,
+            pdf=result.pdf,
+            filename=safe_coi_pdf_filename(insured_name, holder_name),
+            correlation_id=result.correlation_id,
+            duration_ms=result.duration_ms,
         )
 
     def prepare_draft_operation(self, **kwargs):
