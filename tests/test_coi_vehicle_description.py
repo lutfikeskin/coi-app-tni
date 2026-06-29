@@ -1,8 +1,8 @@
 from types import SimpleNamespace
 
 import utils.vehicle_utils as vehicle_utils
+from core.application.coi_workflow import _format_vehicle_for_description
 from core.coi_payload import format_coi_vehicle_label
-from views.create_coi import _format_vehicle_for_description
 
 
 def test_coi_vehicle_label_includes_stored_model():

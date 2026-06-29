@@ -39,6 +39,10 @@ This phase intentionally does not add payment, billing, Stripe, product pricing,
 - [x] (2026-06-29 18:00Z) Migrated `views/settings_backup.py`, `views/admin_users.py`, and `views/audit_log.py` away from direct backend orchestration. Streamlit still owns modals, widgets, upload/download controls, pagination state, success/error rendering, and reruns.
 - [x] (2026-06-29 18:00Z) Added focused operational-service and runtime factory tests. `pytest tests/test_platform_runtime.py tests/test_application_services.py tests/test_architecture_boundaries.py -q` passed with 28 passed; `pytest tests/test_app_auth.py tests/test_audit.py tests/test_db_import.py tests/test_backup_credentials.py tests/test_coi_holders.py -q` passed with 29 passed.
 - [x] (2026-06-29 18:00Z) Ran full operational continuation validation: `pytest tests/ -v --ignore=tests/test_accuracy.py` passed with 329 passed and 1 skipped; Streamlit returned HTTP 200 on `http://127.0.0.1:8615` and the temporary process was stopped.
+- [x] (2026-06-29 19:00Z) Routed Create COI policy selection, generation payload building, default Operations Description, single preview PDF generation, bulk PDF preparation, and daily draft-retention cleanup through `AppRuntime` services.
+- [x] (2026-06-29 19:00Z) Loosened `views/coi/policy_picker.py` from the concrete legacy `PolicyService` type to `PolicyQueryPort`, and changed `page_create_coi(app_runtime)` so Streamlit still owns forms, holder widgets, PDF display, Gmail buttons, session state, and reruns.
+- [x] (2026-06-29 19:00Z) Added focused COI workflow tests for mode-specific default descriptions and draft-retention cleanup. `pytest tests/test_platform_runtime.py tests/test_application_services.py tests/test_architecture_boundaries.py -q` passed with 32 passed; `pytest tests/test_policy_search_ui.py tests/test_coi_gmail_actions.py tests/test_create_coi_gmail_ui.py tests/test_bulk_logic.py -q` passed with 44 passed.
+- [x] (2026-06-29 19:00Z) Ran full Create COI continuation validation: `pytest tests/ -v --ignore=tests/test_accuracy.py` passed with 365 passed and 1 skipped; Streamlit returned HTTP 200 on `http://127.0.0.1:8616` and the temporary process was stopped.
 
 ## Surprises & Discoveries
 
@@ -60,6 +64,8 @@ This phase intentionally does not add payment, billing, Stripe, product pricing,
   Evidence: `PortfolioService.dashboard()` now returns totals, daily usage spend, expiration buckets, carrier distribution, timeline data, and recent policies in one framework-neutral object; database-page search/count/update/delete/relationship calls now route through `AppRuntime.portfolio()`.
 - Observation: Settings backup/import and audit-log pages were smaller, lower-risk seams than deep Create COI/Gmail state.
   Evidence: `BackupService` now wraps unified backup import/export, database import preview/merge, holder import/export, and operational audit/telemetry recording; `AdminService` owns user approval/denial and API-key audit behavior.
+- Observation: Create COI can be narrowed without touching Gmail OAuth or persisted draft processing by routing only selection and payload/PDF orchestration through existing application services.
+  Evidence: `views/create_coi.py` now gets `PolicyQueryService`, `TelemetryService`, and `COIWorkflowService` from `AppRuntime`; `COIWorkflowService` owns default descriptions, payload generation, single preview generation, bulk PDF preparation, and draft-retention cleanup.
 
 ## Decision Log
 
@@ -87,10 +93,13 @@ This phase intentionally does not add payment, billing, Stripe, product pricing,
 - Decision: Add a dedicated `BackupService` and extend existing admin/audit services for operational pages instead of decomposing `views/create_coi.py` next.
   Rationale: Backup, audit, and user approval workflows have clear backend boundaries and smaller blast radius. Create COI still mixes Gmail credentials, draft resumability, holder state, PDF preview, and bulk generation, so it should be handled in a later focused pass.
   Date/Author: 2026-06-29 / Codex.
+- Decision: For the Create COI pass, move policy selection and COI payload/PDF/default-description orchestration behind `AppRuntime`, but leave Gmail credentials, OAuth connect/disconnect, draft matching, persisted batch processing, holder library mutations, and ZIP/session rendering in Streamlit.
+  Rationale: This removes direct `PolicyService`, `COIService`, and generator construction from the page while avoiding the higher-risk Gmail/draft state that should be decomposed as a separate seam.
+  Date/Author: 2026-06-29 / Codex.
 
 ## Outcomes & Retrospective
 
-The first implementation pass created a modular service surface without changing user-facing workflows. The second pass moved policy implementation into application services, migrated telemetry/admin behavior onto service APIs, and routed more COI generation behavior through `COIWorkflowService`. The continuation pass added a policy review boundary and moved `views/process_policies.py` save/review orchestration to `PolicyReviewService` while leaving Streamlit rendering and session-state behavior in the view. The next continuation added a portfolio boundary for Dashboard and Database pages, so those views no longer construct `PolicyService` directly. The operational continuation added backup/import, user approval, API-key audit, and audit-log query boundaries while keeping Streamlit as the UI adapter. Guardrails prevent Streamlit from leaking into `core.application`, `core.platform`, or `modules`. Full non-accuracy regression and Streamlit startup smoke passed for this operational continuation.
+The first implementation pass created a modular service surface without changing user-facing workflows. The second pass moved policy implementation into application services, migrated telemetry/admin behavior onto service APIs, and routed more COI generation behavior through `COIWorkflowService`. The continuation pass added a policy review boundary and moved `views/process_policies.py` save/review orchestration to `PolicyReviewService` while leaving Streamlit rendering and session-state behavior in the view. The next continuation added a portfolio boundary for Dashboard and Database pages, so those views no longer construct `PolicyService` directly. The operational continuation added backup/import, user approval, API-key audit, and audit-log query boundaries while keeping Streamlit as the UI adapter. The Create COI continuation removed direct `PolicyService`, `COIService`, and PDF generator construction from the page for policy selection and payload/PDF orchestration, while deliberately leaving Gmail/draft and holder-library state in Streamlit for a later focused seam. Guardrails prevent Streamlit from leaking into `core.application`, `core.platform`, or `modules`.
 
 ## Context and Orientation
 
@@ -121,6 +130,8 @@ Sixth, continue the backend boundary by creating `core/application/policy_review
 Seventh, continue the backend boundary by creating `core/application/portfolio.py` and exposing it from `AppRuntime.portfolio(session, actor=None)`. This service owns dashboard composition and database-page backend calls: policy/customer search and count, dashboard totals and timelines, policy lookup/update/delete, related-policy display data, and policy completeness scoring. `views/dashboard.py`, `views/database_page.py`, and `views/edit_dialog.py` should call this service while retaining Streamlit rendering, grids, dialogs, tabs, form state, downloads, delete confirmation, and rerun behavior.
 
 Eighth, continue the backend boundary by creating `core/application/backup_service.py` and exposing it from `AppRuntime.backup(session, actor=None)`. This service owns backup/import/holder-library backend work and operational audit/telemetry side effects. Extend `AdminService` for user approvals and API-key audit recording, and extend `AuditService` for audit-log filter options and export recording. `views/settings_backup.py`, `views/admin_users.py`, and `views/audit_log.py` should call these services while retaining Streamlit rendering, upload/download controls, pagination state, modal behavior, and reruns.
+
+Ninth, continue the backend boundary inside `views/create_coi.py` by passing `AppRuntime` into `page_create_coi(app_runtime)`. The page should call `AppRuntime.policy_queries(session)` for policy selection and `AppRuntime.coi_workflow(session, actor=None)` for default descriptions, payload building, validation-compatible PDF generation, bulk PDF preparation, and daily draft-retention cleanup. Streamlit continues to own forms, holder widgets, PDF viewer, Gmail connect/disconnect and draft action fragments, holder library UI state, bulk ZIP rendering, session state, and reruns.
 
 ## Concrete Steps
 
@@ -202,7 +213,7 @@ This implementation keeps `core.services.PolicyService` as a small compatibility
 
 `core.application.context.RequestContext` carries optional actor, correlation id, user email, and admin flag for future Streamlit/HTMX/API call sites.
 
-`core.application.coi_workflow.COIWorkflowService` exposes `build_generation_payload(policy, overrides=None)`, `validate_generation(payload, holder, coi_type, selected_vehicles)`, `generate_pdf(policy, holder, options)`, and `prepare_draft_operation(...)`.
+`core.application.coi_workflow.COIWorkflowService` exposes `build_generation_payload(policy, overrides=None)`, `default_description(policy, coi_type, selected_vehicle_objs, holder_name)`, `purge_expired_drafts()`, `validate_generation(payload, holder, coi_type, selected_vehicles)`, `generate_pdf(policy, holder, options)`, `generate_pdf_from_payload(policy_data, holder, options, policy_id=None)`, `prepare_bulk_pdf(...)`, and `prepare_draft_operation(...)`.
 
 `core.application.policy_services.PolicyQueryService` exposes read methods matching the policy/search/dashboard methods already used by views. `core.application.policy_services.PolicyPersistenceService` exposes save/update/delete/duplicate/relationship methods. `core.services.PolicyService` delegates to these services for legacy callers.
 
@@ -221,3 +232,5 @@ Revision note, 2026-06-29: Continued the plan by adding the policy review bounda
 Revision note, 2026-06-29: Continued the plan by adding the portfolio/database boundary and moving `views/dashboard.py` and `views/database_page.py` backend calls to `PortfolioService`. This keeps dashboard and database UI concerns in Streamlit while future HTMX/API callers get a reusable portfolio use-case service.
 
 Revision note, 2026-06-29: Continued the plan by adding the operational admin/backup boundary and moving settings backup/import, user approvals, API-key audit recording, and audit-log backend calls into application/audit services. This keeps operational UI concerns in Streamlit while future HTMX/API callers can reuse the same service contracts.
+
+Revision note, 2026-06-29: Continued the plan by narrowing Create COI selection and payload/PDF orchestration. `views/create_coi.py` now receives `AppRuntime`, uses runtime-created policy query and COI workflow services, and no longer constructs the legacy `PolicyService`, `COIService`, or PDF generator directly for the migrated paths. Gmail OAuth, persisted draft processing, holder library state, and bulk ZIP/session rendering remain in the Streamlit adapter for later seams.

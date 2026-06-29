@@ -8,13 +8,13 @@ from collections.abc import Callable
 
 import streamlit as st
 
+from core.application.protocols import PolicyQueryPort
 from core.constants import POLICY_SEARCH_PAGE_LIMIT
 from core.database import Policy
 from core.policy_search import (
     bounded_policy_search,
     resolve_active_policy,
 )
-from core.services import PolicyService
 from views.policy_search_ui import (
     init_policy_search_widget_state,
     render_policy_search_selectbox,
@@ -40,7 +40,7 @@ def _parse_deep_link_policy_id(session_state) -> int | None:
         return None
 
 
-def _default_focus_policy_id(service: PolicyService, session_state) -> int | None:
+def _default_focus_policy_id(service: PolicyQueryPort, session_state) -> int | None:
     recent = service.search_policies(None, limit=1)
     if not recent:
         return None
@@ -48,7 +48,7 @@ def _default_focus_policy_id(service: PolicyService, session_state) -> int | Non
 
 
 def render_coi_policy_picker(
-    service: PolicyService,
+    service: PolicyQueryPort,
     session_state,
     *,
     mode_toggle: Callable[[], bool] | None = None,

@@ -90,14 +90,20 @@ class COIWorkflowService:
             if not veh_str:
                 veh_str = "[Selected Vehicles]"
             limits = format_policy_limits(resolve_policy_limits(policy))
-            comp = limits.get("comp_deductible") or "-"
-            coll = limits.get("coll_deductible") or "-"
+            comp = limits.get("comp_deductible") or "\u2014"
+            coll = limits.get("coll_deductible") or "\u2014"
             holder_token = (holder_name or "").strip() or "[Certificate Holder Name]"
             desc_lines.append(
                 f"{holder_token} is also listed as a Loss Payee for {veh_str} "
                 f"with Comp Ded: {comp} / Coll Ded: {coll}"
             )
         return "\n".join(desc_lines)
+
+    def purge_expired_drafts(self) -> int:
+        if self.session is None:
+            raise ValueError("A database session is required to purge draft operations.")
+        attachment_count, operation_count = COIDraftOperationService(self.session).purge_expired()
+        return int(attachment_count or 0) + int(operation_count or 0)
 
     def safe_coi_pdf_filename(self, insured_name: str, holder_name: str) -> str:
         return safe_coi_pdf_filename(insured_name, holder_name)

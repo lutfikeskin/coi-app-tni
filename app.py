@@ -676,7 +676,7 @@ elif selected == "Process Policies":
 elif selected == "Database":
     page_database(app_runtime)
 elif selected == "Create COI":
-    page_create_coi()
+    page_create_coi(app_runtime)
 elif selected == "Telemetry":
     page_telemetry()
 elif selected == "Audit Log":

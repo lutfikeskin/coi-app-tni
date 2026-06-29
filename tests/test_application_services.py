@@ -353,6 +353,61 @@ def test_coi_workflow_helpers_match_current_coi_contract(mock_db_session):
     assert "Insured address is blank." in warnings
 
 
+def test_coi_workflow_default_description_matches_create_coi_modes():
+    service = COIWorkflowService()
+    vehicle = Vehicle(
+        year=2024,
+        make="Freightliner",
+        model="Cascadia",
+        vin="3AKJHHDR1RSAB1234",
+    )
+    policy = Policy(
+        policy_number="COI-DESC-1",
+        insured_name="Acme Logistics",
+        carrier_name="Carrier",
+        policy_type="commercial_auto",
+        vehicles=[vehicle],
+    )
+
+    additional = service.default_description(
+        policy,
+        "Additional Insured",
+        [],
+        "Holder LLC",
+    )
+    certificate_holder = service.default_description(
+        policy,
+        "Certificate Holder",
+        [],
+        "Holder LLC",
+    )
+    lienholder = service.default_description(
+        policy,
+        "Lienholder",
+        [vehicle],
+        "Bank LLC",
+    )
+
+    assert "Vehicle List: 2024 Freightliner Cascadia 3AKJHHDR1RSAB1234" in additional
+    assert "Radius of Operation: Unlimited" in additional
+    assert "Certificate Holder is also listed as an additional insured" in additional
+
+    assert "Radius of Operation: Unlimited" in certificate_holder
+    assert "also listed as an additional insured" not in certificate_holder
+
+    assert "Vehicle List:" not in lienholder
+    assert "Bank LLC is also listed as a Loss Payee" in lienholder
+    assert "2024 Freightliner Cascadia (VIN: 3AKJHHDR1RSAB1234)" in lienholder
+    assert "Comp Ded: \u2014 / Coll Ded: \u2014" in lienholder
+
+
+def test_coi_workflow_purge_expired_drafts_requires_and_uses_session(mock_db_session):
+    with pytest.raises(ValueError, match="database session"):
+        COIWorkflowService().purge_expired_drafts()
+
+    assert COIWorkflowService(session=mock_db_session).purge_expired_drafts() == 0
+
+
 def test_coi_workflow_prepares_draft_operation(mock_db_session):
     op = COIWorkflowService(session=mock_db_session).prepare_draft_operation(
         sender_email="sender@example.com",

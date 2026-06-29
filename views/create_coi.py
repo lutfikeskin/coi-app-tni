@@ -10,7 +10,6 @@ import streamlit as st
 from streamlit_pdf_viewer import pdf_viewer
 import io
 import zipfile
-from core.services import PolicyService, COIService
 from core.application.coi_workflow import (
     COIGenerationOptions,
     COIWorkflowService,
@@ -44,7 +43,7 @@ from core.gmail_credentials import (
     GmailCredentialError,
     GmailCredentialService,
 )
-from modules.coi import COIGenerator, append_coi_holder, load_coi_holders
+from modules.coi import append_coi_holder, load_coi_holders
 from modules.coi.constants import (
     GL_CUSTOM_FIELD_SPECS,
     GL_LIMITS_DEFAULT,
@@ -55,7 +54,6 @@ from modules.coi.constants import (
 )
 from modules.coi.holders import COIHolderError
 from utils.naic_utils import resolve_naic_number
-from utils.vehicle_utils import get_vehicle_model_for_display
 from views.coi.policy_picker import render_coi_policy_picker
 
 
@@ -359,6 +357,7 @@ def _get_or_generate_single_coi_pdf(
     holder_data: dict,
     desc_font_size: int,
     *,
+    coi_workflow: COIWorkflowService,
     telemetry: TelemetryService | None = None,
     policy_id: int | None = None,
     coi_type: str | None = None,
@@ -371,7 +370,7 @@ def _get_or_generate_single_coi_pdf(
     if isinstance(cached, dict) and cached.get("signature") == signature:
         return cached["pdf"]
 
-    result = COIWorkflowService(generator_factory=COIGenerator).generate_pdf_from_payload(
+    result = coi_workflow.generate_pdf_from_payload(
         policy_data,
         holder_data,
         COIGenerationOptions(
@@ -717,52 +716,9 @@ def _format_vehicle_option(v) -> str:
     return f"{head} - {v.vin or 'no VIN'}"
 
 
-def _format_vehicle_for_description(v) -> str:
-    """Render a vehicle inside the Loss Payee clause: 'Year Make Model (VIN: ...)'."""
-    parts = [
-        str(v.year or "").strip(),
-        (v.make or "").strip(),
-        get_vehicle_model_for_display(v),
-    ]
-    head = " ".join(p for p in parts if p) or "Vehicle"
-    return f"{head} (VIN: {v.vin or 'N/A'})"
-
-
-def _build_default_desc(coi_service, p, coi_type, selected_vehicle_objs, holder_name):
-    """Build the default Operations Description for a given COI type.
-
-    Reuses COIService.prepare_coi_data for the policy-derived lines (vehicles, drivers,
-    compliance) and only varies the trailing clause based on coi_type.
-    """
-    _, desc_lines = coi_service.prepare_coi_data(p)
-
-    # Lienholder: vehicles are named inline in the Loss Payee clause, so drop the
-    # redundant "Vehicle List: ..." line produced by prepare_coi_data.
-    if coi_type == "Lienholder":
-        desc_lines = [ln for ln in desc_lines if not ln.startswith("Vehicle List:")]
-
-    desc_lines.append("Radius of Operation: Unlimited")
-
-    if coi_type == "Additional Insured":
-        desc_lines.append("Certificate Holder is also listed as an additional insured")
-    elif coi_type == "Lienholder":
-        veh_str = " ".join(_format_vehicle_for_description(v) for v in (selected_vehicle_objs or []))
-        if not veh_str:
-            veh_str = "[Selected Vehicles]"
-
-        from core.policy_limits import format_policy_limits, resolve_policy_limits
-
-        limits = format_policy_limits(resolve_policy_limits(p))
-        comp = limits.get("comp_deductible") or "—"
-        coll = limits.get("coll_deductible") or "—"
-        holder_token = (holder_name or "").strip() or LIENHOLDER_HOLDER_PLACEHOLDER
-        desc_lines.append(
-            f"{holder_token} is also listed as a Loss Payee for {veh_str} "
-            f"with Comp Ded: {comp} / Coll Ded: {coll}"
-        )
-    # "Certificate Holder" → no extra clause appended.
-
-    return "\n".join(desc_lines)
+def _build_default_desc(coi_workflow: COIWorkflowService, p, coi_type, selected_vehicle_objs, holder_name):
+    """Build the default Operations Description for a given COI type."""
+    return coi_workflow.default_description(p, coi_type, selected_vehicle_objs, holder_name)
 
 
 def _safe_coi_pdf_filename(insured_name: str, holder_name: str) -> str:
@@ -1113,7 +1069,7 @@ def _render_desc_font_control(font_key: str) -> int:
 def _render_operations_description(
     *,
     p,
-    coi_service: COIService,
+    coi_workflow: COIWorkflowService,
     coi_type: str,
     selected_vehicle_objs: list[Any],
     desc_key: str,
@@ -1132,7 +1088,7 @@ def _render_operations_description(
         or st.session_state.get(desc_state_key) != current_desc_state
     ):
         st.session_state[desc_key] = _build_default_desc(
-            coi_service,
+            coi_workflow,
             p,
             coi_type,
             selected_vehicle_objs,
@@ -1142,7 +1098,7 @@ def _render_operations_description(
 
     if _render_section_heading(label, reset_key=reset_key, use_subheader=False):
         st.session_state[desc_key] = _build_default_desc(
-            coi_service,
+            coi_workflow,
             p,
             coi_type,
             selected_vehicle_objs,
@@ -1173,7 +1129,7 @@ def _render_coi_mode_toggle() -> bool:
 def _render_holder_section(
     *,
     p,
-    coi_service: COIService,
+    coi_workflow: COIWorkflowService,
     bulk_mode: bool,
 ) -> HolderFormState:
     st.subheader("Certificate Holder Details")
@@ -1295,7 +1251,7 @@ def _render_insured_section(p, base_p_data: dict) -> InsuredFormState:
 def _render_operations_section(
     *,
     p,
-    coi_service: COIService,
+    coi_workflow: COIWorkflowService,
     coi_type: str,
     selected_vehicle_objs: list[Any],
     bulk_mode: bool,
@@ -1318,7 +1274,7 @@ def _render_operations_section(
 
     h_desc = _render_operations_description(
         p=p,
-        coi_service=coi_service,
+        coi_workflow=coi_workflow,
         coi_type=coi_type,
         selected_vehicle_objs=selected_vehicle_objs,
         desc_key=desc_key,
@@ -1335,13 +1291,13 @@ def _attach_operations_to_holder(
     holder: HolderFormState,
     *,
     p,
-    coi_service: COIService,
+    coi_workflow: COIWorkflowService,
     bulk_mode: bool,
 ) -> HolderFormState:
     holder_name = "" if bulk_mode else st.session_state.get("h_name", "")
     holder.h_desc, holder.h_desc_font_size = _render_operations_section(
         p=p,
-        coi_service=coi_service,
+        coi_workflow=coi_workflow,
         coi_type=holder.coi_type,
         selected_vehicle_objs=holder.selected_vehicle_objs,
         bulk_mode=bulk_mode,
@@ -1460,7 +1416,7 @@ def _render_coverages_section(
 def _build_p_data(
     *,
     p,
-    coi_service: COIService,
+    coi_workflow: COIWorkflowService,
     insured: InsuredFormState,
     coverage: CoverageFormState,
     coi_type: str,
@@ -1489,7 +1445,7 @@ def _build_p_data(
         "insured_state_code": insured.i_state,
         "insured_zip": insured.i_zip,
     }
-    return coi_service.build_generation_payload(p, overrides)
+    return coi_workflow.build_generation_payload(p, overrides)
 
 
 def _build_single_holder_data(holder: HolderFormState) -> dict:
@@ -1528,6 +1484,7 @@ def _generate_coi_preview_pdf(
     desc_font_size: int,
     insured_name: str,
     holder_name: str,
+    coi_workflow: COIWorkflowService,
     telemetry: TelemetryService | None = None,
     policy_id: int | None = None,
     coi_type: str | None = None,
@@ -1544,6 +1501,7 @@ def _generate_coi_preview_pdf(
             p_data,
             h_data,
             desc_font_size,
+            coi_workflow=coi_workflow,
             telemetry=telemetry,
             policy_id=policy_id,
             coi_type=coi_type,
@@ -1880,6 +1838,7 @@ def _render_bulk_generation(
     *,
     p,
     telemetry: TelemetryService,
+    coi_workflow: COIWorkflowService,
     holder: HolderFormState,
     insured: InsuredFormState,
     p_data: dict,
@@ -1956,9 +1915,7 @@ def _render_bulk_generation(
                 for comp_name in selected_companies:
                     comp_data = st.session_state.coi_companies.get(comp_name, {})
                     h_data = _build_bulk_holder_data(comp_data, holder)
-                    prepared_pdf = COIWorkflowService(
-                        generator_factory=COIGenerator
-                    ).prepare_bulk_pdf(
+                    prepared_pdf = coi_workflow.prepare_bulk_pdf(
                         policy_data=p_data,
                         holder_data=h_data,
                         insured_name=insured.i_name,
@@ -2137,24 +2094,27 @@ def _render_bulk_generation(
         )
 
 
-def page_create_coi():
+def page_create_coi(app_runtime):
     st.title("Create COI")
     st.markdown("Generate a Certificate of Insurance using data from an existing policy.")
 
     session = get_session(st.session_state.db_engine)
-    service = PolicyService(session)
-    telemetry = TelemetryService(session)
-    coi_service = COIService()
+    policy_queries = app_runtime.policy_queries(session)
+    telemetry = app_runtime.telemetry(session)
+    coi_workflow = app_runtime.coi_workflow(
+        session,
+        actor=current_audit_actor(st.session_state),
+    )
 
     cleanup_key = "coi_draft_retention_cleanup_date"
     cleanup_today = time.strftime("%Y-%m-%d")
     if st.session_state.get(cleanup_key) != cleanup_today:
-        COIDraftOperationService(session).purge_expired()
+        coi_workflow.purge_expired_drafts()
         st.session_state[cleanup_key] = cleanup_today
 
     try:
         picked = render_coi_policy_picker(
-            service,
+            policy_queries,
             st.session_state,
             mode_toggle=_render_coi_mode_toggle,
         )
@@ -2164,7 +2124,7 @@ def page_create_coi():
         p = picked.policy
         bulk_mode = picked.bulk_mode
         _sync_policy_change(p)
-        base_p_data = coi_service.build_generation_payload(p)
+        base_p_data = coi_workflow.build_generation_payload(p)
 
         _render_gmail_connect_prompt()
         if st.session_state.pop("gmail_oauth_success", False):
@@ -2176,13 +2136,13 @@ def page_create_coi():
         if bulk_mode:
             form_col, preview_col = st.columns(2, gap="large")
             with form_col:
-                holder = _render_holder_section(p=p, coi_service=coi_service, bulk_mode=True)
+                holder = _render_holder_section(p=p, coi_workflow=coi_workflow, bulk_mode=True)
                 st.divider()
                 insured = _render_insured_section(p, base_p_data)
                 holder = _attach_operations_to_holder(
                     holder,
                     p=p,
-                    coi_service=coi_service,
+                    coi_workflow=coi_workflow,
                     bulk_mode=True,
                 )
                 st.divider()
@@ -2193,7 +2153,7 @@ def page_create_coi():
                 )
                 p_data = _build_p_data(
                     p=p,
-                    coi_service=coi_service,
+                    coi_workflow=coi_workflow,
                     insured=insured,
                     coverage=coverage,
                     coi_type=holder.coi_type,
@@ -2201,6 +2161,7 @@ def page_create_coi():
                 _render_bulk_generation(
                     p=p,
                     telemetry=telemetry,
+                    coi_workflow=coi_workflow,
                     holder=holder,
                     insured=insured,
                     p_data=p_data,
@@ -2238,6 +2199,7 @@ def page_create_coi():
                         desc_font_size=holder.h_desc_font_size,
                         insured_name=insured.i_name,
                         holder_name=preview_holder_name,
+                        coi_workflow=coi_workflow,
                         telemetry=telemetry,
                         policy_id=p.id,
                         coi_type=holder.coi_type,
@@ -2262,13 +2224,13 @@ def page_create_coi():
 
         form_col, preview_col = st.columns(2, gap="large")
         with form_col:
-            holder = _render_holder_section(p=p, coi_service=coi_service, bulk_mode=False)
+            holder = _render_holder_section(p=p, coi_workflow=coi_workflow, bulk_mode=False)
             st.divider()
             insured = _render_insured_section(p, base_p_data)
             holder = _attach_operations_to_holder(
                 holder,
                 p=p,
-                coi_service=coi_service,
+                coi_workflow=coi_workflow,
                 bulk_mode=False,
             )
             st.divider()
@@ -2280,7 +2242,7 @@ def page_create_coi():
 
         p_data = _build_p_data(
             p=p,
-            coi_service=coi_service,
+            coi_workflow=coi_workflow,
             insured=insured,
             coverage=coverage,
             coi_type=holder.coi_type,
@@ -2300,6 +2262,7 @@ def page_create_coi():
                 desc_font_size=holder.h_desc_font_size,
                 insured_name=insured.i_name,
                 holder_name=holder.h_name,
+                coi_workflow=coi_workflow,
                 telemetry=telemetry,
                 policy_id=p.id,
                 coi_type=holder.coi_type,

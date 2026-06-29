@@ -11,6 +11,22 @@ class _Telemetry:
         self.events.append((event_name, kwargs))
 
 
+class _Workflow:
+    def __init__(self, generator_factory):
+        self.generator = generator_factory()
+
+    def generate_pdf_from_payload(self, policy_data, holder_data, options, *, policy_id=None):
+        return SimpleNamespace(
+            pdf=self.generator.generate_coi(
+                policy_data,
+                holder_data,
+                options.desc_font_size,
+            ),
+            correlation_id="coi_test",
+            duration_ms=0,
+        )
+
+
 def test_holder_quick_fill_normalizes_newline_recipients(monkeypatch):
     state = {}
     monkeypatch.setattr(create_coi.st, "session_state", state)
@@ -35,14 +51,18 @@ def test_single_coi_pdf_is_reused_until_inputs_change(monkeypatch):
             return f"pdf-{len(generated)}".encode()
 
     monkeypatch.setattr(create_coi.st, "session_state", session_state)
-    monkeypatch.setattr(create_coi, "COIGenerator", _Generator)
+    workflow = _Workflow(_Generator)
     policy = {"policy_number": "P-1"}
     holder = {"name": "Holder One"}
 
-    first = create_coi._get_or_generate_single_coi_pdf(policy, holder, 8)
-    second = create_coi._get_or_generate_single_coi_pdf(dict(policy), dict(holder), 8)
+    first = create_coi._get_or_generate_single_coi_pdf(
+        policy, holder, 8, coi_workflow=workflow
+    )
+    second = create_coi._get_or_generate_single_coi_pdf(
+        dict(policy), dict(holder), 8, coi_workflow=workflow
+    )
     changed = create_coi._get_or_generate_single_coi_pdf(
-        policy, {"name": "Holder Two"}, 8
+        policy, {"name": "Holder Two"}, 8, coi_workflow=workflow
     )
 
     assert first == second == b"pdf-1"
@@ -59,7 +79,7 @@ def test_single_coi_telemetry_records_once_per_signature(monkeypatch):
             return b"pdf-bytes"
 
     monkeypatch.setattr(create_coi.st, "session_state", session_state)
-    monkeypatch.setattr(create_coi, "COIGenerator", _Generator)
+    workflow = _Workflow(_Generator)
     policy = {"policy_number": "P-1", "coi_type": "Additional Insured"}
     holder = {"name": "Holder One"}
 
@@ -68,6 +88,7 @@ def test_single_coi_telemetry_records_once_per_signature(monkeypatch):
             dict(policy),
             dict(holder),
             8,
+            coi_workflow=workflow,
             telemetry=telemetry,
             policy_id=42,
             coi_type="Additional Insured",

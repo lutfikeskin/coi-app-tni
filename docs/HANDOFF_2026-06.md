@@ -39,6 +39,34 @@ Summary of planning and implementation from the June 2026 Cursor sessions. Use t
 
 ---
 
+## Backend service-boundary continuation (2026-06-29)
+
+The backend-first decoupling on `wip/extraction-pipeline-decompose` is committed through baseline `14f95cd`, with the current Create COI service-boundary continuation in progress. Policy query/persistence, policy review, portfolio/dashboard/database, admin/backup/audit, telemetry query, and shared COI workflow behavior now route through `core.application.*` services and `AppRuntime` factories.
+
+Current Create COI continuation:
+
+- `page_create_coi(app_runtime)` receives the runtime from `app.py`.
+- `views/create_coi.py` uses `AppRuntime.policy_queries(session)` for policy selection and `AppRuntime.coi_workflow(session, actor=...)` for payload building, default Operations Description, single preview PDF generation, bulk PDF preparation, and daily draft-retention cleanup.
+- `views/coi/policy_picker.py` accepts `PolicyQueryPort` instead of the concrete legacy `PolicyService`.
+- Gmail OAuth/connect/disconnect, persisted draft matching and processing, holder-library mutations, PDF viewer rendering, ZIP/session state, widgets, and reruns intentionally remain in Streamlit for later smaller seams.
+
+Focused validation for this continuation:
+
+```bash
+pytest tests/test_platform_runtime.py tests/test_application_services.py tests/test_architecture_boundaries.py -q
+# 32 passed
+pytest tests/test_policy_search_ui.py tests/test_coi_gmail_actions.py tests/test_create_coi_gmail_ui.py tests/test_bulk_logic.py -q
+# 44 passed
+pytest tests/ -v --ignore=tests/test_accuracy.py
+# 365 passed, 1 skipped
+```
+
+Streamlit startup smoke returned HTTP 200 on `http://127.0.0.1:8616`; the temporary process was stopped.
+
+Do not start Postgres, HTMX screens, Gmail draft decomposition, extraction prompt/schema changes, Alembic changes, or coverage ontology changes as part of this Create COI boundary pass.
+
+---
+
 ## Pre-API platform roadmap (implemented on `feat/pre-api-platform-roadmap`)
 
 Phases 1–5 scaffold is in the repo. **Not all are deployed** — code + docs for when hosting is ready.
