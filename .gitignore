@@ -36,3 +36,7 @@ docs/deep-research-report.md
 *.msi
 output/playwright/
 .playwright-cli/
+.cursor-review-diff-part1.txt
+.cursor-review-diff-part2.txt
+.thermos-diff-9cd87d9.txt
+logs/app.log

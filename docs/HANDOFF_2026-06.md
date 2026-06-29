@@ -208,7 +208,7 @@ Docs aligned: `AGENTS.md`, `docs/DATABASE.md`, `docs/TODO.md` (§2 limits comple
 
 ## Continue on another machine
 
-1. `git clone` or `git pull` on branch `wip/extraction-pipeline-decompose` (HEAD `4d294bf` on origin) or `codex/google-oauth-gmail-drafts-latest` for Gmail-only work.
+1. `git clone` or `git pull` on branch `wip/extraction-pipeline-decompose` (HEAD `af52c1f` on origin) or `codex/google-oauth-gmail-drafts-latest` for Gmail-only work.
 2. Python 3.10+ venv: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`
 3. Env: `GEMINI_API_KEY` (shell or `.streamlit/secrets.toml`); Gmail OAuth secrets if testing COI drafts — see `README.md`.
 4. Run: `streamlit run app.py` · Tests: `.venv/bin/python -m pytest tests/ -v --ignore=tests/test_accuracy.py`
@@ -242,36 +242,55 @@ Local DB (`insurance_data.db`) and `.streamlit/secrets.toml` are **not** in git 
 
 ---
 
-## 2026-06-29 — daily sync (AGENTS.md slim-down + doc cross-links)
+## 2026-06-29 — daily sync (backend decoupling + thermos remediation + canonical limits)
 
-**Branch:** `wip/extraction-pipeline-decompose` — **up to date with origin** (HEAD `4d294bf`)
+**Branch:** `wip/extraction-pipeline-decompose` — **up to date with origin** (HEAD `af52c1f`)
 
-**Commits today:** none (doc-only session; prior extraction commit `4d294bf` already on origin)
+| Commit | What shipped |
+|--------|----------------|
+| `3b14f23` | ExecPlan guide (`.agent/PLANS.md`); `AGENTS.md` slim-down; README/doc cross-links |
+| `9cd87d9` | Backend decoupling scaffold: `core/application/*`, `core/platform/runtime.py`, `AppRuntime`, architecture boundary tests |
+| `cb2e443` | Remove accidental `node-v24.18.0-x64.msi` from repo |
+| `4be1302` | Further service extraction from `core/services.py`; telemetry queries; `streamlit_adapter` |
+| `663399d` | `PolicyReviewService`; thinner `process_policies.py` |
+| `22f6f8c` | `PortfolioService` for dashboard/database |
+| `af19e1c` | `BackupService` + `AdminService` operational boundary; backup export audit path |
+| `af52c1f` | Thermos remediation complete (M1–M10); policy service split (`policy_query`, `policy_persistence`, `policy_factory`, `usage_service`); **canonical limits** (`extraction_canonical.py`, `extraction_compare.py`, assembly derive flat display); Progressive golden `_meta`; cache version hashes assembly modules |
 
-**User-visible behavior:** none — documentation and agent-context cleanup only.
+**User-visible behavior:**
 
-**Docs updated:**
+- Streamlit flows preserved; backup export now records audit inside `session_scope()` (fixes silent audit miss).
+- Extraction review JSON: flat `policy.*` limit strings derived from `coverages[]` when present (aligns UI/COI with integer ontology).
+- Dashboard/database/review/COI call shared `AppRuntime` services instead of monolithic `core/services.py` paths.
 
-- `AGENTS.md` — streamlined to constraints, blast radius, verification, and doc index (feature history moved to handoff/TODO)
-- `docs/EXTRACTION.md` — accuracy status note (2026-06-27); cross-link to `AGENTS.md`
-- `docs/TODO.md` — §6 `ExtractionService` completion note
-- `docs/HANDOFF_2026-06.md` — this section; branch pointers corrected
+**Docs updated:** `AGENTS.md`, `docs/DATABASE.md`, `docs/EXTRACTION.md` (canonical limits + accuracy compare modes), `docs/HANDOFF_2026-06.md`, `docs/execplans/thermos_remediation_2026-06-29.md`, `docs/execplans/backend_domain_platform.md`, `docs/TODO.md` §6 implementation note.
 
-**Verification:** `python -m pytest tests/ -v --ignore=tests/test_accuracy.py` — **301 passed**, 1 skipped (`test_gmail_integration`)
+**Verification:**
 
-**In progress (uncommitted):** `AGENTS.md`, `docs/EXTRACTION.md`, `docs/HANDOFF_2026-06.md`, `docs/TODO.md`. Untracked `docs/deep-research-report.md` (enterprise SaaS research artifact — do not commit unless requested).
+- Unit: `.venv/Scripts/python -m pytest tests/ -v --ignore=tests/test_accuracy.py` — **339 passed**, 1 skipped
+- Live accuracy (`GEMINI_API_KEY`): **8 passed, 2 failed** — Progressive `commercial_auto_standard` + `variant_a` still fail on missing `AUTO_LIAB_PD`/`UM_CSL`/`UIM_CSL`, `RENTAL.per_occurrence`, and comparator `"null"` string identity on COMP/COLL (see handoff notes below). `liability_limit` CSL drift **fixed** by canonical derive.
+
+**In progress (uncommitted):** `.gitignore` — ignore review diff temp files + `logs/app.log`. `logs/app.log` local churn only.
+
+**Security:** Gemini API key pasted in Cursor chat during accuracy runs — rotate in Google AI Studio.
+
+**Progressive accuracy triage (for Codex/next session):**
+
+1. **P0 comparator** — normalize `"null"` identity strings; dedupe `required_coverages` duplicate errors; clean golden JSON nulls.
+2. **P1 prompts** — UM/UIM/statutory PD/rental limit recall on full-policy extract; `ACCURACY_FORCE_REFRESH=1` re-run.
+3. **P2 fixtures** — replace/add PDFs under `tests/data/progressive/declarations_page/` with clearer dec layouts.
 
 ---
 
 ## Open next steps
 
-1. **[P1] Commit doc updates** — AGENTS slim-down, handoff sync, EXTRACTION accuracy note, TODO §6 note (`docs:` prefix).
-2. **[P1] Phase 1 §1 legacy backfill** — export Streamlit Cloud backup; dry-run `scripts/migrate_policy_limits_to_coverages.py` and `scripts/normalize_vehicle_records.py` on the copy (see `docs/TODO.md` §1).
-3. **[P2] Merge extraction refactor** — open PR from `wip/extraction-pipeline-decompose` → `codex/google-oauth-gmail-drafts-latest` after review.
-4. **[P2] Progressive accuracy goldens** — triage `tests/data/progressive/declarations_page/commercial_auto_*.json` vs live Gemini output (missing `AUTO_LIAB_PD`/`UM_CSL` rows, `liability_limit` CSL suffix); update goldens or prompt/post-process — not a pipeline orchestration bug.
-5. **[P2] Optional extraction polish** — dedupe `infer_*_hint` calls in `pipeline.run()` (hints computed twice when LLM classifier runs).
+1. **[P1] Phase 1 §1 legacy backfill** — export Streamlit Cloud backup; dry-run `scripts/migrate_policy_limits_to_coverages.py` and `scripts/normalize_vehicle_records.py` on the copy (see `docs/TODO.md` §1).
+2. **[P1] Commit `.gitignore` hygiene** — review-diff temps + `logs/app.log` (optional small commit).
+3. **[P2] Progressive accuracy fixes** — comparator null identity + prompt recall for UM/PD/RENTAL; see triage bullets above.
+4. **[P2] Open PR** — `wip/extraction-pipeline-decompose` → `codex/google-oauth-gmail-drafts-latest` after review.
+5. **[P2] Optional extraction polish** — dedupe `infer_*_hint` calls in `pipeline.run()`.
 6. **[P2] Address remaining code quality debt** — `views/create_coi.py` size; see `docs/CODE_QUALITY_REVIEW_2026-06-26.md`.
-7. **[P3] Merge `feat/pre-api-platform-roadmap`** when starting Phase 2 (Postgres + HTMX scaffold) — **after** §1 backfill proven on SQLite.
+7. **[P3] Merge `feat/pre-api-platform-roadmap`** when starting Phase 2 (Postgres + HTMX) — **after** §1 backfill proven on SQLite.
 8. **[P3] Local Postgres Docker** + `alembic upgrade head` + import latest Streamlit backup.
 9. Keep Streamlit Cloud as CCM production until Create COI HTMX parity + backup/restore on Postgres proven.
 

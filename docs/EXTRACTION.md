@@ -107,3 +107,5 @@ Set `ACCURACY_FORCE_REFRESH=1` when authoring or re-baselining goldens to bypass
 | `flat` | COI fixtures with empty `coverages[]` | Flat `policy.*` limit strings and metadata |
 
 Both sides are passed through `canonicalize_extraction_payload()` before compare.
+
+**Accuracy status (2026-06-29):** With `GEMINI_API_KEY`, **8/10** pass (`test_accuracy.py`). COI goldens pass. Progressive `commercial_auto_*` fail on coverage recall (UM/UIM/PD, rental limit) and comparator identity edge cases — not flat `liability_limit` format (fixed by canonical derive). See `docs/HANDOFF_2026-06.md` §2026-06-29 triage.

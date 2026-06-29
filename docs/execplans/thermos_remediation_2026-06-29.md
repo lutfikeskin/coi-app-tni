@@ -1,6 +1,6 @@
 # Thermos Remediation (2026-06-29)
 
-Living document for remediation of Thermos review findings on commits `9cd87d9` through `af19e1c`. Extends [backend_domain_platform.md](backend_domain_platform.md). Follow `.agent/PLANS.md` for format expectations.
+Living document for remediation of Thermos review findings on commits `9cd87d9` through `af52c1f` (includes canonical limits alignment in the final commit). Extends [backend_domain_platform.md](backend_domain_platform.md). Follow `.agent/PLANS.md` for format expectations.
 
 ## Purpose / Big Picture
 
