@@ -2,7 +2,8 @@
 
 Summary of planning and implementation from the June 2026 Cursor sessions. Use this when picking up HTMX + Postgres work or briefing IT.
 
-**Target branch for ongoing Gmail/COI work:** `codex/google-oauth-gmail-drafts-latest`  
+**Current dev branch:** `wip/extraction-pipeline-decompose` (extraction refactor — up to date with origin, HEAD `4d294bf`)  
+**Production Gmail/COI branch:** `codex/google-oauth-gmail-drafts-latest`  
 **Platform scaffold branch (merge when ready):** `feat/pre-api-platform-roadmap` (`0d5abbd`)
 
 ---
@@ -158,6 +159,7 @@ Manual: Streamlit login → COI → Gmail draft; after HTMX pages, same flows on
 | Streamlit entry | `app.py` |
 | HTMX entry | `webapp/app.py`, `scripts/run_webapp.py` |
 | Policy / COI logic | `core/services.py` |
+| Extraction entry (UI) | `core/extraction_service.py` — see `docs/EXTRACTION.md` |
 | Postgres URL | `core/db_config.py` |
 | Coverage dual-write | `core/coverage_projection.py` |
 | Gmail UI | `views/create_coi.py` |
@@ -206,7 +208,7 @@ Docs aligned: `AGENTS.md`, `docs/DATABASE.md`, `docs/TODO.md` (§2 limits comple
 
 ## Continue on another machine
 
-1. `git clone` or `git pull` on branch `codex/google-oauth-gmail-drafts-latest` (expect HEAD `261f957` or later).
+1. `git clone` or `git pull` on branch `wip/extraction-pipeline-decompose` (HEAD `4d294bf` on origin) or `codex/google-oauth-gmail-drafts-latest` for Gmail-only work.
 2. Python 3.10+ venv: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`
 3. Env: `GEMINI_API_KEY` (shell or `.streamlit/secrets.toml`); Gmail OAuth secrets if testing COI drafts — see `README.md`.
 4. Run: `streamlit run app.py` · Tests: `.venv/bin/python -m pytest tests/ -v --ignore=tests/test_accuracy.py`
@@ -217,15 +219,61 @@ Local DB (`insurance_data.db`) and `.streamlit/secrets.toml` are **not** in git 
 
 ---
 
+## 2026-06-27 — daily sync (extraction pipeline refactor + accuracy run)
+
+**Branch:** `codex/google-oauth-gmail-drafts-latest` — extraction work later moved to `wip/extraction-pipeline-decompose` and pushed (`4d294bf` on origin).
+
+| Commit | What shipped |
+|--------|----------------|
+| `4d294bf` | Decompose extraction pipeline; add `core/extraction_service.py`, `document_routing`, `extraction_invoke`, `extraction_postprocess`, `extraction_outcomes`, `extraction_hints`; `pipeline.py` ~280 lines; `docs/EXTRACTION.md`; routing/invoke/PDF/parse-error unit tests; AGENTS blast radius + feature history |
+
+**User-visible behavior:** Unchanged extraction contracts (prompts/schemas untouched). Streamlit upload/review calls `ExtractionService` with injected session. Parse-error telemetry path fixed. Local disk cache + Gemini context cache behavior preserved.
+
+**Docs updated:** `AGENTS.md`, `docs/EXTRACTION.md`, `docs/TODO.md` (§6 `ExtractionService` note), this handoff.
+
+**Verification:**
+
+- Unit: `python -m pytest tests/ -v --ignore=tests/test_accuracy.py` — **301 passed**, 1 skipped (`test_gmail_integration`)
+- Live accuracy (`GEMINI_API_KEY`): `pytest tests/test_accuracy.py` — **6 passed, 2 failed** (Progressive `commercial_auto_standard` + `variant_a`; COI goldens pass). See `docs/EXTRACTION.md` accuracy note.
+
+**In progress (uncommitted):** Handoff + `EXTRACTION.md` accuracy note from this sync (doc-only). `logs/` runtime noise — do not commit.
+
+**Security:** API key was pasted in a Cursor chat during accuracy testing — rotate in Google AI Studio; use shell env or Streamlit secrets only.
+
+---
+
+## 2026-06-29 — daily sync (AGENTS.md slim-down + doc cross-links)
+
+**Branch:** `wip/extraction-pipeline-decompose` — **up to date with origin** (HEAD `4d294bf`)
+
+**Commits today:** none (doc-only session; prior extraction commit `4d294bf` already on origin)
+
+**User-visible behavior:** none — documentation and agent-context cleanup only.
+
+**Docs updated:**
+
+- `AGENTS.md` — streamlined to constraints, blast radius, verification, and doc index (feature history moved to handoff/TODO)
+- `docs/EXTRACTION.md` — accuracy status note (2026-06-27); cross-link to `AGENTS.md`
+- `docs/TODO.md` — §6 `ExtractionService` completion note
+- `docs/HANDOFF_2026-06.md` — this section; branch pointers corrected
+
+**Verification:** `python -m pytest tests/ -v --ignore=tests/test_accuracy.py` — **301 passed**, 1 skipped (`test_gmail_integration`)
+
+**In progress (uncommitted):** `AGENTS.md`, `docs/EXTRACTION.md`, `docs/HANDOFF_2026-06.md`, `docs/TODO.md`. Untracked `docs/deep-research-report.md` (enterprise SaaS research artifact — do not commit unless requested).
+
+---
+
 ## Open next steps
 
-1. **[P1] Phase 1 §1 legacy backfill** — export Streamlit Cloud backup; dry-run `scripts/migrate_policy_limits_to_coverages.py` and `scripts/normalize_vehicle_records.py` on the copy (see `docs/TODO.md` §1).
-2. **[P1] Add NAIC + VIN backfill scripts** — gaps called out in TODO §1 and code quality review (`normalize_vehicle_records.py` does not persist VIN today).
-3. **[P2] Address code quality review blockers** before large COI/features PR — decompose `views/create_coi.py` (2,378 lines); see `docs/CODE_QUALITY_REVIEW_2026-06-26.md`.
-4. **[P2] Run full suite** before any production migration apply.
-5. **[P3] Merge `feat/pre-api-platform-roadmap`** when starting Phase 2 (Postgres + HTMX scaffold) — **after** §1 backfill proven on SQLite.
-6. **[P3] Local Postgres Docker** + `alembic upgrade head` + import latest Streamlit backup.
-7. Keep Streamlit Cloud as CCM production until Create COI HTMX parity + backup/restore on Postgres proven.
+1. **[P1] Commit doc updates** — AGENTS slim-down, handoff sync, EXTRACTION accuracy note, TODO §6 note (`docs:` prefix).
+2. **[P1] Phase 1 §1 legacy backfill** — export Streamlit Cloud backup; dry-run `scripts/migrate_policy_limits_to_coverages.py` and `scripts/normalize_vehicle_records.py` on the copy (see `docs/TODO.md` §1).
+3. **[P2] Merge extraction refactor** — open PR from `wip/extraction-pipeline-decompose` → `codex/google-oauth-gmail-drafts-latest` after review.
+4. **[P2] Progressive accuracy goldens** — triage `tests/data/progressive/declarations_page/commercial_auto_*.json` vs live Gemini output (missing `AUTO_LIAB_PD`/`UM_CSL` rows, `liability_limit` CSL suffix); update goldens or prompt/post-process — not a pipeline orchestration bug.
+5. **[P2] Optional extraction polish** — dedupe `infer_*_hint` calls in `pipeline.run()` (hints computed twice when LLM classifier runs).
+6. **[P2] Address remaining code quality debt** — `views/create_coi.py` size; see `docs/CODE_QUALITY_REVIEW_2026-06-26.md`.
+7. **[P3] Merge `feat/pre-api-platform-roadmap`** when starting Phase 2 (Postgres + HTMX scaffold) — **after** §1 backfill proven on SQLite.
+8. **[P3] Local Postgres Docker** + `alembic upgrade head` + import latest Streamlit backup.
+9. Keep Streamlit Cloud as CCM production until Create COI HTMX parity + backup/restore on Postgres proven.
 
 ---
 

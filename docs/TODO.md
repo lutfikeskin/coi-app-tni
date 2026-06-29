@@ -241,7 +241,7 @@ Persist the contracts in a production-grade database and isolate business logic 
 - [ ] Add or tighten service boundaries:
   - [ ] `PolicyService`
   - [ ] `CustomerService`
-  - [x] `ExtractionService`
+  - [x] `ExtractionService` — thin UI wrapper over `modules.extraction.process_pdf` with session injection; pipeline decomposed per `docs/EXTRACTION.md` (2026-06)
   - [ ] `COIService`
   - [ ] `AuditService`
   - [ ] `TelemetryService`

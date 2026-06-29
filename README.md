@@ -2,7 +2,15 @@
 
 Internal Streamlit app for Truckers National Insurance COI generation and policy-document extraction.
 
-This repository is the stable deployment copy of the larger InsuranceProject codebase. Keep it focused on the working Streamlit app used by the company today. Feature development, batch-upload redesign, and the future HTMX/Jinja frontend continue in the main `InsuranceProject` repository.
+## Development branch
+
+**Primary branch:** `wip/extraction-pipeline-decompose` — clone, pull, and open PRs against this branch. It is far ahead of `main` and is where day-to-day development happens.
+
+`main` is legacy and not kept current. It still holds a few experiments (`renewals`, policy compare, confidence gate) that have not been merged here; treat those as reference only unless you are explicitly porting them.
+
+This branch already includes Gmail OAuth, COI draft creation, policy search, extraction-pipeline decomposition, audit logging, coverage/NAIC/VIN work, and the June 2026 platform roadmap scaffold. Streamlit Cloud deployment can track this branch when you are ready to move off the older Gmail-only line (`codex/google-oauth-gmail-drafts-latest`).
+
+For agent constraints, module map, and verification steps, see [`AGENTS.md`](AGENTS.md). Roadmap and HTMX/Postgres handoff notes live in [`docs/HANDOFF_2026-06.md`](docs/HANDOFF_2026-06.md) and [`docs/TODO.md`](docs/TODO.md).
 
 ## Scope
 
@@ -15,13 +23,14 @@ This repository is the stable deployment copy of the larger InsuranceProject cod
 
 ## Local Run
 
-1. Create and activate a Python environment.
-2. Install dependencies:
+1. Check out `wip/extraction-pipeline-decompose` (see **Development branch** above).
+2. Create and activate a Python environment.
+3. Install dependencies:
    ```bash
    pip install -r requirements.txt
    ```
-3. Set `GEMINI_API_KEY` in your shell or Streamlit secrets.
-4. Start the app:
+4. Set `GEMINI_API_KEY` in your shell or Streamlit secrets.
+5. Start the app:
    ```bash
    streamlit run app.py
    ```
@@ -78,4 +87,6 @@ These are intentionally ignored by git.
 
 ## Maintenance Policy
 
-This repo should receive only production-safe fixes needed by the internal COI app. Larger product work should happen in `InsuranceProject`, then be selectively cherry-picked or manually ported here only when the internal app needs it.
+Active development lives on `wip/extraction-pipeline-decompose`. Production fixes and new features land there first; `main` is not the integration target.
+
+The larger `InsuranceProject` repository may still feed ideas or shared patterns, but this repo is the working COI app — keep changes production-safe, test with `pytest tests/ -v --ignore=tests/test_accuracy.py`, and update linked docs when behavior changes (see [`AGENTS.md`](AGENTS.md) § Verification).

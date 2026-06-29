@@ -1,5 +1,7 @@
 # Extraction Pipeline Architecture
 
+Agent constraints and change blast radius: [`AGENTS.md`](../AGENTS.md).
+
 This document describes the decomposed extraction pipeline under `modules/extraction/`. Behavior, prompts, and schemas are unchanged from the one-shot Gemini architecture; structure and service boundaries were refactored in 2026-06 with a polish pass that collapsed telemetry exits and centralized routing.
 
 ## Public API
@@ -78,3 +80,5 @@ pytest tests/test_document_routing.py tests/test_extraction_invoke.py tests/test
 ```
 
 Optional live accuracy: `pytest tests/test_accuracy.py` with `GEMINI_API_KEY` set.
+
+**Accuracy status (2026-06-27):** With `GEMINI_API_KEY`, 6/8 accuracy tests pass. COI goldens (`generic/coi_generic_seed`, `geico/coi_standard`) pass. Progressive `declarations_page/commercial_auto_*` fail on coverage-row and `liability_limit` format mismatches vs golden JSON — triage whether to update goldens or tune prompts/post-process (prompts/schemas unchanged in the refactor). Re-run with `force_refresh=True` or clear `.cache/extraction_cache/` after prompt changes.
