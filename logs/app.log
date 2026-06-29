@@ -885,3 +885,469 @@
 2026-06-29 17:10:03 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1", "duration_ms": 100, "event": "extraction_completed", "metadata": {"file_hash": "hash1", "source": "api"}, "status": "success"}
 2026-06-29 17:10:03 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_2", "event": "extraction_failed", "metadata": {"file_hash": "hash2"}, "status": "exception"}
 2026-06-29 17:10:03 | INFO     | core.telemetry:log_event:168 - {"duration_ms": 0, "event": "unit_test_timing", "status": "success"}
+2026-06-29 17:46:11 | INFO     | modules.extraction.cache_version:<module>:67 - Extraction cache version: v_auto_fdda3bfd
+2026-06-29 17:54:45 | INFO     | modules.extraction.cache_version:<module>:70 - Extraction cache version: v_auto_b3bc7ecc
+2026-06-29 17:55:06 | INFO     | modules.extraction.cache_version:<module>:70 - Extraction cache version: v_auto_5219922f
+2026-06-29 17:58:13 | INFO     | modules.extraction.cache_version:<module>:70 - Extraction cache version: v_auto_e24e8589
+2026-06-29 17:58:21 | INFO     | modules.extraction.cache_version:<module>:70 - Extraction cache version: v_auto_e24e8589
+2026-06-29 17:58:22 | INFO     | modules.extraction.document_routing:resolve_routing:244 - Routing classification: commercial_auto (high)
+2026-06-29 17:58:22 | INFO     | modules.extraction.document_routing:resolve_routing:244 - Routing classification: unknown (low)
+2026-06-29 17:58:22 | INFO     | modules.extraction.document_routing:resolve_routing:244 - Routing classification: unknown (low)
+2026-06-29 17:58:22 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_e052f1a8b34f", "event": "extraction_started", "metadata": {"file_hash": "6ca13d52ca70", "force_refresh": true, "mode": "auto", "page_count": 2, "user_policy_type": null}, "status": "started"}
+2026-06-29 17:58:22 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:250 - Uploading to Gemini File API...
+2026-06-29 17:58:22 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:254 - File uploaded: files/mock
+2026-06-29 17:58:22 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:273 - Skipping cache create (small/non-cacheable document).
+2026-06-29 17:58:22 | ERROR    | core.telemetry:log_event:168 - {"correlation_id": "extract_e052f1a8b34f", "duration_ms": 2, "event": "extraction_failed", "message": "expected string or bytes-like object, got 'MagicMock'", "metadata": {"document_type": "declarations_page", "file_hash": "6ca13d52ca70", "policy_type": "commercial_auto"}, "status": "exception"}
+2026-06-29 17:58:47 | INFO     | modules.extraction.cache_version:<module>:70 - Extraction cache version: v_auto_536fa43b
+2026-06-29 17:58:47 | INFO     | modules.extraction.document_routing:resolve_routing:244 - Routing classification: commercial_auto (high)
+2026-06-29 17:58:47 | INFO     | modules.extraction.document_routing:resolve_routing:244 - Routing classification: unknown (low)
+2026-06-29 17:58:47 | INFO     | modules.extraction.document_routing:resolve_routing:244 - Routing classification: unknown (low)
+2026-06-29 17:58:48 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_349f483deabb", "event": "extraction_started", "metadata": {"file_hash": "6ca13d52ca70", "force_refresh": true, "mode": "auto", "page_count": 2, "user_policy_type": null}, "status": "started"}
+2026-06-29 17:58:48 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:250 - Uploading to Gemini File API...
+2026-06-29 17:58:48 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:254 - File uploaded: files/mock
+2026-06-29 17:58:48 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:273 - Skipping cache create (small/non-cacheable document).
+2026-06-29 17:58:48 | ERROR    | modules.extraction.extraction_response:parse_json_response:44 - JSON Parse Error: Expecting value: line 1 column 1 (char 0)
+2026-06-29 17:58:48 | ERROR    | core.telemetry:log_event:168 - {"correlation_id": "extract_349f483deabb", "duration_ms": 2, "event": "extraction_failed", "metadata": {"document_type": "declarations_page", "file_hash": "6ca13d52ca70", "policy_type": "commercial_auto"}, "status": "parse_error"}
+2026-06-29 17:58:57 | INFO     | modules.extraction.cache_version:<module>:70 - Extraction cache version: v_auto_536fa43b
+2026-06-29 17:59:17 | INFO     | modules.extraction.cache_version:<module>:70 - Extraction cache version: v_auto_536fa43b
+2026-06-29 17:59:18 | INFO     | modules.extraction.document_routing:resolve_routing:244 - Routing classification: commercial_auto (high)
+2026-06-29 17:59:18 | INFO     | modules.extraction.document_routing:resolve_routing:244 - Routing classification: unknown (low)
+2026-06-29 17:59:18 | INFO     | modules.extraction.document_routing:resolve_routing:244 - Routing classification: unknown (low)
+2026-06-29 17:59:18 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_d95b58e548f8", "event": "extraction_started", "metadata": {"file_hash": "6ca13d52ca70", "force_refresh": true, "mode": "auto", "page_count": 2, "user_policy_type": null}, "status": "started"}
+2026-06-29 17:59:18 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:250 - Uploading to Gemini File API...
+2026-06-29 17:59:18 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:254 - File uploaded: files/mock
+2026-06-29 17:59:18 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:273 - Skipping cache create (small/non-cacheable document).
+2026-06-29 17:59:18 | ERROR    | modules.extraction.extraction_response:parse_json_response:44 - JSON Parse Error: Expecting value: line 1 column 1 (char 0)
+2026-06-29 17:59:18 | ERROR    | core.telemetry:log_event:168 - {"correlation_id": "extract_d95b58e548f8", "duration_ms": 2, "event": "extraction_failed", "metadata": {"document_type": "declarations_page", "file_hash": "6ca13d52ca70", "policy_type": "commercial_auto"}, "status": "parse_error"}
+2026-06-29 17:59:25 | INFO     | modules.extraction.cache_version:<module>:70 - Extraction cache version: v_auto_536fa43b
+2026-06-29 17:59:28 | INFO     | core.telemetry:log_event:168 - {"event": "admin_usage_reset", "message": "Usage logs cleared.", "status": "success"}
+2026-06-29 17:59:28 | INFO     | core.telemetry:log_event:168 - {"event": "admin_database_merge", "metadata": {"imported_customers": 1, "imported_policies": 1, "imported_relationships": 0, "skipped_duplicates": 0}, "status": "success"}
+2026-06-29 17:59:28 | ERROR    | core.telemetry:log_event:168 - {"event": "admin_app_backup_merge", "message": "Backup file must be a valid .zip bundle.", "status": "failure"}
+2026-06-29 17:59:28 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_merge", "duration_ms": 321, "event": "extraction_completed", "metadata": {"file_hash": "abc123def456", "source": "api"}, "status": "success"}
+2026-06-29 17:59:29 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 17:59:29 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 17:59:30 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 17:59:30 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 17:59:33 | WARNING  | core.audit:record:195 - Audit event write failed: 'types.SimpleNamespace' object has no attribute 'add'
+2026-06-29 17:59:34 | INFO     | modules.extraction.document_routing:resolve_routing:244 - Routing classification: commercial_auto (high)
+2026-06-29 17:59:34 | INFO     | modules.extraction.document_routing:resolve_routing:244 - Routing classification: unknown (low)
+2026-06-29 17:59:34 | INFO     | modules.extraction.document_routing:resolve_routing:244 - Routing classification: unknown (low)
+2026-06-29 17:59:34 | INFO     | modules.extraction.extraction_assembly:apply_auto_liability_rules:38 - Refactor: Pruning Split limits in favor of CSL.
+2026-06-29 17:59:34 | ERROR    | modules.extraction.extraction_response:parse_json_response:44 - JSON Parse Error: Expecting value: line 1 column 1 (char 0)
+2026-06-29 17:59:35 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_c6ad08e1abc3", "event": "extraction_started", "metadata": {"file_hash": "6ca13d52ca70", "force_refresh": true, "mode": "auto", "page_count": 2, "user_policy_type": null}, "status": "started"}
+2026-06-29 17:59:35 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:250 - Uploading to Gemini File API...
+2026-06-29 17:59:35 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:254 - File uploaded: files/mock
+2026-06-29 17:59:35 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:273 - Skipping cache create (small/non-cacheable document).
+2026-06-29 17:59:35 | ERROR    | modules.extraction.extraction_response:parse_json_response:44 - JSON Parse Error: Expecting value: line 1 column 1 (char 0)
+2026-06-29 17:59:35 | ERROR    | core.telemetry:log_event:168 - {"correlation_id": "extract_c6ad08e1abc3", "duration_ms": 2, "event": "extraction_failed", "metadata": {"document_type": "declarations_page", "file_hash": "6ca13d52ca70", "policy_type": "commercial_auto"}, "status": "parse_error"}
+2026-06-29 17:59:35 | INFO     | modules.extraction.document_routing:resolve_routing:222 - User-selected policy type: commercial_auto; classifier skipped (document_type=certificate_of_insurance, source=text_hint)
+2026-06-29 17:59:36 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_abc", "duration_ms": 250, "event": "extraction_completed", "metadata": {"file_hash": "abc123", "source": "api"}, "status": "success"}
+2026-06-29 17:59:36 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1", "event": "extraction_started", "metadata": {"file_hash": "hash1"}, "status": "started"}
+2026-06-29 17:59:36 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1", "duration_ms": 100, "event": "extraction_completed", "metadata": {"file_hash": "hash1", "source": "api"}, "status": "success"}
+2026-06-29 17:59:36 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_2", "event": "extraction_failed", "metadata": {"file_hash": "hash2"}, "status": "exception"}
+2026-06-29 17:59:36 | INFO     | core.telemetry:log_event:168 - {"duration_ms": 0, "event": "unit_test_timing", "status": "success"}
+2026-06-29 18:03:37 | INFO     | modules.extraction.cache_version:<module>:70 - Extraction cache version: v_auto_536fa43b
+2026-06-29 18:03:37 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1b2518b69842", "event": "extraction_started", "metadata": {"file_hash": "f682cab2ed2f", "force_refresh": true, "mode": "auto", "page_count": 1, "user_policy_type": null}, "status": "started"}
+2026-06-29 18:03:37 | DEBUG    | modules.extraction.extraction_local_cache:get_gemini_cache_meta:66 - Gemini cache meta read error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:03:37 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:250 - Uploading to Gemini File API...
+2026-06-29 18:03:40 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:254 - File uploaded: files/8qdorxbhswp2
+2026-06-29 18:03:41 | DEBUG    | modules.extraction.extraction_local_cache:mark_non_cacheable:96 - Non-cacheable marker write error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:03:41 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:273 - Skipping cache create (small/non-cacheable document).
+2026-06-29 18:03:43 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1b2518b69842", "duration_ms": 1628, "event": "llm_usage", "metadata": {"cached_tokens": 0, "input_tokens": 1191, "model": "gemini-3.1-flash-lite", "output_tokens": 77, "request_type": "classification", "retries": 0}, "status": "success"}
+2026-06-29 18:03:43 | INFO     | modules.extraction.document_routing:resolve_routing:244 - Routing classification: commercial_auto (high)
+2026-06-29 18:03:46 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1b2518b69842", "duration_ms": 3352, "event": "llm_usage", "metadata": {"cached_tokens": 0, "input_tokens": 1750, "model": "gemini-3.1-flash-lite", "output_tokens": 788, "request_type": "coi_summary", "retries": 0}, "status": "success"}
+2026-06-29 18:03:46 | INFO     | modules.extraction.extraction_postprocess:apply_parsed_extraction:71 - Policy Classified: commercial_auto (high)
+2026-06-29 18:03:48 | DEBUG    | modules.extraction.extraction_local_cache:save:55 - CACHE SAVED: v_auto_536fa43b_auto_37abce84c308d9535bdba8da66aa213ba0c31292f743bf4d9b15fff866982c1f
+2026-06-29 18:03:48 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1b2518b69842", "duration_ms": 10671, "event": "extraction_completed", "metadata": {"confidence": "high", "document_type": "certificate_of_insurance", "file_hash": "f682cab2ed2f", "policy_type": "commercial_auto", "source": "api", "variant_status": "new_carrier"}, "status": "success"}
+2026-06-29 18:03:48 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_a33b4d0017cd", "event": "extraction_started", "metadata": {"file_hash": "82ec40647e06", "force_refresh": true, "mode": "auto", "page_count": 3, "user_policy_type": null}, "status": "started"}
+2026-06-29 18:03:48 | DEBUG    | modules.extraction.extraction_local_cache:get_gemini_cache_meta:66 - Gemini cache meta read error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:03:48 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:250 - Uploading to Gemini File API...
+2026-06-29 18:03:51 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:254 - File uploaded: files/2gi9mdu4o6nq
+2026-06-29 18:03:53 | INFO     | modules.extraction.gemini_transport:create_cache:49 - CACHE CREATED: cachedContents/8oby303pr70ctuq6it010l5jm2lzbs0mwepy7aa8 (TTL: 300s)
+2026-06-29 18:03:53 | DEBUG    | modules.extraction.extraction_local_cache:save_gemini_cache_meta:84 - Gemini cache meta write error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:03:53 | INFO     | modules.extraction.document_routing:resolve_routing:236 - Classifier skipped via text hints: document_type=declarations_page, policy_type=motor_truck_cargo
+2026-06-29 18:03:58 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_a33b4d0017cd", "duration_ms": 5109, "event": "llm_usage", "metadata": {"cached_tokens": 1694, "input_tokens": 3348, "model": "gemini-3.1-flash-lite", "output_tokens": 1424, "request_type": "universal_one_shot", "retries": 0}, "status": "success"}
+2026-06-29 18:03:58 | INFO     | modules.extraction.extraction_postprocess:apply_parsed_extraction:71 - Policy Classified: commercial_auto (high)
+2026-06-29 18:04:00 | INFO     | modules.extraction.extraction_assembly:apply_auto_liability_rules:38 - Refactor: Pruning Split limits in favor of CSL.
+2026-06-29 18:04:00 | DEBUG    | modules.extraction.extraction_local_cache:save:55 - CACHE SAVED: v_auto_536fa43b_auto_5cc4c030e8c72d4338c303e91e343dffefd5666d35b4a625842e4dd6abfe5818
+2026-06-29 18:04:00 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_a33b4d0017cd", "duration_ms": 11674, "event": "extraction_completed", "metadata": {"confidence": "high", "document_type": "declarations_page", "file_hash": "82ec40647e06", "policy_type": "commercial_auto", "source": "api", "variant_status": "new_carrier"}, "status": "success"}
+2026-06-29 18:04:00 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_7880939f845e", "event": "extraction_started", "metadata": {"file_hash": "82ec40647e06", "force_refresh": true, "mode": "auto", "page_count": 3, "user_policy_type": null}, "status": "started"}
+2026-06-29 18:04:00 | INFO     | modules.extraction.extraction_local_cache:get:43 - CACHE HIT: v_auto_536fa43b_auto_5cc4c030e8c72d4338c303e91e343dffefd5666d35b4a625842e4dd6abfe5818
+2026-06-29 18:04:00 | DEBUG    | modules.extraction.extraction_local_cache:get_gemini_cache_meta:66 - Gemini cache meta read error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:04:00 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:250 - Uploading to Gemini File API...
+2026-06-29 18:04:02 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:254 - File uploaded: files/rscd941f6hd4
+2026-06-29 18:04:04 | INFO     | modules.extraction.gemini_transport:create_cache:49 - CACHE CREATED: cachedContents/15hhasovd06iek1l1ltc1bx2wv0uk5tgtomo9u5t (TTL: 300s)
+2026-06-29 18:04:04 | DEBUG    | modules.extraction.extraction_local_cache:save_gemini_cache_meta:84 - Gemini cache meta write error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:04:04 | INFO     | modules.extraction.document_routing:resolve_routing:236 - Classifier skipped via text hints: document_type=declarations_page, policy_type=motor_truck_cargo
+2026-06-29 18:04:08 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_7880939f845e", "duration_ms": 4176, "event": "llm_usage", "metadata": {"cached_tokens": 1694, "input_tokens": 3348, "model": "gemini-3.1-flash-lite", "output_tokens": 1428, "request_type": "universal_one_shot", "retries": 0}, "status": "success"}
+2026-06-29 18:04:08 | INFO     | modules.extraction.extraction_postprocess:apply_parsed_extraction:71 - Policy Classified: commercial_auto (high)
+2026-06-29 18:04:09 | INFO     | modules.extraction.extraction_assembly:apply_auto_liability_rules:38 - Refactor: Pruning Split limits in favor of CSL.
+2026-06-29 18:04:09 | DEBUG    | modules.extraction.extraction_local_cache:save:55 - CACHE SAVED: v_auto_536fa43b_auto_5cc4c030e8c72d4338c303e91e343dffefd5666d35b4a625842e4dd6abfe5818
+2026-06-29 18:04:09 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_7880939f845e", "duration_ms": 9456, "event": "extraction_completed", "metadata": {"confidence": "high", "document_type": "declarations_page", "file_hash": "82ec40647e06", "policy_type": "commercial_auto", "source": "api", "variant_status": "new_carrier"}, "status": "success"}
+2026-06-29 18:04:09 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_ad0429439a0f", "event": "extraction_started", "metadata": {"file_hash": "78edde65796a", "force_refresh": true, "mode": "auto", "page_count": 1, "user_policy_type": null}, "status": "started"}
+2026-06-29 18:04:09 | DEBUG    | modules.extraction.extraction_local_cache:get_gemini_cache_meta:66 - Gemini cache meta read error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:04:09 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:250 - Uploading to Gemini File API...
+2026-06-29 18:04:12 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:254 - File uploaded: files/jdnqzqmnlwvx
+2026-06-29 18:04:13 | WARNING  | modules.extraction.gemini_transport:create_cache:52 - Failed to create cache: 400 INVALID_ARGUMENT. {'error': {'code': 400, 'message': 'Cached content is too small. total_token_count=574, min_total_token_count=1024', 'status': 'INVALID_ARGUMENT'}}. Falling back to standard upload.
+2026-06-29 18:04:13 | INFO     | modules.extraction.document_routing:resolve_routing:236 - Classifier skipped via text hints: document_type=certificate_of_insurance, policy_type=motor_truck_cargo
+2026-06-29 18:04:17 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_ad0429439a0f", "duration_ms": 4184, "event": "llm_usage", "metadata": {"cached_tokens": 0, "input_tokens": 1804, "model": "gemini-3.1-flash-lite", "output_tokens": 1011, "request_type": "coi_summary", "retries": 0}, "status": "success"}
+2026-06-29 18:04:17 | INFO     | modules.extraction.extraction_postprocess:apply_parsed_extraction:71 - Policy Classified: commercial_auto (high)
+2026-06-29 18:04:19 | DEBUG    | modules.extraction.extraction_local_cache:save:55 - CACHE SAVED: v_auto_536fa43b_auto_84a54864d20c0da7ed156297d824f11a4cb6d12c9b6e4721acc4ff107617beef
+2026-06-29 18:04:19 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_ad0429439a0f", "duration_ms": 9511, "event": "extraction_completed", "metadata": {"confidence": "high", "document_type": "certificate_of_insurance", "file_hash": "78edde65796a", "policy_type": "commercial_auto", "source": "api", "variant_status": "new_carrier"}, "status": "success"}
+2026-06-29 18:05:11 | INFO     | modules.extraction.cache_version:<module>:70 - Extraction cache version: v_auto_536fa43b
+2026-06-29 18:06:32 | INFO     | modules.extraction.cache_version:<module>:71 - Extraction cache version: v_auto_6d0fe1dd
+2026-06-29 18:06:32 | INFO     | modules.extraction.document_routing:resolve_routing:246 - Routing classification: commercial_auto (high)
+2026-06-29 18:06:32 | INFO     | modules.extraction.document_routing:resolve_routing:246 - Routing classification: unknown (low)
+2026-06-29 18:06:32 | INFO     | modules.extraction.document_routing:resolve_routing:246 - Routing classification: unknown (low)
+2026-06-29 18:06:32 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_4a827a795be0", "event": "extraction_started", "metadata": {"file_hash": "6ca13d52ca70", "force_refresh": true, "mode": "auto", "page_count": 2, "user_policy_type": null}, "status": "started"}
+2026-06-29 18:06:32 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:252 - Uploading to Gemini File API...
+2026-06-29 18:06:32 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:256 - File uploaded: files/mock
+2026-06-29 18:06:32 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:275 - Skipping cache create (small/non-cacheable document).
+2026-06-29 18:06:32 | ERROR    | modules.extraction.extraction_response:parse_json_response:44 - JSON Parse Error: Expecting value: line 1 column 1 (char 0)
+2026-06-29 18:06:32 | ERROR    | core.telemetry:log_event:168 - {"correlation_id": "extract_4a827a795be0", "duration_ms": 2, "event": "extraction_failed", "metadata": {"document_type": "declarations_page", "file_hash": "6ca13d52ca70", "policy_type": "commercial_auto"}, "status": "parse_error"}
+2026-06-29 18:06:43 | INFO     | modules.extraction.cache_version:<module>:71 - Extraction cache version: v_auto_6d0fe1dd
+2026-06-29 18:06:45 | INFO     | core.telemetry:log_event:168 - {"event": "admin_usage_reset", "message": "Usage logs cleared.", "status": "success"}
+2026-06-29 18:06:45 | INFO     | core.telemetry:log_event:168 - {"event": "admin_database_merge", "metadata": {"imported_customers": 1, "imported_policies": 1, "imported_relationships": 0, "skipped_duplicates": 0}, "status": "success"}
+2026-06-29 18:06:46 | ERROR    | core.telemetry:log_event:168 - {"event": "admin_app_backup_merge", "message": "Backup file must be a valid .zip bundle.", "status": "failure"}
+2026-06-29 18:06:46 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_merge", "duration_ms": 321, "event": "extraction_completed", "metadata": {"file_hash": "abc123def456", "source": "api"}, "status": "success"}
+2026-06-29 18:06:47 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 18:06:47 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 18:06:47 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 18:06:47 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 18:06:50 | WARNING  | core.audit:record:195 - Audit event write failed: 'types.SimpleNamespace' object has no attribute 'add'
+2026-06-29 18:06:50 | INFO     | modules.extraction.document_routing:resolve_routing:246 - Routing classification: commercial_auto (high)
+2026-06-29 18:06:50 | INFO     | modules.extraction.document_routing:resolve_routing:246 - Routing classification: unknown (low)
+2026-06-29 18:06:50 | INFO     | modules.extraction.document_routing:resolve_routing:246 - Routing classification: unknown (low)
+2026-06-29 18:06:51 | INFO     | modules.extraction.extraction_assembly:apply_auto_liability_rules:38 - Refactor: Pruning Split limits in favor of CSL.
+2026-06-29 18:06:51 | ERROR    | modules.extraction.extraction_response:parse_json_response:44 - JSON Parse Error: Expecting value: line 1 column 1 (char 0)
+2026-06-29 18:06:51 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_5bc50e2730f2", "event": "extraction_started", "metadata": {"file_hash": "6ca13d52ca70", "force_refresh": true, "mode": "auto", "page_count": 2, "user_policy_type": null}, "status": "started"}
+2026-06-29 18:06:51 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:252 - Uploading to Gemini File API...
+2026-06-29 18:06:51 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:256 - File uploaded: files/mock
+2026-06-29 18:06:51 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:275 - Skipping cache create (small/non-cacheable document).
+2026-06-29 18:06:51 | ERROR    | modules.extraction.extraction_response:parse_json_response:44 - JSON Parse Error: Expecting value: line 1 column 1 (char 0)
+2026-06-29 18:06:51 | ERROR    | core.telemetry:log_event:168 - {"correlation_id": "extract_5bc50e2730f2", "duration_ms": 1, "event": "extraction_failed", "metadata": {"document_type": "declarations_page", "file_hash": "6ca13d52ca70", "policy_type": "commercial_auto"}, "status": "parse_error"}
+2026-06-29 18:06:52 | INFO     | modules.extraction.document_routing:resolve_routing:224 - User-selected policy type: commercial_auto; classifier skipped (document_type=certificate_of_insurance, source=text_hint)
+2026-06-29 18:06:52 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_abc", "duration_ms": 250, "event": "extraction_completed", "metadata": {"file_hash": "abc123", "source": "api"}, "status": "success"}
+2026-06-29 18:06:52 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1", "event": "extraction_started", "metadata": {"file_hash": "hash1"}, "status": "started"}
+2026-06-29 18:06:52 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1", "duration_ms": 100, "event": "extraction_completed", "metadata": {"file_hash": "hash1", "source": "api"}, "status": "success"}
+2026-06-29 18:06:52 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_2", "event": "extraction_failed", "metadata": {"file_hash": "hash2"}, "status": "exception"}
+2026-06-29 18:06:52 | INFO     | core.telemetry:log_event:168 - {"duration_ms": 0, "event": "unit_test_timing", "status": "success"}
+2026-06-29 18:07:02 | INFO     | modules.extraction.cache_version:<module>:71 - Extraction cache version: v_auto_6d0fe1dd
+2026-06-29 18:07:02 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_4fe4aae3f834", "event": "extraction_started", "metadata": {"file_hash": "f682cab2ed2f", "force_refresh": true, "mode": "auto", "page_count": 1, "user_policy_type": null}, "status": "started"}
+2026-06-29 18:07:02 | DEBUG    | modules.extraction.extraction_local_cache:get_gemini_cache_meta:66 - Gemini cache meta read error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:07:02 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:252 - Uploading to Gemini File API...
+2026-06-29 18:07:05 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:256 - File uploaded: files/5qjpog3woz9l
+2026-06-29 18:07:06 | DEBUG    | modules.extraction.extraction_local_cache:mark_non_cacheable:96 - Non-cacheable marker write error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:07:06 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:275 - Skipping cache create (small/non-cacheable document).
+2026-06-29 18:07:08 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_4fe4aae3f834", "duration_ms": 1916, "event": "llm_usage", "metadata": {"cached_tokens": 0, "input_tokens": 1191, "model": "gemini-3.1-flash-lite", "output_tokens": 77, "request_type": "classification", "retries": 0}, "status": "success"}
+2026-06-29 18:07:08 | INFO     | modules.extraction.document_routing:resolve_routing:246 - Routing classification: commercial_auto (high)
+2026-06-29 18:07:11 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_4fe4aae3f834", "duration_ms": 3517, "event": "llm_usage", "metadata": {"cached_tokens": 0, "input_tokens": 1750, "model": "gemini-3.1-flash-lite", "output_tokens": 788, "request_type": "coi_summary", "retries": 0}, "status": "success"}
+2026-06-29 18:07:11 | INFO     | modules.extraction.extraction_postprocess:apply_parsed_extraction:71 - Policy Classified: commercial_auto (high)
+2026-06-29 18:07:13 | DEBUG    | modules.extraction.extraction_local_cache:save:55 - CACHE SAVED: v_auto_6d0fe1dd_auto_37abce84c308d9535bdba8da66aa213ba0c31292f743bf4d9b15fff866982c1f
+2026-06-29 18:07:13 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_4fe4aae3f834", "duration_ms": 10853, "event": "extraction_completed", "metadata": {"confidence": "high", "document_type": "certificate_of_insurance", "file_hash": "f682cab2ed2f", "policy_type": "commercial_auto", "source": "api", "variant_status": "new_carrier"}, "status": "success"}
+2026-06-29 18:07:13 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_578673194ccc", "event": "extraction_started", "metadata": {"file_hash": "82ec40647e06", "force_refresh": true, "mode": "auto", "page_count": 3, "user_policy_type": null}, "status": "started"}
+2026-06-29 18:07:13 | DEBUG    | modules.extraction.extraction_local_cache:get_gemini_cache_meta:66 - Gemini cache meta read error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:07:13 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:252 - Uploading to Gemini File API...
+2026-06-29 18:07:16 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:256 - File uploaded: files/i5dyfraodrd5
+2026-06-29 18:07:18 | INFO     | modules.extraction.gemini_transport:create_cache:49 - CACHE CREATED: cachedContents/sizs6tb8rl9iz9ds07klkuoafjxr8zfdydbncbll (TTL: 300s)
+2026-06-29 18:07:18 | DEBUG    | modules.extraction.extraction_local_cache:save_gemini_cache_meta:84 - Gemini cache meta write error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:07:18 | INFO     | modules.extraction.document_routing:resolve_routing:238 - Classifier skipped via text hints: document_type=declarations_page, policy_type=commercial_auto
+2026-06-29 18:07:23 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_578673194ccc", "duration_ms": 4933, "event": "llm_usage", "metadata": {"cached_tokens": 1694, "input_tokens": 3462, "model": "gemini-3.1-flash-lite", "output_tokens": 1553, "request_type": "universal_one_shot", "retries": 0}, "status": "success"}
+2026-06-29 18:07:23 | INFO     | modules.extraction.extraction_postprocess:apply_parsed_extraction:71 - Policy Classified: commercial_auto (high)
+2026-06-29 18:07:25 | INFO     | modules.extraction.extraction_assembly:apply_auto_liability_rules:38 - Refactor: Pruning Split limits in favor of CSL.
+2026-06-29 18:07:25 | DEBUG    | modules.extraction.extraction_local_cache:save:55 - CACHE SAVED: v_auto_6d0fe1dd_auto_5cc4c030e8c72d4338c303e91e343dffefd5666d35b4a625842e4dd6abfe5818
+2026-06-29 18:07:25 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_578673194ccc", "duration_ms": 11555, "event": "extraction_completed", "metadata": {"confidence": "high", "document_type": "declarations_page", "file_hash": "82ec40647e06", "policy_type": "commercial_auto", "source": "api", "variant_status": "new_carrier"}, "status": "success"}
+2026-06-29 18:07:25 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_b64380ed9327", "event": "extraction_started", "metadata": {"file_hash": "82ec40647e06", "force_refresh": true, "mode": "auto", "page_count": 3, "user_policy_type": null}, "status": "started"}
+2026-06-29 18:07:25 | INFO     | modules.extraction.extraction_local_cache:get:43 - CACHE HIT: v_auto_6d0fe1dd_auto_5cc4c030e8c72d4338c303e91e343dffefd5666d35b4a625842e4dd6abfe5818
+2026-06-29 18:07:25 | DEBUG    | modules.extraction.extraction_local_cache:get_gemini_cache_meta:66 - Gemini cache meta read error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:07:25 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:252 - Uploading to Gemini File API...
+2026-06-29 18:07:27 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:256 - File uploaded: files/by4x6asedjn6
+2026-06-29 18:07:29 | INFO     | modules.extraction.gemini_transport:create_cache:49 - CACHE CREATED: cachedContents/vjfa3qpnsmr4qw5yiknnnkwcu4mkr3i4ziaoa8ju (TTL: 300s)
+2026-06-29 18:07:29 | DEBUG    | modules.extraction.extraction_local_cache:save_gemini_cache_meta:84 - Gemini cache meta write error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:07:29 | INFO     | modules.extraction.document_routing:resolve_routing:238 - Classifier skipped via text hints: document_type=declarations_page, policy_type=commercial_auto
+2026-06-29 18:07:34 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_b64380ed9327", "duration_ms": 4855, "event": "llm_usage", "metadata": {"cached_tokens": 1694, "input_tokens": 3462, "model": "gemini-3.1-flash-lite", "output_tokens": 1552, "request_type": "universal_one_shot", "retries": 0}, "status": "success"}
+2026-06-29 18:07:34 | INFO     | modules.extraction.extraction_postprocess:apply_parsed_extraction:71 - Policy Classified: commercial_auto (high)
+2026-06-29 18:07:35 | INFO     | modules.extraction.extraction_assembly:apply_auto_liability_rules:38 - Refactor: Pruning Split limits in favor of CSL.
+2026-06-29 18:07:35 | DEBUG    | modules.extraction.extraction_local_cache:save:55 - CACHE SAVED: v_auto_6d0fe1dd_auto_5cc4c030e8c72d4338c303e91e343dffefd5666d35b4a625842e4dd6abfe5818
+2026-06-29 18:07:35 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_b64380ed9327", "duration_ms": 10320, "event": "extraction_completed", "metadata": {"confidence": "high", "document_type": "declarations_page", "file_hash": "82ec40647e06", "policy_type": "commercial_auto", "source": "api", "variant_status": "new_carrier"}, "status": "success"}
+2026-06-29 18:07:35 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_2f2fc2ad3302", "event": "extraction_started", "metadata": {"file_hash": "78edde65796a", "force_refresh": true, "mode": "auto", "page_count": 1, "user_policy_type": null}, "status": "started"}
+2026-06-29 18:07:35 | DEBUG    | modules.extraction.extraction_local_cache:get_gemini_cache_meta:66 - Gemini cache meta read error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:07:35 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:252 - Uploading to Gemini File API...
+2026-06-29 18:07:38 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:256 - File uploaded: files/wzw4kgjmcb8t
+2026-06-29 18:07:39 | WARNING  | modules.extraction.gemini_transport:create_cache:52 - Failed to create cache: 400 INVALID_ARGUMENT. {'error': {'code': 400, 'message': 'Cached content is too small. total_token_count=574, min_total_token_count=1024', 'status': 'INVALID_ARGUMENT'}}. Falling back to standard upload.
+2026-06-29 18:07:39 | INFO     | modules.extraction.document_routing:resolve_routing:238 - Classifier skipped via text hints: document_type=certificate_of_insurance, policy_type=motor_truck_cargo
+2026-06-29 18:07:43 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_2f2fc2ad3302", "duration_ms": 3986, "event": "llm_usage", "metadata": {"cached_tokens": 0, "input_tokens": 1804, "model": "gemini-3.1-flash-lite", "output_tokens": 1011, "request_type": "coi_summary", "retries": 0}, "status": "success"}
+2026-06-29 18:07:43 | INFO     | modules.extraction.extraction_postprocess:apply_parsed_extraction:71 - Policy Classified: commercial_auto (high)
+2026-06-29 18:07:45 | DEBUG    | modules.extraction.extraction_local_cache:save:55 - CACHE SAVED: v_auto_6d0fe1dd_auto_84a54864d20c0da7ed156297d824f11a4cb6d12c9b6e4721acc4ff107617beef
+2026-06-29 18:07:45 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_2f2fc2ad3302", "duration_ms": 9834, "event": "extraction_completed", "metadata": {"confidence": "high", "document_type": "certificate_of_insurance", "file_hash": "78edde65796a", "policy_type": "commercial_auto", "source": "api", "variant_status": "new_carrier"}, "status": "success"}
+2026-06-29 18:08:30 | INFO     | modules.extraction.cache_version:<module>:71 - Extraction cache version: v_auto_8913587a
+2026-06-29 18:08:30 | INFO     | modules.extraction.document_routing:resolve_routing:246 - Routing classification: commercial_auto (high)
+2026-06-29 18:08:30 | INFO     | modules.extraction.document_routing:resolve_routing:246 - Routing classification: unknown (low)
+2026-06-29 18:08:30 | INFO     | modules.extraction.document_routing:resolve_routing:246 - Routing classification: unknown (low)
+2026-06-29 18:08:31 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_a891bfec89db", "event": "extraction_started", "metadata": {"file_hash": "6ca13d52ca70", "force_refresh": true, "mode": "auto", "page_count": 2, "user_policy_type": null}, "status": "started"}
+2026-06-29 18:08:31 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:252 - Uploading to Gemini File API...
+2026-06-29 18:08:31 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:256 - File uploaded: files/mock
+2026-06-29 18:08:31 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:275 - Skipping cache create (small/non-cacheable document).
+2026-06-29 18:08:31 | ERROR    | modules.extraction.extraction_response:parse_json_response:44 - JSON Parse Error: Expecting value: line 1 column 1 (char 0)
+2026-06-29 18:08:31 | ERROR    | core.telemetry:log_event:168 - {"correlation_id": "extract_a891bfec89db", "duration_ms": 2, "event": "extraction_failed", "metadata": {"document_type": "declarations_page", "file_hash": "6ca13d52ca70", "policy_type": "commercial_auto"}, "status": "parse_error"}
+2026-06-29 18:08:42 | INFO     | modules.extraction.cache_version:<module>:71 - Extraction cache version: v_auto_8913587a
+2026-06-29 18:08:44 | INFO     | core.telemetry:log_event:168 - {"event": "admin_usage_reset", "message": "Usage logs cleared.", "status": "success"}
+2026-06-29 18:08:44 | INFO     | core.telemetry:log_event:168 - {"event": "admin_database_merge", "metadata": {"imported_customers": 1, "imported_policies": 1, "imported_relationships": 0, "skipped_duplicates": 0}, "status": "success"}
+2026-06-29 18:08:44 | ERROR    | core.telemetry:log_event:168 - {"event": "admin_app_backup_merge", "message": "Backup file must be a valid .zip bundle.", "status": "failure"}
+2026-06-29 18:08:44 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_merge", "duration_ms": 321, "event": "extraction_completed", "metadata": {"file_hash": "abc123def456", "source": "api"}, "status": "success"}
+2026-06-29 18:08:45 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 18:08:45 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 18:08:45 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 18:08:46 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 18:08:48 | WARNING  | core.audit:record:195 - Audit event write failed: 'types.SimpleNamespace' object has no attribute 'add'
+2026-06-29 18:08:49 | INFO     | modules.extraction.document_routing:resolve_routing:246 - Routing classification: commercial_auto (high)
+2026-06-29 18:08:49 | INFO     | modules.extraction.document_routing:resolve_routing:246 - Routing classification: unknown (low)
+2026-06-29 18:08:49 | INFO     | modules.extraction.document_routing:resolve_routing:246 - Routing classification: unknown (low)
+2026-06-29 18:08:49 | INFO     | modules.extraction.extraction_assembly:apply_auto_liability_rules:38 - Refactor: Pruning Split limits in favor of CSL.
+2026-06-29 18:08:49 | ERROR    | modules.extraction.extraction_response:parse_json_response:44 - JSON Parse Error: Expecting value: line 1 column 1 (char 0)
+2026-06-29 18:08:49 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_d0f220f8b795", "event": "extraction_started", "metadata": {"file_hash": "6ca13d52ca70", "force_refresh": true, "mode": "auto", "page_count": 2, "user_policy_type": null}, "status": "started"}
+2026-06-29 18:08:49 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:252 - Uploading to Gemini File API...
+2026-06-29 18:08:49 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:256 - File uploaded: files/mock
+2026-06-29 18:08:49 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:275 - Skipping cache create (small/non-cacheable document).
+2026-06-29 18:08:49 | ERROR    | modules.extraction.extraction_response:parse_json_response:44 - JSON Parse Error: Expecting value: line 1 column 1 (char 0)
+2026-06-29 18:08:49 | ERROR    | core.telemetry:log_event:168 - {"correlation_id": "extract_d0f220f8b795", "duration_ms": 1, "event": "extraction_failed", "metadata": {"document_type": "declarations_page", "file_hash": "6ca13d52ca70", "policy_type": "commercial_auto"}, "status": "parse_error"}
+2026-06-29 18:08:50 | INFO     | modules.extraction.document_routing:resolve_routing:224 - User-selected policy type: commercial_auto; classifier skipped (document_type=certificate_of_insurance, source=text_hint)
+2026-06-29 18:08:50 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_abc", "duration_ms": 250, "event": "extraction_completed", "metadata": {"file_hash": "abc123", "source": "api"}, "status": "success"}
+2026-06-29 18:08:50 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1", "event": "extraction_started", "metadata": {"file_hash": "hash1"}, "status": "started"}
+2026-06-29 18:08:50 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1", "duration_ms": 100, "event": "extraction_completed", "metadata": {"file_hash": "hash1", "source": "api"}, "status": "success"}
+2026-06-29 18:08:50 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_2", "event": "extraction_failed", "metadata": {"file_hash": "hash2"}, "status": "exception"}
+2026-06-29 18:08:50 | INFO     | core.telemetry:log_event:168 - {"duration_ms": 0, "event": "unit_test_timing", "status": "success"}
+2026-06-29 18:10:55 | INFO     | modules.extraction.cache_version:<module>:71 - Extraction cache version: v_auto_8913587a
+2026-06-29 18:12:07 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "batch_9e72707a3891", "event": "extraction_batch_started", "metadata": {"force_refresh": false, "parallel": false, "total_files": 1}, "status": "started"}
+2026-06-29 18:12:07 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_3aa33fae3fce", "event": "extraction_started", "metadata": {"file_hash": "b8031930f4ae", "force_refresh": false, "mode": "manual", "page_count": 1, "user_policy_type": "commercial_auto"}, "status": "started"}
+2026-06-29 18:12:07 | DEBUG    | modules.extraction.extraction_local_cache:get_gemini_cache_meta:66 - Gemini cache meta read error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:12:07 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:252 - Uploading to Gemini File API...
+2026-06-29 18:12:10 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:256 - File uploaded: files/gmmjg1pivalt
+2026-06-29 18:12:11 | WARNING  | modules.extraction.gemini_transport:create_cache:52 - Failed to create cache: 400 INVALID_ARGUMENT. {'error': {'code': 400, 'message': 'Cached content is too small. total_token_count=574, min_total_token_count=1024', 'status': 'INVALID_ARGUMENT'}}. Falling back to standard upload.
+2026-06-29 18:12:11 | INFO     | modules.extraction.document_routing:resolve_routing:224 - User-selected policy type: commercial_auto; classifier skipped (document_type=memorandum, source=text_hint)
+2026-06-29 18:12:15 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_3aa33fae3fce", "duration_ms": 4197, "event": "llm_usage", "metadata": {"cached_tokens": 0, "input_tokens": 1862, "model": "gemini-3.1-flash-lite", "output_tokens": 793, "request_type": "coi_summary", "retries": 0}, "status": "success"}
+2026-06-29 18:12:15 | INFO     | modules.extraction.extraction_postprocess:apply_parsed_extraction:71 - Policy Classified: commercial_auto (high)
+2026-06-29 18:12:15 | INFO     | core.variant_tracker:check_and_record:122 - VARIANT TRACKER: [new_carrier] unknown / memorandum / commercial_auto (key: 276cf846d45d0e6e3299f50e...)
+2026-06-29 18:12:16 | DEBUG    | modules.extraction.extraction_local_cache:save:55 - CACHE SAVED: v_auto_8913587a_manual_commercial_auto_276cf846d45d0e6e3299f50eb2307487d7e43c2159db7bc83b7d056396eeec12
+2026-06-29 18:12:16 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_3aa33fae3fce", "duration_ms": 8949, "event": "extraction_completed", "metadata": {"confidence": "high", "document_type": "memorandum", "file_hash": "b8031930f4ae", "policy_type": "commercial_auto", "source": "api", "variant_status": "new_carrier"}, "status": "success"}
+2026-06-29 18:12:16 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "batch_9e72707a3891", "duration_ms": 9075, "event": "extraction_batch_summary", "metadata": {"cache_hits": 0, "failures": 0, "parallel": false, "retries": 0, "successes": 1, "total_files": 1}, "status": "success"}
+2026-06-29 18:16:03 | INFO     | modules.extraction.cache_version:<module>:71 - Extraction cache version: v_auto_8913587a
+2026-06-29 18:16:16 | INFO     | modules.extraction.cache_version:<module>:71 - Extraction cache version: v_auto_8913587a
+2026-06-29 18:23:31 | INFO     | modules.extraction.cache_version:<module>:72 - Extraction cache version: v_auto_9870cff2
+2026-06-29 18:23:50 | INFO     | modules.extraction.cache_version:<module>:72 - Extraction cache version: v_auto_7d239fee
+2026-06-29 18:24:03 | INFO     | modules.extraction.cache_version:<module>:72 - Extraction cache version: v_auto_7d239fee
+2026-06-29 18:24:04 | INFO     | modules.extraction.document_routing:resolve_routing:246 - Routing classification: commercial_auto (high)
+2026-06-29 18:24:04 | INFO     | modules.extraction.document_routing:resolve_routing:246 - Routing classification: unknown (low)
+2026-06-29 18:24:04 | INFO     | modules.extraction.document_routing:resolve_routing:246 - Routing classification: unknown (low)
+2026-06-29 18:24:04 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_d079f742ab69", "event": "extraction_started", "metadata": {"file_hash": "6ca13d52ca70", "force_refresh": true, "mode": "auto", "page_count": 2, "user_policy_type": null}, "status": "started"}
+2026-06-29 18:24:04 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:252 - Uploading to Gemini File API...
+2026-06-29 18:24:04 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:256 - File uploaded: files/mock
+2026-06-29 18:24:04 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:275 - Skipping cache create (small/non-cacheable document).
+2026-06-29 18:24:04 | ERROR    | modules.extraction.extraction_response:parse_json_response:44 - JSON Parse Error: Expecting value: line 1 column 1 (char 0)
+2026-06-29 18:24:04 | ERROR    | core.telemetry:log_event:168 - {"correlation_id": "extract_d079f742ab69", "duration_ms": 4, "event": "extraction_failed", "metadata": {"document_type": "declarations_page", "file_hash": "6ca13d52ca70", "policy_type": "commercial_auto"}, "status": "parse_error"}
+2026-06-29 18:24:17 | INFO     | modules.extraction.cache_version:<module>:72 - Extraction cache version: v_auto_7d239fee
+2026-06-29 18:24:20 | INFO     | core.telemetry:log_event:168 - {"event": "admin_usage_reset", "message": "Usage logs cleared.", "status": "success"}
+2026-06-29 18:24:20 | INFO     | core.telemetry:log_event:168 - {"event": "admin_database_merge", "metadata": {"imported_customers": 1, "imported_policies": 1, "imported_relationships": 0, "skipped_duplicates": 0}, "status": "success"}
+2026-06-29 18:24:20 | ERROR    | core.telemetry:log_event:168 - {"event": "admin_app_backup_merge", "message": "Backup file must be a valid .zip bundle.", "status": "failure"}
+2026-06-29 18:24:21 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_merge", "duration_ms": 321, "event": "extraction_completed", "metadata": {"file_hash": "abc123def456", "source": "api"}, "status": "success"}
+2026-06-29 18:24:22 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 18:24:22 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 18:24:22 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 18:24:22 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 18:24:26 | WARNING  | core.audit:record:195 - Audit event write failed: 'types.SimpleNamespace' object has no attribute 'add'
+2026-06-29 18:24:27 | INFO     | modules.extraction.document_routing:resolve_routing:246 - Routing classification: commercial_auto (high)
+2026-06-29 18:24:27 | INFO     | modules.extraction.document_routing:resolve_routing:246 - Routing classification: unknown (low)
+2026-06-29 18:24:27 | INFO     | modules.extraction.document_routing:resolve_routing:246 - Routing classification: unknown (low)
+2026-06-29 18:24:27 | INFO     | modules.extraction.extraction_assembly:apply_auto_liability_rules:42 - Refactor: Pruning Split limits in favor of CSL.
+2026-06-29 18:24:27 | ERROR    | modules.extraction.extraction_response:parse_json_response:44 - JSON Parse Error: Expecting value: line 1 column 1 (char 0)
+2026-06-29 18:24:27 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_d60816e55911", "event": "extraction_started", "metadata": {"file_hash": "6ca13d52ca70", "force_refresh": true, "mode": "auto", "page_count": 2, "user_policy_type": null}, "status": "started"}
+2026-06-29 18:24:27 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:252 - Uploading to Gemini File API...
+2026-06-29 18:24:27 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:256 - File uploaded: files/mock
+2026-06-29 18:24:27 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:275 - Skipping cache create (small/non-cacheable document).
+2026-06-29 18:24:27 | ERROR    | modules.extraction.extraction_response:parse_json_response:44 - JSON Parse Error: Expecting value: line 1 column 1 (char 0)
+2026-06-29 18:24:27 | ERROR    | core.telemetry:log_event:168 - {"correlation_id": "extract_d60816e55911", "duration_ms": 2, "event": "extraction_failed", "metadata": {"document_type": "declarations_page", "file_hash": "6ca13d52ca70", "policy_type": "commercial_auto"}, "status": "parse_error"}
+2026-06-29 18:24:28 | INFO     | modules.extraction.document_routing:resolve_routing:224 - User-selected policy type: commercial_auto; classifier skipped (document_type=certificate_of_insurance, source=text_hint)
+2026-06-29 18:24:28 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_abc", "duration_ms": 250, "event": "extraction_completed", "metadata": {"file_hash": "abc123", "source": "api"}, "status": "success"}
+2026-06-29 18:24:29 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1", "event": "extraction_started", "metadata": {"file_hash": "hash1"}, "status": "started"}
+2026-06-29 18:24:29 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1", "duration_ms": 100, "event": "extraction_completed", "metadata": {"file_hash": "hash1", "source": "api"}, "status": "success"}
+2026-06-29 18:24:29 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_2", "event": "extraction_failed", "metadata": {"file_hash": "hash2"}, "status": "exception"}
+2026-06-29 18:24:29 | INFO     | core.telemetry:log_event:168 - {"duration_ms": 0, "event": "unit_test_timing", "status": "success"}
+2026-06-29 18:25:46 | INFO     | modules.extraction.cache_version:<module>:72 - Extraction cache version: v_auto_7d239fee
+2026-06-29 18:25:48 | INFO     | core.telemetry:log_event:168 - {"event": "admin_usage_reset", "message": "Usage logs cleared.", "status": "success"}
+2026-06-29 18:25:48 | INFO     | core.telemetry:log_event:168 - {"event": "admin_database_merge", "metadata": {"imported_customers": 1, "imported_policies": 1, "imported_relationships": 0, "skipped_duplicates": 0}, "status": "success"}
+2026-06-29 18:25:48 | ERROR    | core.telemetry:log_event:168 - {"event": "admin_app_backup_merge", "message": "Backup file must be a valid .zip bundle.", "status": "failure"}
+2026-06-29 18:25:49 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_merge", "duration_ms": 321, "event": "extraction_completed", "metadata": {"file_hash": "abc123def456", "source": "api"}, "status": "success"}
+2026-06-29 18:25:50 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 18:25:50 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 18:25:50 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 18:25:51 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 18:25:54 | WARNING  | core.audit:record:195 - Audit event write failed: 'types.SimpleNamespace' object has no attribute 'add'
+2026-06-29 18:25:55 | INFO     | modules.extraction.document_routing:resolve_routing:246 - Routing classification: commercial_auto (high)
+2026-06-29 18:25:55 | INFO     | modules.extraction.document_routing:resolve_routing:246 - Routing classification: unknown (low)
+2026-06-29 18:25:55 | INFO     | modules.extraction.document_routing:resolve_routing:246 - Routing classification: unknown (low)
+2026-06-29 18:25:55 | INFO     | modules.extraction.extraction_assembly:apply_auto_liability_rules:42 - Refactor: Pruning Split limits in favor of CSL.
+2026-06-29 18:25:55 | ERROR    | modules.extraction.extraction_response:parse_json_response:44 - JSON Parse Error: Expecting value: line 1 column 1 (char 0)
+2026-06-29 18:25:56 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_32247dbd7608", "event": "extraction_started", "metadata": {"file_hash": "6ca13d52ca70", "force_refresh": true, "mode": "auto", "page_count": 2, "user_policy_type": null}, "status": "started"}
+2026-06-29 18:25:56 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:252 - Uploading to Gemini File API...
+2026-06-29 18:25:56 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:256 - File uploaded: files/mock
+2026-06-29 18:25:56 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:275 - Skipping cache create (small/non-cacheable document).
+2026-06-29 18:25:56 | ERROR    | modules.extraction.extraction_response:parse_json_response:44 - JSON Parse Error: Expecting value: line 1 column 1 (char 0)
+2026-06-29 18:25:56 | ERROR    | core.telemetry:log_event:168 - {"correlation_id": "extract_32247dbd7608", "duration_ms": 2, "event": "extraction_failed", "metadata": {"document_type": "declarations_page", "file_hash": "6ca13d52ca70", "policy_type": "commercial_auto"}, "status": "parse_error"}
+2026-06-29 18:25:56 | INFO     | modules.extraction.document_routing:resolve_routing:224 - User-selected policy type: commercial_auto; classifier skipped (document_type=certificate_of_insurance, source=text_hint)
+2026-06-29 18:25:57 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_abc", "duration_ms": 250, "event": "extraction_completed", "metadata": {"file_hash": "abc123", "source": "api"}, "status": "success"}
+2026-06-29 18:25:57 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1", "event": "extraction_started", "metadata": {"file_hash": "hash1"}, "status": "started"}
+2026-06-29 18:25:57 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1", "duration_ms": 100, "event": "extraction_completed", "metadata": {"file_hash": "hash1", "source": "api"}, "status": "success"}
+2026-06-29 18:25:57 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_2", "event": "extraction_failed", "metadata": {"file_hash": "hash2"}, "status": "exception"}
+2026-06-29 18:25:57 | INFO     | core.telemetry:log_event:168 - {"duration_ms": 0, "event": "unit_test_timing", "status": "success"}
+2026-06-29 18:26:16 | INFO     | modules.extraction.cache_version:<module>:72 - Extraction cache version: v_auto_7d239fee
+2026-06-29 18:26:17 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_0ded6c1a7b80", "event": "extraction_started", "metadata": {"file_hash": "f682cab2ed2f", "force_refresh": true, "mode": "auto", "page_count": 1, "user_policy_type": null}, "status": "started"}
+2026-06-29 18:26:17 | DEBUG    | modules.extraction.extraction_local_cache:get_gemini_cache_meta:66 - Gemini cache meta read error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:26:17 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:252 - Uploading to Gemini File API...
+2026-06-29 18:26:19 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:256 - File uploaded: files/a1gwcohw8ozn
+2026-06-29 18:26:21 | DEBUG    | modules.extraction.extraction_local_cache:mark_non_cacheable:96 - Non-cacheable marker write error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:26:21 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:275 - Skipping cache create (small/non-cacheable document).
+2026-06-29 18:26:23 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_0ded6c1a7b80", "duration_ms": 1810, "event": "llm_usage", "metadata": {"cached_tokens": 0, "input_tokens": 1191, "model": "gemini-3.1-flash-lite", "output_tokens": 77, "request_type": "classification", "retries": 0}, "status": "success"}
+2026-06-29 18:26:23 | INFO     | modules.extraction.document_routing:resolve_routing:246 - Routing classification: commercial_auto (high)
+2026-06-29 18:26:26 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_0ded6c1a7b80", "duration_ms": 3393, "event": "llm_usage", "metadata": {"cached_tokens": 0, "input_tokens": 1750, "model": "gemini-3.1-flash-lite", "output_tokens": 788, "request_type": "coi_summary", "retries": 0}, "status": "success"}
+2026-06-29 18:26:26 | INFO     | modules.extraction.extraction_postprocess:apply_parsed_extraction:71 - Policy Classified: commercial_auto (high)
+2026-06-29 18:26:28 | DEBUG    | modules.extraction.extraction_local_cache:save:55 - CACHE SAVED: v_auto_7d239fee_auto_37abce84c308d9535bdba8da66aa213ba0c31292f743bf4d9b15fff866982c1f
+2026-06-29 18:26:28 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_0ded6c1a7b80", "duration_ms": 10921, "event": "extraction_completed", "metadata": {"confidence": "high", "document_type": "certificate_of_insurance", "file_hash": "f682cab2ed2f", "policy_type": "commercial_auto", "source": "api", "variant_status": "new_carrier"}, "status": "success"}
+2026-06-29 18:26:28 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_e6e105cd7d37", "event": "extraction_started", "metadata": {"file_hash": "82ec40647e06", "force_refresh": true, "mode": "auto", "page_count": 3, "user_policy_type": null}, "status": "started"}
+2026-06-29 18:26:28 | DEBUG    | modules.extraction.extraction_local_cache:get_gemini_cache_meta:66 - Gemini cache meta read error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:26:28 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:252 - Uploading to Gemini File API...
+2026-06-29 18:26:30 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:256 - File uploaded: files/fozylxa7de5x
+2026-06-29 18:26:32 | INFO     | modules.extraction.gemini_transport:create_cache:49 - CACHE CREATED: cachedContents/gf9gdfjg27eli0zb5mevl6kkg3ihut90q4z01yzj (TTL: 300s)
+2026-06-29 18:26:32 | DEBUG    | modules.extraction.extraction_local_cache:save_gemini_cache_meta:84 - Gemini cache meta write error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:26:32 | INFO     | modules.extraction.document_routing:resolve_routing:238 - Classifier skipped via text hints: document_type=declarations_page, policy_type=commercial_auto
+2026-06-29 18:26:37 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_e6e105cd7d37", "duration_ms": 4638, "event": "llm_usage", "metadata": {"cached_tokens": 1694, "input_tokens": 3462, "model": "gemini-3.1-flash-lite", "output_tokens": 1553, "request_type": "universal_one_shot", "retries": 0}, "status": "success"}
+2026-06-29 18:26:37 | INFO     | modules.extraction.extraction_postprocess:apply_parsed_extraction:71 - Policy Classified: commercial_auto (high)
+2026-06-29 18:26:38 | INFO     | modules.extraction.extraction_assembly:apply_auto_liability_rules:42 - Refactor: Pruning Split limits in favor of CSL.
+2026-06-29 18:26:38 | DEBUG    | modules.extraction.extraction_local_cache:save:55 - CACHE SAVED: v_auto_7d239fee_auto_5cc4c030e8c72d4338c303e91e343dffefd5666d35b4a625842e4dd6abfe5818
+2026-06-29 18:26:38 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_e6e105cd7d37", "duration_ms": 10604, "event": "extraction_completed", "metadata": {"confidence": "high", "document_type": "declarations_page", "file_hash": "82ec40647e06", "policy_type": "commercial_auto", "source": "api", "variant_status": "new_carrier"}, "status": "success"}
+2026-06-29 18:26:38 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_7e1dae160890", "event": "extraction_started", "metadata": {"file_hash": "82ec40647e06", "force_refresh": true, "mode": "auto", "page_count": 3, "user_policy_type": null}, "status": "started"}
+2026-06-29 18:26:38 | INFO     | modules.extraction.extraction_local_cache:get:43 - CACHE HIT: v_auto_7d239fee_auto_5cc4c030e8c72d4338c303e91e343dffefd5666d35b4a625842e4dd6abfe5818
+2026-06-29 18:26:38 | DEBUG    | modules.extraction.extraction_local_cache:get_gemini_cache_meta:66 - Gemini cache meta read error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:26:38 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:252 - Uploading to Gemini File API...
+2026-06-29 18:26:40 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:256 - File uploaded: files/h8uqdd98vma4
+2026-06-29 18:26:42 | INFO     | modules.extraction.gemini_transport:create_cache:49 - CACHE CREATED: cachedContents/i7kfd5bl7d0w0w439ix7hch474rhkskow8catoha (TTL: 300s)
+2026-06-29 18:26:42 | DEBUG    | modules.extraction.extraction_local_cache:save_gemini_cache_meta:84 - Gemini cache meta write error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:26:42 | INFO     | modules.extraction.document_routing:resolve_routing:238 - Classifier skipped via text hints: document_type=declarations_page, policy_type=commercial_auto
+2026-06-29 18:26:47 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_7e1dae160890", "duration_ms": 4542, "event": "llm_usage", "metadata": {"cached_tokens": 1694, "input_tokens": 3462, "model": "gemini-3.1-flash-lite", "output_tokens": 1552, "request_type": "universal_one_shot", "retries": 0}, "status": "success"}
+2026-06-29 18:26:47 | INFO     | modules.extraction.extraction_postprocess:apply_parsed_extraction:71 - Policy Classified: commercial_auto (high)
+2026-06-29 18:26:48 | INFO     | modules.extraction.extraction_assembly:apply_auto_liability_rules:42 - Refactor: Pruning Split limits in favor of CSL.
+2026-06-29 18:26:49 | DEBUG    | modules.extraction.extraction_local_cache:save:55 - CACHE SAVED: v_auto_7d239fee_auto_5cc4c030e8c72d4338c303e91e343dffefd5666d35b4a625842e4dd6abfe5818
+2026-06-29 18:26:49 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_7e1dae160890", "duration_ms": 10102, "event": "extraction_completed", "metadata": {"confidence": "high", "document_type": "declarations_page", "file_hash": "82ec40647e06", "policy_type": "commercial_auto", "source": "api", "variant_status": "new_carrier"}, "status": "success"}
+2026-06-29 18:26:49 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_fc31747855b5", "event": "extraction_started", "metadata": {"file_hash": "78edde65796a", "force_refresh": true, "mode": "auto", "page_count": 1, "user_policy_type": null}, "status": "started"}
+2026-06-29 18:26:49 | DEBUG    | modules.extraction.extraction_local_cache:get_gemini_cache_meta:66 - Gemini cache meta read error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:26:49 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:252 - Uploading to Gemini File API...
+2026-06-29 18:26:51 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:256 - File uploaded: files/4v54fiv9o5j5
+2026-06-29 18:26:51 | WARNING  | modules.extraction.gemini_transport:create_cache:52 - Failed to create cache: 400 INVALID_ARGUMENT. {'error': {'code': 400, 'message': 'Cached content is too small. total_token_count=574, min_total_token_count=1024', 'status': 'INVALID_ARGUMENT'}}. Falling back to standard upload.
+2026-06-29 18:26:51 | INFO     | modules.extraction.document_routing:resolve_routing:238 - Classifier skipped via text hints: document_type=certificate_of_insurance, policy_type=motor_truck_cargo
+2026-06-29 18:26:55 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_fc31747855b5", "duration_ms": 3750, "event": "llm_usage", "metadata": {"cached_tokens": 0, "input_tokens": 1804, "model": "gemini-3.1-flash-lite", "output_tokens": 1011, "request_type": "coi_summary", "retries": 0}, "status": "success"}
+2026-06-29 18:26:55 | INFO     | modules.extraction.extraction_postprocess:apply_parsed_extraction:71 - Policy Classified: commercial_auto (high)
+2026-06-29 18:26:57 | DEBUG    | modules.extraction.extraction_local_cache:save:55 - CACHE SAVED: v_auto_7d239fee_auto_84a54864d20c0da7ed156297d824f11a4cb6d12c9b6e4721acc4ff107617beef
+2026-06-29 18:26:57 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_fc31747855b5", "duration_ms": 8342, "event": "extraction_completed", "metadata": {"confidence": "high", "document_type": "certificate_of_insurance", "file_hash": "78edde65796a", "policy_type": "commercial_auto", "source": "api", "variant_status": "new_carrier"}, "status": "success"}
+2026-06-29 18:29:42 | INFO     | modules.extraction.cache_version:<module>:72 - Extraction cache version: v_auto_3dfa89aa
+2026-06-29 18:29:49 | INFO     | modules.extraction.cache_version:<module>:72 - Extraction cache version: v_auto_3dfa89aa
+2026-06-29 18:29:51 | INFO     | core.telemetry:log_event:168 - {"event": "admin_usage_reset", "message": "Usage logs cleared.", "status": "success"}
+2026-06-29 18:29:51 | INFO     | core.telemetry:log_event:168 - {"event": "admin_database_merge", "metadata": {"imported_customers": 1, "imported_policies": 1, "imported_relationships": 0, "skipped_duplicates": 0}, "status": "success"}
+2026-06-29 18:29:52 | ERROR    | core.telemetry:log_event:168 - {"event": "admin_app_backup_merge", "message": "Backup file must be a valid .zip bundle.", "status": "failure"}
+2026-06-29 18:29:52 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_merge", "duration_ms": 321, "event": "extraction_completed", "metadata": {"file_hash": "abc123def456", "source": "api"}, "status": "success"}
+2026-06-29 18:29:53 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 18:29:53 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 18:29:53 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 18:29:53 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 18:29:57 | WARNING  | core.audit:record:195 - Audit event write failed: 'types.SimpleNamespace' object has no attribute 'add'
+2026-06-29 18:29:57 | INFO     | modules.extraction.document_routing:resolve_routing:246 - Routing classification: commercial_auto (high)
+2026-06-29 18:29:57 | INFO     | modules.extraction.document_routing:resolve_routing:246 - Routing classification: unknown (low)
+2026-06-29 18:29:57 | INFO     | modules.extraction.document_routing:resolve_routing:246 - Routing classification: unknown (low)
+2026-06-29 18:29:58 | INFO     | modules.extraction.extraction_assembly:apply_auto_liability_rules:42 - Refactor: Pruning Split limits in favor of CSL.
+2026-06-29 18:29:58 | ERROR    | modules.extraction.extraction_response:parse_json_response:44 - JSON Parse Error: Expecting value: line 1 column 1 (char 0)
+2026-06-29 18:29:58 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_f2c5732e9f20", "event": "extraction_started", "metadata": {"file_hash": "6ca13d52ca70", "force_refresh": true, "mode": "auto", "page_count": 2, "user_policy_type": null}, "status": "started"}
+2026-06-29 18:29:58 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:252 - Uploading to Gemini File API...
+2026-06-29 18:29:58 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:256 - File uploaded: files/mock
+2026-06-29 18:29:58 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:275 - Skipping cache create (small/non-cacheable document).
+2026-06-29 18:29:58 | ERROR    | modules.extraction.extraction_response:parse_json_response:44 - JSON Parse Error: Expecting value: line 1 column 1 (char 0)
+2026-06-29 18:29:58 | ERROR    | core.telemetry:log_event:168 - {"correlation_id": "extract_f2c5732e9f20", "duration_ms": 3, "event": "extraction_failed", "metadata": {"document_type": "declarations_page", "file_hash": "6ca13d52ca70", "policy_type": "commercial_auto"}, "status": "parse_error"}
+2026-06-29 18:29:59 | INFO     | modules.extraction.document_routing:resolve_routing:224 - User-selected policy type: commercial_auto; classifier skipped (document_type=certificate_of_insurance, source=text_hint)
+2026-06-29 18:29:59 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_abc", "duration_ms": 250, "event": "extraction_completed", "metadata": {"file_hash": "abc123", "source": "api"}, "status": "success"}
+2026-06-29 18:29:59 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1", "event": "extraction_started", "metadata": {"file_hash": "hash1"}, "status": "started"}
+2026-06-29 18:29:59 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1", "duration_ms": 100, "event": "extraction_completed", "metadata": {"file_hash": "hash1", "source": "api"}, "status": "success"}
+2026-06-29 18:29:59 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_2", "event": "extraction_failed", "metadata": {"file_hash": "hash2"}, "status": "exception"}
+2026-06-29 18:29:59 | INFO     | core.telemetry:log_event:168 - {"duration_ms": 0, "event": "unit_test_timing", "status": "success"}
+2026-06-29 18:30:11 | INFO     | modules.extraction.cache_version:<module>:72 - Extraction cache version: v_auto_3dfa89aa
+2026-06-29 18:30:11 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_dfdb8853bd7f", "event": "extraction_started", "metadata": {"file_hash": "f682cab2ed2f", "force_refresh": true, "mode": "auto", "page_count": 1, "user_policy_type": null}, "status": "started"}
+2026-06-29 18:30:11 | DEBUG    | modules.extraction.extraction_local_cache:get_gemini_cache_meta:66 - Gemini cache meta read error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:30:11 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:252 - Uploading to Gemini File API...
+2026-06-29 18:30:13 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:256 - File uploaded: files/1bem0iaqbfot
+2026-06-29 18:30:15 | DEBUG    | modules.extraction.extraction_local_cache:mark_non_cacheable:96 - Non-cacheable marker write error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:30:15 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:275 - Skipping cache create (small/non-cacheable document).
+2026-06-29 18:30:16 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_dfdb8853bd7f", "duration_ms": 1654, "event": "llm_usage", "metadata": {"cached_tokens": 0, "input_tokens": 1191, "model": "gemini-3.1-flash-lite", "output_tokens": 77, "request_type": "classification", "retries": 0}, "status": "success"}
+2026-06-29 18:30:16 | INFO     | modules.extraction.document_routing:resolve_routing:246 - Routing classification: commercial_auto (high)
+2026-06-29 18:30:20 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_dfdb8853bd7f", "duration_ms": 3424, "event": "llm_usage", "metadata": {"cached_tokens": 0, "input_tokens": 1750, "model": "gemini-3.1-flash-lite", "output_tokens": 788, "request_type": "coi_summary", "retries": 0}, "status": "success"}
+2026-06-29 18:30:20 | INFO     | modules.extraction.extraction_postprocess:apply_parsed_extraction:71 - Policy Classified: commercial_auto (high)
+2026-06-29 18:30:21 | DEBUG    | modules.extraction.extraction_local_cache:save:55 - CACHE SAVED: v_auto_3dfa89aa_auto_37abce84c308d9535bdba8da66aa213ba0c31292f743bf4d9b15fff866982c1f
+2026-06-29 18:30:21 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_dfdb8853bd7f", "duration_ms": 10368, "event": "extraction_completed", "metadata": {"confidence": "high", "document_type": "certificate_of_insurance", "file_hash": "f682cab2ed2f", "policy_type": "commercial_auto", "source": "api", "variant_status": "new_carrier"}, "status": "success"}
+2026-06-29 18:30:22 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_10d091d97fad", "event": "extraction_started", "metadata": {"file_hash": "82ec40647e06", "force_refresh": true, "mode": "auto", "page_count": 3, "user_policy_type": null}, "status": "started"}
+2026-06-29 18:30:22 | DEBUG    | modules.extraction.extraction_local_cache:get_gemini_cache_meta:66 - Gemini cache meta read error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:30:22 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:252 - Uploading to Gemini File API...
+2026-06-29 18:30:24 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:256 - File uploaded: files/4jaeed0r29u5
+2026-06-29 18:30:26 | INFO     | modules.extraction.gemini_transport:create_cache:49 - CACHE CREATED: cachedContents/tw1or1i36dqykgl1ucqrph0kyy11d3nmuj7g4pry (TTL: 300s)
+2026-06-29 18:30:26 | DEBUG    | modules.extraction.extraction_local_cache:save_gemini_cache_meta:84 - Gemini cache meta write error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:30:26 | INFO     | modules.extraction.document_routing:resolve_routing:238 - Classifier skipped via text hints: document_type=declarations_page, policy_type=commercial_auto
+2026-06-29 18:30:30 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_10d091d97fad", "duration_ms": 4662, "event": "llm_usage", "metadata": {"cached_tokens": 1694, "input_tokens": 3478, "model": "gemini-3.1-flash-lite", "output_tokens": 1545, "request_type": "universal_one_shot", "retries": 0}, "status": "success"}
+2026-06-29 18:30:30 | INFO     | modules.extraction.extraction_postprocess:apply_parsed_extraction:71 - Policy Classified: commercial_auto (high)
+2026-06-29 18:30:32 | INFO     | modules.extraction.extraction_assembly:apply_auto_liability_rules:42 - Refactor: Pruning Split limits in favor of CSL.
+2026-06-29 18:30:32 | DEBUG    | modules.extraction.extraction_local_cache:save:55 - CACHE SAVED: v_auto_3dfa89aa_auto_5cc4c030e8c72d4338c303e91e343dffefd5666d35b4a625842e4dd6abfe5818
+2026-06-29 18:30:32 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_10d091d97fad", "duration_ms": 10627, "event": "extraction_completed", "metadata": {"confidence": "high", "document_type": "declarations_page", "file_hash": "82ec40647e06", "policy_type": "commercial_auto", "source": "api", "variant_status": "new_carrier"}, "status": "success"}
+2026-06-29 18:30:32 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_742da4cb7503", "event": "extraction_started", "metadata": {"file_hash": "82ec40647e06", "force_refresh": true, "mode": "auto", "page_count": 3, "user_policy_type": null}, "status": "started"}
+2026-06-29 18:30:32 | INFO     | modules.extraction.extraction_local_cache:get:43 - CACHE HIT: v_auto_3dfa89aa_auto_5cc4c030e8c72d4338c303e91e343dffefd5666d35b4a625842e4dd6abfe5818
+2026-06-29 18:30:32 | DEBUG    | modules.extraction.extraction_local_cache:get_gemini_cache_meta:66 - Gemini cache meta read error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:30:32 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:252 - Uploading to Gemini File API...
+2026-06-29 18:30:34 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:256 - File uploaded: files/i1lo35ndfnxu
+2026-06-29 18:30:36 | INFO     | modules.extraction.gemini_transport:create_cache:49 - CACHE CREATED: cachedContents/pgbtwa3ov15avd3ap3ucgtgts21e81w9my6cqnor (TTL: 300s)
+2026-06-29 18:30:36 | DEBUG    | modules.extraction.extraction_local_cache:save_gemini_cache_meta:84 - Gemini cache meta write error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:30:36 | INFO     | modules.extraction.document_routing:resolve_routing:238 - Classifier skipped via text hints: document_type=declarations_page, policy_type=commercial_auto
+2026-06-29 18:30:41 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_742da4cb7503", "duration_ms": 4625, "event": "llm_usage", "metadata": {"cached_tokens": 1694, "input_tokens": 3478, "model": "gemini-3.1-flash-lite", "output_tokens": 1545, "request_type": "universal_one_shot", "retries": 0}, "status": "success"}
+2026-06-29 18:30:41 | INFO     | modules.extraction.extraction_postprocess:apply_parsed_extraction:71 - Policy Classified: commercial_auto (high)
+2026-06-29 18:30:42 | INFO     | modules.extraction.extraction_assembly:apply_auto_liability_rules:42 - Refactor: Pruning Split limits in favor of CSL.
+2026-06-29 18:30:42 | DEBUG    | modules.extraction.extraction_local_cache:save:55 - CACHE SAVED: v_auto_3dfa89aa_auto_5cc4c030e8c72d4338c303e91e343dffefd5666d35b4a625842e4dd6abfe5818
+2026-06-29 18:30:42 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_742da4cb7503", "duration_ms": 9935, "event": "extraction_completed", "metadata": {"confidence": "high", "document_type": "declarations_page", "file_hash": "82ec40647e06", "policy_type": "commercial_auto", "source": "api", "variant_status": "new_carrier"}, "status": "success"}
+2026-06-29 18:30:42 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_4c9ba6a68ee5", "event": "extraction_started", "metadata": {"file_hash": "78edde65796a", "force_refresh": true, "mode": "auto", "page_count": 1, "user_policy_type": null}, "status": "started"}
+2026-06-29 18:30:42 | DEBUG    | modules.extraction.extraction_local_cache:get_gemini_cache_meta:66 - Gemini cache meta read error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:30:42 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:252 - Uploading to Gemini File API...
+2026-06-29 18:30:44 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:256 - File uploaded: files/ic5z9cdrc19w
+2026-06-29 18:30:45 | WARNING  | modules.extraction.gemini_transport:create_cache:52 - Failed to create cache: 400 INVALID_ARGUMENT. {'error': {'code': 400, 'message': 'Cached content is too small. total_token_count=574, min_total_token_count=1024', 'status': 'INVALID_ARGUMENT'}}. Falling back to standard upload.
+2026-06-29 18:30:45 | INFO     | modules.extraction.document_routing:resolve_routing:238 - Classifier skipped via text hints: document_type=certificate_of_insurance, policy_type=motor_truck_cargo
+2026-06-29 18:30:49 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_4c9ba6a68ee5", "duration_ms": 3690, "event": "llm_usage", "metadata": {"cached_tokens": 0, "input_tokens": 1804, "model": "gemini-3.1-flash-lite", "output_tokens": 1011, "request_type": "coi_summary", "retries": 0}, "status": "success"}
+2026-06-29 18:30:49 | INFO     | modules.extraction.extraction_postprocess:apply_parsed_extraction:71 - Policy Classified: commercial_auto (high)
+2026-06-29 18:30:49 | INFO     | modules.extraction.cache_version:<module>:72 - Extraction cache version: v_auto_3dfa89aa
+2026-06-29 18:30:51 | DEBUG    | modules.extraction.extraction_local_cache:save:55 - CACHE SAVED: v_auto_3dfa89aa_auto_84a54864d20c0da7ed156297d824f11a4cb6d12c9b6e4721acc4ff107617beef
+2026-06-29 18:30:51 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_4c9ba6a68ee5", "duration_ms": 8653, "event": "extraction_completed", "metadata": {"confidence": "high", "document_type": "certificate_of_insurance", "file_hash": "78edde65796a", "policy_type": "commercial_auto", "source": "api", "variant_status": "new_carrier"}, "status": "success"}
+2026-06-29 18:31:05 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "batch_2bc2b05d2614", "event": "extraction_batch_started", "metadata": {"force_refresh": false, "parallel": false, "total_files": 1}, "status": "started"}
+2026-06-29 18:31:05 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_7ff1fee0bc59", "event": "extraction_started", "metadata": {"file_hash": "a877480f389e", "force_refresh": false, "mode": "manual", "page_count": 1, "user_policy_type": "commercial_auto"}, "status": "started"}
+2026-06-29 18:31:05 | DEBUG    | modules.extraction.extraction_local_cache:get_gemini_cache_meta:66 - Gemini cache meta read error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:31:05 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:252 - Uploading to Gemini File API...
+2026-06-29 18:31:07 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:256 - File uploaded: files/t09hz03goek8
+2026-06-29 18:31:08 | WARNING  | modules.extraction.gemini_transport:create_cache:52 - Failed to create cache: 400 INVALID_ARGUMENT. {'error': {'code': 400, 'message': 'Cached content is too small. total_token_count=574, min_total_token_count=1024', 'status': 'INVALID_ARGUMENT'}}. Falling back to standard upload.
+2026-06-29 18:31:08 | INFO     | modules.extraction.document_routing:resolve_routing:224 - User-selected policy type: commercial_auto; classifier skipped (document_type=memorandum, source=text_hint)
+2026-06-29 18:31:12 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_7ff1fee0bc59", "duration_ms": 3551, "event": "llm_usage", "metadata": {"cached_tokens": 0, "input_tokens": 1862, "model": "gemini-3.1-flash-lite", "output_tokens": 808, "request_type": "coi_summary", "retries": 0}, "status": "success"}
+2026-06-29 18:31:12 | INFO     | modules.extraction.extraction_postprocess:apply_parsed_extraction:71 - Policy Classified: commercial_auto (high)
+2026-06-29 18:31:12 | INFO     | core.variant_tracker:check_and_record:122 - VARIANT TRACKER: [new_carrier] unknown / memorandum / commercial_auto (key: 75dbe1731196dbaa162aa3f2...)
+2026-06-29 18:31:14 | DEBUG    | modules.extraction.extraction_local_cache:save:55 - CACHE SAVED: v_auto_3dfa89aa_manual_commercial_auto_75dbe1731196dbaa162aa3f2861481e6cc57c08fa2c89630653617dee6efd17a
+2026-06-29 18:31:14 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_7ff1fee0bc59", "duration_ms": 8428, "event": "extraction_completed", "metadata": {"confidence": "high", "document_type": "memorandum", "file_hash": "a877480f389e", "policy_type": "commercial_auto", "source": "api", "variant_status": "new_carrier"}, "status": "success"}
+2026-06-29 18:31:14 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "batch_2bc2b05d2614", "duration_ms": 8529, "event": "extraction_batch_summary", "metadata": {"cache_hits": 0, "failures": 0, "parallel": false, "retries": 0, "successes": 1, "total_files": 1}, "status": "success"}
+2026-06-29 18:32:56 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "batch_dc4803477dcd", "event": "extraction_batch_started", "metadata": {"force_refresh": false, "parallel": false, "total_files": 1}, "status": "started"}
+2026-06-29 18:32:56 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_9672c1174814", "event": "extraction_started", "metadata": {"file_hash": "1b03026b1ddf", "force_refresh": false, "mode": "manual", "page_count": 2, "user_policy_type": "commercial_auto"}, "status": "started"}
+2026-06-29 18:32:56 | DEBUG    | modules.extraction.extraction_local_cache:get_gemini_cache_meta:66 - Gemini cache meta read error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:32:56 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:252 - Uploading to Gemini File API...
+2026-06-29 18:32:58 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:256 - File uploaded: files/cg0jt7gj688p
+2026-06-29 18:33:01 | INFO     | modules.extraction.gemini_transport:create_cache:49 - CACHE CREATED: cachedContents/kg9fe71l0wrtjx9vp2col456ljyf4tedw7edi81l (TTL: 300s)
+2026-06-29 18:33:01 | DEBUG    | modules.extraction.extraction_local_cache:save_gemini_cache_meta:84 - Gemini cache meta write error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 18:33:01 | INFO     | modules.extraction.document_routing:resolve_routing:224 - User-selected policy type: commercial_auto; classifier skipped (document_type=certificate_of_insurance, source=text_hint)
+2026-06-29 18:33:04 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_9672c1174814", "duration_ms": 3677, "event": "llm_usage", "metadata": {"cached_tokens": 1134, "input_tokens": 2391, "model": "gemini-3.1-flash-lite", "output_tokens": 823, "request_type": "coi_summary", "retries": 0}, "status": "success"}
+2026-06-29 18:33:04 | INFO     | modules.extraction.extraction_postprocess:apply_parsed_extraction:71 - Policy Classified: commercial_auto (high)
+2026-06-29 18:33:04 | INFO     | core.variant_tracker:check_and_record:122 - VARIANT TRACKER: [new_carrier] unknown / certificate_of_insurance / commercial_auto (key: ce0409e861a4fe296c6237b7...)
+2026-06-29 18:33:06 | DEBUG    | modules.extraction.extraction_local_cache:save:55 - CACHE SAVED: v_auto_3dfa89aa_manual_commercial_auto_ce0409e861a4fe296c6237b74d6353d3692ce1fa37534c48c8c1519d7f750c65
+2026-06-29 18:33:06 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_9672c1174814", "duration_ms": 10169, "event": "extraction_completed", "metadata": {"confidence": "high", "document_type": "certificate_of_insurance", "file_hash": "1b03026b1ddf", "policy_type": "commercial_auto", "source": "api", "variant_status": "new_carrier"}, "status": "success"}
+2026-06-29 18:33:06 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "batch_dc4803477dcd", "duration_ms": 10265, "event": "extraction_batch_summary", "metadata": {"cache_hits": 0, "failures": 0, "parallel": false, "retries": 0, "successes": 1, "total_files": 1}, "status": "success"}

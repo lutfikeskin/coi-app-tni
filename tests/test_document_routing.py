@@ -83,6 +83,12 @@ class TestInferPolicyTypeHint:
         text = "cargo and auto liability schedule"
         assert infer_policy_type_hint(stub_pdf_processor(text)) == "commercial_auto"
 
+    def test_commercial_auto_with_cargo_endorsement_stays_commercial_auto(
+        self, stub_pdf_processor
+    ):
+        text = "commercial auto declarations motor truck cargo endorsement"
+        assert infer_policy_type_hint(stub_pdf_processor(text)) == "commercial_auto"
+
 
 class TestRoutingNeedsLlmClassifier:
     def test_skips_when_user_pinned(self):

@@ -165,7 +165,8 @@ def get_extract_all_prompt(
 
     coverage_block = f"""
     --- COVERAGE MAPPING ---
-    - Map every visible coverage to a valid coverage_code from the registry below.
+    - Map visible rows to registry coverage_code values; `a` lists compact aliases.
+    - Do not merge legally distinct rows; emit separate rows when separately shown.
     - If a row says Included/Yes without a numeric limit, keep limits null; do not invent dollar amounts.
     - On personal auto, "Uninsured/Underinsured Motorists Bodily Injury" maps to UM_BI (not UIM_BI) unless the document explicitly separates UIM as its own coverage line.
     - REGISTRY: {registry_text}
@@ -212,7 +213,6 @@ def _get_policy_scope_block(policy_type: Optional[str]) -> str:
     - Extract ALL visible drivers: Name, License #, Excluded status.
     - Link vehicle-specific coverages to vehicle_vin.
     - Extract COMP/COLL deductibles from schedules, tables, and endorsement pages.
-    - Common labels: BI/LIAB→AUTO_LIAB_BI, PD/Prop Damage→AUTO_LIAB_PD, UM/UIM, PIP, OTC/COMP, COLL, RR→RENTAL, Towing→TOWING.
     - Michigan PPI is not PD liability; use MI_PPI when clearly PPI.
     """
     commercial_auto_block = """

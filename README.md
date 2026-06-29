@@ -85,6 +85,18 @@ The app creates local runtime files when used outside Streamlit Cloud:
 
 These are intentionally ignored by git.
 
+## Adding Extractable Coverage Types
+
+Coverage extraction is ontology-driven. Add new coverage support in this order:
+
+1. Add or update the canonical code in `core/coverage_ontology.py`, including family, line of business, limit structure, allowed limit fields, and policy-type constraints.
+2. Add wording metadata in `core/coverage_extraction_vocabulary.py`: short `prompt_aliases`, deterministic `audit_patterns`, relevant `policy_types`, and whether the signal should have a limit.
+3. Update normalization, display, COI payload, or persistence only when the new coverage changes behavior outside extraction.
+4. Add unit tests for vocabulary filtering, prompt aliases, audit warnings, and any normalization/display behavior.
+5. Add or update an accuracy fixture when a representative PDF is available. Run `pytest tests/ -v --ignore=tests/test_accuracy.py`; when `GEMINI_API_KEY` is available, run `ACCURACY_FORCE_REFRESH=1 pytest tests/test_accuracy.py -v`.
+
+Do not add long carrier-specific wording lists directly to `modules/extraction/prompts.py`. Keep wording in the vocabulary or in the existing capped carrier-hint mechanism.
+
 ## Maintenance Policy
 
 Active development lives on `wip/extraction-pipeline-decompose`. Production fixes and new features land there first; `main` is not the integration target.

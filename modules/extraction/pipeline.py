@@ -30,6 +30,10 @@ from .extraction_outcomes import (
     success_outcome,
     unknown_policy_outcome,
 )
+from .coverage_signal_audit import (
+    audit_coverage_signal_gaps,
+    collect_coverage_text_signals,
+)
 from .document_routing import (
     classify_policy,
     effective_extraction_goal,
@@ -202,6 +206,27 @@ class GeminiExtractionPipeline:
             }
         else:
             final_result = assemble_extraction_result(ctx, processor)
+            if extraction_goal == "full_policy":
+                final_policy_type = (
+                    (final_result.get("classification") or {}).get("policy_type")
+                    or ctx.policy_type
+                    or decision.scoped_policy_type
+                )
+                coverage_text_signals = collect_coverage_text_signals(
+                    processor,
+                    final_policy_type,
+                )
+                ctx.usage_metadata["coverage_text_signal_count"] = len(
+                    coverage_text_signals
+                )
+                signal_warnings = audit_coverage_signal_gaps(
+                    coverage_text_signals,
+                    final_result.get("coverages") or [],
+                )
+                if signal_warnings:
+                    final_result.setdefault("extraction_audit", {})[
+                        "coverage_signal_audit"
+                    ] = signal_warnings
             final_result["policy_data_source"] = ctx.usage_metadata.get(
                 "policy_data_source", "full_policy"
             )

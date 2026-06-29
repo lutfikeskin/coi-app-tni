@@ -7,6 +7,7 @@ import re
 from core.coverage_ontology import COVERAGE_REGISTRY
 
 COVERAGE_IDENTITY_FIELDS = ("coverage_code", "vehicle_vin", "hnoa_basis", "hnoa_attached_to")
+NULLISH_IDENTITY_VALUES = frozenset({"", "null", "none", "n/a", "na"})
 
 LIMIT_FIELDS = tuple(
     sorted(
@@ -38,12 +39,28 @@ def get_compare_mode(golden_data: dict) -> str:
     return "flat"
 
 
+def _identity_value(value):
+    if value is None:
+        return None
+    text = str(value).strip().lower()
+    if text in NULLISH_IDENTITY_VALUES:
+        return None
+    return value
+
+
 def _coverage_identity(row):
-    return tuple(row.get(field) for field in COVERAGE_IDENTITY_FIELDS)
+    return tuple(_identity_value(row.get(field)) for field in COVERAGE_IDENTITY_FIELDS)
 
 
 def _has_specific_coverage_identity(row):
-    return any(row.get(field) is not None for field in COVERAGE_IDENTITY_FIELDS[1:])
+    return any(
+        _identity_value(row.get(field)) is not None
+        for field in COVERAGE_IDENTITY_FIELDS[1:]
+    )
+
+
+def _nullish_hnoa_identity(identity):
+    return identity[2] is None and identity[3] is None
 
 
 def _requires_identity_match(golden_row, identity_required):
@@ -76,6 +93,15 @@ def _find_matching_coverage(extracted_rows, golden_row, identity_required):
     exact = [row for row in candidates if _coverage_identity(row) == golden_identity]
     if exact:
         return exact[0], None
+    if golden_identity[1] is not None and _nullish_hnoa_identity(golden_identity):
+        vin_matches = [
+            row
+            for row in candidates
+            if _coverage_identity(row)[1] == golden_identity[1]
+            and _nullish_hnoa_identity(_coverage_identity(row))
+        ]
+        if vin_matches:
+            return vin_matches[0], None
     return None, f"identity mismatch for {golden_identity!r}"
 
 
@@ -111,7 +137,10 @@ def compare_coverage_limits(extracted, golden):
         if isinstance(row, dict) and row.get("coverage_code")
     }
 
-    for code in required_codes:
+    missing_required_codes = {
+        code for code in required_codes if code not in extracted_codes
+    }
+    for code in missing_required_codes:
         if code not in extracted_codes:
             errors.append(f"CRITICAL coverage {code}: missing from extraction")
 
@@ -127,6 +156,8 @@ def compare_coverage_limits(extracted, golden):
             identity_required,
         )
         if not extracted_row:
+            if code in missing_required_codes:
+                continue
             message = f"coverage {code}: {match_error}"
             if code in optional_codes:
                 warnings.append(f"WARN {message}")

@@ -1,0 +1,357 @@
+"""Deterministic coverage candidates from visible PDF text.
+
+These helpers are intentionally conservative. They repair only explicit,
+ontology-valid coverage rows from local PDF text and record all decisions in
+`extraction_audit.coverage_text_candidates`.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from core.coverage_normalization import coerce_limit_int, enrich_coverage_from_registry
+from core.coverage_extraction_vocabulary import candidate_patterns_for_code
+from core.coverage_ontology import (
+    is_coverage_allowed_for_policy_type,
+    validate_coverage,
+)
+from utils.vehicle_utils import normalize_vin
+
+
+_MONEY_RE = re.compile(r"\$?\s*([0-9][0-9,]*(?:\.\d{2})?)")
+
+
+def _clean_lines(text: str) -> list[str]:
+    return [
+        re.sub(r"\s+", " ", line).strip()
+        for line in (text or "").splitlines()
+        if line and line.strip()
+    ]
+
+
+def _page_lines(processor) -> list[tuple[int, list[str]]]:
+    try:
+        page_count = processor.get_page_count()
+    except Exception:
+        page_count = 0
+    pages: list[tuple[int, list[str]]] = []
+    for page_index in range(max(page_count, 0)):
+        try:
+            text = processor.extract_text([page_index])
+        except Exception:
+            text = ""
+        if not isinstance(text, str):
+            text = ""
+        lines = _clean_lines(text)
+        if lines:
+            pages.append((page_index, lines))
+    return pages
+
+
+def _money_value(text: str) -> int | None:
+    match = _MONEY_RE.search(text or "")
+    if not match:
+        return None
+    return coerce_limit_int(match.group(1))
+
+
+def _candidate(
+    *,
+    coverage_code: str,
+    limits: dict[str, Any] | None = None,
+    deductible: int | None = None,
+    vehicle_vin: str | None = None,
+    confidence: str = "high",
+    page_index: int,
+    matched_text: str,
+    action: str,
+    metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    out = {
+        "coverage_code": coverage_code,
+        "limits": limits or {},
+        "deductible": deductible,
+        "vehicle_vin": vehicle_vin,
+        "confidence": confidence,
+        "page_index": page_index,
+        "matched_text": matched_text[:240],
+        "source": "pdf_text_candidate",
+        "action": action,
+    }
+    if metadata:
+        out["metadata"] = metadata
+    return out
+
+
+def _sole_vehicle_vin(vehicles: list[dict]) -> str | None:
+    vins = {
+        vin
+        for vin in (
+            normalize_vin((vehicle or {}).get("vin"))
+            for vehicle in (vehicles or [])
+            if isinstance(vehicle, dict)
+        )
+        if vin
+    }
+    if len(vins) == 1:
+        return next(iter(vins))
+    return None
+
+
+def _patterns_for_policy_type(policy_type: str) -> dict[str, dict[str, str]]:
+    return {
+        code: candidate_patterns_for_code(code, policy_type)
+        for code in ("UM_CSL", "UIM_CSL", "RENTAL", "COMP", "COLL")
+    }
+
+
+def _matches(pattern: str | None, text: str) -> bool:
+    return bool(pattern and re.search(pattern, text or "", flags=re.IGNORECASE))
+
+
+def _extract_um_uim_candidates(
+    page_index: int,
+    lines: list[str],
+    patterns: dict[str, dict[str, str]],
+) -> list[dict[str, Any]]:
+    candidates: list[dict[str, Any]] = []
+    for line in lines:
+        amount = _money_value(line)
+        if not amount:
+            continue
+        if _matches(patterns.get("UIM_CSL", {}).get("csl_line"), line):
+            candidates.append(
+                _candidate(
+                    coverage_code="UIM_CSL",
+                    limits={"combined_single_limit": amount},
+                    page_index=page_index,
+                    matched_text=line,
+                    action="add_missing",
+                )
+            )
+        elif _matches(patterns.get("UM_CSL", {}).get("csl_line"), line):
+            candidates.append(
+                _candidate(
+                    coverage_code="UM_CSL",
+                    limits={"combined_single_limit": amount},
+                    page_index=page_index,
+                    matched_text=line,
+                    action="add_missing",
+                )
+            )
+    return candidates
+
+
+def _extract_rental_candidates(
+    page_index: int,
+    lines: list[str],
+    patterns: dict[str, dict[str, str]],
+) -> list[dict[str, Any]]:
+    candidates: list[dict[str, Any]] = []
+    rental_patterns = patterns.get("RENTAL", {})
+    per_day_pattern = rental_patterns.get("per_day_limit")
+    max_pattern = rental_patterns.get("max_amount")
+    for index, line in enumerate(lines):
+        if "rental" not in line.lower():
+            continue
+        window = " ".join(lines[index : min(len(lines), index + 8)])
+        per_day = (
+            re.search(per_day_pattern, window, flags=re.IGNORECASE)
+            if per_day_pattern
+            else None
+        )
+        if not per_day:
+            continue
+        amount = coerce_limit_int(per_day.group(1))
+        if not amount:
+            continue
+        max_amount = None
+        max_match = (
+            re.search(max_pattern, window, flags=re.IGNORECASE)
+            if max_pattern
+            else None
+        )
+        if max_match:
+            max_amount = coerce_limit_int(max_match.group(1))
+        candidates.append(
+            _candidate(
+                coverage_code="RENTAL",
+                limits={"per_occurrence": amount},
+                page_index=page_index,
+                matched_text=window,
+                action="replace_limit",
+                metadata={"max_amount": max_amount} if max_amount else None,
+            )
+        )
+        break
+    return candidates
+
+
+def _extract_physical_damage_candidates(
+    page_index: int,
+    lines: list[str],
+    sole_vin: str | None,
+    patterns: dict[str, dict[str, str]],
+) -> list[dict[str, Any]]:
+    candidates: list[dict[str, Any]] = []
+    for index, line in enumerate(lines):
+        if _matches(patterns.get("COMP", {}).get("schedule_line"), line):
+            window = " ".join(lines[index : min(len(lines), index + 5)])
+            amount = _money_value(window)
+            if amount is not None:
+                candidates.append(
+                    _candidate(
+                        coverage_code="COMP",
+                        deductible=amount,
+                        vehicle_vin=sole_vin,
+                        page_index=page_index,
+                        matched_text=window,
+                        action="add_missing" if sole_vin else "suggest_only",
+                    )
+                )
+        if _matches(patterns.get("COLL", {}).get("schedule_line"), line):
+            window = " ".join(lines[index : min(len(lines), index + 5)])
+            amount = _money_value(window)
+            if amount is not None:
+                candidates.append(
+                    _candidate(
+                        coverage_code="COLL",
+                        deductible=amount,
+                        vehicle_vin=sole_vin,
+                        page_index=page_index,
+                        matched_text=window,
+                        action="add_missing" if sole_vin else "suggest_only",
+                    )
+                )
+    return candidates
+
+
+def extract_coverage_text_candidates(
+    processor,
+    policy_type: str,
+    vehicles: list[dict],
+) -> list[dict[str, Any]]:
+    """Extract conservative coverage repair candidates from local PDF text."""
+    if policy_type not in {"commercial_auto", "personal_auto"}:
+        return []
+    sole_vin = _sole_vehicle_vin(vehicles)
+    patterns = _patterns_for_policy_type(policy_type)
+    candidates: list[dict[str, Any]] = []
+    seen: set[tuple] = set()
+    for page_index, lines in _page_lines(processor):
+        for candidate in (
+            _extract_um_uim_candidates(page_index, lines, patterns)
+            + _extract_rental_candidates(page_index, lines, patterns)
+            + _extract_physical_damage_candidates(
+                page_index,
+                lines,
+                sole_vin,
+                patterns,
+            )
+        ):
+            key = (
+                candidate.get("coverage_code"),
+                candidate.get("vehicle_vin"),
+                tuple(sorted((candidate.get("limits") or {}).items())),
+                candidate.get("deductible"),
+                candidate.get("action"),
+            )
+            if key in seen:
+                continue
+            seen.add(key)
+            candidates.append(candidate)
+    return candidates
+
+
+def _candidate_row(candidate: dict[str, Any]) -> dict[str, Any]:
+    row = {
+        "coverage_code": candidate.get("coverage_code"),
+        "limits": dict(candidate.get("limits") or {}),
+        "deductible": candidate.get("deductible"),
+        "vehicle_vin": candidate.get("vehicle_vin"),
+    }
+    return enrich_coverage_from_registry(row)
+
+
+def _audit_record(candidate: dict[str, Any], status: str, reason: str | None = None) -> dict[str, Any]:
+    record = {
+        "coverage_code": candidate.get("coverage_code"),
+        "action": candidate.get("action"),
+        "status": status,
+        "source": candidate.get("source"),
+        "confidence": candidate.get("confidence"),
+        "page_index": candidate.get("page_index"),
+        "matched_text": candidate.get("matched_text"),
+    }
+    if candidate.get("vehicle_vin"):
+        record["vehicle_vin"] = candidate.get("vehicle_vin")
+    if candidate.get("limits"):
+        record["limits"] = candidate.get("limits")
+    if candidate.get("deductible") is not None:
+        record["deductible"] = candidate.get("deductible")
+    if candidate.get("metadata"):
+        record["metadata"] = candidate.get("metadata")
+    if reason:
+        record["reason"] = reason
+    return record
+
+
+def _validate_candidate_row(row: dict[str, Any], policy_type: str) -> tuple[bool, str | None]:
+    code = row.get("coverage_code")
+    if not code:
+        return False, "missing_coverage_code"
+    if not is_coverage_allowed_for_policy_type(code, policy_type):
+        return False, f"not_allowed_for_policy_type:{policy_type}"
+    is_valid, reason = validate_coverage(row)
+    return is_valid, reason
+
+
+def apply_coverage_text_candidates(
+    final: dict,
+    candidates: list[dict[str, Any]],
+    policy_type: str,
+) -> None:
+    """Apply high-confidence candidates to assembled output and record audit."""
+    if not candidates:
+        return
+    audit = final.setdefault("extraction_audit", {}).setdefault(
+        "coverage_text_candidates", []
+    )
+    coverages = final.setdefault("coverages", [])
+
+    for candidate in candidates:
+        action = candidate.get("action")
+        if action == "suggest_only":
+            audit.append(_audit_record(candidate, "suggested", "ambiguous_candidate"))
+            continue
+
+        row = _candidate_row(candidate)
+        is_valid, reason = _validate_candidate_row(row, policy_type)
+        if not is_valid:
+            audit.append(_audit_record(candidate, "rejected", reason))
+            continue
+
+        code = row.get("coverage_code")
+        existing = [
+            coverage
+            for coverage in coverages
+            if isinstance(coverage, dict) and coverage.get("coverage_code") == code
+        ]
+
+        if not existing:
+            coverages.append(row)
+            audit.append(_audit_record(candidate, "applied", "added_missing"))
+            continue
+
+        if action == "replace_limit":
+            current = existing[0]
+            candidate_limits = row.get("limits") or {}
+            if candidate_limits and current.get("limits") != candidate_limits:
+                current["limits"] = candidate_limits
+                audit.append(_audit_record(candidate, "applied", "replaced_limit"))
+            else:
+                audit.append(_audit_record(candidate, "skipped", "already_matching"))
+            continue
+
+        audit.append(_audit_record(candidate, "skipped", "coverage_already_present"))

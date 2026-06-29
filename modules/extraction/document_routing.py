@@ -42,6 +42,8 @@ def infer_policy_type_hint(processor: PdfProcessor) -> Optional[str]:
     text = processor.early_page_text_lower()
     if not text:
         return None
+    if "commercial auto" in text or "commercial automobile" in text:
+        return "commercial_auto"
     if "motor truck cargo" in text or "motor carrier cargo" in text:
         return "motor_truck_cargo"
     if "commercial auto" in text or "motor carrier" in text:

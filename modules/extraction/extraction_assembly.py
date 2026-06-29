@@ -23,6 +23,10 @@ from .extraction_types import ExtractionContext
 from .extraction_response import clean_coverage_zeros
 from .pdf_ops import PdfProcessor
 from .coverage_backfill import synthesize_missing_coverages
+from .coverage_text_candidates import (
+    apply_coverage_text_candidates,
+    extract_coverage_text_candidates,
+)
 
 
 def apply_auto_liability_rules(coverages, policy_type):
@@ -185,6 +189,14 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
                 "coverage_code": entry.get("coverage_code"),
                 "source": src,
             })
+
+    if ctx.usage_metadata.get("policy_data_source") != "coi_summary":
+        candidates = extract_coverage_text_candidates(
+            processor,
+            ctx.policy_type,
+            final["vehicles"],
+        )
+        apply_coverage_text_candidates(final, candidates, ctx.policy_type)
 
     enrich_statutory_policy_display(final)
 

@@ -56,8 +56,11 @@ Taxonomy routing uses `core.document_taxonomy.DOCUMENT_TYPES` → `extraction_go
 | `extraction_assembly.py` | Ontology validation, vehicle refinement, coverage backfill, canonical limit display |
 | `gemini_transport.py` | File upload, context cache, budgeted `generate_content` |
 | `pdf_ops.py` | PDF I/O; `early_page_text()` caches pages 0–1 text |
+| `coverage_signal_audit.py` | Warning-only local text audit for likely missed coverage rows |
+| `coverage_text_candidates.py` | Conservative local text repairs for explicit, ontology-valid coverage rows |
 | `extraction_local_cache.py` | Disk JSON cache + Gemini cache metadata index |
 | `cache_version.py` | Auto-derived cache version from prompt, schema, and assembly hash |
+| `core/coverage_extraction_vocabulary.py` | Ontology-adjacent prompt aliases and deterministic audit patterns |
 | `core/extraction_canonical.py` | VIN bind + canonical payload helper shared with accuracy tests |
 | `core/extraction_compare.py` | Golden vs extraction comparator (`structured` / `flat` modes) |
 | `prompts.py` / `schemas.py` | Declarative LLM contracts (do not change casually) |
@@ -80,9 +83,19 @@ COI summaries (`policy_data_source: coi_summary`) with empty `coverages[]` keep 
 
 UI, COI, and accuracy tests should resolve limits through the same path (`canonicalize_extraction_payload()` for tests).
 
+## Ontology-driven prompt vocabulary and coverage audit
+
+Coverage wording for extraction lives in `core/coverage_extraction_vocabulary.py`, keyed by canonical `coverage_code`. This file is adjacent to `core/coverage_ontology.py`: ontology validation remains the source of truth for allowed codes, families, limit structures, and limit fields; the vocabulary only supplies compact aliases and deterministic text patterns.
+
+`coverage_registry_minify.py` includes short aliases under the minified registry key `a`, filtered to the current policy type. Full-policy prompts should refer to the registry aliases instead of hard-coding long wording lists in `prompts.py`.
+
+For full-policy extractions, `GeminiExtractionPipeline` collects local PDF text signals with `PdfProcessor.extract_text()` after routing determines the scoped policy type. After Gemini output is assembled and canonicalized, `coverage_signal_audit.py` compares those signals to final `coverages[]`. Any mismatch is written to `extraction_audit.coverage_signal_audit` as warnings only. The audit never creates coverage rows, never blocks saves, and never triggers a second Gemini call.
+
+`coverage_text_candidates.py` is a stricter deterministic repair layer used during full-policy assembly. It parses explicit local PDF text for high-confidence cases such as UM/UIM CSL rows, sole-vehicle COMP/COLL deductibles, and rental per-day limits. Candidate rows must validate through `core.coverage_ontology.validate_coverage()` before they are appended or used to replace an incorrect limit. All candidate decisions are recorded under `extraction_audit.coverage_text_candidates`.
+
 ## Cache versioning
 
-Local extraction cache keys include `CACHE_VERSION` from `cache_version.py`, derived from all prompt and schema variants **plus** a hash of assembly/normalization modules (`extraction_assembly.py`, `coverage_backfill.py`, `core/coverage_normalization.py`, `core/policy_limits.py`, `core/extraction_canonical.py`). Changing prompts, schemas, or post-assembly canonicalization invalidates cached results automatically.
+Local extraction cache keys include `CACHE_VERSION` from `cache_version.py`, derived from all prompt and schema variants **plus** a hash of orchestration/assembly/normalization/audit modules (`pipeline.py`, `extraction_assembly.py`, `coverage_registry_minify.py`, `coverage_signal_audit.py`, `coverage_text_candidates.py`, `coverage_backfill.py`, `core/coverage_extraction_vocabulary.py`, `core/coverage_normalization.py`, `core/policy_limits.py`, `core/extraction_canonical.py`). Changing prompts, schemas, prompt vocabulary, or post-assembly canonicalization invalidates cached results automatically.
 
 ## Known follow-up
 

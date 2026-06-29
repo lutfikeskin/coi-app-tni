@@ -27,8 +27,13 @@ POLICY_TYPE_ENUM: Tuple[str, ...] = tuple(
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _ASSEMBLY_HASH_FILES = (
+    Path(__file__).resolve().parent / "pipeline.py",
     Path(__file__).resolve().parent / "extraction_assembly.py",
+    Path(__file__).resolve().parent / "coverage_registry_minify.py",
+    Path(__file__).resolve().parent / "coverage_signal_audit.py",
+    Path(__file__).resolve().parent / "coverage_text_candidates.py",
     Path(__file__).resolve().parent / "coverage_backfill.py",
+    _REPO_ROOT / "core" / "coverage_extraction_vocabulary.py",
     _REPO_ROOT / "core" / "coverage_normalization.py",
     _REPO_ROOT / "core" / "policy_limits.py",
     _REPO_ROOT / "core" / "extraction_canonical.py",
