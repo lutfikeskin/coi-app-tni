@@ -16,12 +16,8 @@ test_filled_coi.pdf
 
 # Runtime-accumulated carrier profiles (rebuilds from real traffic)
 data/carrier_profiles.json
-/logs
-logs/app.log
 /.migration_work
 insurance_app_backup_20260624_migrated.zip
-/logs
-logs/app.log
 .codex_migration/cursor-team-kit-rules.md
 .codex_migration/skills/agents-md/SKILL.md
 .codex_migration/skills/ci-watcher/SKILL.md
@@ -30,8 +26,6 @@ logs/app.log
 .codex_migration/skills/commit/SKILL.md
 .codex_migration/skills/daily-doc-sync/SKILL.md
 .codex_migration/skills/senpai/SKILL.md
-logs/app.log
-/logs
 docs/deep-research-report.md
 *.msi
 output/playwright/
@@ -39,4 +33,3 @@ output/playwright/
 .cursor-review-diff-part1.txt
 .cursor-review-diff-part2.txt
 .thermos-diff-9cd87d9.txt
-logs/app.log

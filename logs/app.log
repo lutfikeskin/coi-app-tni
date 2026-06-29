@@ -671,3 +671,217 @@
 2026-06-29 10:29:01 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
 2026-06-29 10:29:34 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
 2026-06-29 10:30:20 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-29 14:57:09 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-29 14:57:09 | INFO     | core.telemetry:log_event:168 - {"event": "admin_usage_reset", "message": "Usage logs cleared.", "status": "success"}
+2026-06-29 14:57:09 | INFO     | core.telemetry:log_event:168 - {"event": "admin_database_merge", "metadata": {"imported_customers": 1, "imported_policies": 1, "imported_relationships": 0, "skipped_duplicates": 0}, "status": "success"}
+2026-06-29 14:57:09 | ERROR    | core.telemetry:log_event:168 - {"event": "admin_app_backup_merge", "message": "Backup file must be a valid .zip bundle.", "status": "failure"}
+2026-06-29 15:02:40 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-29 15:02:41 | INFO     | core.telemetry:log_event:168 - {"event": "admin_usage_reset", "message": "Usage logs cleared.", "status": "success"}
+2026-06-29 15:02:41 | INFO     | core.telemetry:log_event:168 - {"event": "admin_database_merge", "metadata": {"imported_customers": 1, "imported_policies": 1, "imported_relationships": 0, "skipped_duplicates": 0}, "status": "success"}
+2026-06-29 15:02:41 | ERROR    | core.telemetry:log_event:168 - {"event": "admin_app_backup_merge", "message": "Backup file must be a valid .zip bundle.", "status": "failure"}
+2026-06-29 15:06:02 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-29 15:44:01 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-29 15:44:26 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-29 15:44:27 | INFO     | core.telemetry:log_event:168 - {"event": "admin_usage_reset", "message": "Usage logs cleared.", "status": "success"}
+2026-06-29 15:44:27 | INFO     | core.telemetry:log_event:168 - {"event": "admin_database_merge", "metadata": {"imported_customers": 1, "imported_policies": 1, "imported_relationships": 0, "skipped_duplicates": 0}, "status": "success"}
+2026-06-29 15:44:27 | ERROR    | core.telemetry:log_event:168 - {"event": "admin_app_backup_merge", "message": "Backup file must be a valid .zip bundle.", "status": "failure"}
+2026-06-29 15:49:27 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-29 15:49:38 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-29 15:49:52 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-29 15:49:53 | INFO     | core.telemetry:log_event:168 - {"event": "admin_usage_reset", "message": "Usage logs cleared.", "status": "success"}
+2026-06-29 15:49:54 | INFO     | core.telemetry:log_event:168 - {"event": "admin_database_merge", "metadata": {"imported_customers": 1, "imported_policies": 1, "imported_relationships": 0, "skipped_duplicates": 0}, "status": "success"}
+2026-06-29 15:49:54 | ERROR    | core.telemetry:log_event:168 - {"event": "admin_app_backup_merge", "message": "Backup file must be a valid .zip bundle.", "status": "failure"}
+2026-06-29 15:49:56 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_merge", "duration_ms": 321, "event": "extraction_completed", "metadata": {"file_hash": "abc123def456", "source": "api"}, "status": "success"}
+2026-06-29 15:50:15 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-29 15:50:16 | INFO     | core.telemetry:log_event:168 - {"event": "admin_usage_reset", "message": "Usage logs cleared.", "status": "success"}
+2026-06-29 15:50:16 | INFO     | core.telemetry:log_event:168 - {"event": "admin_database_merge", "metadata": {"imported_customers": 1, "imported_policies": 1, "imported_relationships": 0, "skipped_duplicates": 0}, "status": "success"}
+2026-06-29 15:50:16 | ERROR    | core.telemetry:log_event:168 - {"event": "admin_app_backup_merge", "message": "Backup file must be a valid .zip bundle.", "status": "failure"}
+2026-06-29 15:57:41 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-29 15:58:50 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-29 16:02:57 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-29 16:06:59 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-29 16:07:03 | INFO     | core.telemetry:log_event:168 - {"event": "admin_usage_reset", "message": "Usage logs cleared.", "status": "success"}
+2026-06-29 16:07:03 | INFO     | core.telemetry:log_event:168 - {"event": "admin_database_merge", "metadata": {"imported_customers": 1, "imported_policies": 1, "imported_relationships": 0, "skipped_duplicates": 0}, "status": "success"}
+2026-06-29 16:07:03 | ERROR    | core.telemetry:log_event:168 - {"event": "admin_app_backup_merge", "message": "Backup file must be a valid .zip bundle.", "status": "failure"}
+2026-06-29 16:07:04 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_merge", "duration_ms": 321, "event": "extraction_completed", "metadata": {"file_hash": "abc123def456", "source": "api"}, "status": "success"}
+2026-06-29 16:07:05 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 16:07:05 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 16:07:06 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 16:07:06 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 16:07:12 | WARNING  | core.audit:record:195 - Audit event write failed: 'types.SimpleNamespace' object has no attribute 'add'
+2026-06-29 16:07:13 | INFO     | modules.extraction.document_routing:resolve_routing:244 - Routing classification: commercial_auto (high)
+2026-06-29 16:07:13 | INFO     | modules.extraction.document_routing:resolve_routing:244 - Routing classification: unknown (low)
+2026-06-29 16:07:13 | INFO     | modules.extraction.document_routing:resolve_routing:244 - Routing classification: unknown (low)
+2026-06-29 16:07:13 | INFO     | modules.extraction.extraction_assembly:apply_auto_liability_rules:36 - Refactor: Pruning Split limits in favor of CSL.
+2026-06-29 16:07:13 | ERROR    | modules.extraction.extraction_response:parse_json_response:44 - JSON Parse Error: Expecting value: line 1 column 1 (char 0)
+2026-06-29 16:07:15 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_96a923480964", "event": "extraction_started", "metadata": {"file_hash": "6ca13d52ca70", "force_refresh": true, "mode": "auto", "page_count": 2, "user_policy_type": null}, "status": "started"}
+2026-06-29 16:07:15 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:227 - Uploading to Gemini File API...
+2026-06-29 16:07:15 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:231 - File uploaded: files/mock
+2026-06-29 16:07:15 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:250 - Skipping cache create (small/non-cacheable document).
+2026-06-29 16:07:15 | ERROR    | modules.extraction.extraction_response:parse_json_response:44 - JSON Parse Error: Expecting value: line 1 column 1 (char 0)
+2026-06-29 16:07:15 | ERROR    | core.telemetry:log_event:168 - {"correlation_id": "extract_96a923480964", "duration_ms": 6, "event": "extraction_failed", "metadata": {"document_type": "declarations_page", "file_hash": "6ca13d52ca70", "policy_type": "commercial_auto"}, "status": "parse_error"}
+2026-06-29 16:07:16 | INFO     | modules.extraction.document_routing:resolve_routing:222 - User-selected policy type: commercial_auto; classifier skipped (document_type=certificate_of_insurance, source=text_hint)
+2026-06-29 16:07:16 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_abc", "duration_ms": 250, "event": "extraction_completed", "metadata": {"file_hash": "abc123", "source": "api"}, "status": "success"}
+2026-06-29 16:07:16 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1", "event": "extraction_started", "metadata": {"file_hash": "hash1"}, "status": "started"}
+2026-06-29 16:07:16 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1", "duration_ms": 100, "event": "extraction_completed", "metadata": {"file_hash": "hash1", "source": "api"}, "status": "success"}
+2026-06-29 16:07:16 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_2", "event": "extraction_failed", "metadata": {"file_hash": "hash2"}, "status": "exception"}
+2026-06-29 16:07:16 | INFO     | core.telemetry:log_event:168 - {"duration_ms": 0, "event": "unit_test_timing", "status": "success"}
+2026-06-29 16:07:28 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-29 16:07:29 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_816dc5891f25", "event": "extraction_started", "metadata": {"file_hash": "f682cab2ed2f", "force_refresh": false, "mode": "auto", "page_count": 1, "user_policy_type": null}, "status": "started"}
+2026-06-29 16:07:29 | INFO     | modules.extraction.extraction_local_cache:get:43 - CACHE HIT: v_auto_a1fef12b_auto_37abce84c308d9535bdba8da66aa213ba0c31292f743bf4d9b15fff866982c1f
+2026-06-29 16:07:29 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_816dc5891f25", "duration_ms": 0, "event": "extraction_completed", "metadata": {"file_hash": "f682cab2ed2f", "page_count": 1, "source": "cache", "variant_status": "new_carrier"}, "status": "cache_hit"}
+2026-06-29 16:07:29 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1fc1f648f6f4", "event": "extraction_started", "metadata": {"file_hash": "82ec40647e06", "force_refresh": false, "mode": "auto", "page_count": 3, "user_policy_type": null}, "status": "started"}
+2026-06-29 16:07:29 | INFO     | modules.extraction.extraction_local_cache:get:43 - CACHE HIT: v_auto_a1fef12b_auto_5cc4c030e8c72d4338c303e91e343dffefd5666d35b4a625842e4dd6abfe5818
+2026-06-29 16:07:29 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1fc1f648f6f4", "duration_ms": 0, "event": "extraction_completed", "metadata": {"file_hash": "82ec40647e06", "page_count": 3, "source": "cache", "variant_status": "new_carrier"}, "status": "cache_hit"}
+2026-06-29 16:07:29 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_b61c2791369e", "event": "extraction_started", "metadata": {"file_hash": "82ec40647e06", "force_refresh": false, "mode": "auto", "page_count": 3, "user_policy_type": null}, "status": "started"}
+2026-06-29 16:07:29 | INFO     | modules.extraction.extraction_local_cache:get:43 - CACHE HIT: v_auto_a1fef12b_auto_5cc4c030e8c72d4338c303e91e343dffefd5666d35b4a625842e4dd6abfe5818
+2026-06-29 16:07:29 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_b61c2791369e", "duration_ms": 0, "event": "extraction_completed", "metadata": {"file_hash": "82ec40647e06", "page_count": 3, "source": "cache", "variant_status": "new_carrier"}, "status": "cache_hit"}
+2026-06-29 16:07:29 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_92453ee23226", "event": "extraction_started", "metadata": {"file_hash": "78edde65796a", "force_refresh": false, "mode": "auto", "page_count": 1, "user_policy_type": null}, "status": "started"}
+2026-06-29 16:07:29 | INFO     | modules.extraction.extraction_local_cache:get:43 - CACHE HIT: v_auto_a1fef12b_auto_84a54864d20c0da7ed156297d824f11a4cb6d12c9b6e4721acc4ff107617beef
+2026-06-29 16:07:29 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_92453ee23226", "duration_ms": 0, "event": "extraction_completed", "metadata": {"file_hash": "78edde65796a", "page_count": 1, "source": "cache", "variant_status": "new_carrier"}, "status": "cache_hit"}
+2026-06-29 16:08:48 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-29 16:08:48 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_63a36f71fdcb", "event": "extraction_started", "metadata": {"file_hash": "82ec40647e06", "force_refresh": false, "mode": "auto", "page_count": 3, "user_policy_type": null}, "status": "started"}
+2026-06-29 16:08:48 | INFO     | modules.extraction.extraction_local_cache:get:43 - CACHE HIT: v_auto_a1fef12b_auto_5cc4c030e8c72d4338c303e91e343dffefd5666d35b4a625842e4dd6abfe5818
+2026-06-29 16:08:48 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_63a36f71fdcb", "duration_ms": 0, "event": "extraction_completed", "metadata": {"file_hash": "82ec40647e06", "page_count": 3, "source": "cache", "variant_status": "new_carrier"}, "status": "cache_hit"}
+2026-06-29 16:08:49 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_34a6c7a1eac3", "event": "extraction_started", "metadata": {"file_hash": "82ec40647e06", "force_refresh": false, "mode": "auto", "page_count": 3, "user_policy_type": null}, "status": "started"}
+2026-06-29 16:08:49 | INFO     | modules.extraction.extraction_local_cache:get:43 - CACHE HIT: v_auto_a1fef12b_auto_5cc4c030e8c72d4338c303e91e343dffefd5666d35b4a625842e4dd6abfe5818
+2026-06-29 16:08:49 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_34a6c7a1eac3", "duration_ms": 0, "event": "extraction_completed", "metadata": {"file_hash": "82ec40647e06", "page_count": 3, "source": "cache", "variant_status": "new_carrier"}, "status": "cache_hit"}
+2026-06-29 16:10:26 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-29 16:10:26 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_3d024a3f6dcf", "event": "extraction_started", "metadata": {"file_hash": "82ec40647e06", "force_refresh": false, "mode": "auto", "page_count": 3, "user_policy_type": null}, "status": "started"}
+2026-06-29 16:10:26 | INFO     | modules.extraction.extraction_local_cache:get:43 - CACHE HIT: v_auto_a1fef12b_auto_5cc4c030e8c72d4338c303e91e343dffefd5666d35b4a625842e4dd6abfe5818
+2026-06-29 16:10:26 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_3d024a3f6dcf", "duration_ms": 0, "event": "extraction_completed", "metadata": {"file_hash": "82ec40647e06", "page_count": 3, "source": "cache", "variant_status": "new_carrier"}, "status": "cache_hit"}
+2026-06-29 16:11:12 | INFO     | modules.extraction.cache_version:<module>:51 - Extraction cache version: v_auto_a1fef12b
+2026-06-29 16:11:12 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_84a7a7c79dae", "event": "extraction_started", "metadata": {"file_hash": "82ec40647e06", "force_refresh": false, "mode": "auto", "page_count": 3, "user_policy_type": null}, "status": "started"}
+2026-06-29 16:11:13 | INFO     | modules.extraction.extraction_local_cache:get:43 - CACHE HIT: v_auto_a1fef12b_auto_5cc4c030e8c72d4338c303e91e343dffefd5666d35b4a625842e4dd6abfe5818
+2026-06-29 16:11:13 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_84a7a7c79dae", "duration_ms": 0, "event": "extraction_completed", "metadata": {"file_hash": "82ec40647e06", "page_count": 3, "source": "cache", "variant_status": "new_carrier"}, "status": "cache_hit"}
+2026-06-29 16:26:23 | INFO     | modules.extraction.cache_version:<module>:67 - Extraction cache version: v_auto_c73a64d5
+2026-06-29 16:26:40 | INFO     | modules.extraction.cache_version:<module>:67 - Extraction cache version: v_auto_fdda3bfd
+2026-06-29 16:26:44 | INFO     | core.telemetry:log_event:168 - {"event": "admin_usage_reset", "message": "Usage logs cleared.", "status": "success"}
+2026-06-29 16:26:44 | INFO     | core.telemetry:log_event:168 - {"event": "admin_database_merge", "metadata": {"imported_customers": 1, "imported_policies": 1, "imported_relationships": 0, "skipped_duplicates": 0}, "status": "success"}
+2026-06-29 16:26:44 | ERROR    | core.telemetry:log_event:168 - {"event": "admin_app_backup_merge", "message": "Backup file must be a valid .zip bundle.", "status": "failure"}
+2026-06-29 16:26:45 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_merge", "duration_ms": 321, "event": "extraction_completed", "metadata": {"file_hash": "abc123def456", "source": "api"}, "status": "success"}
+2026-06-29 16:26:47 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 16:26:47 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 16:26:48 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 16:26:48 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 16:26:54 | WARNING  | core.audit:record:195 - Audit event write failed: 'types.SimpleNamespace' object has no attribute 'add'
+2026-06-29 16:26:54 | INFO     | modules.extraction.document_routing:resolve_routing:244 - Routing classification: commercial_auto (high)
+2026-06-29 16:26:54 | INFO     | modules.extraction.document_routing:resolve_routing:244 - Routing classification: unknown (low)
+2026-06-29 16:26:54 | INFO     | modules.extraction.document_routing:resolve_routing:244 - Routing classification: unknown (low)
+2026-06-29 16:26:55 | INFO     | modules.extraction.extraction_assembly:apply_auto_liability_rules:38 - Refactor: Pruning Split limits in favor of CSL.
+2026-06-29 16:26:55 | ERROR    | modules.extraction.extraction_response:parse_json_response:44 - JSON Parse Error: Expecting value: line 1 column 1 (char 0)
+2026-06-29 16:26:56 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_9b180d370fd5", "event": "extraction_started", "metadata": {"file_hash": "6ca13d52ca70", "force_refresh": true, "mode": "auto", "page_count": 2, "user_policy_type": null}, "status": "started"}
+2026-06-29 16:26:56 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:227 - Uploading to Gemini File API...
+2026-06-29 16:26:56 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:231 - File uploaded: files/mock
+2026-06-29 16:26:56 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:250 - Skipping cache create (small/non-cacheable document).
+2026-06-29 16:26:56 | ERROR    | modules.extraction.extraction_response:parse_json_response:44 - JSON Parse Error: Expecting value: line 1 column 1 (char 0)
+2026-06-29 16:26:56 | ERROR    | core.telemetry:log_event:168 - {"correlation_id": "extract_9b180d370fd5", "duration_ms": 3, "event": "extraction_failed", "metadata": {"document_type": "declarations_page", "file_hash": "6ca13d52ca70", "policy_type": "commercial_auto"}, "status": "parse_error"}
+2026-06-29 16:26:57 | INFO     | modules.extraction.document_routing:resolve_routing:222 - User-selected policy type: commercial_auto; classifier skipped (document_type=certificate_of_insurance, source=text_hint)
+2026-06-29 16:26:57 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_abc", "duration_ms": 250, "event": "extraction_completed", "metadata": {"file_hash": "abc123", "source": "api"}, "status": "success"}
+2026-06-29 16:26:57 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1", "event": "extraction_started", "metadata": {"file_hash": "hash1"}, "status": "started"}
+2026-06-29 16:26:57 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1", "duration_ms": 100, "event": "extraction_completed", "metadata": {"file_hash": "hash1", "source": "api"}, "status": "success"}
+2026-06-29 16:26:57 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_2", "event": "extraction_failed", "metadata": {"file_hash": "hash2"}, "status": "exception"}
+2026-06-29 16:26:57 | INFO     | core.telemetry:log_event:168 - {"duration_ms": 0, "event": "unit_test_timing", "status": "success"}
+2026-06-29 16:29:21 | INFO     | modules.extraction.cache_version:<module>:67 - Extraction cache version: v_auto_fdda3bfd
+2026-06-29 16:29:22 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_7367a93990d9", "event": "extraction_started", "metadata": {"file_hash": "f682cab2ed2f", "force_refresh": false, "mode": "auto", "page_count": 1, "user_policy_type": null}, "status": "started"}
+2026-06-29 16:29:22 | DEBUG    | modules.extraction.extraction_local_cache:get_gemini_cache_meta:66 - Gemini cache meta read error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 16:29:22 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:227 - Uploading to Gemini File API...
+2026-06-29 16:29:24 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:231 - File uploaded: files/69oznuztsty1
+2026-06-29 16:29:26 | DEBUG    | modules.extraction.extraction_local_cache:mark_non_cacheable:96 - Non-cacheable marker write error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 16:29:26 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:250 - Skipping cache create (small/non-cacheable document).
+2026-06-29 16:29:29 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_7367a93990d9", "duration_ms": 2317, "event": "llm_usage", "metadata": {"cached_tokens": 0, "input_tokens": 1191, "model": "gemini-3.1-flash-lite", "output_tokens": 77, "request_type": "classification", "retries": 0}, "status": "success"}
+2026-06-29 16:29:29 | INFO     | modules.extraction.document_routing:resolve_routing:244 - Routing classification: commercial_auto (high)
+2026-06-29 16:29:32 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_7367a93990d9", "duration_ms": 3699, "event": "llm_usage", "metadata": {"cached_tokens": 0, "input_tokens": 1750, "model": "gemini-3.1-flash-lite", "output_tokens": 788, "request_type": "coi_summary", "retries": 0}, "status": "success"}
+2026-06-29 16:29:32 | INFO     | modules.extraction.extraction_postprocess:apply_parsed_extraction:71 - Policy Classified: commercial_auto (high)
+2026-06-29 16:29:34 | DEBUG    | modules.extraction.extraction_local_cache:save:55 - CACHE SAVED: v_auto_fdda3bfd_auto_37abce84c308d9535bdba8da66aa213ba0c31292f743bf4d9b15fff866982c1f
+2026-06-29 16:29:34 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_7367a93990d9", "duration_ms": 12563, "event": "extraction_completed", "metadata": {"confidence": "high", "document_type": "certificate_of_insurance", "file_hash": "f682cab2ed2f", "policy_type": "commercial_auto", "source": "api", "variant_status": "new_carrier"}, "status": "success"}
+2026-06-29 16:29:34 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_100f4ead3882", "event": "extraction_started", "metadata": {"file_hash": "82ec40647e06", "force_refresh": false, "mode": "auto", "page_count": 3, "user_policy_type": null}, "status": "started"}
+2026-06-29 16:29:34 | DEBUG    | modules.extraction.extraction_local_cache:get_gemini_cache_meta:66 - Gemini cache meta read error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 16:29:34 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:227 - Uploading to Gemini File API...
+2026-06-29 16:29:37 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:231 - File uploaded: files/m2hfpf7wehq7
+2026-06-29 16:29:39 | INFO     | modules.extraction.gemini_transport:create_cache:49 - CACHE CREATED: cachedContents/5qyd8oxxnw35bmmixhsmetux1jsso3epis1s8n3r (TTL: 300s)
+2026-06-29 16:29:39 | DEBUG    | modules.extraction.extraction_local_cache:save_gemini_cache_meta:84 - Gemini cache meta write error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 16:29:39 | INFO     | modules.extraction.document_routing:resolve_routing:236 - Classifier skipped via text hints: document_type=declarations_page, policy_type=motor_truck_cargo
+2026-06-29 16:29:43 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_100f4ead3882", "duration_ms": 4956, "event": "llm_usage", "metadata": {"cached_tokens": 1694, "input_tokens": 3317, "model": "gemini-3.1-flash-lite", "output_tokens": 1330, "request_type": "universal_one_shot", "retries": 0}, "status": "success"}
+2026-06-29 16:29:43 | INFO     | modules.extraction.extraction_postprocess:apply_parsed_extraction:71 - Policy Classified: commercial_auto (high)
+2026-06-29 16:29:46 | DEBUG    | modules.extraction.extraction_local_cache:save:55 - CACHE SAVED: v_auto_fdda3bfd_auto_5cc4c030e8c72d4338c303e91e343dffefd5666d35b4a625842e4dd6abfe5818
+2026-06-29 16:29:46 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_100f4ead3882", "duration_ms": 11234, "event": "extraction_completed", "metadata": {"confidence": "high", "document_type": "declarations_page", "file_hash": "82ec40647e06", "policy_type": "commercial_auto", "source": "api", "variant_status": "new_carrier"}, "status": "success"}
+2026-06-29 16:29:46 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_ba53e6a5f0c2", "event": "extraction_started", "metadata": {"file_hash": "82ec40647e06", "force_refresh": false, "mode": "auto", "page_count": 3, "user_policy_type": null}, "status": "started"}
+2026-06-29 16:29:46 | INFO     | modules.extraction.extraction_local_cache:get:43 - CACHE HIT: v_auto_fdda3bfd_auto_5cc4c030e8c72d4338c303e91e343dffefd5666d35b4a625842e4dd6abfe5818
+2026-06-29 16:29:46 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_ba53e6a5f0c2", "duration_ms": 0, "event": "extraction_completed", "metadata": {"file_hash": "82ec40647e06", "page_count": 3, "source": "cache", "variant_status": "new_carrier"}, "status": "cache_hit"}
+2026-06-29 16:29:46 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_cd692b1404e1", "event": "extraction_started", "metadata": {"file_hash": "78edde65796a", "force_refresh": false, "mode": "auto", "page_count": 1, "user_policy_type": null}, "status": "started"}
+2026-06-29 16:29:46 | DEBUG    | modules.extraction.extraction_local_cache:get_gemini_cache_meta:66 - Gemini cache meta read error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 16:29:46 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:227 - Uploading to Gemini File API...
+2026-06-29 16:29:48 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:231 - File uploaded: files/89iw6pn1l8e6
+2026-06-29 16:29:49 | WARNING  | modules.extraction.gemini_transport:create_cache:52 - Failed to create cache: 400 INVALID_ARGUMENT. {'error': {'code': 400, 'message': 'Cached content is too small. total_token_count=574, min_total_token_count=1024', 'status': 'INVALID_ARGUMENT'}}. Falling back to standard upload.
+2026-06-29 16:29:49 | INFO     | modules.extraction.document_routing:resolve_routing:236 - Classifier skipped via text hints: document_type=certificate_of_insurance, policy_type=motor_truck_cargo
+2026-06-29 16:29:53 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_cd692b1404e1", "duration_ms": 4025, "event": "llm_usage", "metadata": {"cached_tokens": 0, "input_tokens": 1804, "model": "gemini-3.1-flash-lite", "output_tokens": 1011, "request_type": "coi_summary", "retries": 0}, "status": "success"}
+2026-06-29 16:29:53 | INFO     | modules.extraction.extraction_postprocess:apply_parsed_extraction:71 - Policy Classified: commercial_auto (high)
+2026-06-29 16:29:55 | DEBUG    | modules.extraction.extraction_local_cache:save:55 - CACHE SAVED: v_auto_fdda3bfd_auto_84a54864d20c0da7ed156297d824f11a4cb6d12c9b6e4721acc4ff107617beef
+2026-06-29 16:29:55 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_cd692b1404e1", "duration_ms": 8832, "event": "extraction_completed", "metadata": {"confidence": "high", "document_type": "certificate_of_insurance", "file_hash": "78edde65796a", "policy_type": "commercial_auto", "source": "api", "variant_status": "new_carrier"}, "status": "success"}
+2026-06-29 16:30:09 | INFO     | modules.extraction.cache_version:<module>:67 - Extraction cache version: v_auto_fdda3bfd
+2026-06-29 16:30:10 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_b6230d7b0125", "event": "extraction_started", "metadata": {"file_hash": "82ec40647e06", "force_refresh": false, "mode": "auto", "page_count": 3, "user_policy_type": null}, "status": "started"}
+2026-06-29 16:30:10 | INFO     | modules.extraction.extraction_local_cache:get:43 - CACHE HIT: v_auto_fdda3bfd_auto_5cc4c030e8c72d4338c303e91e343dffefd5666d35b4a625842e4dd6abfe5818
+2026-06-29 16:30:10 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_b6230d7b0125", "duration_ms": 0, "event": "extraction_completed", "metadata": {"file_hash": "82ec40647e06", "page_count": 3, "source": "cache", "variant_status": "new_carrier"}, "status": "cache_hit"}
+2026-06-29 16:53:35 | INFO     | modules.extraction.cache_version:<module>:67 - Extraction cache version: v_auto_fdda3bfd
+2026-06-29 16:53:35 | INFO     | modules.extraction.cache_version:<module>:67 - Extraction cache version: v_auto_fdda3bfd
+2026-06-29 16:53:46 | INFO     | modules.extraction.cache_version:<module>:67 - Extraction cache version: v_auto_fdda3bfd
+2026-06-29 16:53:46 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_a3abac5c3750", "event": "extraction_started", "metadata": {"file_hash": "82ec40647e06", "force_refresh": false, "mode": "auto", "page_count": 3, "user_policy_type": null}, "status": "started"}
+2026-06-29 16:53:46 | INFO     | modules.extraction.extraction_local_cache:get:43 - CACHE HIT: v_auto_fdda3bfd_auto_5cc4c030e8c72d4338c303e91e343dffefd5666d35b4a625842e4dd6abfe5818
+2026-06-29 16:53:46 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_a3abac5c3750", "duration_ms": 0, "event": "extraction_completed", "metadata": {"file_hash": "82ec40647e06", "page_count": 3, "source": "cache", "variant_status": "new_carrier"}, "status": "cache_hit"}
+2026-06-29 16:53:46 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_6308f240d824", "event": "extraction_started", "metadata": {"file_hash": "82ec40647e06", "force_refresh": false, "mode": "auto", "page_count": 3, "user_policy_type": null}, "status": "started"}
+2026-06-29 16:53:46 | INFO     | modules.extraction.extraction_local_cache:get:43 - CACHE HIT: v_auto_fdda3bfd_auto_5cc4c030e8c72d4338c303e91e343dffefd5666d35b4a625842e4dd6abfe5818
+2026-06-29 16:53:46 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_6308f240d824", "duration_ms": 0, "event": "extraction_completed", "metadata": {"file_hash": "82ec40647e06", "page_count": 3, "source": "cache", "variant_status": "new_carrier"}, "status": "cache_hit"}
+2026-06-29 16:54:05 | INFO     | modules.extraction.cache_version:<module>:67 - Extraction cache version: v_auto_2e0bb3e2
+2026-06-29 16:54:27 | INFO     | modules.extraction.cache_version:<module>:67 - Extraction cache version: v_auto_2e0bb3e2
+2026-06-29 16:54:27 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_fb4d2f224d68", "event": "extraction_started", "metadata": {"file_hash": "82ec40647e06", "force_refresh": true, "mode": "auto", "page_count": 3, "user_policy_type": null}, "status": "started"}
+2026-06-29 16:54:27 | DEBUG    | modules.extraction.extraction_local_cache:get_gemini_cache_meta:66 - Gemini cache meta read error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 16:54:27 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:227 - Uploading to Gemini File API...
+2026-06-29 16:54:30 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:231 - File uploaded: files/y9ux8ct6u3b1
+2026-06-29 16:54:32 | INFO     | modules.extraction.gemini_transport:create_cache:49 - CACHE CREATED: cachedContents/zot143bo1pr8r1q6olqvq0dr8by715tgd3x9guqi (TTL: 300s)
+2026-06-29 16:54:32 | DEBUG    | modules.extraction.extraction_local_cache:save_gemini_cache_meta:84 - Gemini cache meta write error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 16:54:32 | INFO     | modules.extraction.document_routing:resolve_routing:236 - Classifier skipped via text hints: document_type=declarations_page, policy_type=motor_truck_cargo
+2026-06-29 16:54:37 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_fb4d2f224d68", "duration_ms": 4471, "event": "llm_usage", "metadata": {"cached_tokens": 1694, "input_tokens": 3317, "model": "gemini-3.1-flash-lite", "output_tokens": 1330, "request_type": "universal_one_shot", "retries": 0}, "status": "success"}
+2026-06-29 16:54:37 | INFO     | modules.extraction.extraction_postprocess:apply_parsed_extraction:71 - Policy Classified: commercial_auto (high)
+2026-06-29 16:54:39 | DEBUG    | modules.extraction.extraction_local_cache:save:55 - CACHE SAVED: v_auto_2e0bb3e2_auto_5cc4c030e8c72d4338c303e91e343dffefd5666d35b4a625842e4dd6abfe5818
+2026-06-29 16:54:39 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_fb4d2f224d68", "duration_ms": 11178, "event": "extraction_completed", "metadata": {"confidence": "high", "document_type": "declarations_page", "file_hash": "82ec40647e06", "policy_type": "commercial_auto", "source": "api", "variant_status": "new_carrier"}, "status": "success"}
+2026-06-29 16:54:52 | INFO     | modules.extraction.cache_version:<module>:67 - Extraction cache version: v_auto_2e0bb3e2
+2026-06-29 16:54:52 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_ee8469c1a14c", "event": "extraction_started", "metadata": {"file_hash": "82ec40647e06", "force_refresh": true, "mode": "auto", "page_count": 3, "user_policy_type": null}, "status": "started"}
+2026-06-29 16:54:52 | INFO     | modules.extraction.extraction_local_cache:get:43 - CACHE HIT: v_auto_2e0bb3e2_auto_5cc4c030e8c72d4338c303e91e343dffefd5666d35b4a625842e4dd6abfe5818
+2026-06-29 16:54:52 | DEBUG    | modules.extraction.extraction_local_cache:get_gemini_cache_meta:66 - Gemini cache meta read error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 16:54:52 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:227 - Uploading to Gemini File API...
+2026-06-29 16:54:55 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:231 - File uploaded: files/s40agxs27jck
+2026-06-29 16:54:57 | INFO     | modules.extraction.gemini_transport:create_cache:49 - CACHE CREATED: cachedContents/ciu607jojhtlessy0jukxt6fpxtzwfe9qfvnwjoi (TTL: 300s)
+2026-06-29 16:54:57 | DEBUG    | modules.extraction.extraction_local_cache:save_gemini_cache_meta:84 - Gemini cache meta write error: Expecting value: line 8 column 20 (char 364)
+2026-06-29 16:54:57 | INFO     | modules.extraction.document_routing:resolve_routing:236 - Classifier skipped via text hints: document_type=declarations_page, policy_type=motor_truck_cargo
+2026-06-29 16:55:01 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_ee8469c1a14c", "duration_ms": 4242, "event": "llm_usage", "metadata": {"cached_tokens": 1694, "input_tokens": 3317, "model": "gemini-3.1-flash-lite", "output_tokens": 1330, "request_type": "universal_one_shot", "retries": 0}, "status": "success"}
+2026-06-29 16:55:01 | INFO     | modules.extraction.extraction_postprocess:apply_parsed_extraction:71 - Policy Classified: commercial_auto (high)
+2026-06-29 16:55:03 | DEBUG    | modules.extraction.extraction_local_cache:save:55 - CACHE SAVED: v_auto_2e0bb3e2_auto_5cc4c030e8c72d4338c303e91e343dffefd5666d35b4a625842e4dd6abfe5818
+2026-06-29 16:55:03 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_ee8469c1a14c", "duration_ms": 11075, "event": "extraction_completed", "metadata": {"confidence": "high", "document_type": "declarations_page", "file_hash": "82ec40647e06", "policy_type": "commercial_auto", "source": "api", "variant_status": "new_carrier"}, "status": "success"}
+2026-06-29 17:09:52 | INFO     | modules.extraction.cache_version:<module>:67 - Extraction cache version: v_auto_fdda3bfd
+2026-06-29 17:09:55 | INFO     | core.telemetry:log_event:168 - {"event": "admin_usage_reset", "message": "Usage logs cleared.", "status": "success"}
+2026-06-29 17:09:55 | INFO     | core.telemetry:log_event:168 - {"event": "admin_database_merge", "metadata": {"imported_customers": 1, "imported_policies": 1, "imported_relationships": 0, "skipped_duplicates": 0}, "status": "success"}
+2026-06-29 17:09:55 | ERROR    | core.telemetry:log_event:168 - {"event": "admin_app_backup_merge", "message": "Backup file must be a valid .zip bundle.", "status": "failure"}
+2026-06-29 17:09:56 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_merge", "duration_ms": 321, "event": "extraction_completed", "metadata": {"file_hash": "abc123def456", "source": "api"}, "status": "success"}
+2026-06-29 17:09:57 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 17:09:57 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 17:09:57 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 17:09:58 | ERROR    | modules.coi.generator:generate_coi:358 - Error flattening PDF: no such file: 'pdf'
+2026-06-29 17:10:01 | WARNING  | core.audit:record:195 - Audit event write failed: 'types.SimpleNamespace' object has no attribute 'add'
+2026-06-29 17:10:02 | INFO     | modules.extraction.document_routing:resolve_routing:244 - Routing classification: commercial_auto (high)
+2026-06-29 17:10:02 | INFO     | modules.extraction.document_routing:resolve_routing:244 - Routing classification: unknown (low)
+2026-06-29 17:10:02 | INFO     | modules.extraction.document_routing:resolve_routing:244 - Routing classification: unknown (low)
+2026-06-29 17:10:02 | INFO     | modules.extraction.extraction_assembly:apply_auto_liability_rules:38 - Refactor: Pruning Split limits in favor of CSL.
+2026-06-29 17:10:02 | ERROR    | modules.extraction.extraction_response:parse_json_response:44 - JSON Parse Error: Expecting value: line 1 column 1 (char 0)
+2026-06-29 17:10:02 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_998a54be0c56", "event": "extraction_started", "metadata": {"file_hash": "6ca13d52ca70", "force_refresh": true, "mode": "auto", "page_count": 2, "user_policy_type": null}, "status": "started"}
+2026-06-29 17:10:02 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:227 - Uploading to Gemini File API...
+2026-06-29 17:10:02 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:231 - File uploaded: files/mock
+2026-06-29 17:10:02 | INFO     | modules.extraction.pipeline:_prepare_gemini_context:250 - Skipping cache create (small/non-cacheable document).
+2026-06-29 17:10:02 | ERROR    | modules.extraction.extraction_response:parse_json_response:44 - JSON Parse Error: Expecting value: line 1 column 1 (char 0)
+2026-06-29 17:10:02 | ERROR    | core.telemetry:log_event:168 - {"correlation_id": "extract_998a54be0c56", "duration_ms": 2, "event": "extraction_failed", "metadata": {"document_type": "declarations_page", "file_hash": "6ca13d52ca70", "policy_type": "commercial_auto"}, "status": "parse_error"}
+2026-06-29 17:10:03 | INFO     | modules.extraction.document_routing:resolve_routing:222 - User-selected policy type: commercial_auto; classifier skipped (document_type=certificate_of_insurance, source=text_hint)
+2026-06-29 17:10:03 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_abc", "duration_ms": 250, "event": "extraction_completed", "metadata": {"file_hash": "abc123", "source": "api"}, "status": "success"}
+2026-06-29 17:10:03 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1", "event": "extraction_started", "metadata": {"file_hash": "hash1"}, "status": "started"}
+2026-06-29 17:10:03 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_1", "duration_ms": 100, "event": "extraction_completed", "metadata": {"file_hash": "hash1", "source": "api"}, "status": "success"}
+2026-06-29 17:10:03 | INFO     | core.telemetry:log_event:168 - {"correlation_id": "extract_2", "event": "extraction_failed", "metadata": {"file_hash": "hash2"}, "status": "exception"}
+2026-06-29 17:10:03 | INFO     | core.telemetry:log_event:168 - {"duration_ms": 0, "event": "unit_test_timing", "status": "success"}

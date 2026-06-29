@@ -1,6 +1,6 @@
 # Insurance Document Platform — Agent Guide
 
-Agent context for Codex/Cursor. **Active branch:** `wip/extraction-pipeline-decompose` (extraction pipeline decomposition; merge target: `codex/google-oauth-gmail-drafts-latest`).
+Agent context for Codex/Cursor. **Active branch:** `wip/extraction-pipeline-decompose` (extraction pipeline + backend service decoupling; merge target: `codex/google-oauth-gmail-drafts-latest`).
 
 This file holds **constraints, blast-radius dependencies, and verification**. Domain detail lives in linked docs — read those before large changes.
 
@@ -13,11 +13,14 @@ This file holds **constraints, blast-radius dependencies, and verification**. Do
 | Topic | Read |
 |-------|------|
 | Local run, Streamlit Cloud, Gmail/OAuth setup | [`README.md`](README.md) |
-| Extraction pipeline, caching, module map | [`docs/EXTRACTION.md`](docs/EXTRACTION.md) |
+| Extraction pipeline, caching, canonical limits | [`docs/EXTRACTION.md`](docs/EXTRACTION.md) |
 | Schema, audit, coverage, Gmail drafts, NAIC/VIN | [`docs/DATABASE.md`](docs/DATABASE.md) |
 | Phased roadmap and backfill checklists | [`docs/TODO.md`](docs/TODO.md) |
 | HTMX/Postgres strategy, session handoff | [`docs/HANDOFF_2026-06.md`](docs/HANDOFF_2026-06.md) |
+| Backend service boundaries (`AppRuntime`, `core/application`) | [`docs/execplans/backend_domain_platform.md`](docs/execplans/backend_domain_platform.md) |
+| Thermos remediation (2026-06-29) | [`docs/execplans/thermos_remediation_2026-06-29.md`](docs/execplans/thermos_remediation_2026-06-29.md) |
 | Code quality review (June 2026) | [`docs/CODE_QUALITY_REVIEW_2026-06-26.md`](docs/CODE_QUALITY_REVIEW_2026-06-26.md) |
+| ExecPlan authoring format | [`.agent/PLANS.md`](.agent/PLANS.md) |
 
 **Other branches (not checked out):** `codex/google-oauth-gmail-drafts-latest` (Gmail/COI production), `feat/batch-upload-ux`, `main` (renewals, policy compare, confidence gate).
 
@@ -27,14 +30,16 @@ This file holds **constraints, blast-radius dependencies, and verification**. Do
 
 | Area | Start here | Details |
 |------|------------|---------|
-| App shell | `app.py` | [`README.md`](README.md) |
+| App shell | `app.py`, `core/platform/runtime.py` (`AppRuntime`) | [`README.md`](README.md) |
+| Shared application services | `core/application/policy_query.py`, `core/application/policy_persistence.py`, `core/application/policy_review.py`, `core/application/portfolio.py`, `core/application/coi_workflow.py`, `core/application/backup_service.py`, `core/application/admin_service.py` | [`docs/execplans/backend_domain_platform.md`](docs/execplans/backend_domain_platform.md) |
+| Legacy service facade | `core/services.py` (forwards to `core/application/`) | [`docs/DATABASE.md`](docs/DATABASE.md) |
 | Extraction | `core/extraction_service.py` → `modules/extraction/pipeline.py` | [`docs/EXTRACTION.md`](docs/EXTRACTION.md) |
-| Persistence | `core/database.py`, `core/services.py` | [`docs/DATABASE.md`](docs/DATABASE.md) |
-| COI + Gmail | `views/create_coi.py`, `core/gmail_service.py` | [`README.md`](README.md), [`docs/DATABASE.md`](docs/DATABASE.md) |
+| ORM / schema | `core/database.py` | [`docs/DATABASE.md`](docs/DATABASE.md) |
+| COI + Gmail | `core/application/coi_workflow.py`, `views/create_coi.py`, `core/gmail_service.py` | [`README.md`](README.md), [`docs/DATABASE.md`](docs/DATABASE.md) |
 | Policy search | `core/policy_search.py`, `views/policy_search_ui.py` | [`docs/DATABASE.md`](docs/DATABASE.md) § Policy discovery |
-| Coverage / COI payload | `core/coverage_persistence.py`, `core/coi_payload.py`, `core/policy_limits.py` | [`docs/DATABASE.md`](docs/DATABASE.md) § Coverage |
-| Telemetry / audit | `core/telemetry.py`, `core/audit.py` | [`docs/DATABASE.md`](docs/DATABASE.md) § Audit events |
-| Backup / import | `core/backup_bundle.py`, `core/db_import.py`, `views/settings_backup.py` | [`docs/DATABASE.md`](docs/DATABASE.md) |
+| Coverage / COI payload | `core/coverage_persistence.py`, `core/coi_payload.py`, `core/policy_limits.py`, `core/extraction_canonical.py` | [`docs/DATABASE.md`](docs/DATABASE.md) § Coverage |
+| Telemetry / audit | `core/telemetry.py`, `core/audit.py`, `core/application/telemetry_queries.py` | [`docs/DATABASE.md`](docs/DATABASE.md) § Audit events |
+| Backup / import | `core/backup_bundle.py`, `core/db_import.py`, `core/application/backup_service.py`, `views/settings_backup.py` | [`docs/DATABASE.md`](docs/DATABASE.md) |
 
 ---
 
@@ -42,15 +47,16 @@ This file holds **constraints, blast-radius dependencies, and verification**. Do
 
 - **Stack:** Streamlit + SQLite (PostgreSQL planned) + SQLAlchemy + **Gemini 3.1 Flash-Lite** for routing/extraction (`modules/extraction/gemini_transport.py`: `ROUTING_MODEL` / `EXTRACTION_MODEL`)
 - **Extraction:** One-shot `GeminiExtractionPipeline` in `pipeline.py` — preserve architecture; see [`docs/EXTRACTION.md`](docs/EXTRACTION.md)
+- **Canonical limits:** When `coverages[]` is non-empty, integer coverage rows + `limit_structure` are authoritative; flat `policy.*` limit display is derived in assembly (`core/extraction_canonical.py`, `core/policy_limits.py`) — do not goldens/compare raw LLM limit strings independently
 - **Data integrity:** Extract only what is present; null for absent fields; never invent data
 - **Coverage ontology** validation logic must not change
 - **Alembic:** Existing migration files are immutable — only add new ones
 - **Token efficiency** is a hard constraint, not optional
-- **Cache invalidation:** Prompt/schema changes auto-bump `cache_version.py` (do not duplicate hash logic). Local cache: `.cache/extraction_cache/`; Gemini context cache: `gemini_transport.py`
+- **Cache invalidation:** Prompt/schema/assembly canonicalization changes auto-bump `cache_version.py` (do not duplicate hash logic). Local cache: `.cache/extraction_cache/`; Gemini context cache: `gemini_transport.py`
 - **Secrets/runtime data:** Never commit `.streamlit/secrets.toml`, local SQLite DBs, logs, extraction cache, generated COI PDFs, OAuth tokens, or API keys; Gmail credentials are excluded from downloadable backups
 - **Production continuity:** Keep the Streamlit + SQLite app usable while future Flask/Jinja/HTMX and PostgreSQL work develops
 - **Backfill gate:** Finish and verify legacy coverage/vehicle/NAIC backfill before production Postgres/schema migration work; see [`docs/TODO.md`](docs/TODO.md) §1 and [`docs/DATABASE.md`](docs/DATABASE.md) deploy order
-- **Service boundaries:** Keep business logic in shared services so Streamlit, future Flask routes, integrations, and background jobs reuse the same contracts
+- **Service boundaries:** Keep business logic in `core/application/*` and shared services — Streamlit views call `AppRuntime` factories; do not re-grow monolithic `core/services.py` or put provider logic in views
 - **Integrations:** Add Bitrix/EZLynx/IVANS-style work through adapters, idempotent job records, audit events, and review screens; do not put provider logic directly in views
 
 ---
@@ -66,7 +72,7 @@ When changing any row below, also update the listed downstream files.
 | `core/database.py` (model add/modify) | Alembic migration, `services.py`, UI display, [`docs/DATABASE.md`](docs/DATABASE.md) |
 | `core/database.py` (engine/init/bootstrap) | `app.py` (`get_db_engine`), `get_session` callers, [`docs/DATABASE.md`](docs/DATABASE.md), `tests/test_policy_recency_schema.py` |
 | `core/database.py` (relationship change) | Late imports at file bottom (PolicyHistory pattern) |
-| Extraction pipeline + helpers (`pipeline.py`, `cache_version.py`, `gemini_transport.py`, `extraction_assembly.py`, `extraction_response.py`, `extraction_postprocess.py`, `extraction_invoke.py`, `extraction_outcomes.py`, `extraction_hints.py`, `document_routing.py`, `extraction_local_cache.py`, `extraction_types.py`, `coverage_registry_minify.py`, `pdf_ops.py`) | Grep call sites; `gemini_transport.py` → `core/telemetry.py`, `UsageService`; UI → `core/extraction_service.py` |
+| Extraction pipeline + helpers (`pipeline.py`, `cache_version.py`, `gemini_transport.py`, `extraction_assembly.py`, `extraction_response.py`, `extraction_postprocess.py`, `extraction_invoke.py`, `extraction_outcomes.py`, `extraction_hints.py`, `document_routing.py`, `extraction_local_cache.py`, `extraction_types.py`, `coverage_registry_minify.py`, `pdf_ops.py`, `core/extraction_canonical.py`) | Grep call sites; `gemini_transport.py` → `core/application/usage_service.py`, `core/telemetry.py`; UI → `core/extraction_service.py` |
 | `views/*.py` | No key collisions; form vs non-form consistency |
 | `core/services.py` (save flow) | Both new-save **and** update-save branches |
 | Policy recency/search | `core/policy_search.py`, `core/constants.py`, `views/policy_search_ui.py`, `views/coi/policy_picker.py`, `views/create_coi.py`, `views/database_page.py`, `views/dashboard.py`, `tests/test_policy_search*.py`, [`docs/DATABASE.md`](docs/DATABASE.md) |
@@ -87,6 +93,8 @@ When changing any row below, also update the listed downstream files.
 | `core/application/protocols.py` | `core/policy_search.py`, `views/policy_search_ui.py`, `views/edit_dialog.py` |
 | `core/application/usage_service.py` | `core/services.py` re-export, `portfolio.py`, `admin_service.py`, `gemini_transport.py` callers, `app.py` sidebar spend |
 | `modules/coi/constants.py` | `coi_workflow.py`, `views/create_coi.py` |
+| `core/application/coi_workflow.py` | `views/create_coi.py`, `modules/coi/constants.py`, `core/coi_payload.py`, `tests/test_application_services.py` |
+| `core/application/backup_service.py` | `views/settings_backup.py`, `core/application/admin_operations.py`, `core/backup_bundle.py`, `tests/test_application_services.py` |
 | `core/application/admin_operations.py` | `backup_service.py`, `admin_service.py` purge paths |
 
 **When to update this file:** Add or change blast-radius rows when new cross-module dependencies are discovered. Chronological feature notes belong in [`docs/HANDOFF_2026-06.md`](docs/HANDOFF_2026-06.md) or [`docs/TODO.md`](docs/TODO.md), not here.
@@ -108,10 +116,10 @@ When changing any row below, also update the listed downstream files.
 
 Before merging or closing work:
 
-1. `pytest tests/ -v --ignore=tests/test_accuracy.py` — all green
+1. `pytest tests/ -v --ignore=tests/test_accuracy.py` — all green (includes `tests/test_architecture_boundaries.py`)
 2. `streamlit run app.py` — starts without errors
 3. Click through main flows: upload/review, COI, database, telemetry, backup export/import
-4. If extraction behavior changed: `pytest tests/test_accuracy.py` with `GEMINI_API_KEY` — note pass count
+4. If extraction behavior changed: `pytest tests/test_accuracy.py` with `GEMINI_API_KEY` — note pass count; use `ACCURACY_FORCE_REFRESH=1` when re-baselining goldens
 5. Update linked docs under `docs/` when behavior or schemas change
 
 ---
