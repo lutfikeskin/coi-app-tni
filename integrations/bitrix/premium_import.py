@@ -1,0 +1,291 @@
+"""Bitrix premium import matching and apply workflow."""
+
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Iterable
+
+from sqlalchemy.orm import Session
+
+from core.audit import AuditActor, AuditService
+from core.database import Policy
+from core.duplicate_detection import normalize_policy_number
+from core.history_service import HistoryService
+from core.telemetry import TelemetryService, private_hash
+from integrations.bitrix.client import (
+    NEW_EXPIRATION_DATE_FIELD,
+    NEW_INSURANCE_COMPANY_FIELD,
+    NEW_POLICY_NUMBER_FIELD,
+    PREMIUM_PRICE_FIELD,
+    BitrixClient,
+    parse_bitrix_money,
+)
+
+
+@dataclass(frozen=True)
+class BitrixPremiumRecord:
+    deal_id: str
+    policy_number: str
+    premium: str
+    premium_amount: str
+    premium_currency: str
+    has_premium: bool = True
+    expiration_date: str | None = None
+    carrier_id: str | None = None
+    carrier_name: str | None = None
+    stage_id: str | None = None
+    stage_name: str | None = None
+
+    @classmethod
+    def from_item(
+        cls,
+        item: dict,
+        *,
+        carrier_options: dict[str, str] | None = None,
+        stage_options: dict[str, str] | None = None,
+    ) -> "BitrixPremiumRecord | None":
+        money = parse_bitrix_money(item.get(PREMIUM_PRICE_FIELD))
+        policy_number = str(item.get(NEW_POLICY_NUMBER_FIELD) or "").strip()
+        if not policy_number:
+            return None
+        carrier_id = str(item.get(NEW_INSURANCE_COMPANY_FIELD) or "").strip() or None
+        carrier_name = (carrier_options or {}).get(carrier_id or "")
+        stage_id = str(item.get("stageId") or "").strip() or None
+        return cls(
+            deal_id=str(item.get("id") or "").strip(),
+            policy_number=policy_number,
+            premium=money.display if money else "",
+            premium_amount=str(money.amount) if money else "",
+            premium_currency=money.currency.upper() if money else "",
+            has_premium=bool(money),
+            expiration_date=str(item.get(NEW_EXPIRATION_DATE_FIELD) or "").strip() or None,
+            carrier_id=carrier_id,
+            carrier_name=carrier_name,
+            stage_id=stage_id,
+            stage_name=(stage_options or {}).get(stage_id or ""),
+        )
+
+
+@dataclass(frozen=True)
+class BitrixPremiumMatch:
+    status: str
+    reason: str
+    bitrix: BitrixPremiumRecord
+    policy_id: int | None = None
+    local_policy_number: str | None = None
+    local_premium: str | None = None
+    premium_changed: bool = False
+
+
+@dataclass(frozen=True)
+class BitrixPremiumApplyResult:
+    updated_count: int
+    unchanged_count: int
+    skipped_count: int
+    failed_count: int
+    messages: list[str]
+
+
+def records_from_client(
+    client: BitrixClient,
+    *,
+    max_records: int | None = 500,
+    stage_ids: list[str] | None = None,
+    require_premium: bool = True,
+) -> list[BitrixPremiumRecord]:
+    carrier_options = client.enum_options(NEW_INSURANCE_COMPANY_FIELD)
+    stage_options = client.stage_options()
+    records: list[BitrixPremiumRecord] = []
+    for item in client.fetch_premium_deals(
+        max_records=max_records,
+        stage_ids=stage_ids,
+        require_premium=require_premium,
+    ):
+        record = BitrixPremiumRecord.from_item(
+            item,
+            carrier_options=carrier_options,
+            stage_options=stage_options,
+        )
+        if record:
+            records.append(record)
+    return records
+
+
+class BitrixPremiumImportService:
+    """Matches Bitrix premium records to local policies by normalized policy number."""
+
+    AUTO_MATCH = "auto_match"
+    NEEDS_REVIEW = "needs_review"
+    NO_MATCH = "no_match"
+
+    def __init__(self, session: Session, actor: AuditActor | None = None):
+        self.session = session
+        self.actor = actor
+        self.audit = AuditService(session)
+        self.telemetry = TelemetryService(session)
+
+    def fetch_preview(
+        self,
+        client: BitrixClient,
+        *,
+        max_records: int | None = 500,
+        stage_ids: list[str] | None = None,
+        require_premium: bool = True,
+    ) -> list[BitrixPremiumMatch]:
+        return self.preview(
+            records_from_client(
+                client,
+                max_records=max_records,
+                stage_ids=stage_ids,
+                require_premium=require_premium,
+            )
+        )
+
+    def preview(self, records: Iterable[BitrixPremiumRecord]) -> list[BitrixPremiumMatch]:
+        rows = list(records)
+        duplicate_counts = Counter(
+            normalized
+            for normalized in (normalize_policy_number(row.policy_number) for row in rows)
+            if normalized
+        )
+        policies_by_number = self._policies_by_normalized_number()
+        matches: list[BitrixPremiumMatch] = []
+
+        for record in rows:
+            normalized = normalize_policy_number(record.policy_number)
+            if not normalized:
+                matches.append(BitrixPremiumMatch("no_match", "Bitrix policy number is blank.", record))
+                continue
+            candidates = policies_by_number.get(normalized, [])
+            if not candidates:
+                matches.append(BitrixPremiumMatch(self.NO_MATCH, "No local policy has this policy number.", record))
+                continue
+            if len(candidates) > 1:
+                matches.append(BitrixPremiumMatch(self.NEEDS_REVIEW, "Multiple local policies normalize to this number.", record))
+                continue
+            policy = candidates[0]
+            if not record.has_premium:
+                matches.append(
+                    BitrixPremiumMatch(
+                        status=self.NEEDS_REVIEW,
+                        reason="Bitrix record has no premium price.",
+                        bitrix=record,
+                        policy_id=policy.id,
+                        local_policy_number=policy.policy_number,
+                        local_premium=policy.premium or None,
+                        premium_changed=False,
+                    )
+                )
+                continue
+            local_premium = policy.premium or ""
+            premium_changed = _normalize_premium(local_premium) != _normalize_premium(record.premium)
+            status = self.AUTO_MATCH
+            reason = "Exact normalized policy number match."
+            if duplicate_counts[normalized] > 1:
+                status = self.NEEDS_REVIEW
+                reason = "Multiple Bitrix premium records share this policy number."
+            matches.append(
+                BitrixPremiumMatch(
+                    status=status,
+                    reason=reason,
+                    bitrix=record,
+                    policy_id=policy.id,
+                    local_policy_number=policy.policy_number,
+                    local_premium=local_premium or None,
+                    premium_changed=premium_changed,
+                )
+            )
+
+        return matches
+
+    def apply_auto_matches(self, matches: Iterable[BitrixPremiumMatch]) -> BitrixPremiumApplyResult:
+        updated = 0
+        unchanged = 0
+        skipped = 0
+        failed = 0
+        messages: list[str] = []
+        history = HistoryService(self.session)
+        pending: list[tuple[Policy, BitrixPremiumMatch, list[dict]]] = []
+
+        for match in matches:
+            if match.status != self.AUTO_MATCH or match.policy_id is None:
+                skipped += 1
+                continue
+            policy = self.session.get(Policy, match.policy_id)
+            if not policy:
+                failed += 1
+                messages.append(f"Policy id {match.policy_id} no longer exists.")
+                continue
+            payload = {"policy": {"premium": match.bitrix.premium}}
+            is_changed, changes, _ = history.compare_and_record(
+                policy,
+                payload,
+                source="Bitrix_Premium_Import",
+                event_type="BITRIX_PREMIUM_IMPORT",
+            )
+            if not is_changed:
+                unchanged += 1
+                continue
+            policy.updated_at = datetime.utcnow()
+            pending.append((policy, match, changes))
+
+        if pending:
+            try:
+                for policy, match, changes in pending:
+                    self._record_policy_update(policy, match, changes)
+                self.session.commit()
+                updated = len(pending)
+            except Exception as exc:
+                self.session.rollback()
+                failed += len(pending)
+                messages.append(f"Batch premium import failed: {type(exc).__name__}: {exc}")
+
+        self.telemetry.record_event(
+            "bitrix_premium_import_applied",
+            category="integration",
+            status="success" if failed == 0 else "partial_failure",
+            count_value=updated,
+            metadata={
+                "source": "bitrix",
+                "succeeded_count": updated,
+                "failed_count": failed,
+                "queued_count": skipped,
+            },
+        )
+        return BitrixPremiumApplyResult(
+            updated_count=updated,
+            unchanged_count=unchanged,
+            skipped_count=skipped,
+            failed_count=failed,
+            messages=messages,
+        )
+
+    def _policies_by_normalized_number(self) -> dict[str, list[Policy]]:
+        mapping: dict[str, list[Policy]] = defaultdict(list)
+        for policy in self.session.query(Policy).filter(Policy.policy_number.isnot(None)).all():
+            normalized = normalize_policy_number(policy.policy_number)
+            if normalized:
+                mapping[normalized].append(policy)
+        return mapping
+
+    def _record_policy_update(self, policy: Policy, match: BitrixPremiumMatch, changes: list[dict]) -> None:
+        self.audit.record(
+            "integration.bitrix_premium_updated",
+            category="integration",
+            outcome="success",
+            actor=self.actor,
+            object_type="policy",
+            object_id=policy.id,
+            metadata={
+                "source": "bitrix",
+                "changed_fields": [change.get("field") for change in changes],
+                "reason": f"bitrix_deal#{private_hash(match.bitrix.deal_id, length=8)}",
+            },
+        )
+
+
+def _normalize_premium(value: str | None) -> str:
+    text = str(value or "").strip()
+    return text.replace("$", "").replace(",", "").replace(" ", "").upper()

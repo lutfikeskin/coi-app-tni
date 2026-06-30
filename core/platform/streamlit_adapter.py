@@ -27,6 +27,10 @@ def runtime_settings_from_streamlit(st_module: Any) -> RuntimeSettings:
         _streamlit_secret(st_module, "GMAIL_TOKEN_ENCRYPTION_KEY", "").strip()
         or env_settings.gmail_token_encryption_key
     )
+    bitrix_webhook_url = (
+        _streamlit_secret(st_module, "BITRIX_WEBHOOK_URL", "").strip()
+        or env_settings.bitrix_webhook_url
+    )
     admin_emails = parse_csv(
         _streamlit_secret(st_module, "ADMIN_EMAILS", os.getenv("ADMIN_EMAILS", ""))
     )
@@ -40,6 +44,7 @@ def runtime_settings_from_streamlit(st_module: Any) -> RuntimeSettings:
     return RuntimeSettings(
         gemini_api_key=gemini_key,
         gmail_token_encryption_key=gmail_token_key,
+        bitrix_webhook_url=bitrix_webhook_url,
         admin_emails=admin_emails or env_settings.admin_emails,
         auto_approved_domains=auto_approved_domains
         or env_settings.auto_approved_domains,

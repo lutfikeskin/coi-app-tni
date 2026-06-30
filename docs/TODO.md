@@ -340,31 +340,30 @@ Add external systems through explicit adapters, jobs, audit events, and review s
 
 ### 9. Bitrix premium import
 
-- [ ] Confirm where Bitrix stores `Premium Price`:
-  - [ ] Deal custom field
-  - [ ] Smart Process Automation item field
-  - [ ] product/line item
-  - [ ] another CRM object
-- [ ] Use Bitrix API field discovery before hardcoding field names
-- [ ] Build a read-only Bitrix client first
-- [ ] Pull candidate Bitrix records with:
-  - [ ] Bitrix record ID
-  - [ ] customer/contact/company
-  - [ ] policy number, if available
-  - [ ] premium price
-  - [ ] effective date, if available
-  - [ ] carrier/policy type, if available
-- [ ] Match Bitrix records to local policies by ranked confidence:
-  - [ ] exact normalized policy number
-  - [ ] customer personal name
-  - [ ] carrier
-  - [ ] effective/expiration dates
-  - [ ] vehicle/VIN when available
-- [ ] Split results into `auto_match`, `needs_review`, and `no_match`
-- [ ] Build review page before applying premiums
-- [ ] Apply only premium-related fields, not the full policy record
-- [ ] Log audit event for each premium update
+- [x] Confirm where Bitrix stores `Premium Price` (MVP: Deal custom field `ufCrm_1676991837071`)
+- [~] Use Bitrix API field discovery before hardcoding field names (`deal_fields()` available; UF names validated in MVP)
+- [x] Build a read-only Bitrix client first
+- [x] Pull candidate Bitrix records with:
+  - [x] Bitrix record ID
+  - [ ] customer/contact/company (deferred)
+  - [x] policy number
+  - [x] premium price
+  - [x] expiration date (when present on deal)
+  - [x] carrier (enum lookup when present)
+- [x] Match Bitrix records to local policies by ranked confidence:
+  - [x] exact normalized policy number (MVP only)
+  - [ ] customer personal name (deferred — not safe alone)
+  - [ ] carrier (deferred)
+  - [ ] effective/expiration dates (deferred)
+  - [ ] vehicle/VIN when available (deferred)
+- [x] Split results into `auto_match`, `needs_review`, and `no_match`
+- [x] Build review page before applying premiums (`views/bitrix_premiums.py`)
+- [x] Apply only premium-related fields, not the full policy record
+- [x] Log audit event for each premium update
 - [ ] Add scheduled reconciliation later after manual review flow is trusted
+- [ ] Add `IntegrationJob` run records (deferred to Section 6 platform work; MVP uses single-transaction batch apply)
+
+**MVP landed 2026-06-30** per [`docs/execplans/uncommitted_work_remediation_2026-06-30.md`](execplans/uncommitted_work_remediation_2026-06-30.md). Job records and ranked multi-signal matching remain future work.
 
 **Simple explanation:** The first Bitrix integration should backfill missing premiums for the existing policy database. It should fetch Bitrix data, match it locally, show a review table, and only then write premium fields. Matching by customer name alone is not safe enough.
 

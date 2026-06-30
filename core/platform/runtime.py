@@ -15,9 +15,11 @@ from core.application.policy_review import PolicyReviewService
 from core.application.portfolio import PortfolioService
 from core.audit import AuditActor, AuditService
 from core.database import get_db_engine, get_session
+from core.platform.bitrix_config import resolve_bitrix_webhook_url
 from core.platform.config import RuntimeSettings
 from core.application.usage_service import UsageService
 from core.telemetry import TelemetryService
+from integrations.bitrix import BitrixClient, BitrixPremiumImportService
 
 
 class AppRuntime:
@@ -93,3 +95,14 @@ class AppRuntime:
 
     def usage(self, session) -> UsageService:
         return UsageService(session)
+
+    def bitrix_client(self, session_override: str | None = None) -> BitrixClient:
+        url = resolve_bitrix_webhook_url(self.settings, session_override)
+        return BitrixClient(url)
+
+    def bitrix_premium_import(
+        self,
+        session,
+        actor: AuditActor | None = None,
+    ) -> BitrixPremiumImportService:
+        return BitrixPremiumImportService(session, actor=actor)

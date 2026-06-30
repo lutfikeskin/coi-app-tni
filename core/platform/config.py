@@ -32,6 +32,7 @@ class RuntimeSettings:
 
     gemini_api_key: str = ""
     gmail_token_encryption_key: str = ""
+    bitrix_webhook_url: str = ""
     admin_emails: tuple[str, ...] = field(default_factory=tuple)
     auto_approved_domains: tuple[str, ...] = field(default_factory=tuple)
     audit_retention_days: int = DEFAULT_AUDIT_RETENTION_DAYS
@@ -45,6 +46,7 @@ class RuntimeSettings:
             gmail_token_encryption_key=(
                 source.get("GMAIL_TOKEN_ENCRYPTION_KEY") or ""
             ).strip(),
+            bitrix_webhook_url=(source.get("BITRIX_WEBHOOK_URL") or "").strip(),
             admin_emails=parse_csv(source.get("ADMIN_EMAILS")),
             auto_approved_domains=parse_csv(source.get("AUTO_APPROVED_DOMAINS")),
             audit_retention_days=_positive_int(

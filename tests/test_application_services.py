@@ -760,6 +760,7 @@ def test_runtime_settings_from_streamlit_adapter_prefers_session_and_secrets(mon
         session_state={"GEMINI_API_KEY": "session-key"},
         secrets={
             "GMAIL_TOKEN_ENCRYPTION_KEY": "token-key",
+            "BITRIX_WEBHOOK_URL": "https://example.bitrix24.com/rest/1/token/",
             "AUTO_APPROVED_DOMAINS": "agency.test",
         },
     )
@@ -768,5 +769,6 @@ def test_runtime_settings_from_streamlit_adapter_prefers_session_and_secrets(mon
 
     assert settings.gemini_api_key == "session-key"
     assert settings.gmail_token_encryption_key == "token-key"
+    assert settings.bitrix_webhook_url == "https://example.bitrix24.com/rest/1/token/"
     assert settings.admin_emails == ("env-admin@example.com",)
     assert settings.auto_approved_domains == ("agency.test",)

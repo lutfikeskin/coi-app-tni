@@ -13,6 +13,7 @@ from core.database import Base, Policy, create_engine
 from core.platform import AppRuntime, RuntimeSettings
 from core.services import UsageService
 from core.telemetry import TelemetryService
+from integrations.bitrix import BitrixPremiumImportService
 
 
 def test_runtime_settings_parse_env_values():
@@ -20,6 +21,7 @@ def test_runtime_settings_parse_env_values():
         {
             "GEMINI_API_KEY": " key ",
             "GMAIL_TOKEN_ENCRYPTION_KEY": " secret ",
+            "BITRIX_WEBHOOK_URL": " https://example.bitrix24.com/rest/1/token/ ",
             "ADMIN_EMAILS": "a@example.com, b@example.com ,,",
             "AUTO_APPROVED_DOMAINS": "example.com,agency.test",
             "AUDIT_RETENTION_DAYS": "14",
@@ -29,6 +31,7 @@ def test_runtime_settings_parse_env_values():
 
     assert settings.gemini_api_key == "key"
     assert settings.gmail_token_encryption_key == "secret"
+    assert settings.bitrix_webhook_url == "https://example.bitrix24.com/rest/1/token/"
     assert settings.admin_emails == ("a@example.com", "b@example.com")
     assert settings.auto_approved_domains == ("example.com", "agency.test")
     assert settings.audit_retention_days == 14
@@ -79,3 +82,19 @@ def test_runtime_service_factories(mock_db_session):
     assert isinstance(runtime.audit(mock_db_session), AuditService)
     assert isinstance(runtime.telemetry(mock_db_session), TelemetryService)
     assert isinstance(runtime.usage(mock_db_session), UsageService)
+    assert isinstance(runtime.bitrix_premium_import(mock_db_session), BitrixPremiumImportService)
+
+
+def test_runtime_bitrix_client_prefers_settings_over_session_override():
+    settings = RuntimeSettings.from_env(
+        {"BITRIX_WEBHOOK_URL": "https://configured.example/rest/1/token/"}
+    )
+    runtime = AppRuntime(settings=settings)
+    client = runtime.bitrix_client(session_override="https://session.example/rest/1/token/")
+    assert client.webhook_url == "https://configured.example/rest/1/token"
+
+
+def test_runtime_bitrix_client_uses_session_override_when_unconfigured():
+    runtime = AppRuntime(settings=RuntimeSettings())
+    client = runtime.bitrix_client(session_override="https://session.example/rest/1/token/")
+    assert client.webhook_url == "https://session.example/rest/1/token"

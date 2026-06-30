@@ -39,6 +39,7 @@ from views.telemetry import page_telemetry
 from views.settings_backup import render_unified_backup_section
 from views.admin_users import render_user_approval_section
 from views.audit_log import page_audit_log
+from views.bitrix_premiums import page_bitrix_premiums
 
 st.set_page_config(
     page_title="Insurance Doc Intelligence", 
@@ -562,8 +563,8 @@ with st.sidebar:
     MENU_OPTIONS = ["Dashboard", "Process Policies", "Database", "Create COI"]
     MENU_ICONS = ["house-fill", "cloud-arrow-up-fill", "database-fill", "file-earmark-pdf-fill"]
     if is_current_admin:
-        MENU_OPTIONS.extend(["Telemetry", "Audit Log"])
-        MENU_ICONS.extend(["bar-chart-line-fill", "journal-text"])
+        MENU_OPTIONS.extend(["Bitrix Premiums", "Telemetry", "Audit Log"])
+        MENU_ICONS.extend(["currency-dollar", "bar-chart-line-fill", "journal-text"])
     manual_nav = None
     if st.session_state.get("nav_request"):
         req = st.session_state.pop("nav_request", None)
@@ -677,6 +678,8 @@ elif selected == "Database":
     page_database(app_runtime)
 elif selected == "Create COI":
     page_create_coi(app_runtime)
+elif selected == "Bitrix Premiums":
+    page_bitrix_premiums(app_runtime)
 elif selected == "Telemetry":
     page_telemetry()
 elif selected == "Audit Log":
