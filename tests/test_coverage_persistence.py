@@ -1,5 +1,7 @@
 """Tests for coverage dict ↔ ORM persistence helpers."""
 
+import math
+
 from core.coverage_persistence import (
     append_coverage_from_dict,
     clone_coverage_row,
@@ -32,6 +34,25 @@ def test_append_coverage_from_dict_persists_limit_descriptor():
         {},
     )
     assert policy.coverages[0].limit_descriptor == "Included"
+
+
+def test_append_coverage_from_dict_treats_nan_limits_as_missing():
+    policy = Policy(policy_number="P-1")
+    policy.coverages = []
+
+    append_coverage_from_dict(
+        policy,
+        {
+            "coverage_code": "AUTO_LIAB_CSL",
+            "family": "auto_liability",
+            "limits": {"combined_single_limit": float("nan")},
+            "deductible": math.nan,
+        },
+        {},
+    )
+
+    assert policy.coverages[0].combined_single_limit is None
+    assert policy.coverages[0].deductible is None
 
 
 def test_clone_coverage_row_preserves_limit_descriptor():

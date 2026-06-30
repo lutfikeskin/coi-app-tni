@@ -1,10 +1,32 @@
 from __future__ import annotations
 
 from typing import Any, Optional
+import math
 import re
 
 from core.coverage_ontology import COVERAGE_REGISTRY
 from core.logger import logger
+
+_SLASH_LIMIT_RE = re.compile(
+    r"\$?\s*([0-9][0-9,]*(?:\.\d+)?)\s*/\s*\$?\s*([0-9][0-9,]*(?:\.\d+)?)"
+)
+
+
+def is_slash_limit_value(value: Any) -> bool:
+    """Return True when value looks like a two-part slash limit (e.g. $500,000/$1,000,000)."""
+    if value is None:
+        return False
+    return bool(_SLASH_LIMIT_RE.search(str(value).strip()))
+
+
+def parse_slash_limits(value: Any) -> tuple[Optional[int], Optional[int]]:
+    """Parse slash shorthand into (left_amount, right_amount), usually occurrence/aggregate."""
+    if value is None:
+        return None, None
+    match = _SLASH_LIMIT_RE.search(str(value))
+    if not match:
+        return None, None
+    return coerce_limit_int(match.group(1)), coerce_limit_int(match.group(2))
 
 
 def coerce_limit_int(value: Any) -> Optional[int]:
@@ -19,11 +41,15 @@ def _to_int(value: Any) -> Optional[int]:
     if isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
+        if isinstance(value, float) and not math.isfinite(value):
+            return None
         return int(value)
     if not isinstance(value, str):
         return None
     s = value.strip().lower()
     if not s:
+        return None
+    if is_slash_limit_value(s):
         return None
     mult = 1
     if s.endswith("b"):

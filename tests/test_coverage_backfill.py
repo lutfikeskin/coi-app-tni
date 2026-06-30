@@ -88,3 +88,36 @@ def test_apply_flat_limit_edits_preserves_unrelated_coverage_rows():
     assert codes == {"HNOA", "AUTO_LIAB_CSL"}
     hnoa = next(row for row in merged if row["coverage_code"] == "HNOA")
     assert hnoa["limits"]["per_occurrence"] == 1000000
+
+
+def test_synthesize_general_liability_rows_for_commercial_auto_package_section():
+    cb = _load_coverage_backfill()
+    rows = cb.synthesize_missing_coverages(
+        [],
+        {
+            "general_liability_limit": "$500,000",
+            "gl_general_aggregate": "$1,000,000",
+            "gl_products_completed_operations_aggregate": "$1,000,000",
+        },
+        "commercial_auto",
+    )
+
+    by_code = {row["coverage_code"]: row for row in rows}
+    assert by_code["GL_OCCURRENCE"]["limits"] == {"per_occurrence": 500000}
+    assert by_code["GL_OCCURRENCE"]["limit_structure"] == "per_occurrence"
+    assert by_code["GL_AGGREGATE"]["limits"] == {"aggregate": 1000000}
+    assert by_code["GL_AGGREGATE"]["limit_structure"] == "aggregate"
+    assert by_code["GL_PRODUCTS_COMP_OPS"]["limits"] == {"aggregate": 1000000}
+
+
+def test_synthesize_general_liability_slash_limit_splits_occurrence_and_aggregate():
+    cb = _load_coverage_backfill()
+    rows = cb.synthesize_missing_coverages(
+        [],
+        {"general_liability_limit": "$500,000/$1,000,000"},
+        "commercial_auto",
+    )
+
+    by_code = {row["coverage_code"]: row for row in rows}
+    assert by_code["GL_OCCURRENCE"]["limits"] == {"per_occurrence": 500000}
+    assert by_code["GL_AGGREGATE"]["limits"] == {"aggregate": 1000000}

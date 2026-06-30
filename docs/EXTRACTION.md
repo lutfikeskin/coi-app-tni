@@ -93,9 +93,13 @@ For full-policy extractions, `GeminiExtractionPipeline` collects local PDF text 
 
 `coverage_text_candidates.py` is a stricter deterministic repair layer used during full-policy assembly. It parses explicit local PDF text for high-confidence cases such as UM/UIM CSL rows, sole-vehicle COMP/COLL deductibles, and rental per-day limits. Candidate rows must validate through `core.coverage_ontology.validate_coverage()` before they are appended or used to replace an incorrect limit. All candidate decisions are recorded under `extraction_audit.coverage_text_candidates`.
 
+`gl_flat_limits.py` repairs explicit Commercial General Liability section limits from local PDF text during full-policy assembly. It populates canonical flat `policy.gl_*` fields (occurrence, general aggregate, products/completed-ops aggregate) that `coverage_backfill.py` then synthesizes into `coverages[]`. Audit entries land in `extraction_audit.general_liability_text_limits`. LLM schema flat `general_liability_limit` remains a fallback; aggregate limits are intentionally owned by text repair + backfill rather than the Gemini declarations schema.
+
+Slash-limit strings such as `$500,000/$1,000,000` are parsed once in `core/coverage_normalization.parse_slash_limits()`; `coerce_limit_int()` rejects them rather than coercing the left side only.
+
 ## Cache versioning
 
-Local extraction cache keys include `CACHE_VERSION` from `cache_version.py`, derived from all prompt and schema variants **plus** a hash of orchestration/assembly/normalization/audit modules (`pipeline.py`, `extraction_assembly.py`, `coverage_registry_minify.py`, `coverage_signal_audit.py`, `coverage_text_candidates.py`, `coverage_backfill.py`, `core/coverage_extraction_vocabulary.py`, `core/coverage_normalization.py`, `core/policy_limits.py`, `core/extraction_canonical.py`). Changing prompts, schemas, prompt vocabulary, or post-assembly canonicalization invalidates cached results automatically.
+Local extraction cache keys include `CACHE_VERSION` from `cache_version.py`, derived from all prompt and schema variants **plus** a hash of orchestration/assembly/normalization/audit modules (`pipeline.py`, `extraction_assembly.py`, `coverage_registry_minify.py`, `coverage_signal_audit.py`, `coverage_text_candidates.py`, `gl_flat_limits.py`, `coverage_backfill.py`, `core/coverage_extraction_vocabulary.py`, `core/coverage_normalization.py`, `core/policy_limits.py`, `core/extraction_canonical.py`). Changing prompts, schemas, prompt vocabulary, or post-assembly canonicalization invalidates cached results automatically.
 
 ## Known follow-up
 

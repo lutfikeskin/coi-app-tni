@@ -23,9 +23,21 @@ EXISTING_POLICY_STATUSES = frozenset({
     "exact_number_carrier_conflict",
 })
 
+
+def _derive_legacy_gl_flat_fields(policy: dict) -> None:
+    """Copy canonical gl_* flat fields into legacy keys when absent."""
+    gl_occurrence = (policy.get("gl_occurrence_limit") or "").strip()
+    if gl_occurrence and not (policy.get("general_liability_limit") or "").strip():
+        policy["general_liability_limit"] = gl_occurrence
+    gl_aggregate = (policy.get("gl_general_aggregate") or "").strip()
+    if gl_aggregate and not (policy.get("general_liability_aggregate") or "").strip():
+        policy["general_liability_aggregate"] = gl_aggregate
+
+
 def reconcile_flat_limits_into_coverages(extraction_result: dict) -> None:
     """Merge editable flat limit fields into coverages[]; strip non-authoritative flags."""
     policy = extraction_result.setdefault("policy", {})
+    _derive_legacy_gl_flat_fields(policy)
     classification = extraction_result.get("classification") or {}
     flat = {key: policy.get(key) for key in FLAT_LIMIT_POLICY_KEYS}
     policy_type = policy.get("policy_type") or classification.get("policy_type")

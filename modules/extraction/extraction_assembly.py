@@ -27,6 +27,7 @@ from .coverage_text_candidates import (
     apply_coverage_text_candidates,
     extract_coverage_text_candidates,
 )
+from .gl_flat_limits import extract_general_liability_flat_limits
 
 
 def apply_auto_liability_rules(coverages, policy_type):
@@ -175,6 +176,17 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
     # the same data. Skipped for coi_summary because per-policy backfill
     # happens later in the save flow (one shared coverages[] vs many policies).
     if ctx.usage_metadata.get("policy_data_source") != "coi_summary":
+        gl_repairs = extract_general_liability_flat_limits(
+            processor,
+            ctx.policy_type,
+        )
+        gl_audit = gl_repairs.pop("_audit", None)
+        for key, value in gl_repairs.items():
+            if value and not final["policy"].get(key):
+                final["policy"][key] = value
+        if gl_audit:
+            final["extraction_audit"]["general_liability_text_limits"] = gl_audit
+
         synthesized = synthesize_missing_coverages(
             existing=final["coverages"],
             flat=final["policy"],

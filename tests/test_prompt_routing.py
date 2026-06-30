@@ -5,6 +5,7 @@ from modules.extraction.document_routing import (
 )
 from modules.extraction.extraction_response import normalize_coi_result
 from modules.extraction.prompts import get_extract_all_prompt, get_extract_coi_prompt
+from modules.extraction.schemas import COMPLETE_POLICY_SCHEMA
 
 
 class _StubProcessor:
@@ -116,6 +117,11 @@ def test_full_policy_prompt_scopes_general_liability_instructions():
     assert "--- LIABILITY POLICY DETAILS ---" in prompt
     assert "Extract vehicles/drivers only when a schedule is actually present" in prompt
     assert "covered auto designation symbols" not in prompt
+
+
+def test_full_policy_schema_allows_general_liability_limit_requested_by_prompt():
+    policy_props = COMPLETE_POLICY_SCHEMA["properties"]["policy"]["properties"]
+    assert "general_liability_limit" in policy_props
 
 
 def test_coi_prompt_keeps_compact_producer_and_underwriter_rules():

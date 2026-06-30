@@ -56,6 +56,12 @@ def _money_value(text: str) -> int | None:
     return coerce_limit_int(match.group(1))
 
 
+def _money_display(amount: int | None) -> str | None:
+    if amount is None:
+        return None
+    return f"${amount:,}"
+
+
 def _candidate(
     *,
     coverage_code: str,

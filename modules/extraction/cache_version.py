@@ -32,6 +32,7 @@ _ASSEMBLY_HASH_FILES = (
     Path(__file__).resolve().parent / "coverage_registry_minify.py",
     Path(__file__).resolve().parent / "coverage_signal_audit.py",
     Path(__file__).resolve().parent / "coverage_text_candidates.py",
+    Path(__file__).resolve().parent / "gl_flat_limits.py",
     Path(__file__).resolve().parent / "coverage_backfill.py",
     _REPO_ROOT / "core" / "coverage_extraction_vocabulary.py",
     _REPO_ROOT / "core" / "coverage_normalization.py",

@@ -139,6 +139,36 @@ def test_resolve_general_liability_occurrence_formats_coi_amount_without_suffix(
     assert formatted["has_general_liability"] is True
 
 
+def test_resolve_general_liability_aggregate_fields_for_review_ui():
+    coverages = [
+        {
+            "coverage_code": "GL_OCCURRENCE",
+            "family": "general_liability",
+            "limits": {"per_occurrence": 500000},
+            "limit_structure": "per_occurrence",
+        },
+        {
+            "coverage_code": "GL_AGGREGATE",
+            "family": "general_liability",
+            "limits": {"aggregate": 1000000},
+            "limit_structure": "aggregate",
+        },
+        {
+            "coverage_code": "GL_PRODUCTS_COMP_OPS",
+            "family": "general_liability",
+            "limits": {"aggregate": 1000000},
+            "limit_structure": "aggregate",
+        },
+    ]
+
+    formatted = format_policy_limits(resolve_limits_from_coverages(coverages))
+
+    assert formatted["general_liability_limit"] == "$500,000 Occ"
+    assert formatted["gl_occurrence_limit"] == "$500,000"
+    assert formatted["gl_general_aggregate"] == "$1,000,000"
+    assert formatted["gl_products_completed_operations_aggregate"] == "$1,000,000"
+
+
 def test_derive_coverage_flags_from_families():
     from core.policy_limits import derive_coverage_flags
 

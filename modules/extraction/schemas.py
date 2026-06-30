@@ -91,6 +91,7 @@ _BASE_DECLARATIONS_REQUIRED = [
 _COMMERCIAL_DECLARATIONS_EXTRAS = {
     "liability_limit": _nstr(),
     "liability_limit_confidence": _CONF,
+    "general_liability_limit": _nstr(),
     "cargo_limit": _nstr(),
     "cargo_limit_confidence": _CONF,
     "mcs90_noted": _nstr("yes if MCS-90 endorsement mentioned; else null."),

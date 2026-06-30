@@ -29,6 +29,9 @@ from core.display_format import (
 FLAT_LIMIT_POLICY_KEYS = (
     "liability_limit",
     "general_liability_limit",
+    "gl_occurrence_limit",
+    "gl_general_aggregate",
+    "gl_products_completed_operations_aggregate",
     "cargo_limit",
     "cargo_deductible",
     "um_uim_limit",
@@ -65,6 +68,8 @@ class PolicyLimitView:
     cargo: LimitSlot = field(default_factory=LimitSlot)
     cargo_deductible: LimitSlot = field(default_factory=LimitSlot)
     general_liability: LimitSlot = field(default_factory=LimitSlot)
+    gl_general_aggregate: LimitSlot = field(default_factory=LimitSlot)
+    gl_products_completed_operations: LimitSlot = field(default_factory=LimitSlot)
     um_uim: LimitSlot = field(default_factory=LimitSlot)
     med_pay: LimitSlot = field(default_factory=LimitSlot)
     pip: LimitSlot = field(default_factory=LimitSlot)
@@ -111,6 +116,12 @@ def resolve_policy_limits(policy: Any) -> PolicyLimitView:
             amount=gl_struct.get("value"),
             structured=gl_struct,
         )
+    gl_aggregate = _best_coverage_limit(covs, "GL_AGGREGATE", "aggregate")
+    if gl_aggregate is not None:
+        view.gl_general_aggregate = LimitSlot(amount=gl_aggregate)
+    products_aggregate = _best_coverage_limit(covs, "GL_PRODUCTS_COMP_OPS", "aggregate")
+    if products_aggregate is not None:
+        view.gl_products_completed_operations = LimitSlot(amount=products_aggregate)
 
     cargo_struct = summarize_cargo(covs)
     if cargo_struct:
@@ -147,6 +158,18 @@ def resolve_policy_limits(policy: Any) -> PolicyLimitView:
             view.coll_deductible = LimitSlot(descriptor="Exists")
 
     return view
+
+
+def _best_coverage_limit(covs: list[dict], coverage_code: str, limit_key: str) -> int | None:
+    values: list[int] = []
+    for coverage in covs:
+        if coverage.get("coverage_code") != coverage_code:
+            continue
+        limits = coverage.get("limits") or {}
+        amount = coerce_limit_int(limits.get(limit_key))
+        if amount is not None:
+            values.append(amount)
+    return max(values) if values else None
 
 
 def derive_coverage_flags(policy) -> None:
@@ -186,6 +209,16 @@ def format_policy_limits(view: PolicyLimitView) -> dict[str, str | bool]:
         gl_occurrence_text = format_currency(view.general_liability.structured["value"])
     elif view.general_liability.amount is not None:
         gl_occurrence_text = format_currency(view.general_liability.amount)
+    gl_aggregate_text = (
+        format_currency(view.gl_general_aggregate.amount)
+        if view.gl_general_aggregate.amount is not None
+        else ""
+    )
+    gl_products_text = (
+        format_currency(view.gl_products_completed_operations.amount)
+        if view.gl_products_completed_operations.amount is not None
+        else ""
+    )
 
     cargo_text = format_currency(view.cargo.amount) if view.cargo.amount is not None else ""
     cargo_ded_text = format_deductible(view.cargo_deductible.deductible) if view.cargo_deductible.deductible is not None else ""
@@ -212,6 +245,8 @@ def format_policy_limits(view: PolicyLimitView) -> dict[str, str | bool]:
         "liability_limit": auto_text or "",
         "general_liability_limit": gl_text or "",
         "gl_occurrence_limit": gl_occurrence_text or "",
+        "gl_general_aggregate": gl_aggregate_text,
+        "gl_products_completed_operations_aggregate": gl_products_text,
         "cargo_limit": cargo_text,
         "cargo_deductible": cargo_ded_text,
         "um_uim_limit": um_text,

@@ -2,10 +2,11 @@
 
 import re
 
-from core.coverage_normalization import coerce_limit_int
+from core.coverage_normalization import coerce_limit_int, parse_slash_limits
 
 _AUTO_LIAB_CODES = frozenset({"AUTO_LIAB_BI", "AUTO_LIAB_CSL", "AUTO_LIAB_PD"})
 _UM_CODES = frozenset({"UM_BI", "UM_CSL", "UM_PD", "UIM_BI", "UIM_CSL", "UIM_PD"})
+_GL_CODES = frozenset({"GL_OCCURRENCE", "GL_AGGREGATE", "GL_PRODUCTS_COMP_OPS"})
 
 
 def _parse_split_liability(value, *, bi_code: str = "AUTO_LIAB_BI", pd_code: str = "AUTO_LIAB_PD", source: str = "policy.liability_limit") -> list[dict]:
@@ -178,17 +179,49 @@ def _derive_flat_targets(existing: list, flat: dict, policy_type: str, *, skip_e
                 "_backfill_source": "policy.coll_deductible",
             })
 
-    gl_eligible = policy_type in ("general_liability", "commercial_package", "bop") or (
-        policy_type == "commercial_auto" and flat.get("general_liability_limit")
+    raw_gl_occ = flat.get("gl_occurrence_limit") or flat.get("general_liability_limit")
+    slash_occurrence, slash_aggregate = parse_slash_limits(raw_gl_occ)
+    raw_gl_aggregate = flat.get("gl_general_aggregate") or flat.get("general_liability_aggregate")
+    raw_gl_products = flat.get("gl_products_completed_operations_aggregate")
+    gl_eligible = (
+        policy_type in ("general_liability", "commercial_package", "bop")
+        or (
+            policy_type == "commercial_auto"
+            and bool(raw_gl_occ or raw_gl_aggregate or raw_gl_products)
+        )
+        or bool(_GL_CODES.intersection(have_codes))
     )
     if gl_eligible and "GL_OCCURRENCE" not in have_codes:
-        amt = coerce_limit_int(flat.get("general_liability_limit"))
+        amt = slash_occurrence or coerce_limit_int(raw_gl_occ)
         if amt:
             out.append({
                 "coverage_code": "GL_OCCURRENCE",
                 "family": "general_liability",
                 "limits": {"per_occurrence": amt},
+                "limit_structure": "per_occurrence",
                 "_backfill_source": "policy.general_liability_limit",
+            })
+
+    if gl_eligible and "GL_AGGREGATE" not in have_codes:
+        amt = coerce_limit_int(raw_gl_aggregate) or slash_aggregate
+        if amt:
+            out.append({
+                "coverage_code": "GL_AGGREGATE",
+                "family": "general_liability",
+                "limits": {"aggregate": amt},
+                "limit_structure": "aggregate",
+                "_backfill_source": "policy.gl_general_aggregate",
+            })
+
+    if gl_eligible and "GL_PRODUCTS_COMP_OPS" not in have_codes:
+        amt = coerce_limit_int(raw_gl_products)
+        if amt:
+            out.append({
+                "coverage_code": "GL_PRODUCTS_COMP_OPS",
+                "family": "general_liability",
+                "limits": {"aggregate": amt},
+                "limit_structure": "aggregate",
+                "_backfill_source": "policy.gl_products_completed_operations_aggregate",
             })
 
     return out

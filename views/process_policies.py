@@ -18,6 +18,7 @@ from core.customer_resolver import CustomerResolver
 from core.extraction_service import ExtractionService
 from modules.extraction.pipeline import POLICY_TYPE_ENUM
 from core.policy_limits import format_policy_limits, resolve_limits_from_coverages
+from views.process_policy_limit_fields import render_limit_fields
 from utils.naic_utils import resolve_review_naic
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from streamlit_pdf_viewer import pdf_viewer
@@ -1238,22 +1239,18 @@ def page_process_policies(api_key, app_runtime):
                 resolve_limits_from_coverages(current_item["data"].get("coverages", []))
             )
             st.divider()
-            r_liab = st.text_input(
-                _confidence_label("Auto Liability Limit", "liability_limit", confidence_map),
-                value=limit_display.get("liability_limit") or p.get("liability_limit", ""),
+            limit_values = render_limit_fields(
+                p=p,
+                limit_display=limit_display,
+                confidence_map=confidence_map,
+                confidence_label_fn=_confidence_label,
             )
-            r_gl_limit = st.text_input(
-                "GL Limit",
-                value=limit_display.get("general_liability_limit") or p.get("general_liability_limit", ""),
-            )
-            r_cargo = st.text_input(
-                _confidence_label("Cargo Limit", "cargo_limit", confidence_map),
-                value=limit_display.get("cargo_limit") or p.get("cargo_limit", ""),
-            )
-            r_cargo_ded = st.text_input(
-                "Cargo Ded",
-                value=limit_display.get("cargo_deductible") or p.get("cargo_deductible", ""),
-            )
+            r_liab = limit_values["liability_limit"]
+            r_cargo = limit_values["cargo_limit"]
+            r_cargo_ded = limit_values["cargo_deductible"]
+            r_gl_occurrence = limit_values["gl_occurrence_limit"]
+            r_gl_aggregate = limit_values["gl_general_aggregate"]
+            r_gl_products = limit_values["gl_products_completed_operations_aggregate"]
             
             st.markdown("##### Additional Coverages")
             rc1, rc2, rc3, rc4, rc5 = st.columns(5)
@@ -1507,7 +1504,9 @@ def page_process_policies(api_key, app_runtime):
                     "insured_state_code": r_ins_state,
                     "insured_zip": r_ins_zip,
                     "liability_limit": r_liab,
-                    "general_liability_limit": r_gl_limit,
+                    "gl_occurrence_limit": r_gl_occurrence,
+                    "gl_general_aggregate": r_gl_aggregate,
+                    "gl_products_completed_operations_aggregate": r_gl_products,
                     "cargo_limit": r_cargo,
                     "cargo_deductible": r_cargo_ded,
                     "um_uim_limit": r_um,
