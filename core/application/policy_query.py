@@ -21,7 +21,7 @@ from core.application.policy_service_support import (
 )
 from core.application.usage_service import UsageService
 from core.audit import AuditActor
-from core.database import Customer, CustomerEntity, Policy, PolicyRelationship
+from core.database import Account, Customer, CustomerEntity, Party, PartyAlias, Policy, PolicyRelationship
 from core.duplicate_detection import DuplicateDetectionService
 from core.history_service import HistoryService
 from utils.naic_utils import normalize_policy_naic_fields
@@ -132,6 +132,14 @@ class PolicyQueryService:
                 or_(
                     Customer.full_name.ilike(t),
                     Customer.entities.any(CustomerEntity.entity_name.ilike(t)),
+                    Customer.account.has(Account.display_name.ilike(t)),
+                    Customer.party.has(
+                        or_(
+                            Party.legal_name.ilike(t),
+                            Party.display_name.ilike(t),
+                            Party.aliases.any(PartyAlias.alias_text.ilike(t)),
+                        )
+                    ),
                 )
             )
         if orphan_filter == "active":
@@ -154,6 +162,8 @@ class PolicyQueryService:
             q = q.options(
                 selectinload(Customer.policies),
                 selectinload(Customer.entities),
+                selectinload(Customer.account),
+                selectinload(Customer.party).selectinload(Party.aliases),
             )
         return (
             q.order_by(Customer.full_name)

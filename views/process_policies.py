@@ -10,6 +10,7 @@ from core.application.policy_review import PolicyReviewPreview, PolicyReviewServ
 from core.application.policy_service_support import compute_completeness_score
 from core.database import get_session, Policy, Vehicle, Driver, Coverage, AdditionalInterest, Customer
 from core.customer_resolver import CustomerResolver
+from core.insured_entity import is_organization_name
 from core.policy_limits import format_policy_limits, resolve_limits_from_coverages
 from views.process_policy_limit_fields import render_limit_fields
 from utils.naic_utils import resolve_review_naic
@@ -954,10 +955,28 @@ def page_process_policies(api_key, app_runtime):
                 else:
                     st.info("🆕 New customer will be created")
                     if policy_type != "personal_auto":
+                        business_name = (p.get("business_name") or "").strip()
+                        org_insured = is_organization_name(r_ins_name) or is_organization_name(business_name)
                         if embedded_owner:
                             st.success(f"Owner detected from DBA: **{embedded_owner['owner_name']}**")
                             st.caption("The full insured/DBA name will be saved as a business entity.")
                             st.session_state[owner_storage_key] = ""
+                        elif org_insured:
+                            display_name = r_ins_name.strip() or business_name
+                            st.success(f"Organization named insured: **{display_name}**")
+                            st.caption(
+                                "This commercial account will be saved under the organization name. "
+                                "Owner / principal is optional."
+                            )
+                            owner_name = st.text_input(
+                                "Owner / Principal Name (optional)",
+                                placeholder="e.g. fleet contact or principal",
+                                key=owner_widget_key,
+                            )
+                            if owner_name.strip():
+                                st.session_state[owner_storage_key] = owner_name.strip()
+                            else:
+                                st.session_state[owner_storage_key] = ""
                         else:
                             st.markdown("**Commercial — who is the owner?**")
                             owner_name = st.text_input(

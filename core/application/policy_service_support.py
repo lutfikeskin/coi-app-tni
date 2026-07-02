@@ -49,6 +49,14 @@ def extract_field_confidences(policy_data: dict) -> dict | None:
     if not isinstance(policy_data, dict):
         return None
     confidences: dict[str, str] = {}
+    explicit = policy_data.get("field_confidences")
+    if isinstance(explicit, dict):
+        for field, raw_conf in explicit.items():
+            if not isinstance(field, str):
+                continue
+            conf = clean_text(raw_conf)
+            if conf in {"high", "medium", "low"}:
+                confidences[field] = conf
     for field in CRITICAL_CONFIDENCE_FIELDS:
         raw_conf = policy_data.get(f"{field}_confidence")
         conf = clean_text(raw_conf)

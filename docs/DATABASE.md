@@ -85,3 +85,79 @@ PDF bytes expire after `COI_DRAFT_PDF_RETENTION_DAYS` (30 by default), and opera
 `gmail_oauth_credentials` contains at most one Gmail compose authorization per app user. It stores the authorized Google identity, granted scopes, lifecycle state, and only a Fernet-encrypted refresh token. Access tokens, ID tokens, client secrets, authorization codes, and raw credential payloads are never stored. Definite `invalid_grant` responses invalidate the row; transient transport/provider failures leave it connected. Normal logout preserves the row and explicit disconnect revokes and deletes it.
 
 Unified backup generation copies and compacts the SQLite database after deleting every `gmail_oauth_credentials` row from the temporary copy. Credential rows are therefore never downloadable or imported. The live database and `GMAIL_TOKEN_ENCRYPTION_KEY` must be protected through deployment-level secret and database controls.
+
+## Enterprise identity (party / account)
+
+Commercial and personal insureds are bridged from the legacy `customers` table into normalized identity tables:
+
+| Table | Role |
+|-------|------|
+| `parties` | Legal or natural person (organization vs personal) |
+| `party_aliases` | DBA, owner name, search aliases |
+| `accounts` | Book-of-business account anchor |
+| `account_party_roles` | Party roles on an account (named insured, owner, etc.) |
+
+Legacy `customers.party_id` and `customers.account_id` bridge to the new model. `policies.account_id` links policies to accounts. `IdentityService` (`core/application/identity_service.py`) dual-writes on extraction save via `policy_persistence._sync_identity_bridge()`.
+
+Backfill existing rows:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\backfill_party_account_from_customers.py --db insurance_data.db
+.\.venv\Scripts\python.exe scripts\backfill_party_account_from_customers.py --db insurance_data.db --apply
+```
+
+Customer search in the Policy Database tab includes account and party alias matches.
+
+## Policy lifecycle (master / term)
+
+| Table | Role |
+|-------|------|
+| `policy_masters` | Stable policy identity (number + carrier) across renewals |
+| `policy_terms` | Effective/expiration window for a master |
+
+`policies.policy_master_id` and `policies.policy_term_id` bridge legacy rows. `PolicyLifecycleService` ensures master/term rows on save. Renewal terms use `create_renewal_term()`.
+
+Backfill:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\backfill_policy_master_term.py --db insurance_data.db --apply
+```
+
+## Document provenance
+
+| Table | Role |
+|-------|------|
+| `documents` | Source document metadata (hash, type, channel) |
+| `extracted_fields` | Per-field raw/normalized values and confidence |
+
+Written on extraction save by `DocumentProvenanceService` after policy flush. Dates are stored as ISO strings in JSON columns.
+
+## Policy transactions
+
+| Table | Role |
+|-------|------|
+| `policy_transactions` | Issuance, endorsement, cancellation ledger per term |
+| `policy_links` | Cross-policy relationships |
+
+New policy saves record an `issuance` transaction. Endorsement saves record `endorsement`. Backfill from legacy endorsements:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\backfill_policy_transactions.py --db insurance_data.db --apply
+```
+
+## PostgreSQL cutover
+
+Production Streamlit remains on SQLite until cutover. Local/staging Postgres uses `DATABASE_URL` (see [`docs/POSTGRES.md`](POSTGRES.md)).
+
+**Cutover runbook (staging or future production):**
+
+1. Export SQLite backup from Settings.
+2. Set `DATABASE_URL` to the target Postgres instance.
+3. `alembic upgrade head`
+4. `python scripts/migrate_sqlite_to_postgres.py --sqlite insurance_data.db`
+5. `python scripts/reconcile_sqlite_postgres.py --sqlite insurance_data.db --json` — expect 0 critical mismatches.
+6. Run full pytest suite; run `pytest tests/test_postgres_integration.py -m postgres`.
+7. Smoke: upload policy, save, create COI, backup export.
+8. Keep SQLite file for one week before decommissioning.
+
+Unset `DATABASE_URL` to roll back to SQLite.

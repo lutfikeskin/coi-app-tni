@@ -24,12 +24,12 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from core.database import Base
 # Import all models to register them with Base.metadata
-from core.history_model import PolicyHistory 
+from core.history_model import PolicyHistory
+from core.db_config import resolve_database_url
 
 target_metadata = Base.metadata
 
-# Override URL to use local file
-config.set_main_option("sqlalchemy.url", "sqlite:///insurance_data.db")
+config.set_main_option("sqlalchemy.url", resolve_database_url())
 
 # other values from the config, defined by the needs of env.py,
 # can be acquired:
@@ -78,7 +78,7 @@ def run_migrations_online() -> None:
         context.configure(
             connection=connection, 
             target_metadata=target_metadata,
-            render_as_batch=True  # ENABLE BATCH MODE FOR SQLITE
+            render_as_batch=connection.dialect.name == "sqlite",
         )
 
         with context.begin_transaction():

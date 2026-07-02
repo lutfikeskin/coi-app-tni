@@ -29,11 +29,18 @@ from core.application.policy_service_support import (
 )
 from core.audit import AuditActor, AuditService
 from core.coverage_persistence import append_coverage_from_dict, clone_coverage_row, norm_vin
+from core.application.document_provenance import DocumentProvenanceService
+from core.application.identity_service import IdentityService
+from core.application.policy_lifecycle import PolicyLifecycleService
+from core.application.policy_transactions import PolicyTransactionService
 from core.customer_resolver import CustomerResolver
 from core.database import (
     AdditionalInterest,
+    Account,
     Customer,
     Driver,
+    Party,
+    PartyAlias,
     Policy,
     PolicyEndorsement,
     PolicyRelationship,
@@ -82,6 +89,107 @@ class PolicyPersistenceService:
     def compute_completeness_score(cls, policy_data, document_type):
         return compute_completeness_score(policy_data, document_type)
 
+    def _insured_name_from_payload(self, policy: Policy, extraction_result: dict) -> str:
+        policy_block = extraction_result.get("policy") or {}
+        return (policy.insured_name or policy_block.get("insured_name") or "").strip()
+
+    def _business_name_from_payload(self, policy: Policy, extraction_result: dict) -> str:
+        policy_block = extraction_result.get("policy") or {}
+        return (policy.business_name or policy_block.get("business_name") or "").strip()
+
+    def _link_customer_from_extraction(
+        self,
+        policy: Policy,
+        extraction_result: dict,
+        *,
+        resolver: CustomerResolver,
+    ) -> tuple[bool, str | None]:
+        insured_name = self._insured_name_from_payload(policy, extraction_result)
+        if not insured_name:
+            return (
+                False,
+                "Cannot save policy without a named insured. Enter the insured name before saving.",
+            )
+
+        override_customer_id = extraction_result.get("_review_confirm_customer_id")
+        owner_name_override = (extraction_result.get("_review_commercial_owner_name") or "").strip()
+        business_name = self._business_name_from_payload(policy, extraction_result)
+
+        if override_customer_id:
+            customer = self.session.get(Customer, int(override_customer_id))
+            if customer:
+                policy.customer_id = customer.id
+                resolver.add_entity(
+                    customer,
+                    insured_name,
+                    resolver.entity_type_for_insured_name(insured_name),
+                    source="manual",
+                )
+            return True, None
+
+        resolution = resolver.resolve(extraction_result)
+        if resolution["confidence"] == "confirmed":
+            customer = resolution["customer"]
+            policy.customer_id = customer.id
+            resolver.add_entity(
+                customer,
+                insured_name,
+                resolver.entity_type_for_insured_name(insured_name),
+                source="extraction",
+            )
+            return True, None
+
+        if resolution["confidence"] == "suggested":
+            extraction_result["_customer_suggestion"] = {
+                "customer_id": resolution["customer"].id,
+                "reason": resolution["match_reason"],
+            }
+            return True, None
+
+        policy_type = (
+            policy.policy_type
+            or (extraction_result.get("classification") or {}).get("policy_type")
+            or ""
+        ).strip()
+        if policy_type == "personal_auto":
+            customer = resolver.create_customer(
+                full_name=insured_name,
+                entity_name=insured_name,
+                entity_type="personal",
+            )
+            policy.customer_id = customer.id
+            return True, None
+
+        customer = resolver.create_customer_for_commercial(
+            insured_name,
+            business_name=business_name,
+            owner_name_override=owner_name_override,
+        )
+        policy.customer_id = customer.id
+        return True, None
+
+    def _sync_identity_bridge(self, policy: Policy, extraction_result: dict) -> None:
+        if not policy.customer_id:
+            return
+        customer = self.session.get(Customer, policy.customer_id)
+        if not customer:
+            return
+        IdentityService(self.session).sync_after_customer_link(
+            policy,
+            extraction_result,
+            customer=customer,
+        )
+
+    def _sync_policy_lifecycle(self, policy: Policy) -> None:
+        PolicyLifecycleService(self.session).ensure_master_and_term(policy)
+
+    def _sync_document_provenance(self, policy: Policy, extraction_result: dict) -> None:
+        DocumentProvenanceService(self.session).persist_extraction_document(
+            policy,
+            extraction_result,
+            source_channel="extraction",
+        )
+
     def _save_single_extraction_payload(self, extraction_result):
         new_policy = create_policy_instance(extraction_result)
         duplicate_result = self._queries.detect_duplicate_for_extraction(extraction_result, include_policy=True)
@@ -110,95 +218,22 @@ class PolicyPersistenceService:
             return self._handle_policy_update(existing, new_policy, extraction_result)
 
         resolver = CustomerResolver(self.session)
+        ok, error_message = self._link_customer_from_extraction(
+            new_policy,
+            extraction_result,
+            resolver=resolver,
+        )
+        if not ok:
+            return False, error_message
+
+        if new_policy.customer_id:
+            self._sync_identity_bridge(new_policy, extraction_result)
+        self._sync_policy_lifecycle(new_policy)
+
         self.session.add(new_policy)
         self.session.flush()
-        override_customer_id = extraction_result.get("_review_confirm_customer_id")
-        owner_name_override = (extraction_result.get("_review_commercial_owner_name") or "").strip()
-
-        if override_customer_id:
-            customer = self.session.query(Customer).get(int(override_customer_id))
-            if customer:
-                new_policy.customer_id = customer.id
-                insured_name = (new_policy.insured_name or "").strip()
-                if insured_name:
-                    entity_type = (
-                        "business"
-                        if any(t in insured_name.lower() for t in ["llc", "inc", "corp", "ltd"])
-                        else "personal"
-                    )
-                    resolver.add_entity(customer, insured_name, entity_type, source="manual")
-                self.session.commit()
-                record_carrier_profile_if_high_confidence(extraction_result, new_policy)
-                self._record_policy_event(
-                    "policy_saved",
-                    policy=new_policy,
-                    metadata={
-                        "source": "override_customer",
-                        "vehicles": len(extraction_result.get("vehicles") or []),
-                        "drivers": len(extraction_result.get("drivers") or []),
-                        "coverages": len(extraction_result.get("coverages") or []),
-                    },
-                )
-                return True, "Saved successfully"
-
-        resolution = resolver.resolve(extraction_result)
-        if resolution["confidence"] == "confirmed":
-            customer = resolution["customer"]
-            new_policy.customer_id = customer.id
-            insured_name = (new_policy.insured_name or "").strip()
-            if insured_name:
-                entity_type = (
-                    "business"
-                    if any(t in insured_name.lower() for t in ["llc", "inc", "corp", "ltd"])
-                    else "personal"
-                )
-                resolver.add_entity(customer, insured_name, entity_type, source="extraction")
-        elif resolution["confidence"] == "suggested":
-            extraction_result["_customer_suggestion"] = {
-                "customer_id": resolution["customer"].id,
-                "reason": resolution["match_reason"],
-            }
-        else:
-            insured_name = (new_policy.insured_name or "").strip()
-            policy_type = (new_policy.policy_type or "").strip()
-            if insured_name:
-                if policy_type == "personal_auto":
-                    customer = resolver.create_customer(
-                        full_name=insured_name,
-                        entity_name=insured_name,
-                        entity_type="personal",
-                    )
-                    new_policy.customer_id = customer.id
-                else:
-                    if owner_name_override:
-                        customer = resolver.create_customer(
-                            full_name=owner_name_override,
-                            entity_name=insured_name,
-                            entity_type="business",
-                        )
-                        customer.needs_real_name_entry = False
-                        for ent in customer.entities:
-                            if ent.is_primary:
-                                ent.source = "manual"
-                                break
-                        new_policy.customer_id = customer.id
-                    else:
-                        embedded_owner = resolver.extract_embedded_owner_name(insured_name)
-                        if embedded_owner:
-                            customer = resolver.create_customer(
-                                full_name=embedded_owner["owner_name"],
-                                entity_name=embedded_owner["full_insured_name"],
-                                entity_type="business",
-                            )
-                            customer.needs_real_name_entry = False
-                        else:
-                            customer = resolver.create_customer(
-                                full_name=insured_name,
-                                entity_name=insured_name,
-                                entity_type="business",
-                            )
-                            customer.needs_real_name_entry = True
-                        new_policy.customer_id = customer.id
+        self._sync_document_provenance(new_policy, extraction_result)
+        PolicyTransactionService(self.session).record_issuance(new_policy)
 
         self.session.commit()
         record_carrier_profile_if_high_confidence(extraction_result, new_policy)
@@ -277,79 +312,17 @@ class PolicyPersistenceService:
                 )
 
         resolver = CustomerResolver(self.session)
-        override_customer_id = extraction_result.get("_review_confirm_customer_id")
-        owner_name_override = (extraction_result.get("_review_commercial_owner_name") or "").strip()
-        if override_customer_id:
-            customer = self.session.query(Customer).get(int(override_customer_id))
-            if customer:
-                existing.customer_id = customer.id
-                insured_name = (existing.insured_name or "").strip()
-                if insured_name:
-                    entity_type = (
-                        "business"
-                        if any(t in insured_name.lower() for t in ["llc", "inc", "corp", "ltd"])
-                        else "personal"
-                    )
-                    resolver.add_entity(customer, insured_name, entity_type, source="manual")
-        else:
-            resolution = resolver.resolve(extraction_result)
-            if resolution["confidence"] == "confirmed":
-                customer = resolution["customer"]
-                existing.customer_id = customer.id
-                insured_name = (existing.insured_name or "").strip()
-                if insured_name:
-                    entity_type = (
-                        "business"
-                        if any(t in insured_name.lower() for t in ["llc", "inc", "corp", "ltd"])
-                        else "personal"
-                    )
-                    resolver.add_entity(customer, insured_name, entity_type, source="extraction")
-            elif resolution["confidence"] == "suggested":
-                extraction_result["_customer_suggestion"] = {
-                    "customer_id": resolution["customer"].id,
-                    "reason": resolution["match_reason"],
-                }
-            else:
-                insured_name = (existing.insured_name or "").strip()
-                policy_type = (existing.policy_type or "").strip()
-                if insured_name:
-                    if policy_type == "personal_auto":
-                        customer = resolver.create_customer(
-                            full_name=insured_name,
-                            entity_name=insured_name,
-                            entity_type="personal",
-                        )
-                        existing.customer_id = customer.id
-                    else:
-                        if owner_name_override:
-                            customer = resolver.create_customer(
-                                full_name=owner_name_override,
-                                entity_name=insured_name,
-                                entity_type="business",
-                            )
-                            customer.needs_real_name_entry = False
-                            for ent in customer.entities:
-                                if ent.is_primary:
-                                    ent.source = "manual"
-                                    break
-                            existing.customer_id = customer.id
-                        else:
-                            embedded_owner = resolver.extract_embedded_owner_name(insured_name)
-                            if embedded_owner:
-                                customer = resolver.create_customer(
-                                    full_name=embedded_owner["owner_name"],
-                                    entity_name=embedded_owner["full_insured_name"],
-                                    entity_type="business",
-                                )
-                                customer.needs_real_name_entry = False
-                            else:
-                                customer = resolver.create_customer(
-                                    full_name=insured_name,
-                                    entity_name=insured_name,
-                                    entity_type="business",
-                                )
-                                customer.needs_real_name_entry = True
-                            existing.customer_id = customer.id
+        ok, error_message = self._link_customer_from_extraction(
+            existing,
+            extraction_result,
+            resolver=resolver,
+        )
+        if not ok:
+            return False, error_message
+
+        if existing.customer_id:
+            self._sync_identity_bridge(existing, extraction_result)
+        self._sync_policy_lifecycle(existing)
 
         update_type = classify_update(existing, new_policy)
         self.session.add(
@@ -362,6 +335,7 @@ class PolicyPersistenceService:
         )
 
         existing.updated_at = datetime.utcnow()
+        self._sync_document_provenance(existing, extraction_result)
         self.session.commit()
         record_carrier_profile_if_high_confidence(extraction_result, existing)
         self._record_policy_event(
@@ -416,6 +390,13 @@ class PolicyPersistenceService:
         )
         self.session.add(endorsement_row)
         if parent:
+            self._sync_policy_lifecycle(parent)
+            self.session.flush()
+            PolicyTransactionService(self.session).record_endorsement(
+                parent,
+                endorsement_row,
+                change_summary=endorsement_row.changes_summary,
+            )
             parent.updated_at = datetime.utcnow()
         self.session.commit()
         self._record_policy_event(

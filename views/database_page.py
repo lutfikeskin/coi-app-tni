@@ -5,9 +5,6 @@ from core.audit import current_audit_actor
 from core.application.policy_service_support import compute_completeness_score
 from core.database import Customer, CustomerEntity, Policy, get_session
 from core.customer_resolver import CustomerResolver
-from core.application.policy_export import build_policy_export_entries
-from utils.exporter import create_excel_report
-
 from core.policy_limits import format_policy_limits, resolve_policy_limits, numeric_limit_amount
 from views.edit_dialog import edit_policy_dialog
 from core.policy_search import bounded_policy_search
@@ -17,10 +14,6 @@ from views.policy_search_ui import (
     render_policy_search_selectbox,
 )
 from core.constants import POLICY_SEARCH_PAGE_LIMIT, POLICY_DELETE_CANDIDATE_LIMIT
-
-
-def _record_database_export(*, portfolio) -> None:
-    portfolio.record_database_export(scope="current_view", report_format="excel")
 
 
 CUSTOMER_PAGE_SIZE = 25
@@ -40,10 +33,9 @@ def _carrier_display(carrier_name: str | None, underwriter_name: str | None) -> 
     return carrier or underwriter or "Unknown Carrier"
 
 
-def _build_policy_table_rows(policies, completeness_score) -> tuple[list[dict], list[dict]]:
-    """Build AgGrid rows and nested export payloads for policy table pages."""
+def _build_policy_table_rows(policies, completeness_score) -> list[dict]:
+    """Build AgGrid rows for policy table pages."""
     data_list: list[dict] = []
-    export_data = build_policy_export_entries(policies)
 
     for p in policies:
         limit_view = resolve_policy_limits(p)
@@ -118,7 +110,7 @@ def _build_policy_table_rows(policies, completeness_score) -> tuple[list[dict], 
             "Modified": p.updated_at.strftime("%Y-%m-%d %H:%M") if p.updated_at else "N/A",
         })
 
-    return data_list, export_data
+    return data_list
 
 
 def render_customer_row(customer, session):
@@ -134,6 +126,12 @@ def render_customer_row(customer, session):
         header += f" — {', '.join(all_types)}"
 
     with st.expander(header):
+        account = getattr(customer, "account", None)
+        party = getattr(customer, "party", None)
+        if account:
+            party_label = party.party_type if party else "unknown"
+            st.caption(f"Account: {account.display_name} ({account.account_type}) · Party: {party_label}")
+
         if customer.entities:
             entity_strs = [
                 f"`{e.entity_name}` ({e.entity_type})"
@@ -177,7 +175,13 @@ def render_customer_row(customer, session):
                 )
                 c2.markdown(f"{p.effective_date} → {p.expiration_date}")
 
-        with st.expander("➕ Add business name / DBA / alias"):
+        has_business_entity = any(
+            (e.entity_type or "").lower() in {"business", "organization", "dba"}
+            for e in (customer.entities or [])
+            if e.entity_name
+        )
+        alias_label = "➕ Add alias / DBA" if has_business_entity else "➕ Add business name / DBA / alias"
+        with st.expander(alias_label):
             new_entity = st.text_input("Entity name", key=f"newent_{customer.id}")
             new_type = st.selectbox(
                 "Type",
@@ -316,7 +320,7 @@ def _policy_database_workspace(app_runtime):
             st.info("No records found in database for this search.")
             return
 
-        data_list, export_data = _build_policy_table_rows(
+        data_list = _build_policy_table_rows(
             policies,
             compute_completeness_score,
         )
@@ -390,69 +394,55 @@ def _policy_database_workspace(app_runtime):
         selected = grid_response["selected_rows"]
 
         st.divider()
-        c_foot_1, c_foot_2 = st.columns([1, 2])
 
-        with c_foot_1:
-            excel_page = create_excel_report(export_data)
-            st.download_button(
-                "📥 Export Current View",
-                data=excel_page,
-                file_name="insurance_database.xlsx",
-                width="stretch",
-                key="db_export_current_view",
-                on_click=_record_database_export,
-                kwargs={"portfolio": portfolio},
-            )
+        has_selection = False
+        sel_row = None
+        if selected is not None:
+            if isinstance(selected, pd.DataFrame) and not selected.empty:
+                has_selection = True
+                sel_row = selected.iloc[0]
+            elif isinstance(selected, list) and len(selected) > 0:
+                has_selection = True
+                sel_row = selected[0]
 
-        with c_foot_2:
-            has_selection = False
-            sel_row = None
-            if selected is not None:
-                if isinstance(selected, pd.DataFrame) and not selected.empty:
-                    has_selection = True
-                    sel_row = selected.iloc[0]
-                elif isinstance(selected, list) and len(selected) > 0:
-                    has_selection = True
-                    sel_row = selected[0]
-
-            if has_selection:
-                p_id = sel_row.get("ID")
-                target_pol = next((p for p in policies if p.id == p_id), None)
-                if target_pol:
-                    b1, b2 = st.columns(2)
-                    with b1:
-                        if st.button(
-                            f"✏️ Edit Policy #{target_pol.policy_number}",
-                            type="primary",
-                            width="stretch",
-                        ):
-                            edit_policy_dialog(target_pol, portfolio)
-                    with b2:
-                        if st.button("📄 Open in Create COI", width="stretch"):
-                            st.session_state["nav_request"] = "Create COI"
-                            st.session_state["coi_policy_id"] = target_pol.id
-                            st.rerun()
-                    st.markdown("#### Endorsements")
-                    endorsements = list(getattr(target_pol, "endorsements", []) or [])
-                    if endorsements:
-                        end_rows = []
-                        for row in endorsements:
-                            end_rows.append(
-                                {
-                                    "Type": row.endorsement_type,
-                                    "Effective Date": str(row.effective_date) if row.effective_date else "",
-                                    "Form #": row.endorsement_form_number or "",
-                                    "Parent Policy #": row.parent_policy_number or "",
-                                    "Summary": row.changes_summary or "",
-                                    "Created At": str(row.created_at) if row.created_at else "",
-                                }
-                            )
-                        st.dataframe(pd.DataFrame(end_rows), hide_index=True, width="stretch")
-                    else:
-                        st.caption("No endorsements linked to this policy yet.")
-                    render_related_section(target_pol, portfolio)
-            else:
-                st.button("✏️ Select a policy above to edit", disabled=True, width="stretch")
+        if has_selection:
+            p_id = sel_row.get("ID")
+            target_pol = next((p for p in policies if p.id == p_id), None)
+            if target_pol:
+                b1, b2 = st.columns(2)
+                with b1:
+                    if st.button(
+                        f"✏️ Edit Policy #{target_pol.policy_number}",
+                        type="primary",
+                        width="stretch",
+                    ):
+                        edit_policy_dialog(target_pol, portfolio)
+                with b2:
+                    if st.button("📄 Open in Create COI", width="stretch"):
+                        st.session_state["nav_request"] = "Create COI"
+                        st.session_state["coi_policy_id"] = target_pol.id
+                        st.rerun()
+                st.markdown("#### Endorsements")
+                endorsements = list(getattr(target_pol, "endorsements", []) or [])
+                if endorsements:
+                    end_rows = []
+                    for row in endorsements:
+                        end_rows.append(
+                            {
+                                "Type": row.endorsement_type,
+                                "Effective Date": str(row.effective_date) if row.effective_date else "",
+                                "Form #": row.endorsement_form_number or "",
+                                "Parent Policy #": row.parent_policy_number or "",
+                                "Summary": row.changes_summary or "",
+                                "Created At": str(row.created_at) if row.created_at else "",
+                            }
+                        )
+                    st.dataframe(pd.DataFrame(end_rows), hide_index=True, width="stretch")
+                else:
+                    st.caption("No endorsements linked to this policy yet.")
+                render_related_section(target_pol, portfolio)
+        else:
+            st.button("✏️ Select a policy above to edit", disabled=True, width="stretch")
 
         if not selection.term:
             st.divider()
@@ -514,8 +504,9 @@ def _policy_database_workspace(app_runtime):
 
 
 def page_database(app_runtime):
-    render_database_reports_menu(app_runtime)
-    tab_policies, tab_customers = st.tabs(["📄 Policies", "👥 Customers"])
+    tab_policies, tab_customers, tab_reports = st.tabs(
+        ["📄 Policies", "👥 Customers", "📊 Reports"]
+    )
     with tab_policies:
         _render_policies_tab(app_runtime)
     with tab_customers:
@@ -524,3 +515,5 @@ def page_database(app_runtime):
             render_customers_view(session, app_runtime)
         finally:
             session.close()
+    with tab_reports:
+        render_database_reports_menu(app_runtime)

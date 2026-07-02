@@ -9,6 +9,22 @@ from core.database import Base, create_engine, get_session
 from modules.extraction.extraction_types import ExtractionContext
 
 
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers",
+        "postgres: integration tests requiring DATABASE_URL PostgreSQL",
+    )
+
+
+def pytest_collection_modifyitems(config, items):
+    if os.getenv("DATABASE_URL"):
+        return
+    skip = pytest.mark.skip(reason="DATABASE_URL not set")
+    for item in items:
+        if "postgres" in item.keywords:
+            item.add_marker(skip)
+
+
 @pytest.fixture
 def mock_db_session():
     """Creates an in-memory SQLite database for testing."""

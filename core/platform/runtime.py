@@ -13,6 +13,7 @@ from core.application.backup_service import BackupService
 from core.application.coi_delivery import COIDeliveryService
 from core.application.coi_workflow import COIWorkflowService
 from core.application.extraction_runs import ExtractionRunService
+from core.application.identity_service import IdentityService
 from core.application.policy_services import PolicyPersistenceService, PolicyQueryService
 from core.application.policy_review import PolicyReviewService
 from core.application.database_reports import DatabaseReportService
@@ -92,6 +93,9 @@ class AppRuntime:
         actor: AuditActor | None = None,
     ) -> PortfolioService:
         return PortfolioService(session, actor=actor)
+
+    def identity(self, session) -> IdentityService:
+        return IdentityService(session)
 
     def database_reports(
         self,

@@ -4,6 +4,8 @@ import os
 import threading
 from datetime import datetime
 
+from core.db_config import engine_kwargs, is_postgres_url, resolve_database_url
+
 Base = declarative_base()
 _ENGINE_CACHE: dict[str, object] = {}
 _ENGINE_CACHE_LOCK = threading.Lock()
@@ -177,10 +179,14 @@ class Customer(Base):
     primary_email = Column(String, nullable=True)
     primary_phone = Column(String, nullable=True)
     needs_real_name_entry = Column(Boolean, default=False)
+    party_id = Column(Integer, ForeignKey('parties.id'), nullable=True)
+    account_id = Column(Integer, ForeignKey('accounts.id'), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     entities = relationship("CustomerEntity", back_populates="customer", cascade="all, delete-orphan")
     policies = relationship("Policy", back_populates="customer")
+    party = relationship("Party", foreign_keys=[party_id])
+    account = relationship("Account", foreign_keys=[account_id])
 
 class CustomerEntity(Base):
     __tablename__ = 'customer_entities'
@@ -195,6 +201,178 @@ class CustomerEntity(Base):
 
     customer = relationship("Customer", back_populates="entities")
 
+
+class Party(Base):
+    __tablename__ = 'parties'
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1)
+    party_type = Column(String, nullable=False)
+    legal_name = Column(String, nullable=False)
+    display_name = Column(String, nullable=False)
+    status = Column(String, nullable=False, default='active')
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    aliases = relationship("PartyAlias", back_populates="party", cascade="all, delete-orphan")
+    roles = relationship("AccountPartyRole", back_populates="party", cascade="all, delete-orphan")
+
+
+class PartyAlias(Base):
+    __tablename__ = 'party_aliases'
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1)
+    party_id = Column(Integer, ForeignKey('parties.id'), nullable=False)
+    alias_type = Column(String, nullable=False)
+    alias_text = Column(String, nullable=False)
+    is_primary = Column(Boolean, default=False)
+    source = Column(String, nullable=True)
+    first_seen = Column(DateTime, default=datetime.utcnow)
+
+    party = relationship("Party", back_populates="aliases")
+
+
+class Account(Base):
+    __tablename__ = 'accounts'
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1)
+    account_type = Column(String, nullable=False)
+    display_name = Column(String, nullable=False)
+    status = Column(String, nullable=False, default='active')
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    roles = relationship("AccountPartyRole", back_populates="account", cascade="all, delete-orphan")
+    policies = relationship("Policy", back_populates="account", foreign_keys="Policy.account_id")
+
+
+class AccountPartyRole(Base):
+    __tablename__ = 'account_party_roles'
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1)
+    account_id = Column(Integer, ForeignKey('accounts.id'), nullable=False)
+    party_id = Column(Integer, ForeignKey('parties.id'), nullable=False)
+    role_code = Column(String, nullable=False)
+    is_primary = Column(Boolean, default=False)
+    effective_at = Column(DateTime, default=datetime.utcnow)
+    ended_at = Column(DateTime, nullable=True)
+
+    account = relationship("Account", back_populates="roles")
+    party = relationship("Party", back_populates="roles")
+
+
+class PolicyMaster(Base):
+    __tablename__ = 'policy_masters'
+    __table_args__ = (
+        Index("ix_policy_masters_carrier_number", "carrier_name", "policy_number_normalized"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1)
+    account_id = Column(Integer, ForeignKey('accounts.id'), nullable=True)
+    carrier_name = Column(String, nullable=True)
+    naic_number = Column(String, nullable=True)
+    policy_number_raw = Column(String, nullable=False)
+    policy_number_normalized = Column(String, nullable=False)
+    lob_code = Column(String, nullable=False)
+    status = Column(String, nullable=False, default='active')
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    terms = relationship("PolicyTerm", back_populates="policy_master", cascade="all, delete-orphan")
+    policies = relationship("Policy", back_populates="policy_master", foreign_keys="Policy.policy_master_id")
+
+
+class PolicyTerm(Base):
+    __tablename__ = 'policy_terms'
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1)
+    policy_master_id = Column(Integer, ForeignKey('policy_masters.id'), nullable=False)
+    term_sequence = Column(Integer, nullable=False, default=1)
+    effective_date = Column(Date, nullable=True)
+    expiration_date = Column(Date, nullable=True)
+    term_status = Column(String, nullable=False, default='active')
+    written_premium_cents = Column(Integer, nullable=True)
+    currency = Column(String(3), nullable=False, default='USD')
+    source_system = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    policy_master = relationship("PolicyMaster", back_populates="terms")
+    policies = relationship("Policy", back_populates="policy_term", foreign_keys="Policy.policy_term_id")
+    documents = relationship("Document", back_populates="policy_term", foreign_keys="Document.policy_term_id")
+    transactions = relationship("PolicyTransaction", back_populates="policy_term", cascade="all, delete-orphan")
+
+
+class Document(Base):
+    __tablename__ = 'documents'
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1)
+    sha256 = Column(String, nullable=False)
+    document_type = Column(String, nullable=False)
+    source_channel = Column(String, nullable=False, default='upload')
+    storage_path = Column(String, nullable=True)
+    parse_status = Column(String, nullable=False, default='received')
+    review_status = Column(String, nullable=False, default='pending')
+    received_at = Column(DateTime, default=datetime.utcnow)
+    policy_id = Column(Integer, ForeignKey('policies.id'), nullable=True)
+    policy_term_id = Column(Integer, ForeignKey('policy_terms.id'), nullable=True)
+
+    policy = relationship("Policy", back_populates="documents", foreign_keys=[policy_id])
+    policy_term = relationship("PolicyTerm", back_populates="documents", foreign_keys=[policy_term_id])
+    extracted_fields = relationship("ExtractedField", back_populates="document", cascade="all, delete-orphan")
+
+
+class ExtractedField(Base):
+    __tablename__ = 'extracted_fields'
+
+    id = Column(Integer, primary_key=True)
+    document_id = Column(Integer, ForeignKey('documents.id'), nullable=False)
+    field_name = Column(String, nullable=False)
+    raw_value = Column(JSON, nullable=True)
+    normalized_value = Column(JSON, nullable=True)
+    confidence = Column(String, nullable=True)
+    provenance = Column(JSON, nullable=True)
+    human_corrected = Column(Boolean, default=False)
+
+    document = relationship("Document", back_populates="extracted_fields")
+
+
+class PolicyTransaction(Base):
+    __tablename__ = 'policy_transactions'
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1)
+    policy_term_id = Column(Integer, ForeignKey('policy_terms.id'), nullable=False)
+    transaction_type = Column(String, nullable=False)
+    transaction_status = Column(String, nullable=False, default='posted')
+    transaction_effective_at = Column(DateTime, default=datetime.utcnow)
+    recorded_at = Column(DateTime, default=datetime.utcnow)
+    premium_delta_cents = Column(Integer, nullable=True)
+    change_summary = Column(String, nullable=True)
+    raw_payload = Column(JSON, nullable=True)
+
+    policy_term = relationship("PolicyTerm", back_populates="transactions")
+
+
+class PolicyLink(Base):
+    __tablename__ = 'policy_links'
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1)
+    from_master_id = Column(Integer, ForeignKey('policy_masters.id'), nullable=False)
+    to_master_id = Column(Integer, ForeignKey('policy_masters.id'), nullable=False)
+    link_type = Column(String, nullable=False)
+
+    from_master = relationship("PolicyMaster", foreign_keys=[from_master_id])
+    to_master = relationship("PolicyMaster", foreign_keys=[to_master_id])
+
+
 class Policy(Base):
     __tablename__ = 'policies'
     __table_args__ = (
@@ -203,6 +381,9 @@ class Policy(Base):
     
     id = Column(Integer, primary_key=True)
     customer_id = Column(Integer, ForeignKey('customers.id'), nullable=True)
+    account_id = Column(Integer, ForeignKey('accounts.id'), nullable=True)
+    policy_master_id = Column(Integer, ForeignKey('policy_masters.id'), nullable=True)
+    policy_term_id = Column(Integer, ForeignKey('policy_terms.id'), nullable=True)
     carrier_name = Column(String)
     underwriter_name = Column(String, nullable=True)
     naic_number = Column(String)  # New
@@ -268,6 +449,10 @@ class Policy(Base):
     history = relationship("PolicyHistory", back_populates="policy", cascade="all, delete-orphan")
     additional_interests = relationship("AdditionalInterest", back_populates="policy", cascade="all, delete-orphan")
     customer = relationship("Customer", back_populates="policies")
+    account = relationship("Account", back_populates="policies", foreign_keys=[account_id])
+    policy_master = relationship("PolicyMaster", back_populates="policies", foreign_keys=[policy_master_id])
+    policy_term = relationship("PolicyTerm", back_populates="policies", foreign_keys=[policy_term_id])
+    documents = relationship("Document", back_populates="policy", foreign_keys="Document.policy_id")
     policy_relationships = relationship(
         "PolicyRelationship",
         foreign_keys="PolicyRelationship.policy_id",
@@ -466,6 +651,18 @@ def _apply_sqlite_compatibility_upgrades(connection) -> None:
         connection.execute(text("ALTER TABLE customers ADD COLUMN primary_phone VARCHAR"))
     if "needs_real_name_entry" not in customer_cols:
         connection.execute(text("ALTER TABLE customers ADD COLUMN needs_real_name_entry BOOLEAN DEFAULT 0"))
+    if "party_id" not in customer_cols:
+        connection.execute(text("ALTER TABLE customers ADD COLUMN party_id INTEGER"))
+    if "account_id" not in customer_cols:
+        connection.execute(text("ALTER TABLE customers ADD COLUMN account_id INTEGER"))
+
+    policy_cols_refresh = {c["name"] for c in insp.get_columns("policies")}
+    if "account_id" not in policy_cols_refresh:
+        connection.execute(text("ALTER TABLE policies ADD COLUMN account_id INTEGER"))
+    if "policy_master_id" not in policy_cols_refresh:
+        connection.execute(text("ALTER TABLE policies ADD COLUMN policy_master_id INTEGER"))
+    if "policy_term_id" not in policy_cols_refresh:
+        connection.execute(text("ALTER TABLE policies ADD COLUMN policy_term_id INTEGER"))
 
     entity_cols = {c["name"] for c in insp.get_columns("customer_entities")}
     if "entity_name" not in entity_cols:
@@ -525,9 +722,17 @@ def _apply_sqlite_compatibility_upgrades(connection) -> None:
 
 def init_db(db_name="insurance_data.db"):
     """
-    Initializes the SQLite database.
-    For SQLite, adds new columns when the file already exists without them.
+    Initializes the database engine and schema.
+
+    Uses DATABASE_URL when set (PostgreSQL), otherwise SQLite.
+    SQLite-only runtime ALTER helpers remain for local legacy files.
     """
+    url = resolve_database_url(db_name)
+    if is_postgres_url(url):
+        engine = create_engine(url, **engine_kwargs(url))
+        Base.metadata.create_all(engine)
+        return engine
+
     engine = _create_sqlite_engine(db_name)
     with engine.connect() as connection:
         if engine.dialect.name == "sqlite":
@@ -544,12 +749,13 @@ def init_db(db_name="insurance_data.db"):
 
 
 def get_db_engine(db_name="insurance_data.db"):
-    normalized_name = _normalize_db_name(db_name)
+    explicit_url = (os.getenv("DATABASE_URL") or "").strip()
+    cache_key = explicit_url or _normalize_db_name(db_name)
     with _ENGINE_CACHE_LOCK:
-        engine = _ENGINE_CACHE.get(normalized_name)
+        engine = _ENGINE_CACHE.get(cache_key)
         if engine is None:
-            engine = init_db(normalized_name)
-            _ENGINE_CACHE[normalized_name] = engine
+            engine = init_db(db_name)
+            _ENGINE_CACHE[cache_key] = engine
         return engine
 
 def get_session(engine):

@@ -17,3 +17,28 @@ def test_corporate_dba_prefix_does_not_create_person_owner():
     embedded = CustomerResolver.extract_embedded_owner_name("ABC Trucking LLC DBA XYZ Logistics")
 
     assert embedded is None
+
+
+def test_create_customer_organization_uses_organization_primary_entity(mock_db_session):
+    resolver = CustomerResolver(mock_db_session)
+    customer = resolver.create_customer(
+        full_name="2U EXPRESS INC",
+        entity_name="2U EXPRESS INC",
+        entity_type="organization",
+    )
+    mock_db_session.flush()
+
+    assert len(customer.entities) == 1
+    primary = customer.entities[0]
+    assert primary.entity_type == "organization"
+    assert primary.entity_name == "2U EXPRESS INC"
+    assert primary.is_primary is True
+
+
+def test_create_customer_for_commercial_organization_skips_real_name_flag(mock_db_session):
+    resolver = CustomerResolver(mock_db_session)
+    customer = resolver.create_customer_for_commercial("2U EXPRESS INC")
+
+    assert customer.full_name == "2U EXPRESS INC"
+    assert customer.needs_real_name_entry is False
+    assert customer.entities[0].entity_type == "organization"

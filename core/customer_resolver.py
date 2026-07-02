@@ -2,6 +2,7 @@ from sqlalchemy import or_
 import re
 
 from core.database import Customer, CustomerEntity
+from core.insured_entity import infer_entity_type_for_insured_name, is_organization_name
 
 
 class CustomerResolver:
@@ -175,11 +176,13 @@ class CustomerResolver:
         self.session.add(customer)
         self.session.flush()
 
+        normalized_type = entity_type if entity_type in {"business", "organization"} else "personal"
+        primary_entity_name = full_name
         self.session.add(
             CustomerEntity(
                 customer_id=customer.id,
-                entity_name=full_name,
-                entity_type="personal",
+                entity_name=primary_entity_name,
+                entity_type=normalized_type,
                 is_primary=True,
                 source="extraction",
             )
@@ -190,12 +193,71 @@ class CustomerResolver:
                 CustomerEntity(
                     customer_id=customer.id,
                     entity_name=entity_name,
-                    entity_type=entity_type,
+                    entity_type=entity_type if entity_type in {"business", "organization", "dba"} else normalized_type,
                     is_primary=False,
                     source="extraction",
                 )
             )
         return customer
+
+    def create_customer_for_commercial(
+        self,
+        insured_name: str,
+        *,
+        business_name: str | None = None,
+        owner_name_override: str | None = None,
+    ) -> Customer:
+        owner = (owner_name_override or "").strip()
+        business = (business_name or "").strip()
+        insured = (insured_name or "").strip()
+
+        embedded_owner = self.extract_embedded_owner_name(insured)
+        if embedded_owner:
+            customer = self.create_customer(
+                full_name=embedded_owner["owner_name"],
+                entity_name=embedded_owner["full_insured_name"],
+                entity_type="business",
+            )
+            customer.needs_real_name_entry = False
+            return customer
+
+        if is_organization_name(insured) or is_organization_name(business):
+            display_name = insured or business
+            customer = self.create_customer(
+                full_name=display_name,
+                entity_name=display_name,
+                entity_type="organization",
+            )
+            customer.needs_real_name_entry = False
+            if business and business.lower() != display_name.lower():
+                self.add_entity(customer, business, "organization", source="extraction")
+            if owner:
+                self.add_entity(customer, owner, "personal", source="manual")
+            return customer
+
+        if owner:
+            customer = self.create_customer(
+                full_name=owner,
+                entity_name=insured or business or owner,
+                entity_type="business",
+            )
+            customer.needs_real_name_entry = False
+            for entity in customer.entities:
+                if entity.is_primary:
+                    entity.source = "manual"
+                    break
+            return customer
+
+        customer = self.create_customer(
+            full_name=insured,
+            entity_name=insured,
+            entity_type="business",
+        )
+        customer.needs_real_name_entry = True
+        return customer
+
+    def entity_type_for_insured_name(self, insured_name: str) -> str:
+        return infer_entity_type_for_insured_name(insured_name)
 
     def add_entity(
         self,
