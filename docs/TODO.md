@@ -14,7 +14,7 @@ The app is still a working Streamlit + SQLite deployment. The strongest complete
 - [x] VIN validation, NHTSA lookup, vehicle normalization, and vehicle display rules are implemented.
 - [x] NAIC normalization is centralized and active for new saves and review flows.
 - [x] SQLite startup is serialized across workers to avoid concurrent `init_db()` races.
-- [~] Legacy production rows still need backfill before the next database/platform phase. **Phase 1 §1 complete 2026-07-02** — backup copy + production import verified.
+- [x] Legacy production rows backfilled before the next database/platform phase — **Phase 1 §1 complete 2026-07-02** (backup copy + production import verified).
 - [ ] PostgreSQL, Railway deployment, Flask/Jinja/HTMX, Bitrix sync, and provider APIs are future phases.
 
 The practical next milestone is not "rewrite the app." It is: finish production-data backfill, stabilize service boundaries, then migrate or integrate one workflow at a time.
@@ -137,8 +137,8 @@ Define canonical data shapes before schema freeze, Postgres migration, integrati
 
 - [~] Standardize vehicle fields end-to-end: `year`, `make`, `model`, `vin`, `type`, `chassis`, `body`, `gvw` - VIN/NHTSA storage, lookup, and display contract is complete; legacy backfill/export audit remains
 - [~] Normalize coverage ontology codes and families consistently across extraction, DB, COI output, and exports - canonical coverage rows and integer limits are enforced; remaining work is broader ontology/export audit
-- [~] Single canonical shape in extraction schemas -> services save -> UI display -> COI PDF - coverage limits, VIN normalization, and NAIC resolution are complete; **backup-copy legacy backfill verified 2026-07-02**; production apply remains
-- [~] Backfill / migrate existing records with inconsistent or legacy string values (**blocks Phase 2**) — backup copy done; production + Alembic deferred
+- [x] Single canonical shape in extraction schemas -> services save -> UI display -> COI PDF - coverage limits, VIN normalization, and NAIC resolution are complete; **legacy backfill verified 2026-07-02** on backup copy + production import
+- [x] Backfill / migrate existing records with inconsistent or legacy string values (**blocks Phase 2**) — backup copy + production import done 2026-07-02; re-run after pre-migration backup imports only
 
 New saves already normalize; ~324 policies on local copy backfilled 2026-07-02. Run on a backup copy first; see `docs/DATABASE.md` deploy order and `docs/execplans/completed/phase1_legacy_backfill_2026-07.md`.
 
@@ -256,7 +256,7 @@ Persist the contracts in a production-grade database and isolate business logic 
 
 **Implementation note (2026-07-01):** Backend boundary cleanup completed in `docs/execplans/completed/backend_domain_boundary_cleanup_2026-07-01.md` (`1ab9b84`): `COIDeliveryService`, `AuthWorkflowService`, `ExtractionRunService`, `CreateCOPageContext`, Create COI view decomposition (`views/coi/*`), AST guardrails for audit/telemetry in views, portfolio database-export audit. Thermo remediation (`backend_domain_thermo_remediation_2026-07-01.md`) superseded by this pass. Full non-accuracy suite: 398 passed, 1 skipped.
 
-**Implementation note (2026-07-02):** Phase 1 legacy backfill complete — backup copy + production import verified; see `docs/execplans/completed/phase1_legacy_backfill_2026-07.md`.
+**Implementation note (2026-07-02):** Backend polish (`4ac1b40`): extraction review UI extracted to `views/process_policies_extraction.py`; `AppRuntime.extraction_runs()`. Database reports menu (`a6cf68d`): `DatabaseReportService`, `views/database_reports_ui.py`, exporter extensions — see `docs/execplans/completed/database_report_menu_2026-07.md`. Phase 1 legacy backfill complete — backup copy + production import verified; see `docs/execplans/completed/phase1_legacy_backfill_2026-07.md`. Full non-accuracy suite: 415 passed, 1 skipped.
 
 ---
 

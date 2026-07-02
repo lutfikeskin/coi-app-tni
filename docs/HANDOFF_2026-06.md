@@ -2,7 +2,7 @@
 
 Summary of planning and implementation from the June 2026 Cursor sessions. Use this when picking up HTMX + Postgres work or briefing IT.
 
-**Current dev branch:** `main` (HEAD `01bbaf1` on origin; uncommitted: Database Reports menu)  
+**Current dev branch:** `main` (HEAD `a6cf68d` on origin)  
 **Production Gmail/COI branch:** `codex/google-oauth-gmail-drafts-latest`  
 **Platform scaffold branch (merge when ready):** `feat/pre-api-platform-roadmap` (`0d5abbd`)
 
@@ -41,7 +41,7 @@ Summary of planning and implementation from the June 2026 Cursor sessions. Use t
 
 ## Backend service-boundary continuation (2026-06-29)
 
-The backend-first decoupling on `wip/extraction-pipeline-decompose` is committed through `1ab9b84` (2026-07-01 boundary cleanup). Policy query/persistence, policy review, portfolio/dashboard/database, admin/backup/audit, telemetry query, Create COI (`views/coi/*` + `CreateCOPageContext`), COI delivery audit/telemetry, auth/Gmail OAuth shell, and extraction run recording route through `core.application.*` services and `AppRuntime` factories. See `docs/execplans/completed/backend_domain_boundary_cleanup_2026-07-01.md`.
+The backend-first decoupling is committed through `a6cf68d` on `main` (boundary cleanup `1ab9b84`, polish `4ac1b40`, Phase 1 backfill + database reports `a6cf68d`). Policy query/persistence, policy review, portfolio/dashboard/database, admin/backup/audit, telemetry query, Create COI (`views/coi/*` + `CreateCOPageContext`), COI delivery audit/telemetry, auth/Gmail OAuth shell, and extraction run recording route through `core.application.*` services and `AppRuntime` factories. See `docs/execplans/completed/backend_domain_boundary_cleanup_2026-07-01.md`.
 
 Committed Create COI boundary (`627bb70`):
 
@@ -190,7 +190,7 @@ Manual: Streamlit login → COI → Gmail draft; after HTMX pages, same flows on
 | Extraction entry (UI) | `core/extraction_service.py` — see `docs/EXTRACTION.md` |
 | Postgres URL | `core/db_config.py` |
 | Coverage dual-write | `core/coverage_projection.py` |
-| Gmail UI | `views/create_coi.py` |
+| Gmail UI | `views/create_coi.py`, `views/coi/gmail_draft_ui.py` |
 | Deployment docs | `docs/DEPLOYMENT.md`, `docs/POSTGRES.md` |
 | EZLynx stub | `integrations/ezlynx/` |
 
@@ -236,7 +236,7 @@ Docs aligned: `AGENTS.md`, `docs/DATABASE.md`, `docs/TODO.md` (§2 limits comple
 
 ## Continue on another machine
 
-1. `git clone` or `git pull` on branch `wip/extraction-pipeline-decompose` (HEAD `af52c1f` on origin) or `codex/google-oauth-gmail-drafts-latest` for Gmail-only work.
+1. `git clone` or `git pull` on branch `main` (HEAD `a6cf68d` on origin) or `codex/google-oauth-gmail-drafts-latest` for Gmail-only archival reference.
 2. Python 3.10+ venv: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`
 3. Env: `GEMINI_API_KEY` (shell or `.streamlit/secrets.toml`); Gmail OAuth secrets if testing COI drafts — see `README.md`.
 4. Run: `streamlit run app.py` · Tests: `.venv/bin/python -m pytest tests/ -v --ignore=tests/test_accuracy.py`
@@ -442,8 +442,8 @@ Local DB (`insurance_data.db`) and `.streamlit/secrets.toml` are **not** in git 
 
 ## 2026-07-02 — daily sync (heavy)
 
-**Branch:** `main` — **up to date** with `origin/main`  
-**Mode:** heavy — triggered by: ≥3 blast-radius domains (application services, UI, audit, tests/docs)
+**Branch:** `main` — **up to date** with `origin/main` (HEAD `a6cf68d`)  
+**Mode:** heavy — triggered by: 5 commits today, 65 distinct files, ≥3 blast-radius domains (application services, UI, backfill scripts, tests/docs)
 
 **Commits today (pushed):**
 
@@ -451,68 +451,49 @@ Local DB (`insurance_data.db`) and `.streamlit/secrets.toml` are **not** in git 
 |------|---------|
 | `1ab9b84` | Backend domain boundary cleanup — COI view split, `COIDeliveryService`, `AuthWorkflowService`, `ExtractionRunService`, AST guardrails |
 | `9bb7788` | Docs sync after boundary cleanup (`HANDOFF`, `TODO`, README) |
-| `4ac1b40` | Extract `views/process_policies_extraction.py`; `AppRuntime.extraction()` |
+| `4ac1b40` | Extract `views/process_policies_extraction.py`; `AppRuntime.extraction_runs()`; `settings_backup` runtime injection |
 | `01bbaf1` | Promote primary branch to `main` in docs |
+| `a6cf68d` | Phase 1 backfill scripts + database reports menu; archive completed ExecPlans |
 
-**Grouped changes (session total, incl. uncommitted):**
+**Grouped changes:**
 
-- **Application services** — `DatabaseReportService`, `policy_export.py`, `iter_customer_pages`, enriched `record_database_export`, `AppRuntime.database_reports()`.
-- **UI** — Database page **Reports** expander (`views/database_reports_ui.py`); whole-DB Excel/CSV exports; Policies tab still has ≤100-row **Export Current View**.
-- **Exporter / audit** — `utils/exporter.py` CSV bundles + portfolio/expiring/customer reports; audit allowlist keys `format`, `policy_count`, `customer_count`, `search_term`.
-- **Tests** — `tests/test_database_reports.py`; extended exporter, policy search, platform runtime, application services.
-- **Docs** — `docs/DATABASE.md` reports section, `AGENTS.md` blast-radius + Windows local-run (`APP_PASSWORD`), `docs/execplans/completed/database_report_menu_2026-07.md`.
+- **Application services** — `COIDeliveryService`, `AuthWorkflowService`, `ExtractionRunService`; `DatabaseReportService`, `policy_export.py`, `iter_customer_pages`, enriched `record_database_export`; `AppRuntime.database_reports()` + `extraction_runs()`.
+- **UI** — Create COI decomposed into `views/coi/*`; extraction review in `views/process_policies_extraction.py`; Database page **Reports** expander (`views/database_reports_ui.py`); whole-DB Excel/CSV exports; Policies tab still has ≤100-row **Export Current View**.
+- **Phase 1 backfill** — `scripts/backfill_policy_naic.py`, VIN persist fix in `normalize_vehicle_records.py`; backup copy + production import verified; `backups/` gitignored.
+- **Exporter / audit** — `utils/exporter.py` CSV bundles + portfolio/expiring/customer reports; audit allowlist keys `format`, `policy_count`, `customer_count`, `search_term`, `scope`.
+- **Tests / guardrails** — `tests/test_database_reports.py`, `tests/test_backfill_scripts.py`; AST bans direct audit/telemetry in views.
+- **Docs** — ExecPlans archived under `docs/execplans/completed/`; `database_report_menu_2026-07.md`, `phase1_legacy_backfill_2026-07.md`, `backend_domain_polish_2026-07.md`.
 
 **Blast-radius coverage:**
 
 | Domain | Docs updated | Deferred |
 |--------|--------------|----------|
-| Application services / AppRuntime | `AGENTS.md`, execplan | — |
-| Database page UI | `DATABASE.md`, execplan | `README.md` (detail in DATABASE.md) |
-| Exporter | `AGENTS.md` | — |
-| Audit metadata | `AGENTS.md` (via blast row) | — |
-| Extraction pipeline | — | unchanged |
+| Application services / AppRuntime | `AGENTS.md`, execplans | — |
+| COI + Gmail views | `HANDOFF`, `AGENTS.md`, boundary cleanup execplan | `README.md` structure note |
+| Extraction review UI | `backend_domain_polish_2026-07.md`, `AGENTS.md` | `EXTRACTION.md` (no pipeline change) |
+| Database page UI + exporter | `DATABASE.md`, database report execplan | — |
+| Phase 1 backfill scripts | `DATABASE.md`, `TODO.md` §1, phase1 execplan | Re-run after pre-migration backup imports |
+| Extraction pipeline | — | unchanged (no `cache_version` bump) |
 
-**Risk flags:** None — no schema, Alembic, extraction prompt, or `cache_version` changes.
+**Risk flags:** No Alembic migration file edits; no extraction prompt/schema changes. Re-run backfill scripts after Settings imports that restore pre-migration strings.
 
-**User-visible behavior:** Database → **Reports** menu exports full portfolio (policies, search-all-matches, portfolio summary, expiring window, customer directory) in Excel and CSV; generation is paginated server-side, not limited to the 100-row table.
+**User-visible behavior:** Create COI and extraction review pages are thinner adapters; Database → **Reports** exports full portfolio (policies, search-all-matches, portfolio summary, expiring window, customer directory) in Excel and CSV with server-side pagination.
 
-**Docs updated:** `AGENTS.md`, `docs/DATABASE.md`, `docs/execplans/completed/database_report_menu_2026-07.md`, this handoff section.
+**Docs updated:** `AGENTS.md`, `docs/DATABASE.md`, `docs/TODO.md`, `README.md` (branch refs), execplans under `docs/execplans/completed/`, this handoff section.
 
-**Verification:** `.venv\Scripts\python.exe -m pytest tests/ -q --ignore=tests/test_accuracy.py` — exit `0` — **409 passed**, 1 skipped.
+**Verification:** `.venv\Scripts\python.exe -m pytest tests/ -q --ignore=tests/test_accuracy.py` — exit `0` — **415 passed**, 1 skipped.
 
-**In progress (uncommitted):** Database Reports menu (~15 modified + 6 new files; exclude `logs/app.log` and Office lock file).
+**In progress (uncommitted):** `logs/app.log` (runtime noise); `docs/.~lock.Ayaz May Invoice 2026.xlsx#` (Office lock — ignore).
 
 ---
 
 ## Open next steps
 
-1. **[P1] Commit and push** Database Reports menu (`database_reports.py`, `database_reports_ui.py`, exporter extensions, tests, docs).
-2. **[P1] Manual smoke** — Database → Reports: generate each report type; download Excel + CSV; confirm audit `database.exported` metadata; footer **Export Current View** still works.
-3. **[P1] Extraction accuracy gate** — `pytest tests/test_accuracy.py` with `GEMINI_API_KEY`; record pass count before production deploy.
-4. **[P2] Streamlit Cloud** — confirm deployment tracks `main` after report menu lands.
-5. **[P3] Phase 1 §1 legacy backfill** — **complete** (backup copy + production import verified 2026-07-02).
-
----
-
-## 2026-07-02 — Phase 1 legacy backfill (backup copy)
-
-**Branch:** `main` — up to date with `origin/main`
-
-**Scope:** Backup copy only (`backups/phase1_working.db` from local `insurance_data.db`).
-
-**Scripts run (apply):**
-
-| Script | Result |
-|--------|--------|
-| `migrate_policy_limits_to_coverages.py` | 254 migrated, 67 ok_existing, 3 skipped, 0 manual_review |
-| `normalize_vehicle_records.py --skip-nhtsa` | 1 vehicle changed; VIN persist fix landed |
-| `backfill_policy_naic.py` | 248 NAIC resolved; 0 missing after apply |
-
-**Code added:** `scripts/backfill_policy_naic.py`, `tests/test_backfill_scripts.py`; VIN persist fix in `scripts/normalize_vehicle_records.py`; `backups/` gitignored.
-
-**Verification:** `pytest tests/ -q --ignore=tests/test_accuracy.py` — **415 passed**, 1 skipped.
-
-**Deferred:** Production Streamlit export/apply, `alembic upgrade head` on production.
+1. **[P1] Manual smoke** — Database → Reports: each report type; Excel + CSV download; audit `database.exported` metadata; footer **Export Current View** still works. Create COI + Process Policies extraction flows unchanged.
+2. **[P1] Extraction accuracy gate** — `pytest tests/test_accuracy.py` with `GEMINI_API_KEY`; record pass count before Streamlit Cloud deploy.
+3. **[P2] Streamlit Cloud** — confirm deployment tracks `main` (promoted from `wip/extraction-pipeline-decompose`).
+4. **[P2] Phase 2 planning** — Postgres schema + shared service layer (`docs/TODO.md` §5–6); Phase 1 §1 backfill **complete** on backup copy + production import (2026-07-02).
+5. **[P3] Re-run backfill scripts** after any Settings backup import that restores pre-migration limit/NAIC strings.
 
 ---
 

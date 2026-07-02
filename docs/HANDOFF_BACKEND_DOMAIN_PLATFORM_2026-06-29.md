@@ -2,9 +2,11 @@
 
 ## Current State
 
-Branch: `wip/extraction-pipeline-decompose`, tracking `origin/wip/extraction-pipeline-decompose` (**1 commit ahead** as of 2026-07-01; HEAD `1ab9b84`).
+Branch: `main`, tracking `origin/main` (up to date as of 2026-07-02 EOD; HEAD `a6cf68d`). Former `wip/extraction-pipeline-decompose` was fast-forward promoted to `main`.
 
 **2026-07-01 continuation:** Boundary cleanup completed — see `docs/execplans/completed/backend_domain_boundary_cleanup_2026-07-01.md`. Create COI decomposed into `views/coi/*`; audit/telemetry migrated to `COIDeliveryService`; auth shell uses `AuthWorkflowService`; extraction lifecycle uses `ExtractionRunService`.
+
+**2026-07-02 continuation:** Extraction review UI extracted to `views/process_policies_extraction.py` (`4ac1b40`); database reports menu via `DatabaseReportService` (`a6cf68d`). See `docs/execplans/completed/backend_domain_polish_2026-07.md` and `docs/execplans/completed/database_report_menu_2026-07.md`.
 
 Goal implemented in this chat: backend/domain decoupling pass while preserving Streamlit + SQLite behavior. No billing/payment features, no HTMX/Postgres cutover, no Alembic migration changes, no Gemini prompt/schema/cache changes.
 

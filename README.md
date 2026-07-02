@@ -23,7 +23,7 @@ For agent constraints, module map, and verification steps, see [`AGENTS.md`](AGE
 
 ## Local Run
 
-1. Check out `wip/extraction-pipeline-decompose` (see **Development branch** above).
+1. Check out `main` (see **Development branch** above).
 2. Create and activate a Python environment.
 3. Install dependencies:
    ```bash
@@ -99,6 +99,6 @@ Do not add long carrier-specific wording lists directly to `modules/extraction/p
 
 ## Maintenance Policy
 
-Active development lives on `wip/extraction-pipeline-decompose`. Production fixes and new features land there first; `main` is not the integration target.
+Active development lives on `main`. Production fixes and new features land here first; `codex/google-oauth-gmail-drafts-latest` is archived reference only.
 
 The larger `InsuranceProject` repository may still feed ideas or shared patterns, but this repo is the working COI app — keep changes production-safe, test with `pytest tests/ -v --ignore=tests/test_accuracy.py`, and update linked docs when behavior changes (see [`AGENTS.md`](AGENTS.md) § Verification).
