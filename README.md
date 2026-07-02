@@ -15,7 +15,7 @@ For agent constraints, module map, and verification steps, see [`AGENTS.md`](AGE
 ## Scope
 
 - Streamlit app entrypoint: `app.py`
-- COI workflow: `views/create_coi.py`, `views/coi/policy_picker.py`, `modules/coi/`, `data/coi_holders.json`
+- COI workflow: `views/create_coi.py`, `views/coi/` (holder, preview, bulk, Gmail UI), `views/coi/policy_picker.py`, `modules/coi/`, `data/coi_holders.json`
 - Policy search UI: `core/policy_search.py`, `views/policy_search_ui.py` (shared by Database and Create COI)
 - Policy extraction: `modules/extraction/`
 - Database and services: `core/`

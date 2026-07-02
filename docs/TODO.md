@@ -254,6 +254,8 @@ Persist the contracts in a production-grade database and isolate business logic 
 
 **Implementation note (2026-06-29):** `docs/execplans/backend_domain_platform.md` is the living ExecPlan for the backend-first decoupling pass. `core.platform.runtime.AppRuntime` now creates framework-neutral services; `core/application` owns policy query/persistence, COI workflow, admin, and telemetry query behavior; `tests/test_architecture_boundaries.py` prevents Streamlit imports under backend packages. Thermos remediation completed in `docs/execplans/thermos_remediation_2026-06-29.md` (`af52c1f`): policy service split, backup export audit fix, canonical extraction limits (`core/extraction_canonical.py`, `core/extraction_compare.py`).
 
+**Implementation note (2026-07-01):** Backend boundary cleanup completed in `docs/execplans/backend_domain_boundary_cleanup_2026-07-01.md` (`1ab9b84`): `COIDeliveryService`, `AuthWorkflowService`, `ExtractionRunService`, `CreateCOPageContext`, Create COI view decomposition (`views/coi/*`), AST guardrails for audit/telemetry in views, portfolio database-export audit. Thermo remediation (`backend_domain_thermo_remediation_2026-07-01.md`) superseded by this pass. Full non-accuracy suite: 398 passed, 1 skipped.
+
 ---
 
 ## Phase 3 - Ops and deployment

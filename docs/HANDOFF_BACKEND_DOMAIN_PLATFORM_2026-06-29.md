@@ -2,7 +2,9 @@
 
 ## Current State
 
-Branch: `wip/extraction-pipeline-decompose`, tracking `origin/wip/extraction-pipeline-decompose`.
+Branch: `wip/extraction-pipeline-decompose`, tracking `origin/wip/extraction-pipeline-decompose` (**1 commit ahead** as of 2026-07-01; HEAD `1ab9b84`).
+
+**2026-07-01 continuation:** Boundary cleanup completed — see `docs/execplans/backend_domain_boundary_cleanup_2026-07-01.md`. Create COI decomposed into `views/coi/*`; audit/telemetry migrated to `COIDeliveryService`; auth shell uses `AuthWorkflowService`; extraction lifecycle uses `ExtractionRunService`.
 
 Goal implemented in this chat: backend/domain decoupling pass while preserving Streamlit + SQLite behavior. No billing/payment features, no HTMX/Postgres cutover, no Alembic migration changes, no Gemini prompt/schema/cache changes.
 
@@ -137,7 +139,7 @@ Result:
 
 - `logs/app.log` is modified by runtime logging from tests and smoke checks.
 - `git status` emits permission warnings for existing `.pytest_tmp_*` / `.test-tmp-*` directories. These pre-existing permission warnings did not block tests.
-- Existing source still has large Streamlit views, especially `views/create_coi.py`; this pass moved backend behavior without doing a full UI decomposition.
+- Existing source still has large Streamlit views; `views/create_coi.py` was reduced to orchestration (~714 lines) in `1ab9b84` with UI in `views/coi/*`. `views/process_policies.py` remains large; optional `process_policies_extraction.py` extraction deferred.
 - `PolicyQueryService` and `PolicyPersistenceService` currently inherit a shared implementation base, so they are behavior-owned by `core.application` but not yet method-hidden from each other.
 
 ## Recommended Next Steps

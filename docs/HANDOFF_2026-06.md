@@ -2,7 +2,7 @@
 
 Summary of planning and implementation from the June 2026 Cursor sessions. Use this when picking up HTMX + Postgres work or briefing IT.
 
-**Current dev branch:** `wip/extraction-pipeline-decompose` (extraction refactor — up to date with origin, HEAD `627bb70`)  
+**Current dev branch:** `wip/extraction-pipeline-decompose` (extraction refactor + backend boundaries — **1 commit ahead** of origin, HEAD `1ab9b84`)  
 **Production Gmail/COI branch:** `codex/google-oauth-gmail-drafts-latest`  
 **Platform scaffold branch (merge when ready):** `feat/pre-api-platform-roadmap` (`0d5abbd`)
 
@@ -41,7 +41,7 @@ Summary of planning and implementation from the June 2026 Cursor sessions. Use t
 
 ## Backend service-boundary continuation (2026-06-29)
 
-The backend-first decoupling on `wip/extraction-pipeline-decompose` is committed through `627bb70`. Policy query/persistence, policy review, portfolio/dashboard/database, admin/backup/audit, telemetry query, Create COI policy selection + COI workflow helpers, and shared COI workflow behavior route through `core.application.*` services and `AppRuntime` factories.
+The backend-first decoupling on `wip/extraction-pipeline-decompose` is committed through `1ab9b84` (2026-07-01 boundary cleanup). Policy query/persistence, policy review, portfolio/dashboard/database, admin/backup/audit, telemetry query, Create COI (`views/coi/*` + `CreateCOPageContext`), COI delivery audit/telemetry, auth/Gmail OAuth shell, and extraction run recording route through `core.application.*` services and `AppRuntime` factories. See `docs/execplans/backend_domain_boundary_cleanup_2026-07-01.md`.
 
 Committed Create COI boundary (`627bb70`):
 
@@ -407,17 +407,49 @@ Local DB (`insurance_data.db`) and `.streamlit/secrets.toml` are **not** in git 
 
 ---
 
+## 2026-07-01 — daily sync (heavy)
+
+**Branch:** `wip/extraction-pipeline-decompose` — **1 commit ahead** of `origin/wip/extraction-pipeline-decompose`  
+**Mode:** heavy — triggered by: ≥25 files changed in session commit (`1ab9b84`, 30 files)
+
+**Grouped changes:**
+
+- **Application services** — `COIDeliveryService`, `AuthWorkflowService`, `ExtractionRunService`; `PortfolioService.record_database_export()`; `PolicyReviewService` endorsement parent lookup; `scope` added to audit metadata allowlist (`core/audit.py`).
+- **UI** — `views/create_coi.py` decomposed into `views/coi/{page_context,form_state,holder_ui,preview_ui,bulk_ui,gmail_draft_ui}.py`; `CreateCOPageContext` bundles runtime services per render.
+- **App shell** — `app.py` auth/Gmail OAuth via `AuthWorkflowService`; telemetry page runtime-injected.
+- **Tests** — AST guardrails ban direct `AuditService`/`TelemetryService`/`log_event` in views; behavior tests for delivery, extraction runs, portfolio export audit.
+- **Docs** — `backend_domain_boundary_cleanup_2026-07-01.md`, gap-fill and thermo remediation execplans; `backend_domain_platform.md` and `AGENTS.md` synced.
+
+**Blast-radius coverage:**
+
+| Domain | Docs updated | Deferred |
+|--------|--------------|----------|
+| Application services / AppRuntime | `backend_domain_platform.md`, `AGENTS.md`, boundary cleanup execplan | — |
+| COI + Gmail views | `HANDOFF_2026-06.md`, `AGENTS.md` | `README.md` (structure note only) |
+| Audit metadata | `boundary cleanup execplan` | `DATABASE.md` (no schema change) |
+| Auth shell | execplans | — |
+| Extraction pipeline | — | unchanged this commit |
+
+**Risk flags:** None — no schema, Alembic, extraction prompt, or cache-version changes.
+
+**Docs updated:** `AGENTS.md`, `docs/execplans/backend_domain_platform.md`, new execplans under `docs/execplans/`, this handoff section.
+
+**Verification:** `.venv\Scripts\python.exe -m pytest tests/ -q --ignore=tests/test_accuracy.py` — exit `0` — **398 passed**, 1 skipped.
+
+**In progress (uncommitted):** `docs/.~lock.Ayaz May Invoice 2026.xlsx#` only (Office lock file; ignore).
+
+---
+
 ## Open next steps
 
-1. **[P1] Phase 1 §1 legacy backfill** — export Streamlit Cloud backup; dry-run `scripts/migrate_policy_limits_to_coverages.py` and `scripts/normalize_vehicle_records.py` on the copy (see `docs/TODO.md` §1).
-2. **[P2] Progressive accuracy re-baseline** — `14f95cd` improved comparator + coverage vocabulary; re-run `pytest tests/test_accuracy.py` with `GEMINI_API_KEY` and `ACCURACY_FORCE_REFRESH=1`; update triage if Progressive goldens still fail.
-3. **[P2] Open PR** — `wip/extraction-pipeline-decompose` → `codex/google-oauth-gmail-drafts-latest` after review.
-4. **[P2] Optional extraction polish** — dedupe `infer_*_hint` calls in `pipeline.run()`.
-5. **[P2] Address remaining code quality debt** — `views/create_coi.py` size (Gmail/draft UI still in view); see `docs/CODE_QUALITY_REVIEW_2026-06-26.md`.
-6. **[P2] Repo hygiene** — `node-v24.18.0-x64.msi` was added then deleted (`9cd87d9`/`cb2e443`); consider `git filter-repo` if history size matters.
+1. **[P1] Push** — `git push origin wip/extraction-pipeline-decompose` (`1ab9b84` unpushed).
+2. **[P1] Open PR** — `wip/extraction-pipeline-decompose` → `codex/google-oauth-gmail-drafts-latest` after push.
+3. **[P1] Phase 1 §1 legacy backfill** — export Streamlit Cloud backup; dry-run `scripts/migrate_policy_limits_to_coverages.py` and `scripts/normalize_vehicle_records.py` on the copy (see `docs/TODO.md` §1).
+4. **[P2] Manual smoke** — Create COI single + bulk Gmail draft, Process Policies save/review, Database export audit, Telemetry, Settings backup (port 8620 or default).
+5. **[P2] Progressive accuracy re-baseline** — `pytest tests/test_accuracy.py` with `GEMINI_API_KEY` and `ACCURACY_FORCE_REFRESH=1` if extraction behavior is in scope for merge.
+6. **[P3] Optional** — `views/process_policies_extraction.py` submodule (deferred from boundary cleanup execplan).
 7. **[P3] Merge `feat/pre-api-platform-roadmap`** when starting Phase 2 (Postgres + HTMX) — **after** §1 backfill proven on SQLite.
-8. **[P3] Local Postgres Docker** + `alembic upgrade head` + import latest Streamlit backup.
-9. Keep Streamlit Cloud as CCM production until Create COI HTMX parity + backup/restore on Postgres proven.
+8. Keep Streamlit Cloud as CCM production until Create COI HTMX parity + backup/restore on Postgres proven.
 
 ---
 
