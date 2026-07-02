@@ -23,6 +23,7 @@ def test_views_do_not_construct_migrated_backend_services_directly():
         "TelemetryQueryService",
         "COIDraftOperationService",
         "GmailCredentialService",
+        "ExtractionService",
         "AuditService",
         "TelemetryService",
         "append_coi_holder",

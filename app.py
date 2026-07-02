@@ -511,7 +511,7 @@ def settings_modal():
 
         st.divider()
         st.markdown("##### Local backup and restore")
-        render_unified_backup_section(backup_service)
+        render_unified_backup_section(backup_service, app_runtime)
     finally:
         admin_session.close()
 

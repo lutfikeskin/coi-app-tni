@@ -12,32 +12,24 @@ from core.audit import current_audit_actor
 from core.backup_bundle import BackupBundleError
 from core.db_import import DbImportError
 from core.platform.runtime import AppRuntime
-from core.platform.streamlit_adapter import runtime_settings_from_streamlit
 from modules.coi.holders import COIHolderError
 
 
-def _app_runtime_from_session() -> AppRuntime:
-    return AppRuntime(
-        engine=st.session_state.db_engine,
-        settings=runtime_settings_from_streamlit(st),
-    )
-
-
 def _record_backup_export(
+    app_runtime: AppRuntime,
     action: str,
     outcome: str = "success",
     metadata: dict[str, Any] | None = None,
 ) -> None:
     """Streamlit on_click callback: fresh session for export audit rows."""
-    runtime = _app_runtime_from_session()
-    with runtime.session_scope() as session:
-        runtime.backup(
+    with app_runtime.session_scope() as session:
+        app_runtime.backup(
             session,
             actor=current_audit_actor(st.session_state),
         ).record_backup_export(action, outcome, metadata)
 
 
-def render_unified_backup_section(backup_service) -> None:
+def render_unified_backup_section(backup_service, app_runtime: AppRuntime) -> None:
     st.caption(
         "One local backup file includes insurance_data.db, COI holder library, "
         "and telemetry tables. Import merges records back after restart or move."
@@ -54,7 +46,12 @@ def render_unified_backup_section(backup_service) -> None:
                 key="settings_unified_backup_download",
                 width="stretch",
                 on_click=_record_backup_export,
-                args=("admin.backup_exported", "success", {"source": "unified_backup"}),
+                args=(
+                    app_runtime,
+                    "admin.backup_exported",
+                    "success",
+                    {"source": "unified_backup"},
+                ),
             )
         except BackupBundleError as exc:
             st.error(str(exc))

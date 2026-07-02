@@ -442,14 +442,11 @@ Local DB (`insurance_data.db`) and `.streamlit/secrets.toml` are **not** in git 
 
 ## Open next steps
 
-1. **[P1] Push** — `git push origin wip/extraction-pipeline-decompose` (`1ab9b84` unpushed).
-2. **[P1] Open PR** — `wip/extraction-pipeline-decompose` → `codex/google-oauth-gmail-drafts-latest` after push.
-3. **[P1] Phase 1 §1 legacy backfill** — export Streamlit Cloud backup; dry-run `scripts/migrate_policy_limits_to_coverages.py` and `scripts/normalize_vehicle_records.py` on the copy (see `docs/TODO.md` §1).
-4. **[P2] Manual smoke** — Create COI single + bulk Gmail draft, Process Policies save/review, Database export audit, Telemetry, Settings backup (port 8620 or default).
-5. **[P2] Progressive accuracy re-baseline** — `pytest tests/test_accuracy.py` with `GEMINI_API_KEY` and `ACCURACY_FORCE_REFRESH=1` if extraction behavior is in scope for merge.
-6. **[P3] Optional** — `views/process_policies_extraction.py` submodule (deferred from boundary cleanup execplan).
-7. **[P3] Merge `feat/pre-api-platform-roadmap`** when starting Phase 2 (Postgres + HTMX) — **after** §1 backfill proven on SQLite.
-8. Keep Streamlit Cloud as CCM production until Create COI HTMX parity + backup/restore on Postgres proven.
+1. **[P1] Polish complete** — `process_policies_extraction.py`, `AppRuntime.extraction()`, settings backup injection (see `docs/execplans/backend_domain_polish_2026-07.md`).
+2. **[P1] Promote to `main`** — push wip branch, rename to `main`, `git push origin main --force-with-lease`; point Streamlit Cloud at `main`.
+3. **[P1] Extraction accuracy gate** — `pytest tests/test_accuracy.py` with `GEMINI_API_KEY` before/after promotion; record pass count.
+4. **[P2] Manual smoke** — Process Policies upload/extract, Create COI, Database export, backup.
+5. **[P3] Phase 1 §1 legacy backfill** — deferred until platform roadmap resumes.
 
 ---
 

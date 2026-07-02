@@ -16,6 +16,7 @@ from core.application.telemetry_queries import TelemetryQueryService
 from core.audit import AuditService
 from core.database import Base, Policy, create_engine
 from core.platform import AppRuntime, RuntimeSettings
+from core.extraction_service import ExtractionService
 from core.services import UsageService
 from core.telemetry import TelemetryService
 from integrations.bitrix import BitrixPremiumImportService
@@ -80,6 +81,7 @@ def test_runtime_service_factories(mock_db_session):
     assert isinstance(runtime.policy_queries(mock_db_session), PolicyQueryService)
     assert isinstance(runtime.policy_persistence(mock_db_session), PolicyPersistenceService)
     assert isinstance(runtime.policy_review(mock_db_session), PolicyReviewService)
+    assert isinstance(runtime.extraction(mock_db_session), ExtractionService)
     assert isinstance(runtime.portfolio(mock_db_session), PortfolioService)
     assert isinstance(runtime.coi_workflow(mock_db_session), COIWorkflowService)
     assert isinstance(

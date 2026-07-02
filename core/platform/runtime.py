@@ -20,6 +20,7 @@ from core.application.telemetry_queries import TelemetryQueryService
 from core.audit import AuditActor, AuditService
 from core.coi_draft_operations import COIDraftOperationService
 from core.database import get_db_engine, get_session
+from core.extraction_service import ExtractionService
 from core.gmail_credentials import GmailCredentialService
 from core.platform.bitrix_config import resolve_bitrix_webhook_url
 from core.platform.config import RuntimeSettings
@@ -79,6 +80,9 @@ class AppRuntime:
         actor: AuditActor | None = None,
     ) -> ExtractionRunService:
         return ExtractionRunService(session, actor=actor)
+
+    def extraction(self, session) -> ExtractionService:
+        return ExtractionService(session)
 
     def portfolio(
         self,
