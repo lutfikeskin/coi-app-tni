@@ -2,7 +2,7 @@
 
 Summary of planning and implementation from the June 2026 Cursor sessions. Use this when picking up HTMX + Postgres work or briefing IT.
 
-**Current dev branch:** `wip/extraction-pipeline-decompose` (extraction refactor + backend boundaries — **1 commit ahead** of origin, HEAD `1ab9b84`)  
+**Current dev branch:** `main` (HEAD `4ac1b40+` — extraction pipeline + backend decoupling)  
 **Production Gmail/COI branch:** `codex/google-oauth-gmail-drafts-latest`  
 **Platform scaffold branch (merge when ready):** `feat/pre-api-platform-roadmap` (`0d5abbd`)
 
@@ -442,11 +442,10 @@ Local DB (`insurance_data.db`) and `.streamlit/secrets.toml` are **not** in git 
 
 ## Open next steps
 
-1. **[P1] Polish complete** — `process_policies_extraction.py`, `AppRuntime.extraction()`, settings backup injection (see `docs/execplans/backend_domain_polish_2026-07.md`).
-2. **[P1] Promote to `main`** — push wip branch, rename to `main`, `git push origin main --force-with-lease`; point Streamlit Cloud at `main`.
-3. **[P1] Extraction accuracy gate** — `pytest tests/test_accuracy.py` with `GEMINI_API_KEY` before/after promotion; record pass count.
-4. **[P2] Manual smoke** — Process Policies upload/extract, Create COI, Database export, backup.
-5. **[P3] Phase 1 §1 legacy backfill** — deferred until platform roadmap resumes.
+1. **[P1] Point Streamlit Cloud at `main`** after promotion.
+2. **[P1] Extraction accuracy gate** — `pytest tests/test_accuracy.py` with `GEMINI_API_KEY`; record pass count.
+3. **[P2] Manual smoke** — Process Policies upload/extract, Create COI, Database export, backup.
+4. **[P3] Phase 1 §1 legacy backfill** — deferred until platform roadmap resumes.
 
 ---
 

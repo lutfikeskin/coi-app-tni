@@ -4,11 +4,9 @@ Internal Streamlit app for Truckers National Insurance COI generation and policy
 
 ## Development branch
 
-**Primary branch:** `wip/extraction-pipeline-decompose` (promoting to `main` as the canonical line) — clone, pull, and open feature branches from this branch.
+**Primary branch:** `main` — clone, pull, and open feature branches from `main`.
 
-`codex/google-oauth-gmail-drafts-latest` is the archived Gmail-only line; superseded by the extraction + backend decoupling work on the primary branch.
-
-`main` (legacy) held renewals/policy-compare experiments; the new `main` will replace it when promotion completes.
+Former `wip/extraction-pipeline-decompose` was fast-forward promoted to `main` (July 2026). `codex/google-oauth-gmail-drafts-latest` is archived reference only.
 
 This branch already includes Gmail OAuth, COI draft creation, policy search, extraction-pipeline decomposition, audit logging, coverage/NAIC/VIN work, and the June 2026 platform roadmap scaffold. Streamlit Cloud deployment can track this branch when you are ready to move off the older Gmail-only line (`codex/google-oauth-gmail-drafts-latest`).
 

@@ -1,6 +1,6 @@
 # Insurance Document Platform — Agent Guide
 
-Agent context for Codex/Cursor. **Active branch:** `wip/extraction-pipeline-decompose` (extraction pipeline + backend service decoupling; merge target: `codex/google-oauth-gmail-drafts-latest`).
+Agent context for Codex/Cursor. **Active branch:** `main` (extraction pipeline + backend decoupling; canonical development line).
 
 This file holds **constraints, blast-radius dependencies, and verification**. Domain detail lives in linked docs — read those before large changes.
 
