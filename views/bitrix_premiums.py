@@ -8,9 +8,11 @@ import streamlit as st
 from core.audit import current_audit_actor
 from core.database import get_session
 from core.platform.bitrix_config import resolve_bitrix_webhook_url
+from core.platform.bitrix_scheduler import run_bitrix_sync_once
 from views.bitrix_premiums_support import (
     STATUS_OPTIONS,
     filter_matches,
+    format_sync_run_summary,
     importable_matches,
     match_rows,
 )
@@ -18,24 +20,32 @@ from views.bitrix_premiums_support import (
 
 def page_bitrix_premiums(app_runtime):
     st.title("Bitrix Premiums")
-    st.caption("Preview Bitrix premium records, then import exact policy-number matches.")
+    st.caption("Preview Bitrix premium records, sync on a schedule, and import exact policy-number matches.")
 
     import_result = st.session_state.pop("bitrix_premium_import_result", None)
     if import_result:
         st.success(import_result)
+    sync_result = st.session_state.pop("bitrix_sync_result", None)
+    if sync_result:
+        st.info(sync_result)
 
+    settings = app_runtime.settings
     session_override = str(st.session_state.get("BITRIX_WEBHOOK_URL", "") or "").strip()
-    webhook_url = resolve_bitrix_webhook_url(app_runtime.settings, session_override)
+    webhook_url = resolve_bitrix_webhook_url(settings, session_override)
+    secrets_configured = bool((settings.bitrix_webhook_url or "").strip())
+
+    _render_auto_sync_panel(app_runtime, secrets_configured)
 
     if not webhook_url:
-        pasted_url = st.text_input(
-            "Bitrix webhook URL",
-            type="password",
-            help="Stored only in this browser session. Prefer BITRIX_WEBHOOK_URL in secrets/env.",
-        ).strip()
-        if pasted_url:
-            st.session_state["BITRIX_WEBHOOK_URL"] = pasted_url
-            webhook_url = pasted_url
+        with st.expander("Session webhook override", expanded=not secrets_configured):
+            pasted_url = st.text_input(
+                "Bitrix webhook URL",
+                type="password",
+                help="Stored only in this browser session. Prefer BITRIX_WEBHOOK_URL in secrets/env.",
+            ).strip()
+            if pasted_url:
+                st.session_state["BITRIX_WEBHOOK_URL"] = pasted_url
+                webhook_url = pasted_url
 
     controls = st.columns([1, 1, 1, 1, 2])
     with controls[0]:
@@ -128,7 +138,8 @@ def page_bitrix_premiums(app_runtime):
     st.divider()
     st.subheader("Import Premiums")
     st.caption(
-        "This updates only the local Premium field for loaded rows with exact policy-number matches. "
+        "This updates premium fields for loaded rows with exact policy-number matches. "
+        "Extraction- and manual-sourced premiums are not overwritten. "
         "Rows marked needs_review or no_match are skipped."
     )
     confirm_import = st.checkbox(
@@ -154,7 +165,55 @@ def page_bitrix_premiums(app_runtime):
         st.session_state.pop("bitrix_premium_matches", None)
         st.session_state["bitrix_premium_import_result"] = (
             f"Imported {result.updated_count:,} premiums. "
+            f"{result.metadata_updated_count:,} metadata-only updates, "
+            f"{result.skipped_protected_count:,} protected premiums skipped, "
             f"{result.unchanged_count:,} unchanged, {result.skipped_count:,} skipped, "
             f"{result.failed_count:,} failed."
         )
         st.rerun()
+
+
+def _render_auto_sync_panel(app_runtime, secrets_configured: bool) -> None:
+    settings = app_runtime.settings
+    session = get_session(st.session_state.db_engine)
+    try:
+        latest = app_runtime.bitrix_sync(session).latest_run()
+    finally:
+        session.close()
+    summary = format_sync_run_summary(latest)
+
+    with st.expander("Auto-sync status", expanded=True):
+        enabled = "Enabled" if settings.bitrix_auto_sync else "Disabled"
+        st.write(
+            f"Auto-sync: **{enabled}** · Interval: **{settings.bitrix_sync_interval_hours}h** · "
+            f"Webhook: **{'secrets' if secrets_configured else 'session override / missing'}**"
+        )
+        c1, c2, c3, c4, c5 = st.columns(5)
+        c1.metric("Last status", summary["status"])
+        c2.metric("Fetched", summary["fetched"])
+        c3.metric("Updated", summary["updated"])
+        c4.metric("Protected skips", summary["skipped_protected"])
+        c5.metric("Failed", summary["failed"])
+        st.caption(
+            f"Last started: {summary['started_at']} · Last finished: {summary['finished_at']}"
+        )
+        if not settings.bitrix_auto_sync:
+            st.info("Set `BITRIX_AUTO_SYNC=1` in secrets/env to enable scheduled sync while the app runs.")
+
+        is_admin = bool(st.session_state.get("current_app_user_is_admin"))
+        if is_admin and st.button("Sync now", type="secondary"):
+            with st.spinner("Running Bitrix premium sync..."):
+                try:
+                    result = run_bitrix_sync_once(app_runtime, st.session_state.db_engine)
+                except Exception as exc:
+                    st.error(f"Bitrix sync failed: {exc}")
+                    return
+            if result is None:
+                st.warning("Bitrix webhook URL is not configured.")
+                return
+            st.session_state["bitrix_sync_result"] = (
+                f"Sync {result.status}: fetched={result.fetched:,}, updated={result.updated:,}, "
+                f"skipped_protected={result.skipped_protected:,}, "
+                f"metadata_updated={result.metadata_updated:,}, failed={result.failed:,}."
+            )
+            st.rerun()

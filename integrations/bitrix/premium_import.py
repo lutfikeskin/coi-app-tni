@@ -13,6 +13,7 @@ from core.audit import AuditActor, AuditService
 from core.database import Policy
 from core.duplicate_detection import normalize_policy_number
 from core.history_service import HistoryService
+from core.premium_metadata import PREMIUM_SOURCE_BITRIX, should_apply_bitrix_premium, utcnow
 from core.telemetry import TelemetryService, private_hash
 from integrations.bitrix.client import (
     NEW_EXPIRATION_DATE_FIELD,
@@ -84,6 +85,8 @@ class BitrixPremiumApplyResult:
     updated_count: int
     unchanged_count: int
     skipped_count: int
+    skipped_protected_count: int
+    metadata_updated_count: int
     failed_count: int
     messages: list[str]
 
@@ -111,6 +114,22 @@ def records_from_client(
         if record:
             records.append(record)
     return records
+
+
+def apply_bitrix_metadata(policy: Policy, match: BitrixPremiumMatch, *, synced_at: datetime | None = None) -> bool:
+    """Update Bitrix link metadata on a matched policy. Returns True when fields changed."""
+    synced = synced_at or utcnow()
+    changed = False
+    if policy.bitrix_deal_id != match.bitrix.deal_id:
+        policy.bitrix_deal_id = match.bitrix.deal_id
+        changed = True
+    if policy.premium_match_status != match.status:
+        policy.premium_match_status = match.status
+        changed = True
+    if policy.premium_synced_at != synced:
+        policy.premium_synced_at = synced
+        changed = True
+    return changed
 
 
 class BitrixPremiumImportService:
@@ -204,10 +223,14 @@ class BitrixPremiumImportService:
         updated = 0
         unchanged = 0
         skipped = 0
+        skipped_protected = 0
+        metadata_updated = 0
         failed = 0
         messages: list[str] = []
         history = HistoryService(self.session)
-        pending: list[tuple[Policy, BitrixPremiumMatch, list[dict]]] = []
+        pending_premium: list[tuple[Policy, BitrixPremiumMatch, list[dict]]] = []
+        pending_metadata: list[tuple[Policy, BitrixPremiumMatch]] = []
+        synced_at = utcnow()
 
         for match in matches:
             if match.status != self.AUTO_MATCH or match.policy_id is None:
@@ -218,28 +241,51 @@ class BitrixPremiumImportService:
                 failed += 1
                 messages.append(f"Policy id {match.policy_id} no longer exists.")
                 continue
-            payload = {"policy": {"premium": match.bitrix.premium}}
-            is_changed, changes, _ = history.compare_and_record(
-                policy,
-                payload,
-                source="Bitrix_Premium_Import",
-                event_type="BITRIX_PREMIUM_IMPORT",
-            )
-            if not is_changed:
-                unchanged += 1
-                continue
-            policy.updated_at = datetime.utcnow()
-            pending.append((policy, match, changes))
 
-        if pending:
+            metadata_changed = apply_bitrix_metadata(policy, match, synced_at=synced_at)
+            apply_premium = should_apply_bitrix_premium(policy)
+            premium_payload: dict = {}
+            if apply_premium and match.bitrix.has_premium:
+                premium_payload = {
+                    "premium": match.bitrix.premium,
+                    "premium_amount": match.bitrix.premium_amount,
+                    "premium_currency": match.bitrix.premium_currency,
+                    "premium_source": PREMIUM_SOURCE_BITRIX,
+                }
+            elif not apply_premium:
+                skipped_protected += 1
+
+            is_changed = False
+            changes: list[dict] = []
+            if premium_payload:
+                is_changed, changes, _ = history.compare_and_record(
+                    policy,
+                    {"policy": premium_payload},
+                    source="Bitrix_Premium_Import",
+                    event_type="BITRIX_PREMIUM_IMPORT",
+                )
+
+            if is_changed:
+                policy.updated_at = synced_at
+                pending_premium.append((policy, match, changes))
+            elif metadata_changed:
+                policy.updated_at = synced_at
+                pending_metadata.append((policy, match))
+            else:
+                unchanged += 1
+
+        if pending_premium or pending_metadata:
             try:
-                for policy, match, changes in pending:
+                for policy, match, changes in pending_premium:
                     self._record_policy_update(policy, match, changes)
+                for policy, match in pending_metadata:
+                    self._record_metadata_update(policy, match)
                 self.session.commit()
-                updated = len(pending)
+                updated = len(pending_premium)
+                metadata_updated = len(pending_metadata)
             except Exception as exc:
                 self.session.rollback()
-                failed += len(pending)
+                failed += len(pending_premium) + len(pending_metadata)
                 messages.append(f"Batch premium import failed: {type(exc).__name__}: {exc}")
 
         self.telemetry.record_event(
@@ -250,6 +296,8 @@ class BitrixPremiumImportService:
             metadata={
                 "source": "bitrix",
                 "succeeded_count": updated,
+                "metadata_updated_count": metadata_updated,
+                "skipped_protected_count": skipped_protected,
                 "failed_count": failed,
                 "queued_count": skipped,
             },
@@ -258,6 +306,8 @@ class BitrixPremiumImportService:
             updated_count=updated,
             unchanged_count=unchanged,
             skipped_count=skipped,
+            skipped_protected_count=skipped_protected,
+            metadata_updated_count=metadata_updated,
             failed_count=failed,
             messages=messages,
         )
@@ -282,6 +332,21 @@ class BitrixPremiumImportService:
                 "source": "bitrix",
                 "changed_fields": [change.get("field") for change in changes],
                 "reason": f"bitrix_deal#{private_hash(match.bitrix.deal_id, length=8)}",
+            },
+        )
+
+    def _record_metadata_update(self, policy: Policy, match: BitrixPremiumMatch) -> None:
+        self.audit.record(
+            "integration.bitrix_premium_metadata_updated",
+            category="integration",
+            outcome="success",
+            actor=self.actor,
+            object_type="policy",
+            object_id=policy.id,
+            metadata={
+                "source": "bitrix",
+                "reason": f"bitrix_deal#{private_hash(match.bitrix.deal_id, length=8)}",
+                "premium_protected": True,
             },
         )
 

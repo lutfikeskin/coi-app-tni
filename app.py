@@ -15,6 +15,7 @@ from core.gmail_service import (
     clear_gmail_draft_session_state,
 )
 from core.gmail_credentials import GmailCredentialError
+from core.platform.bitrix_scheduler import start_bitrix_scheduler
 from core.platform.runtime import AppRuntime
 from core.platform.streamlit_adapter import runtime_settings_from_streamlit
 from core.audit import (
@@ -198,6 +199,10 @@ app_runtime = AppRuntime(
     engine=st.session_state.db_engine,
     settings=runtime_settings_from_streamlit(st),
 )
+
+if not st.session_state.get("_bitrix_scheduler_started"):
+    start_bitrix_scheduler(app_runtime, st.session_state.db_engine)
+    st.session_state["_bitrix_scheduler_started"] = True
 
 
 def ensure_google_app_auth():

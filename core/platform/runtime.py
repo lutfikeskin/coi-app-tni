@@ -25,6 +25,7 @@ from core.extraction_service import ExtractionService
 from core.gmail_credentials import GmailCredentialService
 from core.platform.bitrix_config import resolve_bitrix_webhook_url
 from core.platform.config import RuntimeSettings
+from core.application.bitrix_sync import BitrixSyncService
 from core.application.usage_service import UsageService
 from core.telemetry import TelemetryService
 from integrations.bitrix import BitrixClient, BitrixPremiumImportService
@@ -160,3 +161,13 @@ class AppRuntime:
         actor: AuditActor | None = None,
     ) -> BitrixPremiumImportService:
         return BitrixPremiumImportService(session, actor=actor)
+
+    def bitrix_sync(
+        self,
+        session,
+        actor: AuditActor | None = None,
+        *,
+        interval_hours: int | None = None,
+    ) -> BitrixSyncService:
+        hours = interval_hours if interval_hours is not None else self.settings.bitrix_sync_interval_hours
+        return BitrixSyncService(session, actor=actor, interval_hours=hours)

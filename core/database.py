@@ -221,6 +221,12 @@ class Policy(Base):
     
     # New Fields
     premium = Column(String) # Keeping as string to handle currency symbols if needed, or extract as float later
+    premium_amount = Column(String, nullable=True)
+    premium_currency = Column(String(3), nullable=True)
+    premium_source = Column(String, nullable=True)
+    premium_synced_at = Column(DateTime, nullable=True)
+    premium_match_status = Column(String, nullable=True)
+    bitrix_deal_id = Column(String, nullable=True, index=True)
     state = Column(String)
     financial_responsibility_name = Column(String)
     has_full_collision = Column(Boolean)
@@ -280,6 +286,29 @@ class Policy(Base):
         back_populates="parent_policy",
         cascade="all, delete-orphan",
     )
+
+class IntegrationSyncRun(Base):
+    __tablename__ = "integration_sync_runs"
+    __table_args__ = (
+        Index("ix_integration_sync_runs_integration_started", "integration", "started_at"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    integration = Column(String, nullable=False)
+    started_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    finished_at = Column(DateTime, nullable=True)
+    status = Column(String, nullable=False)
+    fetched = Column(Integer, nullable=False, default=0)
+    auto_matched = Column(Integer, nullable=False, default=0)
+    updated = Column(Integer, nullable=False, default=0)
+    unchanged = Column(Integer, nullable=False, default=0)
+    skipped_protected = Column(Integer, nullable=False, default=0)
+    needs_review = Column(Integer, nullable=False, default=0)
+    no_match = Column(Integer, nullable=False, default=0)
+    failed = Column(Integer, nullable=False, default=0)
+    error_summary = Column(Text, nullable=True)
+    metadata_json = Column(JSON, nullable=True)
+
 
 class PolicyRelationship(Base):
     __tablename__ = 'policy_relationships'
@@ -473,6 +502,25 @@ def _apply_sqlite_compatibility_upgrades(connection) -> None:
         coverage_cols = {c["name"] for c in insp.get_columns("coverages")}
         if "limit_descriptor" not in coverage_cols:
             connection.execute(text("ALTER TABLE coverages ADD COLUMN limit_descriptor VARCHAR"))
+
+    if "premium_amount" not in policy_cols:
+        connection.execute(text("ALTER TABLE policies ADD COLUMN premium_amount VARCHAR"))
+    if "premium_currency" not in policy_cols:
+        connection.execute(text("ALTER TABLE policies ADD COLUMN premium_currency VARCHAR(3)"))
+    if "premium_source" not in policy_cols:
+        connection.execute(text("ALTER TABLE policies ADD COLUMN premium_source VARCHAR"))
+    if "premium_synced_at" not in policy_cols:
+        connection.execute(text("ALTER TABLE policies ADD COLUMN premium_synced_at DATETIME"))
+    if "premium_match_status" not in policy_cols:
+        connection.execute(text("ALTER TABLE policies ADD COLUMN premium_match_status VARCHAR"))
+    if "bitrix_deal_id" not in policy_cols:
+        connection.execute(text("ALTER TABLE policies ADD COLUMN bitrix_deal_id VARCHAR"))
+        connection.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_policies_bitrix_deal_id ON policies (bitrix_deal_id)")
+        )
+
+    if "integration_sync_runs" not in table_names:
+        Base.metadata.tables["integration_sync_runs"].create(connection)
 
 
 def init_db(db_name="insurance_data.db"):

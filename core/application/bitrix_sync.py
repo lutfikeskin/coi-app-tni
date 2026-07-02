@@ -1,0 +1,209 @@
+"""Scheduled Bitrix premium synchronization orchestration."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+from urllib.parse import urlparse
+
+from sqlalchemy.orm import Session
+
+from core.audit import AuditActor
+from core.database import IntegrationSyncRun
+from core.premium_metadata import utcnow
+from core.telemetry import TelemetryService, private_hash
+from integrations.bitrix.client import BitrixClient
+from integrations.bitrix.premium_import import (
+    BitrixPremiumImportService,
+    records_from_client,
+)
+
+
+BITRIX_PREMIUM_INTEGRATION = "bitrix_premium"
+RUNNING = "running"
+SUCCESS = "success"
+PARTIAL_FAILURE = "partial_failure"
+FAILURE = "failure"
+SKIPPED = "skipped"
+
+
+@dataclass(frozen=True)
+class BitrixSyncResult:
+    run_id: int | None
+    status: str
+    fetched: int
+    auto_matched: int
+    updated: int
+    unchanged: int
+    skipped_protected: int
+    metadata_updated: int
+    needs_review: int
+    no_match: int
+    failed: int
+    messages: list[str]
+
+
+class BitrixSyncService:
+    """Runs Bitrix premium fetch/match/apply cycles with durable run records."""
+
+    def __init__(
+        self,
+        session: Session,
+        *,
+        actor: AuditActor | None = None,
+        interval_hours: int = 6,
+    ) -> None:
+        self.session = session
+        self.actor = actor
+        self.interval_hours = max(1, interval_hours)
+        self.telemetry = TelemetryService(session)
+        self.import_service = BitrixPremiumImportService(session, actor=actor)
+
+    def latest_run(self) -> IntegrationSyncRun | None:
+        return (
+            self.session.query(IntegrationSyncRun)
+            .filter(IntegrationSyncRun.integration == BITRIX_PREMIUM_INTEGRATION)
+            .order_by(IntegrationSyncRun.started_at.desc())
+            .first()
+        )
+
+    def has_active_run(self) -> bool:
+        cutoff = utcnow() - timedelta(hours=self.interval_hours * 2)
+        active = (
+            self.session.query(IntegrationSyncRun)
+            .filter(
+                IntegrationSyncRun.integration == BITRIX_PREMIUM_INTEGRATION,
+                IntegrationSyncRun.status == RUNNING,
+                IntegrationSyncRun.started_at >= cutoff,
+            )
+            .first()
+        )
+        return active is not None
+
+    def run_sync(
+        self,
+        client: BitrixClient,
+        *,
+        max_records: int | None = 2000,
+        stage_ids: list[str] | None = None,
+        require_premium: bool = True,
+        skip_if_running: bool = True,
+    ) -> BitrixSyncResult:
+        if skip_if_running and self.has_active_run():
+            return BitrixSyncResult(
+                run_id=None,
+                status=SKIPPED,
+                fetched=0,
+                auto_matched=0,
+                updated=0,
+                unchanged=0,
+                skipped_protected=0,
+                metadata_updated=0,
+                needs_review=0,
+                no_match=0,
+                failed=0,
+                messages=["Another Bitrix sync is already running."],
+            )
+
+        run = IntegrationSyncRun(
+            integration=BITRIX_PREMIUM_INTEGRATION,
+            started_at=utcnow(),
+            status=RUNNING,
+            metadata_json=self._run_metadata(client, stage_ids=stage_ids),
+        )
+        self.session.add(run)
+        self.session.commit()
+        self.session.refresh(run)
+
+        messages: list[str] = []
+        try:
+            if stage_ids is None:
+                stage_ids = client.sold_stage_ids() or None
+            records = records_from_client(
+                client,
+                max_records=max_records,
+                stage_ids=stage_ids,
+                require_premium=require_premium,
+            )
+            matches = self.import_service.preview(records)
+            apply_result = self.import_service.apply_auto_matches(matches)
+
+            run.fetched = len(records)
+            run.auto_matched = sum(1 for match in matches if match.status == "auto_match")
+            run.updated = apply_result.updated_count
+            run.unchanged = apply_result.unchanged_count
+            run.skipped_protected = apply_result.skipped_protected_count
+            run.needs_review = sum(1 for match in matches if match.status == "needs_review")
+            run.no_match = sum(1 for match in matches if match.status == "no_match")
+            run.failed = apply_result.failed_count
+            run.finished_at = utcnow()
+            run.status = SUCCESS if apply_result.failed_count == 0 else PARTIAL_FAILURE
+            messages.extend(apply_result.messages)
+            self.session.commit()
+
+            self.telemetry.record_event(
+                "bitrix_premium_sync_completed",
+                category="integration",
+                status=run.status,
+                count_value=run.updated,
+                metadata={
+                    "run_id": run.id,
+                    "fetched": run.fetched,
+                    "updated": run.updated,
+                    "skipped_protected": run.skipped_protected,
+                    "metadata_updated": apply_result.metadata_updated_count,
+                    "failed": run.failed,
+                },
+            )
+            return BitrixSyncResult(
+                run_id=run.id,
+                status=run.status,
+                fetched=run.fetched,
+                auto_matched=run.auto_matched,
+                updated=run.updated,
+                unchanged=run.unchanged,
+                skipped_protected=run.skipped_protected,
+                metadata_updated=apply_result.metadata_updated_count,
+                needs_review=run.needs_review,
+                no_match=run.no_match,
+                failed=run.failed,
+                messages=messages,
+            )
+        except Exception as exc:
+            self.session.rollback()
+            run = self.session.get(IntegrationSyncRun, run.id)
+            if run:
+                run.finished_at = utcnow()
+                run.status = FAILURE
+                run.failed = max(run.failed, 1)
+                run.error_summary = f"{type(exc).__name__}: {exc}"
+                self.session.commit()
+            self.telemetry.record_event(
+                "bitrix_premium_sync_completed",
+                category="integration",
+                status=FAILURE,
+                metadata={"run_id": run.id if run else None, "error_class": type(exc).__name__},
+            )
+            return BitrixSyncResult(
+                run_id=run.id if run else None,
+                status=FAILURE,
+                fetched=0,
+                auto_matched=0,
+                updated=0,
+                unchanged=0,
+                skipped_protected=0,
+                metadata_updated=0,
+                needs_review=0,
+                no_match=0,
+                failed=1,
+                messages=[str(exc)],
+            )
+
+    def _run_metadata(self, client: BitrixClient, *, stage_ids: list[str] | None) -> dict[str, Any]:
+        host = urlparse(client.webhook_url).netloc
+        return {
+            "webhook_host": private_hash(host, length=10) if host else "",
+            "stage_filter_count": len(stage_ids or []),
+            "interval_hours": self.interval_hours,
+        }

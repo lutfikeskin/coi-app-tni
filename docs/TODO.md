@@ -219,12 +219,12 @@ Persist the contracts in a production-grade database and isolate business logic 
 - [ ] Data migration path from existing SQLite deployments
 - [ ] Update `core/services.py` save flows, exporters, and backup/import (`core/backup_bundle.py`, `core/db_import.py`) for Postgres
 - [ ] Add premium fields needed for Bitrix backfill:
-  - [ ] `premium_amount`
-  - [ ] `premium_currency`
-  - [ ] `premium_source`
-  - [ ] `premium_synced_at`
-  - [ ] `premium_match_status`
-  - [ ] external link to Bitrix deal/item ID, preferably through a reusable integration mapping table
+  - [x] `premium_amount`
+  - [x] `premium_currency`
+  - [x] `premium_source`
+  - [x] `premium_synced_at`
+  - [x] `premium_match_status`
+  - [x] `bitrix_deal_id` on `policies` (reusable integration mapping table deferred)
 
 **Simple explanation:** SQLite is acceptable for the current internal deployment, but production hosting with workers, webhooks, object storage, and provider sync should use Postgres. Do the legacy backfill first so the Postgres schema starts from normalized data.
 
@@ -364,10 +364,10 @@ Add external systems through explicit adapters, jobs, audit events, and review s
 - [x] Build review page before applying premiums (`views/bitrix_premiums.py`)
 - [x] Apply only premium-related fields, not the full policy record
 - [x] Log audit event for each premium update
-- [ ] Add scheduled reconciliation later after manual review flow is trusted
-- [ ] Add `IntegrationJob` run records (deferred to Section 6 platform work; MVP uses single-transaction batch apply)
+- [x] Add scheduled reconciliation later after manual review flow is trusted (2026-07-02: `BITRIX_AUTO_SYNC` + `core/platform/bitrix_scheduler.py`)
+- [x] Add lightweight `integration_sync_runs` records (`core/application/bitrix_sync.py`; full `IntegrationJobService` still deferred)
 
-**MVP landed 2026-06-30** per [`docs/execplans/completed/uncommitted_work_remediation_2026-06-30.md`](execplans/completed/uncommitted_work_remediation_2026-06-30.md). Job records and ranked multi-signal matching remain future work.
+**MVP landed 2026-06-30** per [`docs/execplans/completed/uncommitted_work_remediation_2026-06-30.md`](execplans/completed/uncommitted_work_remediation_2026-06-30.md). **Scheduled auto-sync landed 2026-07-02** per [`docs/execplans/bitrix_scheduled_premium_sync.md`](execplans/bitrix_scheduled_premium_sync.md). Ranked multi-signal matching remains future work.
 
 **Simple explanation:** The first Bitrix integration should backfill missing premiums for the existing policy database. It should fetch Bitrix data, match it locally, show a review table, and only then write premium fields. Matching by customer name alone is not safe enough.
 

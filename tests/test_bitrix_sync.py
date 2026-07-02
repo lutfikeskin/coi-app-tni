@@ -1,0 +1,93 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from unittest.mock import MagicMock
+
+from core.application.bitrix_sync import BITRIX_PREMIUM_INTEGRATION, RUNNING, BitrixSyncService
+from core.database import IntegrationSyncRun, Policy
+from integrations.bitrix.premium_import import BitrixPremiumRecord
+
+
+def test_bitrix_sync_service_skips_when_active_run_exists(mock_db_session):
+    mock_db_session.add(
+        IntegrationSyncRun(
+            integration=BITRIX_PREMIUM_INTEGRATION,
+            started_at=datetime.utcnow(),
+            status=RUNNING,
+        )
+    )
+    mock_db_session.commit()
+    service = BitrixSyncService(mock_db_session, interval_hours=6)
+    client = MagicMock()
+
+    result = service.run_sync(client)
+
+    assert result.status == "skipped"
+    assert result.run_id is None
+    client.fetch_premium_deals.assert_not_called()
+
+
+def test_bitrix_sync_service_records_successful_run(mock_db_session, monkeypatch):
+    policy = Policy(policy_number="RUN-1", insured_name="Run Insured")
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+
+    records = [
+        BitrixPremiumRecord(
+            deal_id="55",
+            policy_number="RUN-1",
+            premium="$88.00",
+            premium_amount="88",
+            premium_currency="USD",
+        )
+    ]
+
+    client = MagicMock()
+    client.webhook_url = "https://example.bitrix24.com/rest/1/token"
+    client.sold_stage_ids.return_value = ["WON"]
+    client.enum_options.return_value = {}
+    client.stage_options.return_value = {}
+    client.fetch_premium_deals.return_value = [
+        {
+            "id": "55",
+            "stageId": "WON",
+            "ufCrm_1666791591446": "RUN-1",
+            "ufCrm_1676991837071": "88|USD",
+        }
+    ]
+
+    service = BitrixSyncService(mock_db_session, interval_hours=6)
+    result = service.run_sync(client, skip_if_running=False)
+
+    mock_db_session.refresh(policy)
+    assert result.status == "success"
+    assert result.run_id is not None
+    assert result.updated == 1
+    assert policy.premium == "$88.00"
+    assert policy.bitrix_deal_id == "55"
+
+    run = mock_db_session.get(IntegrationSyncRun, result.run_id)
+    assert run is not None
+    assert run.integration == BITRIX_PREMIUM_INTEGRATION
+    assert run.fetched == 1
+    assert run.updated == 1
+
+
+def test_bitrix_sync_latest_run_returns_most_recent(mock_db_session):
+    older = IntegrationSyncRun(
+        integration=BITRIX_PREMIUM_INTEGRATION,
+        started_at=datetime.utcnow() - timedelta(hours=2),
+        status="success",
+    )
+    newer = IntegrationSyncRun(
+        integration=BITRIX_PREMIUM_INTEGRATION,
+        started_at=datetime.utcnow(),
+        status="success",
+    )
+    mock_db_session.add_all([older, newer])
+    mock_db_session.commit()
+
+    latest = BitrixSyncService(mock_db_session).latest_run()
+
+    assert latest is not None
+    assert latest.id == newer.id

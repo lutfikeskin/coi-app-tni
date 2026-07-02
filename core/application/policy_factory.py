@@ -15,6 +15,7 @@ from core.application.policy_service_support import extract_field_confidences
 from core.coverage_persistence import append_coverage_from_dict, norm_vin
 from core.database import AdditionalInterest, Coverage, Driver, Policy, Vehicle
 from core.policy_limits import derive_coverage_flags
+from core.premium_metadata import apply_extraction_premium_metadata
 from utils.naic_utils import normalize_policy_naic_fields
 from utils.vehicle_display import normalize_vehicle_record
 
@@ -36,6 +37,7 @@ def normalize_policy_data(extraction_result: dict) -> dict:
     policy_data["premium_audit_flag"] = (
         (extraction_result.get("audits") or {}).get("premium", {}).get("flag")
     )
+    apply_extraction_premium_metadata(policy_data)
     normalized = {
         "policy": policy_data,
         "vehicles": extraction_result.get("vehicles", []),
@@ -86,6 +88,9 @@ def create_policy_from_dict(data: dict) -> Policy:
         insured_state_code=data.get("insured_state_code"),
         insured_zip=data.get("insured_zip"),
         premium=data.get("premium"),
+        premium_amount=data.get("premium_amount"),
+        premium_currency=data.get("premium_currency"),
+        premium_source=data.get("premium_source"),
         state=data.get("state"),
         financial_responsibility_name=data.get("financial_responsibility_name"),
         account_type=data.get("account_type"),

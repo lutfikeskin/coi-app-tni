@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from core.database import IntegrationSyncRun
 from integrations.bitrix.premium_import import BitrixPremiumMatch
 
 
@@ -52,3 +53,25 @@ def importable_matches(matches: list[BitrixPremiumMatch]) -> list[BitrixPremiumM
         and match.bitrix.has_premium
         and match.policy_id is not None
     ]
+
+
+def format_sync_run_summary(run: IntegrationSyncRun | None) -> dict[str, str]:
+    if run is None:
+        return {
+            "status": "Never run",
+            "started_at": "—",
+            "finished_at": "—",
+            "fetched": "0",
+            "updated": "0",
+            "skipped_protected": "0",
+            "failed": "0",
+        }
+    return {
+        "status": run.status,
+        "started_at": str(run.started_at or "—"),
+        "finished_at": str(run.finished_at or "—"),
+        "fetched": f"{run.fetched:,}",
+        "updated": f"{run.updated:,}",
+        "skipped_protected": f"{run.skipped_protected:,}",
+        "failed": f"{run.failed:,}",
+    }

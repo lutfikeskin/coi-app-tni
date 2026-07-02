@@ -5,7 +5,6 @@ from __future__ import annotations
 from datetime import datetime
 
 import pandas as pd
-from sqlalchemy.orm import Session
 
 from core.application.policy_factory import (
     create_policy_from_dict,
@@ -42,6 +41,7 @@ from core.database import (
 )
 from core.history_service import HistoryService
 from core.policy_limits import derive_coverage_flags
+from core.premium_metadata import PREMIUM_SOURCE_MANUAL, parse_premium_parts
 from core.telemetry import TelemetryService, private_hash
 from utils.naic_utils import normalize_policy_naic_fields
 from utils.vehicle_display import normalize_vehicle_record
@@ -653,6 +653,13 @@ class PolicyPersistenceService:
         )
 
         if is_changed:
+            premium_changed = any(change.get("field") == "premium" for change in changes)
+            if premium_changed:
+                policy.premium_source = PREMIUM_SOURCE_MANUAL
+                amount, currency = parse_premium_parts(policy.premium)
+                policy.premium_amount = amount or None
+                policy.premium_currency = currency or None
+
             if collection_changes.get("vehicles"):
                 new_vehs = final_payload.get("vehicles", [])
                 policy.vehicles.clear()

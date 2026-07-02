@@ -53,6 +53,10 @@ GOOGLE_OAUTH_CLIENT_SECRET = "<google-oauth-client-secret>"
 GOOGLE_OAUTH_REDIRECT_URI = "https://<your-streamlit-app>.streamlit.app"
 GMAIL_TOKEN_ENCRYPTION_KEY = "<url-safe-fernet-key>"
 
+BITRIX_WEBHOOK_URL = "https://<your-domain>.bitrix24.com/rest/<user>/<token>/"
+BITRIX_AUTO_SYNC = "1"
+BITRIX_SYNC_INTERVAL_HOURS = "6"
+
 [auth]
 redirect_uri = "https://<your-streamlit-app>.streamlit.app/oauth2callback"
 cookie_secret = "<strong-random-cookie-secret>"
@@ -67,6 +71,8 @@ scope = "openid profile email"
 Register both exact redirect URIs on the same Google OAuth web client: the root `GOOGLE_OAUTH_REDIRECT_URI` for Gmail connection and `/oauth2callback` for native Streamlit login. Basic Google login uses only OIDC identity scopes and Streamlit's 30-day signed browser cookie. `ADMIN_EMAILS` are approved as admins automatically, `AUTO_APPROVED_DOMAINS` are approved as users automatically, and all other Google accounts wait in the Settings approval queue.
 
 Gmail compose permission is requested separately and only when the user selects **Connect Gmail**. The refresh token is encrypted with `GMAIL_TOKEN_ENCRYPTION_KEY` and restored across browser sessions and app restarts. Generate a Fernet key with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`; keep it stable and outside source control. Normal logout preserves Gmail authorization, while **Disconnect Gmail** revokes and removes it. Move the OAuth consent configuration from Testing to Production to avoid Google's seven-day refresh-token expiration for external test apps; an unverified production app still shows Google's warning and remains subject to its user cap.
+
+Bitrix premium sync uses `BITRIX_WEBHOOK_URL` (inbound REST webhook). Set `BITRIX_AUTO_SYNC=1` to run scheduled sync in a background thread while the app is running; `BITRIX_SYNC_INTERVAL_HOURS` defaults to `6`. Extraction- and manual-sourced premiums are never overwritten; Bitrix fills empty premiums and updates `bitrix_deal_id` metadata on matches. Use Admin → Bitrix Premiums for manual fetch/import and **Sync now**. One-shot CLI: `python scripts/run_bitrix_sync.py`. Legacy rows with premium but no source: `python scripts/backfill_premium_source.py --apply`.
 
 COI delivery creates Gmail drafts; it never sends messages directly. Draft operations are persisted and resumable, use deterministic message IDs to prevent duplicates after interrupted responses, and process bulk work sequentially. PDF bytes are retained for `COI_DRAFT_PDF_RETENTION_DAYS` (default 30); operation metadata is retained for `COI_DRAFT_OPERATION_RETENTION_DAYS` (default 365). Invalid recipients are blocked, while a blank-recipient draft requires explicit confirmation.
 

@@ -1,6 +1,12 @@
 from __future__ import annotations
 
 from core.database import AuditEvent, Policy
+from core.premium_metadata import (
+    PREMIUM_SOURCE_BITRIX,
+    PREMIUM_SOURCE_EXTRACTION,
+    PREMIUM_SOURCE_MANUAL,
+    should_apply_bitrix_premium,
+)
 from integrations.bitrix.client import (
     NEW_EXPIRATION_DATE_FIELD,
     NEW_INSURANCE_COMPANY_FIELD,
@@ -100,7 +106,6 @@ def test_apply_auto_matches_updates_only_premium_and_records_audit(mock_db_sessi
         policy_number="SYNC-1",
         insured_name="Sync Insured",
         carrier_name="Old Carrier",
-        premium="$100.00",
     )
     mock_db_session.add(policy)
     mock_db_session.commit()
@@ -123,12 +128,129 @@ def test_apply_auto_matches_updates_only_premium_and_records_audit(mock_db_sessi
     assert result.updated_count == 1
     assert result.failed_count == 0
     assert policy.premium == "$425.00"
+    assert policy.premium_source == PREMIUM_SOURCE_BITRIX
+    assert policy.premium_amount == "425"
+    assert policy.bitrix_deal_id == "900"
     assert policy.carrier_name == "Old Carrier"
     event = mock_db_session.query(AuditEvent).filter_by(
         action="integration.bitrix_premium_updated"
     ).one()
     assert event.object_id == str(policy.id)
-    assert event.metadata_json["changed_fields"] == ["premium"]
+    assert "premium" in event.metadata_json["changed_fields"]
+
+
+def test_apply_auto_matches_skips_extraction_sourced_premium(mock_db_session):
+    policy = Policy(
+        policy_number="EXT-1",
+        insured_name="Extracted Insured",
+        premium="$500.00",
+        premium_source=PREMIUM_SOURCE_EXTRACTION,
+    )
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+    service = BitrixPremiumImportService(mock_db_session)
+    matches = service.preview(
+        [
+            BitrixPremiumRecord(
+                deal_id="901",
+                policy_number="EXT-1",
+                premium="$999.00",
+                premium_amount="999",
+                premium_currency="USD",
+            )
+        ]
+    )
+
+    result = service.apply_auto_matches(matches)
+
+    mock_db_session.refresh(policy)
+    assert result.updated_count == 0
+    assert result.skipped_protected_count == 1
+    assert result.metadata_updated_count == 1
+    assert policy.premium == "$500.00"
+    assert policy.premium_source == PREMIUM_SOURCE_EXTRACTION
+    assert policy.bitrix_deal_id == "901"
+
+
+def test_apply_auto_matches_skips_manual_sourced_premium(mock_db_session):
+    policy = Policy(
+        policy_number="MAN-1",
+        insured_name="Manual Insured",
+        premium="$300.00",
+        premium_source=PREMIUM_SOURCE_MANUAL,
+    )
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+    service = BitrixPremiumImportService(mock_db_session)
+    matches = service.preview(
+        [
+            BitrixPremiumRecord(
+                deal_id="902",
+                policy_number="MAN-1",
+                premium="$400.00",
+                premium_amount="400",
+                premium_currency="USD",
+            )
+        ]
+    )
+
+    result = service.apply_auto_matches(matches)
+
+    mock_db_session.refresh(policy)
+    assert result.updated_count == 0
+    assert result.skipped_protected_count == 1
+    assert policy.premium == "$300.00"
+
+
+def test_apply_auto_matches_updates_bitrix_sourced_premium_on_resync(mock_db_session):
+    policy = Policy(
+        policy_number="BTX-1",
+        insured_name="Bitrix Insured",
+        premium="$100.00",
+        premium_source=PREMIUM_SOURCE_BITRIX,
+        premium_amount="100",
+        bitrix_deal_id="100",
+    )
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+    service = BitrixPremiumImportService(mock_db_session)
+    matches = service.preview(
+        [
+            BitrixPremiumRecord(
+                deal_id="100",
+                policy_number="BTX-1",
+                premium="$150.00",
+                premium_amount="150",
+                premium_currency="USD",
+            )
+        ]
+    )
+
+    result = service.apply_auto_matches(matches)
+
+    mock_db_session.refresh(policy)
+    assert result.updated_count == 1
+    assert policy.premium == "$150.00"
+    assert policy.premium_amount == "150"
+
+
+def test_should_apply_bitrix_premium_rules():
+    empty = Policy(policy_number="E-1")
+    assert should_apply_bitrix_premium(empty) is True
+
+    extracted = Policy(
+        policy_number="E-2",
+        premium="$10.00",
+        premium_source=PREMIUM_SOURCE_EXTRACTION,
+    )
+    assert should_apply_bitrix_premium(extracted) is False
+
+    bitrix = Policy(
+        policy_number="E-3",
+        premium="$10.00",
+        premium_source=PREMIUM_SOURCE_BITRIX,
+    )
+    assert should_apply_bitrix_premium(bitrix) is True
 
 
 def test_apply_auto_matches_rolls_back_entire_batch_on_commit_failure(mock_db_session):

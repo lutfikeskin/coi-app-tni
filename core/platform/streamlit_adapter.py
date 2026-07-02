@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from core.platform.config import RuntimeSettings, parse_csv
+from core.platform.config import RuntimeSettings, parse_csv, _bounded_int, _truthy
 
 
 def _streamlit_secret(st_module: Any, name: str, default: str = "") -> str:
@@ -31,6 +31,19 @@ def runtime_settings_from_streamlit(st_module: Any) -> RuntimeSettings:
         _streamlit_secret(st_module, "BITRIX_WEBHOOK_URL", "").strip()
         or env_settings.bitrix_webhook_url
     )
+    bitrix_auto_sync = _truthy(
+        _streamlit_secret(st_module, "BITRIX_AUTO_SYNC", os.getenv("BITRIX_AUTO_SYNC", ""))
+    ) or env_settings.bitrix_auto_sync
+    bitrix_sync_interval_hours = _bounded_int(
+        _streamlit_secret(
+            st_module,
+            "BITRIX_SYNC_INTERVAL_HOURS",
+            os.getenv("BITRIX_SYNC_INTERVAL_HOURS", ""),
+        ),
+        env_settings.bitrix_sync_interval_hours,
+        minimum=1,
+        maximum=168,
+    )
     admin_emails = parse_csv(
         _streamlit_secret(st_module, "ADMIN_EMAILS", os.getenv("ADMIN_EMAILS", ""))
     )
@@ -45,6 +58,8 @@ def runtime_settings_from_streamlit(st_module: Any) -> RuntimeSettings:
         gemini_api_key=gemini_key,
         gmail_token_encryption_key=gmail_token_key,
         bitrix_webhook_url=bitrix_webhook_url,
+        bitrix_auto_sync=bitrix_auto_sync,
+        bitrix_sync_interval_hours=bitrix_sync_interval_hours,
         admin_emails=admin_emails or env_settings.admin_emails,
         auto_approved_domains=auto_approved_domains
         or env_settings.auto_approved_domains,
