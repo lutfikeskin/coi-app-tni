@@ -37,6 +37,7 @@ class BitrixSyncResult:
     updated: int
     unchanged: int
     skipped_protected: int
+    protected_mismatch: int
     metadata_updated: int
     needs_review: int
     no_match: int
@@ -99,6 +100,7 @@ class BitrixSyncService:
                 updated=0,
                 unchanged=0,
                 skipped_protected=0,
+                protected_mismatch=0,
                 metadata_updated=0,
                 needs_review=0,
                 no_match=0,
@@ -127,7 +129,7 @@ class BitrixSyncService:
                 require_premium=require_premium,
             )
             matches = self.import_service.preview(records)
-            apply_result = self.import_service.apply_auto_matches(matches)
+            apply_result = self.import_service.apply_auto_matches(matches, sync_run_id=run.id)
 
             run.fetched = len(records)
             run.auto_matched = sum(1 for match in matches if match.status == "auto_match")
@@ -139,6 +141,10 @@ class BitrixSyncService:
             run.failed = apply_result.failed_count
             run.finished_at = utcnow()
             run.status = SUCCESS if apply_result.failed_count == 0 else PARTIAL_FAILURE
+            run.metadata_json = {
+                **(run.metadata_json or {}),
+                "protected_mismatch": apply_result.protected_mismatch_count,
+            }
             messages.extend(apply_result.messages)
             self.session.commit()
 
@@ -152,6 +158,7 @@ class BitrixSyncService:
                     "fetched": run.fetched,
                     "updated": run.updated,
                     "skipped_protected": run.skipped_protected,
+                    "protected_mismatch": apply_result.protected_mismatch_count,
                     "metadata_updated": apply_result.metadata_updated_count,
                     "failed": run.failed,
                 },
@@ -164,6 +171,7 @@ class BitrixSyncService:
                 updated=run.updated,
                 unchanged=run.unchanged,
                 skipped_protected=run.skipped_protected,
+                protected_mismatch=apply_result.protected_mismatch_count,
                 metadata_updated=apply_result.metadata_updated_count,
                 needs_review=run.needs_review,
                 no_match=run.no_match,
@@ -193,6 +201,7 @@ class BitrixSyncService:
                 updated=0,
                 unchanged=0,
                 skipped_protected=0,
+                protected_mismatch=0,
                 metadata_updated=0,
                 needs_review=0,
                 no_match=0,

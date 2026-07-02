@@ -10,8 +10,9 @@ from typing import Iterable
 from sqlalchemy.orm import Session
 
 from core.audit import AuditActor, AuditService
-from core.database import Policy
+from core.database import ExternalPremiumSnapshot, Policy
 from core.duplicate_detection import normalize_policy_number
+from core.external_premium import INTEGRATION_BITRIX_PREMIUM, premium_values_differ
 from core.history_service import HistoryService
 from core.premium_metadata import PREMIUM_SOURCE_BITRIX, should_apply_bitrix_premium, utcnow
 from core.telemetry import TelemetryService, private_hash
@@ -86,6 +87,7 @@ class BitrixPremiumApplyResult:
     unchanged_count: int
     skipped_count: int
     skipped_protected_count: int
+    protected_mismatch_count: int
     metadata_updated_count: int
     failed_count: int
     messages: list[str]
@@ -130,6 +132,50 @@ def apply_bitrix_metadata(policy: Policy, match: BitrixPremiumMatch, *, synced_a
         policy.premium_synced_at = synced
         changed = True
     return changed
+
+
+def apply_bitrix_external_premium_cache(policy: Policy, match: BitrixPremiumMatch) -> bool:
+    """Persist latest CRM premium on the policy row for comparison."""
+    if not match.bitrix.has_premium:
+        return False
+    changed = False
+    if policy.bitrix_premium != match.bitrix.premium:
+        policy.bitrix_premium = match.bitrix.premium
+        changed = True
+    if policy.bitrix_premium_amount != match.bitrix.premium_amount:
+        policy.bitrix_premium_amount = match.bitrix.premium_amount
+        changed = True
+    if policy.bitrix_premium_currency != match.bitrix.premium_currency:
+        policy.bitrix_premium_currency = match.bitrix.premium_currency
+        changed = True
+    return changed
+
+
+def record_external_premium_snapshot(
+    session: Session,
+    policy: Policy,
+    match: BitrixPremiumMatch,
+    *,
+    applied: bool,
+    sync_run_id: int | None = None,
+    synced_at: datetime | None = None,
+) -> ExternalPremiumSnapshot | None:
+    if not match.bitrix.has_premium:
+        return None
+    snapshot = ExternalPremiumSnapshot(
+        policy_id=policy.id,
+        integration=INTEGRATION_BITRIX_PREMIUM,
+        external_deal_id=match.bitrix.deal_id,
+        premium=match.bitrix.premium,
+        premium_amount=match.bitrix.premium_amount,
+        premium_currency=match.bitrix.premium_currency,
+        match_status=match.status,
+        applied_to_policy=applied,
+        sync_run_id=sync_run_id,
+        synced_at=synced_at or utcnow(),
+    )
+    session.add(snapshot)
+    return snapshot
 
 
 class BitrixPremiumImportService:
@@ -219,17 +265,24 @@ class BitrixPremiumImportService:
 
         return matches
 
-    def apply_auto_matches(self, matches: Iterable[BitrixPremiumMatch]) -> BitrixPremiumApplyResult:
+    def apply_auto_matches(
+        self,
+        matches: Iterable[BitrixPremiumMatch],
+        *,
+        sync_run_id: int | None = None,
+    ) -> BitrixPremiumApplyResult:
         updated = 0
         unchanged = 0
         skipped = 0
         skipped_protected = 0
+        protected_mismatch = 0
         metadata_updated = 0
         failed = 0
         messages: list[str] = []
         history = HistoryService(self.session)
         pending_premium: list[tuple[Policy, BitrixPremiumMatch, list[dict]]] = []
         pending_metadata: list[tuple[Policy, BitrixPremiumMatch]] = []
+        pending_snapshots: list[tuple[Policy, BitrixPremiumMatch, bool]] = []
         synced_at = utcnow()
 
         for match in matches:
@@ -243,8 +296,10 @@ class BitrixPremiumImportService:
                 continue
 
             metadata_changed = apply_bitrix_metadata(policy, match, synced_at=synced_at)
+            cache_changed = apply_bitrix_external_premium_cache(policy, match)
             apply_premium = should_apply_bitrix_premium(policy)
             premium_payload: dict = {}
+            premium_applied = False
             if apply_premium and match.bitrix.has_premium:
                 premium_payload = {
                     "premium": match.bitrix.premium,
@@ -252,8 +307,10 @@ class BitrixPremiumImportService:
                     "premium_currency": match.bitrix.premium_currency,
                     "premium_source": PREMIUM_SOURCE_BITRIX,
                 }
-            elif not apply_premium:
+            elif not apply_premium and match.bitrix.has_premium:
                 skipped_protected += 1
+                if premium_values_differ(policy.premium, match.bitrix.premium):
+                    protected_mismatch += 1
 
             is_changed = False
             changes: list[dict] = []
@@ -264,18 +321,31 @@ class BitrixPremiumImportService:
                     source="Bitrix_Premium_Import",
                     event_type="BITRIX_PREMIUM_IMPORT",
                 )
+                premium_applied = is_changed
+
+            if match.bitrix.has_premium:
+                pending_snapshots.append((policy, match, premium_applied))
 
             if is_changed:
                 policy.updated_at = synced_at
                 pending_premium.append((policy, match, changes))
-            elif metadata_changed:
+            elif metadata_changed or cache_changed:
                 policy.updated_at = synced_at
                 pending_metadata.append((policy, match))
             else:
                 unchanged += 1
 
-        if pending_premium or pending_metadata:
+        if pending_premium or pending_metadata or pending_snapshots:
             try:
+                for policy, match, applied in pending_snapshots:
+                    record_external_premium_snapshot(
+                        self.session,
+                        policy,
+                        match,
+                        applied=applied,
+                        sync_run_id=sync_run_id,
+                        synced_at=synced_at,
+                    )
                 for policy, match, changes in pending_premium:
                     self._record_policy_update(policy, match, changes)
                 for policy, match in pending_metadata:
@@ -285,7 +355,10 @@ class BitrixPremiumImportService:
                 metadata_updated = len(pending_metadata)
             except Exception as exc:
                 self.session.rollback()
-                failed += len(pending_premium) + len(pending_metadata)
+                failed_ids = {policy.id for policy, _, _ in pending_premium}
+                failed_ids |= {policy.id for policy, _ in pending_metadata}
+                failed_ids |= {policy.id for policy, _, _ in pending_snapshots}
+                failed = len(failed_ids)
                 messages.append(f"Batch premium import failed: {type(exc).__name__}: {exc}")
 
         self.telemetry.record_event(
@@ -298,6 +371,7 @@ class BitrixPremiumImportService:
                 "succeeded_count": updated,
                 "metadata_updated_count": metadata_updated,
                 "skipped_protected_count": skipped_protected,
+                "protected_mismatch_count": protected_mismatch,
                 "failed_count": failed,
                 "queued_count": skipped,
             },
@@ -307,6 +381,7 @@ class BitrixPremiumImportService:
             unchanged_count=unchanged,
             skipped_count=skipped,
             skipped_protected_count=skipped_protected,
+            protected_mismatch_count=protected_mismatch,
             metadata_updated_count=metadata_updated,
             failed_count=failed,
             messages=messages,

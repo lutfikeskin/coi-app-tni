@@ -64,8 +64,10 @@ def format_sync_run_summary(run: IntegrationSyncRun | None) -> dict[str, str]:
             "fetched": "0",
             "updated": "0",
             "skipped_protected": "0",
+            "protected_mismatch": "0",
             "failed": "0",
         }
+    metadata = run.metadata_json if isinstance(run.metadata_json, dict) else {}
     return {
         "status": run.status,
         "started_at": str(run.started_at or "—"),
@@ -73,5 +75,6 @@ def format_sync_run_summary(run: IntegrationSyncRun | None) -> dict[str, str]:
         "fetched": f"{run.fetched:,}",
         "updated": f"{run.updated:,}",
         "skipped_protected": f"{run.skipped_protected:,}",
+        "protected_mismatch": f"{int(metadata.get('protected_mismatch') or 0):,}",
         "failed": f"{run.failed:,}",
     }

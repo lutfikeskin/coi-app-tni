@@ -145,6 +145,19 @@ New policy saves record an `issuance` transaction. Endorsement saves record `end
 .\.venv\Scripts\python.exe scripts\backfill_policy_transactions.py --db insurance_data.db --apply
 ```
 
+## Bitrix premium dual storage
+
+Bitrix sync always caches the latest CRM premium on matched policies, even when the display premium is protected.
+
+| Field / table | Role |
+|---------------|------|
+| `policies.premium` + `premium_source` | Authoritative display value (extraction/manual protected) |
+| `policies.bitrix_premium*` | Latest CRM premium from Bitrix (always updated on auto-match) |
+| `policies.bitrix_deal_id`, `premium_synced_at`, `premium_match_status` | Link + sync metadata |
+| `external_premium_snapshots` | Append-only history per sync (`applied_to_policy` when display premium updated) |
+
+Priority rules live in `core/premium_metadata.py` (`should_apply_bitrix_premium`). Mismatch detection: `core/external_premium.py` (`is_premium_mismatch`).
+
 ## PostgreSQL cutover
 
 Production Streamlit remains on SQLite until cutover. Local/staging Postgres uses `DATABASE_URL` (see [`docs/POSTGRES.md`](POSTGRES.md)).

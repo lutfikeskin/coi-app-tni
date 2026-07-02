@@ -139,7 +139,7 @@ def page_bitrix_premiums(app_runtime):
     st.subheader("Import Premiums")
     st.caption(
         "This updates premium fields for loaded rows with exact policy-number matches. "
-        "Extraction- and manual-sourced premiums are not overwritten. "
+        "Extraction- and manual-sourced premiums are not overwritten; CRM premium is still cached on the policy. "
         "Rows marked needs_review or no_match are skipped."
     )
     confirm_import = st.checkbox(
@@ -167,6 +167,7 @@ def page_bitrix_premiums(app_runtime):
             f"Imported {result.updated_count:,} premiums. "
             f"{result.metadata_updated_count:,} metadata-only updates, "
             f"{result.skipped_protected_count:,} protected premiums skipped, "
+            f"{result.protected_mismatch_count:,} protected mismatches (CRM differs from local), "
             f"{result.unchanged_count:,} unchanged, {result.skipped_count:,} skipped, "
             f"{result.failed_count:,} failed."
         )
@@ -188,12 +189,13 @@ def _render_auto_sync_panel(app_runtime, secrets_configured: bool) -> None:
             f"Auto-sync: **{enabled}** · Interval: **{settings.bitrix_sync_interval_hours}h** · "
             f"Webhook: **{'secrets' if secrets_configured else 'session override / missing'}**"
         )
-        c1, c2, c3, c4, c5 = st.columns(5)
+        c1, c2, c3, c4, c5, c6 = st.columns(6)
         c1.metric("Last status", summary["status"])
         c2.metric("Fetched", summary["fetched"])
         c3.metric("Updated", summary["updated"])
         c4.metric("Protected skips", summary["skipped_protected"])
-        c5.metric("Failed", summary["failed"])
+        c5.metric("CRM mismatches", summary["protected_mismatch"])
+        c6.metric("Failed", summary["failed"])
         st.caption(
             f"Last started: {summary['started_at']} · Last finished: {summary['finished_at']}"
         )
@@ -214,6 +216,7 @@ def _render_auto_sync_panel(app_runtime, secrets_configured: bool) -> None:
             st.session_state["bitrix_sync_result"] = (
                 f"Sync {result.status}: fetched={result.fetched:,}, updated={result.updated:,}, "
                 f"skipped_protected={result.skipped_protected:,}, "
+                f"protected_mismatch={result.protected_mismatch:,}, "
                 f"metadata_updated={result.metadata_updated:,}, failed={result.failed:,}."
             )
             st.rerun()

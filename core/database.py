@@ -408,6 +408,9 @@ class Policy(Base):
     premium_synced_at = Column(DateTime, nullable=True)
     premium_match_status = Column(String, nullable=True)
     bitrix_deal_id = Column(String, nullable=True, index=True)
+    bitrix_premium = Column(String, nullable=True)
+    bitrix_premium_amount = Column(String, nullable=True)
+    bitrix_premium_currency = Column(String(3), nullable=True)
     state = Column(String)
     financial_responsibility_name = Column(String)
     has_full_collision = Column(Boolean)
@@ -471,6 +474,11 @@ class Policy(Base):
         back_populates="parent_policy",
         cascade="all, delete-orphan",
     )
+    external_premium_snapshots = relationship(
+        "ExternalPremiumSnapshot",
+        back_populates="policy",
+        cascade="all, delete-orphan",
+    )
 
 class IntegrationSyncRun(Base):
     __tablename__ = "integration_sync_runs"
@@ -493,6 +501,32 @@ class IntegrationSyncRun(Base):
     failed = Column(Integer, nullable=False, default=0)
     error_summary = Column(Text, nullable=True)
     metadata_json = Column(JSON, nullable=True)
+    external_premium_snapshots = relationship(
+        "ExternalPremiumSnapshot",
+        back_populates="sync_run",
+    )
+
+
+class ExternalPremiumSnapshot(Base):
+    __tablename__ = "external_premium_snapshots"
+    __table_args__ = (
+        Index("ix_external_premium_snapshots_policy_synced", "policy_id", "synced_at"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    policy_id = Column(Integer, ForeignKey("policies.id"), nullable=False)
+    integration = Column(String, nullable=False)
+    external_deal_id = Column(String, nullable=True)
+    premium = Column(String, nullable=True)
+    premium_amount = Column(String, nullable=True)
+    premium_currency = Column(String(3), nullable=True)
+    match_status = Column(String, nullable=True)
+    applied_to_policy = Column(Boolean, nullable=False, default=False)
+    sync_run_id = Column(Integer, ForeignKey("integration_sync_runs.id"), nullable=True)
+    synced_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    policy = relationship("Policy", back_populates="external_premium_snapshots")
+    sync_run = relationship("IntegrationSyncRun", back_populates="external_premium_snapshots")
 
 
 class PolicyRelationship(Base):
@@ -715,9 +749,18 @@ def _apply_sqlite_compatibility_upgrades(connection) -> None:
         connection.execute(
             text("CREATE INDEX IF NOT EXISTS ix_policies_bitrix_deal_id ON policies (bitrix_deal_id)")
         )
+    policy_cols_refresh = {c["name"] for c in insp.get_columns("policies")}
+    if "bitrix_premium" not in policy_cols_refresh:
+        connection.execute(text("ALTER TABLE policies ADD COLUMN bitrix_premium VARCHAR"))
+    if "bitrix_premium_amount" not in policy_cols_refresh:
+        connection.execute(text("ALTER TABLE policies ADD COLUMN bitrix_premium_amount VARCHAR"))
+    if "bitrix_premium_currency" not in policy_cols_refresh:
+        connection.execute(text("ALTER TABLE policies ADD COLUMN bitrix_premium_currency VARCHAR(3)"))
 
     if "integration_sync_runs" not in table_names:
         Base.metadata.tables["integration_sync_runs"].create(connection)
+    if "external_premium_snapshots" not in table_names:
+        Base.metadata.tables["external_premium_snapshots"].create(connection)
 
 
 def init_db(db_name="insurance_data.db"):
