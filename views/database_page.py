@@ -5,11 +5,13 @@ from core.audit import current_audit_actor
 from core.application.policy_service_support import compute_completeness_score
 from core.database import Customer, CustomerEntity, Policy, get_session
 from core.customer_resolver import CustomerResolver
+from core.application.policy_export import build_policy_export_entries
 from utils.exporter import create_excel_report
 
 from core.policy_limits import format_policy_limits, resolve_policy_limits, numeric_limit_amount
 from views.edit_dialog import edit_policy_dialog
 from core.policy_search import bounded_policy_search
+from views.database_reports_ui import render_database_reports_menu
 from views.policy_search_ui import (
     render_policy_search_captions,
     render_policy_search_selectbox,
@@ -18,7 +20,7 @@ from core.constants import POLICY_SEARCH_PAGE_LIMIT, POLICY_DELETE_CANDIDATE_LIM
 
 
 def _record_database_export(*, portfolio) -> None:
-    portfolio.record_database_export(scope="current_view")
+    portfolio.record_database_export(scope="current_view", report_format="excel")
 
 
 CUSTOMER_PAGE_SIZE = 25
@@ -41,7 +43,7 @@ def _carrier_display(carrier_name: str | None, underwriter_name: str | None) -> 
 def _build_policy_table_rows(policies, completeness_score) -> tuple[list[dict], list[dict]]:
     """Build AgGrid rows and nested export payloads for policy table pages."""
     data_list: list[dict] = []
-    export_data: list[dict] = []
+    export_data = build_policy_export_entries(policies)
 
     for p in policies:
         limit_view = resolve_policy_limits(p)
@@ -115,73 +117,6 @@ def _build_policy_table_rows(policies, completeness_score) -> tuple[list[dict], 
             "Completeness": f"{completeness['score']} ({'ready' if completeness['coi_ready'] else 'review'})",
             "Modified": p.updated_at.strftime("%Y-%m-%d %H:%M") if p.updated_at else "N/A",
         })
-
-        dict_data = {
-            "policy": {
-                "carrier_name": p.carrier_name,
-                "underwriter_name": p.underwriter_name,
-                "naic_number": p.naic_number,
-                "policy_number": p.policy_number,
-                "effective_date": str(p.effective_date),
-                "expiration_date": str(p.expiration_date),
-                "account_type": p.account_type,
-                "policy_type": p.policy_type,
-                "status": status_raw,
-                "classification_confidence": p.classification_confidence,
-                "classification_signals": p.classification_signals,
-                "insured_name": p.insured_name,
-                "business_name": p.business_name,
-                "insured_address": p.insured_address,
-                "insured_city": p.insured_city,
-                "insured_state_code": p.insured_state_code,
-                "insured_zip": p.insured_zip,
-                "premium": p.premium,
-                "state": p.state,
-                "financial_responsibility_name": p.financial_responsibility_name,
-                "liability_limit": limit_display["liability_limit"],
-                "general_liability_limit": limit_display["general_liability_limit"],
-                "vehicle_types_summary": v_types_str,
-                "cargo_limit": limit_display["cargo_limit"],
-                "cargo_deductible": limit_display["cargo_deductible"],
-                "has_full_collision": p.has_full_collision,
-                "has_general_liability": p.has_general_liability,
-                "has_auto_liability": p.has_auto_liability,
-            },
-        }
-        dict_data["vehicles"] = [
-            {
-                "year": v.year,
-                "make": v.make,
-                "model": v.model,
-                "vin": v.vin,
-                "gvw": v.gvw,
-                "type": v.vehicle_type,
-                "chassis": v.chassis,
-                "body": v.body,
-            }
-            for v in p.vehicles
-        ]
-        dict_data["coverages"] = [
-            {
-                "type": c.type,
-                "coverage_code": c.coverage_code,
-                "family": c.family,
-                "per_person": c.per_person,
-                "per_accident": c.per_accident,
-                "per_occurrence": c.per_occurrence,
-                "combined_single_limit": c.combined_single_limit,
-                "aggregate": c.aggregate,
-                "deductible": c.deductible,
-            }
-            for c in p.coverages
-        ]
-        dict_data["drivers"] = [
-            {"full_name": d.full_name, "license_number": d.license_number} for d in p.drivers
-        ]
-        dict_data["additional_interests"] = [
-            {"name": a.name, "address": a.address} for a in p.additional_interests
-        ]
-        export_data.append(dict_data)
 
     return data_list, export_data
 
@@ -361,6 +296,7 @@ def _policy_database_workspace(app_runtime):
     
     try:
         selection = render_policy_search_selectbox(portfolio, key="db_policy_search")
+        st.session_state["db_policy_search_term"] = selection.term
         result = bounded_policy_search(
             portfolio,
             selection.term,
@@ -578,6 +514,7 @@ def _policy_database_workspace(app_runtime):
 
 
 def page_database(app_runtime):
+    render_database_reports_menu(app_runtime)
     tab_policies, tab_customers = st.tabs(["📄 Policies", "👥 Customers"])
     with tab_policies:
         _render_policies_tab(app_runtime)

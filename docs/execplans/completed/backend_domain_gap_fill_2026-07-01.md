@@ -1,10 +1,10 @@
 # Backend/Domain Gap Fill Plan (2026-07-01)
 
-Superseded/continued by `docs/execplans/backend_domain_thermo_remediation_2026-07-01.md`. Thermo remediation removed the thin `GmailDraftWorkflowService` direction, moved extraction audit/telemetry to `ExtractionRunService`, removed hidden Create COI runtime lookup, and tightened guardrails.
+Superseded/continued by `docs/execplans/completed/backend_domain_thermo_remediation_2026-07-01.md`. Thermo remediation removed the thin `GmailDraftWorkflowService` direction, moved extraction audit/telemetry to `ExtractionRunService`, removed hidden Create COI runtime lookup, and tightened guardrails.
 
 ## Context
 
-User asked to continue backend/domain decoupling ExecPlan and identify completed vs incomplete sections before filling gaps. Existing source is on `wip/extraction-pipeline-decompose`. Original ExecPlan is `docs/execplans/backend_domain_platform.md`.
+User asked to continue backend/domain decoupling ExecPlan and identify completed vs incomplete sections before filling gaps. Existing source is on `wip/extraction-pipeline-decompose`. Original ExecPlan is `docs/execplans/completed/backend_domain_platform.md`.
 
 Current backend boundary work is substantial but not complete. Completed sections include `AppRuntime`, application services, policy query/persistence split, review boundary start, portfolio dashboard start, backup/admin/audit boundary, COI payload/PDF boundary, and Bitrix premium import runtime wiring.
 
@@ -37,7 +37,7 @@ Priority order:
 
 ## Files to modify
 
-- `docs/execplans/backend_domain_platform.md`
+- `docs/execplans/completed/backend_domain_platform.md`
 - `core/application/policy_review.py`
 - `core/application/portfolio.py`
 - `core/application/telemetry_queries.py`

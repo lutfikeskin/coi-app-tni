@@ -4,7 +4,7 @@
 
 Branch: `wip/extraction-pipeline-decompose`, tracking `origin/wip/extraction-pipeline-decompose` (**1 commit ahead** as of 2026-07-01; HEAD `1ab9b84`).
 
-**2026-07-01 continuation:** Boundary cleanup completed — see `docs/execplans/backend_domain_boundary_cleanup_2026-07-01.md`. Create COI decomposed into `views/coi/*`; audit/telemetry migrated to `COIDeliveryService`; auth shell uses `AuthWorkflowService`; extraction lifecycle uses `ExtractionRunService`.
+**2026-07-01 continuation:** Boundary cleanup completed — see `docs/execplans/completed/backend_domain_boundary_cleanup_2026-07-01.md`. Create COI decomposed into `views/coi/*`; audit/telemetry migrated to `COIDeliveryService`; auth shell uses `AuthWorkflowService`; extraction lifecycle uses `ExtractionRunService`.
 
 Goal implemented in this chat: backend/domain decoupling pass while preserving Streamlit + SQLite behavior. No billing/payment features, no HTMX/Postgres cutover, no Alembic migration changes, no Gemini prompt/schema/cache changes.
 
@@ -12,7 +12,7 @@ The second-stage pass moved policy behavior into application services, migrated 
 
 ## Files Added
 
-- `docs/execplans/backend_domain_platform.md`
+- `docs/execplans/completed/backend_domain_platform.md`
 - `core/platform/__init__.py`
 - `core/platform/config.py`
 - `core/platform/runtime.py`

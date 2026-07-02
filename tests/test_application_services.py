@@ -835,8 +835,15 @@ def test_compute_completeness_score_is_pure_without_session():
 def test_portfolio_records_database_export(mock_db_session):
     actor = AuditActor(user_id=1, email="admin@example.com", role="admin")
     portfolio = PortfolioService(mock_db_session, actor=actor)
-    portfolio.record_database_export(scope="current_view")
+    portfolio.record_database_export(
+        scope="current_view",
+        report_format="excel",
+        policy_count=12,
+    )
     mock_db_session.commit()
     event = mock_db_session.query(AuditEvent).one()
     assert event.action == "database.exported"
     assert event.metadata_json["scope"] == "current_view"
+    assert event.metadata_json["format"] == "excel"
+    assert event.metadata_json["policy_count"] == 12
+    assert event.object_id == "current_view"

@@ -2,7 +2,7 @@
 
 Summary of planning and implementation from the June 2026 Cursor sessions. Use this when picking up HTMX + Postgres work or briefing IT.
 
-**Current dev branch:** `main` (HEAD `4ac1b40+` — extraction pipeline + backend decoupling)  
+**Current dev branch:** `main` (HEAD `01bbaf1` on origin; uncommitted: Database Reports menu)  
 **Production Gmail/COI branch:** `codex/google-oauth-gmail-drafts-latest`  
 **Platform scaffold branch (merge when ready):** `feat/pre-api-platform-roadmap` (`0d5abbd`)
 
@@ -41,7 +41,7 @@ Summary of planning and implementation from the June 2026 Cursor sessions. Use t
 
 ## Backend service-boundary continuation (2026-06-29)
 
-The backend-first decoupling on `wip/extraction-pipeline-decompose` is committed through `1ab9b84` (2026-07-01 boundary cleanup). Policy query/persistence, policy review, portfolio/dashboard/database, admin/backup/audit, telemetry query, Create COI (`views/coi/*` + `CreateCOPageContext`), COI delivery audit/telemetry, auth/Gmail OAuth shell, and extraction run recording route through `core.application.*` services and `AppRuntime` factories. See `docs/execplans/backend_domain_boundary_cleanup_2026-07-01.md`.
+The backend-first decoupling on `wip/extraction-pipeline-decompose` is committed through `1ab9b84` (2026-07-01 boundary cleanup). Policy query/persistence, policy review, portfolio/dashboard/database, admin/backup/audit, telemetry query, Create COI (`views/coi/*` + `CreateCOPageContext`), COI delivery audit/telemetry, auth/Gmail OAuth shell, and extraction run recording route through `core.application.*` services and `AppRuntime` factories. See `docs/execplans/completed/backend_domain_boundary_cleanup_2026-07-01.md`.
 
 Committed Create COI boundary (`627bb70`):
 
@@ -291,7 +291,7 @@ Local DB (`insurance_data.db`) and `.streamlit/secrets.toml` are **not** in git 
 - Extraction review JSON: flat `policy.*` limit strings derived from `coverages[]` when present (aligns UI/COI with integer ontology).
 - Dashboard/database/review/COI call shared `AppRuntime` services instead of monolithic `core/services.py` paths.
 
-**Docs updated:** `AGENTS.md`, `docs/DATABASE.md`, `docs/EXTRACTION.md` (canonical limits + accuracy compare modes), `docs/HANDOFF_2026-06.md`, `docs/execplans/thermos_remediation_2026-06-29.md`, `docs/execplans/backend_domain_platform.md`, `docs/TODO.md` §6 implementation note.
+**Docs updated:** `AGENTS.md`, `docs/DATABASE.md`, `docs/EXTRACTION.md` (canonical limits + accuracy compare modes), `docs/HANDOFF_2026-06.md`, `docs/execplans/completed/thermos_remediation_2026-06-29.md`, `docs/execplans/completed/backend_domain_platform.md`, `docs/TODO.md` §6 implementation note.
 
 **Verification:**
 
@@ -349,8 +349,8 @@ Local DB (`insurance_data.db`) and `.streamlit/secrets.toml` are **not** in git 
 
 **What changed:**
 
-- Added living ExecPlan: `docs/execplans/backend_domain_platform.md`
-- Thermos remediation (2026-06-29): `docs/execplans/thermos_remediation_2026-06-29.md` — policy service split, export-audit fix, portfolio boundary, shared normalization/COI constants
+- Added living ExecPlan: `docs/execplans/completed/backend_domain_platform.md`
+- Thermos remediation (2026-06-29): `docs/execplans/completed/thermos_remediation_2026-06-29.md` — policy service split, export-audit fix, portfolio boundary, shared normalization/COI constants
 - Added framework-neutral runtime and service boundary: `core/platform/config.py`, `core/platform/runtime.py`
 - Added application service modules: `core/application/context.py`, `policy_services.py`, `coi_workflow.py`, `admin_service.py`, `telemetry_queries.py`
 - Added tests and backend import guardrails: `tests/test_platform_runtime.py`, `tests/test_application_services.py`, `tests/test_architecture_boundaries.py`
@@ -432,7 +432,7 @@ Local DB (`insurance_data.db`) and `.streamlit/secrets.toml` are **not** in git 
 
 **Risk flags:** None — no schema, Alembic, extraction prompt, or cache-version changes.
 
-**Docs updated:** `AGENTS.md`, `docs/execplans/backend_domain_platform.md`, new execplans under `docs/execplans/`, this handoff section.
+**Docs updated:** `AGENTS.md`, `docs/execplans/completed/backend_domain_platform.md`, new execplans under `docs/execplans/completed/`, this handoff section.
 
 **Verification:** `.venv\Scripts\python.exe -m pytest tests/ -q --ignore=tests/test_accuracy.py` — exit `0` — **398 passed**, 1 skipped.
 
@@ -440,12 +440,79 @@ Local DB (`insurance_data.db`) and `.streamlit/secrets.toml` are **not** in git 
 
 ---
 
+## 2026-07-02 — daily sync (heavy)
+
+**Branch:** `main` — **up to date** with `origin/main`  
+**Mode:** heavy — triggered by: ≥3 blast-radius domains (application services, UI, audit, tests/docs)
+
+**Commits today (pushed):**
+
+| Hash | Summary |
+|------|---------|
+| `1ab9b84` | Backend domain boundary cleanup — COI view split, `COIDeliveryService`, `AuthWorkflowService`, `ExtractionRunService`, AST guardrails |
+| `9bb7788` | Docs sync after boundary cleanup (`HANDOFF`, `TODO`, README) |
+| `4ac1b40` | Extract `views/process_policies_extraction.py`; `AppRuntime.extraction()` |
+| `01bbaf1` | Promote primary branch to `main` in docs |
+
+**Grouped changes (session total, incl. uncommitted):**
+
+- **Application services** — `DatabaseReportService`, `policy_export.py`, `iter_customer_pages`, enriched `record_database_export`, `AppRuntime.database_reports()`.
+- **UI** — Database page **Reports** expander (`views/database_reports_ui.py`); whole-DB Excel/CSV exports; Policies tab still has ≤100-row **Export Current View**.
+- **Exporter / audit** — `utils/exporter.py` CSV bundles + portfolio/expiring/customer reports; audit allowlist keys `format`, `policy_count`, `customer_count`, `search_term`.
+- **Tests** — `tests/test_database_reports.py`; extended exporter, policy search, platform runtime, application services.
+- **Docs** — `docs/DATABASE.md` reports section, `AGENTS.md` blast-radius + Windows local-run (`APP_PASSWORD`), `docs/execplans/completed/database_report_menu_2026-07.md`.
+
+**Blast-radius coverage:**
+
+| Domain | Docs updated | Deferred |
+|--------|--------------|----------|
+| Application services / AppRuntime | `AGENTS.md`, execplan | — |
+| Database page UI | `DATABASE.md`, execplan | `README.md` (detail in DATABASE.md) |
+| Exporter | `AGENTS.md` | — |
+| Audit metadata | `AGENTS.md` (via blast row) | — |
+| Extraction pipeline | — | unchanged |
+
+**Risk flags:** None — no schema, Alembic, extraction prompt, or `cache_version` changes.
+
+**User-visible behavior:** Database → **Reports** menu exports full portfolio (policies, search-all-matches, portfolio summary, expiring window, customer directory) in Excel and CSV; generation is paginated server-side, not limited to the 100-row table.
+
+**Docs updated:** `AGENTS.md`, `docs/DATABASE.md`, `docs/execplans/completed/database_report_menu_2026-07.md`, this handoff section.
+
+**Verification:** `.venv\Scripts\python.exe -m pytest tests/ -q --ignore=tests/test_accuracy.py` — exit `0` — **409 passed**, 1 skipped.
+
+**In progress (uncommitted):** Database Reports menu (~15 modified + 6 new files; exclude `logs/app.log` and Office lock file).
+
+---
+
 ## Open next steps
 
-1. **[P1] Point Streamlit Cloud at `main`** after promotion.
-2. **[P1] Extraction accuracy gate** — `pytest tests/test_accuracy.py` with `GEMINI_API_KEY`; record pass count.
-3. **[P2] Manual smoke** — Process Policies upload/extract, Create COI, Database export, backup.
-4. **[P3] Phase 1 §1 legacy backfill** — deferred until platform roadmap resumes.
+1. **[P1] Commit and push** Database Reports menu (`database_reports.py`, `database_reports_ui.py`, exporter extensions, tests, docs).
+2. **[P1] Manual smoke** — Database → Reports: generate each report type; download Excel + CSV; confirm audit `database.exported` metadata; footer **Export Current View** still works.
+3. **[P1] Extraction accuracy gate** — `pytest tests/test_accuracy.py` with `GEMINI_API_KEY`; record pass count before production deploy.
+4. **[P2] Streamlit Cloud** — confirm deployment tracks `main` after report menu lands.
+5. **[P3] Phase 1 §1 legacy backfill** — **complete** (backup copy + production import verified 2026-07-02).
+
+---
+
+## 2026-07-02 — Phase 1 legacy backfill (backup copy)
+
+**Branch:** `main` — up to date with `origin/main`
+
+**Scope:** Backup copy only (`backups/phase1_working.db` from local `insurance_data.db`).
+
+**Scripts run (apply):**
+
+| Script | Result |
+|--------|--------|
+| `migrate_policy_limits_to_coverages.py` | 254 migrated, 67 ok_existing, 3 skipped, 0 manual_review |
+| `normalize_vehicle_records.py --skip-nhtsa` | 1 vehicle changed; VIN persist fix landed |
+| `backfill_policy_naic.py` | 248 NAIC resolved; 0 missing after apply |
+
+**Code added:** `scripts/backfill_policy_naic.py`, `tests/test_backfill_scripts.py`; VIN persist fix in `scripts/normalize_vehicle_records.py`; `backups/` gitignored.
+
+**Verification:** `pytest tests/ -q --ignore=tests/test_accuracy.py` — **415 passed**, 1 skipped.
+
+**Deferred:** Production Streamlit export/apply, `alembic upgrade head` on production.
 
 ---
 

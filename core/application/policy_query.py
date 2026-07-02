@@ -147,14 +147,42 @@ class PolicyQueryService:
         orphan_filter: str = "active",
         limit: int = 25,
         offset: int = 0,
+        eager: bool = False,
     ):
+        q = self._customer_query(term, orphan_filter=orphan_filter)
+        if eager:
+            q = q.options(
+                selectinload(Customer.policies),
+                selectinload(Customer.entities),
+            )
         return (
-            self._customer_query(term, orphan_filter=orphan_filter)
-            .order_by(Customer.full_name)
+            q.order_by(Customer.full_name)
             .offset(offset)
             .limit(limit)
             .all()
         )
+
+    def iter_customer_pages(
+        self,
+        term: str | None,
+        *,
+        orphan_filter: str = "all",
+        page_size: int,
+    ) -> Iterator[list[Customer]]:
+        total = self.count_customers(term, orphan_filter=orphan_filter)
+        if total <= 0 or page_size <= 0:
+            return
+        for offset in range(0, total, page_size):
+            page = self.search_customers(
+                term,
+                orphan_filter=orphan_filter,
+                limit=page_size,
+                offset=offset,
+                eager=True,
+            )
+            if not page:
+                break
+            yield page
 
     def count_customers(self, term: str | None = None, *, orphan_filter: str = "active") -> int:
         return self._customer_query(term, orphan_filter=orphan_filter).count()

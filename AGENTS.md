@@ -17,12 +17,14 @@ This file holds **constraints, blast-radius dependencies, and verification**. Do
 | Schema, audit, coverage, Gmail drafts, NAIC/VIN | [`docs/DATABASE.md`](docs/DATABASE.md) |
 | Phased roadmap and backfill checklists | [`docs/TODO.md`](docs/TODO.md) |
 | HTMX/Postgres strategy, session handoff | [`docs/HANDOFF_2026-06.md`](docs/HANDOFF_2026-06.md) |
-| Backend service boundaries (`AppRuntime`, `core/application`) | [`docs/execplans/backend_domain_platform.md`](docs/execplans/backend_domain_platform.md) |
-| Backend boundary cleanup (2026-07-01) | [`docs/execplans/backend_domain_boundary_cleanup_2026-07-01.md`](docs/execplans/backend_domain_boundary_cleanup_2026-07-01.md) |
-| Backend domain polish (2026-07) | [`docs/execplans/backend_domain_polish_2026-07.md`](docs/execplans/backend_domain_polish_2026-07.md) |
+| ExecPlan index (completed archive) | [`docs/execplans/completed/README.md`](docs/execplans/completed/README.md) |
+| Backend service boundaries (`AppRuntime`, `core/application`) | [`docs/execplans/completed/backend_domain_platform.md`](docs/execplans/completed/backend_domain_platform.md) |
+| Backend boundary cleanup (2026-07-01) | [`docs/execplans/completed/backend_domain_boundary_cleanup_2026-07-01.md`](docs/execplans/completed/backend_domain_boundary_cleanup_2026-07-01.md) |
+| Backend domain polish (2026-07) | [`docs/execplans/completed/backend_domain_polish_2026-07.md`](docs/execplans/completed/backend_domain_polish_2026-07.md) |
+| Phase 1 legacy backfill (2026-07) | [`docs/execplans/completed/phase1_legacy_backfill_2026-07.md`](docs/execplans/completed/phase1_legacy_backfill_2026-07.md) |
 | Backend decoupling session log (2026-06-29) | [`docs/HANDOFF_BACKEND_DOMAIN_PLATFORM_2026-06-29.md`](docs/HANDOFF_BACKEND_DOMAIN_PLATFORM_2026-06-29.md) |
-| Thermos remediation (2026-06-29) | [`docs/execplans/thermos_remediation_2026-06-29.md`](docs/execplans/thermos_remediation_2026-06-29.md) |
-| Extraction accuracy hardening (2026-06-29) | [`docs/execplans/progressive_accuracy_hardening_2026-06-29.md`](docs/execplans/progressive_accuracy_hardening_2026-06-29.md), [`docs/execplans/extraction_prompt_signal_audit_2026-06-29.md`](docs/execplans/extraction_prompt_signal_audit_2026-06-29.md) |
+| Thermos remediation (2026-06-29) | [`docs/execplans/completed/thermos_remediation_2026-06-29.md`](docs/execplans/completed/thermos_remediation_2026-06-29.md) |
+| Extraction accuracy hardening (2026-06-29) | [`docs/execplans/completed/progressive_accuracy_hardening_2026-06-29.md`](docs/execplans/completed/progressive_accuracy_hardening_2026-06-29.md), [`docs/execplans/completed/extraction_prompt_signal_audit_2026-06-29.md`](docs/execplans/completed/extraction_prompt_signal_audit_2026-06-29.md) |
 | Code quality review (June 2026) | [`docs/CODE_QUALITY_REVIEW_2026-06-26.md`](docs/CODE_QUALITY_REVIEW_2026-06-26.md) |
 | ExecPlan authoring format | [`.agent/PLANS.md`](.agent/PLANS.md) |
 
@@ -35,7 +37,7 @@ This file holds **constraints, blast-radius dependencies, and verification**. Do
 | Area | Start here | Details |
 |------|------------|---------|
 | App shell | `app.py`, `core/platform/config.py`, `core/platform/runtime.py` (`AppRuntime`), `core/platform/streamlit_adapter.py`, `core/application/auth_workflow.py` | [`README.md`](README.md) |
-| Shared application services | `core/application/policy_services.py` (shim), `core/application/policy_query.py`, `core/application/policy_persistence.py`, `core/application/policy_review.py`, `core/application/portfolio.py`, `core/application/coi_workflow.py`, `core/application/coi_delivery.py`, `core/application/auth_workflow.py`, `core/application/extraction_runs.py`, `core/application/backup_service.py`, `core/application/admin_service.py`, `core/application/admin_operations.py`, `core/application/usage_service.py`, `core/application/telemetry_queries.py` | [`docs/execplans/backend_domain_platform.md`](docs/execplans/backend_domain_platform.md) |
+| Shared application services | `core/application/policy_services.py` (shim), `core/application/policy_query.py`, `core/application/policy_persistence.py`, `core/application/policy_review.py`, `core/application/portfolio.py`, `core/application/database_reports.py`, `core/application/policy_export.py`, `core/application/coi_workflow.py`, `core/application/coi_delivery.py`, `core/application/auth_workflow.py`, `core/application/extraction_runs.py`, `core/application/backup_service.py`, `core/application/admin_service.py`, `core/application/admin_operations.py`, `core/application/usage_service.py`, `core/application/telemetry_queries.py` | [`docs/execplans/completed/backend_domain_platform.md`](docs/execplans/completed/backend_domain_platform.md) |
 | Legacy service facade | `core/services.py` (forwards to `core/application/`) | [`docs/DATABASE.md`](docs/DATABASE.md) |
 | Extraction | `core/extraction_service.py` → `modules/extraction/pipeline.py` | [`docs/EXTRACTION.md`](docs/EXTRACTION.md) |
 | ORM / schema | `core/database.py` | [`docs/DATABASE.md`](docs/DATABASE.md) |
@@ -84,7 +86,8 @@ When changing any row below, also update the listed downstream files.
 | `views/*.py` | No key collisions; form vs non-form consistency |
 | `core/services.py` (save flow) | Both new-save **and** update-save branches |
 | Policy recency/search | `core/policy_search.py`, `core/constants.py`, `views/policy_search_ui.py`, `views/coi/policy_picker.py`, `views/create_coi.py`, `views/database_page.py`, `views/dashboard.py`, `tests/test_policy_search*.py`, [`docs/DATABASE.md`](docs/DATABASE.md) |
-| `core/coverage_persistence.py` / `core/coi_payload.py` / `core/policy_limits.py` | `services.py` save flow, `views/process_policies.py`, `views/edit_dialog.py`, `reporting/acord_view.py`, `scripts/migrate_policy_limits_to_coverages.py`, `tests/test_coverage_persistence.py`, `tests/test_policy_limits.py`, [`docs/DATABASE.md`](docs/DATABASE.md) |
+| `core/coverage_persistence.py` / `core/coi_payload.py` / `core/policy_limits.py` | `services.py` save flow, `views/process_policies.py`, `views/edit_dialog.py`, `reporting/acord_view.py`, `scripts/migrate_policy_limits_to_coverages.py`, `scripts/backfill_policy_naic.py`, `tests/test_coverage_persistence.py`, `tests/test_policy_limits.py`, `tests/test_backfill_scripts.py`, [`docs/DATABASE.md`](docs/DATABASE.md) |
+| `scripts/backfill_policy_naic.py` / `scripts/normalize_vehicle_records.py` | `utils/naic_utils.py`, `utils/vehicle_display.py`, `utils/vehicle_utils.py`, `tests/test_backfill_scripts.py`, [`docs/DATABASE.md`](docs/DATABASE.md), [`docs/execplans/completed/phase1_legacy_backfill_2026-07.md`](docs/execplans/completed/phase1_legacy_backfill_2026-07.md) |
 | `core/extraction_canonical.py` / `core/extraction_compare.py` | `extraction_assembly.py`, `cache_version.py`, `tests/test_accuracy.py`, `tests/test_extraction_canonical.py`, `tests/test_extraction_compare.py`, Progressive goldens, [`docs/EXTRACTION.md`](docs/EXTRACTION.md) |
 | `core/coverage_extraction_vocabulary.py` | `coverage_registry_minify.py`, `coverage_signal_audit.py`, `coverage_text_candidates.py`, `extraction_compare.py`, `prompts.py`, `tests/test_coverage_extraction_vocabulary.py`, `tests/test_coverage_signal_audit.py`, `tests/test_coverage_text_candidates.py`, [`docs/EXTRACTION.md`](docs/EXTRACTION.md) |
 | `core/document_taxonomy.py` | `prompts.py` classification prompt, `accuracy_config.py` |
@@ -103,7 +106,7 @@ When changing any row below, also update the listed downstream files.
 | `core/application/usage_service.py` | `core/services.py` re-export, `portfolio.py`, `admin_service.py`, `gemini_transport.py` callers, `app.py` sidebar spend |
 | `modules/coi/constants.py` | `coi_workflow.py`, `views/create_coi.py`, `views/coi/*` |
 | `core/application/coi_workflow.py` | `views/create_coi.py`, `views/coi/policy_picker.py`, `views/coi/page_context.py`, `views/coi/preview_ui.py`, `views/coi/bulk_ui.py`, `modules/coi/constants.py`, `core/coi_payload.py`, `tests/test_application_services.py`, `tests/test_coi_gmail_actions.py` |
-| `core/application/coi_delivery.py` | `views/coi/page_context.py`, `views/create_coi.py`, `views/coi/preview_ui.py`, `views/coi/bulk_ui.py`, `core/platform/runtime.py`, `tests/test_application_services.py`, `tests/test_platform_runtime.py`, [`docs/execplans/backend_domain_platform.md`](docs/execplans/backend_domain_platform.md) |
+| `core/application/coi_delivery.py` | `views/coi/page_context.py`, `views/create_coi.py`, `views/coi/preview_ui.py`, `views/coi/bulk_ui.py`, `core/platform/runtime.py`, `tests/test_application_services.py`, `tests/test_platform_runtime.py`, [`docs/execplans/completed/backend_domain_platform.md`](docs/execplans/completed/backend_domain_platform.md) |
 | `views/coi/page_context.py` | `views/create_coi.py`, `views/coi/gmail_draft_ui.py`, `tests/test_coi_gmail_actions.py`, `tests/test_create_coi_gmail_ui.py` |
 | `views/coi/gmail_draft_ui.py` | `views/create_coi.py`, `views/coi/page_context.py`, `auth_workflow.py`, `tests/test_create_coi_gmail_ui.py`, `tests/test_coi_gmail_actions.py` |
 | `views/coi/{holder_ui,preview_ui,bulk_ui,form_state}.py` | `views/create_coi.py`, `tests/test_coi_gmail_actions.py`, `tests/test_bulk_logic.py` |
@@ -111,8 +114,11 @@ When changing any row below, also update the listed downstream files.
 | `core/application/extraction_runs.py` | `views/process_policies.py`, `views/process_policies_extraction.py`, `core/platform/runtime.py`, `tests/test_application_services.py`, `tests/test_architecture_boundaries.py` |
 | `views/process_policies_extraction.py` | `views/process_policies.py`, `core/platform/runtime.py`, `tests/test_architecture_boundaries.py` |
 | `core/application/policy_review.py` | `views/process_policies.py`, `policy_normalization.py`, `policy_persistence.py`, `policy_query.py` (via delegates), `tests/test_application_services.py`, `tests/test_policy_update_diff.py`, `tests/test_duplicate_detection.py` |
-| `core/application/portfolio.py` | `views/dashboard.py`, `views/database_page.py`, `views/edit_dialog.py`, `policy_query.py`, `tests/test_application_services.py`, `tests/test_customer_database.py`, `tests/test_policy_search*.py` |
-| `core/platform/runtime.py` / `streamlit_adapter.py` | All `AppRuntime` factory consumers in `app.py` and `views/*`, `tests/test_platform_runtime.py`, `tests/test_architecture_boundaries.py`, [`docs/execplans/backend_domain_platform.md`](docs/execplans/backend_domain_platform.md) |
+| `core/application/portfolio.py` | `views/dashboard.py`, `views/database_page.py`, `views/database_reports_ui.py`, `views/edit_dialog.py`, `policy_query.py`, `database_reports.py`, `tests/test_application_services.py`, `tests/test_customer_database.py`, `tests/test_policy_search*.py`, `tests/test_database_reports.py` |
+| `core/application/database_reports.py` | `policy_export.py`, `policy_query.py`, `portfolio.py`, `utils/exporter.py`, `views/database_reports_ui.py`, `core/platform/runtime.py`, `tests/test_database_reports.py`, [`docs/DATABASE.md`](docs/DATABASE.md) |
+| `core/application/policy_export.py` | `database_reports.py`, `views/database_page.py`, `tests/test_database_reports.py` |
+| `utils/exporter.py` | `views/database_page.py`, `database_reports.py`, `tests/test_exporter.py`, `tests/test_database_reports.py` |
+| `core/platform/runtime.py` / `streamlit_adapter.py` | All `AppRuntime` factory consumers in `app.py` and `views/*`, `tests/test_platform_runtime.py`, `tests/test_architecture_boundaries.py`, [`docs/execplans/completed/backend_domain_platform.md`](docs/execplans/completed/backend_domain_platform.md) |
 | `core/application/backup_service.py` | `views/settings_backup.py`, `core/application/admin_operations.py`, `core/backup_bundle.py`, `tests/test_application_services.py` |
 | `core/application/admin_operations.py` | `backup_service.py`, `admin_service.py` purge paths |
 | `integrations/bitrix/*` | `core/platform/runtime.py`, `core/platform/config.py`, `core/platform/bitrix_config.py`, `views/bitrix_premiums.py`, `views/bitrix_premiums_support.py`, `app.py`, `scripts/preview_bitrix_premiums.py`, tests, [`docs/TODO.md`](docs/TODO.md) §9 |
@@ -142,6 +148,26 @@ Before merging or closing work:
 3. Click through main flows: upload/review, COI, database, telemetry, backup export/import
 4. If extraction behavior changed: `pytest tests/test_accuracy.py` with `GEMINI_API_KEY` — note pass count; use `ACCURACY_FORCE_REFRESH=1` when re-baselining goldens
 5. Update linked docs under `docs/` when behavior or schemas change
+
+### Local run (Windows, password-only dev)
+
+When Google OIDC is not configured, `app.py` falls back to `APP_PASSWORD` (see `ensure_google_app_auth()`). Password login grants local admin (`current_app_user_is_admin = True`). Do not commit passwords; use env or local `.streamlit/secrets.toml` (gitignored).
+
+PowerShell (note `$env:NAME`, not `$env.NAME`):
+
+```powershell
+cd C:\Users\Lutfy\Projects\coi-app-tni
+$env:APP_PASSWORD = "123"
+.\.venv\Scripts\python.exe -m streamlit run app.py
+```
+
+One-liner:
+
+```powershell
+$env:APP_PASSWORD = "123"; .\.venv\Scripts\python.exe -m streamlit run app.py
+```
+
+Sign-in screen password: value of `APP_PASSWORD` (local dev default in team secrets: `123`). Also set `GEMINI_API_KEY` for extraction smoke tests.
 
 ---
 

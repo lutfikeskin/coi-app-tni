@@ -2,7 +2,7 @@
 
 This ExecPlan is a living document. The sections `Progress`, `Surprises & Discoveries`, `Decision Log`, and `Outcomes & Retrospective` must be kept up to date as work proceeds.
 
-This document follows `.agent/PLANS.md` from the repository root. It supersedes the remaining open items from `docs/execplans/backend_domain_thermo_remediation_2026-07-01.md` and closes the quality gaps identified in the 2026-07-01 thermo-nuclear review of uncommitted backend decoupling work on branch `wip/extraction-pipeline-decompose`.
+This document follows `.agent/PLANS.md` from the repository root. It supersedes the remaining open items from `docs/execplans/completed/backend_domain_thermo_remediation_2026-07-01.md` and closes the quality gaps identified in the 2026-07-01 thermo-nuclear review of uncommitted backend decoupling work on branch `wip/extraction-pipeline-decompose`.
 
 ## Purpose / Big Picture
 
@@ -20,7 +20,7 @@ Developers can verify success by running the full non-accuracy pytest suite (398
 - [x] (2026-07-01) M3 — Removed `PortfolioService.policy_completeness` wrapper; views call `compute_completeness_score` directly; endorsement parent-policy lookup routes through `PolicyReviewService.search_policies` / `get_policy_by_number` instead of `app_runtime.policy_queries` in the view.
 - [x] (2026-07-01) M4 — Extracted Create COI UI into `views/coi/form_state.py`, `holder_ui.py`, `preview_ui.py`, `bulk_ui.py`; `create_coi.py` reduced to orchestration (~714 lines).
 - [x] (2026-07-01) M5 — Extended `tests/test_architecture_boundaries.py` with AST bans on `AuditService()`, `TelemetryService()`, and `log_event()` in views; added behavior tests for `COIDeliveryService`, `ExtractionRunService`, and `PortfolioService.record_database_export`.
-- [x] (2026-07-01) M6 — Synced `docs/execplans/backend_domain_platform.md`, `AGENTS.md`, and this ExecPlan; marked thermo remediation superseded; full non-accuracy pytest green.
+- [x] (2026-07-01) M6 — Synced `docs/execplans/completed/backend_domain_platform.md`, `AGENTS.md`, and this ExecPlan; marked thermo remediation superseded; full non-accuracy pytest green.
 
 ## Surprises & Discoveries
 

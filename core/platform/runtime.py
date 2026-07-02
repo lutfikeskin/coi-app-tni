@@ -15,6 +15,7 @@ from core.application.coi_workflow import COIWorkflowService
 from core.application.extraction_runs import ExtractionRunService
 from core.application.policy_services import PolicyPersistenceService, PolicyQueryService
 from core.application.policy_review import PolicyReviewService
+from core.application.database_reports import DatabaseReportService
 from core.application.portfolio import PortfolioService
 from core.application.telemetry_queries import TelemetryQueryService
 from core.audit import AuditActor, AuditService
@@ -90,6 +91,13 @@ class AppRuntime:
         actor: AuditActor | None = None,
     ) -> PortfolioService:
         return PortfolioService(session, actor=actor)
+
+    def database_reports(
+        self,
+        session,
+        actor: AuditActor | None = None,
+    ) -> DatabaseReportService:
+        return DatabaseReportService(session, actor=actor)
 
     def coi_workflow(
         self,

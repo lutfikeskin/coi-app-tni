@@ -44,6 +44,8 @@ DEFAULT_DAILY_BUDGET = 2.5
 # Policy list/search (Database table, COI, Dashboard pickers)
 POLICY_SEARCH_PAGE_LIMIT = 100
 POLICY_DELETE_CANDIDATE_LIMIT = 500
+DATABASE_REPORT_PAGE_SIZE = 100
+DATABASE_REPORT_LARGE_WARNING_THRESHOLD = 500
 
 # Product name (sidebar / page title should stay in sync in app.py)
 APP_DISPLAY_NAME = "Insurance Doc Intelligence"

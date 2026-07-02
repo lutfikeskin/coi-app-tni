@@ -42,7 +42,7 @@ def normalize_vehicle(v: Vehicle, apply: bool, *, skip_nhtsa: bool = False) -> d
     normalized = normalize_vehicle_record(before, skip_nhtsa=skip_nhtsa)
     changed = any(
         normalized.get(k) != before.get(k)
-        for k in ("make", "model", "type", "vehicle_type", "chassis", "body", "gvw")
+        for k in ("make", "model", "type", "vehicle_type", "chassis", "body", "gvw", "vin")
     )
     if changed and apply:
         v.make = normalized.get("make")
@@ -51,6 +51,7 @@ def normalize_vehicle(v: Vehicle, apply: bool, *, skip_nhtsa: bool = False) -> d
         v.chassis = normalized.get("chassis")
         v.body = normalized.get("body")
         v.gvw = normalized.get("gvw")
+        v.vin = normalized.get("vin")
     return {
         "vehicle_id": v.id,
         "vin": v.vin,

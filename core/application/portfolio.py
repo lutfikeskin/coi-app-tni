@@ -118,13 +118,28 @@ class PortfolioService:
     def get_policy_relationships(self, policy_id: int):
         return self.query.get_policy_relationships(policy_id)
 
-    def record_database_export(self, *, scope: str) -> None:
+    def record_database_export(
+        self,
+        *,
+        scope: str,
+        report_format: str = "excel",
+        policy_count: int = 0,
+        customer_count: int = 0,
+        search_term: str | None = None,
+    ) -> None:
         AuditService(self.session).record(
             "database.exported",
             category="admin",
             outcome="success",
             actor=self.actor,
             object_type="database_report",
-            object_id="current_view",
-            metadata={"source": "database_page", "scope": scope},
+            object_id=scope,
+            metadata={
+                "source": "database_page",
+                "scope": scope,
+                "format": report_format,
+                "policy_count": policy_count,
+                "customer_count": customer_count,
+                "search_term": search_term,
+            },
         )

@@ -5,7 +5,7 @@ import pytest
 import core.history_model  # noqa: F401 — registers PolicyHistory for SQLAlchemy mappers
 
 from core.constants import POLICY_SEARCH_PAGE_LIMIT
-from core.database import Policy
+from core.database import Customer, Policy
 from core.services import PolicyService
 
 
@@ -158,6 +158,22 @@ def test_iter_policy_search_pages_covers_all_matches(mock_db_session):
     assert len(collected) == service.count_policies(None) == 7
     assert len({p.id for p in collected}) == 7
     assert [p.policy_number for p in collected[:3]] == ["ITER-6", "ITER-5", "ITER-4"]
+
+
+def test_iter_customer_pages_covers_all_customers(mock_db_session):
+    for idx in range(5):
+        customer = Customer(full_name=f"Customer {idx}")
+        mock_db_session.add(customer)
+    mock_db_session.commit()
+    service = PolicyService(mock_db_session)
+    page_size = 2
+
+    collected = []
+    for page in service.iter_customer_pages(None, orphan_filter="all", page_size=page_size):
+        collected.extend(page)
+
+    assert len(collected) == service.count_customers(None, orphan_filter="all") == 5
+    assert len({customer.id for customer in collected}) == 5
 
 
 def test_search_policies_eager_flag_returns_rows(mock_db_session):

@@ -14,7 +14,7 @@ The app is still a working Streamlit + SQLite deployment. The strongest complete
 - [x] VIN validation, NHTSA lookup, vehicle normalization, and vehicle display rules are implemented.
 - [x] NAIC normalization is centralized and active for new saves and review flows.
 - [x] SQLite startup is serialized across workers to avoid concurrent `init_db()` races.
-- [~] Legacy production rows still need backfill before the next database/platform phase.
+- [~] Legacy production rows still need backfill before the next database/platform phase. **Phase 1 §1 complete 2026-07-02** — backup copy + production import verified.
 - [ ] PostgreSQL, Railway deployment, Flask/Jinja/HTMX, Bitrix sync, and provider APIs are future phases.
 
 The practical next milestone is not "rewrite the app." It is: finish production-data backfill, stabilize service boundaries, then migrate or integrate one workflow at a time.
@@ -137,22 +137,22 @@ Define canonical data shapes before schema freeze, Postgres migration, integrati
 
 - [~] Standardize vehicle fields end-to-end: `year`, `make`, `model`, `vin`, `type`, `chassis`, `body`, `gvw` - VIN/NHTSA storage, lookup, and display contract is complete; legacy backfill/export audit remains
 - [~] Normalize coverage ontology codes and families consistently across extraction, DB, COI output, and exports - canonical coverage rows and integer limits are enforced; remaining work is broader ontology/export audit
-- [~] Single canonical shape in extraction schemas -> services save -> UI display -> COI PDF - coverage limits, VIN normalization, and NAIC resolution are complete; legacy record cleanup remains
-- [ ] Backfill / migrate existing records with inconsistent or legacy string values (**blocks Phase 2**)
+- [~] Single canonical shape in extraction schemas -> services save -> UI display -> COI PDF - coverage limits, VIN normalization, and NAIC resolution are complete; **backup-copy legacy backfill verified 2026-07-02**; production apply remains
+- [~] Backfill / migrate existing records with inconsistent or legacy string values (**blocks Phase 2**) — backup copy done; production + Alembic deferred
 
-New saves already normalize; ~282 production policies may still hold pre-contract values. Run on a backup copy first; see `docs/DATABASE.md` deploy order.
+New saves already normalize; ~324 policies on local copy backfilled 2026-07-02. Run on a backup copy first; see `docs/DATABASE.md` deploy order and `docs/execplans/completed/phase1_legacy_backfill_2026-07.md`.
 
-- [ ] Export production SQLite backup from Settings
-- [ ] Dry-run + apply `scripts/migrate_policy_limits_to_coverages.py` (legacy flat `$1M`/`500K` strings -> integer `coverages` rows; fixes `CARGO` -> `CARGO_LEGAL_LIAB` aliases)
-- [ ] Dry-run + apply `scripts/normalize_vehicle_records.py` (make/model/type/chassis/body/GVW; use `--skip-nhtsa` to avoid vPIC rate limits)
-- [ ] Add + run policy NAIC backfill script (`normalize_policy_naic_fields` over existing `policies` rows - script not yet written)
-- [ ] Re-normalize stored `vehicles.vin` under the 2026-06 VIN contract (`normalize_vin` / `_vin_for_storage`)
-- [ ] `alembic upgrade head` after coverage migration (drops legacy `policies.*_limit` columns)
+- [ ] Export production SQLite backup from Settings (fresh export before any future import rollback)
+- [x] Dry-run + apply `scripts/migrate_policy_limits_to_coverages.py` on backup copy (2026-07-02: 254 migrated, 67 ok_existing, 3 skipped, 0 manual_review)
+- [x] Dry-run + apply `scripts/normalize_vehicle_records.py` on backup copy (`--skip-nhtsa`; 2026-07-02: 1 vehicle changed; VIN persistence fixed in script)
+- [x] Add + run policy NAIC backfill script — [`scripts/backfill_policy_naic.py`](scripts/backfill_policy_naic.py) (2026-07-02: 248 resolved on backup copy, 0 missing NAIC after apply)
+- [x] Re-normalize stored `vehicles.vin` under the 2026-06 VIN contract (included in `normalize_vehicle_records.py` apply after VIN persist fix)
+- [x] `alembic upgrade head` after coverage migration on **production** (2026-07-02: prod schema already at head via `init_db`; legacy limit columns absent; `alembic_version` stamped `b0c1d2e3f4a5` on migrated export)
 - [ ] Re-run scripts after Settings backup imports that restore pre-migration strings
 
 **Simple explanation:** New data is cleaner now, but old production rows still need to be brought forward. This step prevents the Postgres migration, Bitrix matching, and future UI from inheriting old string formats and inconsistent vehicle values.
 
-**Touchpoints:** `scripts/migrate_policy_limits_to_coverages.py`, `scripts/normalize_vehicle_records.py`, `utils/naic_utils.py`, `utils/vehicle_utils.py`, `core/database.py` (`Vehicle`, `Coverage`, `Policy`), `utils/exporter.py`, `docs/DATABASE.md`
+**Touchpoints:** `scripts/migrate_policy_limits_to_coverages.py`, `scripts/normalize_vehicle_records.py`, `scripts/backfill_policy_naic.py`, `utils/naic_utils.py`, `utils/vehicle_utils.py`, `core/database.py` (`Vehicle`, `Coverage`, `Policy`), `utils/exporter.py`, `tests/test_backfill_scripts.py`, `docs/DATABASE.md`, `docs/execplans/completed/phase1_legacy_backfill_2026-07.md`
 
 ---
 
@@ -252,9 +252,11 @@ Persist the contracts in a production-grade database and isolate business logic 
 
 **Simple explanation:** This is the control point for the whole migration. If business logic lives in shared services, Streamlit can keep working while Flask/HTMX pages and integrations are added around the same tested behavior.
 
-**Implementation note (2026-06-29):** `docs/execplans/backend_domain_platform.md` is the living ExecPlan for the backend-first decoupling pass. `core.platform.runtime.AppRuntime` now creates framework-neutral services; `core/application` owns policy query/persistence, COI workflow, admin, and telemetry query behavior; `tests/test_architecture_boundaries.py` prevents Streamlit imports under backend packages. Thermos remediation completed in `docs/execplans/thermos_remediation_2026-06-29.md` (`af52c1f`): policy service split, backup export audit fix, canonical extraction limits (`core/extraction_canonical.py`, `core/extraction_compare.py`).
+**Implementation note (2026-06-29):** `docs/execplans/completed/backend_domain_platform.md` is the living ExecPlan for the backend-first decoupling pass. `core.platform.runtime.AppRuntime` now creates framework-neutral services; `core/application` owns policy query/persistence, COI workflow, admin, and telemetry query behavior; `tests/test_architecture_boundaries.py` prevents Streamlit imports under backend packages. Thermos remediation completed in `docs/execplans/completed/thermos_remediation_2026-06-29.md` (`af52c1f`): policy service split, backup export audit fix, canonical extraction limits (`core/extraction_canonical.py`, `core/extraction_compare.py`).
 
-**Implementation note (2026-07-01):** Backend boundary cleanup completed in `docs/execplans/backend_domain_boundary_cleanup_2026-07-01.md` (`1ab9b84`): `COIDeliveryService`, `AuthWorkflowService`, `ExtractionRunService`, `CreateCOPageContext`, Create COI view decomposition (`views/coi/*`), AST guardrails for audit/telemetry in views, portfolio database-export audit. Thermo remediation (`backend_domain_thermo_remediation_2026-07-01.md`) superseded by this pass. Full non-accuracy suite: 398 passed, 1 skipped.
+**Implementation note (2026-07-01):** Backend boundary cleanup completed in `docs/execplans/completed/backend_domain_boundary_cleanup_2026-07-01.md` (`1ab9b84`): `COIDeliveryService`, `AuthWorkflowService`, `ExtractionRunService`, `CreateCOPageContext`, Create COI view decomposition (`views/coi/*`), AST guardrails for audit/telemetry in views, portfolio database-export audit. Thermo remediation (`backend_domain_thermo_remediation_2026-07-01.md`) superseded by this pass. Full non-accuracy suite: 398 passed, 1 skipped.
+
+**Implementation note (2026-07-02):** Phase 1 legacy backfill complete — backup copy + production import verified; see `docs/execplans/completed/phase1_legacy_backfill_2026-07.md`.
 
 ---
 
@@ -365,7 +367,7 @@ Add external systems through explicit adapters, jobs, audit events, and review s
 - [ ] Add scheduled reconciliation later after manual review flow is trusted
 - [ ] Add `IntegrationJob` run records (deferred to Section 6 platform work; MVP uses single-transaction batch apply)
 
-**MVP landed 2026-06-30** per [`docs/execplans/uncommitted_work_remediation_2026-06-30.md`](execplans/uncommitted_work_remediation_2026-06-30.md). Job records and ranked multi-signal matching remain future work.
+**MVP landed 2026-06-30** per [`docs/execplans/completed/uncommitted_work_remediation_2026-06-30.md`](execplans/completed/uncommitted_work_remediation_2026-06-30.md). Job records and ranked multi-signal matching remain future work.
 
 **Simple explanation:** The first Bitrix integration should backfill missing premiums for the existing policy database. It should fetch Bitrix data, match it locally, show a review table, and only then write premium fields. Matching by customer name alone is not safe enough.
 

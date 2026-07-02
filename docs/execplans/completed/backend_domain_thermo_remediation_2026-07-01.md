@@ -1,6 +1,6 @@
 # Backend Domain Thermo Remediation Plan (2026-07-01)
 
-**Superseded by** `docs/execplans/backend_domain_boundary_cleanup_2026-07-01.md` (2026-07-01). Thermo remediation stabilized runtime injection, extraction audit ownership, and guardrails; boundary cleanup finished COI delivery migration, view decomposition, and remaining review routing.
+**Superseded by** `docs/execplans/completed/backend_domain_boundary_cleanup_2026-07-01.md` (2026-07-01). Thermo remediation stabilized runtime injection, extraction audit ownership, and guardrails; boundary cleanup finished COI delivery migration, view decomposition, and remaining review routing.
 
 ## Context
 
@@ -177,8 +177,8 @@ Choose one path before coding:
 
 ### M8 — Documentation sync
 
-- [x] Update `docs/execplans/backend_domain_platform.md` with final remediation decisions.
-- [x] Update `docs/execplans/backend_domain_gap_fill_2026-07-01.md` or supersede it with this remediation plan.
+- [x] Update `docs/execplans/completed/backend_domain_platform.md` with final remediation decisions.
+- [x] Update `docs/execplans/completed/backend_domain_gap_fill_2026-07-01.md` or supersede it with this remediation plan.
 - [x] Note any deliberate waiver if `data/coi_holders.json` is intentionally committed.
 
 ## Verification

@@ -10,6 +10,20 @@ Policy-number and insured-name lookup is case-insensitive, treats `%`, `_`, and 
 
 The composite `ix_policies_updated_at_id` index supports deterministic recency scans. Existing databases backfill `updated_at` from `created_at`, falling back to the migration time when the creation timestamp is absent. Backup imports preserve both timestamps when available. For the planned PostgreSQL deployment, keep the service interface stable and add a database-native text-search index when policy volume makes contains-search latency material.
 
+## Database page reports
+
+The Policy Database page (`views/database_page.py`) shows a bounded policy table (`POLICY_SEARCH_PAGE_LIMIT`, currently 100) plus a **Reports** expander above the Policies / Customers tabs. Reports are built by `DatabaseReportService` (`core/application/database_reports.py`) via `AppRuntime.database_reports()` and paginate the full database with `iter_policy_search_pages()` / `iter_customer_pages()` (`DATABASE_REPORT_PAGE_SIZE`, currently 100).
+
+| Report | Scope | Excel | CSV |
+|--------|-------|-------|-----|
+| Full Policy Database | All policies | 4 sheets (Summary, Vehicles, Coverages, Drivers) | ZIP of 4 CSVs |
+| Search Results (All Matches) | Current Policies-tab search term | Same as full | Same as full |
+| Portfolio Summary | Dashboard aggregates | Overview, Carrier Distribution, Expiration Timeline | ZIP of 3 CSVs |
+| Expiring Policies | 30 / 60 / 90 day window | Single sheet | Single CSV |
+| Customer Directory | All customers (`orphan_filter=all`) | Single sheet | Single CSV |
+
+Generation is two-step: **Generate report** (spinner, caches bytes in session state) then **Download Excel** or **Download CSV**. The Policies tab footer **Export Current View** still exports only the loaded table rows (≤100). Each download records `database.exported` with `scope`, `format`, `policy_count` / `customer_count`, and optional `search_term` in audit metadata (`core/audit.py` allowlist).
+
 Database and bundle imports extract uploads to a temporary working database and run `init_db()` compatibility upgrades on that copy before ORM reads. This keeps older backups importable after additive schema changes without modifying the uploaded archive.
 
 ## Audit events
@@ -34,8 +48,9 @@ Policy-level string limit columns (`liability_limit`, `cargo_limit`, etc.) were 
 
 1. Export a SQLite backup from Settings.
 2. Dry-run: `python scripts/migrate_policy_limits_to_coverages.py --db insurance_data.db`
-3. Dry-run: `python scripts/normalize_vehicle_records.py --db insurance_data.db` (optional `--skip-nhtsa` to avoid NHTSA API calls).
-4. Apply: re-run both scripts with `--apply`.
+3. Dry-run: `python scripts/normalize_vehicle_records.py --db insurance_data.db` (optional `--skip-nhtsa` to avoid NHTSA API calls). The script persists normalized `vehicles.vin` via `refine_vehicle_type` / `_vin_for_storage`.
+3b. Dry-run: `python scripts/backfill_policy_naic.py --db insurance_data.db`
+4. Apply: re-run all three scripts with `--apply`.
 5. `alembic upgrade head` (drops legacy `policies.*_limit` columns if still present).
 6. Deploy application code.
 
@@ -47,7 +62,7 @@ The migration script imports only `core/coverage_persistence` and `core/coverage
 
 `policies.naic_number` stores a 5-digit NAIC carrier code. New saves, re-extraction previews, and manual edits resolve NAIC in place through `utils/naic_utils.normalize_policy_naic_fields()` before persistence or history diff. Resolution order: valid explicit NAIC from extraction or edit → local carrier registry (`NAIC_MAPPINGS`) by underwriter then carrier name → empty when unresolved.
 
-The review UI (`resolve_review_naic`) warns when extraction supplied an invalid NAIC (replaced from registry) or when NAIC is missing before COI issuance. Legacy policies created before the 2026-06 consolidation may still hold null or pre-registry values; a dedicated backfill script is planned (see `docs/TODO.md` §1). New saves already normalize — backfill is required only for existing rows on production SQLite copies.
+The review UI (`resolve_review_naic`) warns when extraction supplied an invalid NAIC (replaced from registry) or when NAIC is missing before COI issuance. Legacy policies created before the 2026-06 consolidation may still hold null or pre-registry values; run [`scripts/backfill_policy_naic.py`](../scripts/backfill_policy_naic.py) (dry-run default, `--apply` to commit) per deploy order above. New saves already normalize — backfill is required only for existing rows on production SQLite copies.
 
 ## Coverage persistence
 

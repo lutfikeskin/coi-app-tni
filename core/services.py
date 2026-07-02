@@ -53,6 +53,9 @@ class PolicyService:
     def search_customers(self, *args, **kwargs):
         return self._query.search_customers(*args, **kwargs)
 
+    def iter_customer_pages(self, *args, **kwargs):
+        return self._query.iter_customer_pages(*args, **kwargs)
+
     def count_customers(self, *args, **kwargs):
         return self._query.count_customers(*args, **kwargs)
 
