@@ -45,6 +45,20 @@ class PolicyTransactionService:
             effective_at=endorsement.effective_date,
         )
 
+    def record_re_extraction_update(
+        self,
+        policy: Policy,
+        update_type: str,
+    ) -> PolicyTransaction | None:
+        if not policy.policy_term_id:
+            return None
+        return self._add_transaction(
+            policy_term_id=policy.policy_term_id,
+            transaction_type="re_extraction",
+            change_summary=f"AI re-extraction: {update_type}",
+            raw_payload={"update_type": update_type},
+        )
+
     def record_relationship_link(self, relationship: PolicyRelationship) -> PolicyLink | None:
         from_policy = self.session.get(Policy, relationship.policy_id)
         to_policy = self.session.get(Policy, relationship.related_policy_id)

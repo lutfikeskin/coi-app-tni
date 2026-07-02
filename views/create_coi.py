@@ -8,6 +8,7 @@ from streamlit_pdf_viewer import pdf_viewer
 from core.application.coi_workflow import (
     COIWorkflowService,
     build_gmail_compose_url as workflow_build_gmail_compose_url,
+    safe_coi_pdf_filename as _safe_coi_pdf_filename,
     validate_coi_generation as workflow_validate_coi_generation,
 )
 from core.audit import current_audit_actor
@@ -59,7 +60,6 @@ from views.coi.preview_ui import (
     _render_generated_coi_actions,
     _render_generated_coi_actions_fragment,
     _render_single_preview_panel,
-    _safe_coi_pdf_filename,
     _single_coi_draft_matches,
 )
 

@@ -4,6 +4,7 @@ Archived execution plans. New work starts in the parent [`docs/execplans/`](../R
 
 | ExecPlan | Summary | Completed |
 |----------|---------|-----------|
+| [`thermo_remediation_2026-07-02.md`](thermo_remediation_2026-07-02.md) | Unified policy finalize, view boundaries, process_policies decomposition | 2026-07-02 |
 | [`phase1_legacy_backfill_2026-07.md`](phase1_legacy_backfill_2026-07.md) | Legacy SQLite backfill: coverages, vehicles/VIN, NAIC | 2026-07-02 |
 | [`database_report_menu_2026-07.md`](database_report_menu_2026-07.md) | Whole-DB Reports menu on Database page (Excel + CSV) | 2026-07-02 |
 | [`backend_domain_polish_2026-07.md`](backend_domain_polish_2026-07.md) | Process Policies extraction UI, `AppRuntime.extraction()` | 2026-07 |

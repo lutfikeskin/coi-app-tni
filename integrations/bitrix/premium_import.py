@@ -245,7 +245,7 @@ class BitrixPremiumImportService:
                 )
                 continue
             local_premium = policy.premium or ""
-            premium_changed = _normalize_premium(local_premium) != _normalize_premium(record.premium)
+            premium_changed = premium_values_differ(local_premium, record.premium)
             status = self.AUTO_MATCH
             reason = "Exact normalized policy number match."
             if duplicate_counts[normalized] > 1:
@@ -426,6 +426,3 @@ class BitrixPremiumImportService:
         )
 
 
-def _normalize_premium(value: str | None) -> str:
-    text = str(value or "").strip()
-    return text.replace("$", "").replace(",", "").replace(" ", "").upper()

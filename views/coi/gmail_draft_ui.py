@@ -8,9 +8,9 @@ from dataclasses import dataclass
 import streamlit as st
 
 from core.audit import AuditActor, current_audit_actor
+from core.application.auth_workflow import AuthWorkflowService, GmailOAuthConfig
 from core.database import get_session
 from core.gmail_credentials import GmailAuthorizationRequired, GmailCredentialError
-from core.gmail_service import GmailOAuthConfig, invalidate_gmail_service_cache
 from core.platform.runtime import AppRuntime
 
 
@@ -55,6 +55,9 @@ class CreateCOIServices:
 
     def backup(self, session):
         return self.app_runtime.backup(session, actor=self.actor)
+
+    def invalidate_gmail_cache(self, session_state) -> None:
+        AuthWorkflowService.invalidate_gmail_cache(session_state)
 
 
 def create_coi_services(
@@ -171,7 +174,7 @@ def disconnect_gmail_account(
     st.session_state.pop("gmail_credentials", None)
     st.session_state.pop("gmail_authorized_email", None)
     st.session_state.pop(f"gmail_connect_url_{user_id}", None)
-    invalidate_gmail_service_cache(st.session_state)
+    backend.invalidate_gmail_cache(st.session_state)
     st.rerun()
 
 
@@ -198,7 +201,7 @@ def render_gmail_connect_prompt(backend: CreateCOIServices) -> None:
             st.error(connection_error)
             if st.button("Retry Gmail access", key="retry_gmail_access"):
                 st.session_state.pop("gmail_credentials", None)
-                invalidate_gmail_service_cache(st.session_state)
+                backend.invalidate_gmail_cache(st.session_state)
                 st.rerun()
             return
         if status.invalid_reason:

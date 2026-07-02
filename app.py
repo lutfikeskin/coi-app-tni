@@ -9,11 +9,12 @@ from core.app_auth import (
     is_admin_user,
     parse_csv_config,
 )
-from core.gmail_service import (
-    GmailDraftError,
+from core.application.auth_workflow import (
+    AuthWorkflowService,
     GmailOAuthConfig,
     clear_gmail_draft_session_state,
 )
+from core.application.coi_delivery import COIDeliveryService
 from core.gmail_credentials import GmailCredentialError
 from core.platform.bitrix_scheduler import start_bitrix_scheduler
 from core.platform.runtime import AppRuntime
@@ -362,7 +363,7 @@ def handle_gmail_oauth_callback() -> None:
         try:
             current_user = st.session_state.get("current_app_user") or {}
             if not current_user.get("id"):
-                raise GmailDraftError("Your app login expired. Log in before connecting Gmail.")
+                raise COIDeliveryService.GmailDraftError("Your app login expired. Log in before connecting Gmail.")
             encryption_key = _gmail_token_encryption_key()
             if not encryption_key:
                 raise GmailCredentialError(
@@ -379,7 +380,7 @@ def handle_gmail_oauth_callback() -> None:
             )
             credentials = authorization.credentials
             identity = authorization.identity
-        except GmailDraftError as exc:
+        except COIDeliveryService.GmailDraftError as exc:
             st.session_state["gmail_oauth_error"] = str(exc)
             _record_auth_audit("auth.oauth_failed", "failure", metadata={"reason": str(exc)})
             _clear_query_params()

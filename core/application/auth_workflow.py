@@ -13,9 +13,11 @@ from core.gmail_service import (
     GMAIL_OAUTH_PURPOSE,
     GmailOAuthConfig,
     build_authorization_url,
+    clear_gmail_draft_session_state,
     consume_oauth_state,
     create_oauth_state,
     exchange_code_for_credentials,
+    invalidate_gmail_service_cache,
     verify_google_identity,
 )
 from core.database import AppUser
@@ -177,3 +179,7 @@ class AuthWorkflowService:
             identity=identity,
             redirect_after=oauth_state.redirect_after,
         )
+
+    @staticmethod
+    def invalidate_gmail_cache(session_state) -> None:
+        invalidate_gmail_service_cache(session_state)

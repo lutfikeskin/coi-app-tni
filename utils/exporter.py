@@ -112,20 +112,7 @@ def create_policy_csv_bundle(policies_data) -> bytes:
 
 
 def create_portfolio_summary_excel(dashboard_data) -> bytes:
-    overview = pd.DataFrame(
-        [
-            {"metric": "total_policies", "value": dashboard_data.total_policies},
-            {"metric": "total_vehicles", "value": dashboard_data.total_vehicles},
-            {"metric": "total_premium", "value": dashboard_data.total_premium},
-            {"metric": "daily_spend", "value": dashboard_data.daily_spend},
-        ]
-    )
-    carriers = pd.DataFrame(
-        [{"carrier_name": name, "policy_count": count} for name, count in dashboard_data.carrier_distribution.items()]
-    )
-    timeline = pd.DataFrame(
-        [{"month": month, "expiring_count": count} for month, count in dashboard_data.expiration_timeline.items()]
-    )
+    overview, carriers, timeline = _portfolio_summary_frames(dashboard_data)
 
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
@@ -136,6 +123,15 @@ def create_portfolio_summary_excel(dashboard_data) -> bytes:
 
 
 def create_portfolio_summary_csv(dashboard_data) -> bytes:
+    overview, carriers, timeline = _portfolio_summary_frames(dashboard_data)
+    return _zip_csv_files({
+        "overview.csv": _dataframe_to_csv_bytes(overview),
+        "carrier_distribution.csv": _dataframe_to_csv_bytes(carriers),
+        "expiration_timeline.csv": _dataframe_to_csv_bytes(timeline),
+    })
+
+
+def _portfolio_summary_frames(dashboard_data):
     overview = pd.DataFrame(
         [
             {"metric": "total_policies", "value": dashboard_data.total_policies},
@@ -150,11 +146,7 @@ def create_portfolio_summary_csv(dashboard_data) -> bytes:
     timeline = pd.DataFrame(
         [{"month": month, "expiring_count": count} for month, count in dashboard_data.expiration_timeline.items()]
     )
-    return _zip_csv_files({
-        "overview.csv": _dataframe_to_csv_bytes(overview),
-        "carrier_distribution.csv": _dataframe_to_csv_bytes(carriers),
-        "expiration_timeline.csv": _dataframe_to_csv_bytes(timeline),
-    })
+    return overview, carriers, timeline
 
 
 def create_expiring_policies_excel(rows) -> bytes:

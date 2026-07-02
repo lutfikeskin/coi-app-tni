@@ -18,11 +18,13 @@ Dual-write pattern: legacy `customers` and `policies` retained; new normalized t
 
 Save flow (`policy_persistence.py`):
 
-1. `_link_customer_from_extraction()`
+1. `_link_customer_from_extraction()` (when `PolicySaveContext.link_customer`)
 2. `_sync_identity_bridge()` → party/account
 3. `_sync_policy_lifecycle()` → master/term
 4. flush → `_sync_document_provenance()`
 5. `PolicyTransactionService.record_issuance()` (new saves)
+
+Manual entry (`save_manual_policy_from_payload`) and extraction saves both call `_finalize_new_policy()` (2026-07-02 thermo remediation).
 
 ## Backfill scripts (dry-run default)
 

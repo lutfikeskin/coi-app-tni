@@ -7,14 +7,12 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from core.database import Policy
+from utils.policy_number_utils import normalize_policy_number_for_matching
 
 
 def normalize_policy_number(policy_number: Any) -> str | None:
     """Normalize policy numbers for duplicate matching without changing stored values."""
-    if policy_number is None:
-        return None
-    normalized = re.sub(r"[\s\-]+", "", str(policy_number).strip().upper())
-    return normalized or None
+    return normalize_policy_number_for_matching(policy_number)
 
 
 def _normalize_name(value: Any) -> str | None:

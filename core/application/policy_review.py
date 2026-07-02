@@ -109,8 +109,7 @@ class PolicyReviewService:
         )
 
     def save_manual_policy(self, policy_payload: dict[str, Any]) -> tuple[bool, str]:
-        policy = self.persistence.create_policy_from_dict(copy.deepcopy(policy_payload))
-        return self.persistence.save_policy_object(policy)
+        return self.persistence.save_manual_policy_from_payload(copy.deepcopy(policy_payload))
 
     def save_endorsement(self, payload: dict[str, Any]) -> tuple[bool, str]:
         return self.persistence.save_endorsement_from_extraction(copy.deepcopy(payload))

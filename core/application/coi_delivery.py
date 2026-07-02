@@ -7,15 +7,23 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from core.audit import AuditActor, AuditService
-from core.telemetry import TelemetryService, log_event
+from core.coi_draft_operations import COIDraftOperationResult, validate_recipients
+from core.gmail_service import GmailDraftError
+from core.telemetry import TelemetryService, log_event, new_correlation_id
 
 
 class COIDeliveryService:
     """Records COI download, Gmail draft, and bulk delivery audit/telemetry events."""
 
+    GmailDraftError = GmailDraftError
+
     def __init__(self, session: Session, actor: AuditActor | None = None) -> None:
         self.session = session
         self.actor = actor
+
+    @staticmethod
+    def new_correlation_id(prefix: str) -> str:
+        return new_correlation_id(prefix)
 
     def record_coi_audit(
         self,

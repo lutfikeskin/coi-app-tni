@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-import re
-
 from core.database import Policy, PolicyMaster, PolicyTerm
+from utils.policy_number_utils import normalize_policy_number_for_master_key
 
 DEFAULT_TENANT_ID = 1
 
 
 def normalize_policy_number(value: str | None) -> str:
-    return re.sub(r"[^A-Z0-9]", "", (value or "").upper())
+    """Normalize for master/term storage keys (alphanumeric only)."""
+    return normalize_policy_number_for_master_key(value)
 
 
 def map_policy_status_to_term_status(policy_status: str | None) -> str:

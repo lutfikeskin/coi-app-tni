@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from datetime import datetime
 
 from core.audit import AuditActor, AuditService
@@ -32,6 +33,27 @@ REQUIRED_FOR_COI = (
 RECOMMENDED_FOR_COI = ("naic_number", "insured_address", "cargo_limit")
 RELATIONSHIP_SCORE_THRESHOLD = 0.5
 RELATIONSHIP_CANDIDATE_LIMIT = 3
+
+
+@dataclass
+class PolicySaveContext:
+    """Context for unified new-policy finalize (extraction or manual)."""
+
+    source: str
+    extraction_result: dict
+    link_customer: bool = True
+
+
+def build_manual_extraction_result(policy_payload: dict) -> dict:
+    """Synthetic extraction-shaped payload for manual policy entry saves."""
+    return {
+        "policy": policy_payload,
+        "classification": {
+            "document_type": "manual_entry",
+            "policy_type": policy_payload.get("policy_type"),
+        },
+        "classification_signals": policy_payload.get("classification_signals", ["Manual Entry"]),
+    }
 
 
 def field_confidences_from_extraction(extraction_result: dict) -> dict[str, str]:

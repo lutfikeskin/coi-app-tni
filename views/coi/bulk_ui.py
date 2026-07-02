@@ -9,24 +9,19 @@ import zipfile
 
 import streamlit as st
 
-from core.application.coi_delivery import COIDeliveryService
+from core.application.coi_delivery import COIDeliveryService, COIDraftOperationResult, validate_recipients
 from core.application.coi_workflow import (
     COIWorkflowService,
+    build_coi_email_body,
+    build_coi_email_subject,
     safe_bulk_zip_filename as workflow_safe_bulk_zip_filename,
+    safe_coi_pdf_filename,
 )
-from core.coi_draft_operations import COIDraftOperationResult, validate_recipients
 from core.database import get_session
-from core.gmail_service import GmailDraftError, invalidate_gmail_service_cache
-from core.telemetry import new_correlation_id
 from views.coi.form_state import HolderFormState, InsuredFormState, LIENHOLDER_HOLDER_PLACEHOLDER
 from views.coi.gmail_draft_ui import gmail_credentials_for_current_user as _gmail_credentials_for_current_user
 from views.coi.page_context import CreateCOPageContext
-from views.coi.preview_ui import (
-    _build_coi_email_body,
-    _build_coi_email_subject,
-    _record_coi_download,
-    _safe_coi_pdf_filename,
-)
+from views.coi.preview_ui import _record_coi_download
 
 
 def _safe_bulk_zip_filename(insured_name: str) -> str:
@@ -124,7 +119,7 @@ def _record_bulk_draft_outcome(
     completed = counts["succeeded"]
     problems = counts["failed"] + counts["ambiguous"]
     status = "success" if completed and not problems else ("partial_success" if completed else "failure")
-    run_id = new_correlation_id("gmail")
+    run_id = COIDeliveryService.new_correlation_id("gmail")
     metadata = {
         "batch_id": batch_uuid,
         "prepared_count": counts["prepared"],
@@ -231,8 +226,8 @@ def _render_bulk_batch_review(
                     batch_uuid=batch_uuid,
                     limit=max(1, len(operation_uuids)),
                 )
-            except GmailDraftError as exc:
-                invalidate_gmail_service_cache(st.session_state)
+            except COIDeliveryService.GmailDraftError as exc:
+                ctx.services.invalidate_gmail_cache(st.session_state)
                 st.error(f"Gmail draft creation was interrupted: {exc}. Use Resume after reconnecting.")
                 results = ctx.services.draft_operations(operation_session).list_operation_results(
                     policy_id=p.id,
@@ -323,8 +318,8 @@ def _render_bulk_generation(
                             account_email=st.session_state.get("gmail_authorized_email", ""),
                         )
                     st.rerun()
-                except GmailDraftError as exc:
-                    invalidate_gmail_service_cache(st.session_state)
+                except COIDeliveryService.GmailDraftError as exc:
+                    ctx.services.invalidate_gmail_cache(st.session_state)
                     st.error(str(exc))
         finally:
             resume_session.close()
@@ -348,7 +343,7 @@ def _render_bulk_generation(
             st.error("Please select at least one company.")
             return
 
-        run_id = new_correlation_id("coi")
+        run_id = COIDeliveryService.new_correlation_id("coi")
         started_at = time.perf_counter()
         zip_buffer = io.BytesIO()
         generated_count = 0
@@ -399,7 +394,7 @@ def _render_bulk_generation(
                         if not pdf:
                             raise ValueError("Generator returned no PDF.")
                         generated_count += 1
-                        filename = prepared_pdf.filename or _safe_coi_pdf_filename(
+                        filename = prepared_pdf.filename or safe_coi_pdf_filename(
                             insured.i_name,
                             comp_data.get("name", ""),
                         )
@@ -427,8 +422,8 @@ def _render_bulk_generation(
                                             "current_app_user_email", ""
                                         ),
                                         recipient_text=comp_data.get("email", ""),
-                                        subject=_build_coi_email_subject(insured.i_name),
-                                        body_text=_build_coi_email_body(insured.i_name),
+                                        subject=build_coi_email_subject(insured.i_name),
+                                        body_text=build_coi_email_body(insured.i_name),
                                         attachment_bytes=pdf,
                                         attachment_filename=filename,
                                         holder_name=h_data.get("name", ""),

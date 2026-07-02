@@ -2,9 +2,18 @@
 
 Summary of planning and implementation from the June 2026 Cursor sessions. Use this when picking up HTMX + Postgres work or briefing IT.
 
-**Current dev branch:** `main` (HEAD `a6cf68d` on origin)  
+**Current dev branch:** `main` (thermo remediation 2026-07-02: unified policy finalize, view boundary guardrails, `process_policies` decomposition)  
 **Production Gmail/COI branch:** `codex/google-oauth-gmail-drafts-latest`  
 **Platform scaffold branch (merge when ready):** `feat/pre-api-platform-roadmap` (`0d5abbd`)
+
+### Thermo remediation (2026-07-02)
+
+- Unified `_finalize_new_policy()` for extraction and manual saves (enterprise dual-write parity).
+- Re-extraction updates use `PolicyTransactionService.record_re_extraction_update` (no self-link `PolicyRelationship`).
+- `views/process_policies.py` decomposed: `process_policies_review.py`, `process_policies_endorsement.py` (main page 174 lines).
+- COI/Gmail views route correlation IDs and cache invalidation through `COIDeliveryService` / `AuthWorkflowService`.
+- Canonical helpers: `premium_values_differ` in Bitrix import; `utils/policy_number_utils.py` for matching vs master-key normalization.
+- Tests: 446 passed (`--ignore=tests/test_accuracy.py`); see [`docs/execplans/completed/thermo_remediation_2026-07-02.md`](docs/execplans/completed/thermo_remediation_2026-07-02.md).
 
 ---
 

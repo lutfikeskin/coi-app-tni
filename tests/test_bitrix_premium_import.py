@@ -87,6 +87,28 @@ def test_bitrix_premium_preview_matches_by_normalized_policy_number(mock_db_sess
     assert matches[1].policy_id is None
 
 
+def test_bitrix_premium_preview_marks_premium_changed_using_canonical_compare(mock_db_session):
+    mock_db_session.add(
+        Policy(policy_number="AB-123", insured_name="Test", premium="$250.00")
+    )
+    mock_db_session.commit()
+    service = BitrixPremiumImportService(mock_db_session)
+
+    matches = service.preview(
+        [
+            BitrixPremiumRecord(
+                deal_id="1",
+                policy_number="ab123",
+                premium="250",
+                premium_amount="250",
+                premium_currency="USD",
+            ),
+        ]
+    )
+
+    assert matches[0].premium_changed is False
+
+
 def test_bitrix_premium_preview_marks_duplicate_bitrix_rows_for_review(mock_db_session):
     mock_db_session.add(Policy(policy_number="DUP-1", insured_name="Duplicate Insured"))
     mock_db_session.commit()

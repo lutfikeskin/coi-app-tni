@@ -105,3 +105,25 @@ def test_docs_do_not_contain_generated_pdf_outputs():
     ]
 
     assert offenders == []
+
+
+def test_views_do_not_import_gmail_or_telemetry_directly():
+    forbidden_modules = {
+        "core.gmail_service",
+        "core.telemetry",
+        "core.coi_draft_operations",
+    }
+    offenders: list[str] = []
+    for path in _python_files(ROOT / "views", ROOT / "app.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name in forbidden_modules:
+                        offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}: import {alias.name}")
+            elif isinstance(node, ast.ImportFrom):
+                module = node.module or ""
+                if module in forbidden_modules:
+                    offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}: from {module}")
+
+    assert offenders == []

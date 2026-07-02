@@ -7,7 +7,7 @@ import hashlib
 from sqlalchemy.orm import Session
 
 from core.audit import AuditActor, AuditService
-from core.telemetry import TelemetryService, log_event
+from core.telemetry import TelemetryService, log_event, new_correlation_id
 
 
 class ExtractionRunService:
@@ -16,6 +16,10 @@ class ExtractionRunService:
     def __init__(self, session: Session, actor: AuditActor | None = None):
         self.session = session
         self.actor = actor
+
+    @staticmethod
+    def new_correlation_id(prefix: str) -> str:
+        return new_correlation_id(prefix)
 
     @staticmethod
     def _document_hash(content: bytes) -> str:

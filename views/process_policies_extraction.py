@@ -10,8 +10,8 @@ import pandas as pd
 import streamlit as st
 
 from core.audit import current_audit_actor
+from core.application.extraction_runs import ExtractionRunService
 from core.database import get_session
-from core.telemetry import new_correlation_id
 from modules.extraction.pipeline import POLICY_TYPE_ENUM
 
 MAX_PARALLEL_WORKERS = 3
@@ -184,11 +184,11 @@ def render_upload_and_extract(app_runtime, api_key: str, *, expanded: bool) -> N
             total_files = len(uploaded_files)
             files_map = {f.name: f.getvalue() for f in uploaded_files}
             extraction_correlation_ids = {
-                fname: new_correlation_id("extract") for fname in files_map
+                fname: ExtractionRunService.new_correlation_id("extract") for fname in files_map
             }
             batch_rows = []
             batch_started = time.perf_counter()
-            batch_correlation_id = new_correlation_id("batch")
+            batch_correlation_id = ExtractionRunService.new_correlation_id("batch")
             with app_runtime.session_scope() as batch_event_session:
                 app_runtime.extraction_runs(
                     batch_event_session,

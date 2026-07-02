@@ -7,7 +7,7 @@ from typing import Any
 
 import streamlit as st
 
-from core.coi_draft_operations import validate_recipients
+from core.application.coi_delivery import validate_recipients
 from core.database import get_session
 from modules.coi.holders import COIHolderError
 from views.coi.form_state import COI_TYPE_OPTIONS, LIENHOLDER_HOLDER_PLACEHOLDER, HolderFormState

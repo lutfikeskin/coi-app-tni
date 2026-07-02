@@ -7,19 +7,16 @@ import time
 
 import streamlit as st
 
-from core.application.coi_delivery import COIDeliveryService
+from core.application.coi_delivery import COIDeliveryService, validate_recipients
 from core.application.coi_workflow import (
     COIGenerationOptions,
     COIWorkflowService,
-    build_coi_email_body as workflow_build_coi_email_body,
-    build_coi_email_subject as workflow_build_coi_email_subject,
-    safe_coi_pdf_filename as workflow_safe_coi_pdf_filename,
-    single_coi_input_signature as workflow_single_coi_input_signature,
+    build_coi_email_body,
+    build_coi_email_subject,
+    safe_coi_pdf_filename,
+    single_coi_input_signature,
 )
-from core.coi_draft_operations import validate_recipients
 from core.database import get_session
-from core.gmail_service import invalidate_gmail_service_cache
-from core.telemetry import new_correlation_id
 from views.coi.gmail_draft_ui import gmail_credentials_for_current_user as _gmail_credentials_for_current_user
 from views.coi.page_context import CreateCOPageContext
 
@@ -27,14 +24,6 @@ GMAIL_API_DRAFT_CAPTION = (
     "Create Gmail draft prepares a draft with the PDF attached. "
     "Then click Open Gmail draft to review and send."
 )
-
-
-def _build_coi_email_subject(insured_name: str) -> str:
-    return workflow_build_coi_email_subject(insured_name)
-
-
-def _build_coi_email_body(insured_name: str) -> str:
-    return workflow_build_coi_email_body(insured_name)
 
 
 def _single_coi_draft_matches(
@@ -51,19 +40,6 @@ def _single_coi_draft_matches(
         and (op.holder_name or "") == (holder_name or "")
         and op.attachment_sha256 == current_hash
     )
-
-
-def _single_coi_input_signature(
-    policy_data: dict,
-    holder_data: dict,
-    desc_font_size: int,
-) -> str:
-    return workflow_single_coi_input_signature(policy_data, holder_data, desc_font_size)
-
-
-def _safe_coi_pdf_filename(insured_name: str, holder_name: str) -> str:
-    """Build a Windows-safe COI PDF filename."""
-    return workflow_safe_coi_pdf_filename(insured_name, holder_name)
 
 
 def _record_single_coi_telemetry_once(
@@ -135,7 +111,7 @@ def _get_or_generate_single_coi_pdf(
     selected_vehicle_count: int = 0,
 ) -> bytes | None:
     """Reuse the current session's PDF until its generation inputs change."""
-    signature = _single_coi_input_signature(policy_data, holder_data, desc_font_size)
+    signature = single_coi_input_signature(policy_data, holder_data, desc_font_size)
     cache_key = "single_coi_pdf_cache"
     cached = st.session_state.get(cache_key)
     if isinstance(cached, dict) and cached.get("signature") == signature:
@@ -240,7 +216,7 @@ def _render_generated_coi_actions(
             operation = operation_service.get(selected_uuid) if selected_uuid else None
 
             def process_and_record(op):
-                run_id = new_correlation_id("gmail")
+                run_id = COIDeliveryService.new_correlation_id("gmail")
                 started_at = time.perf_counter()
                 result = operation_service.process(
                     op.operation_uuid,
@@ -269,7 +245,7 @@ def _render_generated_coi_actions(
                     },
                 )
                 if result.status in {"ambiguous", "failed"}:
-                    invalidate_gmail_service_cache(st.session_state)
+                    ctx.services.invalidate_gmail_cache(st.session_state)
                 return result
 
             create_allowed = not recipient_result.invalid_tokens and bool(recipient_result.addresses)
@@ -315,8 +291,8 @@ def _render_generated_coi_actions(
                 op = operation_service.enqueue(
                     sender_email=sender_email,
                     recipient_text=recipient_email,
-                    subject=_build_coi_email_subject(insured_name),
-                    body_text=_build_coi_email_body(insured_name),
+                    subject=build_coi_email_subject(insured_name),
+                    body_text=build_coi_email_body(insured_name),
                     attachment_bytes=pdf,
                     attachment_filename=filename,
                     holder_name=holder_name,
@@ -341,8 +317,8 @@ def _render_generated_coi_actions(
                     op = operation_service.enqueue(
                         sender_email=sender_email,
                         recipient_text="",
-                        subject=_build_coi_email_subject(insured_name),
-                        body_text=_build_coi_email_body(insured_name),
+                        subject=build_coi_email_subject(insured_name),
+                        body_text=build_coi_email_body(insured_name),
                         attachment_bytes=pdf,
                         attachment_filename=filename,
                         holder_name=holder_name,
@@ -431,8 +407,8 @@ def _generate_coi_preview_pdf(
     pdf: bytes | None = None
     filename: str | None = None
     generation_error: str | None = None
-    signature = _single_coi_input_signature(p_data, h_data, desc_font_size)
-    run_id = new_correlation_id("coi")
+    signature = single_coi_input_signature(p_data, h_data, desc_font_size)
+    run_id = COIDeliveryService.new_correlation_id("coi")
     started_at = time.perf_counter()
     try:
         pdf = _get_or_generate_single_coi_pdf(
@@ -446,7 +422,7 @@ def _generate_coi_preview_pdf(
             selected_vehicle_count=selected_vehicle_count,
         )
         if pdf:
-            filename = _safe_coi_pdf_filename(insured_name, holder_name)
+            filename = safe_coi_pdf_filename(insured_name, holder_name)
         else:
             generation_error = "COI generator returned no PDF."
     except Exception as exc:
