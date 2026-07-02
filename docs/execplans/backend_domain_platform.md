@@ -43,6 +43,13 @@ This phase intentionally does not add payment, billing, Stripe, product pricing,
 - [x] (2026-06-29 19:00Z) Loosened `views/coi/policy_picker.py` from the concrete legacy `PolicyService` type to `PolicyQueryPort`, and changed `page_create_coi(app_runtime)` so Streamlit still owns forms, holder widgets, PDF display, Gmail buttons, session state, and reruns.
 - [x] (2026-06-29 19:00Z) Added focused COI workflow tests for mode-specific default descriptions and draft-retention cleanup. `pytest tests/test_platform_runtime.py tests/test_application_services.py tests/test_architecture_boundaries.py -q` passed with 32 passed; `pytest tests/test_policy_search_ui.py tests/test_coi_gmail_actions.py tests/test_create_coi_gmail_ui.py tests/test_bulk_logic.py -q` passed with 44 passed.
 - [x] (2026-06-29 19:00Z) Ran full Create COI continuation validation: `pytest tests/ -v --ignore=tests/test_accuracy.py` passed with 365 passed and 1 skipped; Streamlit returned HTTP 200 on `http://127.0.0.1:8616` and the temporary process was stopped.
+- [x] (2026-07-01) Gap audit: confirmed direct backend calls remaining in `views/`, `app.py`, and incomplete method parity versus this ExecPlan. Created `docs/execplans/backend_domain_gap_fill_2026-07-01.md`.
+- [x] (2026-07-01) Fill promised `PolicyReviewService` method gaps and migrate matching Process Policies backend calls.
+- [x] (2026-07-01) Fill promised `PortfolioService` database-page method gaps and migrate Dashboard/Database views to the portfolio boundary.
+- [x] (2026-07-01) Runtime-inject telemetry dashboard queries so `views/telemetry.py` does not instantiate `TelemetryQueryService` directly.
+- [x] (2026-07-01) Extract remaining Create COI Gmail/draft and holder-library backend orchestration from Streamlit view code.
+- [x] (2026-07-01) Extract remaining Process Policies audit/telemetry helpers and app-shell auth/Gmail callback persistence/audit logic into application services where non-UI.
+- [x] (2026-07-01) Boundary cleanup: added `COIDeliveryService`, `CreateCOPageContext`, Create COI view decomposition, AST guardrails for audit/telemetry in views, endorsement lookup via `PolicyReviewService`, and `PortfolioService.record_database_export`. Tracked in `docs/execplans/backend_domain_boundary_cleanup_2026-07-01.md`.
 
 ## Surprises & Discoveries
 
@@ -209,7 +216,9 @@ This implementation keeps `core.services.PolicyService` as a small compatibility
 
 `core.platform.config.RuntimeSettings` is a dataclass with `gemini_api_key`, `gmail_token_encryption_key`, `admin_emails`, `auto_approved_domains`, `audit_retention_days`, and `event_retention_days`. It has `from_env()` for non-Streamlit callers.
 
-`core.platform.runtime.AppRuntime` accepts an engine and settings. It exposes `session_scope()`, `policy_queries(session)`, `policy_persistence(session, actor=None)`, `policy_review(session, actor=None)`, `portfolio(session, actor=None)`, `backup(session, actor=None)`, `coi_workflow(session, actor=None)`, `audit(session)`, `telemetry(session)`, and `usage(session)`.
+`core.platform.runtime.AppRuntime` accepts an engine and settings. It exposes `session_scope()`, `policy_queries(session)`, `policy_persistence(session, actor=None)`, `policy_review(session, actor=None)`, `portfolio(session, actor=None)`, `backup(session, actor=None)`, `coi_workflow(session, actor=None)`, `coi_delivery(session, actor=None)`, `auth_workflow(session)`, `extraction_runs(session, actor=None)`, `telemetry_queries()`, `gmail_credentials(session, oauth_config, encryption_key)`, `coi_draft_operations(session)`, `audit(session)`, `telemetry(session)`, and `usage(session)`.
+
+`views/coi/page_context.CreateCOPageContext` bundles `AppRuntime`, `CreateCOIServices`, `COIWorkflowService`, `PolicyQueryService`, and `COIDeliveryService` for one Create COI page render. Build it with `build_create_coi_context(app_runtime, session, actor=...)`.
 
 `core.application.context.RequestContext` carries optional actor, correlation id, user email, and admin flag for future Streamlit/HTMX/API call sites.
 
@@ -217,9 +226,15 @@ This implementation keeps `core.services.PolicyService` as a small compatibility
 
 `core.application.policy_services.PolicyQueryService` exposes read methods matching the policy/search/dashboard methods already used by views. `core.application.policy_services.PolicyPersistenceService` exposes save/update/delete/duplicate/relationship methods. `core.services.PolicyService` delegates to these services for legacy callers.
 
-`core.application.policy_review.PolicyReviewService` exposes `preview(extraction_result)`, `save_reviewed(extraction_result, has_existing_policy=None)`, `save_extracted_batch(items)`, `save_with_relationship(extraction_result, related_policy_id, relationship_type)`, `save_manual_policy(policy_payload)`, `save_endorsement(payload)`, `completeness_score(policy_data, document_type)`, and `account_type_for_policy_type(policy_type)`.
+`core.application.policy_review.PolicyReviewService` exposes `preview(extraction_result)`, `save_reviewed(extraction_result, has_existing_policy=None)`, `save_extracted_batch(items)`, `save_with_relationship(extraction_result, related_policy_id, relationship_type)`, `save_manual_policy(policy_payload)`, `save_endorsement(payload)`, `search_policies(term, limit=..., offset=...)`, `get_policy_by_number(policy_number)`, `completeness_score(policy_data, document_type)`, and `account_type_for_policy_type(policy_type)`.
 
-`core.application.portfolio.PortfolioService` exposes `dashboard(days_soon=30, days_later=60, recent_limit=5, timeline_months=6)`, `search_policies(...)`, `count_policies(...)`, `get_policy_by_id(policy_id)`, `get_policy(policy_id)`, `search_customers(...)`, `count_customers(...)`, `delete_policy(policy)`, `update_policy(policy, payload)`, `get_policy_relationships(policy_id)`, and `policy_completeness(policy_data, document_type)`.
+`core.application.portfolio.PortfolioService` exposes `dashboard(days_soon=30, days_later=60, recent_limit=5, timeline_months=6)`, `search_policies(...)`, `count_policies(...)`, `get_policy_by_id(policy_id)`, `get_policy(policy_id)`, `search_customers(...)`, `count_customers(...)`, `delete_policy(policy)`, `update_policy(policy, payload)`, `get_policy_relationships(policy_id)`, and `record_database_export(scope=...)`.
+
+`core.application.coi_delivery.COIDeliveryService` exposes `record_coi_audit(...)`, `record_gmail_draft_audit(event_data)`, `record_telemetry(...)`, `record_telemetry_with_log(...)`, `record_gmail_draft_event(...)`, and `record_bulk_draft_outcome(...)`.
+
+`core.application.auth_workflow.AuthWorkflowService` exposes login/session and Gmail OAuth callback persistence helpers used by `app.py`.
+
+`core.application.extraction_runs.ExtractionRunService` exposes extraction lifecycle audit and batch telemetry recording used by `views/process_policies.py`.
 
 `core.application.backup_service.BackupService` exposes `build_unified_backup()`, `import_unified_backup(data)`, `preview_database_import(data)`, `merge_database_import(data)`, `export_holder_library()`, `merge_holder_library(data)`, `load_holder_library()`, `holder_library_path_display()`, `record_backup_export(action, outcome, metadata)`, and `record_holder_reload()`.
 
@@ -234,3 +249,7 @@ Revision note, 2026-06-29: Continued the plan by adding the portfolio/database b
 Revision note, 2026-06-29: Continued the plan by adding the operational admin/backup boundary and moving settings backup/import, user approvals, API-key audit recording, and audit-log backend calls into application/audit services. This keeps operational UI concerns in Streamlit while future HTMX/API callers can reuse the same service contracts.
 
 Revision note, 2026-06-29: Continued the plan by narrowing Create COI selection and payload/PDF orchestration. `views/create_coi.py` now receives `AppRuntime`, uses runtime-created policy query and COI workflow services, and no longer constructs the legacy `PolicyService`, `COIService`, or PDF generator directly for the migrated paths. Gmail OAuth, persisted draft processing, holder library state, and bulk ZIP/session rendering remain in the Streamlit adapter for later seams.
+
+Revision note, 2026-07-01: Gap audit found this ExecPlan overstates method parity in several services. `PolicyReviewService` still lacked relationship, endorsement, completeness, and account-type helpers; `PortfolioService` still lacked the database-page methods listed in Interfaces; telemetry dashboard reads bypassed `AppRuntime`; Create COI and Process Policies still contained direct Gmail/draft/holder/audit/telemetry backend orchestration; app shell still contained auth and Gmail callback persistence/audit logic. Gap-fill plan is tracked in `docs/execplans/backend_domain_gap_fill_2026-07-01.md`.
+
+Revision note, 2026-07-01: Boundary cleanup completed COI delivery audit/telemetry migration (`COIDeliveryService`, `CreateCOPageContext`), decomposed Create COI into `views/coi/*`, routed endorsement parent lookup through `PolicyReviewService`, added `record_database_export` on portfolio, extended audit metadata allowlist for export `scope`, and hardened AST guardrails. Tracked in `docs/execplans/backend_domain_boundary_cleanup_2026-07-01.md`.

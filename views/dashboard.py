@@ -15,8 +15,6 @@ def page_dashboard(app_runtime):
     session = get_session(st.session_state.db_engine)
     actor = current_audit_actor(st.session_state)
     service = app_runtime.portfolio(session, actor=actor)
-    query = app_runtime.policy_queries(session)
-    persistence = app_runtime.policy_persistence(session, actor=actor)
     
     try:
         dashboard = service.dashboard()
@@ -169,7 +167,7 @@ def page_dashboard(app_runtime):
                     placeholder="Type to search…",
                 )
                 term_l = q_lookup.strip() or None
-                policies_l = query.search_policies(term_l, limit=POLICY_SEARCH_PAGE_LIMIT)
+                policies_l = service.search_policies(term_l, limit=POLICY_SEARCH_PAGE_LIMIT)
                 if not policies_l:
                     st.caption("No matches.")
                 else:
@@ -183,7 +181,7 @@ def page_dashboard(app_runtime):
                     if selected_p_key:
                         st.caption(f"Showing up to {POLICY_SEARCH_PAGE_LIMIT} recently modified matches.")
                         if st.button("Edit Policy", type="primary", width="stretch"):
-                            edit_policy_dialog(policy_map[selected_p_key], persistence)
+                            edit_policy_dialog(policy_map[selected_p_key], service)
                         if st.button("Open in Create COI", width="stretch"):
                             st.session_state["nav_request"] = "Create COI"
                             st.session_state["coi_policy_id"] = policy_map[selected_p_key].id

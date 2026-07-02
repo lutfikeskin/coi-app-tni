@@ -1,29 +1,106 @@
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 
 
-def test_backend_layers_do_not_import_streamlit():
-    root = Path(__file__).resolve().parents[1]
-    checked_roots = [
-        root / "core" / "application",
-        root / "core" / "platform",
-        root / "modules",
-    ]
-    checked_files = [
-        root / "core" / "services.py",
-    ]
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _python_files(*roots: Path):
+    for root in roots:
+        if root.is_file():
+            yield root
+        elif root.exists():
+            yield from root.rglob("*.py")
+
+
+def test_views_do_not_construct_migrated_backend_services_directly():
+    forbidden_calls = {
+        "PolicyService",
+        "PolicyQueryService",
+        "PolicyPersistenceService",
+        "TelemetryQueryService",
+        "COIDraftOperationService",
+        "GmailCredentialService",
+        "AuditService",
+        "TelemetryService",
+        "append_coi_holder",
+        "load_coi_holders",
+    }
     offenders: list[str] = []
-    for checked_root in checked_roots:
-        for path in checked_root.rglob("*.py"):
-            text = path.read_text(encoding="utf-8")
-            if "import streamlit" in text or "from streamlit" in text:
-                offenders.append(str(path.relative_to(root)))
-    for path in checked_files:
-        if not path.exists():
-            continue
-        text = path.read_text(encoding="utf-8")
-        if "import streamlit" in text or "from streamlit" in text:
-            offenders.append(str(path.relative_to(root)))
+    for path in _python_files(ROOT / "views", ROOT / "app.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            name = func.id if isinstance(func, ast.Name) else None
+            if name in forbidden_calls:
+                offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}: {name}()")
+
+    assert offenders == []
+
+
+def test_views_do_not_use_hidden_app_runtime_session_state_lookup():
+    offenders: list[str] = []
+    for path in _python_files(ROOT / "views"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Subscript):
+                if ast.unparse(node.value) == "st.session_state" and ast.unparse(node.slice) in {
+                    "'_app_runtime'",
+                    '"_app_runtime"',
+                }:
+                    offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}")
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                if ast.unparse(node.func.value) == "st.session_state" and node.func.attr == "get":
+                    if node.args and ast.unparse(node.args[0]) in {"'_app_runtime'", '"_app_runtime"'}:
+                        offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}")
+
+    assert offenders == []
+
+
+def test_views_do_not_call_log_event_directly():
+    offenders: list[str] = []
+    for path in _python_files(ROOT / "views", ROOT / "app.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                func = node.func
+                if isinstance(func, ast.Name) and func.id == "log_event":
+                    offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}: log_event()")
+
+    assert offenders == []
+
+
+def test_backend_layers_do_not_import_streamlit():
+    checked_roots = [
+        ROOT / "core" / "application",
+        ROOT / "core" / "platform",
+        ROOT / "modules",
+    ]
+    checked_files = [ROOT / "core" / "services.py"]
+    offenders: list[str] = []
+    for path in _python_files(*checked_roots, *checked_files):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == "streamlit" or alias.name.startswith("streamlit."):
+                        offenders.append(str(path.relative_to(ROOT)))
+            elif isinstance(node, ast.ImportFrom):
+                if node.module == "streamlit" or (node.module or "").startswith("streamlit."):
+                    offenders.append(str(path.relative_to(ROOT)))
+
+    assert offenders == []
+
+
+def test_docs_do_not_contain_generated_pdf_outputs():
+    offenders = [
+        str(path.relative_to(ROOT))
+        for path in (ROOT / "docs").rglob("*.pdf")
+        if "execplans" not in path.parts
+    ]
 
     assert offenders == []

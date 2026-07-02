@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 import pytest
 
 import views.create_coi as create_coi
+import views.coi.gmail_draft_ui as gmail_draft_ui
 
 
 class _MockSessionState(dict):
@@ -23,6 +24,22 @@ class _MockSessionState(dict):
 
 def _session_state(**values):
     return _MockSessionState(values)
+
+
+def _backend(service):
+    return SimpleNamespace(
+        oauth_config=object(),
+        encryption_key="encryption-key",
+        gmail_credentials=lambda session: service,
+    )
+
+
+def _backend_runtime(service):
+    return SimpleNamespace(
+        backup=lambda *args, **kwargs: None,
+        gmail_credentials=lambda *args, **kwargs: service,
+        auth_workflow=lambda session: MagicMock(),
+    )
 
 
 def _operation(**overrides):
@@ -83,6 +100,33 @@ def test_single_coi_draft_ignores_ignored_uuid_and_bulk_batches():
     )
 
 
+def test_gmail_credentials_for_current_user_forwards_identity_checks(monkeypatch):
+    session = MagicMock()
+    monkeypatch.setattr(create_coi, "get_session", lambda engine: session)
+    service = MagicMock()
+    service.get_credentials.return_value = {"token": "tok"}
+    service.get_status.return_value = SimpleNamespace(authorized_email="agent@example.com")
+    backend = _backend(service)
+    state = _session_state(
+        current_app_user={"id": 1, "email": "agent@example.com", "google_subject": "sub-1"},
+        current_app_user_email="agent@example.com",
+        db_engine=object(),
+    )
+    monkeypatch.setattr(create_coi.st, "session_state", state)
+
+    assert create_coi._gmail_credentials_for_current_user(backend) == {"token": "tok"}
+    service.get_credentials.assert_called_once_with(
+        1,
+        expected_email="agent@example.com",
+        expected_subject="sub-1",
+    )
+    service.get_status.assert_called_once_with(
+        1,
+        expected_email="agent@example.com",
+        expected_subject="sub-1",
+    )
+
+
 def test_render_gmail_connect_prompt_shows_connect_when_disconnected(monkeypatch):
     calls: list[str] = []
     monkeypatch.setattr(create_coi.st, "warning", lambda *args, **kwargs: calls.append("warning"))
@@ -93,12 +137,7 @@ def test_render_gmail_connect_prompt_shows_connect_when_disconnected(monkeypatch
         lambda label, url, **kwargs: calls.append(f"link:{label}"),
     )
     monkeypatch.setattr(create_coi.st, "button", lambda *args, **kwargs: False)
-    monkeypatch.setattr(
-        create_coi,
-        "_gmail_runtime_config",
-        lambda: (object(), "encryption-key"),
-    )
-    monkeypatch.setattr(create_coi, "_gmail_connect_url", lambda **kwargs: "https://oauth.example/connect")
+    monkeypatch.setattr(gmail_draft_ui, "gmail_connect_url", lambda *args, **kwargs: "https://oauth.example/connect")
 
     session = MagicMock()
     monkeypatch.setattr(create_coi, "get_session", lambda engine: session)
@@ -109,7 +148,7 @@ def test_render_gmail_connect_prompt_shows_connect_when_disconnected(monkeypatch
 
     service = MagicMock()
     service.get_status.return_value = _Status()
-    monkeypatch.setattr(create_coi, "GmailCredentialService", lambda *args, **kwargs: service)
+    backend = _backend(service)
 
     state = _session_state(
         current_app_user={"id": 1, "email": "agent@example.com", "google_subject": "sub-1"},
@@ -117,7 +156,7 @@ def test_render_gmail_connect_prompt_shows_connect_when_disconnected(monkeypatch
     )
     monkeypatch.setattr(create_coi.st, "session_state", state)
 
-    create_coi._render_gmail_connect_prompt()
+    create_coi._render_gmail_connect_prompt(backend)
 
     assert any(call == "link:Connect Gmail" for call in calls)
 
@@ -132,11 +171,6 @@ def test_render_gmail_connect_prompt_hidden_when_connected(monkeypatch):
         lambda label, url, **kwargs: calls.append(f"link:{label}"),
     )
     monkeypatch.setattr(create_coi.st, "button", lambda *args, **kwargs: False)
-    monkeypatch.setattr(
-        create_coi,
-        "_gmail_runtime_config",
-        lambda: (object(), "encryption-key"),
-    )
 
     session = MagicMock()
     monkeypatch.setattr(create_coi, "get_session", lambda engine: session)
@@ -148,7 +182,7 @@ def test_render_gmail_connect_prompt_hidden_when_connected(monkeypatch):
 
     service = MagicMock()
     service.get_status.return_value = _Status()
-    monkeypatch.setattr(create_coi, "GmailCredentialService", lambda *args, **kwargs: service)
+    backend = _backend(service)
 
     state = _session_state(
         current_app_user={"id": 1, "email": "agent@example.com", "google_subject": "sub-1"},
@@ -156,7 +190,7 @@ def test_render_gmail_connect_prompt_hidden_when_connected(monkeypatch):
     )
     monkeypatch.setattr(create_coi.st, "session_state", state)
 
-    create_coi._render_gmail_connect_prompt()
+    create_coi._render_gmail_connect_prompt(backend)
 
     assert calls == []
 
@@ -171,21 +205,8 @@ def test_render_gmail_sidebar_section_shows_expander_when_connected(monkeypatch)
         def __exit__(self, exc_type, exc, tb):
             return False
 
-    monkeypatch.setattr(
-        create_coi.st,
-        "expander",
-        lambda label, **kwargs: expander_calls.append(label) or _Expander(),
-    )
-    monkeypatch.setattr(create_coi.st, "caption", lambda *args, **kwargs: None)
-    monkeypatch.setattr(create_coi.st, "button", lambda *args, **kwargs: False)
-    monkeypatch.setattr(
-        create_coi,
-        "_gmail_runtime_config",
-        lambda: (object(), "encryption-key"),
-    )
-
     session = MagicMock()
-    monkeypatch.setattr(create_coi, "get_session", lambda engine: session)
+    monkeypatch.setattr(gmail_draft_ui, "get_session", lambda engine: session)
 
     class _Status:
         connected = True
@@ -193,48 +214,54 @@ def test_render_gmail_sidebar_section_shows_expander_when_connected(monkeypatch)
 
     service = MagicMock()
     service.get_status.return_value = _Status()
-    monkeypatch.setattr(create_coi, "GmailCredentialService", lambda *args, **kwargs: service)
-
-    state = _session_state(
+    monkeypatch.setattr(
+        gmail_draft_ui,
+        "create_coi_services_from_streamlit",
+        lambda runtime: _backend(service),
+    )
+    monkeypatch.setattr(gmail_draft_ui.st, "session_state", _session_state(
         current_app_user={"id": 1, "email": "agent@example.com", "google_subject": "sub-1"},
         db_engine=object(),
+    ))
+    monkeypatch.setattr(
+        gmail_draft_ui.st,
+        "expander",
+        lambda label, **kwargs: expander_calls.append(label) or _Expander(),
     )
-    monkeypatch.setattr(create_coi.st, "session_state", state)
+    monkeypatch.setattr(gmail_draft_ui.st, "caption", lambda *args, **kwargs: None)
+    monkeypatch.setattr(gmail_draft_ui.st, "button", lambda *args, **kwargs: False)
 
-    create_coi.render_gmail_sidebar_section()
+    gmail_draft_ui.render_gmail_sidebar_section(object())
 
     assert expander_calls == ["Gmail account"]
 
 
 def test_render_gmail_sidebar_section_hidden_when_disconnected(monkeypatch):
     expander_calls: list[str] = []
-    monkeypatch.setattr(
-        create_coi.st,
-        "expander",
-        lambda label, **kwargs: expander_calls.append(label),
-    )
-    monkeypatch.setattr(
-        create_coi,
-        "_gmail_runtime_config",
-        lambda: (object(), "encryption-key"),
-    )
 
     session = MagicMock()
-    monkeypatch.setattr(create_coi, "get_session", lambda engine: session)
+    monkeypatch.setattr(gmail_draft_ui, "get_session", lambda engine: session)
 
     class _Status:
         connected = False
 
     service = MagicMock()
     service.get_status.return_value = _Status()
-    monkeypatch.setattr(create_coi, "GmailCredentialService", lambda *args, **kwargs: service)
-
-    state = _session_state(
+    monkeypatch.setattr(
+        gmail_draft_ui,
+        "create_coi_services_from_streamlit",
+        lambda runtime: _backend(service),
+    )
+    monkeypatch.setattr(gmail_draft_ui.st, "session_state", _session_state(
         current_app_user={"id": 1, "email": "agent@example.com", "google_subject": "sub-1"},
         db_engine=object(),
+    ))
+    monkeypatch.setattr(
+        gmail_draft_ui.st,
+        "expander",
+        lambda label, **kwargs: expander_calls.append(label),
     )
-    monkeypatch.setattr(create_coi.st, "session_state", state)
 
-    create_coi.render_gmail_sidebar_section()
+    gmail_draft_ui.render_gmail_sidebar_section(object())
 
     assert expander_calls == []

@@ -3,12 +3,33 @@ from types import SimpleNamespace
 import views.create_coi as create_coi
 
 
-class _Telemetry:
+class _Delivery:
     def __init__(self):
         self.events = []
+        self.audit_records = []
 
-    def record_event(self, event_name, **kwargs):
+    def record_telemetry(self, event_name, **kwargs):
         self.events.append((event_name, kwargs))
+
+    def record_gmail_draft_event(self, event_name, **kwargs):
+        self.events.append((event_name, kwargs))
+        status = kwargs.get("status")
+        audit_action = {
+            "failure": "gmail.draft_failed",
+            "ambiguous": "gmail.draft_ambiguous",
+        }.get(status, "gmail.draft_created")
+        self.audit_records.append(
+            (
+                audit_action,
+                {
+                    "metadata": {
+                        "source": "gmail_api",
+                        "operation_id": (kwargs.get("metadata") or {}).get("operation_id"),
+                        "attempt_count": (kwargs.get("metadata") or {}).get("attempt_count"),
+                    }
+                },
+            )
+        )
 
 
 class _Workflow:
@@ -72,7 +93,7 @@ def test_single_coi_pdf_is_reused_until_inputs_change(monkeypatch):
 
 def test_single_coi_telemetry_records_once_per_signature(monkeypatch):
     session_state = {}
-    telemetry = _Telemetry()
+    delivery = _Delivery()
 
     class _Generator:
         def generate_coi(self, policy_data, holder_data, desc_font_size):
@@ -89,15 +110,15 @@ def test_single_coi_telemetry_records_once_per_signature(monkeypatch):
             dict(holder),
             8,
             coi_workflow=workflow,
-            telemetry=telemetry,
+            delivery=delivery,
             policy_id=42,
             coi_type="Additional Insured",
             selected_vehicle_count=2,
         )
 
-    assert len(telemetry.events) == 1
-    assert telemetry.events[0][0] == "coi_generated_single"
-    assert telemetry.events[0][1]["status"] == "success"
+    assert len(delivery.events) == 1
+    assert delivery.events[0][0] == "coi_generated_single"
+    assert delivery.events[0][1]["status"] == "success"
 
 
 def test_fragment_delegates_persisted_draft_actions(monkeypatch):
@@ -106,7 +127,9 @@ def test_fragment_delegates_persisted_draft_actions(monkeypatch):
         create_coi, "_render_generated_coi_actions", lambda **kwargs: received.append(kwargs)
     )
 
+    ctx = SimpleNamespace(services=SimpleNamespace(), delivery=SimpleNamespace())
     create_coi._render_generated_coi_actions_fragment.__wrapped__(
+        ctx=ctx,
         policy_id=42,
         pdf=b"pdf",
         filename="coi.pdf",
@@ -116,7 +139,8 @@ def test_fragment_delegates_persisted_draft_actions(monkeypatch):
         key_suffix="single_current_42",
     )
 
-    assert received[0]["telemetry"] is None
+    assert received[0]["ctx"] is ctx
+    assert received[0]["use_fragment_delivery"] is True
     assert received[0]["holder_name"] == "Holder"
     assert received[0]["recipient_email"] == "holder@example.com"
 
@@ -130,15 +154,16 @@ def test_disconnected_gmail_actions_show_disabled_draft_without_connect_prompt(m
         "button",
         lambda label, **kwargs: events.append(("button", label)) or False,
     )
-    monkeypatch.setattr(create_coi, "_gmail_credentials_for_current_user", lambda: None)
+    ctx = SimpleNamespace(services=SimpleNamespace(), delivery=SimpleNamespace())
+    monkeypatch.setattr(create_coi, "_gmail_credentials_for_current_user", lambda services: None)
     monkeypatch.setattr(
         create_coi,
         "_render_gmail_connect_prompt",
-        lambda: events.append(("prompt", "gmail")),
+        lambda _services: events.append(("prompt", "gmail")),
     )
 
     create_coi._render_generated_coi_actions(
-        telemetry=None,
+        ctx=ctx,
         policy_id=42,
         pdf=b"pdf",
         filename="coi.pdf",
@@ -153,56 +178,53 @@ def test_disconnected_gmail_actions_show_disabled_draft_without_connect_prompt(m
 
 
 def test_fragment_telemetry_uses_and_closes_short_lived_session(monkeypatch):
-    session_state = SimpleNamespace(db_engine="engine")
-    session = SimpleNamespace(closed=False)
-    session.close = lambda: setattr(session, "closed", True)
-    events = []
+    delivery = _Delivery()
 
-    class _FragmentTelemetry:
-        def __init__(self, received_session):
-            assert received_session is session
+    class _Runtime:
+        @staticmethod
+        def session_scope():
+            from contextlib import contextmanager
 
-        def record_event(self, event_name, **kwargs):
-            events.append((event_name, kwargs))
+            @contextmanager
+            def _scope():
+                yield object()
 
-    monkeypatch.setattr(create_coi.st, "session_state", session_state)
-    monkeypatch.setattr(create_coi, "get_session", lambda engine: session)
-    monkeypatch.setattr(create_coi, "TelemetryService", _FragmentTelemetry)
+            return _scope()
+
+    ctx = SimpleNamespace(
+        runtime=_Runtime(),
+        fresh_delivery=lambda _session: delivery,
+    )
     create_coi._record_gmail_draft_event(
-        None, "gmail_coi_draft_created", status="success"
+        ctx,
+        None,
+        "gmail_coi_draft_created",
+        status="success",
     )
 
-    assert events == [("gmail_coi_draft_created", {"status": "success"})]
-    assert session.closed is True
+    assert delivery.events == [("gmail_coi_draft_created", {"status": "success"})]
 
 
 def test_gmail_audit_records_ambiguous_operation_without_recipient(monkeypatch):
-    session_state = SimpleNamespace(db_engine="engine")
-    audit_records = []
-    session = SimpleNamespace(closed=False)
-    session.close = lambda: setattr(session, "closed", True)
+    delivery = _Delivery()
 
-    class _AuditService:
-        def __init__(self, received_session):
-            assert received_session is session
+    class _Runtime:
+        @staticmethod
+        def session_scope():
+            from contextlib import contextmanager
 
-        def record(self, action, **kwargs):
-            audit_records.append((action, kwargs))
+            @contextmanager
+            def _scope():
+                yield object()
 
-    class _FragmentTelemetry:
-        def __init__(self, received_session):
-            assert received_session is session
+            return _scope()
 
-        def record_event(self, *args, **kwargs):
-            pass
-
-    monkeypatch.setattr(create_coi.st, "session_state", session_state)
-    monkeypatch.setattr(create_coi, "get_session", lambda engine: session)
-    monkeypatch.setattr(create_coi, "AuditService", _AuditService)
-    monkeypatch.setattr(create_coi, "TelemetryService", _FragmentTelemetry)
-    monkeypatch.setattr(create_coi, "current_audit_actor", lambda state: None)
-
+    ctx = SimpleNamespace(
+        runtime=_Runtime(),
+        fresh_delivery=lambda _session: delivery,
+    )
     create_coi._record_gmail_draft_event(
+        ctx,
         None,
         "gmail_coi_draft_created",
         status="ambiguous",
@@ -210,7 +232,7 @@ def test_gmail_audit_records_ambiguous_operation_without_recipient(monkeypatch):
         metadata={"operation_id": "op-1", "attempt_count": 1},
     )
 
-    action, values = audit_records[0]
+    action, values = delivery.audit_records[0]
     assert action == "gmail.draft_ambiguous"
     assert values["metadata"] == {
         "source": "gmail_api",
@@ -228,6 +250,7 @@ def test_single_preview_panel_shows_validation_before_viewer(monkeypatch):
         monkeypatch.setattr(create_coi.st, name, lambda *args, **kwargs: None)
 
     create_coi._render_single_preview_panel(
+        ctx=SimpleNamespace(services=SimpleNamespace()),
         policy_id=42,
         insured_name="Insured",
         recipient_email="holder@example.com",
@@ -254,6 +277,7 @@ def test_single_preview_panel_passes_holder_to_delivery_fragment(monkeypatch):
         monkeypatch.setattr(create_coi.st, name, lambda *args, **kwargs: None)
 
     create_coi._render_single_preview_panel(
+        ctx=SimpleNamespace(services=SimpleNamespace()),
         policy_id=42,
         insured_name="Insured",
         recipient_email="holder@example.com",

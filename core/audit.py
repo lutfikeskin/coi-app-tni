@@ -46,6 +46,7 @@ _SAFE_METADATA_KEYS = {
     "retention_days",
     "role",
     "source",
+    "scope",
     "status",
     "succeeded_count",
     "queued_count",

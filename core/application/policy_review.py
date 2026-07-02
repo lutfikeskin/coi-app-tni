@@ -9,7 +9,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from core.audit import AuditActor
-from core.application.policy_normalization import EXISTING_POLICY_STATUSES
+from core.application.policy_normalization import ACCOUNT_TYPE_BY_POLICY, EXISTING_POLICY_STATUSES
 from core.application.policy_persistence import PolicyPersistenceService
 from core.application.policy_query import PolicyQueryService
 
@@ -111,6 +111,39 @@ class PolicyReviewService:
     def save_manual_policy(self, policy_payload: dict[str, Any]) -> tuple[bool, str]:
         policy = self.persistence.create_policy_from_dict(copy.deepcopy(policy_payload))
         return self.persistence.save_policy_object(policy)
+
+    def save_endorsement(self, payload: dict[str, Any]) -> tuple[bool, str]:
+        return self.persistence.save_endorsement_from_extraction(copy.deepcopy(payload))
+
+    def search_policies(
+        self,
+        term: str | None = None,
+        *,
+        limit: int = 5000,
+        offset: int = 0,
+    ):
+        return self.queries.search_policies(term, limit=limit, offset=offset)
+
+    def get_policy_by_number(self, policy_number: str):
+        return self.queries.get_policy_by_number(policy_number)
+
+    def save_with_relationship(
+        self,
+        extraction_result: dict[str, Any],
+        related_policy_id: int,
+        relationship_type: str,
+    ) -> tuple[bool, str]:
+        return self.persistence.save_with_relationship(
+            copy.deepcopy(extraction_result),
+            related_policy_id,
+            relationship_type,
+        )
+
+    def completeness_score(self, policy_data, document_type) -> int:
+        return self.persistence.compute_completeness_score(policy_data, document_type)
+
+    def account_type_for_policy_type(self, policy_type: str) -> str:
+        return ACCOUNT_TYPE_BY_POLICY.get(policy_type, "Commercial")
 
     def save_extracted_batch(self, items: list[dict[str, Any]]) -> PolicyBatchSaveResult:
         processed_count = 0

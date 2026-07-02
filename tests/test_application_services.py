@@ -10,7 +10,10 @@ import pytest
 from core.application.admin_service import AdminService
 from core.application import backup_service as backup_service_module
 from core.application.backup_service import BackupService
+from core.application.coi_delivery import COIDeliveryService
 from core.application.coi_workflow import COIGenerationOptions, COIWorkflowService
+from core.application.extraction_runs import ExtractionRunService
+from core.application.policy_service_support import compute_completeness_score
 from core.application.context import RequestContext
 from core.application.policy_review import PolicyReviewService
 from core.application.policy_normalization import ACCOUNT_TYPE_BY_POLICY
@@ -772,3 +775,68 @@ def test_runtime_settings_from_streamlit_adapter_prefers_session_and_secrets(mon
     assert settings.bitrix_webhook_url == "https://example.bitrix24.com/rest/1/token/"
     assert settings.admin_emails == ("env-admin@example.com",)
     assert settings.auto_approved_domains == ("agency.test",)
+
+
+def test_coi_delivery_service_records_coi_audit(mock_db_session):
+    actor = AuditActor(user_id=1, email="agent@example.com", role="user")
+    delivery = COIDeliveryService(mock_db_session, actor=actor)
+    delivery.record_coi_audit(
+        "coi.downloaded",
+        "success",
+        policy_id=42,
+        metadata={"source": "single_pdf"},
+    )
+    mock_db_session.commit()
+    event = mock_db_session.query(AuditEvent).one()
+    assert event.action == "coi.downloaded"
+    assert event.object_id == "42"
+
+
+def test_coi_delivery_service_records_gmail_draft_audit(mock_db_session):
+    delivery = COIDeliveryService(mock_db_session)
+    delivery.record_gmail_draft_audit(
+        {
+            "status": "ambiguous",
+            "correlation_id": "corr-1",
+            "metadata": {"operation_id": "op-1", "attempt_count": 1},
+        }
+    )
+    mock_db_session.commit()
+    event = mock_db_session.query(AuditEvent).one()
+    assert event.action == "gmail.draft_ambiguous"
+
+
+def test_extraction_run_service_records_failed_audit(mock_db_session):
+    actor = AuditActor(user_id=1, email="agent@example.com", role="user")
+    service = ExtractionRunService(mock_db_session, actor=actor)
+    content = b"sample-pdf-bytes"
+    service.record_failed(
+        correlation_id="extract_test",
+        content=content,
+        error_class="ValueError",
+        metadata={"parallel": False},
+    )
+    mock_db_session.commit()
+    event = mock_db_session.query(AuditEvent).one()
+    assert event.action == "extraction.failed"
+    assert event.metadata_json["error_class"] == "ValueError"
+    assert event.metadata_json["parallel"] is False
+
+
+def test_compute_completeness_score_is_pure_without_session():
+    score = compute_completeness_score(
+        {"policy_number": "P-1", "carrier_name": "Carrier"},
+        "policy_declaration",
+    )
+    assert "score" in score
+    assert "coi_ready" in score
+
+
+def test_portfolio_records_database_export(mock_db_session):
+    actor = AuditActor(user_id=1, email="admin@example.com", role="admin")
+    portfolio = PortfolioService(mock_db_session, actor=actor)
+    portfolio.record_database_export(scope="current_view")
+    mock_db_session.commit()
+    event = mock_db_session.query(AuditEvent).one()
+    assert event.action == "database.exported"
+    assert event.metadata_json["scope"] == "current_view"

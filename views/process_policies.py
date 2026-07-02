@@ -6,10 +6,8 @@ import streamlit as st
 import pandas as pd
 from core.constants import VEHICLE_TYPES, INTEREST_TYPES, VIN_REGEX
 import json
-import hashlib
-from core.telemetry import TelemetryService, log_event, new_correlation_id
-from core.audit import AuditService, current_audit_actor
-from core.application.policy_normalization import ACCOUNT_TYPE_BY_POLICY
+from core.telemetry import new_correlation_id
+from core.audit import current_audit_actor
 from core.application.policy_review import PolicyReviewPreview, PolicyReviewService
 from core.application.policy_service_support import compute_completeness_score
 from datetime import date
@@ -227,6 +225,7 @@ def _process_one_pdf(
 
 
 def _record_extraction_audit(
+    app_runtime,
     action: str,
     outcome: str,
     *,
@@ -234,20 +233,17 @@ def _record_extraction_audit(
     content: bytes,
     metadata: dict | None = None,
 ) -> None:
-    audit_session = get_session(st.session_state.db_engine)
-    try:
-        AuditService(audit_session).record(
-            action,
-            category="extraction",
-            outcome=outcome,
+    with app_runtime.session_scope() as audit_session:
+        app_runtime.extraction_runs(
+            audit_session,
             actor=current_audit_actor(st.session_state),
+        ).record_audit(
+            action,
+            outcome,
             correlation_id=correlation_id,
-            object_type="document",
-            object_id=hashlib.sha256(content).hexdigest()[:16],
-            metadata={"document_hash": hashlib.sha256(content).hexdigest()[:16], **(metadata or {})},
+            content=content,
+            metadata=metadata,
         )
-    finally:
-        audit_session.close()
 
 
 def render_related_policy(match, current_item, persistence):
@@ -456,18 +452,23 @@ def page_process_policies(api_key, app_runtime):
                 batch_rows = []
                 batch_started = time.perf_counter()
                 batch_correlation_id = new_correlation_id("batch")
-                log_event(
-                    "extraction_batch_started",
-                    correlation_id=batch_correlation_id,
-                    status="started",
-                    metadata={
-                        "total_files": total_files,
-                        "parallel": bool(parallel_extract),
-                        "force_refresh": force_refresh,
-                    },
-                )
+                with app_runtime.session_scope() as batch_event_session:
+                    app_runtime.extraction_runs(
+                        batch_event_session,
+                        actor=current_audit_actor(st.session_state),
+                    ).record_batch_event(
+                        "extraction_batch_started",
+                        correlation_id=batch_correlation_id,
+                        status="started",
+                        metadata={
+                            "total_files": total_files,
+                            "parallel": bool(parallel_extract),
+                            "force_refresh": force_refresh,
+                        },
+                    )
                 for fname, content in files_map.items():
                     _record_extraction_audit(
+                        app_runtime,
                         "extraction.started",
                         "started",
                         correlation_id=extraction_correlation_ids[fname],
@@ -530,6 +531,7 @@ def page_process_policies(api_key, app_runtime):
                             progress_bar.progress(done / total_files)
                             if exc:
                                 _record_extraction_audit(
+                                    app_runtime,
                                     "extraction.failed",
                                     "failure",
                                     correlation_id=extraction_correlation_ids[fname],
@@ -547,6 +549,7 @@ def page_process_policies(api_key, app_runtime):
                             elif data:
                                 source = usage.get("source", "") if usage else ""
                                 _record_extraction_audit(
+                                    app_runtime,
                                     "extraction.cache_hit" if source == "cache" else "extraction.completed",
                                     "success",
                                     correlation_id=extraction_correlation_ids[fname],
@@ -570,6 +573,7 @@ def page_process_policies(api_key, app_runtime):
                                 )
                             else:
                                 _record_extraction_audit(
+                                    app_runtime,
                                     "extraction.failed",
                                     "failure",
                                     correlation_id=extraction_correlation_ids[fname],
@@ -602,6 +606,7 @@ def page_process_policies(api_key, app_runtime):
                                 )
                                 if existing and not force_refresh:
                                     _record_extraction_audit(
+                                        app_runtime,
                                         "extraction.cache_hit",
                                         "success",
                                         correlation_id=extraction_correlation_ids[fname],
@@ -636,6 +641,7 @@ def page_process_policies(api_key, app_runtime):
                                 if data:
                                     source = usage.get("source", "") if usage else ""
                                     _record_extraction_audit(
+                                        app_runtime,
                                         "extraction.cache_hit" if source == "cache" else "extraction.completed",
                                         "success",
                                         correlation_id=extraction_correlation_ids[fname],
@@ -663,6 +669,7 @@ def page_process_policies(api_key, app_runtime):
                                     )
                                 else:
                                     _record_extraction_audit(
+                                        app_runtime,
                                         "extraction.failed",
                                         "failure",
                                         correlation_id=extraction_correlation_ids[fname],
@@ -687,6 +694,7 @@ def page_process_policies(api_key, app_runtime):
 
                             except Exception as e:
                                 _record_extraction_audit(
+                                    app_runtime,
                                     "extraction.failed",
                                     "failure",
                                     correlation_id=extraction_correlation_ids[fname],
@@ -753,13 +761,14 @@ def page_process_policies(api_key, app_runtime):
                     failures = int((rep["status"] == "error").sum()) if "status" in rep else 0
                     cache_hits = int((rep["source"] == "cache").sum()) if "source" in rep else 0
                     retries = int(rep["retries"].sum()) if "retries" in rep else 0
-                    telemetry_session = get_session(st.session_state.db_engine)
-                    try:
-                        TelemetryService(telemetry_session).record_event(
+                    with app_runtime.session_scope() as batch_summary_session:
+                        app_runtime.extraction_runs(
+                            batch_summary_session,
+                            actor=current_audit_actor(st.session_state),
+                        ).record_batch_event(
                             "extraction_batch_summary",
-                            category="batch",
-                            status="success",
                             correlation_id=batch_correlation_id,
+                            status="success",
                             duration_ms=duration_ms,
                             count_value=len(rep),
                             metadata={
@@ -771,22 +780,6 @@ def page_process_policies(api_key, app_runtime):
                                 "parallel": bool(parallel_extract),
                             },
                         )
-                    finally:
-                        telemetry_session.close()
-                    log_event(
-                        "extraction_batch_summary",
-                        correlation_id=batch_correlation_id,
-                        status="success",
-                        duration_ms=duration_ms,
-                        metadata={
-                            "total_files": total_files,
-                            "successes": successes,
-                            "failures": failures,
-                            "cache_hits": cache_hits,
-                            "retries": retries,
-                            "parallel": bool(parallel_extract),
-                        },
-                    )
 
         if st.session_state["temp_extracted"]:
             st.divider()
@@ -880,7 +873,7 @@ def page_process_policies(api_key, app_runtime):
                         actor=current_audit_actor(st.session_state),
                     )
                     try:
-                        acc_type = ACCOUNT_TYPE_BY_POLICY.get(m_type, "Commercial")
+                        acc_type = service.account_type_for_policy_type(m_type)
                         
                         policy_payload = {
                             "carrier_name": m_carrier,
@@ -1019,13 +1012,16 @@ def page_process_policies(api_key, app_runtime):
                     )
 
                     session = get_session(st.session_state.db_engine)
-                    queries = app_runtime.policy_queries(session)
-                    persistence = app_runtime.policy_persistence(
+                    review_service = app_runtime.policy_review(
                         session,
                         actor=current_audit_actor(st.session_state),
                     )
-                    all_policies = queries.search_policies(None, limit=5000, offset=0)
-                    matched_parent = queries.get_policy_by_number(e_parent_number) if e_parent_number else None
+                    all_policies = review_service.search_policies(None, limit=5000, offset=0)
+                    matched_parent = (
+                        review_service.get_policy_by_number(e_parent_number)
+                        if e_parent_number
+                        else None
+                    )
                     if matched_parent:
                         st.success(
                             f"Matched parent policy: {matched_parent.policy_number} ({matched_parent.insured_name})"
@@ -1064,7 +1060,7 @@ def page_process_policies(api_key, app_runtime):
                                     "file_hash": endorsement.get("file_hash"),
                                 },
                             }
-                            success, msg = persistence.save_endorsement_from_extraction(payload)
+                            success, msg = review_service.save_endorsement(payload)
                             if success:
                                 st.toast("✅ Endorsement saved.")
                                 st.session_state["review_queue"].pop(0)
@@ -1474,13 +1470,13 @@ def page_process_policies(api_key, app_runtime):
                 st.subheader("🔗 Potential Related Policies")
                 st.caption("Found existing policies that may be related to this one.")
                 relationship_session = get_session(st.session_state.db_engine)
-                relationship_persistence = app_runtime.policy_persistence(
+                relationship_review = app_runtime.policy_review(
                     relationship_session,
                     actor=current_audit_actor(st.session_state),
                 )
                 try:
                     for match in related:
-                        render_related_policy(match, current_item, relationship_persistence)
+                        render_related_policy(match, current_item, relationship_review)
                 finally:
                     relationship_session.close()
 

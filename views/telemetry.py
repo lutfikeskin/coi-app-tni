@@ -7,7 +7,6 @@ import streamlit as st
 
 from core.application.telemetry_queries import (
     RANGE_OPTIONS,
-    TelemetryQueryService,
     build_window as _build_window,
     coi_stats as _coi_stats,
     delta,
@@ -16,7 +15,7 @@ from core.application.telemetry_queries import (
 from core.database import get_session
 
 
-def page_telemetry():
+def page_telemetry(app_runtime):
     st.title("Telemetry")
     st.markdown(
         "Operational view for document extraction, COI production, cache efficiency, and Gemini usage."
@@ -35,7 +34,7 @@ def page_telemetry():
 
     session = get_session(st.session_state.db_engine)
     try:
-        queries = TelemetryQueryService(session)
+        queries = app_runtime.telemetry_queries(session)
         dashboard = queries.dashboard(range_label)
         window = dashboard.window
         extraction = dashboard.extraction

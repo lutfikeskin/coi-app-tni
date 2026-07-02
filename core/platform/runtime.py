@@ -8,13 +8,19 @@ from contextlib import contextmanager
 from sqlalchemy.engine import Engine
 
 from core.application.admin_service import AdminService
+from core.application.auth_workflow import AuthWorkflowService
 from core.application.backup_service import BackupService
+from core.application.coi_delivery import COIDeliveryService
 from core.application.coi_workflow import COIWorkflowService
+from core.application.extraction_runs import ExtractionRunService
 from core.application.policy_services import PolicyPersistenceService, PolicyQueryService
 from core.application.policy_review import PolicyReviewService
 from core.application.portfolio import PortfolioService
+from core.application.telemetry_queries import TelemetryQueryService
 from core.audit import AuditActor, AuditService
+from core.coi_draft_operations import COIDraftOperationService
 from core.database import get_db_engine, get_session
+from core.gmail_credentials import GmailCredentialService
 from core.platform.bitrix_config import resolve_bitrix_webhook_url
 from core.platform.config import RuntimeSettings
 from core.application.usage_service import UsageService
@@ -67,6 +73,13 @@ class AppRuntime:
     ) -> PolicyReviewService:
         return PolicyReviewService(session, actor=actor)
 
+    def extraction_runs(
+        self,
+        session,
+        actor: AuditActor | None = None,
+    ) -> ExtractionRunService:
+        return ExtractionRunService(session, actor=actor)
+
     def portfolio(
         self,
         session,
@@ -81,6 +94,32 @@ class AppRuntime:
     ) -> COIWorkflowService:
         return COIWorkflowService(session=session, actor=actor)
 
+    def gmail_credentials(
+        self,
+        session,
+        *,
+        oauth_config=None,
+        encryption_key: str | None = None,
+    ) -> GmailCredentialService:
+        return GmailCredentialService(
+            session,
+            oauth_config=oauth_config,
+            encryption_key=encryption_key or self.settings.gmail_token_encryption_key,
+        )
+
+    def coi_draft_operations(self, session) -> COIDraftOperationService:
+        return COIDraftOperationService(session)
+
+    def auth_workflow(self, session) -> AuthWorkflowService:
+        return AuthWorkflowService(session)
+
+    def coi_delivery(
+        self,
+        session,
+        actor: AuditActor | None = None,
+    ) -> COIDeliveryService:
+        return COIDeliveryService(session, actor=actor)
+
     def admin(self, session, actor: AuditActor | None = None) -> AdminService:
         return AdminService(session, actor=actor, settings=self.settings)
 
@@ -92,6 +131,9 @@ class AppRuntime:
 
     def telemetry(self, session) -> TelemetryService:
         return TelemetryService(session)
+
+    def telemetry_queries(self, session) -> TelemetryQueryService:
+        return TelemetryQueryService(session)
 
     def usage(self, session) -> UsageService:
         return UsageService(session)

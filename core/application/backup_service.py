@@ -20,6 +20,7 @@ from core.db_import import DbImportPreview, MergeResult, merge_database_from_fil
 from core.telemetry import TelemetryService
 from modules.coi.holders import (
     HolderMergeResult,
+    append_coi_holder,
     export_coi_holders_bytes,
     holder_library_path_display,
     load_coi_holders,
@@ -190,6 +191,25 @@ class BackupService:
 
     def load_holder_library(self) -> dict[str, dict[str, str]]:
         return load_coi_holders()
+
+    def append_holder(
+        self,
+        *,
+        name: str,
+        address: str = "",
+        city: str = "",
+        state: str = "",
+        zip_code: str = "",
+        email: str = "",
+    ) -> dict[str, str]:
+        return append_coi_holder(
+            name=name,
+            address=address,
+            city=city,
+            state=state,
+            zip_code=zip_code,
+            email=email,
+        )
 
     def holder_library_path_display(self) -> str:
         return holder_library_path_display()

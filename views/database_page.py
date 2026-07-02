@@ -1,10 +1,10 @@
 import streamlit as st
 import pandas as pd
 from datetime import date
-from core.audit import AuditService, current_audit_actor
+from core.audit import current_audit_actor
+from core.application.policy_service_support import compute_completeness_score
 from core.database import Customer, CustomerEntity, Policy, get_session
 from core.customer_resolver import CustomerResolver
-from core.application.policy_service_support import compute_completeness_score
 from utils.exporter import create_excel_report
 
 from core.policy_limits import format_policy_limits, resolve_policy_limits, numeric_limit_amount
@@ -17,20 +17,8 @@ from views.policy_search_ui import (
 from core.constants import POLICY_SEARCH_PAGE_LIMIT, POLICY_DELETE_CANDIDATE_LIMIT
 
 
-def _record_database_export(*, scope: str) -> None:
-    session = get_session(st.session_state.db_engine)
-    try:
-        AuditService(session).record(
-            "database.exported",
-            category="admin",
-            outcome="success",
-            actor=current_audit_actor(st.session_state),
-            object_type="database_report",
-            object_id="current_view",
-            metadata={"source": "database_page", "scope": scope},
-        )
-    finally:
-        session.close()
+def _record_database_export(*, portfolio) -> None:
+    portfolio.record_database_export(scope="current_view")
 
 
 CUSTOMER_PAGE_SIZE = 25
@@ -270,7 +258,10 @@ def render_customer_row(customer, session):
 
 def render_customers_view(session, app_runtime):
     st.subheader("👥 Customer Portfolio")
-    query = app_runtime.policy_queries(session)
+    query = app_runtime.portfolio(
+        session,
+        actor=current_audit_actor(st.session_state),
+    )
     col_search, col_filter = st.columns([3, 1])
     with col_search:
         search = st.text_input("🔍 Search by name or business", key="customer_search")
@@ -366,13 +357,12 @@ def _render_policies_tab(app_runtime):
 def _policy_database_workspace(app_runtime):
     session = get_session(st.session_state.db_engine)
     actor = current_audit_actor(st.session_state)
-    query = app_runtime.policy_queries(session)
-    persistence = app_runtime.policy_persistence(session, actor=actor)
+    portfolio = app_runtime.portfolio(session, actor=actor)
     
     try:
-        selection = render_policy_search_selectbox(query, key="db_policy_search")
+        selection = render_policy_search_selectbox(portfolio, key="db_policy_search")
         result = bounded_policy_search(
-            query,
+            portfolio,
             selection.term,
             focus_policy_id=selection.policy_id,
             limit=POLICY_SEARCH_PAGE_LIMIT,
@@ -475,7 +465,7 @@ def _policy_database_workspace(app_runtime):
                 width="stretch",
                 key="db_export_current_view",
                 on_click=_record_database_export,
-                kwargs={"scope": "current_view"},
+                kwargs={"portfolio": portfolio},
             )
 
         with c_foot_2:
@@ -500,7 +490,7 @@ def _policy_database_workspace(app_runtime):
                             type="primary",
                             width="stretch",
                         ):
-                            edit_policy_dialog(target_pol, persistence)
+                            edit_policy_dialog(target_pol, portfolio)
                     with b2:
                         if st.button("📄 Open in Create COI", width="stretch"):
                             st.session_state["nav_request"] = "Create COI"
@@ -524,14 +514,14 @@ def _policy_database_workspace(app_runtime):
                         st.dataframe(pd.DataFrame(end_rows), hide_index=True, width="stretch")
                     else:
                         st.caption("No endorsements linked to this policy yet.")
-                    render_related_section(target_pol, query)
+                    render_related_section(target_pol, portfolio)
             else:
                 st.button("✏️ Select a policy above to edit", disabled=True, width="stretch")
 
         if not selection.term:
             st.divider()
             with st.expander("🗑️ Danger Zone: Delete Policies"):
-                del_candidates = query.search_policies(None, limit=POLICY_DELETE_CANDIDATE_LIMIT)
+                del_candidates = portfolio.search_policies(None, limit=POLICY_DELETE_CANDIDATE_LIMIT)
                 policy_map_del = {
                     f"{p.policy_number} | {p.insured_name}": p for p in del_candidates
                 }
@@ -568,7 +558,7 @@ def _policy_database_workspace(app_runtime):
                     cleanup_retained = []
                     for k in selected_to_delete:
                         pol = policy_map_del[k]
-                        result = persistence.delete_policy(pol)
+                        result = portfolio.delete_policy(pol)
                         cleanup = result.get("customer_cleanup", {})
                         customer_name = cleanup.get("customer_name")
                         if cleanup.get("deleted") and customer_name:

@@ -1,13 +1,18 @@
 from __future__ import annotations
 
 import pytest
+from cryptography.fernet import Fernet
 
 from core.application.admin_service import AdminService
 from core.application.backup_service import BackupService
+from core.application.coi_delivery import COIDeliveryService
 from core.application.coi_workflow import COIWorkflowService
+from core.coi_draft_operations import COIDraftOperationService
+from core.gmail_credentials import GmailCredentialService
 from core.application.policy_services import PolicyPersistenceService, PolicyQueryService
 from core.application.policy_review import PolicyReviewService
 from core.application.portfolio import PortfolioService
+from core.application.telemetry_queries import TelemetryQueryService
 from core.audit import AuditService
 from core.database import Base, Policy, create_engine
 from core.platform import AppRuntime, RuntimeSettings
@@ -77,10 +82,20 @@ def test_runtime_service_factories(mock_db_session):
     assert isinstance(runtime.policy_review(mock_db_session), PolicyReviewService)
     assert isinstance(runtime.portfolio(mock_db_session), PortfolioService)
     assert isinstance(runtime.coi_workflow(mock_db_session), COIWorkflowService)
+    assert isinstance(
+        runtime.gmail_credentials(
+            mock_db_session,
+            encryption_key=Fernet.generate_key().decode("ascii"),
+        ),
+        GmailCredentialService,
+    )
+    assert isinstance(runtime.coi_draft_operations(mock_db_session), COIDraftOperationService)
+    assert isinstance(runtime.coi_delivery(mock_db_session), COIDeliveryService)
     assert isinstance(runtime.admin(mock_db_session), AdminService)
     assert isinstance(runtime.backup(mock_db_session), BackupService)
     assert isinstance(runtime.audit(mock_db_session), AuditService)
     assert isinstance(runtime.telemetry(mock_db_session), TelemetryService)
+    assert isinstance(runtime.telemetry_queries(mock_db_session), TelemetryQueryService)
     assert isinstance(runtime.usage(mock_db_session), UsageService)
     assert isinstance(runtime.bitrix_premium_import(mock_db_session), BitrixPremiumImportService)
 

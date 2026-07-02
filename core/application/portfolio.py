@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from sqlalchemy.orm import Session
 
+from core.application.policy_persistence import PolicyPersistenceService
 from core.application.policy_query import PolicyQueryService
 from core.application.usage_service import UsageService
-from core.audit import AuditActor
+from core.audit import AuditActor, AuditService
 from core.database import Policy
 
 
@@ -32,6 +34,7 @@ class PortfolioService:
         self.session = session
         self.actor = actor
         self.query = PolicyQueryService(session, actor=actor)
+        self.persistence = PolicyPersistenceService(session, actor=actor)
         self.usage = UsageService(session)
 
     def dashboard(
@@ -57,4 +60,71 @@ class PortfolioService:
             carrier_distribution=self.query.get_carrier_distribution(),
             expiration_timeline=self.query.get_expiration_timeline(months=timeline_months),
             recent_policies=list(self.query.get_recent_policies(recent_limit)),
+        )
+
+    def search_policies(
+        self,
+        term: str | None = None,
+        *,
+        limit: int = 100,
+        offset: int = 0,
+        eager: bool = False,
+    ) -> list[Policy]:
+        return self.query.search_policies(
+            term,
+            limit=limit,
+            offset=offset,
+            eager=eager,
+        )
+
+    def count_policies(self, term: str | None = None) -> int:
+        return self.query.count_policies(term)
+
+    def get_policy_by_id(self, policy_id: int):
+        return self.query.get_policy_by_id(policy_id)
+
+    def get_policy(self, policy_id: int):
+        return self.query.get_policy(policy_id)
+
+    def search_customers(
+        self,
+        term: str | None = None,
+        *,
+        orphan_filter: str = "active",
+        limit: int = 25,
+        offset: int = 0,
+    ):
+        return self.query.search_customers(
+            term,
+            orphan_filter=orphan_filter,
+            limit=limit,
+            offset=offset,
+        )
+
+    def count_customers(
+        self,
+        term: str | None = None,
+        *,
+        orphan_filter: str = "active",
+    ) -> int:
+        return self.query.count_customers(term, orphan_filter=orphan_filter)
+
+    def delete_policy(self, policy: Policy):
+        return self.persistence.delete_policy(policy)
+
+    def update_policy(self, policy: Policy, payload: dict[str, Any]):
+        return self.persistence.update_policy(policy, payload)
+
+    def get_policy_relationships(self, policy_id: int):
+        return self.query.get_policy_relationships(policy_id)
+
+    def record_database_export(self, *, scope: str) -> None:
+        AuditService(self.session).record(
+            "database.exported",
+            category="admin",
+            outcome="success",
+            actor=self.actor,
+            object_type="database_report",
+            object_id="current_view",
+            metadata={"source": "database_page", "scope": scope},
         )

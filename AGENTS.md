@@ -18,6 +18,7 @@ This file holds **constraints, blast-radius dependencies, and verification**. Do
 | Phased roadmap and backfill checklists | [`docs/TODO.md`](docs/TODO.md) |
 | HTMX/Postgres strategy, session handoff | [`docs/HANDOFF_2026-06.md`](docs/HANDOFF_2026-06.md) |
 | Backend service boundaries (`AppRuntime`, `core/application`) | [`docs/execplans/backend_domain_platform.md`](docs/execplans/backend_domain_platform.md) |
+| Backend boundary cleanup (2026-07-01) | [`docs/execplans/backend_domain_boundary_cleanup_2026-07-01.md`](docs/execplans/backend_domain_boundary_cleanup_2026-07-01.md) |
 | Backend decoupling session log (2026-06-29) | [`docs/HANDOFF_BACKEND_DOMAIN_PLATFORM_2026-06-29.md`](docs/HANDOFF_BACKEND_DOMAIN_PLATFORM_2026-06-29.md) |
 | Thermos remediation (2026-06-29) | [`docs/execplans/thermos_remediation_2026-06-29.md`](docs/execplans/thermos_remediation_2026-06-29.md) |
 | Extraction accuracy hardening (2026-06-29) | [`docs/execplans/progressive_accuracy_hardening_2026-06-29.md`](docs/execplans/progressive_accuracy_hardening_2026-06-29.md), [`docs/execplans/extraction_prompt_signal_audit_2026-06-29.md`](docs/execplans/extraction_prompt_signal_audit_2026-06-29.md) |
@@ -33,11 +34,11 @@ This file holds **constraints, blast-radius dependencies, and verification**. Do
 | Area | Start here | Details |
 |------|------------|---------|
 | App shell | `app.py`, `core/platform/config.py`, `core/platform/runtime.py` (`AppRuntime`), `core/platform/streamlit_adapter.py` | [`README.md`](README.md) |
-| Shared application services | `core/application/policy_services.py` (shim), `core/application/policy_query.py`, `core/application/policy_persistence.py`, `core/application/policy_review.py`, `core/application/portfolio.py`, `core/application/coi_workflow.py`, `core/application/backup_service.py`, `core/application/admin_service.py`, `core/application/admin_operations.py`, `core/application/usage_service.py`, `core/application/telemetry_queries.py` | [`docs/execplans/backend_domain_platform.md`](docs/execplans/backend_domain_platform.md) |
+| Shared application services | `core/application/policy_services.py` (shim), `core/application/policy_query.py`, `core/application/policy_persistence.py`, `core/application/policy_review.py`, `core/application/portfolio.py`, `core/application/coi_workflow.py`, `core/application/coi_delivery.py`, `core/application/auth_workflow.py`, `core/application/extraction_runs.py`, `core/application/backup_service.py`, `core/application/admin_service.py`, `core/application/admin_operations.py`, `core/application/usage_service.py`, `core/application/telemetry_queries.py` | [`docs/execplans/backend_domain_platform.md`](docs/execplans/backend_domain_platform.md) |
 | Legacy service facade | `core/services.py` (forwards to `core/application/`) | [`docs/DATABASE.md`](docs/DATABASE.md) |
 | Extraction | `core/extraction_service.py` → `modules/extraction/pipeline.py` | [`docs/EXTRACTION.md`](docs/EXTRACTION.md) |
 | ORM / schema | `core/database.py` | [`docs/DATABASE.md`](docs/DATABASE.md) |
-| COI + Gmail | `core/application/coi_workflow.py`, `views/create_coi.py`, `core/gmail_service.py` | [`README.md`](README.md), [`docs/DATABASE.md`](docs/DATABASE.md) |
+| COI + Gmail | `core/application/coi_workflow.py`, `core/application/coi_delivery.py`, `views/create_coi.py`, `views/coi/page_context.py`, `core/gmail_service.py` | [`README.md`](README.md), [`docs/DATABASE.md`](docs/DATABASE.md) |
 | Policy search | `core/policy_search.py`, `views/policy_search_ui.py` | [`docs/DATABASE.md`](docs/DATABASE.md) § Policy discovery |
 | Coverage / COI payload | `core/coverage_persistence.py`, `core/coi_payload.py`, `core/policy_limits.py`, `core/extraction_canonical.py` | [`docs/DATABASE.md`](docs/DATABASE.md) § Coverage |
 | Coverage extraction vocabulary | `core/coverage_extraction_vocabulary.py`, `modules/extraction/coverage_signal_audit.py`, `modules/extraction/coverage_text_candidates.py` | [`docs/EXTRACTION.md`](docs/EXTRACTION.md) |
@@ -97,7 +98,9 @@ When changing any row below, also update the listed downstream files.
 | `core/application/protocols.py` | `core/policy_search.py`, `views/policy_search_ui.py`, `views/edit_dialog.py` |
 | `core/application/usage_service.py` | `core/services.py` re-export, `portfolio.py`, `admin_service.py`, `gemini_transport.py` callers, `app.py` sidebar spend |
 | `modules/coi/constants.py` | `coi_workflow.py`, `views/create_coi.py` |
-| `core/application/coi_workflow.py` | `views/create_coi.py`, `views/coi/policy_picker.py`, `modules/coi/constants.py`, `core/coi_payload.py`, `tests/test_application_services.py`, `tests/test_coi_gmail_actions.py` |
+| `core/application/coi_workflow.py` | `views/create_coi.py`, `views/coi/policy_picker.py`, `views/coi/page_context.py`, `modules/coi/constants.py`, `core/coi_payload.py`, `tests/test_application_services.py`, `tests/test_coi_gmail_actions.py` |
+| `core/application/coi_delivery.py` | `views/coi/page_context.py`, `views/create_coi.py`, `core/platform/runtime.py`, `tests/test_application_services.py`, `tests/test_platform_runtime.py`, [`docs/execplans/backend_domain_platform.md`](docs/execplans/backend_domain_platform.md) |
+| `views/coi/page_context.py` | `views/create_coi.py`, `views/coi/gmail_draft_ui.py`, `tests/test_coi_gmail_actions.py`, `tests/test_create_coi_gmail_ui.py` |
 | `core/application/policy_review.py` | `views/process_policies.py`, `policy_normalization.py`, `policy_persistence.py`, `tests/test_application_services.py`, `tests/test_policy_update_diff.py`, `tests/test_duplicate_detection.py` |
 | `core/application/portfolio.py` | `views/dashboard.py`, `views/database_page.py`, `views/edit_dialog.py`, `policy_query.py`, `tests/test_application_services.py`, `tests/test_customer_database.py`, `tests/test_policy_search*.py` |
 | `core/platform/runtime.py` / `streamlit_adapter.py` | All `AppRuntime` factory consumers in `app.py` and `views/*`, `tests/test_platform_runtime.py`, `tests/test_architecture_boundaries.py`, [`docs/execplans/backend_domain_platform.md`](docs/execplans/backend_domain_platform.md) |
