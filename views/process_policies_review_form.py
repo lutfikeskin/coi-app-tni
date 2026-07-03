@@ -621,7 +621,11 @@ def render_review_form_column(app_runtime, current_item, fname) -> None:
         duplicate_session.close()
 
     with b_col_warn:
-        _render_duplicate_preview(duplicate_info, diff_preview)
+        _render_duplicate_preview(
+            duplicate_info,
+            diff_preview,
+            incoming_payload=review_extraction_result,
+        )
 
     if preview_error:
         st.error(f"Could not load duplicate preview: {preview_error}")

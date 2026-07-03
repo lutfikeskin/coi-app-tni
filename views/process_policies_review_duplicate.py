@@ -2,23 +2,73 @@
 
 from __future__ import annotations
 
-import json
+from typing import Any
 
-import pandas as pd
 import streamlit as st
 
+from views.policy_update_diff_display import (
+    bullet_list_markdown,
+    prepare_update_diff_display,
+)
 from views.process_policies_review import _carrier_display
 
 
-def _stringify_diff_value(value):
-    if isinstance(value, (list, tuple)):
-        return json.dumps(value, default=str)
-    if value is None:
-        return ""
-    return str(value)
+def _render_scalar_changes(scalar_changes) -> None:
+    if not scalar_changes:
+        return
+    st.markdown("**Policy fields**")
+    left, right = st.columns(2)
+    with left:
+        st.markdown("**Current**")
+        for change in scalar_changes:
+            st.markdown(f"**{change.label}:** {change.old_display}")
+    with right:
+        st.markdown("**After update**")
+        for change in scalar_changes:
+            st.markdown(f"**{change.label}:** {change.new_display}")
 
 
-def _render_duplicate_preview(duplicate_info: dict, diff_preview: dict | None):
+def _render_collection_change(collection_change) -> None:
+    st.markdown(f"**{collection_change.label}**")
+    st.caption(collection_change.summary)
+    left, right = st.columns(2)
+    with left:
+        st.markdown("**Current**")
+        st.markdown(bullet_list_markdown(collection_change.current_lines))
+    with right:
+        st.markdown("**After update**")
+        st.markdown(bullet_list_markdown(collection_change.incoming_lines))
+
+
+def _render_update_diff_preview(
+    changes: list[dict[str, Any]],
+    *,
+    incoming_payload: dict[str, Any] | None = None,
+) -> None:
+    display = prepare_update_diff_display(changes, incoming_payload=incoming_payload)
+    if display.total_change_groups == 0:
+        st.info("No user-visible changes detected against the existing policy.")
+        return
+
+    title = (
+        f"Preview changes before updating ({display.total_change_groups} change groups)"
+    )
+    with st.expander(title, expanded=True):
+        _render_scalar_changes(display.scalar_changes)
+        if display.scalar_changes and display.collection_changes:
+            st.divider()
+        for index, collection_change in enumerate(display.collection_changes):
+            if index > 0:
+                st.divider()
+            _render_collection_change(collection_change)
+
+
+def _render_duplicate_preview(
+    duplicate_info: dict,
+    diff_preview: dict | None,
+    *,
+    incoming_payload: dict[str, Any] | None = None,
+):
     status = duplicate_info.get("status")
     existing = duplicate_info.get("existing_policy") or {}
     reason = duplicate_info.get("reason") or ""
@@ -55,18 +105,4 @@ def _render_duplicate_preview(duplicate_info: dict, diff_preview: dict | None):
     if not changes:
         st.info("No field-level changes detected against the existing policy.")
         return
-    with st.expander(f"Preview changes before updating ({len(changes)} change groups)", expanded=False):
-        st.dataframe(
-            pd.DataFrame(
-                [
-                    {
-                        "field": c.get("field"),
-                        "existing": _stringify_diff_value(c.get("old_value")),
-                        "incoming": _stringify_diff_value(c.get("new_value")),
-                    }
-                    for c in changes
-                ]
-            ),
-            hide_index=True,
-            width='stretch',
-        )
+    _render_update_diff_preview(changes, incoming_payload=incoming_payload)
