@@ -15,7 +15,8 @@ The app is still a working Streamlit + SQLite deployment. The strongest complete
 - [x] NAIC normalization is centralized and active for new saves and review flows.
 - [x] SQLite startup is serialized across workers to avoid concurrent `init_db()` races.
 - [x] Legacy production rows backfilled before the next database/platform phase — **Phase 1 §1 complete 2026-07-02** (backup copy + production import verified).
-- [ ] PostgreSQL, Railway deployment, Flask/Jinja/HTMX, Bitrix sync, and provider APIs are future phases.
+- [ ] PostgreSQL, Railway deployment, Flask/Jinja/HTMX, and provider APIs (EZLynx/IVANS) are future phases.
+- [x] Bitrix premium import + scheduled auto-sync (2026-07-02) — see `docs/TODO.md` §9.
 
 The practical next milestone is not "rewrite the app." It is: finish production-data backfill, stabilize service boundaries, then migrate or integrate one workflow at a time.
 

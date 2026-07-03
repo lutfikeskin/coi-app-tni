@@ -63,8 +63,16 @@ Policy-level string limit columns (`liability_limit`, `cargo_limit`, etc.) were 
 4. Apply: re-run all three scripts with `--apply`.
 5. `alembic upgrade head` (drops legacy `policies.*_limit` columns if still present).
 6. Deploy application code.
+7. Dry-run enterprise identity/lifecycle backfills (2026-07-02 schema):
+   - `scripts/backfill_party_account_from_customers.py --db insurance_data.db`
+   - `scripts/backfill_policy_master_term.py --db insurance_data.db`
+   - `scripts/backfill_policy_transactions.py --db insurance_data.db`
+8. Dry-run Bitrix premium source backfill: `scripts/backfill_premium_source.py --db insurance_data.db`
+9. Re-run steps 7–8 with `--apply` when counts look correct.
 
 Do not deploy code that expects dropped columns before step 4 completes on production data. After migration, import older backups through Settings and re-run the migration scripts on the imported copy if limit strings were restored.
+
+**Alembic note (2026-07-02):** Six additive revisions landed after Phase 1 (`d2e3f4a5b6c7` party/account through `b6c7d8e9f0a1` external premium snapshots). SQLite deployments that already match head via `init_db()` column patches should run `scripts/stamp_alembic_head_if_current.py` before `alembic upgrade head` to avoid duplicate DDL. See [`docs/POSTGRES.md`](POSTGRES.md) and [`docs/execplans/enterprise_database_evolution.md`](execplans/enterprise_database_evolution.md).
 
 The migration script imports only `core/coverage_persistence` and `core/coverage_normalization` — it does not require Gemini or extraction dependencies. String limits such as `$1M`, `500K`, and **Included** coerce to integer columns or `limit_descriptor` via `coerce_limit_int`.
 

@@ -13,7 +13,7 @@ Summary of planning and implementation from the June 2026 Cursor sessions. Use t
 - `views/process_policies.py` decomposed: `process_policies_review.py`, `process_policies_endorsement.py` (main page 174 lines).
 - COI/Gmail views route correlation IDs and cache invalidation through `COIDeliveryService` / `AuthWorkflowService`.
 - Canonical helpers: `premium_values_differ` in Bitrix import; `utils/policy_number_utils.py` for matching vs master-key normalization.
-- Tests: 446 passed (`--ignore=tests/test_accuracy.py`); see [`docs/execplans/completed/thermo_remediation_2026-07-02.md`](docs/execplans/completed/thermo_remediation_2026-07-02.md).
+- Tests: 483 passed (`--ignore=tests/test_accuracy.py`); see [`docs/execplans/completed/thermo_remediation_2026-07-02.md`](docs/execplans/completed/thermo_remediation_2026-07-02.md).
 
 ---
 
@@ -245,7 +245,7 @@ Docs aligned: `AGENTS.md`, `docs/DATABASE.md`, `docs/TODO.md` (§2 limits comple
 
 ## Continue on another machine
 
-1. `git clone` or `git pull` on branch `main` (HEAD `a6cf68d` on origin) or `codex/google-oauth-gmail-drafts-latest` for Gmail-only archival reference.
+1. `git clone` or `git pull` on branch `main` (HEAD `f74aa83` on origin) or `codex/google-oauth-gmail-drafts-latest` for Gmail-only archival reference.
 2. Python 3.10+ venv: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`
 3. Env: `GEMINI_API_KEY` (shell or `.streamlit/secrets.toml`); Gmail OAuth secrets if testing COI drafts — see `README.md`.
 4. Run: `streamlit run app.py` · Tests: `.venv/bin/python -m pytest tests/ -v --ignore=tests/test_accuracy.py`
@@ -451,58 +451,49 @@ Local DB (`insurance_data.db`) and `.streamlit/secrets.toml` are **not** in git 
 
 ## 2026-07-02 — daily sync (heavy)
 
-**Branch:** `main` — **up to date** with `origin/main` (HEAD `a6cf68d`)  
-**Mode:** heavy — triggered by: 5 commits today, 65 distinct files, ≥3 blast-radius domains (application services, UI, backfill scripts, tests/docs)
-
-**Commits today (pushed):**
-
-| Hash | Summary |
-|------|---------|
-| `1ab9b84` | Backend domain boundary cleanup — COI view split, `COIDeliveryService`, `AuthWorkflowService`, `ExtractionRunService`, AST guardrails |
-| `9bb7788` | Docs sync after boundary cleanup (`HANDOFF`, `TODO`, README) |
-| `4ac1b40` | Extract `views/process_policies_extraction.py`; `AppRuntime.extraction_runs()`; `settings_backup` runtime injection |
-| `01bbaf1` | Promote primary branch to `main` in docs |
-| `a6cf68d` | Phase 1 backfill scripts + database reports menu; archive completed ExecPlans |
+**Branch:** `main` — **up to date** with `origin/main` (HEAD `f74aa83`)  
+**Mode:** heavy — triggered by: 15 commits today, ≥25 distinct files, ≥3 blast-radius domains, schema + integration combo
 
 **Grouped changes:**
 
-- **Application services** — `COIDeliveryService`, `AuthWorkflowService`, `ExtractionRunService`; `DatabaseReportService`, `policy_export.py`, `iter_customer_pages`, enriched `record_database_export`; `AppRuntime.database_reports()` + `extraction_runs()`.
-- **UI** — Create COI decomposed into `views/coi/*`; extraction review in `views/process_policies_extraction.py`; Database page **Reports** expander (`views/database_reports_ui.py`); whole-DB Excel/CSV exports; Policies tab still has ≤100-row **Export Current View**.
-- **Phase 1 backfill** — `scripts/backfill_policy_naic.py`, VIN persist fix in `normalize_vehicle_records.py`; backup copy + production import verified; `backups/` gitignored.
-- **Exporter / audit** — `utils/exporter.py` CSV bundles + portfolio/expiring/customer reports; audit allowlist keys `format`, `policy_count`, `customer_count`, `search_term`, `scope`.
-- **Tests / guardrails** — `tests/test_database_reports.py`, `tests/test_backfill_scripts.py`; AST bans direct audit/telemetry in views.
-- **Docs** — ExecPlans archived under `docs/execplans/completed/`; `database_report_menu_2026-07.md`, `phase1_legacy_backfill_2026-07.md`, `backend_domain_polish_2026-07.md`.
+- **Backend platform (morning)** — Boundary cleanup (`1ab9b84`): COI view split, `COIDeliveryService`, `AuthWorkflowService`, `ExtractionRunService`, AST guardrails. Polish (`4ac1b40`): `views/process_policies_extraction.py`. Phase 1 backfill + database reports (`a6cf68d`): `DatabaseReportService`, `scripts/backfill_policy_naic.py`, ExecPlan archive.
+- **Enterprise schema** — Identity, lifecycle, provenance, transactions (`cb7d106`); six Alembic revisions; `IdentityService`, `PolicyLifecycleService`, `DocumentProvenanceService`, `PolicyTransactionService`; Postgres migrate/reconcile scripts; enterprise backfill trio.
+- **Bitrix premium sync** — Scheduled auto-sync (`950d956`), external premium snapshots + always-on CRM cache (`1372c62`, `c6c268e` idempotent migration), `SyncRunSummary` DTO panel (`8a2ef72`, `652bd9a`); `BITRIX_AUTO_SYNC` scheduler; `scripts/backfill_premium_source.py`.
+- **Thermo + integrity** — Unified `_finalize_new_policy()` (`5027dce`); enterprise integrity + maintainability remediation (`cf76e8e`): import FK nulling, `policy_collection_sync`, `coi_summary_save`, review UI split (`process_policies_review_*`), `coi_draft_flow`, backfill CLI, Alembic stamp helper.
+- **Process Policies UX** — Policy update diff display module (`f74aa83`): readable duplicate/update preview on review screen.
+- **Extraction pipeline** — unchanged (no `cache_version` bump, no prompt/schema edits).
 
 **Blast-radius coverage:**
 
 | Domain | Docs updated | Deferred |
 |--------|--------------|----------|
-| Application services / AppRuntime | `AGENTS.md`, execplans | — |
-| COI + Gmail views | `HANDOFF`, `AGENTS.md`, boundary cleanup execplan | `README.md` structure note |
-| Extraction review UI | `backend_domain_polish_2026-07.md`, `AGENTS.md` | `EXTRACTION.md` (no pipeline change) |
-| Database page UI + exporter | `DATABASE.md`, database report execplan | — |
-| Phase 1 backfill scripts | `DATABASE.md`, `TODO.md` §1, phase1 execplan | Re-run after pre-migration backup imports |
-| Extraction pipeline | — | unchanged (no `cache_version` bump) |
+| Backend platform / AppRuntime | `AGENTS.md`, execplans, `HANDOFF` | — |
+| Enterprise schema + backfill | `DATABASE.md` §deploy order 7–9, `enterprise_database_evolution.md`, `POSTGRES.md`, `TODO.md` §5/§6 | Prod enterprise backfill dry-run on Streamlit copy |
+| Bitrix sync + external premium | `bitrix_scheduled_premium_sync.md`, `DATABASE.md` §Bitrix dual storage, `README.md`, `TODO.md` §9 | Ranked multi-signal matching |
+| Thermo / integrity | Completed execplans, `HANDOFF` thermo note | `process_policies_review_form.py` ~669 lines (future split) |
+| Process Policies review UI | `HANDOFF`, thermo execplans | — |
+| Extraction pipeline | — | `EXTRACTION.md` unchanged |
 
-**Risk flags:** No Alembic migration file edits; no extraction prompt/schema changes. Re-run backfill scripts after Settings imports that restore pre-migration strings.
+**Risk flags:** Six new Alembic revisions — use `stamp_alembic_head_if_current.py` on init_db-only SQLite before `alembic upgrade head`. `c6c268e` rewrote `b6c7d8e9f0a1` for SQLite idempotency (exception to immutable-migration rule). Enterprise + Bitrix backfills required after backup import (see `DATABASE.md` deploy order steps 7–9). No extraction golden refresh needed.
 
-**User-visible behavior:** Create COI and extraction review pages are thinner adapters; Database → **Reports** exports full portfolio (policies, search-all-matches, portfolio summary, expiring window, customer directory) in Excel and CSV with server-side pagination.
+**User-visible behavior:** Process Policies review shows clearer policy-update diffs; Bitrix auto-sync applies matched premiums on schedule (6h default) while protecting extraction/manual premiums; enterprise tables dual-write on save; Database Reports unchanged from morning pass.
 
-**Docs updated:** `AGENTS.md`, `docs/DATABASE.md`, `docs/TODO.md`, `README.md` (branch refs), execplans under `docs/execplans/completed/`, this handoff section.
+**Docs updated:** `AGENTS.md`, `docs/DATABASE.md` (deploy order 7–9, Alembic note), `docs/TODO.md`, `docs/HANDOFF_2026-06.md`, execplans under `docs/execplans/completed/` and `bitrix_scheduled_premium_sync.md`.
 
-**Verification:** `.venv\Scripts\python.exe -m pytest tests/ -q --ignore=tests/test_accuracy.py` — exit `0` — **415 passed**, 1 skipped.
+**Verification:** `.venv\Scripts\python.exe -m pytest tests/ -q --ignore=tests/test_accuracy.py` — exit `0` — **483 passed**, 3 skipped.
 
-**In progress (uncommitted):** `logs/app.log` (runtime noise); `docs/.~lock.Ayaz May Invoice 2026.xlsx#` (Office lock — ignore).
+**In progress (uncommitted):** `scripts/backfill_commercial_customer_cleanup.py` (commercial org entity-type cleanup — not yet committed); `data/coi_holders.json` (operational holder edits); `logs/app.log` (runtime noise — do not commit).
 
 ---
 
 ## Open next steps
 
-1. **[P1] Manual smoke** — Database → Reports: each report type; Excel + CSV download; audit `database.exported` metadata; footer **Export Current View** still works. Create COI + Process Policies extraction flows unchanged.
-2. **[P1] Extraction accuracy gate** — `pytest tests/test_accuracy.py` with `GEMINI_API_KEY`; record pass count before Streamlit Cloud deploy.
-3. **[P2] Streamlit Cloud** — confirm deployment tracks `main` (promoted from `wip/extraction-pipeline-decompose`).
-4. **[P2] Phase 2 planning** — Postgres schema + shared service layer (`docs/TODO.md` §5–6); Phase 1 §1 backfill **complete** on backup copy + production import (2026-07-02).
-5. **[P3] Re-run backfill scripts** after any Settings backup import that restores pre-migration limit/NAIC strings.
+1. **[P0] Enterprise backfill on production copy** — Dry-run then `--apply`: `backfill_party_account_from_customers`, `backfill_policy_master_term`, `backfill_policy_transactions`, `backfill_premium_source` per `docs/DATABASE.md` steps 7–9.
+2. **[P1] Manual smoke** — Process Policies: duplicate/update preview readability; Bitrix Premiums auto-sync panel + **Sync now**; Database → Reports exports; Create COI + extraction flows.
+3. **[P1] Extraction accuracy gate** — `pytest tests/test_accuracy.py` with `GEMINI_API_KEY`; record pass count before Streamlit Cloud deploy.
+4. **[P2] Commercial customer cleanup** — Review and commit `scripts/backfill_commercial_customer_cleanup.py`; dry-run on backup copy.
+5. **[P2] Streamlit Cloud** — Confirm deployment tracks `main`; run Alembic stamp/upgrade path if schema head not yet applied.
+6. **[P3] Re-run all backfill scripts** after any Settings backup import (enterprise FKs nulled on import).
 
 ---
 
