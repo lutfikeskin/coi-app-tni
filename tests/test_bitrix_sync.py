@@ -91,3 +91,22 @@ def test_bitrix_sync_latest_run_returns_most_recent(mock_db_session):
 
     assert latest is not None
     assert latest.id == newer.id
+
+
+def test_bitrix_sync_reconcile_stale_runs_allows_new_sync(mock_db_session):
+    stale = IntegrationSyncRun(
+        integration=BITRIX_PREMIUM_INTEGRATION,
+        started_at=datetime.utcnow() - timedelta(hours=13),
+        status=RUNNING,
+    )
+    mock_db_session.add(stale)
+    mock_db_session.commit()
+
+    service = BitrixSyncService(mock_db_session, interval_hours=6)
+    reconciled = service.reconcile_stale_runs()
+
+    assert reconciled == 1
+    assert service.has_active_run() is False
+    mock_db_session.refresh(stale)
+    assert stale.status == "failure"
+    assert stale.error_summary == "Stale run reconciled"

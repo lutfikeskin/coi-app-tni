@@ -56,9 +56,18 @@ class DocumentProvenanceService:
             "classification": extraction_result.get("classification"),
             "policy": policy_block,
         }
+        content_digest = _stable_digest(digest_source)
+        existing = (
+            self.session.query(Document)
+            .filter_by(policy_id=policy.id, sha256=content_digest)
+            .first()
+        )
+        if existing is not None:
+            return existing
+
         document = Document(
             tenant_id=DEFAULT_TENANT_ID,
-            sha256=_stable_digest(digest_source),
+            sha256=content_digest,
             document_type=(extraction_result.get("classification") or {}).get("document_type")
             or policy.document_type
             or "policy_declaration",

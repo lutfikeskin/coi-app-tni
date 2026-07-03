@@ -6,8 +6,9 @@ import hashlib
 
 from sqlalchemy.orm import Session
 
-from core.audit import AuditActor, AuditService
-from core.telemetry import TelemetryService, log_event, new_correlation_id
+from core.application.audit_telemetry_support import record_audit, record_telemetry_with_log
+from core.audit import AuditActor
+from core.telemetry import new_correlation_id
 
 
 class ExtractionRunService:
@@ -35,7 +36,8 @@ class ExtractionRunService:
         metadata: dict | None = None,
     ) -> None:
         document_hash = self._document_hash(content)
-        AuditService(self.session).record(
+        record_audit(
+            self.session,
             action,
             category="extraction",
             outcome=outcome,
@@ -105,20 +107,14 @@ class ExtractionRunService:
         metadata: dict | None = None,
         category: str = "batch",
     ) -> None:
-        TelemetryService(self.session).record_event(
+        record_telemetry_with_log(
+            self.session,
             event_name,
             category=category,
             status=status,
             correlation_id=correlation_id,
             duration_ms=duration_ms,
             count_value=count_value,
-            metadata=metadata or {},
-        )
-        log_event(
-            event_name,
-            correlation_id=correlation_id,
-            status=status,
-            duration_ms=duration_ms,
             metadata=metadata or {},
         )
 

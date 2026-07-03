@@ -66,6 +66,8 @@ def render_endorsement_review(app_runtime, current_item: dict, classification: d
             if e_parent_number
             else None
         )
+        if matched_parent is None and parent_search and parent_search.strip():
+            matched_parent = review_service.get_policy_by_number(parent_search.strip())
         if matched_parent:
             st.success(
                 f"Matched parent policy: {matched_parent.policy_number} ({matched_parent.insured_name})"
@@ -74,7 +76,7 @@ def render_endorsement_review(app_runtime, current_item: dict, classification: d
         else:
             search_results = review_service.search_policies(
                 parent_search or None,
-                limit=20,
+                limit=50,
                 offset=0,
             )
             if not search_results:

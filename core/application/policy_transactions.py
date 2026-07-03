@@ -59,6 +59,25 @@ class PolicyTransactionService:
             raw_payload={"update_type": update_type},
         )
 
+    def record_manual_edit(
+        self,
+        policy: Policy,
+        *,
+        changed_fields: list[str] | None = None,
+    ) -> PolicyTransaction | None:
+        if not policy.policy_term_id:
+            return None
+        fields = [field for field in (changed_fields or []) if field]
+        summary = "Manual edit"
+        if fields:
+            summary = f"Manual edit: {', '.join(fields)}"
+        return self._add_transaction(
+            policy_term_id=policy.policy_term_id,
+            transaction_type="manual_edit",
+            change_summary=summary,
+            raw_payload={"changed_fields": fields},
+        )
+
     def record_relationship_link(self, relationship: PolicyRelationship) -> PolicyLink | None:
         from_policy = self.session.get(Policy, relationship.policy_id)
         to_policy = self.session.get(Policy, relationship.related_policy_id)

@@ -12,7 +12,6 @@ from core.application.telemetry_queries import (
     delta,
     extraction_stats as _extraction_stats,
 )
-from core.database import get_session
 
 
 def page_telemetry(app_runtime):
@@ -32,8 +31,7 @@ def page_telemetry(app_runtime):
     with refresh_col:
         st.caption(f"Last refresh: {datetime.now().strftime('%I:%M %p')}")
 
-    session = get_session(st.session_state.db_engine)
-    try:
+    with app_runtime.session_scope() as session:
         queries = app_runtime.telemetry_queries(session)
         dashboard = queries.dashboard(range_label)
         window = dashboard.window
@@ -208,5 +206,3 @@ def page_telemetry(app_runtime):
                 st.caption("No recent usage rows.")
             else:
                 st.dataframe(usage_df, hide_index=True, width="stretch")
-    finally:
-        session.close()

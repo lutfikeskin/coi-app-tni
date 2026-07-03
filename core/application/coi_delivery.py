@@ -6,7 +6,8 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from core.audit import AuditActor, AuditService
+from core.application.audit_telemetry_support import record_audit, record_telemetry_with_log
+from core.audit import AuditActor
 from core.coi_draft_operations import COIDraftOperationResult, validate_recipients
 from core.gmail_service import GmailDraftError
 from core.telemetry import TelemetryService, log_event, new_correlation_id
@@ -34,7 +35,8 @@ class COIDeliveryService:
         correlation_id: str | None = None,
         metadata: dict | None = None,
     ) -> None:
-        AuditService(self.session).record(
+        record_audit(
+            self.session,
             action,
             category="coi",
             outcome=outcome,
@@ -51,7 +53,8 @@ class COIDeliveryService:
             "failure": "gmail.draft_failed",
             "ambiguous": "gmail.draft_ambiguous",
         }.get(status, "gmail.draft_created")
-        AuditService(self.session).record(
+        record_audit(
+            self.session,
             audit_action,
             category="gmail",
             outcome=event_data.get("status") or "unknown",
@@ -70,14 +73,11 @@ class COIDeliveryService:
         TelemetryService(self.session).record_event(event_name, **event_data)
 
     def record_telemetry_with_log(self, event_name: str, *, log_level: str = "info", **event_data: Any) -> None:
-        self.record_telemetry(event_name, **event_data)
-        log_event(
+        record_telemetry_with_log(
+            self.session,
             event_name,
-            correlation_id=event_data.get("correlation_id"),
-            status=event_data.get("status"),
-            duration_ms=event_data.get("duration_ms"),
-            level=log_level,
-            metadata=event_data.get("metadata") or {},
+            log_level=log_level,
+            **event_data,
         )
 
     def record_gmail_draft_event(self, event_name: str, **event_data: Any) -> None:

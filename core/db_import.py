@@ -26,6 +26,9 @@ from core.database import (
 
 PolicyHistory = history_model.PolicyHistory
 
+ENTERPRISE_FK_FIELDS = frozenset({"account_id", "policy_master_id", "policy_term_id"})
+CUSTOMER_ENTERPRISE_FK_FIELDS = frozenset({"party_id", "account_id"})
+
 
 class DbImportError(ValueError):
     """Raised when an uploaded file is not a valid import database."""
@@ -43,6 +46,7 @@ class MergeResult:
     skipped_duplicates: int = 0
     imported_customers: int = 0
     imported_relationships: int = 0
+    enterprise_fks_nulled: int = 0
     errors: list[str] = field(default_factory=list)
 
 
@@ -114,7 +118,12 @@ def _resolve_target_customer(
     if existing:
         return existing.id, imported_customers
 
-    new_customer = Customer(**_model_values(source_customer, exclude={"id"}))
+    new_customer = Customer(
+        **_model_values(
+            source_customer,
+            exclude={"id", *CUSTOMER_ENTERPRISE_FK_FIELDS},
+        )
+    )
     target_session.add(new_customer)
     target_session.flush()
 
@@ -204,11 +213,14 @@ def merge_database_from_file(target_engine, source_path: str | Path) -> MergeRes
 
             policy_data = _model_values(
                 src_policy,
-                exclude={"id", "customer_id", "replaced_by_policy_id"},
+                exclude={"id", "customer_id", "replaced_by_policy_id", *ENTERPRISE_FK_FIELDS},
             )
             policy_data["policy_number"] = policy_number
             policy_data["customer_id"] = target_customer_id
             policy_data["replaced_by_policy_id"] = None
+            for field_name in ENTERPRISE_FK_FIELDS:
+                policy_data[field_name] = None
+            result.enterprise_fks_nulled += len(ENTERPRISE_FK_FIELDS)
             policy_data["created_at"] = src_policy.created_at or datetime.utcnow()
             policy_data["updated_at"] = (
                 getattr(src_policy, "updated_at", None)

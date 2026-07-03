@@ -17,6 +17,12 @@ from core.application.coi_workflow import (
     single_coi_input_signature,
 )
 from core.database import get_session
+from views.coi.coi_draft_flow import (
+    create_coi_gmail_draft,
+    process_coi_gmail_draft,
+    record_coi_download,
+    record_gmail_draft_event,
+)
 from views.coi.gmail_draft_ui import gmail_credentials_for_current_user as _gmail_credentials_for_current_user
 from views.coi.page_context import CreateCOPageContext
 
@@ -73,30 +79,6 @@ def _record_single_coi_telemetry_once(
         message=message,
         metadata=metadata,
     )
-
-
-def _record_gmail_draft_event(
-    ctx: CreateCOPageContext,
-    delivery: COIDeliveryService | None,
-    event_name: str,
-    **event_data,
-) -> None:
-    """Record Gmail telemetry without holding the page's DB session in a fragment."""
-    if delivery is not None:
-        delivery.record_gmail_draft_event(event_name, **event_data)
-        return
-    with ctx.runtime.session_scope() as event_session:
-        ctx.fresh_delivery(event_session).record_gmail_draft_event(event_name, **event_data)
-
-
-def _record_coi_download(ctx: CreateCOPageContext, policy_id: int, source: str) -> None:
-    with ctx.runtime.session_scope() as audit_session:
-        ctx.fresh_delivery(audit_session).record_coi_audit(
-            "coi.downloaded",
-            "success",
-            policy_id=policy_id,
-            metadata={"source": source},
-        )
 
 
 def _get_or_generate_single_coi_pdf(
@@ -176,7 +158,7 @@ def _render_generated_coi_actions(
         file_name=filename,
         mime="application/pdf",
         key=f"download_coi_{key_suffix}",
-        on_click=_record_coi_download,
+        on_click=record_coi_download,
         args=(ctx, policy_id, "single_pdf"),
     )
 
@@ -216,37 +198,14 @@ def _render_generated_coi_actions(
             operation = operation_service.get(selected_uuid) if selected_uuid else None
 
             def process_and_record(op):
-                run_id = COIDeliveryService.new_correlation_id("gmail")
-                started_at = time.perf_counter()
-                result = operation_service.process(
-                    op.operation_uuid,
-                    credentials_info=credentials,
-                    account_email=st.session_state.get("gmail_authorized_email", ""),
+                return process_coi_gmail_draft(
+                    ctx=ctx,
+                    operation_service=operation_service,
+                    delivery=delivery,
+                    credentials=credentials,
+                    operation=op,
+                    policy_id=policy_id,
                 )
-                duration_ms = int((time.perf_counter() - started_at) * 1000)
-                event_status = "success" if result.status == "succeeded" else result.status
-                if event_status == "failed":
-                    event_status = "failure"
-                _record_gmail_draft_event(
-                    ctx,
-                    delivery,
-                    "gmail_coi_draft_created",
-                    category="gmail",
-                    status=event_status,
-                    correlation_id=run_id,
-                    object_type="policy",
-                    object_id=policy_id,
-                    duration_ms=duration_ms,
-                    message=result.error_message,
-                    metadata={
-                        "operation_id": result.operation_uuid,
-                        "attempt_count": result.attempt_count,
-                        "attachment_bytes": result.attachment_bytes,
-                    },
-                )
-                if result.status in {"ambiguous", "failed"}:
-                    ctx.services.invalidate_gmail_cache(st.session_state)
-                return result
 
             create_allowed = not recipient_result.invalid_tokens and bool(recipient_result.addresses)
             if operation and operation.status == "succeeded":
@@ -288,7 +247,11 @@ def _render_generated_coi_actions(
             elif create_allowed and st.button(
                 "Create Gmail draft", key=f"create_gmail_draft_{key_suffix}", type="primary"
             ):
-                op = operation_service.enqueue(
+                op = create_coi_gmail_draft(
+                    ctx=ctx,
+                    operation_service=operation_service,
+                    delivery=delivery,
+                    credentials=credentials,
                     sender_email=sender_email,
                     recipient_text=recipient_email,
                     subject=build_coi_email_subject(insured_name),
@@ -301,7 +264,6 @@ def _render_generated_coi_actions(
                 )
                 st.session_state[operation_key] = op.operation_uuid
                 st.session_state.pop(f"gmail_ignore_operation_uuid_{key_suffix}", None)
-                process_and_record(op)
                 st.rerun()
             elif recipient_result.is_blank:
                 st.warning("No recipient is saved. Add the address in Gmail before sending.")
@@ -314,7 +276,11 @@ def _render_generated_coi_actions(
                     key=f"create_blank_gmail_draft_{key_suffix}",
                     disabled=not confirm_blank,
                 ):
-                    op = operation_service.enqueue(
+                    op = create_coi_gmail_draft(
+                        ctx=ctx,
+                        operation_service=operation_service,
+                        delivery=delivery,
+                        credentials=credentials,
                         sender_email=sender_email,
                         recipient_text="",
                         subject=build_coi_email_subject(insured_name),
@@ -328,7 +294,6 @@ def _render_generated_coi_actions(
                     )
                     st.session_state[operation_key] = op.operation_uuid
                     st.session_state.pop(f"gmail_ignore_operation_uuid_{key_suffix}", None)
-                    process_and_record(op)
                     st.rerun()
 
             history = operation_service.list_operations(

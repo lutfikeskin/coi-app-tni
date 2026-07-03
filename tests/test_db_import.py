@@ -145,3 +145,72 @@ def test_merge_skips_duplicate_policy_number(tmp_path):
         assert target_session.query(Policy).count() == 1
     finally:
         target_session.close()
+
+
+def test_merge_nulls_enterprise_fks_on_import(tmp_path):
+    source_db = tmp_path / "source.db"
+    target_db = tmp_path / "target.db"
+
+    source_engine = init_db(str(source_db))
+    source_session = get_session(source_engine)
+    try:
+        policy = _add_policy(source_session, "ENT-100", "Enterprise Customer")
+        policy.account_id = 888
+        policy.policy_master_id = 999
+        policy.policy_term_id = 777
+        source_session.commit()
+    finally:
+        source_session.close()
+
+    target_engine = init_db(str(target_db))
+    result = merge_database_from_file(target_engine, source_db)
+
+    assert result.imported_policies == 1
+    assert result.enterprise_fks_nulled == 3
+
+    target_session = get_session(target_engine)
+    try:
+        imported = target_session.query(Policy).filter_by(policy_number="ENT-100").one()
+        assert imported.account_id is None
+        assert imported.policy_master_id is None
+        assert imported.policy_term_id is None
+    finally:
+        target_session.close()
+
+
+def test_merge_customer_party_account_nulled(tmp_path):
+    source_db = tmp_path / "source.db"
+    target_db = tmp_path / "target.db"
+
+    source_engine = init_db(str(source_db))
+    source_session = get_session(source_engine)
+    try:
+        customer = Customer(full_name="Bridge Customer", party_id=1, account_id=2)
+        source_session.add(customer)
+        source_session.flush()
+        policy = Policy(
+            customer_id=customer.id,
+            policy_number="ENT-200",
+            carrier_name="Test Carrier",
+            effective_date=date(2024, 1, 1),
+            expiration_date=date(2025, 1, 1),
+            insured_name="Bridge Customer",
+        )
+        source_session.add(policy)
+        source_session.commit()
+    finally:
+        source_session.close()
+
+    target_engine = init_db(str(target_db))
+    result = merge_database_from_file(target_engine, source_db)
+
+    assert result.imported_policies == 1
+    assert result.imported_customers == 1
+
+    target_session = get_session(target_engine)
+    try:
+        imported_customer = target_session.query(Customer).filter_by(full_name="Bridge Customer").one()
+        assert imported_customer.party_id is None
+        assert imported_customer.account_id is None
+    finally:
+        target_session.close()

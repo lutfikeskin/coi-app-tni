@@ -205,6 +205,42 @@ def test_fragment_telemetry_uses_and_closes_short_lived_session(monkeypatch):
     assert delivery.events == [("gmail_coi_draft_created", {"status": "success"})]
 
 
+def test_record_coi_download_records_audit_event():
+    from views.coi.coi_draft_flow import record_coi_download
+
+    class _CoiDelivery:
+        def __init__(self):
+            self.audit_calls = []
+
+        def record_coi_audit(self, action, outcome, *, policy_id, metadata=None, correlation_id=None):
+            self.audit_calls.append(
+                (action, outcome, policy_id, metadata, correlation_id),
+            )
+
+    delivery = _CoiDelivery()
+
+    class _Runtime:
+        @staticmethod
+        def session_scope():
+            from contextlib import contextmanager
+
+            @contextmanager
+            def _scope():
+                yield object()
+
+            return _scope()
+
+    ctx = SimpleNamespace(
+        runtime=_Runtime(),
+        fresh_delivery=lambda _session: delivery,
+    )
+    record_coi_download(ctx, 42, "single_pdf")
+
+    assert delivery.audit_calls == [
+        ("coi.downloaded", "success", 42, {"source": "single_pdf"}, None),
+    ]
+
+
 def test_gmail_audit_records_ambiguous_operation_without_recipient(monkeypatch):
     delivery = _Delivery()
 

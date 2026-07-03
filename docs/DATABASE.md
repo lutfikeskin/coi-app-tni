@@ -26,6 +26,16 @@ Generation is two-step: **Generate report** (spinner, caches bytes in session st
 
 Database and bundle imports extract uploads to a temporary working database and run `init_db()` compatibility upgrades on that copy before ORM reads. This keeps older backups importable after additive schema changes without modifying the uploaded archive.
 
+**Enterprise FK safety (2026-07-02):** Policy merge does not copy `account_id`, `policy_master_id`, or `policy_term_id` from the source database, and new imported customers do not copy `party_id` or `account_id`. Enterprise foreign keys are always nulled on import so IDs from another installation cannot point at wrong rows. After importing policies from a backup, re-run enterprise backfill scripts (dry-run first):
+
+```powershell
+.\.venv\Scripts\python.exe scripts/backfill_party_account_from_customers.py --db insurance_data.db
+.\.venv\Scripts\python.exe scripts/backfill_policy_master_term.py --db insurance_data.db
+.\.venv\Scripts\python.exe scripts/backfill_policy_transactions.py --db insurance_data.db
+```
+
+Add `--apply` when counts look correct. See [`docs/execplans/completed/enterprise_integrity_hardening_2026-07-02.md`](execplans/completed/enterprise_integrity_hardening_2026-07-02.md).
+
 ## Audit events
 
 `audit_events` is the append-only, user-attributed record of critical application actions. It is separate from operational `app_events` telemetry and from `policy_history`, which retains detailed policy diffs.

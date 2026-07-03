@@ -7,7 +7,7 @@ import os
 import pytest
 
 from core.db_config import is_postgres_url, resolve_database_url
-from core.database import Policy, get_session, init_db
+from core.database import Document, Policy, PolicyTransaction, get_session, init_db
 from core.services import PolicyService
 
 
@@ -57,6 +57,13 @@ def test_postgres_policy_roundtrip(postgres_session):
     saved = postgres_session.query(Policy).filter_by(policy_number=policy_number).one()
     assert saved.insured_name == "Postgres Test LLC"
     assert saved.policy_term_id is not None
+    assert postgres_session.query(Document).filter_by(policy_id=saved.id).count() >= 1
+    assert (
+        postgres_session.query(PolicyTransaction)
+        .filter_by(policy_term_id=saved.policy_term_id)
+        .count()
+        >= 1
+    )
 
     postgres_session.query(Policy).filter_by(policy_number=policy_number).delete()
     postgres_session.commit()

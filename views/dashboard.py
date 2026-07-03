@@ -1,10 +1,8 @@
 import streamlit as st
 import pandas as pd
-from core.database import get_session
 from core.audit import current_audit_actor
 from views.edit_dialog import edit_policy_dialog
 from core.constants import (
-    DEFAULT_DAILY_BUDGET,
     APP_DISPLAY_NAME,
     APP_DISPLAY_TAGLINE,
     POLICY_SEARCH_PAGE_LIMIT,
@@ -12,17 +10,14 @@ from core.constants import (
 from datetime import date
 
 def page_dashboard(app_runtime):
-    session = get_session(st.session_state.db_engine)
-    actor = current_audit_actor(st.session_state)
-    service = app_runtime.portfolio(session, actor=actor)
+    with app_runtime.session_scope() as session:
+        actor = current_audit_actor(st.session_state)
+        service = app_runtime.portfolio(session, actor=actor)
     
-    try:
         dashboard = service.dashboard()
         total_policies = dashboard.total_policies
         total_vehicles = dashboard.total_vehicles
         total_premium = dashboard.total_premium
-        daily_spend = dashboard.daily_spend
-        budget_limit = DEFAULT_DAILY_BUDGET
         
         today = date.today()
         hour = pd.Timestamp.now().hour
@@ -44,12 +39,6 @@ def page_dashboard(app_runtime):
             st.metric("Total Vehicles", total_vehicles)
         with m_col3:
             st.metric("Total Premium", f"${total_premium:,.2f}")
-
-        spend_col1, spend_col2 = st.columns(2)
-        with spend_col1:
-            st.metric("Today's API Spend", f"${daily_spend:.4f}")
-        with spend_col2:
-            st.metric("Daily Budget", f"${budget_limit:.2f}")
 
         expiring_30 = dashboard.expiring_soon
         expiring_31_60 = dashboard.expiring_later
@@ -188,6 +177,3 @@ def page_dashboard(app_runtime):
                             st.rerun()
             else:
                 st.info("Add a policy to enable lookup.")
-
-    finally:
-        session.close()

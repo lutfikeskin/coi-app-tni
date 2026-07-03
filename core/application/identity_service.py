@@ -14,6 +14,7 @@ from core.database import (
     Policy,
 )
 from core.insured_entity import infer_entity_type_for_insured_name, is_organization_name
+from core.customer_resolver import CustomerResolver
 
 DEFAULT_TENANT_ID = 1
 
@@ -57,6 +58,10 @@ class IdentityService:
                 confidence="confirmed",
                 match_reason="Existing legacy identity bridge",
             )
+
+        partial_resolution = self._resolve_partial_identity_bridge(policy, customer)
+        if partial_resolution is not None:
+            return partial_resolution
 
         policy_block = extraction_result.get("policy") or {}
         classification = extraction_result.get("classification") or {}
@@ -175,6 +180,106 @@ class IdentityService:
             )
         return summaries
 
+    def _resolve_partial_identity_bridge(
+        self,
+        policy: Policy,
+        customer: Customer,
+    ) -> AccountResolution | None:
+        if customer.party_id and not customer.account_id:
+            party = self.session.get(Party, customer.party_id)
+            if party is None:
+                return None
+            role = (
+                self.session.query(AccountPartyRole)
+                .filter_by(party_id=party.id, is_primary=True)
+                .first()
+            )
+            if role and role.account_id:
+                customer.account_id = role.account_id
+                policy.account_id = role.account_id
+                return AccountResolution(
+                    account_id=role.account_id,
+                    party_id=party.id,
+                    customer_id=customer.id,
+                    confidence="confirmed",
+                    match_reason="Reused account from existing party bridge",
+                )
+            account = Account(
+                tenant_id=DEFAULT_TENANT_ID,
+                account_type="personal",
+                display_name=party.display_name or party.legal_name,
+                status="active",
+            )
+            self.session.add(account)
+            self.session.flush()
+            self.session.add(
+                AccountPartyRole(
+                    tenant_id=DEFAULT_TENANT_ID,
+                    account_id=account.id,
+                    party_id=party.id,
+                    role_code="named_insured",
+                    is_primary=True,
+                )
+            )
+            customer.account_id = account.id
+            policy.account_id = account.id
+            return AccountResolution(
+                account_id=account.id,
+                party_id=party.id,
+                customer_id=customer.id,
+                confidence="confirmed",
+                match_reason="Created account for existing party bridge",
+            )
+
+        if customer.account_id and not customer.party_id:
+            account = self.session.get(Account, customer.account_id)
+            if account is None:
+                return None
+            role = (
+                self.session.query(AccountPartyRole)
+                .filter_by(account_id=account.id, is_primary=True)
+                .first()
+            )
+            if role and role.party_id:
+                customer.party_id = role.party_id
+                policy.account_id = account.id
+                return AccountResolution(
+                    account_id=account.id,
+                    party_id=role.party_id,
+                    customer_id=customer.id,
+                    confidence="confirmed",
+                    match_reason="Reused party from existing account bridge",
+                )
+            party = Party(
+                tenant_id=DEFAULT_TENANT_ID,
+                party_type="person",
+                legal_name=account.display_name,
+                display_name=account.display_name,
+                status="active",
+            )
+            self.session.add(party)
+            self.session.flush()
+            self.session.add(
+                AccountPartyRole(
+                    tenant_id=DEFAULT_TENANT_ID,
+                    account_id=account.id,
+                    party_id=party.id,
+                    role_code="named_insured",
+                    is_primary=True,
+                )
+            )
+            customer.party_id = party.id
+            policy.account_id = account.id
+            return AccountResolution(
+                account_id=account.id,
+                party_id=party.id,
+                customer_id=customer.id,
+                confidence="confirmed",
+                match_reason="Created party for existing account bridge",
+            )
+
+        return None
+
     def _sync_aliases_from_customer(self, party: Party, customer: Customer) -> None:
         for entity in customer.entities or []:
             if not entity.entity_name:
@@ -205,3 +310,18 @@ class IdentityService:
         if infer_entity_type_for_insured_name(insured_name) == "organization":
             return "organization"
         return "person"
+
+    def add_customer_entity(
+        self,
+        customer: Customer,
+        entity_name: str,
+        entity_type: str,
+        *,
+        source: str = "manual",
+    ) -> None:
+        CustomerResolver(self.session).add_entity(
+            customer,
+            entity_name,
+            entity_type,
+            source=source,
+        )

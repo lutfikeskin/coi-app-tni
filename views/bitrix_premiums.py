@@ -6,7 +6,6 @@ import pandas as pd
 import streamlit as st
 
 from core.audit import current_audit_actor
-from core.database import get_session
 from core.platform.bitrix_config import resolve_bitrix_webhook_url
 from core.platform.bitrix_scheduler import run_bitrix_sync_once
 from views.bitrix_premiums_support import (
@@ -90,16 +89,13 @@ def page_bitrix_premiums(app_runtime):
                 stage_ids = client.sold_stage_ids() if stage_mode == "Sold/AOR only" else None
                 if stage_mode == "Sold/AOR only" and not stage_ids:
                     st.warning("No sold/AOR Bitrix stages were discovered; fetching all stages instead.")
-                session = get_session(st.session_state.db_engine)
-                try:
+                with app_runtime.session_scope() as session:
                     matches = app_runtime.bitrix_premium_import(session).fetch_preview(
                         client,
                         max_records=None if fetch_all else int(max_records),
                         stage_ids=stage_ids,
                         require_premium=premium_mode == "With premium only",
                     )
-                finally:
-                    session.close()
             except Exception as exc:
                 st.error(f"Bitrix premium preview failed: {exc}")
                 return
@@ -154,14 +150,11 @@ def page_bitrix_premiums(app_runtime):
         if not confirm_import:
             st.warning("Confirm the import before applying premium updates.")
             return
-        session = get_session(st.session_state.db_engine)
-        try:
+        with app_runtime.session_scope() as session:
             result = app_runtime.bitrix_premium_import(
                 session,
                 actor=current_audit_actor(st.session_state),
             ).apply_auto_matches(importable)
-        finally:
-            session.close()
         st.session_state.pop("bitrix_premium_matches", None)
         st.session_state["bitrix_premium_import_result"] = (
             f"Imported {result.updated_count:,} premiums. "
@@ -176,11 +169,8 @@ def page_bitrix_premiums(app_runtime):
 
 def _render_auto_sync_panel(app_runtime, secrets_configured: bool) -> None:
     settings = app_runtime.settings
-    session = get_session(st.session_state.db_engine)
-    try:
+    with app_runtime.session_scope() as session:
         latest = app_runtime.bitrix_sync(session).latest_run()
-    finally:
-        session.close()
     summary = format_sync_run_summary(latest)
 
     with st.expander("Auto-sync status", expanded=True):

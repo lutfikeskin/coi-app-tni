@@ -32,6 +32,30 @@ def test_normalized_policy_number_exact_match(mock_db_session):
     assert result["existing_policy"]["policy_number"] == "AB-123"
 
 
+def test_dot_and_hyphen_policy_numbers_detected_as_duplicate(mock_db_session):
+    mock_db_session.add(
+        Policy(
+            policy_number="POL.123",
+            carrier_name="Progressive",
+            insured_name="Alpha Trucking LLC",
+        )
+    )
+    mock_db_session.commit()
+
+    result = PolicyService(mock_db_session).detect_duplicate_for_extraction(
+        {
+            "policy": {
+                "policy_number": "POL-123",
+                "carrier_name": "Progressive",
+                "insured_name": "Alpha Trucking LLC",
+            }
+        }
+    )
+
+    assert result["status"] == "exact_policy_match"
+    assert result["recommended_action"] == "update_existing"
+
+
 def test_same_number_different_carrier_requires_review(mock_db_session):
     mock_db_session.add(
         Policy(

@@ -37,6 +37,13 @@ Observable success: start Streamlit with secrets set, open Admin → Bitrix Prem
   Rationale: User-selected approach; CLI `scripts/run_bitrix_sync.py` provides cron parity.
   Date/Author: 2026-07-02 / user + implementation agent.
 
+- Decision: Scheduler runs one sync cycle immediately on startup, then sleeps for `BITRIX_SYNC_INTERVAL_HOURS` between cycles.
+  Rationale: Operators see fresh CRM premiums without waiting for the first interval; manual **Sync now** and CLI remain available.
+  Date/Author: 2026-07-02 / implementation agent.
+
+- Observation: SQLite allows only one writer at a time. The scheduler opens its own session per cycle while Streamlit pages may write concurrently; keep sync cycles short and rely on SQLAlchemy session-per-request patterns. Postgres removes this writer lock for production cutover.
+  Evidence: `core/platform/bitrix_scheduler.py` uses `get_session(db_engine)` in `_run_sync_cycle`; Streamlit pages use separate sessions against the same engine.
+
 - Decision: Bitrix may update `bitrix_deal_id`, `premium_match_status`, and `premium_synced_at` even when premium is protected.
   Rationale: Preserves extraction priority for dollar amounts while still linking CRM deals.
   Date/Author: 2026-07-02 / plan + implementation agent.

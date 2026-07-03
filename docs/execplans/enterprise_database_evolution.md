@@ -11,6 +11,8 @@ Living ExecPlan for additive SQLite-first schema evolution toward enterprise ins
 - [x] M4: Document + `ExtractedField` provenance on extraction save
 - [x] M5: Policy transaction ledger + endorsement backfill
 - [x] M6: PostgreSQL profile (`core/db_config.py`), migrate/reconcile scripts, integration tests
+- [x] M7: Enterprise integrity hardening — see [`completed/enterprise_integrity_hardening_2026-07-02.md`](completed/enterprise_integrity_hardening_2026-07-02.md)
+- [x] M8: Thermo maintainability remediation — see [`completed/thermo_maintainability_remediation_2026-07-02.md`](completed/thermo_maintainability_remediation_2026-07-02.md)
 
 ## Architecture
 

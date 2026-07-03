@@ -82,6 +82,28 @@ class BitrixSyncService:
         )
         return active is not None
 
+    def reconcile_stale_runs(self) -> int:
+        """Mark long-running sync rows as failed so crashed workers do not block future runs."""
+        cutoff = utcnow() - timedelta(hours=self.interval_hours * 2)
+        stale_runs = (
+            self.session.query(IntegrationSyncRun)
+            .filter(
+                IntegrationSyncRun.integration == BITRIX_PREMIUM_INTEGRATION,
+                IntegrationSyncRun.status == RUNNING,
+                IntegrationSyncRun.started_at < cutoff,
+            )
+            .all()
+        )
+        if not stale_runs:
+            return 0
+        now = utcnow()
+        for run in stale_runs:
+            run.status = FAILURE
+            run.finished_at = now
+            run.error_summary = "Stale run reconciled"
+        self.session.commit()
+        return len(stale_runs)
+
     def run_sync(
         self,
         client: BitrixClient,
@@ -91,6 +113,7 @@ class BitrixSyncService:
         require_premium: bool = True,
         skip_if_running: bool = True,
     ) -> BitrixSyncResult:
+        self.reconcile_stale_runs()
         if skip_if_running and self.has_active_run():
             return BitrixSyncResult(
                 run_id=None,

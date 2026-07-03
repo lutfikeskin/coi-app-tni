@@ -2,21 +2,10 @@
 
 from __future__ import annotations
 
-import argparse
-import json
-import sys
-from pathlib import Path
-
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-
 from core.application.identity_service import IdentityService
-from core.database import Customer, Policy, init_db
+from core.database import Customer, Policy
 from core.insured_entity import is_organization_name
+from scripts._backfill_cli import run_backfill_main
 
 
 def backfill_party_accounts(session, *, apply: bool) -> dict:
@@ -79,25 +68,7 @@ def backfill_party_accounts(session, *, apply: bool) -> dict:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Backfill party/account identity tables")
-    parser.add_argument("--db", type=Path, default=Path("insurance_data.db"))
-    parser.add_argument("--apply", action="store_true")
-    parser.add_argument("--json", action="store_true")
-    args = parser.parse_args()
-
-    engine = create_engine(f"sqlite:///{args.db.resolve()}")
-    init_db(str(args.db.resolve()))
-    session = sessionmaker(bind=engine)()
-    try:
-        summary = backfill_party_accounts(session, apply=args.apply)
-    finally:
-        session.close()
-
-    if args.json:
-        print(json.dumps(summary, indent=2))
-    else:
-        mode = "APPLY" if args.apply else "DRY-RUN"
-        print(f"{mode}: {summary}")
+    run_backfill_main("Backfill party/account identity tables", backfill_party_accounts)
 
 
 if __name__ == "__main__":

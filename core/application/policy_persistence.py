@@ -7,6 +7,14 @@ from datetime import datetime
 import pandas as pd
 from sqlalchemy.orm import Session
 
+from core.application.coi_summary_save import (
+    build_coi_summary_extraction_payload,
+    group_coi_summary_policies,
+)
+from core.application.policy_collection_sync import (
+    sync_policy_collections_from_dict,
+    sync_policy_collections_from_orm,
+)
 from core.application.policy_factory import (
     create_policy_from_dict,
     create_policy_instance,
@@ -22,16 +30,13 @@ from core.application.policy_service_support import (
     PolicySaveContext,
     build_manual_extraction_result,
     classify_update,
-    clean_limit_text,
     clean_text,
     compute_completeness_score,
     delete_orphan_customer_if_safe,
-    merge_coi_policy_rows,
     record_carrier_profile_if_high_confidence,
     record_policy_event,
 )
 from core.audit import AuditActor, AuditService
-from core.coverage_persistence import append_coverage_from_dict, clone_coverage_row, norm_vin
 from core.application.document_provenance import DocumentProvenanceService
 from core.application.identity_service import IdentityService
 from core.application.policy_lifecycle import PolicyLifecycleService
@@ -41,20 +46,16 @@ from core.database import (
     AdditionalInterest,
     Account,
     Customer,
-    Driver,
     Party,
     PartyAlias,
     Policy,
     PolicyEndorsement,
     PolicyRelationship,
-    Vehicle,
 )
 from core.history_service import HistoryService
-from core.policy_limits import derive_coverage_flags
 from core.premium_metadata import PREMIUM_SOURCE_MANUAL, parse_premium_parts
 from core.telemetry import TelemetryService, private_hash
 from utils.naic_utils import normalize_policy_naic_fields
-from utils.vehicle_display import normalize_vehicle_record
 
 
 class PolicyPersistenceService:
@@ -227,6 +228,30 @@ class PolicyPersistenceService:
             source_channel=source_channel,
         )
 
+    def _sync_enterprise_after_policy_change(
+        self,
+        policy: Policy,
+        extraction_result: dict,
+        *,
+        source: str,
+        changes: list[dict] | None = None,
+    ) -> None:
+        if policy.customer_id:
+            self._sync_identity_bridge(policy, extraction_result)
+        self._sync_policy_lifecycle(policy)
+        self.session.flush()
+        self._sync_document_provenance(
+            policy,
+            extraction_result,
+            source_channel=source,
+        )
+        if changes:
+            field_names = [change.get("field") for change in changes if change.get("field")]
+            self._transactions.record_manual_edit(
+                policy,
+                changed_fields=field_names,
+            )
+
     def _finalize_new_policy(
         self,
         policy: Policy,
@@ -320,57 +345,7 @@ class PolicyPersistenceService:
         if not is_changed:
             return False, "No changes detected."
 
-        if collection_changes["vehicles"]:
-            existing.vehicles.clear()
-            for vehicle in new_policy.vehicles:
-                existing.vehicles.append(
-                    Vehicle(
-                        year=vehicle.year,
-                        make=vehicle.make,
-                        model=vehicle.model,
-                        vin=vehicle.vin,
-                        gvw=vehicle.gvw,
-                        vehicle_type=vehicle.vehicle_type,
-                        chassis=vehicle.chassis,
-                        body=vehicle.body,
-                    )
-                )
-
-        if collection_changes["coverages"]:
-            existing.coverages.clear()
-            vin_map_existing = {
-                str(vehicle.vin).strip().upper(): vehicle
-                for vehicle in existing.vehicles
-                if getattr(vehicle, "vin", None)
-            }
-            for coverage in new_policy.coverages:
-                matched_vehicle = None
-                if coverage.vehicle is not None and getattr(coverage.vehicle, "vin", None):
-                    matched_vehicle = vin_map_existing.get(str(coverage.vehicle.vin).strip().upper())
-                existing.coverages.append(clone_coverage_row(coverage, vehicle=matched_vehicle))
-            derive_coverage_flags(existing)
-
-        if collection_changes["drivers"]:
-            existing.drivers.clear()
-            for driver in new_policy.drivers:
-                existing.drivers.append(
-                    Driver(
-                        full_name=driver.full_name,
-                        license_number=driver.license_number,
-                        is_excluded=driver.is_excluded,
-                    )
-                )
-
-        if collection_changes["additional_interests"]:
-            existing.additional_interests.clear()
-            for interest in new_policy.additional_interests:
-                existing.additional_interests.append(
-                    AdditionalInterest(
-                        name=interest.name,
-                        address=interest.address,
-                        interest_type=interest.interest_type,
-                    )
-                )
+        sync_policy_collections_from_orm(existing, new_policy, collection_changes)
 
         resolver = CustomerResolver(self.session)
         ok, error_message = self._link_customer_from_extraction(
@@ -450,7 +425,7 @@ class PolicyPersistenceService:
         if parent:
             self._sync_policy_lifecycle(parent)
             self.session.flush()
-            PolicyTransactionService(self.session).record_endorsement(
+            self._transactions.record_endorsement(
                 parent,
                 endorsement_row,
                 change_summary=endorsement_row.changes_summary,
@@ -471,100 +446,18 @@ class PolicyPersistenceService:
 
     def _save_policies_from_coi_summary(self, extraction_result):
         summary = extraction_result.get("coi_summary") or {}
-        policies = summary.get("policies") or []
+        group_result = group_coi_summary_policies(summary)
         saved_count = 0
         updated_count = 0
-        skipped_count = 0
+        skipped_count = group_result.skipped_count
 
-        grouped: dict[str, list[dict]] = {}
-        for row in policies:
-            if not isinstance(row, dict):
-                continue
-            policy_number = clean_text(row.get("policy_number"))
-            if not policy_number:
-                skipped_count += 1
-                continue
-            grouped.setdefault(policy_number, []).append(row)
-
-        for policy_number, rows in grouped.items():
-            merged_row = merge_coi_policy_rows(rows)
-            limits = merged_row.get("limits") if isinstance(merged_row.get("limits"), dict) else {}
-            insured_summary = summary.get("insured") if isinstance(summary.get("insured"), dict) else {}
-
-            policy_payload = {
-                "policy": {
-                    "carrier_name": merged_row.get("carrier_name"),
-                    "underwriter_name": merged_row.get("underwriter_name"),
-                    "carrier_name_confidence": merged_row.get("carrier_name_confidence"),
-                    "naic_number": merged_row.get("naic_number"),
-                    "policy_number": policy_number,
-                    "policy_number_confidence": merged_row.get("policy_number_confidence"),
-                    "effective_date": merged_row.get("effective_date"),
-                    "effective_date_confidence": merged_row.get("effective_date_confidence"),
-                    "expiration_date": merged_row.get("expiration_date"),
-                    "expiration_date_confidence": merged_row.get("expiration_date_confidence"),
-                    "insured_name": clean_text(merged_row.get("insured_name")) or clean_text(insured_summary.get("name")),
-                    "insured_name_confidence": merged_row.get("insured_name_confidence"),
-                    "insured_address": clean_text(insured_summary.get("address")),
-                    "insured_city": clean_text(insured_summary.get("city")),
-                    "insured_state_code": clean_text(insured_summary.get("state_code") or insured_summary.get("state")),
-                    "insured_zip": clean_text(insured_summary.get("zip")),
-                    "premium": clean_text(merged_row.get("premium")),
-                    "premium_confidence": merged_row.get("premium_confidence"),
-                    "financial_responsibility_name": clean_text((summary.get("producer") or {}).get("name")),
-                    "liability_limit": clean_limit_text(limits.get("liability_limit")),
-                    "liability_limit_confidence": clean_text(limits.get("liability_limit_confidence")),
-                    "general_liability_limit": clean_limit_text(limits.get("general_liability_limit")),
-                    "cargo_limit": clean_limit_text(limits.get("cargo_limit")),
-                    "cargo_limit_confidence": clean_text(limits.get("cargo_limit_confidence")),
-                    "cargo_deductible": clean_limit_text(limits.get("cargo_deductible")),
-                    "um_uim_limit": clean_limit_text(limits.get("um_uim_limit")),
-                    "med_pay_limit": clean_limit_text(limits.get("med_pay_limit")),
-                    "pip_limit": clean_limit_text(limits.get("pip_limit")),
-                    "comp_deductible": clean_limit_text(limits.get("comp_deductible")),
-                    "coll_deductible": clean_limit_text(limits.get("coll_deductible")),
-                    "policy_type": merged_row.get("policy_type") or extraction_result.get("classification", {}).get("policy_type") or "unknown",
-                    "has_general_liability": bool(
-                        clean_limit_text(limits.get("general_liability_limit"))
-                        or "general" in str(merged_row.get("policy_type") or "").lower()
-                    ),
-                    "has_auto_liability": bool(
-                        clean_limit_text(limits.get("liability_limit"))
-                        or "auto" in str(merged_row.get("policy_type") or "").lower()
-                    ),
-                    "document_type": extraction_result.get("classification", {}).get("document_type"),
-                    "classification_confidence": extraction_result.get("classification", {}).get("confidence"),
-                    "classification_signals": extraction_result.get("classification", {}).get("signals", []),
-                },
-                "vehicles": extraction_result.get("vehicles", []),
-                "drivers": extraction_result.get("drivers", []),
-                "coverages": extraction_result.get("coverages", []),
-                "additional_interests": extraction_result.get("additional_interests", []),
-                "policy_data_source": "coi_summary",
-                "compliance": extraction_result.get("compliance") or {},
-                "coi_summary": {**summary, "merged_row_count": len(rows)},
-            }
-
-            from modules.extraction.coverage_backfill import synthesize_missing_coverages
-
-            synth = synthesize_missing_coverages(
-                existing=policy_payload.get("coverages", []) or [],
-                flat=policy_payload["policy"],
-                policy_type=policy_payload["policy"].get("policy_type"),
+        for policy_number, rows in group_result.grouped.items():
+            policy_payload = build_coi_summary_extraction_payload(
+                policy_number,
+                rows,
+                summary,
+                extraction_result,
             )
-            if synth:
-                covs_list = list(policy_payload.get("coverages") or [])
-                audit_entries = []
-                for entry in synth:
-                    src = entry.pop("_backfill_source", None)
-                    covs_list.append(entry)
-                    audit_entries.append({
-                        "coverage_code": entry.get("coverage_code"),
-                        "source": src,
-                    })
-                policy_payload["coverages"] = covs_list
-                policy_payload["extraction_audit"] = {"backfilled_coverages": audit_entries}
-
             success, msg = self._save_single_extraction_payload(policy_payload)
             if success and msg.startswith("Updated"):
                 updated_count += 1
@@ -711,6 +604,8 @@ class PolicyPersistenceService:
             old_policy.replaced_by_policy_id = new_policy.id
             old_policy.updated_at = datetime.utcnow()
 
+        self.session.flush()
+        self._transactions.record_relationship_link(relationship)
         self.session.commit()
         self._record_policy_event(
             "policy_relationship_saved",
@@ -757,63 +652,15 @@ class PolicyPersistenceService:
                 policy.premium_amount = amount or None
                 policy.premium_currency = currency or None
 
-            if collection_changes.get("vehicles"):
-                new_vehs = final_payload.get("vehicles", [])
-                policy.vehicles.clear()
-                for v in new_vehs:
-                    if isinstance(v, dict):
-                        v = normalize_vehicle_record(v)
-                    policy.vehicles.append(
-                        Vehicle(
-                            year=v.get("year"),
-                            make=v.get("make"),
-                            model=v.get("model"),
-                            vin=v.get("vin"),
-                            gvw=v.get("gvw"),
-                            vehicle_type=v.get("type") or v.get("vehicle_type"),
-                            chassis=v.get("chassis"),
-                            body=v.get("body"),
-                        )
-                    )
-
-            if collection_changes.get("drivers"):
-                new_drvs = final_payload.get("drivers", [])
-                policy.drivers.clear()
-                for d in new_drvs:
-                    policy.drivers.append(
-                        Driver(
-                            full_name=d.get("full_name"),
-                            license_number=d.get("license_number"),
-                            is_excluded=d.get("is_excluded"),
-                        )
-                    )
-
-            if collection_changes.get("additional_interests"):
-                new_ais = final_payload.get("additional_interests", [])
-                policy.additional_interests.clear()
-                for a in new_ais:
-                    policy.additional_interests.append(
-                        AdditionalInterest(
-                            name=a.get("name"),
-                            address=a.get("address"),
-                            interest_type=a.get("interest_type"),
-                        )
-                    )
-
-            if collection_changes.get("coverages"):
-                new_covs = final_payload.get("coverages", [])
-                policy.coverages.clear()
-                vin_to_vehicle = {}
-                for veh in policy.vehicles:
-                    nv = norm_vin(getattr(veh, "vin", None))
-                    if nv:
-                        vin_to_vehicle[nv] = veh
-                for c in new_covs:
-                    if isinstance(c, dict):
-                        append_coverage_from_dict(policy, c, vin_to_vehicle)
-                derive_coverage_flags(policy)
+            sync_policy_collections_from_dict(policy, final_payload, collection_changes)
 
             policy.updated_at = datetime.utcnow()
+            self._sync_enterprise_after_policy_change(
+                policy,
+                final_payload,
+                source="manual_edit",
+                changes=changes,
+            )
             self.session.commit()
             self._record_policy_event(
                 "policy_manual_updated",

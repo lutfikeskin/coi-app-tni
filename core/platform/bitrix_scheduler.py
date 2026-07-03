@@ -38,11 +38,11 @@ def start_bitrix_scheduler(app_runtime: "AppRuntime", db_engine: "Engine") -> No
 
     def _loop() -> None:
         while True:
-            time.sleep(interval_seconds)
             try:
                 _run_sync_cycle(app_runtime, db_engine)
             except Exception:
                 logger.exception("Bitrix scheduled sync failed")
+            time.sleep(interval_seconds)
 
     thread = threading.Thread(target=_loop, name="bitrix-premium-sync", daemon=True)
     thread.start()
@@ -64,9 +64,11 @@ def _run_sync_cycle(app_runtime: "AppRuntime", db_engine: "Engine"):
     client = app_runtime.bitrix_client()
     session = get_session(db_engine)
     try:
-        return app_runtime.bitrix_sync(
+        sync_service = app_runtime.bitrix_sync(
             session,
             interval_hours=app_runtime.settings.bitrix_sync_interval_hours,
-        ).run_sync(client)
+        )
+        sync_service.reconcile_stale_runs()
+        return sync_service.run_sync(client)
     finally:
         session.close()

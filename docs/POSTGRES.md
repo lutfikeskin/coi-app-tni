@@ -18,22 +18,29 @@ When `DATABASE_URL` is unset, the app uses `insurance_data.db` (SQLite) as today
 
 1. Provision Postgres (see `deploy/docker-compose.yml` when available).
 2. Set `DATABASE_URL` in server `.env` or local shell.
-3. Run Alembic: `alembic upgrade head`
-4. Copy SQLite data:
+3. **SQLite databases upgraded via `init_db()` only:** stamp Alembic without re-running migrations:
+
+   ```powershell
+   .\.venv\Scripts\python.exe scripts\stamp_alembic_head_if_current.py --db insurance_data.db
+   ```
+
+   Use `alembic upgrade head` only on fresh Postgres or SQLite that has not already received enterprise tables from `init_db()`.
+4. Run Alembic on fresh targets: `alembic upgrade head`
+5. Copy SQLite data:
 
    ```powershell
    .\.venv\Scripts\python.exe scripts\migrate_sqlite_to_postgres.py --sqlite insurance_data.db
    ```
 
-5. Reconcile counts:
+6. Reconcile counts:
 
    ```powershell
    .\.venv\Scripts\python.exe scripts\reconcile_sqlite_postgres.py --sqlite insurance_data.db --json
    ```
 
-6. Restart the app and run verification:
+7. Restart the app and run verification:
    - `pytest tests/ -v --ignore=tests/test_accuracy.py`
-   - `pytest tests/test_postgres_integration.py -m postgres` (requires `DATABASE_URL`)
+   - `pytest tests/test_postgres_integration.py -m postgres` (requires `DATABASE_URL`; asserts `documents` and `policy_transactions` rows after extraction save)
    - Backup export from Settings
    - Create COI smoke test
 
@@ -47,3 +54,4 @@ Keep the SQLite file until Postgres has run cleanly for at least one week. To ro
 - Import merge accepts SQLite uploads and merges into the live engine (Postgres or SQLite).
 - SQLite-only runtime `ALTER TABLE` helpers in `init_db()` do not run on Postgres; use Alembic for new columns.
 - Enterprise schema tables (`parties`, `accounts`, `policy_masters`, `policy_terms`, `documents`, `policy_transactions`) are created by Alembic and dual-written on save.
+- `tests/test_postgres_integration.py` verifies extraction save creates at least one `documents` row and one `policy_transactions` issuance row per policy.

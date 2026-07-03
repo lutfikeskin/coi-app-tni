@@ -107,6 +107,59 @@ def test_docs_do_not_contain_generated_pdf_outputs():
     assert offenders == []
 
 
+_CUSTOMER_RESOLVER_ALLOWLIST = {
+    ROOT / "views" / "process_policies_review.py",
+    ROOT / "views" / "process_policies_review_form.py",
+    ROOT / "views" / "process_policies_review_duplicate.py",
+}
+
+_GET_SESSION_ALLOWLIST = {
+    ROOT / "views" / "create_coi.py",
+    ROOT / "views" / "process_policies.py",
+    ROOT / "views" / "process_policies_review.py",
+    ROOT / "views" / "process_policies_review_form.py",
+    ROOT / "views" / "process_policies_review_duplicate.py",
+    ROOT / "views" / "process_policies_endorsement.py",
+    ROOT / "views" / "process_policies_extraction.py",
+    ROOT / "views" / "coi" / "bulk_ui.py",
+    ROOT / "views" / "coi" / "gmail_draft_ui.py",
+    ROOT / "views" / "coi" / "holder_ui.py",
+    ROOT / "views" / "coi" / "preview_ui.py",
+}
+
+
+def test_views_do_not_construct_customer_resolver_outside_review_modules():
+    offenders: list[str] = []
+    for path in _python_files(ROOT / "views", ROOT / "app.py"):
+        if path in _CUSTOMER_RESOLVER_ALLOWLIST:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            if isinstance(func, ast.Name) and func.id == "CustomerResolver":
+                offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}: CustomerResolver()")
+
+    assert offenders == []
+
+
+def test_views_use_get_session_only_in_documented_coi_and_review_modules():
+    offenders: list[str] = []
+    for path in _python_files(ROOT / "views", ROOT / "app.py"):
+        if path in _GET_SESSION_ALLOWLIST:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            if isinstance(func, ast.Name) and func.id == "get_session":
+                offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}: get_session()")
+
+    assert offenders == []
+
+
 def test_views_do_not_import_gmail_or_telemetry_directly():
     forbidden_modules = {
         "core.gmail_service",

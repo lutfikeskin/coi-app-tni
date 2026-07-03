@@ -27,13 +27,7 @@ from modules.coi.constants import (
     GL_PRESET_AGGREGATE,
 )
 from utils.naic_utils import resolve_naic_number
-from views.coi.bulk_ui import (
-    _build_bulk_holder_data,
-    _bulk_review_display_rows,
-    _bulk_review_row,
-    _merge_bulk_operation_results,
-    _render_bulk_generation,
-)
+from views.coi.bulk_ui import render_bulk_compose_column
 from views.coi.form_state import (
     COI_TYPE_OPTIONS,
     LIENHOLDER_HOLDER_PLACEHOLDER,
@@ -56,11 +50,11 @@ from views.coi.policy_picker import render_coi_policy_picker
 from views.coi.preview_ui import (
     _generate_coi_preview_pdf,
     _get_or_generate_single_coi_pdf,
-    _record_gmail_draft_event,
     _render_generated_coi_actions,
     _render_generated_coi_actions_fragment,
     _render_single_preview_panel,
     _single_coi_draft_matches,
+    record_gmail_draft_event as _record_gmail_draft_event,
 )
 
 GMAIL_COMPOSE_URL_WARNING = (
@@ -599,6 +593,43 @@ def _build_single_holder_data(holder: HolderFormState) -> dict:
     }
 
 
+def _build_bulk_form_and_payload(
+    *,
+    ctx,
+    p,
+    coi_workflow: COIWorkflowService,
+    base_p_data: dict,
+) -> tuple[HolderFormState, InsuredFormState, dict]:
+    holder = _render_holder_section(
+        ctx=ctx,
+        p=p,
+        coi_workflow=coi_workflow,
+        bulk_mode=True,
+    )
+    st.divider()
+    insured = _render_insured_section(p, base_p_data)
+    holder = _attach_operations_to_holder(
+        holder,
+        p=p,
+        coi_workflow=coi_workflow,
+        bulk_mode=True,
+    )
+    st.divider()
+    coverage = _render_coverages_section(
+        p=p,
+        base_p_data=base_p_data,
+        coi_type=holder.coi_type,
+    )
+    p_data = _build_p_data(
+        p=p,
+        coi_workflow=coi_workflow,
+        insured=insured,
+        coverage=coverage,
+        coi_type=holder.coi_type,
+    )
+    return holder, insured, p_data
+
+
 def page_create_coi(app_runtime):
     st.title("Create COI")
     st.markdown("Generate a Certificate of Insurance using data from an existing policy.")
@@ -637,98 +668,17 @@ def page_create_coi(app_runtime):
             st.error(oauth_error)
 
         if bulk_mode:
-            form_col, preview_col = st.columns(2, gap="large")
-            with form_col:
-                holder = _render_holder_section(
+            render_bulk_compose_column(
+                ctx=ctx,
+                p=p,
+                coi_workflow=coi_workflow,
+                build_form_and_payload=lambda: _build_bulk_form_and_payload(
                     ctx=ctx,
                     p=p,
                     coi_workflow=coi_workflow,
-                    bulk_mode=True,
-                )
-                st.divider()
-                insured = _render_insured_section(p, base_p_data)
-                holder = _attach_operations_to_holder(
-                    holder,
-                    p=p,
-                    coi_workflow=coi_workflow,
-                    bulk_mode=True,
-                )
-                st.divider()
-                coverage = _render_coverages_section(
-                    p=p,
                     base_p_data=base_p_data,
-                    coi_type=holder.coi_type,
-                )
-                p_data = _build_p_data(
-                    p=p,
-                    coi_workflow=coi_workflow,
-                    insured=insured,
-                    coverage=coverage,
-                    coi_type=holder.coi_type,
-                )
-                _render_bulk_generation(
-                    ctx=ctx,
-                    p=p,
-                    coi_workflow=coi_workflow,
-                    holder=holder,
-                    insured=insured,
-                    p_data=p_data,
-                    coi_type=holder.coi_type,
-                )
-
-            selected_companies = holder.selected_companies or []
-            preview_errors: list[str] = []
-            preview_warnings: list[str] = []
-            preview_pdf: bytes | None = None
-            preview_filename: str | None = None
-            preview_generation_error: str | None = None
-            preview_holder_name = ""
-            preview_note: str | None = None
-
-            if selected_companies:
-                first_company = selected_companies[0]
-                comp_data = st.session_state.coi_companies.get(first_company, {})
-                preview_holder_name = comp_data.get("name", first_company)
-                preview_note = (
-                    f"Showing the first selected holder ({preview_holder_name}). "
-                    f"{len(selected_companies)} total selected."
-                )
-                h_data = _build_bulk_holder_data(comp_data, holder)
-                preview_errors, preview_warnings = _validate_coi_generation(
-                    p_data,
-                    h_data,
-                    holder.coi_type,
-                    holder.selected_vehicle_objs,
-                )
-                if not preview_errors:
-                    preview_pdf, preview_filename, preview_generation_error = _generate_coi_preview_pdf(
-                        p_data=p_data,
-                        h_data=h_data,
-                        desc_font_size=holder.h_desc_font_size,
-                        insured_name=insured.i_name,
-                        holder_name=preview_holder_name,
-                        coi_workflow=coi_workflow,
-                        delivery=ctx.delivery,
-                        policy_id=p.id,
-                        coi_type=holder.coi_type,
-                        selected_vehicle_count=len(holder.selected_vehicle_objs),
-                    )
-
-            with preview_col:
-                _render_single_preview_panel(
-                    ctx=ctx,
-                    policy_id=p.id,
-                    insured_name=insured.i_name,
-                    recipient_email="",
-                    holder_name=preview_holder_name,
-                    errors=preview_errors,
-                    warnings=preview_warnings,
-                    pdf=preview_pdf,
-                    filename=preview_filename,
-                    generation_error=preview_generation_error,
-                    show_deliver_actions=False,
-                    preview_note=preview_note,
-                )
+                ),
+            )
             return
 
         form_col, preview_col = st.columns(2, gap="large")

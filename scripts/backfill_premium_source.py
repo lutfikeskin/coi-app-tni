@@ -8,21 +8,16 @@ from __future__ import annotations
 
 import argparse
 import json
-import sys
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-
-from core.database import Policy, init_db  # noqa: E402
-from core.premium_metadata import (  # noqa: E402
+from core.database import Policy
+from core.premium_metadata import (
     PREMIUM_SOURCE_EXTRACTION,
     PREMIUM_SOURCE_LEGACY,
     infer_backfill_premium_source,
     parse_premium_parts,
 )
-from sqlalchemy.orm import sessionmaker  # noqa: E402
+from scripts._backfill_cli import add_common_arguments, resolve_engine
+from sqlalchemy.orm import sessionmaker
 
 
 def backfill_policy_premium_source(policy: Policy, apply: bool) -> dict:
@@ -52,14 +47,11 @@ def backfill_policy_premium_source(policy: Policy, apply: bool) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--db", default="insurance_data.db", help="SQLite database path")
-    parser.add_argument("--apply", action="store_true", help="Commit changes (default: dry-run)")
-    parser.add_argument("--json", action="store_true", help="Emit machine-readable report")
+    add_common_arguments(parser)
     args = parser.parse_args()
 
-    engine = init_db(args.db)
-    Session = sessionmaker(bind=engine)
-    session = Session()
+    engine, _ = resolve_engine(args.db)
+    session = sessionmaker(bind=engine)()
 
     rows = []
     counts: dict[str, int] = {}

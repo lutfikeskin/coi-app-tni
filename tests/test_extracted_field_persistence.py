@@ -35,3 +35,31 @@ def test_extraction_save_persists_document_and_fields(mock_db_session):
 
     confidence_map = DocumentProvenanceService(mock_db_session).field_confidence_map(policy.id)
     assert confidence_map.get("insured_name") == "high"
+
+
+def test_re_save_same_payload_does_not_grow_document_count(mock_db_session):
+    svc = PolicyService(mock_db_session)
+    payload = {
+        "classification": {"policy_type": "commercial_auto", "document_type": "policy_declaration"},
+        "policy": {
+            "policy_number": "DOC-RESave",
+            "carrier_name": "GEICO",
+            "insured_name": "Acme Logistics LLC",
+            "effective_date": "2026-03-04",
+            "expiration_date": "2027-03-04",
+            "field_confidences": {"insured_name": "high", "policy_number": "high"},
+        },
+        "vehicles": [],
+        "drivers": [],
+        "coverages": [{"coverage_code": "AUTO_LIAB_CSL"}],
+    }
+
+    success, _ = svc.save_policy_from_extraction(payload)
+    assert success is True
+
+    policy = mock_db_session.query(Policy).one()
+    provenance = DocumentProvenanceService(mock_db_session)
+    provenance.persist_extraction_document(policy, payload)
+    provenance.persist_extraction_document(policy, payload)
+
+    assert mock_db_session.query(Document).count() == 1

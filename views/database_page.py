@@ -3,8 +3,8 @@ import pandas as pd
 from datetime import date
 from core.audit import current_audit_actor
 from core.application.policy_service_support import compute_completeness_score
-from core.database import Customer, CustomerEntity, Policy, get_session
-from core.customer_resolver import CustomerResolver
+from core.database import Customer, CustomerEntity, Policy
+from core.insured_entity import is_organization_name
 from core.policy_limits import format_policy_limits, resolve_policy_limits, numeric_limit_amount
 from views.edit_dialog import edit_policy_dialog
 from core.policy_search import bounded_policy_search
@@ -113,7 +113,14 @@ def _build_policy_table_rows(policies, completeness_score) -> list[dict]:
     return data_list
 
 
-def render_customer_row(customer, session):
+def _customer_is_organization(customer) -> bool:
+    party = getattr(customer, "party", None)
+    if party and (party.party_type or "").lower() == "organization":
+        return True
+    return is_organization_name(customer.full_name)
+
+
+def render_customer_row(customer, session, identity):
     active = [p for p in customer.policies if (p.policy_status or "").lower() == "active"]
     all_types = sorted(set(p.policy_type for p in customer.policies if p.policy_type))
 
@@ -141,7 +148,7 @@ def render_customer_row(customer, session):
             if entity_strs:
                 st.markdown(f"**Known as:** {' · '.join(entity_strs)}")
 
-        if getattr(customer, "needs_real_name_entry", False):
+        if getattr(customer, "needs_real_name_entry", False) and not _customer_is_organization(customer):
             st.warning(
                 "⚠️ Customer was created from a commercial policy "
                 "without a clear personal name. Please update."
@@ -154,8 +161,7 @@ def render_customer_row(customer, session):
                 clean_name = new_name.strip()
                 customer.full_name = clean_name
                 customer.needs_real_name_entry = False
-                resolver = CustomerResolver(session)
-                resolver.add_entity(customer, clean_name, "personal")
+                identity.add_customer_entity(customer, clean_name, "personal")
                 session.commit()
                 st.rerun()
 
@@ -175,7 +181,7 @@ def render_customer_row(customer, session):
                 )
                 c2.markdown(f"{p.effective_date} → {p.expiration_date}")
 
-        has_business_entity = any(
+        has_business_entity = _customer_is_organization(customer) or any(
             (e.entity_type or "").lower() in {"business", "organization", "dba"}
             for e in (customer.entities or [])
             if e.entity_name
@@ -189,8 +195,9 @@ def render_customer_row(customer, session):
                 key=f"newent_type_{customer.id}",
             )
             if st.button("Add", key=f"addent_{customer.id}") and new_entity.strip():
-                resolver = CustomerResolver(session)
-                resolver.add_entity(customer, new_entity.strip(), new_type, source="manual")
+                identity.add_customer_entity(
+                    customer, new_entity.strip(), new_type, source="manual"
+                )
                 session.commit()
                 st.rerun()
 
@@ -262,8 +269,9 @@ def render_customers_view(session, app_runtime):
             st.info("No customer profiles found for this search.")
         return
 
+    identity = app_runtime.identity(session)
     for customer in customers:
-        render_customer_row(customer, session)
+        render_customer_row(customer, session, identity)
 
 
 def render_related_section(policy, query):
@@ -294,11 +302,10 @@ def _render_policies_tab(app_runtime):
 
 @st.fragment
 def _policy_database_workspace(app_runtime):
-    session = get_session(st.session_state.db_engine)
-    actor = current_audit_actor(st.session_state)
-    portfolio = app_runtime.portfolio(session, actor=actor)
-    
-    try:
+    with app_runtime.session_scope() as session:
+        actor = current_audit_actor(st.session_state)
+        portfolio = app_runtime.portfolio(session, actor=actor)
+
         selection = render_policy_search_selectbox(portfolio, key="db_policy_search")
         st.session_state["db_policy_search_term"] = selection.term
         result = bounded_policy_search(
@@ -499,9 +506,6 @@ def _policy_database_workspace(app_runtime):
                     st.success(message)
                     st.rerun()
 
-    finally:
-        session.close()
-
 
 def page_database(app_runtime):
     tab_policies, tab_customers, tab_reports = st.tabs(
@@ -510,10 +514,7 @@ def page_database(app_runtime):
     with tab_policies:
         _render_policies_tab(app_runtime)
     with tab_customers:
-        session = get_session(st.session_state.db_engine)
-        try:
+        with app_runtime.session_scope() as session:
             render_customers_view(session, app_runtime)
-        finally:
-            session.close()
     with tab_reports:
         render_database_reports_menu(app_runtime)

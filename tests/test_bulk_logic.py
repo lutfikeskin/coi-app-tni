@@ -15,11 +15,13 @@ from modules.coi.generator import (
     _load_template_bytes,
     _split_insured_name,
 )
-from views.create_coi import (
-    _build_gmail_compose_url,
+from views.coi.bulk_ui import (
     _bulk_review_display_rows,
     _bulk_review_row,
     _merge_bulk_operation_results,
+)
+from views.create_coi import (
+    _build_gmail_compose_url,
     _has_meaningful_limit,
     _money_display,
     _safe_coi_pdf_filename,

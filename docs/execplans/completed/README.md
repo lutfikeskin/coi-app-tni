@@ -4,6 +4,8 @@ Archived execution plans. New work starts in the parent [`docs/execplans/`](../R
 
 | ExecPlan | Summary | Completed |
 |----------|---------|-----------|
+| [`thermo_maintainability_remediation_2026-07-02.md`](thermo_maintainability_remediation_2026-07-02.md) | Persistence/review decomposition, COI draft flow, backfill tests, audit dedup | 2026-07-02 |
+| [`enterprise_integrity_hardening_2026-07-02.md`](enterprise_integrity_hardening_2026-07-02.md) | Thermo follow-up: safe import, PolicyLink wiring, manual dual-write, normalization | 2026-07-02 |
 | [`thermo_remediation_2026-07-02.md`](thermo_remediation_2026-07-02.md) | Unified policy finalize, view boundaries, process_policies decomposition | 2026-07-02 |
 | [`phase1_legacy_backfill_2026-07.md`](phase1_legacy_backfill_2026-07.md) | Legacy SQLite backfill: coverages, vehicles/VIN, NAIC | 2026-07-02 |
 | [`database_report_menu_2026-07.md`](database_report_menu_2026-07.md) | Whole-DB Reports menu on Database page (Excel + CSV) | 2026-07-02 |

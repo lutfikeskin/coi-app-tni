@@ -6,6 +6,7 @@ import io
 import time
 import uuid
 import zipfile
+from collections.abc import Callable
 
 import streamlit as st
 
@@ -16,12 +17,14 @@ from core.application.coi_workflow import (
     build_coi_email_subject,
     safe_bulk_zip_filename as workflow_safe_bulk_zip_filename,
     safe_coi_pdf_filename,
+    validate_coi_generation,
 )
 from core.database import get_session
+from views.coi.coi_draft_flow import record_coi_download
 from views.coi.form_state import HolderFormState, InsuredFormState, LIENHOLDER_HOLDER_PLACEHOLDER
 from views.coi.gmail_draft_ui import gmail_credentials_for_current_user as _gmail_credentials_for_current_user
 from views.coi.page_context import CreateCOPageContext
-from views.coi.preview_ui import _record_coi_download
+from views.coi.preview_ui import _generate_coi_preview_pdf, _render_single_preview_panel
 
 
 def _safe_bulk_zip_filename(insured_name: str) -> str:
@@ -184,7 +187,7 @@ def _render_bulk_batch_review(
             data=batch_state["zip_bytes"],
             file_name=batch_state["zip_filename"],
             mime="application/zip",
-            on_click=_record_coi_download,
+            on_click=record_coi_download,
             args=(ctx, p.id, "bulk_zip"),
         )
 
@@ -521,4 +524,80 @@ def _render_bulk_generation(
             credentials=credentials,
             state_key=state_key,
             batch_state=batch_state,
+        )
+
+
+def render_bulk_compose_column(
+    *,
+    ctx: CreateCOPageContext,
+    p,
+    coi_workflow: COIWorkflowService,
+    build_form_and_payload: Callable[[], tuple[HolderFormState, InsuredFormState, dict]],
+) -> None:
+    """Render the bulk-mode form column and live preview column."""
+    form_col, preview_col = st.columns(2, gap="large")
+    with form_col:
+        holder, insured, p_data = build_form_and_payload()
+        _render_bulk_generation(
+            ctx=ctx,
+            p=p,
+            coi_workflow=coi_workflow,
+            holder=holder,
+            insured=insured,
+            p_data=p_data,
+            coi_type=holder.coi_type,
+        )
+
+    selected_companies = holder.selected_companies or []
+    preview_errors: list[str] = []
+    preview_warnings: list[str] = []
+    preview_pdf: bytes | None = None
+    preview_filename: str | None = None
+    preview_generation_error: str | None = None
+    preview_holder_name = ""
+    preview_note: str | None = None
+
+    if selected_companies:
+        first_company = selected_companies[0]
+        comp_data = st.session_state.coi_companies.get(first_company, {})
+        preview_holder_name = comp_data.get("name", first_company)
+        preview_note = (
+            f"Showing the first selected holder ({preview_holder_name}). "
+            f"{len(selected_companies)} total selected."
+        )
+        h_data = _build_bulk_holder_data(comp_data, holder)
+        preview_errors, preview_warnings = validate_coi_generation(
+            p_data,
+            h_data,
+            holder.coi_type,
+            holder.selected_vehicle_objs,
+        )
+        if not preview_errors:
+            preview_pdf, preview_filename, preview_generation_error = _generate_coi_preview_pdf(
+                p_data=p_data,
+                h_data=h_data,
+                desc_font_size=holder.h_desc_font_size,
+                insured_name=insured.i_name,
+                holder_name=preview_holder_name,
+                coi_workflow=coi_workflow,
+                delivery=ctx.delivery,
+                policy_id=p.id,
+                coi_type=holder.coi_type,
+                selected_vehicle_count=len(holder.selected_vehicle_objs),
+            )
+
+    with preview_col:
+        _render_single_preview_panel(
+            ctx=ctx,
+            policy_id=p.id,
+            insured_name=insured.i_name,
+            recipient_email="",
+            holder_name=preview_holder_name,
+            errors=preview_errors,
+            warnings=preview_warnings,
+            pdf=preview_pdf,
+            filename=preview_filename,
+            generation_error=preview_generation_error,
+            show_deliver_actions=False,
+            preview_note=preview_note,
         )

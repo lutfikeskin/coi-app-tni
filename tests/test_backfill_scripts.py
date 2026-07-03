@@ -4,8 +4,13 @@ from __future__ import annotations
 
 from sqlalchemy import text
 
-from core.database import Policy, Vehicle, get_session, init_db
+from core.database import Customer, Policy, PolicyEndorsement, PolicyTransaction, Vehicle, get_session, init_db
+from core.premium_metadata import PREMIUM_SOURCE_EXTRACTION, PREMIUM_SOURCE_LEGACY
+from scripts.backfill_party_account_from_customers import backfill_party_accounts
+from scripts.backfill_policy_master_term import backfill_policy_master_term
 from scripts.backfill_policy_naic import backfill_policy_naic
+from scripts.backfill_policy_transactions import backfill_policy_transactions
+from scripts.backfill_premium_source import backfill_policy_premium_source
 from scripts.migrate_policy_limits_to_coverages import LEGACY_FLAT_COLUMNS, migrate_policy
 from scripts.normalize_vehicle_records import normalize_vehicle
 
@@ -157,3 +162,114 @@ def test_migrate_policy_script_runs_on_temp_db(tmp_path):
         assert row["action"] == "migrated"
     finally:
         session.close()
+
+
+def test_backfill_party_account_dry_run(mock_db_session):
+    customer = Customer(full_name="Jane Doe")
+    mock_db_session.add(customer)
+    mock_db_session.commit()
+
+    policy = Policy(
+        customer_id=customer.id,
+        policy_number="PARTY-1",
+        insured_name="Jane Doe",
+        carrier_name="Carrier",
+        policy_type="personal_auto",
+    )
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+
+    summary = backfill_party_accounts(mock_db_session, apply=False)
+
+    assert summary["customers_total"] == 1
+    assert summary["customers_linked"] == 1
+    assert summary["policies_linked"] == 1
+    assert customer.party_id is None
+    assert customer.account_id is None
+
+
+def test_backfill_policy_master_term_apply(mock_db_session):
+    policy = Policy(
+        policy_number="MASTER-1",
+        insured_name="Insured",
+        carrier_name="Carrier",
+        policy_type="commercial_auto",
+    )
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+
+    summary = backfill_policy_master_term(mock_db_session, apply=True)
+    mock_db_session.commit()
+    mock_db_session.refresh(policy)
+
+    assert summary["policies_total"] == 1
+    assert summary["masters_created"] == 1
+    assert summary["terms_created"] == 1
+    assert policy.policy_master_id is not None
+    assert policy.policy_term_id is not None
+
+
+def test_backfill_policy_transactions_idempotent(mock_db_session):
+    policy = Policy(
+        policy_number="TXN-1",
+        insured_name="Insured",
+        carrier_name="Carrier",
+        policy_type="commercial_auto",
+    )
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+
+    endorsement = PolicyEndorsement(
+        parent_policy_id=policy.id,
+        parent_policy_number=policy.policy_number,
+        endorsement_type="vehicle_add",
+        file_hash="abc123",
+    )
+    mock_db_session.add(endorsement)
+    mock_db_session.commit()
+
+    first = backfill_policy_transactions(mock_db_session, apply=True)
+    mock_db_session.commit()
+    second = backfill_policy_transactions(mock_db_session, apply=True)
+    mock_db_session.commit()
+
+    assert first["transactions_created"] == 1
+    assert second["transactions_skipped"] == 1
+    assert (
+        mock_db_session.query(PolicyTransaction)
+        .filter_by(transaction_type="endorsement")
+        .count()
+        == 1
+    )
+
+
+def test_backfill_premium_source_dry_run(mock_db_session):
+    policy = Policy(
+        policy_number="PREM-1",
+        insured_name="Insured",
+        carrier_name="Carrier",
+        premium="$1,200",
+        field_confidences={"premium": "high"},
+    )
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+
+    row = backfill_policy_premium_source(policy, apply=False)
+
+    assert row["action"] == "updated"
+    assert row["inferred_source"] == PREMIUM_SOURCE_EXTRACTION
+    assert policy.premium_source is None
+
+    legacy = Policy(
+        policy_number="PREM-2",
+        insured_name="Insured",
+        carrier_name="Carrier",
+        premium="$900",
+    )
+    mock_db_session.add(legacy)
+    mock_db_session.commit()
+
+    legacy_row = backfill_policy_premium_source(legacy, apply=False)
+
+    assert legacy_row["inferred_source"] == PREMIUM_SOURCE_LEGACY
+    assert legacy.premium_source is None

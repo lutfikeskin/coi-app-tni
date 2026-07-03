@@ -1,7 +1,7 @@
 import streamlit as st
 import os
 import hmac
-from core.database import get_db_engine, get_session
+from core.database import get_db_engine
 import core.history_model # Ensure model is registered
 from core.app_auth import (
     AuthConfig,
@@ -243,8 +243,7 @@ def ensure_google_app_auth():
         st.error("Google login did not provide a verified identity.")
         st.stop()
 
-    session = get_session(st.session_state.db_engine)
-    try:
+    with app_runtime.session_scope() as session:
         login = app_runtime.auth_workflow(session).resolve_google_login(
             email=email,
             name=name,
@@ -315,8 +314,6 @@ def ensure_google_app_auth():
                 st.logout()
             st.rerun()
         st.stop()
-    finally:
-        session.close()
 
 def _query_param_value(name: str) -> str:
     try:
@@ -345,8 +342,7 @@ def handle_gmail_oauth_callback() -> None:
     if not (code or error):
         return
 
-    session = get_session(st.session_state.db_engine)
-    try:
+    with app_runtime.session_scope() as session:
         if error:
             st.session_state["gmail_oauth_error"] = error
             _record_auth_audit("auth.oauth_failed", "failure", metadata={"reason": error})
@@ -408,8 +404,6 @@ def handle_gmail_oauth_callback() -> None:
             st.session_state["nav_request"] = authorization.redirect_after
         _clear_query_params()
         st.rerun()
-    finally:
-        session.close()
 
 
 ensure_google_app_auth()
@@ -456,16 +450,15 @@ def settings_modal():
     if not st.session_state.get("current_app_user_is_admin"):
         st.error("Admin access is required for Settings.")
         return
-    admin_session = get_session(st.session_state.db_engine)
-    admin_service = app_runtime.admin(
-        admin_session,
-        actor=current_audit_actor(st.session_state),
-    )
-    backup_service = app_runtime.backup(
-        admin_session,
-        actor=current_audit_actor(st.session_state),
-    )
-    try:
+    with app_runtime.session_scope() as admin_session:
+        admin_service = app_runtime.admin(
+            admin_session,
+            actor=current_audit_actor(st.session_state),
+        )
+        backup_service = app_runtime.backup(
+            admin_session,
+            actor=current_audit_actor(st.session_state),
+        )
         current_admin_email = st.session_state.get("current_app_user_email", "")
         render_user_approval_section(admin_service, admin_email=current_admin_email)
 
@@ -518,8 +511,6 @@ def settings_modal():
         st.divider()
         st.markdown("##### Local backup and restore")
         render_unified_backup_section(backup_service, app_runtime)
-    finally:
-        admin_session.close()
 
 with st.sidebar:
     if os.path.exists("assets/logo.png"):
@@ -602,15 +593,12 @@ with st.sidebar:
             from zoneinfo import ZoneInfo
 
             ET = ZoneInfo("America/New_York")
-            usage_session = get_session(st.session_state.db_engine)
-            try:
+            with app_runtime.session_scope() as usage_session:
                 usage_service = app_runtime.usage(usage_session)
                 daily_spend = usage_service.get_daily_usage()
                 calls_today = usage_service.get_todays_call_count()
                 in_tok, out_tok = usage_service.get_todays_token_stats()
                 recent_logs = usage_service.get_recent_usage(limit=5)
-            finally:
-                usage_session.close()
             budget_limit = DEFAULT_DAILY_BUDGET
             progress = min(daily_spend / budget_limit, 1.0) if budget_limit else 0.0
 

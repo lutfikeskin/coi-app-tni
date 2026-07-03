@@ -1,7 +1,7 @@
 import core.history_model  # noqa: F401
 
 from core.application.identity_service import IdentityService
-from core.database import Account, Customer, CustomerEntity, Party, PartyAlias, Policy
+from core.database import Account, AccountPartyRole, Customer, CustomerEntity, Party, PartyAlias, Policy
 from core.services import PolicyService
 
 
@@ -54,3 +54,54 @@ def test_identity_service_add_party_alias_dedupes(mock_db_session):
 
     aliases = mock_db_session.query(PartyAlias).filter_by(party_id=party.id).all()
     assert len(aliases) == 1
+
+
+def test_partial_party_id_reuses_existing_party_no_duplicate(mock_db_session):
+    party = Party(
+        tenant_id=1,
+        party_type="organization",
+        legal_name="Partial Bridge LLC",
+        display_name="Partial Bridge LLC",
+    )
+    account = Account(
+        tenant_id=1,
+        account_type="commercial",
+        display_name="Partial Bridge LLC",
+        status="active",
+    )
+    mock_db_session.add_all([party, account])
+    mock_db_session.flush()
+    mock_db_session.add(
+        AccountPartyRole(
+            tenant_id=1,
+            account_id=account.id,
+            party_id=party.id,
+            role_code="named_insured",
+            is_primary=True,
+        )
+    )
+    customer = Customer(full_name="Partial Bridge LLC", party_id=party.id, account_id=None)
+    mock_db_session.add(customer)
+    mock_db_session.flush()
+    policy = Policy(
+        customer_id=customer.id,
+        policy_number="PARTIAL-1",
+        carrier_name="Carrier",
+        insured_name="Partial Bridge LLC",
+        policy_type="commercial_auto",
+    )
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+
+    identity = IdentityService(mock_db_session)
+    resolution = identity.sync_after_customer_link(
+        policy,
+        {"policy": {"insured_name": "Partial Bridge LLC"}, "classification": {"policy_type": "commercial_auto"}},
+        customer=customer,
+    )
+
+    assert resolution is not None
+    assert resolution.party_id == party.id
+    assert resolution.account_id == account.id
+    assert mock_db_session.query(Party).count() == 1
+    assert mock_db_session.query(Account).count() == 1

@@ -8,8 +8,8 @@ def test_matching_strips_spaces_and_hyphens():
     assert normalize_policy_number_for_matching(" ab-123 ") == "AB123"
 
 
-def test_matching_preserves_other_punctuation():
-    assert normalize_policy_number_for_matching("AB.123") == "AB.123"
+def test_matching_strips_punctuation_for_consistency_with_master_key():
+    assert normalize_policy_number_for_matching("AB.123") == "AB123"
 
 
 def test_master_key_strips_all_non_alphanumeric():

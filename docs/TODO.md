@@ -256,6 +256,10 @@ Persist the contracts in a production-grade database and isolate business logic 
 
 **Implementation note (2026-07-01):** Backend boundary cleanup completed in `docs/execplans/completed/backend_domain_boundary_cleanup_2026-07-01.md` (`1ab9b84`): `COIDeliveryService`, `AuthWorkflowService`, `ExtractionRunService`, `CreateCOPageContext`, Create COI view decomposition (`views/coi/*`), AST guardrails for audit/telemetry in views, portfolio database-export audit. Thermo remediation (`backend_domain_thermo_remediation_2026-07-01.md`) superseded by this pass. Full non-accuracy suite: 398 passed, 1 skipped.
 
+**Implementation note (2026-07-02):** Thermo maintainability remediation complete — `policy_collection_sync`, `coi_summary_save`, review UI split, `coi_draft_flow`, backfill CLI/tests, audit telemetry support, document dedup, Bitrix first-run sync; see `docs/execplans/completed/thermo_maintainability_remediation_2026-07-02.md`. Full non-accuracy suite: 469 passed, 3 skipped.
+
+**Implementation note (2026-07-02):** Enterprise integrity hardening complete — import nulls enterprise FKs, PolicyLink wiring, manual-edit dual-write, unified policy-number normalization, Bitrix stale-run reconcile, Alembic stamp helper; see `docs/execplans/completed/enterprise_integrity_hardening_2026-07-02.md`. Full non-accuracy suite: 456 passed, 3 skipped.
+
 **Implementation note (2026-07-02):** Backend polish (`4ac1b40`): extraction review UI extracted to `views/process_policies_extraction.py`; `AppRuntime.extraction_runs()`. Database reports menu (`a6cf68d`): `DatabaseReportService`, `views/database_reports_ui.py`, exporter extensions — see `docs/execplans/completed/database_report_menu_2026-07.md`. Phase 1 legacy backfill complete — backup copy + production import verified; see `docs/execplans/completed/phase1_legacy_backfill_2026-07.md`. Full non-accuracy suite: 415 passed, 1 skipped.
 
 ---

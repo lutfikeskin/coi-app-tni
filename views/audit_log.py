@@ -7,7 +7,6 @@ import pandas as pd
 import streamlit as st
 
 from core.audit import current_audit_actor
-from core.database import get_session
 
 
 def _record_export(app_runtime) -> None:
@@ -25,8 +24,7 @@ def page_audit_log(app_runtime) -> None:
 
     st.title("User Audit Log")
     st.caption("Append-only record of critical authenticated actions. Sensitive business values are excluded.")
-    session = get_session(st.session_state.db_engine)
-    try:
+    with app_runtime.session_scope() as session:
         service = app_runtime.audit(session)
         options = service.filter_options()
 
@@ -100,5 +98,3 @@ def page_audit_log(app_runtime) -> None:
             args=(app_runtime,),
             key="audit_export_csv",
         )
-    finally:
-        session.close()

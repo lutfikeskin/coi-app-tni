@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 from core.application.policy_persistence import PolicyPersistenceService
 from core.database import Document, Party, Policy, PolicyMaster, PolicyTerm, PolicyTransaction
 from core.services import PolicyService
@@ -92,3 +94,40 @@ def test_re_extraction_update_records_transaction_not_self_relationship(mock_db_
         .count()
     )
     assert self_links == 0
+
+
+def test_manual_update_backfills_policy_master_id(mock_db_session):
+    persistence = PolicyPersistenceService(mock_db_session)
+    policy = Policy(
+        policy_number="MAN-EDIT-1",
+        carrier_name="Edit Carrier",
+        insured_name="Edit Insured LLC",
+        policy_type="commercial_auto",
+        effective_date=date(2026, 1, 1),
+        expiration_date=date(2027, 1, 1),
+    )
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+
+    assert policy.policy_master_id is None
+
+    success, message = persistence.update_policy(
+        policy,
+        {
+            "policy": {
+                "premium": "$1,200.00",
+            }
+        },
+    )
+
+    mock_db_session.refresh(policy)
+    assert success is True
+    assert "Updated" in message
+    assert policy.policy_master_id is not None
+    assert policy.policy_term_id is not None
+    assert (
+        mock_db_session.query(PolicyTransaction)
+        .filter_by(policy_term_id=policy.policy_term_id, transaction_type="manual_edit")
+        .count()
+        == 1
+    )

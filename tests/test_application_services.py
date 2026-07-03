@@ -101,6 +101,22 @@ def _review_extraction(
     }
 
 
+def test_policy_review_get_policy_by_number_exact_match(mock_db_session):
+    mock_db_session.add(
+        Policy(
+            policy_number="END-PARENT.1",
+            carrier_name="Review Carrier",
+            insured_name="Endorsement Parent LLC",
+        )
+    )
+    mock_db_session.commit()
+
+    found = PolicyReviewService(mock_db_session).get_policy_by_number("END-PARENT.1")
+
+    assert found is not None
+    assert found.policy_number == "END-PARENT.1"
+
+
 def test_policy_review_preview_detects_existing_policy(mock_db_session):
     mock_db_session.add(
         Policy(
