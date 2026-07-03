@@ -172,6 +172,7 @@ class BitrixSyncService:
         require_premium: bool = True,
         skip_if_running: bool = True,
     ) -> BitrixSyncResult:
+        """Fetch Bitrix deals, match by policy number, and apply auto-matched premiums."""
         self.reconcile_stale_runs()
         if skip_if_running and self.has_active_run():
             return BitrixSyncResult(

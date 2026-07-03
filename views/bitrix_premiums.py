@@ -188,6 +188,11 @@ def _render_auto_sync_panel(app_runtime, secrets_configured: bool) -> None:
         st.caption(
             f"Last started: {display['started_at']} · Last finished: {display['finished_at']}"
         )
+        st.caption(
+            "When auto-sync runs, it fetches sold/AOR deals with premiums, matches exact policy "
+            "numbers, and **writes auto-matched premiums** (same rules as **Import Changed Auto "
+            "Matches**). Extraction- and manual-sourced display premiums are never overwritten."
+        )
         if not settings.bitrix_auto_sync:
             st.info("Set `BITRIX_AUTO_SYNC=1` in secrets/env to enable scheduled sync while the app runs.")
 
