@@ -3,8 +3,13 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock
 
-from core.application.bitrix_sync import BITRIX_PREMIUM_INTEGRATION, RUNNING, BitrixSyncService
-from core.database import IntegrationSyncRun, Policy
+from core.application.bitrix_sync import (
+    BITRIX_PREMIUM_INTEGRATION,
+    RUNNING,
+    BitrixSyncService,
+    SyncRunSummary,
+)
+from core.database import IntegrationSyncRun, Policy, create_engine, get_session, Base
 from integrations.bitrix.premium_import import BitrixPremiumRecord
 
 
@@ -91,6 +96,62 @@ def test_bitrix_sync_latest_run_returns_most_recent(mock_db_session):
 
     assert latest is not None
     assert latest.id == newer.id
+
+
+def test_latest_run_summary_maps_metadata_and_counts(mock_db_session):
+    run = IntegrationSyncRun(
+        integration=BITRIX_PREMIUM_INTEGRATION,
+        started_at=datetime.utcnow(),
+        finished_at=datetime.utcnow(),
+        status="success",
+        fetched=12,
+        updated=3,
+        skipped_protected=1,
+        failed=0,
+        metadata_json={"protected_mismatch": 2},
+    )
+    mock_db_session.add(run)
+    mock_db_session.commit()
+
+    summary = BitrixSyncService(mock_db_session).latest_run_summary()
+
+    assert summary.status == "success"
+    assert summary.fetched == 12
+    assert summary.updated == 3
+    assert summary.skipped_protected == 1
+    assert summary.protected_mismatch == 2
+    assert summary.failed == 0
+    assert summary.as_display()["protected_mismatch"] == "2"
+
+
+def test_latest_run_summary_never_run_defaults(mock_db_session):
+    summary = BitrixSyncService(mock_db_session).latest_run_summary()
+
+    assert summary == SyncRunSummary.never_run()
+    assert summary.as_display()["status"] == "Never run"
+    assert summary.as_display()["fetched"] == "0"
+
+
+def test_latest_run_summary_safe_after_session_close():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session = get_session(engine)
+    run = IntegrationSyncRun(
+        integration=BITRIX_PREMIUM_INTEGRATION,
+        started_at=datetime.utcnow(),
+        status="success",
+        fetched=5,
+        updated=1,
+        metadata_json={"protected_mismatch": 1},
+    )
+    session.add(run)
+    session.commit()
+    summary = BitrixSyncService(session).latest_run_summary()
+    session.close()
+
+    assert summary.fetched == 5
+    assert summary.protected_mismatch == 1
+    assert summary.as_display()["updated"] == "1"
 
 
 def test_bitrix_sync_reconcile_stale_runs_allows_new_sync(mock_db_session):

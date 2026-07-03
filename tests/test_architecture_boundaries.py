@@ -160,6 +160,26 @@ def test_views_use_get_session_only_in_documented_coi_and_review_modules():
     assert offenders == []
 
 
+def test_views_do_not_import_integration_sync_run():
+    offenders: list[str] = []
+    for path in _python_files(ROOT / "views", ROOT / "app.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name.endswith("IntegrationSyncRun"):
+                        offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}: import {alias.name}")
+            elif isinstance(node, ast.ImportFrom):
+                module = node.module or ""
+                for alias in node.names:
+                    if alias.name == "IntegrationSyncRun":
+                        offenders.append(
+                            f"{path.relative_to(ROOT)}:{node.lineno}: from {module} import IntegrationSyncRun"
+                        )
+
+    assert offenders == []
+
+
 def test_views_do_not_import_gmail_or_telemetry_directly():
     forbidden_modules = {
         "core.gmail_service",

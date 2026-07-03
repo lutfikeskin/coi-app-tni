@@ -35,6 +35,23 @@ def test_bitrix_premium_view_importable_matches_are_exact_changed_premiums():
     assert importable[0].premium_changed is True
 
 
+def test_sync_run_summary_as_display_keys_match_auto_sync_panel():
+    from core.application.bitrix_sync import SyncRunSummary
+
+    display = SyncRunSummary.never_run().as_display()
+
+    assert set(display.keys()) == {
+        "status",
+        "started_at",
+        "finished_at",
+        "fetched",
+        "updated",
+        "skipped_protected",
+        "protected_mismatch",
+        "failed",
+    }
+
+
 def _match(status: str, changed: bool) -> BitrixPremiumMatch:
     return BitrixPremiumMatch(
         status=status,

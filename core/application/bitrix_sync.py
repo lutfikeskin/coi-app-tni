@@ -45,6 +45,62 @@ class BitrixSyncResult:
     messages: list[str]
 
 
+@dataclass(frozen=True)
+class SyncRunSummary:
+    """Framework-neutral last-run snapshot for UI and future web callers."""
+
+    status: str
+    started_at: datetime | None
+    finished_at: datetime | None
+    fetched: int
+    updated: int
+    skipped_protected: int
+    protected_mismatch: int
+    failed: int
+
+    @classmethod
+    def never_run(cls) -> SyncRunSummary:
+        return cls(
+            status="Never run",
+            started_at=None,
+            finished_at=None,
+            fetched=0,
+            updated=0,
+            skipped_protected=0,
+            protected_mismatch=0,
+            failed=0,
+        )
+
+    def as_display(self) -> dict[str, str]:
+        """Pre-formatted strings for Streamlit metrics."""
+        return {
+            "status": self.status,
+            "started_at": str(self.started_at or "—"),
+            "finished_at": str(self.finished_at or "—"),
+            "fetched": f"{self.fetched:,}",
+            "updated": f"{self.updated:,}",
+            "skipped_protected": f"{self.skipped_protected:,}",
+            "protected_mismatch": f"{self.protected_mismatch:,}",
+            "failed": f"{self.failed:,}",
+        }
+
+
+def _summary_from_run(run: IntegrationSyncRun | None) -> SyncRunSummary:
+    if run is None:
+        return SyncRunSummary.never_run()
+    metadata = run.metadata_json if isinstance(run.metadata_json, dict) else {}
+    return SyncRunSummary(
+        status=run.status,
+        started_at=run.started_at,
+        finished_at=run.finished_at,
+        fetched=run.fetched,
+        updated=run.updated,
+        skipped_protected=run.skipped_protected,
+        protected_mismatch=int(metadata.get("protected_mismatch") or 0),
+        failed=run.failed,
+    )
+
+
 class BitrixSyncService:
     """Runs Bitrix premium fetch/match/apply cycles with durable run records."""
 
@@ -68,6 +124,9 @@ class BitrixSyncService:
             .order_by(IntegrationSyncRun.started_at.desc())
             .first()
         )
+
+    def latest_run_summary(self) -> SyncRunSummary:
+        return _summary_from_run(self.latest_run())
 
     def has_active_run(self) -> bool:
         cutoff = utcnow() - timedelta(hours=self.interval_hours * 2)

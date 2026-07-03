@@ -11,7 +11,6 @@ from core.platform.bitrix_scheduler import run_bitrix_sync_once
 from views.bitrix_premiums_support import (
     STATUS_OPTIONS,
     filter_matches,
-    format_sync_run_summary,
     importable_matches,
     match_rows,
 )
@@ -170,8 +169,8 @@ def page_bitrix_premiums(app_runtime):
 def _render_auto_sync_panel(app_runtime, secrets_configured: bool) -> None:
     settings = app_runtime.settings
     with app_runtime.session_scope() as session:
-        latest = app_runtime.bitrix_sync(session).latest_run()
-    summary = format_sync_run_summary(latest)
+        summary = app_runtime.bitrix_sync(session).latest_run_summary()
+    display = summary.as_display()
 
     with st.expander("Auto-sync status", expanded=True):
         enabled = "Enabled" if settings.bitrix_auto_sync else "Disabled"
@@ -180,14 +179,14 @@ def _render_auto_sync_panel(app_runtime, secrets_configured: bool) -> None:
             f"Webhook: **{'secrets' if secrets_configured else 'session override / missing'}**"
         )
         c1, c2, c3, c4, c5, c6 = st.columns(6)
-        c1.metric("Last status", summary["status"])
-        c2.metric("Fetched", summary["fetched"])
-        c3.metric("Updated", summary["updated"])
-        c4.metric("Protected skips", summary["skipped_protected"])
-        c5.metric("CRM mismatches", summary["protected_mismatch"])
-        c6.metric("Failed", summary["failed"])
+        c1.metric("Last status", display["status"])
+        c2.metric("Fetched", display["fetched"])
+        c3.metric("Updated", display["updated"])
+        c4.metric("Protected skips", display["skipped_protected"])
+        c5.metric("CRM mismatches", display["protected_mismatch"])
+        c6.metric("Failed", display["failed"])
         st.caption(
-            f"Last started: {summary['started_at']} · Last finished: {summary['finished_at']}"
+            f"Last started: {display['started_at']} · Last finished: {display['finished_at']}"
         )
         if not settings.bitrix_auto_sync:
             st.info("Set `BITRIX_AUTO_SYNC=1` in secrets/env to enable scheduled sync while the app runs.")
