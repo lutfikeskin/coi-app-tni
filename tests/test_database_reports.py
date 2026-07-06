@@ -144,6 +144,18 @@ def test_build_customer_directory_report(mock_db_session):
             carrier_name="Carrier",
             customer_id=customer.id,
             policy_status="active",
+            expiration_date=date.today() + timedelta(days=30),
+        )
+    )
+    mock_db_session.add(
+        Policy(
+            policy_number="CUST-OLD",
+            insured_name="Ada Lovelace",
+            carrier_name="Carrier",
+            customer_id=customer.id,
+            policy_status="active",
+            status="Active",
+            expiration_date=date.today() - timedelta(days=1),
         )
     )
     mock_db_session.commit()
@@ -158,9 +170,9 @@ def test_build_customer_directory_report(mock_db_session):
             {
                 "full_name": "Ada Lovelace",
                 "business_entities": "Analytical Engines LLC",
-                "total_policies": 1,
+                "total_policies": 2,
                 "active_policies": 1,
-                "expired_policies": 0,
+                "expired_policies": 1,
                 "canceled_policies": 0,
                 "replaced_policies": 0,
                 "created_at": "",
@@ -170,6 +182,47 @@ def test_build_customer_directory_report(mock_db_session):
     assert "Ada Lovelace" in csv_text
     workbook = load_workbook(BytesIO(bundle.excel_bytes), read_only=True)
     assert workbook.sheetnames == ["Customers"]
+    rows = list(workbook["Customers"].iter_rows(min_row=2, values_only=True))
+    assert rows[0][2:7] == (2, 1, 1, 0, 0)
+
+
+def test_policy_database_report_exports_resolved_status(mock_db_session):
+    today = date.today()
+    mock_db_session.add(
+        Policy(
+            policy_number="ACTIVE-REPORT",
+            insured_name="Active Insured",
+            carrier_name="Carrier",
+            status="Active",
+            policy_status="active",
+            expiration_date=today + timedelta(days=30),
+        )
+    )
+    mock_db_session.add(
+        Policy(
+            policy_number="EXPIRED-REPORT",
+            insured_name="Expired Insured",
+            carrier_name="Carrier",
+            status="Active",
+            policy_status="active",
+            expiration_date=today - timedelta(days=1),
+        )
+    )
+    mock_db_session.commit()
+
+    bundle = DatabaseReportService(mock_db_session).build_policy_database_report()
+    workbook = load_workbook(BytesIO(bundle.excel_bytes), read_only=True)
+    rows = list(workbook["Summary"].iter_rows(values_only=True))
+    header = rows[0]
+    status_idx = header.index("status")
+    number_idx = header.index("policy_number")
+    status_by_number = {
+        row[number_idx]: row[status_idx]
+        for row in rows[1:]
+    }
+
+    assert status_by_number["ACTIVE-REPORT"] == "Active"
+    assert status_by_number["EXPIRED-REPORT"] == "Expired"
 
 
 def test_build_report_dispatches_by_key(mock_db_session):

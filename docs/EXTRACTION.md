@@ -40,7 +40,7 @@ Three complementary layers (not redundant replacements):
 2. **Optional LLM classifier** (`document_routing.classify_policy`) — lightweight routing model when hints are insufficient.
 3. **Extraction-time refinement** — the one-shot extraction prompt emits a `classification` block; `apply_parsed_extraction` merges it with user-pinned types.
 
-Taxonomy routing uses `core.document_taxonomy.DOCUMENT_TYPES` → `extraction_goal` (`full_policy`, `coi_summary`, `endorsement_summary`). Use `effective_extraction_goal(decision)` for the canonical goal string on extractable paths.
+Taxonomy routing uses `core.document_taxonomy.DOCUMENT_TYPES` → `extraction_goal` (`full_policy`, `coi_summary`, `endorsement_summary`). Declarations, renewal declarations, applications, and unknown policy-like documents use `full_policy`; certificates and memorandums use `coi_summary`; endorsements use `endorsement_summary`; quotes are skipped. Use `effective_extraction_goal(decision)` for the canonical goal string on extractable paths.
 
 ## Module responsibilities
 
@@ -99,7 +99,7 @@ Slash-limit strings such as `$500,000/$1,000,000` are parsed once in `core/cover
 
 ## Cache versioning
 
-Local extraction cache keys include `CACHE_VERSION` from `cache_version.py`, derived from all prompt and schema variants **plus** a hash of orchestration/assembly/normalization/audit modules (`pipeline.py`, `extraction_assembly.py`, `coverage_registry_minify.py`, `coverage_signal_audit.py`, `coverage_text_candidates.py`, `gl_flat_limits.py`, `coverage_backfill.py`, `core/coverage_extraction_vocabulary.py`, `core/coverage_normalization.py`, `core/policy_limits.py`, `core/extraction_canonical.py`). Changing prompts, schemas, prompt vocabulary, or post-assembly canonicalization invalidates cached results automatically.
+Local extraction cache keys include `CACHE_VERSION` from `cache_version.py`, derived from all prompt and schema variants **plus** a hash of routing/orchestration/assembly/normalization/audit modules (`pipeline.py`, `document_routing.py`, `extraction_assembly.py`, `coverage_registry_minify.py`, `coverage_signal_audit.py`, `coverage_text_candidates.py`, `gl_flat_limits.py`, `coverage_backfill.py`, `core/coverage_extraction_vocabulary.py`, `core/coverage_normalization.py`, `core/policy_limits.py`, `core/extraction_canonical.py`). Changing prompts, schemas, prompt vocabulary, routing, or post-assembly canonicalization invalidates cached results automatically.
 
 ## Known follow-up
 

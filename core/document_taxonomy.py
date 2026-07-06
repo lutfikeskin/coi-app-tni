@@ -31,9 +31,9 @@ DOCUMENT_TYPES = {
     },
     "application": {
         "display": "Application",
-        "extractable": False,
-        "extraction_goal": None,
-        "description": "Pre-bind application, not actual coverage"
+        "extractable": True,
+        "extraction_goal": "full_policy",
+        "description": "Application packet with policy, premium, coverage, and schedule data"
     },
     "endorsement": {
         "display": "Endorsement",
@@ -50,8 +50,8 @@ DOCUMENT_TYPES = {
 }
 
 EXTRACTION_GOAL_GROUPS = {
-    "full_policy": ["declarations_page", "renewal_declarations", "unknown"],
+    "full_policy": ["declarations_page", "renewal_declarations", "application", "unknown"],
     "coi_summary": ["certificate_of_insurance", "memorandum"],
     "endorsement_summary": ["endorsement"],
-    "skip": ["quote", "application"]
+    "skip": ["quote"]
 }

@@ -2,6 +2,10 @@ import streamlit as st
 import pandas as pd
 from datetime import date
 from core.audit import current_audit_actor
+from core.application.policy_lifecycle import (
+    policy_status_display,
+    resolve_policy_status,
+)
 from core.application.policy_service_support import compute_completeness_score
 from core.database import Customer, CustomerEntity, Policy
 from core.insured_entity import is_organization_name
@@ -33,7 +37,12 @@ def _carrier_display(carrier_name: str | None, underwriter_name: str | None) -> 
     return carrier or underwriter or "Unknown Carrier"
 
 
-def _build_policy_table_rows(policies, completeness_score) -> list[dict]:
+def _build_policy_table_rows(
+    policies,
+    completeness_score,
+    *,
+    today: date | None = None,
+) -> list[dict]:
     """Build AgGrid rows for policy table pages."""
     data_list: list[dict] = []
 
@@ -67,10 +76,12 @@ def _build_policy_table_rows(policies, completeness_score) -> list[dict]:
         v_types_unique = sorted(list(set(v_types)))
         v_types_str = ", ".join(v_types_unique) if v_types_unique else "N/A"
 
-        status_raw = p.status if p.status else "Active"
-        status_icon = "✅" if status_raw.lower() == "active" else "⚠️"
-        status_display = f"{status_icon} {status_raw}"
-        status_text = "Active" if status_raw.lower() == "active" else f"Non-active ({status_raw})"
+        status_raw, status_display, status_text = policy_status_display(
+            p,
+            today=today,
+        )
+        if status_raw != "active":
+            status_text = f"Non-active ({status_text})"
 
         data_list.append({
             "ID": p.id,
@@ -121,7 +132,11 @@ def _customer_is_organization(customer) -> bool:
 
 
 def render_customer_row(customer, session, identity):
-    active = [p for p in customer.policies if (p.policy_status or "").lower() == "active"]
+    policy_statuses = {
+        p.id: resolve_policy_status(p)
+        for p in customer.policies
+    }
+    active = [p for p in customer.policies if policy_statuses.get(p.id) == "active"]
     all_types = sorted(set(p.policy_type for p in customer.policies if p.policy_type))
 
     header = (
@@ -167,12 +182,32 @@ def render_customer_row(customer, session, identity):
 
         st.divider()
 
-        icons = {"active": "✅", "expired": "⏰", "canceled": "❌", "replaced": "🔄"}
-        for status in ["active", "expired", "canceled", "replaced"]:
-            status_pols = [p for p in customer.policies if (p.policy_status or "").lower() == status]
+        icons = {
+            "active": "✅",
+            "future": "🕒",
+            "expired": "⏰",
+            "canceled": "❌",
+            "replaced": "🔄",
+            "lapsed": "⚠️",
+            "non_renewed": "⚠️",
+        }
+        labels = {"non_renewed": "Non-renewed"}
+        for status in [
+            "active",
+            "future",
+            "expired",
+            "canceled",
+            "replaced",
+            "lapsed",
+            "non_renewed",
+        ]:
+            status_pols = [
+                p for p in customer.policies if policy_statuses.get(p.id) == status
+            ]
             if not status_pols:
                 continue
-            st.markdown(f"**{icons[status]} {status.title()}**")
+            status_label = labels.get(status, status.title())
+            st.markdown(f"**{icons[status]} {status_label}**")
             for p in sorted(status_pols, key=lambda x: x.effective_date or date.min, reverse=True):
                 c1, c2 = st.columns([3, 2])
                 c1.markdown(

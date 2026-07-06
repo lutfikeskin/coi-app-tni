@@ -89,6 +89,15 @@ class TestInferPolicyTypeHint:
         text = "commercial auto declarations motor truck cargo endorsement"
         assert infer_policy_type_hint(stub_pdf_processor(text)) == "commercial_auto"
 
+    def test_auto_coverage_part_with_motor_truck_cargo_stays_commercial_auto(
+        self, stub_pdf_processor
+    ):
+        text = (
+            "Application for Insurance Auto coverage part Liability To Others "
+            "Motor Truck Cargo coverage part"
+        )
+        assert infer_policy_type_hint(stub_pdf_processor(text)) == "commercial_auto"
+
 
 class TestRoutingNeedsLlmClassifier:
     def test_skips_when_user_pinned(self):
@@ -155,3 +164,22 @@ class TestEffectiveExtractionGoal:
             skip_reason="text_hints",
         )
         assert effective_extraction_goal(decision) == "coi_summary"
+
+    def test_application_routes_to_full_policy_extraction(self):
+        decision = resolve_routing(
+            processor=StubPdfProcessor(
+                "Application for Insurance commercial auto policy number "
+                "outline of coverage"
+            ),
+            user_policy_type=None,
+            classify_fn=lambda: {
+                "document_type": "application",
+                "policy_type": "commercial_auto",
+                "confidence": "high",
+            },
+        )
+
+        assert decision.extractable
+        assert decision.classification["document_type"] == "application"
+        assert decision.extraction_goal == "full_policy"
+        assert effective_extraction_goal(decision) == "full_policy"

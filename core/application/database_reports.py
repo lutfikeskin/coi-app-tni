@@ -8,6 +8,7 @@ from datetime import date
 from sqlalchemy.orm import Session
 
 from core.application.policy_export import build_policy_export_entries
+from core.application.policy_lifecycle import resolve_policy_status
 from core.application.policy_query import PolicyQueryService
 from core.application.portfolio import PortfolioService
 from core.audit import AuditActor
@@ -46,7 +47,7 @@ def _clean_search_term(term: str | None) -> str | None:
 def _customer_directory_row(customer: Customer) -> dict:
     status_counts = {"active": 0, "expired": 0, "canceled": 0, "replaced": 0}
     for policy in customer.policies:
-        status = (policy.policy_status or "active").lower()
+        status = resolve_policy_status(policy)
         if status in status_counts:
             status_counts[status] += 1
 

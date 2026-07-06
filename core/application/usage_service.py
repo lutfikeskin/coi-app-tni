@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -11,6 +12,14 @@ from sqlalchemy.orm import Session
 from core.database import ApiUsage
 
 EASTERN = ZoneInfo("America/New_York")
+
+
+@dataclass(frozen=True)
+class UsageLogEntry:
+    timestamp: datetime
+    model_name: str | None
+    request_type: str | None
+    cost: float
 
 
 def _today_start_utc_naive() -> datetime:
@@ -123,7 +132,26 @@ class UsageService:
             return False, str(e)
 
     def get_recent_usage(self, limit: int = 10):
-        return self.session.query(ApiUsage).order_by(ApiUsage.timestamp.desc()).limit(limit).all()
+        rows = (
+            self.session.query(
+                ApiUsage.timestamp,
+                ApiUsage.model_name,
+                ApiUsage.request_type,
+                ApiUsage.cost,
+            )
+            .order_by(ApiUsage.timestamp.desc())
+            .limit(limit)
+            .all()
+        )
+        return [
+            UsageLogEntry(
+                timestamp=row.timestamp,
+                model_name=row.model_name,
+                request_type=row.request_type,
+                cost=row.cost or 0.0,
+            )
+            for row in rows
+        ]
 
     def get_todays_token_stats(self):
         today_start = _today_start_utc_naive()

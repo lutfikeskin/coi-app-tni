@@ -227,3 +227,25 @@ def test_usage_service_records_failed_usage(tmp_path):
     assert stored.cost == 0
 
     session.close()
+
+
+def test_recent_usage_entries_survive_closed_session(tmp_path):
+    db_path = tmp_path / "recent_usage.db"
+    engine = init_db(str(db_path))
+    session = get_session(engine)
+    usage = UsageService(session)
+
+    usage.log_usage(
+        model_name="gemini-3.1-flash-lite",
+        input_tokens=10,
+        output_tokens=5,
+        request_type="classification",
+    )
+
+    recent = usage.get_recent_usage(limit=1)
+    session.close()
+
+    assert len(recent) == 1
+    assert recent[0].model_name == "gemini-3.1-flash-lite"
+    assert recent[0].request_type == "classification"
+    assert recent[0].cost > 0

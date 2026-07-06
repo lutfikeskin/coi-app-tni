@@ -2,10 +2,55 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 from core.database import Policy, PolicyMaster, PolicyTerm
 from utils.policy_number_utils import normalize_policy_number_for_master_key
 
 DEFAULT_TENANT_ID = 1
+_STATUS_ALIASES = {
+    "cancelled": "canceled",
+    "non-renewed": "non_renewed",
+    "non renewed": "non_renewed",
+    "nonrenewed": "non_renewed",
+}
+_EXPLICIT_STATUS_PRECEDENCE = {
+    "canceled",
+    "expired",
+    "future",
+    "lapsed",
+    "non_renewed",
+    "replaced",
+    "rescinded",
+}
+_STATUS_LABELS = {
+    "active": "Active",
+    "canceled": "Canceled",
+    "expired": "Expired",
+    "future": "Future",
+    "lapsed": "Lapsed",
+    "non_renewed": "Non-renewed",
+    "replaced": "Replaced",
+    "rescinded": "Rescinded",
+}
+_STATUS_ICONS = {
+    "active": "✅",
+    "canceled": "❌",
+    "expired": "⏰",
+    "future": "🕒",
+    "lapsed": "⚠️",
+    "non_renewed": "⚠️",
+    "replaced": "🔄",
+    "rescinded": "⚠️",
+}
+
+
+def _normalize_status(value: str | None) -> str:
+    normalized = (value or "").strip().lower()
+    if not normalized:
+        return ""
+    normalized = normalized.replace("-", "_").replace(" ", "_")
+    return _STATUS_ALIASES.get(normalized, normalized)
 
 
 def normalize_policy_number(value: str | None) -> str:
@@ -14,18 +59,47 @@ def normalize_policy_number(value: str | None) -> str:
 
 
 def map_policy_status_to_term_status(policy_status: str | None) -> str:
-    normalized = (policy_status or "active").strip().lower()
     mapping = {
         "active": "active",
         "expired": "expired",
         "canceled": "canceled",
-        "cancelled": "canceled",
         "replaced": "rescinded",
         "future": "future",
         "lapsed": "lapsed",
         "non_renewed": "non_renewed",
     }
-    return mapping.get(normalized, "active")
+    return mapping.get(_normalize_status(policy_status) or "active", "active")
+
+
+def resolve_policy_status(policy: Policy, today: date | None = None) -> str:
+    """Resolve current display status without mutating the policy row."""
+    today = today or date.today()
+    policy_status = _normalize_status(getattr(policy, "policy_status", None))
+    if policy_status in _EXPLICIT_STATUS_PRECEDENCE:
+        return policy_status
+
+    legacy_status = _normalize_status(getattr(policy, "status", None))
+    if legacy_status in _EXPLICIT_STATUS_PRECEDENCE:
+        return legacy_status
+
+    effective_date = getattr(policy, "effective_date", None)
+    expiration_date = getattr(policy, "expiration_date", None)
+    if effective_date and effective_date > today:
+        return "future"
+    if expiration_date and expiration_date < today:
+        return "expired"
+    return "active"
+
+
+def policy_status_display(
+    policy: Policy,
+    today: date | None = None,
+) -> tuple[str, str, str]:
+    """Return resolved status, UI display text, and plain text label."""
+    status = resolve_policy_status(policy, today=today)
+    label = _STATUS_LABELS.get(status, status.replace("_", " ").title())
+    icon = _STATUS_ICONS.get(status, "⚠️")
+    return status, f"{icon} {label}", label
 
 
 class PolicyLifecycleService:

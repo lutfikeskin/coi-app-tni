@@ -5,8 +5,6 @@ from typing import Optional
 
 NON_EXTRACTABLE_MESSAGES = {
     "quote": "This document is a quote/proposal and is not extractable as bound coverage.",
-    "application": "This document is an application and is not extractable as active coverage.",
-    "endorsement": "This endorsement requires a parent policy context and is skipped in Phase 3.",
 }
 
 

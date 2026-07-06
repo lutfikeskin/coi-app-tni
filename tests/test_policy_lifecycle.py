@@ -2,7 +2,11 @@ import core.history_model  # noqa: F401
 
 from datetime import date
 
-from core.application.policy_lifecycle import PolicyLifecycleService
+from core.application.policy_lifecycle import (
+    PolicyLifecycleService,
+    policy_status_display,
+    resolve_policy_status,
+)
 from core.database import Policy, PolicyMaster, PolicyTerm
 from core.services import PolicyService
 
@@ -63,3 +67,70 @@ def test_renewal_term_reuses_master(mock_db_session):
     assert len(terms) == 2
     assert first_term_id != second_term_id
     assert {term.term_sequence for term in terms} == {1, 2}
+
+
+def test_resolve_policy_status_prefers_explicit_inactive_status():
+    policy = Policy(
+        policy_number="STATUS-CANCEL",
+        policy_status="canceled",
+        status="Active",
+        effective_date=date(2026, 1, 1),
+        expiration_date=date(2027, 1, 1),
+    )
+
+    assert resolve_policy_status(policy, today=date(2026, 7, 6)) == "canceled"
+
+
+def test_resolve_policy_status_maps_legacy_cancelled_status():
+    policy = Policy(
+        policy_number="STATUS-LEGACY",
+        policy_status="active",
+        status="Cancelled",
+        effective_date=date(2026, 1, 1),
+        expiration_date=date(2027, 1, 1),
+    )
+
+    assert resolve_policy_status(policy, today=date(2026, 7, 6)) == "canceled"
+
+
+def test_resolve_policy_status_derives_expired_future_and_active():
+    today = date(2026, 7, 6)
+    expired = Policy(
+        policy_number="STATUS-EXPIRED",
+        policy_status="active",
+        status="Active",
+        effective_date=date(2025, 6, 4),
+        expiration_date=date(2026, 6, 4),
+    )
+    future = Policy(
+        policy_number="STATUS-FUTURE",
+        policy_status="active",
+        status="Active",
+        effective_date=date(2026, 8, 1),
+        expiration_date=date(2027, 8, 1),
+    )
+    active = Policy(
+        policy_number="STATUS-ACTIVE",
+        policy_status="active",
+        status="Active",
+        effective_date=date(2026, 6, 4),
+        expiration_date=date(2027, 6, 4),
+    )
+
+    assert resolve_policy_status(expired, today=today) == "expired"
+    assert resolve_policy_status(future, today=today) == "future"
+    assert resolve_policy_status(active, today=today) == "active"
+
+
+def test_policy_status_display_returns_label_for_resolved_status():
+    policy = Policy(
+        policy_number="STATUS-DISPLAY",
+        policy_status="active",
+        expiration_date=date(2026, 6, 4),
+    )
+
+    status, display, label = policy_status_display(policy, today=date(2026, 7, 6))
+
+    assert status == "expired"
+    assert display == "⏰ Expired"
+    assert label == "Expired"

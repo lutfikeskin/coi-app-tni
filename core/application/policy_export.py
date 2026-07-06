@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from core.database import Policy
+from core.application.policy_lifecycle import policy_status_display
 from core.policy_limits import format_policy_limits, resolve_policy_limits
 
 
@@ -21,7 +22,7 @@ def build_policy_export_entries(policies: Sequence[Policy]) -> list[dict]:
     for policy in policies:
         limit_view = resolve_policy_limits(policy)
         limit_display = format_policy_limits(limit_view)
-        status_raw = policy.status if policy.status else "Active"
+        _, _, status_raw = policy_status_display(policy)
         v_types_str = _vehicle_types_summary(policy)
 
         entry = {
