@@ -64,6 +64,11 @@ def build_coi_summary_extraction_payload(
             "liability_limit": clean_limit_text(limits.get("liability_limit")),
             "liability_limit_confidence": clean_text(limits.get("liability_limit_confidence")),
             "general_liability_limit": clean_limit_text(limits.get("general_liability_limit")),
+            "gl_occurrence_limit": clean_limit_text(limits.get("gl_occurrence_limit")),
+            "gl_general_aggregate": clean_limit_text(limits.get("gl_general_aggregate")),
+            "gl_products_completed_operations_aggregate": clean_limit_text(
+                limits.get("gl_products_completed_operations_aggregate")
+            ),
             "cargo_limit": clean_limit_text(limits.get("cargo_limit")),
             "cargo_limit_confidence": clean_text(limits.get("cargo_limit_confidence")),
             "cargo_deductible": clean_limit_text(limits.get("cargo_deductible")),
@@ -77,6 +82,9 @@ def build_coi_summary_extraction_payload(
             or "unknown",
             "has_general_liability": bool(
                 clean_limit_text(limits.get("general_liability_limit"))
+                or clean_limit_text(limits.get("gl_occurrence_limit"))
+                or clean_limit_text(limits.get("gl_general_aggregate"))
+                or clean_limit_text(limits.get("gl_products_completed_operations_aggregate"))
                 or "general" in str(merged_row.get("policy_type") or "").lower()
             ),
             "has_auto_liability": bool(

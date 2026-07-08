@@ -55,3 +55,44 @@ def test_build_coi_summary_extraction_payload_shapes_policy_block():
     assert payload["policy"]["insured_city"] == "Dallas"
     assert payload["policy"]["liability_limit"] == "$1,000,000"
     assert payload["coi_summary"]["merged_row_count"] == 1
+
+
+def test_build_coi_summary_payload_backfills_repaired_gl_coverage_rows():
+    summary = {
+        "insured": {"name": "Rebber United Group LLC"},
+        "producer": {},
+        "policies": [],
+    }
+    extraction_result = {
+        "classification": {"policy_type": "commercial_auto", "document_type": "memorandum"},
+        "vehicles": [],
+        "drivers": [],
+        "coverages": [],
+    }
+    rows = [
+        {
+            "policy_number": "9300217157",
+            "carrier_name": "GEICO",
+            "policy_type": "commercial_auto",
+            "limits": {
+                "gl_occurrence_limit": "$1,000,000",
+                "gl_general_aggregate": "$2,000,000",
+                "gl_products_completed_operations_aggregate": "$2,000,000",
+            },
+        }
+    ]
+
+    payload = build_coi_summary_extraction_payload(
+        "9300217157",
+        rows,
+        summary,
+        extraction_result,
+    )
+
+    by_code = {row["coverage_code"]: row for row in payload["coverages"]}
+    assert payload["policy"]["gl_occurrence_limit"] == "$1,000,000"
+    assert payload["policy"]["gl_general_aggregate"] == "$2,000,000"
+    assert payload["policy"]["gl_products_completed_operations_aggregate"] == "$2,000,000"
+    assert by_code["GL_OCCURRENCE"]["limits"] == {"per_occurrence": 1000000}
+    assert by_code["GL_AGGREGATE"]["limits"] == {"aggregate": 2000000}
+    assert by_code["GL_PRODUCTS_COMP_OPS"]["limits"] == {"aggregate": 2000000}

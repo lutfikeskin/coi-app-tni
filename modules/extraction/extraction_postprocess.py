@@ -64,6 +64,8 @@ def apply_parsed_extraction(
         ctx.extracted_data["drivers"] = (
             driver_rows if isinstance(driver_rows, list) else []
         )
+        if extraction_goal == "coi_summary":
+            ctx.extracted_data["coi_summary"] = raw_data.get("coi_summary") or {}
         ctx.usage_metadata["policy_data_source"] = (
             "coi_summary" if extraction_goal == "coi_summary" else "full_policy"
         )

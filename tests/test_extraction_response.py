@@ -3,6 +3,7 @@ from modules.extraction.extraction_response import (
     normalize_endorsement_result,
     parse_json_response,
 )
+from modules.extraction.extraction_postprocess import apply_parsed_extraction
 from modules.extraction.extraction_types import ExtractionContext
 
 
@@ -83,6 +84,30 @@ class TestNormalizeCoiResult:
         raw = {"policies": [], "insured": {"name": "X"}}
         result = normalize_coi_result(raw, {"policy_type": "personal_auto"})
         assert result["classification"]["document_type"] == "certificate_of_insurance"
+
+    def test_postprocess_preserves_coi_summary_for_assembly(self):
+        ctx = ExtractionContext(file_bytes=b"x", file_hash="h")
+        ctx.classification = {
+            "document_type": "memorandum",
+            "policy_type": "commercial_auto",
+            "confidence": "high",
+        }
+        raw = {
+            "policies": [
+                {
+                    "policy_number": "9300217157",
+                    "policy_type": "commercial_auto",
+                    "limits": {"liability_limit": "$1,000,000"},
+                }
+            ],
+            "insured": {"name": "Rebber United Group LLC"},
+        }
+
+        error = apply_parsed_extraction(raw, ctx, "coi_summary")
+
+        assert error is None
+        assert ctx.extracted_data["coi_summary"]["policies"][0]["policy_number"] == "9300217157"
+        assert ctx.usage_metadata["policy_data_source"] == "coi_summary"
 
 
 class TestNormalizeEndorsementResult:

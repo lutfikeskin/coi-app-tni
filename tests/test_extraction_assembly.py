@@ -155,3 +155,62 @@ def test_assembly_clears_poison_gvw_when_refine_returns_none(monkeypatch):
     result = assemble_extraction_result(ctx, processor)
 
     assert result["vehicles"][0]["gvw"] is None
+
+
+def test_coi_summary_memo_gets_gl_flat_repairs_without_coverage_rows():
+    ctx = ExtractionContext(file_bytes=b"%PDF", file_hash="hash")
+    ctx.classification = {
+        "document_type": "memorandum",
+        "policy_type": "commercial_auto",
+        "confidence": "high",
+    }
+    ctx.usage_metadata["policy_data_source"] = "coi_summary"
+    ctx.extracted_data = {
+        "policy": {"policy_number": "9300217157"},
+        "vehicles": [],
+        "coverages": [],
+        "drivers": [],
+        "coi_summary": {
+            "policies": [
+                {
+                    "policy_number": "9300217157",
+                    "policy_type": "commercial_auto",
+                    "limits": {},
+                }
+            ]
+        },
+    }
+    processor = StubPdfProcessor(
+        [
+            (
+                "MEMORANDUM OF INSURANCE Schedule of Commercial General Liability "
+                "MOTOR TRUCK GENERAL LIABILITYEach Occurrence Limit   -  Damage "
+                "to Premises Rented To You Limit   -  Medical Expense Limit "
+                "$1,000,000$100,000 per occurrence$5,000 per person "
+                "General Aggregate LimitPersonal and Advertising Injury Limit"
+                "Product/completed Operations Aggregate Limit "
+                "$2,000,000 aggregate aggregate$1,000,000"
+                "$2,000,000 aggregate aggregateCARGO COVERAGE"
+            )
+        ]
+    )
+
+    result = assemble_extraction_result(ctx, processor)
+
+    assert result["policy"]["gl_occurrence_limit"] == "$1,000,000"
+    assert result["policy"]["gl_general_aggregate"] == "$2,000,000"
+    assert result["policy"]["gl_products_completed_operations_aggregate"] == "$2,000,000"
+    assert result["coverages"] == []
+    limits = result["coi_summary"]["policies"][0]["limits"]
+    assert limits["gl_occurrence_limit"] == "$1,000,000"
+    assert limits["gl_general_aggregate"] == "$2,000,000"
+    assert limits["gl_products_completed_operations_aggregate"] == "$2,000,000"
+    audit_fields = [
+        row["field"]
+        for row in result["extraction_audit"]["general_liability_text_limits"]
+    ]
+    assert audit_fields == [
+        "gl_occurrence_limit",
+        "gl_general_aggregate",
+        "gl_products_completed_operations_aggregate",
+    ]

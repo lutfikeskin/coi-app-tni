@@ -41,3 +41,33 @@ def test_progressive_cgl_section_yields_flat_general_liability_limits():
         "gl_occurrence_limit",
         "gl_general_aggregate",
     ]
+
+
+def test_memo_schedule_cgl_collapsed_text_yields_aggregate_limits():
+    processor = StubPdfProcessor(
+        [
+            (
+                "MEMORANDUM OF INSURANCE COMMERCIAL AUTOMOBILE LIABILITY "
+                "Schedule of Commercial General Liability MOTOR TRUCK GENERAL LIABILITY"
+                "Each Occurrence Limit   -  Damage to Premises Rented To You Limit   "
+                "-  Medical Expense Limit $1,000,000$100,000 per occurrence"
+                "$5,000 per person General Aggregate Limit"
+                "Personal and Advertising Injury Limit"
+                "Product/completed Operations Aggregate Limit "
+                "$2,000,000 aggregate aggregate$1,000,000"
+                "$2,000,000 aggregate aggregate"
+                "CARGO COVERAGE Motor Truck Cargo Coverage$100k/$1000 deductible"
+            )
+        ]
+    )
+
+    limits = extract_general_liability_flat_limits(processor, "commercial_auto")
+
+    assert limits["gl_occurrence_limit"] == "$1,000,000"
+    assert limits["gl_general_aggregate"] == "$2,000,000"
+    assert limits["gl_products_completed_operations_aggregate"] == "$2,000,000"
+    assert [row["field"] for row in limits["_audit"]] == [
+        "gl_occurrence_limit",
+        "gl_general_aggregate",
+        "gl_products_completed_operations_aggregate",
+    ]
