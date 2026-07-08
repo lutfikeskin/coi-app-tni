@@ -20,6 +20,7 @@ if str(ROOT) not in sys.path:
 
 from core.database import Vehicle, init_db  # noqa: E402
 from utils.vehicle_display import map_legacy_vehicle_type, normalize_vehicle_record  # noqa: E402
+from utils.vehicle_utils import parse_gvw_pounds  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
 
 
@@ -61,6 +62,12 @@ def normalize_vehicle(v: Vehicle, apply: bool, *, skip_nhtsa: bool = False) -> d
     }
 
 
+def _has_unsane_gvw(gvw: int | None) -> bool:
+    if gvw is None:
+        return False
+    return parse_gvw_pounds(gvw) != gvw
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", default="insurance_data.db", help="SQLite database path")
@@ -71,6 +78,11 @@ def main() -> int:
         help="Skip NHTSA VIN decode; use WMI/keyword normalization only",
     )
     parser.add_argument("--json", action="store_true", help="Emit machine-readable report")
+    parser.add_argument(
+        "--overflow-gvw-only",
+        action="store_true",
+        help="Only normalize vehicles with out-of-range GVW (legacy overflow rows)",
+    )
     args = parser.parse_args()
 
     engine = init_db(args.db)
@@ -80,6 +92,8 @@ def main() -> int:
     rows = []
     try:
         vehicles = session.query(Vehicle).all()
+        if args.overflow_gvw_only:
+            vehicles = [v for v in vehicles if _has_unsane_gvw(v.gvw)]
         for v in vehicles:
             rows.append(normalize_vehicle(v, apply=args.apply, skip_nhtsa=args.skip_nhtsa))
         if args.apply:

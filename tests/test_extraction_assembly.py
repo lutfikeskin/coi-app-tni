@@ -110,3 +110,48 @@ def test_assembly_repairs_progressive_candidates(monkeypatch):
         "RENTAL",
     }
     assert all(row["status"] == "applied" for row in audit)
+
+
+def test_assembly_clears_poison_gvw_when_refine_returns_none(monkeypatch):
+    def fake_refine_vehicle_type(**kwargs):
+        return {
+            "final_type": "Cargo Van",
+            "make": kwargs.get("make"),
+            "model": kwargs.get("model"),
+            "vin": kwargs.get("vin"),
+            "chassis": None,
+            "body": None,
+            "gvw": None,
+        }
+
+    monkeypatch.setattr(
+        "modules.extraction.extraction_assembly.refine_vehicle_type",
+        fake_refine_vehicle_type,
+    )
+    ctx = ExtractionContext(file_bytes=b"%PDF", file_hash="hash")
+    ctx.classification = {
+        "document_type": "memorandum",
+        "policy_type": "commercial_auto",
+        "confidence": "high",
+    }
+    ctx.usage_metadata["policy_data_source"] = "coi_summary"
+    ctx.extracted_data = {
+        "policy": {},
+        "vehicles": [
+            {
+                "year": 2020,
+                "make": "RAM",
+                "model": "PROMASTER 3500",
+                "vin": "3C6URVJG1LE140982",
+                "type": "Straight Truck",
+                "gvw": 290011000040824536,
+            }
+        ],
+        "coverages": [],
+        "drivers": [],
+    }
+    processor = StubPdfProcessor([""])
+
+    result = assemble_extraction_result(ctx, processor)
+
+    assert result["vehicles"][0]["gvw"] is None

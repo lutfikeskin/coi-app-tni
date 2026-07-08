@@ -7,6 +7,7 @@ from typing import Any
 
 from core.display_format import format_coverage_limit, format_deductible
 from utils.vehicle_display import format_vehicle_label
+from utils.vehicle_utils import parse_gvw_pounds, parse_vehicle_year
 
 COLLECTION_FIELDS = frozenset(
     {"vehicles", "coverages", "drivers", "additional_interests"}
@@ -126,10 +127,10 @@ def format_vehicle_sig(sig: tuple | list) -> str:
     vin, year, make, model, gvw, vtype, chassis, body = _pad_sig(sig, 8)
     vehicle = {
         "vin": vin or None,
-        "year": _parse_int(year) or year or None,
+        "year": parse_vehicle_year(year) or year or None,
         "make": make or None,
         "model": model or None,
-        "gvw": _parse_int(gvw) or gvw or None,
+        "gvw": parse_gvw_pounds(gvw) or gvw or None,
         "type": vtype or None,
         "vehicle_type": vtype or None,
         "chassis": chassis or None,
