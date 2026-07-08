@@ -4,6 +4,7 @@ from core.application.protocols import PolicyUpdatePort
 from core.constants import POLICY_TYPES, STATUS_OPTIONS, CONFIDENCE_OPTIONS, VEHICLE_TYPES, INTEREST_TYPES, VIN_REGEX
 from core.display_format import format_coverage_limit, format_deductible
 from core.policy_limits import format_policy_limits, resolve_policy_limits
+from utils.vehicle_utils import sanitize_vehicle_editor_rows
 
 
 @st.dialog("✏️ Edit Policy Details", width="large")
@@ -138,7 +139,19 @@ def edit_policy_dialog(policy, service: PolicyUpdatePort):
             st.dataframe(df, hide_index=True, width="stretch")
     with tab_vehs:
         st.subheader("Manage Vehicles")
-        v_data = [{"year": v.year, "make": v.make, "model": v.model, "vin": v.vin, "type": v.vehicle_type, "gvw": v.gvw, "chassis": v.chassis, "body": v.body} for v in policy.vehicles]
+        v_data = sanitize_vehicle_editor_rows([
+            {
+                "year": v.year,
+                "make": v.make,
+                "model": v.model,
+                "vin": v.vin,
+                "type": v.vehicle_type,
+                "gvw": v.gvw,
+                "chassis": v.chassis,
+                "body": v.body,
+            }
+            for v in policy.vehicles
+        ])
         v_df = pd.DataFrame(v_data)
         if v_df.empty: v_df = pd.DataFrame(columns=["year", "make", "model", "vin", "type", "gvw", "chassis", "body"])
         

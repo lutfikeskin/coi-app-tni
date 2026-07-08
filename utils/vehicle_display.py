@@ -69,8 +69,7 @@ def normalize_vehicle_record(vehicle: dict, *, skip_nhtsa: bool = False) -> dict
         out["chassis"] = refined["chassis"]
     if refined.get("body"):
         out["body"] = refined["body"]
-    if refined.get("gvw"):
-        out["gvw"] = refined["gvw"]
+    out["gvw"] = refined.get("gvw")
     return out
 
 

@@ -128,6 +128,100 @@ def clear_vin_decode_cache():
     """Clear the in-memory NHTSA decode cache."""
     _decode_vin_nhtsa_cached.cache_clear()
 
+
+_GVW_MIN_LBS = 500
+_GVW_MAX_LBS = 100_000
+_GVWR_RANGE_LB_RE = re.compile(
+    r"([\d,]+)\s*-\s*([\d,]+)\s*lb",
+    re.IGNORECASE,
+)
+_GVWR_SINGLE_LB_RE = re.compile(
+    r"([\d,]+)\s*lb",
+    re.IGNORECASE,
+)
+
+
+def _coerce_bounded_int(value, *, min_val: int, max_val: int) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        parsed = value
+    elif isinstance(value, float):
+        if value != value:  # NaN
+            return None
+        parsed = int(value)
+    else:
+        text = str(value).strip()
+        if not text or text.upper() in NULLISH_VIN_VALUES:
+            return None
+        digits_only = re.sub(r"[^\d]", "", text)
+        if not digits_only:
+            return None
+        try:
+            parsed = int(digits_only)
+        except (ValueError, OverflowError):
+            return None
+    if min_val <= parsed <= max_val:
+        return parsed
+    return None
+
+
+def _coerce_gvw_int(value) -> int | None:
+    return _coerce_bounded_int(value, min_val=_GVW_MIN_LBS, max_val=_GVW_MAX_LBS)
+
+
+def parse_gvw_pounds(value) -> int | None:
+    """Parse GVW/GVWR text into a sane pound value for storage and UI editors."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return _coerce_gvw_int(value)
+
+    text = str(value).strip()
+    if not text or text.upper() in NULLISH_VIN_VALUES:
+        return None
+
+    range_match = _GVWR_RANGE_LB_RE.search(text)
+    if range_match:
+        return _coerce_gvw_int(range_match.group(1))
+
+    single_match = _GVWR_SINGLE_LB_RE.search(text)
+    if single_match:
+        return _coerce_gvw_int(single_match.group(1))
+
+    return _coerce_gvw_int(text)
+
+
+_VEHICLE_YEAR_MIN = 1900
+_VEHICLE_YEAR_MAX = 2030
+
+
+def parse_vehicle_year(value) -> int | None:
+    """Parse a model year into a sane integer for storage and UI editors."""
+    return _coerce_bounded_int(
+        value,
+        min_val=_VEHICLE_YEAR_MIN,
+        max_val=_VEHICLE_YEAR_MAX,
+    )
+
+
+def sanitize_vehicle_editor_rows(rows: list) -> list:
+    """Normalize vehicle numeric fields before Streamlit/pyarrow data editors."""
+    out = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        cleaned = dict(row)
+        cleaned["gvw"] = parse_gvw_pounds(cleaned.get("gvw"))
+        cleaned["year"] = parse_vehicle_year(cleaned.get("year"))
+        out.append(cleaned)
+    return out
+
+
 def _vehicle_value(vehicle, field):
     if isinstance(vehicle, dict):
         return vehicle.get(field)
@@ -180,13 +274,7 @@ def refine_vehicle_type(year, make, model, vin, extracted_type=None, extracted_c
     extracted_chassis = str(extracted_chassis) if extracted_chassis else ""
     extracted_body = str(extracted_body) if extracted_body else ""
     
-    # Parse GVW to int
-    gvw_int = 0
-    if gvw:
-        try:
-            gvw_int = int(re.sub(r'[^\d]', '', str(gvw)))
-        except (ValueError, TypeError):
-            gvw_int = 0
+    gvw_int = parse_gvw_pounds(gvw) or 0
     
     # --- 0a. Try NHTSA Decoding (The Gold Standard) ---
     nhtsa_data = None if skip_nhtsa or not normalized_vin else decode_vin_nhtsa(normalized_vin)
@@ -204,13 +292,9 @@ def refine_vehicle_type(year, make, model, vin, extracted_type=None, extracted_c
         # Inject NHTSA Body Class into our text search for downstream logic
         extracted_type += f" {n_body_class}"
         
-        # Try to get GVWR from NHTSA
-        gvwr_str = nhtsa_data.get('Gross Vehicle Weight Rating From', '')
-        if gvwr_str:
-            try:
-                nhtsa_gvwr = int(re.sub(r'[^\d]', '', gvwr_str))
-            except (ValueError, TypeError):
-                pass
+        nhtsa_gvwr = parse_gvw_pounds(
+            nhtsa_data.get("Gross Vehicle Weight Rating From", "")
+        ) or 0
 
     # Use the best GVW we have
     effective_gvw = max(gvw_int, nhtsa_gvwr)

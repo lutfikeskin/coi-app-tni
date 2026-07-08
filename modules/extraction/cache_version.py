@@ -39,6 +39,7 @@ _ASSEMBLY_HASH_FILES = (
     _REPO_ROOT / "core" / "coverage_normalization.py",
     _REPO_ROOT / "core" / "policy_limits.py",
     _REPO_ROOT / "core" / "extraction_canonical.py",
+    _REPO_ROOT / "utils" / "vehicle_utils.py",
 )
 
 

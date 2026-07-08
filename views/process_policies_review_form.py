@@ -16,6 +16,7 @@ from core.database import Customer, get_session
 from core.insured_entity import is_organization_name
 from core.policy_limits import format_policy_limits, resolve_limits_from_coverages
 from utils.naic_utils import resolve_review_naic
+from utils.vehicle_utils import sanitize_vehicle_editor_rows
 from views.process_policies_endorsement import render_endorsement_review
 from views.process_policies_review import _carrier_display, _review_button_labels, get_source_help
 from views.process_policies_review_duplicate import _render_duplicate_preview
@@ -325,7 +326,7 @@ def render_review_form_column(app_runtime, current_item, fname) -> None:
 
     if show_vehicle_tab:
         with tab_views["vehicles"]:
-            v_df = pd.DataFrame(v_data)
+            v_df = pd.DataFrame(sanitize_vehicle_editor_rows(v_data))
             for col in ["year", "make", "model", "vin", "type", "gvw"]:
                 if col not in v_df.columns: v_df[col] = None
 

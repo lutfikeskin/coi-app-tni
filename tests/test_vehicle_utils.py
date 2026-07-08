@@ -167,6 +167,74 @@ def test_refine_vehicle_type_uses_nhtsa_backfill_and_gvwr(monkeypatch):
     assert refined["final_type"] == "Straight Truck"
 
 
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("14,001 lb", 14001),
+        ("Class 2H: 9,001 - 10,000 lb (4,082 - 4,536 kg)", 9001),
+        ("Class 6: 19,501 - 26,000 lb (8,845 - 11,794 kg)", 19501),
+        ("290011000040824536", None),
+        (None, None),
+    ],
+)
+def test_parse_gvw_pounds_handles_nhtsa_ranges(raw, expected):
+    assert vehicle_utils.parse_gvw_pounds(raw) == expected
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        (2020, 2020),
+        ("2021", 2021),
+        (1899, None),
+        (2031, None),
+        ("290011000040824536", None),
+        (None, None),
+    ],
+)
+def test_parse_vehicle_year(raw, expected):
+    assert vehicle_utils.parse_vehicle_year(raw) == expected
+
+
+def test_sanitize_vehicle_editor_rows_clears_overflow_gvw():
+    rows = vehicle_utils.sanitize_vehicle_editor_rows(
+        [
+            {
+                "year": 2020,
+                "make": "RAM",
+                "model": "PROMASTER 3500",
+                "vin": "3C6URVJG1LE140982",
+                "gvw": 290011000040824536,
+            }
+        ]
+    )
+    assert rows[0]["gvw"] is None
+    assert rows[0]["year"] == 2020
+
+
+def test_refine_vehicle_type_parses_nhtsa_gvwr_range_without_concatenating_digits(monkeypatch):
+    monkeypatch.setattr(
+        vehicle_utils,
+        "decode_vin_nhtsa",
+        lambda vin: {
+            "Make": "RAM",
+            "Model": "ProMaster 3500",
+            "Body Class": "Cargo Van",
+            "Gross Vehicle Weight Rating From": "Class 2H: 9,001 - 10,000 lb (4,082 - 4,536 kg)",
+        },
+    )
+
+    refined = vehicle_utils.refine_vehicle_type(
+        year=2020,
+        make="RAM",
+        model="PROMASTER 3500",
+        vin=VALID_VIN,
+    )
+
+    assert refined["gvw"] == 9001
+    assert refined["final_type"] == "Cargo Van"
+
+
 def test_refine_vehicle_type_skip_nhtsa_keeps_keyword_fallback(monkeypatch):
     monkeypatch.setattr(
         vehicle_utils,

@@ -123,8 +123,7 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
         v["vin"] = refined["vin"]
         v["chassis"] = refined.get("chassis") or v.get("chassis")
         v["body"] = refined.get("body") or v.get("body")
-        if refined.get("gvw"):
-            v["gvw"] = refined["gvw"]
+        v["gvw"] = refined.get("gvw")
         final["vehicles"].append(v)
 
     raw_covs = clean_coverage_zeros(ctx.extracted_data.get("coverages", []))
