@@ -1690,5 +1690,140 @@
         "state": "TX",
         "zip": "75035",
         "email": ""
+    },
+    {
+        "name": "Marwah Kadhim Hasan Alfatla",
+        "full_address": "10203 PERIDOT COVE ,\nHOUSTON, TX 77095",
+        "address": "10203 PERIDOT COVE ,",
+        "city": "HOUSTON",
+        "state": "TX",
+        "zip": "77095",
+        "email": ""
+    },
+    {
+        "name": "Fast Exact",
+        "full_address": "PO BOX 2154\nSAN FRANCISCO, CA 94083",
+        "address": "PO BOX 2154",
+        "city": "SAN FRANCISCO",
+        "state": "CA",
+        "zip": "94083",
+        "email": "kimberly@fastexact.com"
+    },
+    {
+        "name": "VICTORYEXPRESS LLC",
+        "full_address": "PO BOX 391\nBLACKVILLE, SC 29817",
+        "address": "PO BOX 391",
+        "city": "BLACKVILLE",
+        "state": "SC",
+        "zip": "29817",
+        "email": ""
+    },
+    {
+        "name": "FIRST TEAM TRUCKING LLC DBA Green Oaks Trans",
+        "full_address": "3428 HWY 46\nINDIAN MOUND, TN 37079",
+        "address": "3428 HWY 46",
+        "city": "INDIAN MOUND",
+        "state": "TN",
+        "zip": "37079",
+        "email": ""
+    },
+    {
+        "name": "Knight Ryder Expedited Shipping LLC",
+        "full_address": "42 Lincoln St\nSmithfield, RI 02917",
+        "address": "42 Lincoln St",
+        "city": "Smithfield",
+        "state": "RI",
+        "zip": "02917",
+        "email": ""
+    },
+    {
+        "name": "BM FLEX LLC",
+        "full_address": "416 Michigan Street, Suite 1\nStorm Lake, IA 50588",
+        "address": "416 Michigan Street, Suite 1",
+        "city": "Storm Lake",
+        "state": "IA",
+        "zip": "50588",
+        "email": ""
+    },
+    {
+        "name": "Ray Cargo Corp",
+        "full_address": "89 Kings Way\nLebanon, OH 45036",
+        "address": "89 Kings Way",
+        "city": "Lebanon",
+        "state": "OH",
+        "zip": "45036",
+        "email": ""
+    },
+    {
+        "name": "Rayza LLC",
+        "full_address": "233 Donahue, St\nCincinnati, OH 45219",
+        "address": "233 Donahue, St",
+        "city": "Cincinnati",
+        "state": "OH",
+        "zip": "45219",
+        "email": "hr2@rayzacorp.com"
+    },
+    {
+        "name": "Beldon LLC",
+        "full_address": "2749 Jack Rd\nCincinnati,, OH 45219",
+        "address": "2749 Jack Rd",
+        "city": "Cincinnati,",
+        "state": "OH",
+        "zip": "45219",
+        "email": ""
+    },
+    {
+        "name": "Omrani Cargo Corp",
+        "full_address": "8581 Mason Montgomery Rd Suite 3\nMason,, OH 45040",
+        "address": "8581 Mason Montgomery Rd Suite 3",
+        "city": "Mason,",
+        "state": "OH",
+        "zip": "45040",
+        "email": ""
+    },
+    {
+        "name": "EVA Auto Transport LLC",
+        "full_address": "7280 NW 87th Terrace Unit C210\nKansas City, MO 64153",
+        "address": "7280 NW 87th Terrace Unit C210",
+        "city": "Kansas City",
+        "state": "MO",
+        "zip": "64153",
+        "email": ""
+    },
+    {
+        "name": "ACTION EXPRESS INC/ DBA ACEX",
+        "full_address": "10794 Mayfield Rd\nChardon,, OH 44024",
+        "address": "10794 Mayfield Rd",
+        "city": "Chardon,",
+        "state": "OH",
+        "zip": "44024",
+        "email": ""
+    },
+    {
+        "name": "RAPID RUNNER TRANS INC",
+        "full_address": "9732 Morefield RD,\nPhiladelphia,, PA 19115",
+        "address": "9732 Morefield RD,",
+        "city": "Philadelphia,",
+        "state": "PA",
+        "zip": "19115",
+        "email": ""
+    },
+    {
+        "name": "Logistics One LLC",
+        "full_address": "1539 Cliff Creek Dr\nAllen,, TX 75002",
+        "address": "1539 Cliff Creek Dr",
+        "city": "Allen,",
+        "state": "TX",
+        "zip": "75002",
+        "email": "manager@logistixone.net"
+    },
+    {
+        "name": "LALI Transport LLC",
+        "full_address": "59 FERN DR\nMOUNTAIN TOP, PA 18707",
+        "address": "59 FERN DR",
+        "city": "MOUNTAIN TOP",
+        "state": "PA",
+        "zip": "18707",
+        "email": ""
     }
 ]
