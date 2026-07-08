@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from core.application.policy_service_support import clean_limit_text, clean_text, merge_coi_policy_rows
+from core.policy_limits import has_general_liability_from_flat
 from modules.extraction.coverage_backfill import synthesize_missing_coverages
 
 
@@ -80,11 +81,15 @@ def build_coi_summary_extraction_payload(
             "policy_type": merged_row.get("policy_type")
             or extraction_result.get("classification", {}).get("policy_type")
             or "unknown",
-            "has_general_liability": bool(
-                clean_limit_text(limits.get("general_liability_limit"))
-                or clean_limit_text(limits.get("gl_occurrence_limit"))
-                or clean_limit_text(limits.get("gl_general_aggregate"))
-                or clean_limit_text(limits.get("gl_products_completed_operations_aggregate"))
+            "has_general_liability": (
+                has_general_liability_from_flat({
+                    "general_liability_limit": clean_limit_text(limits.get("general_liability_limit")),
+                    "gl_occurrence_limit": clean_limit_text(limits.get("gl_occurrence_limit")),
+                    "gl_general_aggregate": clean_limit_text(limits.get("gl_general_aggregate")),
+                    "gl_products_completed_operations_aggregate": clean_limit_text(
+                        limits.get("gl_products_completed_operations_aggregate")
+                    ),
+                })
                 or "general" in str(merged_row.get("policy_type") or "").lower()
             ),
             "has_auto_liability": bool(

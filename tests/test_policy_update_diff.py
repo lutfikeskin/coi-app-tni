@@ -114,3 +114,77 @@ def test_preview_update_from_extraction_resolves_naic_for_insurer_change(mock_db
     assert naic_changes[0]["new_value"] == "11770"
     mock_db_session.refresh(policy)
     assert policy.naic_number == "12345"
+
+
+def test_rebber_memo_gl_limits_visible_on_reextract(mock_db_session):
+    """Pre-remediation DB without GL rows should surface GL limit diffs on re-extract."""
+    policy = Policy(
+        policy_number="9300217157",
+        carrier_name="GEICO Marine Insurance Company",
+        insured_name="REBBER UNITED GROUP LLC",
+        policy_type="commercial_auto",
+    )
+    policy.coverages.append(
+        Coverage(
+            coverage_code="AUTO_LIAB_CSL",
+            family="auto_liability",
+            combined_single_limit=1000000,
+        )
+    )
+    policy.coverages.append(
+        Coverage(
+            coverage_code="CARGO_LEGAL_LIAB",
+            family="cargo",
+            per_occurrence=100000,
+            deductible=1000,
+        )
+    )
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+
+    preview = PolicyService(mock_db_session).preview_update_from_extraction(
+        policy,
+        {
+            "classification": {
+                "document_type": "memorandum",
+                "policy_type": "commercial_auto",
+            },
+            "policy": {
+                "policy_number": "9300217157",
+                "carrier_name": "GEICO Marine Insurance Company",
+                "insured_name": "REBBER UNITED GROUP LLC",
+                "gl_occurrence_limit": "$1,000,000",
+                "gl_general_aggregate": "$2,000,000",
+                "gl_products_completed_operations_aggregate": "$2,000,000",
+                "liability_limit": "$1,000,000",
+                "cargo_limit": "$100,000",
+                "cargo_deductible": "$1,000",
+            },
+            "vehicles": [],
+            "drivers": [],
+            "coverages": [],
+            "additional_interests": [],
+        },
+    )
+
+    changed_fields = {change["field"] for change in preview["changes"]}
+    assert preview["is_changed"] is True
+    assert {
+        "gl_occurrence_limit",
+        "gl_general_aggregate",
+        "gl_products_completed_operations_aggregate",
+    }.issubset(changed_fields)
+    gl_changes = {
+        change["field"]: change
+        for change in preview["changes"]
+        if change["field"] in {
+            "gl_occurrence_limit",
+            "gl_general_aggregate",
+            "gl_products_completed_operations_aggregate",
+        }
+    }
+    assert gl_changes["gl_occurrence_limit"]["old_value"] == "—"
+    assert gl_changes["gl_occurrence_limit"]["new_value"] == "$1,000,000"
+    assert gl_changes["gl_general_aggregate"]["new_value"] == "$2,000,000"
+    assert gl_changes["gl_products_completed_operations_aggregate"]["new_value"] == "$2,000,000"
+    assert preview["collection_changes"]["coverages"] is True

@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import json
 
-from core.policy_limits import COVERAGE_FLAG_POLICY_KEYS, FLAT_LIMIT_POLICY_KEYS
+from core.policy_limits import (
+    COVERAGE_FLAG_POLICY_KEYS,
+    FLAT_LIMIT_POLICY_KEYS,
+    derive_legacy_gl_flat_fields,
+    overlay_coi_policy_row,
+)
 from modules.extraction.coverage_backfill import apply_flat_limit_edits
 
 ACCOUNT_TYPE_BY_POLICY = {
@@ -24,20 +29,36 @@ EXISTING_POLICY_STATUSES = frozenset({
 })
 
 
-def _derive_legacy_gl_flat_fields(policy: dict) -> None:
-    """Copy canonical gl_* flat fields into legacy keys when absent."""
-    gl_occurrence = (policy.get("gl_occurrence_limit") or "").strip()
-    if gl_occurrence and not (policy.get("general_liability_limit") or "").strip():
-        policy["general_liability_limit"] = gl_occurrence
-    gl_aggregate = (policy.get("gl_general_aggregate") or "").strip()
-    if gl_aggregate and not (policy.get("general_liability_aggregate") or "").strip():
-        policy["general_liability_aggregate"] = gl_aggregate
+def overlay_coi_summary_limits_into_policy(extraction_result: dict) -> None:
+    """Merge matched coi_summary row limits into policy before reconcile."""
+    if extraction_result.get("policy_data_source") != "coi_summary":
+        return
+    summary = extraction_result.get("coi_summary") or {}
+    policies = [row for row in (summary.get("policies") or []) if isinstance(row, dict)]
+    if not policies:
+        return
+    policy = extraction_result.setdefault("policy", {})
+    policy_number = str(policy.get("policy_number") or "").strip()
+    selected = None
+    if policy_number:
+        matches = [
+            row
+            for row in policies
+            if str(row.get("policy_number") or "").strip() == policy_number
+        ]
+        if len(matches) == 1:
+            selected = matches[0]
+    if selected is None and len(policies) == 1:
+        selected = policies[0]
+    if selected is None:
+        return
+    extraction_result["policy"] = overlay_coi_policy_row(policy, selected)
 
 
 def reconcile_flat_limits_into_coverages(extraction_result: dict) -> None:
     """Merge editable flat limit fields into coverages[]; strip non-authoritative flags."""
     policy = extraction_result.setdefault("policy", {})
-    _derive_legacy_gl_flat_fields(policy)
+    derive_legacy_gl_flat_fields(policy)
     classification = extraction_result.get("classification") or {}
     flat = {key: policy.get(key) for key in FLAT_LIMIT_POLICY_KEYS}
     policy_type = policy.get("policy_type") or classification.get("policy_type")

@@ -47,6 +47,18 @@ FIELD_LABELS: dict[str, str] = {
     "account_type": "Account type",
     "document_type": "Document type",
     "status": "Status",
+    "liability_limit": "Auto liability limit",
+    "general_liability_limit": "General liability limit",
+    "gl_occurrence_limit": "GL each occurrence",
+    "gl_general_aggregate": "GL general aggregate",
+    "gl_products_completed_operations_aggregate": "GL products/completed ops aggregate",
+    "cargo_limit": "Cargo limit",
+    "cargo_deductible": "Cargo deductible",
+    "um_uim_limit": "UM/UIM limit",
+    "med_pay_limit": "Med pay limit",
+    "pip_limit": "PIP limit",
+    "comp_deductible": "Comp deductible",
+    "coll_deductible": "Coll deductible",
 }
 
 COLLECTION_LABELS: dict[str, str] = {

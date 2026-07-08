@@ -14,7 +14,12 @@ from core.constants import INTEREST_TYPES, VEHICLE_TYPES, VIN_REGEX
 from core.customer_resolver import CustomerResolver
 from core.database import Customer, get_session
 from core.insured_entity import is_organization_name
-from core.policy_limits import format_policy_limits, resolve_limits_from_coverages
+from core.policy_limits import (
+    format_policy_limits,
+    has_general_liability_from_flat,
+    overlay_coi_policy_row,
+    resolve_limits_from_coverages,
+)
 from utils.naic_utils import resolve_review_naic
 from utils.vehicle_utils import sanitize_vehicle_editor_rows
 from views.process_policies_endorsement import render_endorsement_review
@@ -150,25 +155,7 @@ def render_review_form_column(app_runtime, current_item, fname) -> None:
                 key=f"coi_policy_pick_{fname}",
             )
             selected_row = coi_policies[selected_policy_idx] if selected_policy_idx < len(coi_policies) else {}
-            selected_limits = selected_row.get("limits") if isinstance(selected_row.get("limits"), dict) else {}
-            p = {
-                **p,
-                "carrier_name": selected_row.get("carrier_name"),
-                "underwriter_name": selected_row.get("underwriter_name"),
-                "naic_number": selected_row.get("naic_number"),
-                "policy_number": selected_row.get("policy_number"),
-                "effective_date": selected_row.get("effective_date"),
-                "expiration_date": selected_row.get("expiration_date"),
-                "liability_limit": selected_limits.get("liability_limit"),
-                "general_liability_limit": selected_limits.get("general_liability_limit"),
-                "cargo_limit": selected_limits.get("cargo_limit"),
-                "cargo_deductible": selected_limits.get("cargo_deductible"),
-                "um_uim_limit": selected_limits.get("um_uim_limit"),
-                "med_pay_limit": selected_limits.get("med_pay_limit"),
-                "pip_limit": selected_limits.get("pip_limit"),
-                "comp_deductible": selected_limits.get("comp_deductible"),
-                "coll_deductible": selected_limits.get("coll_deductible"),
-            }
+            p = overlay_coi_policy_row(p, selected_row)
 
     variant_status = current_item["data"].get("variant_status")
     if variant_status == "new_carrier":
@@ -275,6 +262,16 @@ def render_review_form_column(app_runtime, current_item, fname) -> None:
     limit_display = format_policy_limits(
         resolve_limits_from_coverages(current_item["data"].get("coverages", []))
     )
+    if not current_item["data"].get("coverages"):
+        limit_display = {
+            **limit_display,
+            "has_general_liability": has_general_liability_from_flat(p),
+            "has_auto_liability": bool(
+                limit_display.get("has_auto_liability")
+                or str(p.get("liability_limit") or "").strip()
+                or "auto" in str(p.get("policy_type") or classification.get("policy_type") or "").lower()
+            ),
+        }
     st.divider()
     limit_values = render_limit_fields(
         p=p,

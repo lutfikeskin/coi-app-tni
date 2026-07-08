@@ -27,14 +27,7 @@ from .coverage_text_candidates import (
     apply_coverage_text_candidates,
     extract_coverage_text_candidates,
 )
-from .gl_flat_limits import extract_general_liability_flat_limits
-
-
-_GL_FLAT_REPAIR_FIELDS = (
-    "gl_occurrence_limit",
-    "gl_general_aggregate",
-    "gl_products_completed_operations_aggregate",
-)
+from .gl_flat_limits import apply_gl_flat_repairs
 
 
 def apply_auto_liability_rules(coverages, policy_type):
@@ -81,60 +74,6 @@ def compute_summaries(final):
     final["policy"]["has_full_collision"] = any(
         c.get("family") == "physical_damage" for c in covs
     )
-
-
-def _clean_policy_number(value) -> str:
-    return str(value or "").strip().lower()
-
-
-def _copy_gl_repair_fields(target: dict, repairs: dict) -> None:
-    for key in _GL_FLAT_REPAIR_FIELDS:
-        value = repairs.get(key)
-        if value and not target.get(key):
-            target[key] = value
-    occurrence = repairs.get("gl_occurrence_limit")
-    if occurrence and not target.get("general_liability_limit"):
-        target["general_liability_limit"] = occurrence
-    aggregate = repairs.get("gl_general_aggregate")
-    if aggregate and not target.get("general_liability_aggregate"):
-        target["general_liability_aggregate"] = aggregate
-
-
-def _merge_gl_repairs_into_coi_summary(final: dict, repairs: dict) -> None:
-    summary = final.get("coi_summary")
-    if not isinstance(summary, dict):
-        return
-    policies = [row for row in (summary.get("policies") or []) if isinstance(row, dict)]
-    if not policies:
-        return
-
-    target_rows: list[dict] = []
-    policy_number = _clean_policy_number(final.get("policy", {}).get("policy_number"))
-    if policy_number:
-        target_rows = [
-            row
-            for row in policies
-            if _clean_policy_number(row.get("policy_number")) == policy_number
-        ]
-    if not target_rows and len(policies) == 1:
-        target_rows = [policies[0]]
-    if not target_rows:
-        final.setdefault("extraction_audit", {}).setdefault(
-            "general_liability_text_limits", []
-        ).append({
-            "field": "coi_summary_policy_limits",
-            "status": "skipped",
-            "reason": "ambiguous_policy_rows",
-            "policy_row_count": len(policies),
-        })
-        return
-
-    for row in target_rows:
-        limits = row.get("limits")
-        if not isinstance(limits, dict):
-            limits = {}
-            row["limits"] = limits
-        _copy_gl_repair_fields(limits, repairs)
 
 
 def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) -> dict:
@@ -233,17 +172,12 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
     if ctx.usage_metadata.get("policy_data_source") != "coi_summary":
         compute_summaries(final)
 
-    gl_repairs = extract_general_liability_flat_limits(
+    apply_gl_flat_repairs(
+        final,
         processor,
         ctx.policy_type,
+        policy_data_source=ctx.usage_metadata.get("policy_data_source") or "full_policy",
     )
-    gl_audit = gl_repairs.pop("_audit", None)
-    if gl_audit:
-        final["extraction_audit"]["general_liability_text_limits"] = gl_audit
-    if gl_repairs:
-        _copy_gl_repair_fields(final["policy"], gl_repairs)
-        if ctx.usage_metadata.get("policy_data_source") == "coi_summary":
-            _merge_gl_repairs_into_coi_summary(final, gl_repairs)
 
     # Safety net: when the LLM under-reports `coverages[]` but flat policy
     # fields are populated (own LLM output OR derived by compute_summaries),

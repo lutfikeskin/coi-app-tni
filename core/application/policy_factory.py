@@ -9,6 +9,7 @@ import pandas as pd
 from core.application.policy_normalization import (
     ACCOUNT_TYPE_BY_POLICY,
     build_extraction_extras_json,
+    overlay_coi_summary_limits_into_policy,
     reconcile_flat_limits_into_coverages,
 )
 from core.application.policy_service_support import extract_field_confidences
@@ -38,6 +39,7 @@ def normalize_policy_data(extraction_result: dict) -> dict:
         (extraction_result.get("audits") or {}).get("premium", {}).get("flag")
     )
     apply_extraction_premium_metadata(policy_data)
+    overlay_coi_summary_limits_into_policy(extraction_result)
     normalized = {
         "policy": policy_data,
         "vehicles": extraction_result.get("vehicles", []),

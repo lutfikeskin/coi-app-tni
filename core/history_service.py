@@ -1,6 +1,10 @@
 from datetime import datetime
-from sqlalchemy.orm import Session
+
 from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from core.policy_limits import build_limit_field_diff_changes
+
 from .database import Policy
 from .history_model import PolicyHistory
 
@@ -246,6 +250,11 @@ class HistoryService:
                     "old_value": str(old_ex)[:500] if old_ex else "",
                     "new_value": str(new_ex)[:500] if new_ex else "",
                 })
+
+        existing_fields = {change["field"] for change in changes}
+        for limit_change in build_limit_field_diff_changes(policy, new_data):
+            if limit_change["field"] not in existing_fields:
+                changes.append(limit_change)
 
         return len(changes) > 0, changes, collection_changes
 

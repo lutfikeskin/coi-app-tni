@@ -6,6 +6,12 @@ import re
 from typing import Any
 
 from core.coverage_normalization import parse_slash_limits
+from core.logger import logger
+from core.policy_limits import (
+    GL_FLAT_REPAIR_FIELDS,
+    derive_legacy_gl_flat_fields,
+    has_general_liability_from_flat,
+)
 
 from .coverage_text_candidates import _money_value, _page_lines
 
@@ -174,3 +180,107 @@ def extract_general_liability_flat_limits(processor, policy_type: str) -> dict[s
     if audit:
         out["_audit"] = audit
     return out
+
+
+def _clean_policy_number(value) -> str:
+    return str(value or "").strip().lower()
+
+
+def _apply_repairs_to_target(target: dict, repairs: dict) -> bool:
+    changed = False
+    for key in GL_FLAT_REPAIR_FIELDS:
+        value = repairs.get(key)
+        if value and not target.get(key):
+            target[key] = value
+            changed = True
+    if changed:
+        derive_legacy_gl_flat_fields(target)
+    return changed
+
+
+def _resolve_coi_summary_target_rows(final: dict) -> list[dict]:
+    summary = final.get("coi_summary")
+    if not isinstance(summary, dict):
+        return []
+    policies = [row for row in (summary.get("policies") or []) if isinstance(row, dict)]
+    if not policies:
+        return []
+
+    policy_number = _clean_policy_number(final.get("policy", {}).get("policy_number"))
+    if policy_number:
+        matched = [
+            row
+            for row in policies
+            if _clean_policy_number(row.get("policy_number")) == policy_number
+        ]
+        if matched:
+            return matched
+    if len(policies) == 1:
+        return [policies[0]]
+    return []
+
+
+def _record_ambiguous_coi_gl_skip(final: dict, policy_row_count: int) -> None:
+    logger.warning(
+        "Skipped GL flat repairs for COI summary: ambiguous policy rows (%s)",
+        policy_row_count,
+    )
+    final.setdefault("extraction_audit", {}).setdefault(
+        "general_liability_text_limits", []
+    ).append({
+        "field": "coi_summary_policy_limits",
+        "status": "skipped",
+        "reason": "ambiguous_policy_rows",
+        "policy_row_count": policy_row_count,
+    })
+
+
+def apply_gl_flat_repairs(
+    final: dict,
+    processor,
+    policy_type: str,
+    *,
+    policy_data_source: str,
+) -> None:
+    """Extract CGL text limits and apply them to policy and COI summary rows."""
+    repairs = extract_general_liability_flat_limits(processor, policy_type)
+    gl_audit = repairs.pop("_audit", None)
+    if gl_audit:
+        final.setdefault("extraction_audit", {})[
+            "general_liability_text_limits"
+        ] = gl_audit
+    if not repairs:
+        return
+
+    policy = final.setdefault("policy", {})
+    applied = False
+
+    if policy_data_source == "coi_summary":
+        summary = final.get("coi_summary")
+        policies = []
+        if isinstance(summary, dict):
+            policies = [
+                row for row in (summary.get("policies") or []) if isinstance(row, dict)
+            ]
+        target_rows = _resolve_coi_summary_target_rows(final)
+        if not target_rows:
+            if len(policies) > 1:
+                _record_ambiguous_coi_gl_skip(final, len(policies))
+            return
+        for row in target_rows:
+            limits = row.get("limits")
+            if not isinstance(limits, dict):
+                limits = {}
+                row["limits"] = limits
+            if _apply_repairs_to_target(limits, repairs):
+                applied = True
+        if _apply_repairs_to_target(policy, repairs):
+            applied = True
+    else:
+        applied = _apply_repairs_to_target(policy, repairs)
+
+    if applied and (
+        policy_data_source == "coi_summary"
+        or has_general_liability_from_flat(policy)
+    ):
+        policy["has_general_liability"] = has_general_liability_from_flat(policy)

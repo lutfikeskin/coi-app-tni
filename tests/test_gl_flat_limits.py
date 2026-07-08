@@ -1,4 +1,9 @@
-from modules.extraction.gl_flat_limits import extract_general_liability_flat_limits
+from modules.extraction.gl_flat_limits import (
+    apply_gl_flat_repairs,
+    extract_general_liability_flat_limits,
+)
+
+from fixtures.memo_cgl_collapsed_text import MEMO_CGL_COLLAPSED_PAGE
 
 
 class StubPdfProcessor:
@@ -44,22 +49,7 @@ def test_progressive_cgl_section_yields_flat_general_liability_limits():
 
 
 def test_memo_schedule_cgl_collapsed_text_yields_aggregate_limits():
-    processor = StubPdfProcessor(
-        [
-            (
-                "MEMORANDUM OF INSURANCE COMMERCIAL AUTOMOBILE LIABILITY "
-                "Schedule of Commercial General Liability MOTOR TRUCK GENERAL LIABILITY"
-                "Each Occurrence Limit   -  Damage to Premises Rented To You Limit   "
-                "-  Medical Expense Limit $1,000,000$100,000 per occurrence"
-                "$5,000 per person General Aggregate Limit"
-                "Personal and Advertising Injury Limit"
-                "Product/completed Operations Aggregate Limit "
-                "$2,000,000 aggregate aggregate$1,000,000"
-                "$2,000,000 aggregate aggregate"
-                "CARGO COVERAGE Motor Truck Cargo Coverage$100k/$1000 deductible"
-            )
-        ]
-    )
+    processor = StubPdfProcessor([MEMO_CGL_COLLAPSED_PAGE])
 
     limits = extract_general_liability_flat_limits(processor, "commercial_auto")
 
@@ -71,3 +61,30 @@ def test_memo_schedule_cgl_collapsed_text_yields_aggregate_limits():
         "gl_general_aggregate",
         "gl_products_completed_operations_aggregate",
     ]
+
+
+def test_apply_gl_flat_repairs_ambiguous_multi_policy_skips_all_writes():
+    processor = StubPdfProcessor([MEMO_CGL_COLLAPSED_PAGE])
+    final = {
+        "policy": {"policy_number": "UNKNOWN-999"},
+        "coi_summary": {
+            "policies": [
+                {"policy_number": "111", "limits": {}},
+                {"policy_number": "222", "limits": {}},
+            ]
+        },
+        "extraction_audit": {},
+    }
+
+    apply_gl_flat_repairs(
+        final,
+        processor,
+        "commercial_auto",
+        policy_data_source="coi_summary",
+    )
+
+    assert "gl_occurrence_limit" not in final["policy"]
+    for row in final["coi_summary"]["policies"]:
+        assert not row["limits"]
+    audit = final["extraction_audit"]["general_liability_text_limits"]
+    assert any(row.get("reason") == "ambiguous_policy_rows" for row in audit)

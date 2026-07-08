@@ -1,6 +1,8 @@
 from modules.extraction.extraction_assembly import assemble_extraction_result
 from modules.extraction.extraction_types import ExtractionContext
 
+from fixtures.memo_cgl_collapsed_text import MEMO_CGL_COLLAPSED_PAGE
+
 
 class StubPdfProcessor:
     def __init__(self, pages):
@@ -180,20 +182,7 @@ def test_coi_summary_memo_gets_gl_flat_repairs_without_coverage_rows():
             ]
         },
     }
-    processor = StubPdfProcessor(
-        [
-            (
-                "MEMORANDUM OF INSURANCE Schedule of Commercial General Liability "
-                "MOTOR TRUCK GENERAL LIABILITYEach Occurrence Limit   -  Damage "
-                "to Premises Rented To You Limit   -  Medical Expense Limit "
-                "$1,000,000$100,000 per occurrence$5,000 per person "
-                "General Aggregate LimitPersonal and Advertising Injury Limit"
-                "Product/completed Operations Aggregate Limit "
-                "$2,000,000 aggregate aggregate$1,000,000"
-                "$2,000,000 aggregate aggregateCARGO COVERAGE"
-            )
-        ]
-    )
+    processor = StubPdfProcessor([MEMO_CGL_COLLAPSED_PAGE])
 
     result = assemble_extraction_result(ctx, processor)
 
@@ -214,3 +203,42 @@ def test_coi_summary_memo_gets_gl_flat_repairs_without_coverage_rows():
         "gl_general_aggregate",
         "gl_products_completed_operations_aggregate",
     ]
+
+
+def test_coi_summary_gl_repairs_match_policy_number_row_only():
+    ctx = ExtractionContext(file_bytes=b"%PDF", file_hash="hash")
+    ctx.classification = {
+        "document_type": "memorandum",
+        "policy_type": "commercial_auto",
+        "confidence": "high",
+    }
+    ctx.usage_metadata["policy_data_source"] = "coi_summary"
+    ctx.extracted_data = {
+        "policy": {"policy_number": "9300217157"},
+        "vehicles": [],
+        "coverages": [],
+        "drivers": [],
+        "coi_summary": {
+            "policies": [
+                {
+                    "policy_number": "1111111111",
+                    "policy_type": "general_liability",
+                    "limits": {},
+                },
+                {
+                    "policy_number": "9300217157",
+                    "policy_type": "commercial_auto",
+                    "limits": {},
+                },
+            ]
+        },
+    }
+    processor = StubPdfProcessor([MEMO_CGL_COLLAPSED_PAGE])
+
+    result = assemble_extraction_result(ctx, processor)
+
+    matched_limits = result["coi_summary"]["policies"][1]["limits"]
+    other_limits = result["coi_summary"]["policies"][0]["limits"]
+    assert matched_limits["gl_occurrence_limit"] == "$1,000,000"
+    assert "gl_occurrence_limit" not in other_limits
+    assert result["policy"]["has_general_liability"] is True

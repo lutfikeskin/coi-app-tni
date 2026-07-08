@@ -140,3 +140,24 @@ def test_prepare_update_diff_display_prefers_incoming_payload_for_collections():
     collection = display.collection_changes[0]
     assert any("excluded" in line for line in collection.incoming_lines)
     assert any("Jane Driver" in line for line in collection.current_lines)
+
+
+def test_prepare_update_diff_display_gl_limit_labels():
+    display = prepare_update_diff_display(
+        [
+            {
+                "field": "gl_occurrence_limit",
+                "old_value": "—",
+                "new_value": "$1,000,000",
+            },
+            {
+                "field": "gl_general_aggregate",
+                "old_value": "—",
+                "new_value": "$2,000,000",
+            },
+        ]
+    )
+    assert display.total_change_groups == 2
+    labels = {change.label for change in display.scalar_changes}
+    assert "GL each occurrence" in labels
+    assert "GL general aggregate" in labels
