@@ -78,6 +78,47 @@ def compute_summaries(final):
     )
 
 
+def _coi_summary_policy_row_count(final: dict) -> int:
+    coi = final.get("coi_summary")
+    if not isinstance(coi, dict):
+        return 0
+    policies = coi.get("policies")
+    if not isinstance(policies, list):
+        return 0
+    return len(policies)
+
+
+def _should_synthesize_flat_coverages(policy_data_source: str, final: dict) -> bool:
+    """Synthesize flat→coverages for full_policy and single-policy coi_summary only."""
+    if policy_data_source != "coi_summary":
+        return True
+    return _coi_summary_policy_row_count(final) <= 1
+
+
+def _append_synthesized_coverages(final: dict, policy_type: str) -> None:
+    synthesized = synthesize_missing_coverages(
+        existing=final["coverages"],
+        flat=final["policy"],
+        policy_type=policy_type,
+    )
+    for entry in synthesized:
+        src = entry.pop("_backfill_source", None)
+        final["coverages"].append(entry)
+        final["extraction_audit"].setdefault("backfilled_coverages", []).append(
+            {
+                "coverage_code": entry.get("coverage_code"),
+                "source": src,
+            }
+        )
+
+
+def _enrich_all_coverages(final: dict) -> None:
+    final["coverages"] = [
+        enrich_coverage_from_registry(c) if isinstance(c, dict) else c
+        for c in final["coverages"]
+    ]
+
+
 def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) -> dict:
     comp = ctx.extracted_data.get("compliance") or {}
     pol_decl = ctx.extracted_data.get("policy", {}) or {}
@@ -196,23 +237,11 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
     # Safety net: when the LLM under-reports `coverages[]` but flat policy
     # fields are populated (own LLM output OR derived by compute_summaries),
     # synthesize the missing entries so review screen, DB, and COI all see
-    # the same data. Skipped for coi_summary because per-policy backfill
-    # happens later in the save flow (one shared coverages[] vs many policies).
-    if policy_data_source != "coi_summary":
-        synthesized = synthesize_missing_coverages(
-            existing=final["coverages"],
-            flat=final["policy"],
-            policy_type=ctx.policy_type,
-        )
-        for entry in synthesized:
-            src = entry.pop("_backfill_source", None)
-            final["coverages"].append(entry)
-            final["extraction_audit"].setdefault(
-                "backfilled_coverages", []
-            ).append({
-                "coverage_code": entry.get("coverage_code"),
-                "source": src,
-            })
+    # the same data. Multi-policy coi_summary (2+ rows) still skips because
+    # one shared coverages[] cannot be attributed across policies; save-time
+    # per-policy backfill owns that path. Single-policy memos synthesize.
+    if _should_synthesize_flat_coverages(policy_data_source, final):
+        _append_synthesized_coverages(final, ctx.policy_type)
 
     if policy_data_source != "coi_summary":
         candidates = extract_coverage_text_candidates(
@@ -221,6 +250,9 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
             final["vehicles"],
         )
         apply_coverage_text_candidates(final, candidates, ctx.policy_type)
+
+    # Memo/GL/synthesize rows are appended after the early enrich loop — label them.
+    _enrich_all_coverages(final)
 
     enrich_statutory_policy_display(final)
 

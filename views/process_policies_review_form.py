@@ -11,6 +11,7 @@ from core.audit import current_audit_actor
 from core.application.policy_review import PolicyReviewPreview
 from core.application.policy_service_support import compute_completeness_score
 from core.constants import INTEREST_TYPES, VEHICLE_TYPES, VIN_REGEX
+from core.coverage_ontology import COVERAGE_REGISTRY
 from core.customer_resolver import CustomerResolver
 from core.database import Customer, get_session
 from core.insured_entity import is_organization_name
@@ -27,6 +28,140 @@ from views.process_policies_review import _carrier_display, _review_button_label
 from views.process_policies_review_duplicate import _render_duplicate_preview
 from views.process_policies_review_relationships import render_related_policy
 from views.process_policy_limit_fields import render_limit_fields
+
+
+def _registry_display_name(coverage_code: str | None) -> str | None:
+    if not coverage_code:
+        return None
+    entry = COVERAGE_REGISTRY.get(coverage_code)
+    if not entry:
+        return None
+    return entry.get("display_name")
+
+
+def _coverage_type_label(coverage: dict) -> str | None:
+    """Best-effort Coverage Type label for the review data_editor."""
+    label = coverage.get("display_name") or coverage.get("type")
+    if label:
+        return str(label)
+    return _registry_display_name(coverage.get("coverage_code"))
+
+
+def _coverage_editor_rows(coverages: list) -> list[dict]:
+    rows = []
+    for c in coverages or []:
+        if not isinstance(c, dict):
+            continue
+        limits = c.get("limits") if isinstance(c.get("limits"), dict) else {}
+        rows.append(
+            {
+                "type": _coverage_type_label(c),
+                "coverage_code": c.get("coverage_code"),
+                "vehicle_vin": c.get("vehicle_vin"),
+                "per_occurrence": limits.get("per_occurrence"),
+                "aggregate": limits.get("aggregate"),
+                "combined_single_limit": limits.get("combined_single_limit"),
+                "deductible": c.get("deductible"),
+            }
+        )
+    return rows
+
+
+def _merge_flat_has_flags(
+    limit_display: dict,
+    policy: dict,
+    classification: dict | None = None,
+) -> dict:
+    """OR flat-derived has_* flags into limit_display without clearing True."""
+    classification = classification or {}
+    out = dict(limit_display)
+    if has_general_liability_from_flat(policy):
+        out["has_general_liability"] = True
+    if (
+        str(policy.get("liability_limit") or "").strip()
+        or "auto"
+        in str(
+            policy.get("policy_type") or classification.get("policy_type") or ""
+        ).lower()
+    ):
+        out["has_auto_liability"] = True
+    if str(policy.get("reefer_limit") or "").strip():
+        out["has_reefer"] = True
+    if str(policy.get("cargo_limit") or "").strip():
+        out["has_cargo"] = True
+    return out
+
+
+def _vin_physical_damage_deductibles_vary(coverages: list) -> bool:
+    """True when VIN-scoped COMP or COLL deductibles are not all equal."""
+    by_code: dict[str, set[int]] = {"COMP": set(), "COLL": set()}
+    for cov in coverages or []:
+        if not isinstance(cov, dict):
+            continue
+        code = cov.get("coverage_code")
+        if code not in by_code:
+            continue
+        if not normalize_vin(cov.get("vehicle_vin")):
+            continue
+        ded = cov.get("deductible")
+        if ded is None:
+            continue
+        try:
+            by_code[code].add(int(ded))
+        except (TypeError, ValueError):
+            continue
+    return any(len(values) > 1 for values in by_code.values())
+
+
+def _extraction_repair_audit_summary(extraction_audit: dict | None) -> list[str]:
+    """Short operator-facing lines for deterministic memo/GL repairs."""
+    if not isinstance(extraction_audit, dict):
+        return []
+    lines: list[str] = []
+
+    def _field_lines(key: str, label: str) -> None:
+        rows = extraction_audit.get(key) or []
+        if not isinstance(rows, list) or not rows:
+            return
+        fields = sorted(
+            {
+                row.get("field")
+                for row in rows
+                if isinstance(row, dict) and row.get("field")
+            }
+        )
+        if fields:
+            lines.append(f"{label}: {', '.join(fields)}")
+        else:
+            lines.append(f"{label}: {len(rows)} event(s)")
+
+    _field_lines("general_liability_text_limits", "GL text repair")
+    _field_lines("memo_cargo_reefer", "Memo cargo/reefer repair")
+    phys = extraction_audit.get("memo_physical_damage") or []
+    if isinstance(phys, list) and phys:
+        vin_count = len(
+            {
+                row.get("vehicle_vin")
+                for row in phys
+                if isinstance(row, dict) and row.get("vehicle_vin")
+            }
+        )
+        if vin_count:
+            lines.append(f"Memo Comp/Coll schedule: {vin_count} VIN(s)")
+        else:
+            lines.append(f"Memo Comp/Coll schedule: {len(phys)} event(s)")
+    backfilled = extraction_audit.get("backfilled_coverages") or []
+    if isinstance(backfilled, list) and backfilled:
+        codes = sorted(
+            {
+                row.get("coverage_code")
+                for row in backfilled
+                if isinstance(row, dict) and row.get("coverage_code")
+            }
+        )
+        if codes:
+            lines.append(f"Flat→coverage synthesize: {', '.join(codes)}")
+    return lines
 
 
 def _vehicle_deductibles_from_coverages(coverages: list) -> dict[str, dict[str, int | None]]:
@@ -127,8 +262,17 @@ def _coverages_from_editor_rows(c_data: list, edited_c: pd.DataFrame) -> list:
     rows = edited_c.to_dict("records")
     out = []
     for idx, row in enumerate(rows):
-        t = (row.get("type") or "").strip()
-        if not t:
+        code = row.get("coverage_code")
+        if isinstance(code, float) and pd.isna(code):
+            code = None
+        code = (str(code).strip() if code is not None else "") or None
+        t = row.get("type")
+        if isinstance(t, float) and pd.isna(t):
+            t = None
+        t = (str(t).strip() if t is not None else "") or None
+        if not t and code:
+            t = _registry_display_name(code) or code
+        if not t and not code:
             continue
         orig = c_data[idx] if idx < len(c_data) and isinstance(c_data[idx], dict) else {}
         limits = dict(orig.get("limits") or {})
@@ -139,7 +283,7 @@ def _coverages_from_editor_rows(c_data: list, edited_c: pd.DataFrame) -> list:
         item = {k: v for k, v in orig.items() if k not in ("limits", "display_name", "type")}
         item["display_name"] = t
         item["type"] = t
-        item["coverage_code"] = row.get("coverage_code")
+        item["coverage_code"] = code or row.get("coverage_code")
         if row.get("vehicle_vin"):
             item["vehicle_vin"] = row.get("vehicle_vin")
         item["limits"] = limits
@@ -356,18 +500,7 @@ def render_review_form_column(app_runtime, current_item, fname) -> None:
     ):
         if str(p.get(flat_key) or "").strip() and not str(limit_display.get(flat_key) or "").strip():
             limit_display[flat_key] = p.get(flat_key)
-    if not current_item["data"].get("coverages"):
-        limit_display = {
-            **limit_display,
-            "has_general_liability": has_general_liability_from_flat(p),
-            "has_auto_liability": bool(
-                limit_display.get("has_auto_liability")
-                or str(p.get("liability_limit") or "").strip()
-                or "auto" in str(p.get("policy_type") or classification.get("policy_type") or "").lower()
-            ),
-            "has_reefer": bool(str(p.get("reefer_limit") or "").strip()),
-            "has_cargo": bool(str(p.get("cargo_limit") or "").strip()),
-        }
+    limit_display = _merge_flat_has_flags(limit_display, p, classification)
     st.divider()
     limit_values = render_limit_fields(
         p=p,
@@ -391,11 +524,25 @@ def render_review_form_column(app_runtime, current_item, fname) -> None:
     r_pip = rc3.text_input("PIP", value=limit_display.get("pip_limit") or p.get("pip_limit", ""))
     r_comp = rc4.text_input("Comp Ded", value=limit_display.get("comp_deductible") or p.get("comp_deductible", ""))
     r_coll = rc5.text_input("Coll Ded", value=limit_display.get("coll_deductible") or p.get("coll_deductible", ""))
+    if _vin_physical_damage_deductibles_vary(current_item["data"].get("coverages") or []):
+        st.caption(
+            "Comp/Coll deductibles vary by VIN — policy fields above are the modal "
+            "(most common) values for COI Lienholder; edit per-vehicle amounts on the Vehicles tab."
+        )
 
     st.caption(
         f"Has GL: {'Yes' if limit_display.get('has_general_liability') else 'No'} | "
-        f"Has Auto: {'Yes' if limit_display.get('has_auto_liability') else 'No'}"
+        f"Has Auto: {'Yes' if limit_display.get('has_auto_liability') else 'No'} | "
+        f"Has Cargo: {'Yes' if limit_display.get('has_cargo') else 'No'} | "
+        f"Has Reefer: {'Yes' if limit_display.get('has_reefer') else 'No'}"
     )
+    repair_lines = _extraction_repair_audit_summary(
+        current_item["data"].get("extraction_audit")
+    )
+    if repair_lines:
+        with st.expander("Extraction text repairs (read-only)", expanded=False):
+            for line in repair_lines:
+                st.caption(line)
     r_status = st.selectbox("Status", ["Active", "Pending", "Quote", "Expired"], index=0)
 
     st.divider()
@@ -468,18 +615,7 @@ def render_review_form_column(app_runtime, current_item, fname) -> None:
 
     with tab_views["coverages"]:
         c_data = current_item['data'].get('coverages', [])
-        c_rows = []
-        for c in c_data:
-             row = {
-                 "type": c.get('display_name') or c.get('type'),
-                 "coverage_code": c.get('coverage_code'),
-                 "vehicle_vin": c.get('vehicle_vin'),
-                 "per_occurrence": c.get('limits', {}).get('per_occurrence'),
-                 "aggregate": c.get('limits', {}).get('aggregate'),
-                 "combined_single_limit": c.get('limits', {}).get('combined_single_limit'),
-                 "deductible": c.get('deductible')
-             }
-             c_rows.append(row)
+        c_rows = _coverage_editor_rows(c_data)
 
         c_df = pd.DataFrame(c_rows)
         if c_df.empty:

@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from core.coverage_ontology import COVERAGE_REGISTRY
 from core.display_format import format_coverage_limit, format_deductible
 from utils.vehicle_display import format_vehicle_label
 from utils.vehicle_utils import parse_gvw_pounds, parse_vehicle_year
@@ -197,12 +198,19 @@ def _coverage_dict_from_sig(sig: tuple | list) -> dict[str, Any]:
 def format_coverage_sig(sig: tuple | list) -> str:
     cov = _coverage_dict_from_sig(sig)
     code = cov.get("coverage_code") or cov.get("type") or "Coverage"
+    label = cov.get("type") or cov.get("display_name")
+    if not label and cov.get("coverage_code"):
+        reg = COVERAGE_REGISTRY.get(cov["coverage_code"]) or {}
+        label = reg.get("display_name")
     family = cov.get("family")
     limit = format_coverage_limit(cov)
     deductible = format_deductible(cov.get("deductible")) if cov.get("deductible") else ""
-    parts = [str(code)]
-    if family and family != code:
-        parts.append(f"({family})")
+    if label and label != code:
+        parts = [str(label), f"({code})"]
+    else:
+        parts = [str(code)]
+        if family and family != code:
+            parts.append(f"({family})")
     line = " ".join(parts)
     if limit and limit != "N/A":
         line = f"{line} — {limit}"

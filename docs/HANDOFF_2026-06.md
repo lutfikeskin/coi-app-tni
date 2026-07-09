@@ -552,8 +552,8 @@ Local DB (`insurance_data.db`) and `.streamlit/secrets.toml` are **not** in git 
 
 ## Open next steps
 
-1. **[P0] Commit Kimpho accuracy golden + doc sync** — `tests/data/geico/memorandum/`, `tests/accuracy_config.py`, COI golden null flats, `AGENTS.md` / `EXTRACTION.md` / `DATABASE.md` / this handoff; then push `feat/reefer-breakdown-coi`.
-2. **[P0] Manual smoke** — Process Policies: Kimpho memo extract → review (Reefer, GL aggregates, VIN Comp/Coll) → save → re-upload diff; Create COI: Cargo + nested Reefer Breakdown PDF split.
+1. **[P0] Manual smoke** — Process Policies: Kimpho memo extract → review (Coverage Type labels, Has GL/Auto/Cargo/Reefer, synthesized coverages, VIN Comp/Coll) → save → re-upload diff; Create COI: Cargo + nested Reefer Breakdown PDF split.
+2. **[P0] Commit + push review-screen memo integrity** — assembly enrich/synthesize, review/save fallbacks, ExecPlan `review_screen_memo_coverage_integrity.md`; then push `feat/reefer-breakdown-coi`.
 3. **[P1] PR / merge to `main`** — when smoke is green; reset `AGENTS.md` Active branch to `main` on merge.
 4. **[P1] Enterprise backfill on production copy** — Dry-run then `--apply`: `backfill_party_account_from_customers`, `backfill_policy_master_term`, `backfill_policy_transactions`, `backfill_premium_source` per `docs/DATABASE.md` steps 7–9.
 5. **[P1] GVW overflow backfill** — Dry-run `scripts/normalize_vehicle_records.py --overflow-gvw-only --db insurance_data.db` on backup copy; apply if counts look correct.

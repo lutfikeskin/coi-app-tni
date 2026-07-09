@@ -18,6 +18,7 @@ This file holds **constraints, blast-radius dependencies, and verification**. Do
 | Phased roadmap and backfill checklists | [`docs/TODO.md`](docs/TODO.md) |
 | HTMX/Postgres strategy, session handoff | [`docs/HANDOFF_2026-06.md`](docs/HANDOFF_2026-06.md) |
 | Kimpho memo extraction completeness (living) | [`docs/execplans/kimpho_memo_extraction_completeness.md`](docs/execplans/kimpho_memo_extraction_completeness.md) |
+| Review screen memo coverage integrity (living) | [`docs/execplans/review_screen_memo_coverage_integrity.md`](docs/execplans/review_screen_memo_coverage_integrity.md) |
 | ExecPlan index (completed archive) | [`docs/execplans/completed/README.md`](docs/execplans/completed/README.md) |
 | Backend service boundaries (`AppRuntime`, `core/application`) | [`docs/execplans/completed/backend_domain_platform.md`](docs/execplans/completed/backend_domain_platform.md) |
 | Backend boundary cleanup (2026-07-01) | [`docs/execplans/completed/backend_domain_boundary_cleanup_2026-07-01.md`](docs/execplans/completed/backend_domain_boundary_cleanup_2026-07-01.md) |

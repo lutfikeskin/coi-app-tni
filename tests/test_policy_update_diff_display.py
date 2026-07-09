@@ -54,6 +54,27 @@ def test_format_coverage_sig_includes_limit():
     assert "$1,000,000 CSL" in line
 
 
+def test_format_coverage_sig_uses_registry_display_name_when_type_missing():
+    line = format_coverage_sig(
+        (
+            "COMP",
+            "physical_damage",
+            "",
+            "3ALACWDT7FDGT3539",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "2500",
+            "",
+        )
+    )
+    assert "Comprehensive / OTC" in line
+    assert "COMP" in line
+    assert "FDGT3539" in line or "3539" in line
+
+
 def test_prepare_update_diff_display_scalar_labels():
     display = prepare_update_diff_display(
         [

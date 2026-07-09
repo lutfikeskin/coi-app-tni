@@ -189,7 +189,11 @@ def test_coi_summary_memo_gets_gl_flat_repairs_without_coverage_rows():
     assert result["policy"]["gl_occurrence_limit"] == "$1,000,000"
     assert result["policy"]["gl_general_aggregate"] == "$2,000,000"
     assert result["policy"]["gl_products_completed_operations_aggregate"] == "$2,000,000"
-    assert result["coverages"] == []
+    # Single-policy coi_summary synthesizes flat GL into coverages[] for review/save parity.
+    codes = {c.get("coverage_code") for c in result["coverages"]}
+    assert {"GL_OCCURRENCE", "GL_AGGREGATE", "GL_PRODUCTS_COMP_OPS"} <= codes
+    for row in result["coverages"]:
+        assert row.get("display_name"), row
     limits = result["coi_summary"]["policies"][0]["limits"]
     assert limits["gl_occurrence_limit"] == "$1,000,000"
     assert limits["gl_general_aggregate"] == "$2,000,000"
@@ -203,6 +207,102 @@ def test_coi_summary_memo_gets_gl_flat_repairs_without_coverage_rows():
         "gl_general_aggregate",
         "gl_products_completed_operations_aggregate",
     ]
+
+
+def test_coi_summary_single_policy_enriches_memo_comp_coll_and_synthesizes_flats():
+    from test_memo_coverage_repairs import KIMPHO_VEHICLE_PAGE
+    from fixtures.memo_cgl_collapsed_text import KIMPHO_MEMO_CGL_COLLAPSED_PAGE
+
+    ctx = ExtractionContext(file_bytes=b"%PDF", file_hash="hash")
+    ctx.classification = {
+        "document_type": "memorandum",
+        "policy_type": "commercial_auto",
+        "confidence": "high",
+    }
+    ctx.usage_metadata["policy_data_source"] = "coi_summary"
+    ctx.extracted_data = {
+        "policy": {
+            "policy_number": "9300100869",
+            "liability_limit": "$1,000,000",
+            "cargo_limit": "$100,000",
+            "cargo_deductible": "$1,000",
+            "reefer_limit": "$100,000",
+            "reefer_deductible": "$2,500",
+            "med_pay_limit": "Included",
+        },
+        "vehicles": [
+            {"vin": "1FDBF6P86NKA63293"},
+            {"vin": "3ALACWDT7FDGT3539"},
+        ],
+        "coverages": [],
+        "drivers": [],
+        "coi_summary": {
+            "policies": [
+                {
+                    "policy_number": "9300100869",
+                    "policy_type": "commercial_auto",
+                    "limits": {},
+                }
+            ]
+        },
+    }
+    processor = StubPdfProcessor([KIMPHO_MEMO_CGL_COLLAPSED_PAGE, KIMPHO_VEHICLE_PAGE])
+
+    result = assemble_extraction_result(ctx, processor)
+
+    codes = {c.get("coverage_code") for c in result["coverages"]}
+    assert "COMP" in codes and "COLL" in codes
+    assert "CARGO_LEGAL_LIAB" in codes
+    assert "CARGO_REEFER" in codes
+    assert "AUTO_LIAB_CSL" in codes
+    assert "MED_PAY" in codes
+    for row in result["coverages"]:
+        if row.get("coverage_code") in {"COMP", "COLL"}:
+            assert row.get("display_name")
+            assert row.get("vehicle_vin")
+
+
+def test_coi_summary_multi_policy_skips_shared_synthesize():
+    ctx = ExtractionContext(file_bytes=b"%PDF", file_hash="hash")
+    ctx.classification = {
+        "document_type": "certificate_of_insurance",
+        "policy_type": "commercial_auto",
+        "confidence": "high",
+    }
+    ctx.usage_metadata["policy_data_source"] = "coi_summary"
+    ctx.extracted_data = {
+        "policy": {
+            "policy_number": "9300217157",
+            "liability_limit": "$1,000,000",
+            "cargo_limit": "$100,000",
+        },
+        "vehicles": [],
+        "coverages": [],
+        "drivers": [],
+        "coi_summary": {
+            "policies": [
+                {
+                    "policy_number": "1111111111",
+                    "policy_type": "general_liability",
+                    "limits": {},
+                },
+                {
+                    "policy_number": "9300217157",
+                    "policy_type": "commercial_auto",
+                    "limits": {},
+                },
+            ]
+        },
+    }
+    processor = StubPdfProcessor([MEMO_CGL_COLLAPSED_PAGE])
+
+    result = assemble_extraction_result(ctx, processor)
+
+    # GL flats still repair onto matched policy row; shared coverages[] not synthesized.
+    assert result["coverages"] == []
+    assert not result["extraction_audit"].get("backfilled_coverages")
+    matched_limits = result["coi_summary"]["policies"][1]["limits"]
+    assert matched_limits["gl_occurrence_limit"] == "$1,000,000"
 
 
 def test_coi_summary_gl_repairs_match_policy_number_row_only():
