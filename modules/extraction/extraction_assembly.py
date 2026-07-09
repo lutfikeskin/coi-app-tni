@@ -28,6 +28,8 @@ from .coverage_text_candidates import (
     extract_coverage_text_candidates,
 )
 from .gl_flat_limits import apply_gl_flat_repairs
+from .memo_cargo_reefer import apply_memo_cargo_reefer_repairs
+from .memo_physical_damage import apply_memo_physical_damage_repairs
 
 
 def apply_auto_liability_rules(coverages, policy_type):
@@ -172,11 +174,23 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
     if ctx.usage_metadata.get("policy_data_source") != "coi_summary":
         compute_summaries(final)
 
+    policy_data_source = ctx.usage_metadata.get("policy_data_source") or "full_policy"
+
     apply_gl_flat_repairs(
         final,
         processor,
         ctx.policy_type,
-        policy_data_source=ctx.usage_metadata.get("policy_data_source") or "full_policy",
+        policy_data_source=policy_data_source,
+    )
+    apply_memo_cargo_reefer_repairs(
+        final,
+        processor,
+        policy_data_source=policy_data_source,
+    )
+    apply_memo_physical_damage_repairs(
+        final,
+        processor,
+        policy_data_source=policy_data_source,
     )
 
     # Safety net: when the LLM under-reports `coverages[]` but flat policy
@@ -184,7 +198,7 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
     # synthesize the missing entries so review screen, DB, and COI all see
     # the same data. Skipped for coi_summary because per-policy backfill
     # happens later in the save flow (one shared coverages[] vs many policies).
-    if ctx.usage_metadata.get("policy_data_source") != "coi_summary":
+    if policy_data_source != "coi_summary":
         synthesized = synthesize_missing_coverages(
             existing=final["coverages"],
             flat=final["policy"],
@@ -200,7 +214,7 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
                 "source": src,
             })
 
-    if ctx.usage_metadata.get("policy_data_source") != "coi_summary":
+    if policy_data_source != "coi_summary":
         candidates = extract_coverage_text_candidates(
             processor,
             ctx.policy_type,

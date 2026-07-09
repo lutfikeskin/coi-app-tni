@@ -35,7 +35,7 @@ POLICY_TYPE_CONSTRAINTS = {
             CoverageFamily.MEDICAL_PAYMENTS,
             CoverageFamily.PIP
         ],
-        "forbidden_codes": ["CARGO_LEGAL_LIAB"] # Example
+        "forbidden_codes": ["CARGO_LEGAL_LIAB", "CARGO_REEFER"]
     },
     "commercial_auto": {
         "allowed_families": [
@@ -203,6 +203,13 @@ COVERAGE_REGISTRY = {
         "line_of_business": LineOfBusiness.AUTO,
         "limit_structure": LimitStructure.PER_OCCURRENCE,
         "allowed_limits": ["per_occurrence"]
+    },
+    "CARGO_REEFER": {
+        "display_name": "Reefer Breakdown",
+        "family": CoverageFamily.CARGO,
+        "line_of_business": LineOfBusiness.AUTO,
+        "limit_structure": LimitStructure.PER_OCCURRENCE,
+        "allowed_limits": ["per_occurrence"]
     }
 }
 
@@ -324,21 +331,41 @@ def summarize_general_liability(coverages):
 
 def summarize_cargo(coverages):
     """
-    Finds the best Cargo limit.
+    Finds the best Motor Truck Cargo limit (CARGO_LEGAL_LIAB only).
+
+    Reefer Breakdown (CARGO_REEFER) is a separate cargo-family code and must
+    not collapse into the Motor Truck Cargo flat limit slot.
     """
     cargo_coverages = [
-        c for c in coverages 
-        if c.get("family") == CoverageFamily.CARGO
+        c for c in coverages
+        if c.get("coverage_code") == "CARGO_LEGAL_LIAB"
     ]
-    
+
     if not cargo_coverages:
         return None
-        
+
     # Pick the highest limit
     best = max(cargo_coverages, key=lambda x: x.get("limits", {}).get("per_occurrence") or 0)
     val = best.get("limits", {}).get("per_occurrence")
     ded = best.get("deductible")
-    
+
+    if val:
+        return {"value": int(val), "deductible": ded}
+    return None
+
+
+def summarize_reefer(coverages):
+    """Find the best Reefer Breakdown (CARGO_REEFER) limit."""
+    reefer_coverages = [
+        c for c in coverages
+        if c.get("coverage_code") == "CARGO_REEFER"
+    ]
+    if not reefer_coverages:
+        return None
+
+    best = max(reefer_coverages, key=lambda x: x.get("limits", {}).get("per_occurrence") or 0)
+    val = best.get("limits", {}).get("per_occurrence")
+    ded = best.get("deductible")
     if val:
         return {"value": int(val), "deductible": ded}
     return None

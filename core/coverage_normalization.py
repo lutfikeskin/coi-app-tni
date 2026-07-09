@@ -197,6 +197,8 @@ def apply_alias_resolution(coverages: list[dict[str, Any]]) -> list[dict[str, An
         "med pay incl": "MED_PAY",
         "med pay included": "MED_PAY",
         "motor truck cargo": "CARGO_LEGAL_LIAB",
+        "reefer breakdown": "CARGO_REEFER",
+        "refrigeration breakdown": "CARGO_REEFER",
         "hired auto liability": "HIRED_AUTO",
         "non-owned auto liability": "NON_OWNED_AUTO",
         "general liability per occurrence": "GL_OCCURRENCE",

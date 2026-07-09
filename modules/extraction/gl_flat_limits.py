@@ -54,6 +54,19 @@ _LABEL_PATTERNS = (
     ),
 )
 
+# GEICO memoranda often collapse headers without whitespace (INCLSchedule, LIABILITYEach).
+_COLLAPSED_HEADER_FIXES = (
+    (re.compile(r"(?i)incl(?=schedule\b)"), "INCL "),
+    (re.compile(r"(?i)aggregate(?=cargo\b)"), "aggregate "),
+    (re.compile(r"(?i)limit(?=personal\b)"), "Limit "),
+    (re.compile(r"(?i)limit(?=product)"), "Limit "),
+    (re.compile(r"(?i)liability(?=each\b)"), "Liability "),
+    (re.compile(r"(?i)coverage(?=motor\b)"), "Coverage "),
+    (re.compile(r"(?i)refrigeration(?=\$)"), "Refrigeration "),
+    (re.compile(r"(?i)deductible(?=\$)"), "deductible "),
+    (re.compile(r"(?<=[a-z])(?=[A-Z])"), " "),
+)
+
 
 def _money_display(amount: int | None) -> str | None:
     if amount is None:
@@ -68,12 +81,21 @@ def _snippet(text: str, index: int, width: int = 240) -> str:
     return text[start:end].strip()
 
 
+def _normalize_memo_collapsed_text(line: str) -> str:
+    """Insert boundaries so section/label regexes match GEICO collapsed lines."""
+    text = str(line or "")
+    for pattern, replacement in _COLLAPSED_HEADER_FIXES:
+        text = pattern.sub(replacement, text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
 def _section_chunks(lines: list[str]) -> list[str]:
     chunks: list[str] = []
     current: list[str] = []
     in_section = False
 
-    for line in lines:
+    for raw_line in lines:
+        line = _normalize_memo_collapsed_text(raw_line)
         segment = line
         if not in_section:
             start_match = _SECTION_START_RE.search(line)
@@ -152,8 +174,11 @@ def extract_general_liability_flat_limits(processor, policy_type: str) -> dict[s
 
     out: dict[str, Any] = {}
     audit: list[dict[str, Any]] = []
+    sections_seen = 0
     for page_index, lines in _page_lines(processor):
-        for chunk in _section_chunks(lines):
+        chunks = _section_chunks(lines)
+        sections_seen += len(chunks)
+        for chunk in chunks:
             occurrence, aggregate = parse_slash_limits(chunk)
             _record_limit(
                 out,
@@ -177,6 +202,13 @@ def extract_general_liability_flat_limits(processor, policy_type: str) -> dict[s
                 text=chunk,
                 page_index=page_index,
             )
+    if sections_seen and not audit:
+        audit.append({
+            "field": "gl_section",
+            "status": "detected_no_limits",
+            "page_index": None,
+            "matched_text": f"sections={sections_seen}",
+        })
     if audit:
         out["_audit"] = audit
     return out

@@ -363,6 +363,15 @@ def validate_coi_generation(
         errors.append("Automobile Liability is selected but auto combined-single limit is missing.")
     if p_data.get("has_cargo") and not has_meaningful_limit(p_data.get("cargo_limit")):
         errors.append("Motor Truck Cargo is selected but cargo limit is missing.")
+    if p_data.get("has_reefer"):
+        if not p_data.get("has_cargo"):
+            errors.append("Reefer Breakdown requires Motor Truck Cargo to be selected.")
+        elif not has_meaningful_limit(p_data.get("reefer_limit")):
+            errors.append("Reefer Breakdown is selected but reefer limit is missing.")
+        if not has_meaningful_limit(p_data.get("reefer_deductible")):
+            warnings.append(
+                "Reefer Breakdown deductible is missing; the PDF will show a blank/placeholder value."
+            )
     if coi_type == "Lienholder":
         if not selected_vehicle_objs:
             errors.append("Lienholder COIs require at least one selected vehicle.")

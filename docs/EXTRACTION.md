@@ -87,6 +87,16 @@ UI, COI, and accuracy tests should resolve limits through the same path (`canoni
 
 Coverage wording for extraction lives in `core/coverage_extraction_vocabulary.py`, keyed by canonical `coverage_code`. This file is adjacent to `core/coverage_ontology.py`: ontology validation remains the source of truth for allowed codes, families, limit structures, and limit fields; the vocabulary only supplies compact aliases and deterministic text patterns.
 
+`CARGO_REEFER` (Reefer Breakdown) is a cargo-family registry code with vocabulary aliases/audit patterns only—no dedicated prompt block. Flat Motor Truck Cargo display (`cargo_limit` / `has_cargo`) resolves from `CARGO_LEGAL_LIAB` alone via `summarize_cargo()`; Reefer uses separate `reefer_limit` / `has_reefer` slots from `summarize_reefer()` so the two never merge.
+
+GEICO-style memoranda (`policy_data_source: coi_summary`) also run deterministic local-text repairs after Gemini:
+
+- `gl_flat_limits.py` normalizes collapsed headers (`INCLSchedule`, `LIABILITYEach`) so Motor Truck GL aggregates parse.
+- `memo_cargo_reefer.py` fills `cargo_*` and `reefer_*` from `With Refrigeration` slash pairs.
+- `memo_physical_damage.py` maps ACTIVE VEHICLES Comp/Coll stanzas onto VIN-scoped `COMP`/`COLL` rows (modal deductible becomes policy flat Comp/Coll).
+
+Save-time `coverage_backfill` synthesizes `CARGO_REEFER` from flat `reefer_limit`/`reefer_deductible` the same way cargo maps to `CARGO_LEGAL_LIAB`.
+
 `coverage_registry_minify.py` includes short aliases under the minified registry key `a`, filtered to the current policy type. Full-policy prompts should refer to the registry aliases instead of hard-coding long wording lists in `prompts.py`.
 
 For full-policy extractions, `GeminiExtractionPipeline` collects local PDF text signals with `PdfProcessor.extract_text()` after routing determines the scoped policy type. After Gemini output is assembled and canonicalized, `coverage_signal_audit.py` compares those signals to final `coverages[]`. Any mismatch is written to `extraction_audit.coverage_signal_audit` as warnings only. The audit never creates coverage rows, never blocks saves, and never triggers a second Gemini call.

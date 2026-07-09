@@ -54,6 +54,8 @@ FIELD_LABELS: dict[str, str] = {
     "gl_products_completed_operations_aggregate": "GL products/completed ops aggregate",
     "cargo_limit": "Cargo limit",
     "cargo_deductible": "Cargo deductible",
+    "reefer_limit": "Reefer Breakdown limit",
+    "reefer_deductible": "Reefer Breakdown deductible",
     "um_uim_limit": "UM/UIM limit",
     "med_pay_limit": "Med pay limit",
     "pip_limit": "PIP limit",

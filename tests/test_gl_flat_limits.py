@@ -3,7 +3,10 @@ from modules.extraction.gl_flat_limits import (
     extract_general_liability_flat_limits,
 )
 
-from fixtures.memo_cgl_collapsed_text import MEMO_CGL_COLLAPSED_PAGE
+from fixtures.memo_cgl_collapsed_text import (
+    KIMPHO_MEMO_CGL_COLLAPSED_PAGE,
+    MEMO_CGL_COLLAPSED_PAGE,
+)
 
 
 class StubPdfProcessor:
@@ -61,6 +64,17 @@ def test_memo_schedule_cgl_collapsed_text_yields_aggregate_limits():
         "gl_general_aggregate",
         "gl_products_completed_operations_aggregate",
     ]
+
+
+def test_kimpho_geico_collapsed_headers_yield_gl_aggregates():
+    processor = StubPdfProcessor([KIMPHO_MEMO_CGL_COLLAPSED_PAGE])
+
+    limits = extract_general_liability_flat_limits(processor, "commercial_auto")
+
+    assert limits["gl_occurrence_limit"] == "$1,000,000"
+    assert limits["gl_general_aggregate"] == "$1,000,000"
+    assert limits["gl_products_completed_operations_aggregate"] == "$1,000,000"
+    assert "gl_occurrence_limit" in {row["field"] for row in limits["_audit"]}
 
 
 def test_apply_gl_flat_repairs_ambiguous_multi_policy_skips_all_writes():

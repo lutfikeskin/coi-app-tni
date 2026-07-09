@@ -123,7 +123,7 @@ When changing any row below, also update the listed downstream files.
 | `core/application/policy_normalization.py` | `policy_persistence.py`, `policy_factory.py`, `core/services.py`, `policy_review.py`, `core/policy_limits.py` (`overlay_coi_policy_row`), `tests/test_policy_normalization.py`, [`docs/DATABASE.md`](docs/DATABASE.md) retention env names |
 | `core/application/protocols.py` | `core/policy_search.py`, `views/policy_search_ui.py`, `views/edit_dialog.py` |
 | `core/application/usage_service.py` | `core/services.py` re-export, `portfolio.py`, `admin_service.py`, `gemini_transport.py` callers, `app.py` sidebar spend |
-| `modules/coi/constants.py` | `coi_workflow.py`, `views/create_coi.py`, `views/coi/*` |
+| `modules/coi/constants.py` | `coi_workflow.py`, `views/create_coi.py`, `views/coi/*`, `modules/coi/generator.py` |
 | `core/application/coi_workflow.py` | `views/create_coi.py`, `views/coi/policy_picker.py`, `views/coi/page_context.py`, `views/coi/preview_ui.py`, `views/coi/bulk_ui.py`, `modules/coi/constants.py`, `core/coi_payload.py`, `tests/test_application_services.py`, `tests/test_coi_gmail_actions.py` |
 | `core/application/coi_delivery.py` | `views/coi/page_context.py`, `views/create_coi.py`, `views/coi/preview_ui.py`, `views/coi/bulk_ui.py`, `views/coi/coi_draft_flow.py`, `core/platform/runtime.py`, `tests/test_application_services.py`, `tests/test_platform_runtime.py`, [`docs/execplans/completed/backend_domain_platform.md`](docs/execplans/completed/backend_domain_platform.md) |
 | `views/coi/coi_draft_flow.py` | `views/coi/preview_ui.py`, `views/coi/bulk_ui.py`, `tests/test_coi_gmail_actions.py`, `tests/test_create_coi_gmail_ui.py` |

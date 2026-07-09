@@ -37,6 +37,14 @@ def render_limit_fields(
             "Cargo Deductible",
             value=limit_display.get("cargo_deductible") or p.get("cargo_deductible", ""),
         )
+        r_reefer = st.text_input(
+            "Reefer Breakdown Limit",
+            value=limit_display.get("reefer_limit") or p.get("reefer_limit", ""),
+        )
+        r_reefer_ded = st.text_input(
+            "Reefer Breakdown Deductible",
+            value=limit_display.get("reefer_deductible") or p.get("reefer_deductible", ""),
+        )
 
     st.markdown("**General Liability**")
     gl_occ_col, gl_agg_col, gl_prod_col = st.columns(3)
@@ -71,4 +79,6 @@ def render_limit_fields(
         "gl_products_completed_operations_aggregate": r_gl_products,
         "cargo_limit": r_cargo,
         "cargo_deductible": r_cargo_ded,
+        "reefer_limit": r_reefer,
+        "reefer_deductible": r_reefer_ded,
     }

@@ -371,6 +371,30 @@ def test_coi_workflow_helpers_match_current_coi_contract(mock_db_session):
     assert "NAIC number is blank." in warnings
     assert "Insured address is blank." in warnings
 
+    reefer_errors, reefer_warnings = service.validate_generation(
+        {
+            "insured_name": "Acme Logistics",
+            "carrier_name": "Carrier",
+            "policy_number": "P1",
+            "effective_date": "2026-01-01",
+            "expiration_date": "2027-01-01",
+            "has_general_liability": False,
+            "has_auto_liability": False,
+            "has_cargo": True,
+            "cargo_limit": "$100,000",
+            "has_reefer": True,
+            "reefer_limit": "",
+            "reefer_deductible": "",
+            "naic_number": "12345",
+            "insured_address": "1 Main",
+        },
+        {"name": "Holder"},
+        "Additional Insured",
+        [],
+    )
+    assert "Reefer Breakdown is selected but reefer limit is missing." in reefer_errors
+    assert any("Reefer Breakdown deductible is missing" in w for w in reefer_warnings)
+
 
 def test_coi_workflow_default_description_matches_create_coi_modes():
     service = COIWorkflowService()

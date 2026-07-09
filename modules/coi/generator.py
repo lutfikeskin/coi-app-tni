@@ -6,6 +6,12 @@ import os
 from functools import lru_cache
 from datetime import datetime, date
 from core.logger import logger
+from modules.coi.constants import (
+    CARGO_BOX_LABEL,
+    CARGO_LIMIT_LABEL,
+    REEFER_BOX_SUFFIX,
+    REEFER_LIMIT_LABEL,
+)
 
 
 def _gl_acord_indicators(has_gl: bool) -> dict[str, str]:
@@ -17,6 +23,135 @@ def _gl_acord_indicators(has_gl: bool) -> dict[str, str]:
         "GL_OccurrenceIndicator": "/1",
         "GL_AggregatePerPolicyIndicator": "/1",
     }
+
+
+def _format_cargo_box_label(has_cargo: bool, has_reefer: bool) -> str:
+    """Other Policy description for Motor Truck Cargo (+ optional Reefer)."""
+    if not has_cargo:
+        return ""
+    if has_reefer:
+        return f"{CARGO_BOX_LABEL}\n{REEFER_BOX_SUFFIX}"
+    return CARGO_BOX_LABEL
+
+
+def _format_cargo_left_lines(cargo_limit: str, cargo_ded: str) -> tuple[str, str]:
+    return f"{cargo_limit} {CARGO_LIMIT_LABEL}", f"{cargo_ded} Ded"
+
+
+def _format_reefer_right_text(reefer_limit: str, reefer_ded: str) -> str:
+    return f"{reefer_limit} {REEFER_LIMIT_LABEL}\n{reefer_ded} Ded"
+
+
+OTHER_POLICY_LIMIT_LEFT_SUFFIXES = (
+    "OtherPolicy_CoverageCode_A[0]",
+    "OtherPolicy_CoverageCode_B[0]",
+)
+OTHER_POLICY_LIMIT_RIGHT_SUFFIX = "OtherPolicy_CoverageLimitAmount_A[0]"
+LIMIT_BOX_FONT_SIZE = 8
+
+
+def _widget_name_matches(widget_name: str, suffix: str) -> bool:
+    return widget_name == suffix or widget_name.endswith(suffix)
+
+
+def _draw_aligned_limit_columns(
+    page,
+    left_rect,
+    right_rect,
+    left_text: str,
+    right_text: str,
+    *,
+    fontsize: float = LIMIT_BOX_FONT_SIZE,
+) -> None:
+    """Draw cargo (left) and reefer (right) limits on shared horizontal baselines."""
+    left_lines = [line for line in left_text.splitlines() if line.strip()]
+    right_lines = [line for line in right_text.splitlines() if line.strip()]
+    if not left_lines and not right_lines:
+        return
+
+    line_height = fontsize * 1.15
+    num_lines = max(len(left_lines), len(right_lines))
+    block_height = line_height * num_lines
+    row_rect = left_rect | right_rect
+    y_start = row_rect.y0 + max(0.0, (row_rect.height - block_height) / 2)
+    x_pad = 2.0
+
+    for idx in range(num_lines):
+        baseline_y = y_start + idx * line_height + fontsize * 0.82
+        if idx < len(left_lines):
+            page.insert_text(
+                (left_rect.x0 + x_pad, baseline_y),
+                left_lines[idx],
+                fontsize=fontsize,
+                fontname="helv",
+                color=(0, 0, 0),
+            )
+        if idx < len(right_lines):
+            page.insert_text(
+                (right_rect.x0 + x_pad, baseline_y),
+                right_lines[idx],
+                fontsize=fontsize,
+                fontname="helv",
+                color=(0, 0, 0),
+            )
+
+
+def _apply_other_policy_limit_layout(
+    doc,
+    *,
+    left_text: str,
+    right_text: str,
+) -> None:
+    """Render cargo/reefer limits in the Other Policy limit cells via insert_text."""
+    if not left_text and not right_text:
+        return
+
+    for page in doc:
+        left_rects: list = []
+        left_widgets = []
+        right_rect = None
+        right_widget = None
+
+        for widget in page.widgets():
+            wname = widget.field_name or ""
+            if any(_widget_name_matches(wname, suffix) for suffix in OTHER_POLICY_LIMIT_LEFT_SUFFIXES):
+                left_rects.append(widget.rect)
+                left_widgets.append(widget)
+            elif _widget_name_matches(wname, OTHER_POLICY_LIMIT_RIGHT_SUFFIX):
+                right_rect = widget.rect
+                right_widget = widget
+
+        combined_left = None
+        if left_text and left_rects:
+            for widget in left_widgets:
+                widget.field_value = ""
+                widget.update()
+            combined_left = left_rects[0]
+            for rect in left_rects[1:]:
+                combined_left |= rect
+
+        if right_text and right_rect is not None and right_widget is not None:
+            right_widget.field_value = ""
+            right_widget.update()
+
+        if combined_left is not None and right_rect is not None:
+            _draw_aligned_limit_columns(
+                page,
+                combined_left,
+                right_rect,
+                left_text,
+                right_text,
+                fontsize=LIMIT_BOX_FONT_SIZE,
+            )
+        elif combined_left is not None and left_text:
+            _draw_aligned_limit_columns(
+                page,
+                combined_left,
+                combined_left,
+                left_text,
+                "",
+                fontsize=LIMIT_BOX_FONT_SIZE,
+            )
 
 
 # Standard ACORD 25 GL limits when policy/UI does not supply overrides.
@@ -214,6 +349,14 @@ class COIGenerator:
             else:
                 has_cargo = bool(want_cargo) and bool(cargo_limit)
 
+            reefer_limit = clean_limit(policy_data.get("reefer_limit", ""))
+            reefer_ded = clean_limit(policy_data.get("reefer_deductible", ""))
+            want_reefer = policy_data.get("has_reefer")
+            if want_reefer is None:
+                has_reefer = bool(reefer_limit)
+            else:
+                has_reefer = bool(want_reefer) and bool(reefer_limit)
+
             # COI type drives ADDL INSD column + Cargo/Comp-Coll swap.
             coi_type = policy_data.get("coi_type", "Additional Insured")
             is_lienholder = coi_type == "Lienholder"
@@ -227,6 +370,7 @@ class COIGenerator:
             if is_lienholder:
                 # Lienholder COI repurposes the OtherPolicy box for Comp/Coll deductibles.
                 has_cargo = False
+                has_reefer = False
                 has_comp_coll = True
                 comp_ded = clean_limit(policy_data.get('comp_deductible', ''))
                 coll_ded = clean_limit(policy_data.get('coll_deductible', ''))
@@ -234,6 +378,28 @@ class COIGenerator:
                 has_comp_coll = False
                 comp_ded = ""
                 coll_ded = ""
+                if not has_cargo:
+                    has_reefer = False
+
+            # Split left/right layout only when Reefer Breakdown is included.
+            use_split_other_policy_limits = has_cargo and has_reefer
+            if use_split_other_policy_limits:
+                left_line1, left_line2 = _format_cargo_left_lines(cargo_limit, cargo_ded)
+                other_policy_left_text = f"{left_line1}\n{left_line2}"
+                other_policy_right_text = _format_reefer_right_text(reefer_limit, reefer_ded)
+                cargo_limit_field = ""
+            elif has_cargo:
+                other_policy_left_text = ""
+                other_policy_right_text = ""
+                cargo_limit_field = f"{cargo_limit} Cargo\n{cargo_ded} Ded"
+            elif has_comp_coll:
+                other_policy_left_text = ""
+                other_policy_right_text = ""
+                cargo_limit_field = f"Comp Ded: {comp_ded}\nColl Ded: {coll_ded}"
+            else:
+                other_policy_left_text = ""
+                other_policy_right_text = ""
+                cargo_limit_field = ""
 
             desc_lines = []
             
@@ -298,13 +464,11 @@ class COIGenerator:
                 "Holder_Description": full_description,
                 
                 "Cargo_Box": (
-                    "Motor Truck Cargo" if has_cargo
+                    _format_cargo_box_label(has_cargo, has_reefer)
+                    if has_cargo
                     else ("Comprehensive / Collision" if has_comp_coll else "")
                 ),
-                "Cargo_Limit": (
-                    f"{cargo_limit} Cargo\n{cargo_ded} Ded" if has_cargo
-                    else (f"Comp Ded: {comp_ded}\nColl Ded: {coll_ded}" if has_comp_coll else "")
-                ),
+                "Cargo_Limit": cargo_limit_field,
                 "Cargo_Effective": fmt_date(policy_data.get('effective_date')) if (has_cargo or has_comp_coll) else "",
                 "Cargo_Expires": fmt_date(policy_data.get('expiration_date')) if (has_cargo or has_comp_coll) else "",
                 "Cargo_PolicyNumber": policy_data.get('policy_number', '') if (has_cargo or has_comp_coll) else "",
@@ -344,6 +508,13 @@ class COIGenerator:
                             widget.text_fontsize = desc_font_size
                             widget.update()
                             break
+
+                if use_split_other_policy_limits:
+                    _apply_other_policy_limit_layout(
+                        doc,
+                        left_text=other_policy_left_text,
+                        right_text=other_policy_right_text,
+                    )
 
                 doc.bake()
                 

@@ -45,5 +45,8 @@ class CoverageFormState:
     ui_has_cargo: bool
     cargo_limit: str
     cargo_deductible: str
+    ui_has_reefer: bool
+    reefer_limit: str
+    reefer_deductible: str
     comp_deductible: str
     coll_deductible: str

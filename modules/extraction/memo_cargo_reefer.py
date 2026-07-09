@@ -1,0 +1,140 @@
+"""Deterministic cargo / reefer flat-limit repairs from memorandum PDF text."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from core.coverage_normalization import coerce_limit_int, parse_slash_limits
+
+from .coverage_text_candidates import _money_display, _page_lines
+from .gl_flat_limits import _normalize_memo_collapsed_text
+
+
+_CARGO_SECTION_RE = re.compile(
+    r"cargo\s+coverage|motor\s+truck\s+cargo",
+    flags=re.IGNORECASE,
+)
+_REEFER_MARK_RE = re.compile(
+    r"with\s+refrigeration|reefer\s+breakdown|refrigeration\s+breakdown",
+    flags=re.IGNORECASE,
+)
+_SLASH_PAIR_RE = re.compile(
+    r"\$?\s*([0-9][0-9,]*(?:\.\d{2})?\s*[kKmM]?)\s*/\s*"
+    r"\$?\s*([0-9][0-9,]*(?:\.\d{2})?\s*[kKmM]?)",
+)
+
+
+def _first_slash_pair(text: str) -> tuple[int | None, int | None]:
+    match = _SLASH_PAIR_RE.search(text or "")
+    if not match:
+        return None, None
+    return coerce_limit_int(match.group(1)), coerce_limit_int(match.group(2))
+
+
+def extract_memo_cargo_reefer_limits(processor) -> dict[str, Any]:
+    """Parse Motor Truck Cargo + With Refrigeration slash limits from memo text."""
+    out: dict[str, Any] = {}
+    audit: list[dict[str, Any]] = []
+
+    for page_index, lines in _page_lines(processor):
+        for raw in lines:
+            text = _normalize_memo_collapsed_text(raw)
+            if not _CARGO_SECTION_RE.search(text):
+                continue
+
+            cargo_amt = cargo_ded = None
+            reefer_amt = reefer_ded = None
+            pairs = list(_SLASH_PAIR_RE.finditer(text))
+            if pairs:
+                cargo_amt = coerce_limit_int(pairs[0].group(1))
+                cargo_ded = coerce_limit_int(pairs[0].group(2))
+            if cargo_amt is None and cargo_ded is None:
+                cargo_amt, cargo_ded = parse_slash_limits(text)
+
+            if cargo_amt is not None and "cargo_limit" not in out:
+                out["cargo_limit"] = _money_display(cargo_amt)
+                audit.append({
+                    "field": "cargo_limit",
+                    "page_index": page_index,
+                    "matched_text": text[:240],
+                })
+            if cargo_ded is not None and "cargo_deductible" not in out:
+                out["cargo_deductible"] = _money_display(cargo_ded)
+                audit.append({
+                    "field": "cargo_deductible",
+                    "page_index": page_index,
+                    "matched_text": text[:240],
+                })
+
+            reefer_match = _REEFER_MARK_RE.search(text)
+            if reefer_match and len(pairs) >= 2:
+                # GEICO memo layout: first slash pair is cargo, second is reefer.
+                reefer_amt = coerce_limit_int(pairs[1].group(1))
+                reefer_ded = coerce_limit_int(pairs[1].group(2))
+            elif reefer_match:
+                after = text[reefer_match.end():]
+                reefer_amt, reefer_ded = _first_slash_pair(after)
+
+            if reefer_amt is not None and "reefer_limit" not in out:
+                out["reefer_limit"] = _money_display(reefer_amt)
+                audit.append({
+                    "field": "reefer_limit",
+                    "page_index": page_index,
+                    "matched_text": text[reefer_match.start(): reefer_match.start() + 240],
+                })
+            if reefer_ded is not None and "reefer_deductible" not in out:
+                out["reefer_deductible"] = _money_display(reefer_ded)
+                audit.append({
+                    "field": "reefer_deductible",
+                    "page_index": page_index,
+                    "matched_text": text[reefer_match.start(): reefer_match.start() + 240],
+                })
+
+    if audit:
+        out["_audit"] = audit
+    return out
+
+
+def _apply_flat_if_empty(target: dict, repairs: dict, keys: tuple[str, ...]) -> bool:
+    changed = False
+    for key in keys:
+        value = repairs.get(key)
+        if value and not target.get(key):
+            target[key] = value
+            changed = True
+    return changed
+
+
+def apply_memo_cargo_reefer_repairs(
+    final: dict,
+    processor,
+    *,
+    policy_data_source: str,
+) -> None:
+    """Fill missing cargo/reefer flat fields on policy and coi_summary rows."""
+    repairs = extract_memo_cargo_reefer_limits(processor)
+    audit = repairs.pop("_audit", None)
+    if audit:
+        final.setdefault("extraction_audit", {})["memo_cargo_reefer"] = audit
+    if not repairs:
+        return
+
+    keys = ("cargo_limit", "cargo_deductible", "reefer_limit", "reefer_deductible")
+    policy = final.setdefault("policy", {})
+    _apply_flat_if_empty(policy, repairs, keys)
+
+    if policy_data_source != "coi_summary":
+        return
+
+    summary = final.get("coi_summary")
+    if not isinstance(summary, dict):
+        return
+    for row in summary.get("policies") or []:
+        if not isinstance(row, dict):
+            continue
+        limits = row.get("limits")
+        if not isinstance(limits, dict):
+            limits = {}
+            row["limits"] = limits
+        _apply_flat_if_empty(limits, repairs, keys)

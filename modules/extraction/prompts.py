@@ -317,28 +317,16 @@ def get_extract_coi_prompt(
     - limits should include only visible limit fields; keep missing limit fields null.
     - If Medical Payments / Med Pay is marked INCL or Included with no dollar amount, set limits.med_pay_limit to "Included".
     - LIMITS COMPLETENESS — populate every visible flat limit, even partial values:
-        liability_limit (auto liability CSL or split shown as one figure)
-        general_liability_limit (GL occurrence)
-        cargo_limit, cargo_deductible
-        um_uim_limit (Uninsured / Underinsured Motorists)
-        med_pay_limit (Medical Payments)
-        pip_limit (Personal Injury Protection)
-        comp_deductible, coll_deductible
+        liability_limit; general_liability_limit; gl_occurrence_limit;
+        gl_general_aggregate; gl_products_completed_operations_aggregate;
+        cargo_limit, cargo_deductible; reefer_limit, reefer_deductible
+        (With Refrigeration / Reefer Breakdown; slash forms OK);
+        um_uim_limit; med_pay_limit; pip_limit; comp_deductible, coll_deductible
     - MOTORISTS DETECTION (frequently missed):
-        Rows labeled "UNINSURED MOTORISTS", "UNDERINSURED MOTORISTS", "UM",
-        "UIM", "U/M", "U/IM", or with typewriter / OCR typos like
-        "UNISURED MOTORISTS" (missing N) and "UNDERISURED MOTORISTS" all
-        produce a value for limits.um_uim_limit.
-        A row with "CSL (Each Accident)" or "COMBINED SINGLE LIMIT" next
-        to a MOTORISTS label gives the dollar value to use. If both UM
-        and UIM are shown with the same CSL value, use it once for
-        um_uim_limit.
-        A row labeled "MOTORISTS PD (Per accident)" or
-        "UNINSURED MOTORISTS PD" is a property-damage UM flavor; if there
-        is no separate place for it, treat its value as part of
-        um_uim_limit.
-        Capture motorist rows EVEN IF adjacent rows (PIP, MED PAY) are
-        blank; do not skip them as "the section is empty".
+        "UNINSURED/UNDERINSURED MOTORISTS", "UM", "UIM", OCR typos
+        "UNISURED"/"UNDERISURED" → limits.um_uim_limit from CSL/combined
+        single limit. Same value for UM+UIM once. MOTORISTS PD folds into
+        um_uim_limit. Capture even if adjacent PIP/MED PAY rows are blank.
 
     --- VEHICLES / DRIVERS ---
     - Extract vehicle and driver schedules if present.

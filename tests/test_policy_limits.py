@@ -58,6 +58,51 @@ def test_resolve_cargo_with_deductible():
     assert formatted["cargo_limit"] == "$750,000"
     assert formatted["cargo_deductible"] == "$1,000"
     assert formatted["has_cargo"] is True
+    assert formatted["has_reefer"] is False
+    assert formatted["reefer_limit"] == ""
+
+
+def test_resolve_reefer_separate_from_cargo():
+    coverages = [
+        {
+            "coverage_code": "CARGO_LEGAL_LIAB",
+            "family": "cargo",
+            "limits": {"per_occurrence": 100000},
+            "deductible": 1000,
+        },
+        {
+            "coverage_code": "CARGO_REEFER",
+            "family": "cargo",
+            "limits": {"per_occurrence": 100000},
+            "deductible": 2500,
+        },
+    ]
+    view = resolve_limits_from_coverages(coverages)
+    formatted = format_policy_limits(view)
+    assert formatted["cargo_limit"] == "$100,000"
+    assert formatted["cargo_deductible"] == "$1,000"
+    assert formatted["has_cargo"] is True
+    assert formatted["reefer_limit"] == "$100,000"
+    assert formatted["reefer_deductible"] == "$2,500"
+    assert formatted["has_reefer"] is True
+
+
+def test_reefer_only_does_not_set_has_cargo_or_steal_cargo_limit():
+    coverages = [
+        {
+            "coverage_code": "CARGO_REEFER",
+            "family": "cargo",
+            "limits": {"per_occurrence": 150000},
+            "deductible": 2500,
+        },
+    ]
+    view = resolve_limits_from_coverages(coverages)
+    formatted = format_policy_limits(view)
+    assert formatted["has_cargo"] is False
+    assert formatted["cargo_limit"] == ""
+    assert formatted["has_reefer"] is True
+    assert formatted["reefer_limit"] == "$150,000"
+    assert formatted["reefer_deductible"] == "$2,500"
 
 
 def test_resolve_limits_from_synthesized_coverage_rows():

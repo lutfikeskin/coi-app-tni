@@ -112,6 +112,19 @@ def _derive_flat_targets(existing: list, flat: dict, policy_type: str, *, skip_e
                 "_backfill_source": "policy.cargo_limit",
             })
 
+    if "CARGO_REEFER" not in have_codes:
+        reefer_amt = coerce_limit_int(flat.get("reefer_limit"))
+        reefer_ded = coerce_limit_int(flat.get("reefer_deductible"))
+        if reefer_amt or reefer_ded is not None:
+            out.append({
+                "coverage_code": "CARGO_REEFER",
+                "family": "cargo",
+                "limits": {"per_occurrence": reefer_amt} if reefer_amt else {},
+                "deductible": reefer_ded,
+                "limit_structure": "per_occurrence",
+                "_backfill_source": "policy.reefer_limit",
+            })
+
     if not _UM_CODES.intersection(have_codes):
         raw_um = flat.get("um_uim_limit")
         um_split = _parse_split_liability(

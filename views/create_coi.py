@@ -25,6 +25,8 @@ from modules.coi.constants import (
     GL_MED_DEFAULT,
     GL_OCCURRENCE_PRESET,
     GL_PRESET_AGGREGATE,
+    REEFER_DED_DEFAULT,
+    REEFER_LIMIT_DEFAULT,
 )
 from utils.naic_utils import resolve_naic_number
 from views.coi.bulk_ui import render_bulk_compose_column
@@ -178,6 +180,9 @@ def _sync_policy_change(p) -> None:
             "coi_auto_limit_",
             "coi_cargo_limit_",
             "coi_cargo_ded_",
+            "coi_reefer_",
+            "coi_reefer_limit_",
+            "coi_reefer_ded_",
             "coi_comp_ded_",
             "coi_coll_ded_",
         ):
@@ -507,6 +512,9 @@ def _render_coverages_section(
                 else None
             ),
         )
+        ui_has_reefer = False
+        reefer_limit = ""
+        reefer_deductible = ""
         if ui_has_cargo and not cargo_disabled:
             cargo_limit = st.text_input(
                 "Cargo limit",
@@ -518,6 +526,38 @@ def _render_coverages_section(
                 value=cargo_deductible,
                 key=f"coi_cargo_ded_{p.id}",
             )
+            reefer_key = f"coi_reefer_{p.id}"
+            if reefer_key not in st.session_state:
+                st.session_state[reefer_key] = bool(
+                    base_p_data.get("has_reefer")
+                    or _has_meaningful_limit(base_p_data.get("reefer_limit"))
+                )
+            ui_has_reefer = st.checkbox(
+                "Reefer Breakdown",
+                key=reefer_key,
+                help="Adds Reefer Breakdown limits beside Motor Truck Cargo on the Other Policy row.",
+            )
+            if ui_has_reefer:
+                reefer_limit_default = (
+                    _money_display(base_p_data.get("reefer_limit"))
+                    if _has_meaningful_limit(base_p_data.get("reefer_limit"))
+                    else REEFER_LIMIT_DEFAULT
+                )
+                reefer_ded_default = (
+                    _money_display(base_p_data.get("reefer_deductible"), default="2500")
+                    if _has_meaningful_limit(base_p_data.get("reefer_deductible"))
+                    else REEFER_DED_DEFAULT
+                )
+                reefer_limit = st.text_input(
+                    "Reefer Breakdown limit",
+                    value=reefer_limit_default,
+                    key=f"coi_reefer_limit_{p.id}",
+                )
+                reefer_deductible = st.text_input(
+                    "Reefer Breakdown deductible",
+                    value=reefer_ded_default,
+                    key=f"coi_reefer_ded_{p.id}",
+                )
         if coi_type == "Lienholder":
             comp_deductible = st.text_input(
                 "Comp deductible",
@@ -539,6 +579,9 @@ def _render_coverages_section(
         ui_has_cargo=ui_has_cargo,
         cargo_limit=cargo_limit,
         cargo_deductible=cargo_deductible,
+        ui_has_reefer=ui_has_reefer,
+        reefer_limit=reefer_limit,
+        reefer_deductible=reefer_deductible,
         comp_deductible=comp_deductible,
         coll_deductible=coll_deductible,
     )
@@ -557,18 +600,23 @@ def _build_p_data(
         if coverage.ui_has_gl
         else {}
     )
+    cargo_enabled = coverage.ui_has_cargo and coi_type != "Lienholder"
+    reefer_enabled = coverage.ui_has_reefer and cargo_enabled
     overrides = {
         "carrier_name": insured.i_insurer_name,
         "naic_number": insured.i_naic,
         "liability_limit": coverage.auto_limit if coverage.ui_has_auto else "",
         **gl_limits,
-        "cargo_limit": coverage.cargo_limit if (coverage.ui_has_cargo and coi_type != "Lienholder") else "",
-        "cargo_deductible": coverage.cargo_deductible,
+        "cargo_limit": coverage.cargo_limit if cargo_enabled else "",
+        "cargo_deductible": coverage.cargo_deductible if cargo_enabled else "",
+        "reefer_limit": coverage.reefer_limit if reefer_enabled else "",
+        "reefer_deductible": coverage.reefer_deductible if reefer_enabled else "",
         "comp_deductible": coverage.comp_deductible,
         "coll_deductible": coverage.coll_deductible,
         "has_general_liability": coverage.ui_has_gl,
         "has_auto_liability": coverage.ui_has_auto,
-        "has_cargo": coverage.ui_has_cargo and coi_type != "Lienholder",
+        "has_cargo": cargo_enabled,
+        "has_reefer": reefer_enabled,
         "coi_type": coi_type,
         "insured_name": insured.i_name,
         "insured_address": insured.i_addr,

@@ -19,3 +19,11 @@ GL_CUSTOM_FIELD_SPECS = (
     ("agg", "gl_general_aggregate", "General Aggregate", GL_PRESET_AGGREGATE[GL_LIMITS_OPTION_2M]),
     ("products", "gl_products_aggregate", "Products - Comp/OP Agg", GL_PRESET_AGGREGATE[GL_LIMITS_OPTION_2M]),
 )
+
+REEFER_LIMIT_DEFAULT = "$100,000"
+REEFER_DED_DEFAULT = "$2,500"
+CARGO_BOX_LABEL = "Motor Truck Cargo"
+REEFER_BOX_SUFFIX = "With Reefer Breakdown"
+REEFER_LIMIT_LABEL = "Reefer"
+CARGO_LIMIT_LABEL = "Cargo"
+

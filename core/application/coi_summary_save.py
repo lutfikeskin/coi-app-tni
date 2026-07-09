@@ -73,6 +73,8 @@ def build_coi_summary_extraction_payload(
             "cargo_limit": clean_limit_text(limits.get("cargo_limit")),
             "cargo_limit_confidence": clean_text(limits.get("cargo_limit_confidence")),
             "cargo_deductible": clean_limit_text(limits.get("cargo_deductible")),
+            "reefer_limit": clean_limit_text(limits.get("reefer_limit")),
+            "reefer_deductible": clean_limit_text(limits.get("reefer_deductible")),
             "um_uim_limit": clean_limit_text(limits.get("um_uim_limit")),
             "med_pay_limit": clean_limit_text(limits.get("med_pay_limit")),
             "pip_limit": clean_limit_text(limits.get("pip_limit")),

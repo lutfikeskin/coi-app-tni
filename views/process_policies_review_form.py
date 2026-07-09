@@ -21,12 +21,86 @@ from core.policy_limits import (
     resolve_limits_from_coverages,
 )
 from utils.naic_utils import resolve_review_naic
-from utils.vehicle_utils import sanitize_vehicle_editor_rows
+from utils.vehicle_utils import normalize_vin, sanitize_vehicle_editor_rows
 from views.process_policies_endorsement import render_endorsement_review
 from views.process_policies_review import _carrier_display, _review_button_labels, get_source_help
 from views.process_policies_review_duplicate import _render_duplicate_preview
 from views.process_policies_review_relationships import render_related_policy
 from views.process_policy_limit_fields import render_limit_fields
+
+
+def _vehicle_deductibles_from_coverages(coverages: list) -> dict[str, dict[str, int | None]]:
+    """Map VIN -> {comp_deductible, coll_deductible} from VIN-scoped COMP/COLL rows."""
+    out: dict[str, dict[str, int | None]] = {}
+    for cov in coverages or []:
+        if not isinstance(cov, dict):
+            continue
+        vin = normalize_vin(cov.get("vehicle_vin"))
+        code = cov.get("coverage_code")
+        if not vin or code not in {"COMP", "COLL"}:
+            continue
+        slot = out.setdefault(vin, {"comp_deductible": None, "coll_deductible": None})
+        ded = cov.get("deductible")
+        if code == "COMP":
+            slot["comp_deductible"] = ded
+        else:
+            slot["coll_deductible"] = ded
+    return out
+
+
+def _annotate_vehicles_with_deductibles(vehicles: list, coverages: list) -> list:
+    ded_map = _vehicle_deductibles_from_coverages(coverages)
+    rows = []
+    for vehicle in sanitize_vehicle_editor_rows(vehicles or []):
+        row = dict(vehicle)
+        vin = normalize_vin(row.get("vin"))
+        slot = ded_map.get(vin or "", {})
+        row["comp_deductible"] = slot.get("comp_deductible")
+        row["coll_deductible"] = slot.get("coll_deductible")
+        rows.append(row)
+    return rows
+
+
+def _merge_vehicle_deductible_edits(
+    vehicles: list,
+    coverages: list,
+) -> list:
+    """Upsert VIN-scoped COMP/COLL rows from vehicle editor deductible columns."""
+    merged = [dict(c) for c in (coverages or []) if isinstance(c, dict)]
+    by_key = {
+        (c.get("coverage_code"), normalize_vin(c.get("vehicle_vin"))): idx
+        for idx, c in enumerate(merged)
+        if c.get("coverage_code") in {"COMP", "COLL"} and normalize_vin(c.get("vehicle_vin"))
+    }
+    for vehicle in vehicles or []:
+        if not isinstance(vehicle, dict):
+            continue
+        vin = normalize_vin(vehicle.get("vin"))
+        if not vin:
+            continue
+        for code, field in (("COMP", "comp_deductible"), ("COLL", "coll_deductible")):
+            raw = vehicle.get(field)
+            if raw is None or (isinstance(raw, float) and pd.isna(raw)):
+                continue
+            try:
+                ded = int(raw)
+            except (TypeError, ValueError):
+                continue
+            key = (code, vin)
+            if key in by_key:
+                merged[by_key[key]]["deductible"] = ded
+                continue
+            merged.append({
+                "coverage_code": code,
+                "family": "physical_damage",
+                "limit_structure": "deductible_only",
+                "limits": {},
+                "deductible": ded,
+                "vehicle_vin": vin,
+                "display_name": "Comprehensive" if code == "COMP" else "Collision",
+            })
+            by_key[key] = len(merged) - 1
+    return merged
 
 
 def _dataframe_to_record_list(df: pd.DataFrame) -> list:
@@ -66,6 +140,8 @@ def _coverages_from_editor_rows(c_data: list, edited_c: pd.DataFrame) -> list:
         item["display_name"] = t
         item["type"] = t
         item["coverage_code"] = row.get("coverage_code")
+        if row.get("vehicle_vin"):
+            item["vehicle_vin"] = row.get("vehicle_vin")
         item["limits"] = limits
         if row.get("deductible") is not None and row.get("deductible") != "":
             item["deductible"] = row.get("deductible")
@@ -262,6 +338,24 @@ def render_review_form_column(app_runtime, current_item, fname) -> None:
     limit_display = format_policy_limits(
         resolve_limits_from_coverages(current_item["data"].get("coverages", []))
     )
+    # Prefer explicit flat fields from coi_summary / text repairs when present.
+    for flat_key in (
+        "cargo_limit",
+        "cargo_deductible",
+        "reefer_limit",
+        "reefer_deductible",
+        "gl_occurrence_limit",
+        "gl_general_aggregate",
+        "gl_products_completed_operations_aggregate",
+        "comp_deductible",
+        "coll_deductible",
+        "um_uim_limit",
+        "med_pay_limit",
+        "pip_limit",
+        "liability_limit",
+    ):
+        if str(p.get(flat_key) or "").strip() and not str(limit_display.get(flat_key) or "").strip():
+            limit_display[flat_key] = p.get(flat_key)
     if not current_item["data"].get("coverages"):
         limit_display = {
             **limit_display,
@@ -271,6 +365,8 @@ def render_review_form_column(app_runtime, current_item, fname) -> None:
                 or str(p.get("liability_limit") or "").strip()
                 or "auto" in str(p.get("policy_type") or classification.get("policy_type") or "").lower()
             ),
+            "has_reefer": bool(str(p.get("reefer_limit") or "").strip()),
+            "has_cargo": bool(str(p.get("cargo_limit") or "").strip()),
         }
     st.divider()
     limit_values = render_limit_fields(
@@ -282,6 +378,8 @@ def render_review_form_column(app_runtime, current_item, fname) -> None:
     r_liab = limit_values["liability_limit"]
     r_cargo = limit_values["cargo_limit"]
     r_cargo_ded = limit_values["cargo_deductible"]
+    r_reefer = limit_values["reefer_limit"]
+    r_reefer_ded = limit_values["reefer_deductible"]
     r_gl_occurrence = limit_values["gl_occurrence_limit"]
     r_gl_aggregate = limit_values["gl_general_aggregate"]
     r_gl_products = limit_values["gl_products_completed_operations_aggregate"]
@@ -323,9 +421,15 @@ def render_review_form_column(app_runtime, current_item, fname) -> None:
 
     if show_vehicle_tab:
         with tab_views["vehicles"]:
-            v_df = pd.DataFrame(sanitize_vehicle_editor_rows(v_data))
-            for col in ["year", "make", "model", "vin", "type", "gvw"]:
-                if col not in v_df.columns: v_df[col] = None
+            v_df = pd.DataFrame(
+                _annotate_vehicles_with_deductibles(
+                    v_data,
+                    current_item["data"].get("coverages") or [],
+                )
+            )
+            for col in ["year", "make", "model", "vin", "type", "gvw", "comp_deductible", "coll_deductible"]:
+                if col not in v_df.columns:
+                    v_df[col] = None
 
             edited_v = st.data_editor(
                 v_df,
@@ -336,7 +440,9 @@ def render_review_form_column(app_runtime, current_item, fname) -> None:
                     "model": st.column_config.TextColumn("Model"),
                     "vin": st.column_config.TextColumn("VIN", max_chars=17, validate=VIN_REGEX),
                     "type": st.column_config.SelectboxColumn("Type", options=VEHICLE_TYPES),
-                    "gvw": st.column_config.NumberColumn("GVW", format="%d")
+                    "gvw": st.column_config.NumberColumn("GVW", format="%d"),
+                    "comp_deductible": st.column_config.NumberColumn("Comp Ded", format="$%d"),
+                    "coll_deductible": st.column_config.NumberColumn("Coll Ded", format="$%d"),
                 },
                 width='stretch',
                 key=f"edt_v_{fname}"
@@ -367,6 +473,7 @@ def render_review_form_column(app_runtime, current_item, fname) -> None:
              row = {
                  "type": c.get('display_name') or c.get('type'),
                  "coverage_code": c.get('coverage_code'),
+                 "vehicle_vin": c.get('vehicle_vin'),
                  "per_occurrence": c.get('limits', {}).get('per_occurrence'),
                  "aggregate": c.get('limits', {}).get('aggregate'),
                  "combined_single_limit": c.get('limits', {}).get('combined_single_limit'),
@@ -376,7 +483,7 @@ def render_review_form_column(app_runtime, current_item, fname) -> None:
 
         c_df = pd.DataFrame(c_rows)
         if c_df.empty:
-            c_df = pd.DataFrame(columns=["type", "coverage_code", "per_occurrence", "aggregate", "combined_single_limit", "deductible"])
+            c_df = pd.DataFrame(columns=["type", "coverage_code", "vehicle_vin", "per_occurrence", "aggregate", "combined_single_limit", "deductible"])
 
         edited_c = st.data_editor(
             c_df,
@@ -384,6 +491,7 @@ def render_review_form_column(app_runtime, current_item, fname) -> None:
             column_config={
                 "type": st.column_config.TextColumn("Coverage Type", required=True),
                 "coverage_code": st.column_config.TextColumn("Code"),
+                "vehicle_vin": st.column_config.TextColumn("VIN"),
                 "per_occurrence": st.column_config.NumberColumn("Occ Limit", format="$%d"),
                 "aggregate": st.column_config.NumberColumn("Agg Limit", format="$%d"),
                 "combined_single_limit": st.column_config.NumberColumn("CSL", format="$%d"),
@@ -561,6 +669,8 @@ def render_review_form_column(app_runtime, current_item, fname) -> None:
             "gl_products_completed_operations_aggregate": r_gl_products,
             "cargo_limit": r_cargo,
             "cargo_deductible": r_cargo_ded,
+            "reefer_limit": r_reefer,
+            "reefer_deductible": r_reefer_ded,
             "um_uim_limit": r_um,
             "med_pay_limit": r_med,
             "pip_limit": r_pip,
@@ -576,10 +686,21 @@ def render_review_form_column(app_runtime, current_item, fname) -> None:
         }
     )
     review_extraction_result["classification"] = dict(classification or {})
-    review_extraction_result["vehicles"] = _dataframe_to_record_list(edited_v)
+    saved_vehicles = _dataframe_to_record_list(edited_v)
+    # Strip review-only deductible columns from vehicle rows before persistence.
+    clean_vehicles = []
+    for vehicle in saved_vehicles:
+        row = dict(vehicle)
+        row.pop("comp_deductible", None)
+        row.pop("coll_deductible", None)
+        clean_vehicles.append(row)
+    review_extraction_result["vehicles"] = clean_vehicles
     review_extraction_result["drivers"] = _dataframe_to_record_list(edited_d)
     edited_covs = _coverages_from_editor_rows(c_data, edited_c)
-    review_extraction_result["coverages"] = edited_covs
+    review_extraction_result["coverages"] = _merge_vehicle_deductible_edits(
+        saved_vehicles,
+        edited_covs,
+    )
     review_extraction_result["additional_interests"] = _dataframe_to_record_list(edited_ai)
     review_extraction_result["_review_confirm_customer_id"] = st.session_state.get(confirm_key)
     review_extraction_result["_review_commercial_owner_name"] = (

@@ -129,6 +129,14 @@ COVERAGE_EXTRACTION_VOCABULARY: dict[str, dict] = {
         "policy_types": ("commercial_auto", "motor_truck_cargo"),
         "requires_limit": True,
     },
+    "CARGO_REEFER": {
+        "prompt_aliases": ["reefer breakdown", "refrigeration breakdown", "reefer"],
+        "audit_patterns": [
+            r"\b(reefer\s+breakdown|refrigeration\s+breakdown|reefer\s+coverage)\b",
+        ],
+        "policy_types": ("commercial_auto", "motor_truck_cargo"),
+        "requires_limit": False,
+    },
     "GL_OCCURRENCE": {
         "prompt_aliases": ["general liability occurrence", "each occurrence"],
         "audit_patterns": [

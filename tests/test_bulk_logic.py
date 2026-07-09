@@ -9,6 +9,9 @@ from core.coi_draft_operations import COIDraftOperationResult
 from core.services import COIService
 from modules.coi import COIGenerator
 from modules.coi.generator import (
+    _format_cargo_box_label,
+    _format_cargo_left_lines,
+    _format_reefer_right_text,
     _gl_acord_indicators,
     _layout_insured_block,
     _load_field_map,
@@ -235,6 +238,119 @@ def test_gl_acord_indicators_helper():
         "GL_AggregatePerPolicyIndicator": "/1",
     }
     assert _gl_acord_indicators(False) == {}
+
+
+def test_format_cargo_reefer_helpers():
+    assert _format_cargo_box_label(True, False) == "Motor Truck Cargo"
+    assert _format_cargo_box_label(True, True) == "Motor Truck Cargo\nWith Reefer Breakdown"
+    assert _format_cargo_box_label(False, True) == ""
+    assert _format_cargo_left_lines("$100,000", "$1,000") == ("$100,000 Cargo", "$1,000 Ded")
+    assert _format_reefer_right_text("$100,000", "$2,500") == "$100,000 Reefer\n$2,500 Ded"
+
+
+def _other_policy_description_text(pdf_bytes: bytes) -> str:
+    import fitz
+
+    description_rect = fitz.Rect(40, 534, 173, 558)
+    description_lines: list[str] = []
+    doc = fitz.open("pdf", pdf_bytes)
+    for page in doc:
+        for block in page.get_text("dict").get("blocks", []):
+            if block.get("type") != 0:
+                continue
+            for line in block.get("lines", []):
+                text = "".join(span.get("text", "") for span in line.get("spans", [])).strip()
+                if not text:
+                    continue
+                if fitz.Rect(line["bbox"]).intersects(description_rect):
+                    description_lines.append(text)
+    doc.close()
+    return "\n".join(description_lines)
+
+
+def _other_policy_limit_text(pdf_bytes: bytes) -> dict[str, str]:
+    import fitz
+
+    left_rect = fitz.Rect(432, 528, 511, 552)
+    right_rect = fitz.Rect(526, 531.2, 590, 560.2)
+    left_lines: list[str] = []
+    right_lines: list[str] = []
+    doc = fitz.open("pdf", pdf_bytes)
+    for page in doc:
+        for block in page.get_text("dict").get("blocks", []):
+            if block.get("type") != 0:
+                continue
+            for line in block.get("lines", []):
+                text = "".join(span.get("text", "") for span in line.get("spans", [])).strip()
+                if not text:
+                    continue
+                bbox = fitz.Rect(line["bbox"])
+                if bbox.intersects(left_rect):
+                    left_lines.append(text)
+                elif bbox.intersects(right_rect):
+                    right_lines.append(text)
+    doc.close()
+    return {
+        "left": "\n".join(left_lines),
+        "right": "\n".join(right_lines),
+    }
+
+
+def test_cargo_with_reefer_populates_other_policy_fields():
+    gen = COIGenerator(template_path="data/COI Example.pdf")
+    pdf = gen.generate_coi(
+        _base_policy(
+            has_reefer=True,
+            reefer_limit="$100,000",
+            reefer_deductible="$2,500",
+        ),
+        _base_holder(),
+    )
+    description = _other_policy_description_text(pdf)
+    limits = _other_policy_limit_text(pdf)
+
+    assert "Motor Truck Cargo" in description
+    assert "With Reefer Breakdown" in description
+    assert "$100,000 Cargo" in limits["left"]
+    assert "$1,000 Ded" in limits["left"]
+    assert "$100,000 Reefer" in limits["right"]
+    assert "$2,500" in limits["right"]
+
+
+def test_cargo_without_reefer_keeps_single_limit_layout():
+    gen = COIGenerator(template_path="data/COI Example.pdf")
+    pdf = gen.generate_coi(
+        _base_policy(has_reefer=False),
+        _base_holder(),
+    )
+    description = _other_policy_description_text(pdf)
+    limits = _other_policy_limit_text(pdf)
+
+    assert description == "Motor Truck Cargo"
+    assert "Reefer" not in description
+    # Cargo-only still uses the form Cargo_Limit field (right cell), not split insert_text.
+    assert "$100,000 Cargo" in limits["right"] or "$100,000 Cargo" in limits["left"]
+    assert "Reefer" not in limits["right"]
+    assert "Reefer" not in limits["left"]
+
+
+def test_lienholder_ignores_reefer_flags():
+    gen = COIGenerator(template_path="data/COI Example.pdf")
+    pdf = gen.generate_coi(
+        _base_policy(
+            coi_type="Lienholder",
+            has_cargo=True,
+            has_reefer=True,
+            reefer_limit="$100,000",
+            reefer_deductible="$2,500",
+            comp_deductible="$500",
+            coll_deductible="$1,000",
+        ),
+        _base_holder(),
+    )
+    description = _other_policy_description_text(pdf)
+    assert "Reefer" not in description
+    assert "Comprehensive" in description or "Collision" in description
 
 
 def _addl_subr_widget_values(pdf_bytes: bytes) -> dict[str, object]:

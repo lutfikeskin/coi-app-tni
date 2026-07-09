@@ -15,6 +15,7 @@ from core.coverage_ontology import (
     summarize_med_pay,
     summarize_physical_damage,
     summarize_pip,
+    summarize_reefer,
     summarize_um_uim,
 )
 from core.coverage_persistence import coverage_to_dict
@@ -38,6 +39,8 @@ FLAT_LIMIT_POLICY_KEYS = (
     *GL_FLAT_REPAIR_FIELDS,
     "cargo_limit",
     "cargo_deductible",
+    "reefer_limit",
+    "reefer_deductible",
     "um_uim_limit",
     "med_pay_limit",
     "pip_limit",
@@ -49,6 +52,7 @@ COVERAGE_FLAG_POLICY_KEYS = (
     "has_auto_liability",
     "has_general_liability",
     "has_cargo",
+    "has_reefer",
     "has_full_collision",
 )
 
@@ -80,6 +84,8 @@ COI_ROW_FLAT_LIMIT_KEYS = (
     *GL_FLAT_REPAIR_FIELDS,
     "cargo_limit",
     "cargo_deductible",
+    "reefer_limit",
+    "reefer_deductible",
     "um_uim_limit",
     "med_pay_limit",
     "pip_limit",
@@ -124,6 +130,8 @@ class PolicyLimitView:
     auto_liability: LimitSlot = field(default_factory=LimitSlot)
     cargo: LimitSlot = field(default_factory=LimitSlot)
     cargo_deductible: LimitSlot = field(default_factory=LimitSlot)
+    reefer: LimitSlot = field(default_factory=LimitSlot)
+    reefer_deductible: LimitSlot = field(default_factory=LimitSlot)
     general_liability: LimitSlot = field(default_factory=LimitSlot)
     gl_general_aggregate: LimitSlot = field(default_factory=LimitSlot)
     gl_products_completed_operations: LimitSlot = field(default_factory=LimitSlot)
@@ -135,6 +143,7 @@ class PolicyLimitView:
     has_auto_liability: bool = False
     has_general_liability: bool = False
     has_cargo: bool = False
+    has_reefer: bool = False
     has_full_collision: bool = False
 
 
@@ -155,7 +164,8 @@ def resolve_policy_limits(policy: Any) -> PolicyLimitView:
 
     view.has_auto_liability = any(c.get("family") == CoverageFamily.AUTO_LIABILITY for c in covs)
     view.has_general_liability = any(c.get("family") == CoverageFamily.GENERAL_LIABILITY for c in covs)
-    view.has_cargo = any(c.get("family") == CoverageFamily.CARGO for c in covs)
+    view.has_cargo = any(c.get("coverage_code") == "CARGO_LEGAL_LIAB" for c in covs)
+    view.has_reefer = any(c.get("coverage_code") == "CARGO_REEFER" for c in covs)
     view.has_full_collision = any(c.get("family") == CoverageFamily.PHYSICAL_DAMAGE for c in covs)
 
     auto_struct = summarize_auto_liability(covs)
@@ -185,6 +195,14 @@ def resolve_policy_limits(policy: Any) -> PolicyLimitView:
         view.cargo = LimitSlot(amount=cargo_struct.get("value"))
         view.cargo_deductible = LimitSlot(deductible=coerce_limit_int(cargo_struct.get("deductible")))
         view.has_cargo = True
+
+    reefer_struct = summarize_reefer(covs)
+    if reefer_struct:
+        view.reefer = LimitSlot(amount=reefer_struct.get("value"))
+        view.reefer_deductible = LimitSlot(
+            deductible=coerce_limit_int(reefer_struct.get("deductible"))
+        )
+        view.has_reefer = True
 
     um_text = summarize_um_uim(covs)
     if um_text:
@@ -282,6 +300,15 @@ def format_policy_limits(view: PolicyLimitView) -> dict[str, str | bool]:
     if not cargo_ded_text and view.cargo_deductible.amount is not None:
         cargo_ded_text = format_deductible(view.cargo_deductible.amount)
 
+    reefer_text = format_currency(view.reefer.amount) if view.reefer.amount is not None else ""
+    reefer_ded_text = (
+        format_deductible(view.reefer_deductible.deductible)
+        if view.reefer_deductible.deductible is not None
+        else ""
+    )
+    if not reefer_ded_text and view.reefer_deductible.amount is not None:
+        reefer_ded_text = format_deductible(view.reefer_deductible.amount)
+
     um_text = format_um_uim_summary(view.um_uim.descriptor) or ""
     med_text = format_med_pay_display(view.med_pay.amount, view.med_pay.descriptor) or ""
     pip_text = format_currency(view.pip.amount) if view.pip.amount is not None else ""
@@ -306,6 +333,8 @@ def format_policy_limits(view: PolicyLimitView) -> dict[str, str | bool]:
         "gl_products_completed_operations_aggregate": gl_products_text,
         "cargo_limit": cargo_text,
         "cargo_deductible": cargo_ded_text,
+        "reefer_limit": reefer_text,
+        "reefer_deductible": reefer_ded_text,
         "um_uim_limit": um_text,
         "med_pay_limit": med_text,
         "pip_limit": pip_text,
@@ -314,6 +343,7 @@ def format_policy_limits(view: PolicyLimitView) -> dict[str, str | bool]:
         "has_auto_liability": view.has_auto_liability,
         "has_general_liability": view.has_general_liability,
         "has_cargo": view.has_cargo,
+        "has_reefer": view.has_reefer,
         "has_full_collision": view.has_full_collision,
     }
 
@@ -329,11 +359,21 @@ def apply_derived_limit_display(policy: dict, coverages: list) -> None:
         return
     derived = derive_policy_limit_display(coverages)
     for key in FLAT_LIMIT_POLICY_KEYS:
-        if key in derived:
-            policy[key] = derived[key]
+        if key not in derived:
+            continue
+        new_val = derived[key]
+        # VIN-scoped physical-damage rows should not blank cargo/reefer/GL flats
+        # that were repaired onto the policy dict but are not yet coverage rows.
+        if not new_val and _flat_limit_text(policy.get(key)):
+            continue
+        policy[key] = new_val
     for key in COVERAGE_FLAG_POLICY_KEYS:
-        if key in derived:
-            policy[key] = derived[key]
+        if key not in derived:
+            continue
+        new_flag = derived[key]
+        if not new_flag and policy.get(key):
+            continue
+        policy[key] = new_flag
 
 
 def _normalize_limit_value_for_diff(value: Any) -> str:
