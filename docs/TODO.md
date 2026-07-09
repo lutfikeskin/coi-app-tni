@@ -180,12 +180,13 @@ New saves already normalize; ~324 policies on local copy backfilled 2026-07-02. 
 - [x] Unify vehicle `type` classification: NHTSA body class + GVWR + keyword fallback (`refine_vehicle_type`)
 - [x] Cache NHTSA responses to reduce API calls and handle rate limits / offline gracefully
 - [x] COI vehicle descriptions should use normalized make/model from DB or NHTSA, not raw extraction strings
+- [x] Parse and sanitize `gvw` and `year` on extraction, review editors, and save (`parse_gvw_pounds`, `parse_vehicle_year`, `sanitize_vehicle_editor_rows`; 2026-07-08)
 
-**Simple explanation:** When the memo has a VIN but weak vehicle text, the app can now fill missing details from NHTSA and store the cleaned result.
+**Simple explanation:** When the memo has a VIN but weak vehicle text, the app can now fill missing details from NHTSA and store the cleaned result. GVW and model year are coerced at ingest so overflow values and junk year strings do not persist.
 
-**Touchpoints:** `utils/vehicle_utils.py`, `views/create_coi.py`, `tests/test_coi_vehicle_description.py`
+**Touchpoints:** `utils/vehicle_utils.py`, `utils/vehicle_display.py`, `views/create_coi.py`, `views/edit_dialog.py`, `views/process_policies_review_form.py`, `tests/test_coi_vehicle_description.py`, `tests/test_vehicle_utils.py`
 
-**Completion note:** Section 3 is complete across the existing implementation plus the 2026-06 VIN contract cleanup: strict `normalize_vin()` gates NHTSA and coverage identity keys; `_vin_for_storage` preserves invalid visible text for operator review; `refine_vehicle_type()` owns the persisted `vin` output.
+**Completion note:** Section 3 is complete across the existing implementation plus the 2026-06 VIN contract cleanup and 2026-07-08 GVW/year hardening: strict `normalize_vin()` gates NHTSA and coverage identity keys; `_vin_for_storage` preserves invalid visible text for operator review; `refine_vehicle_type()` owns the persisted `vin` output; `normalize_vehicle_records.py --overflow-gvw-only` clears legacy overflow GVW rows on production copies.
 
 ---
 

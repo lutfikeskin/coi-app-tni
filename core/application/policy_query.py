@@ -13,6 +13,7 @@ from sqlalchemy import func, or_, text
 from sqlalchemy.orm import Session, selectinload
 
 from core.application.policy_factory import normalize_policy_data
+from core.collection_compare import policy_collection_payload
 from core.application.policy_normalization import SQL_SCHEMA_CONTEXT
 from core.application.policy_service_support import (
     RELATIONSHIP_CANDIDATE_LIMIT,
@@ -257,6 +258,7 @@ class PolicyQueryService:
             "is_changed": is_changed,
             "changes": changes,
             "collection_changes": collection_changes,
+            "current_payload": policy_collection_payload(existing_policy),
         }
 
     def get_carrier_distribution(self):

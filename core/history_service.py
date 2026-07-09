@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from core.policy_limits import build_limit_field_diff_changes
 
+from .collection_compare import driver_compare_sig
 from .database import Policy
 from .history_model import PolicyHistory
 
@@ -112,17 +113,7 @@ class HistoryService:
         )
 
     def _driver_sig(self, driver):
-        if isinstance(driver, dict):
-            return (
-                self._sig_value(driver.get("full_name")),
-                self._sig_value(driver.get("license_number")),
-                self._sig_value(driver.get("is_excluded")),
-            )
-        return (
-            self._sig_value(getattr(driver, "full_name", None)),
-            self._sig_value(getattr(driver, "license_number", None)),
-            self._sig_value(getattr(driver, "is_excluded", None)),
-        )
+        return driver_compare_sig(driver)
 
     def _coverage_sig(self, coverage):
         if isinstance(coverage, dict):

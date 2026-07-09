@@ -60,7 +60,7 @@ Policy-level string limit columns (`liability_limit`, `cargo_limit`, etc.) were 
 
 1. Export a SQLite backup from Settings.
 2. Dry-run: `python scripts/migrate_policy_limits_to_coverages.py --db insurance_data.db`
-3. Dry-run: `python scripts/normalize_vehicle_records.py --db insurance_data.db` (optional `--skip-nhtsa` to avoid NHTSA API calls). The script persists normalized `vehicles.vin` via `refine_vehicle_type` / `_vin_for_storage`.
+3. Dry-run: `python scripts/normalize_vehicle_records.py --db insurance_data.db` (optional `--skip-nhtsa` to avoid NHTSA API calls). The script persists normalized `vehicles.vin` via `refine_vehicle_type` / `_vin_for_storage`. After the 2026-07-08 GVW overflow fix, use `--overflow-gvw-only` to target legacy rows whose stored GVW is out of range (dry-run first, then `--apply`).
 3b. Dry-run: `python scripts/backfill_policy_naic.py --db insurance_data.db`
 4. Apply: re-run all three scripts with `--apply`.
 5. `alembic upgrade head` (drops legacy `policies.*_limit` columns if still present).

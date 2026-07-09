@@ -486,14 +486,51 @@ Local DB (`insurance_data.db`) and `.streamlit/secrets.toml` are **not** in git 
 
 ---
 
+## 2026-07-08 — daily sync (heavy)
+
+**Branch:** `main` — **2 commits ahead** of `origin/main` (`0c787c0`, `b7a9bfd`)
+**Mode:** heavy — triggered by: ≥25 distinct files, ≥3 blast-radius domains (extraction, vehicle contract, policy diff UI)
+
+**Grouped changes:**
+
+- **Roadmap / enterprise DB planning** — `c49a84a`: comprehensive PostgreSQL/multi-tenant design spec in `docs/database report.md`; commercial customer cleanup backfill script; COI holders data; roadmap simplification draft in `.todo-branch.txt` (not yet merged into `docs/TODO.md`).
+- **Vehicle VIN/GVW contract** — `1654239`, `fc97328`: `parse_gvw_pounds`, `parse_vehicle_year`, `sanitize_vehicle_editor_rows`; extraction assembly + review/editor sanitization; `normalize_vehicle_records.py --overflow-gvw-only`; smoke script for Rebber vehicle editor; `CACHE_VERSION` bump via `vehicle_utils.py` hash.
+- **GL extraction / memorandum** — `0c787c0`, `b7a9bfd`: consolidated `apply_gl_flat_repairs()` in `gl_flat_limits.py`; `derive_legacy_gl_flat_fields` and limit diff helpers in `core/policy_limits.py`; COI summary GL routing with ambiguous multi-policy skip; execplan `gl_extraction_remediation_2026-07.md`.
+- **Policy update diff / review UI** — `b7a9bfd` + uncommitted WIP: GL limit changes visible in update-diff preview for memo re-extracts; `core/collection_compare.py` extracts shared driver/collection signatures from `history_service` (not yet committed).
+- **Agent guide** — uncommitted `AGENTS.md` blast-radius row for `collection_compare.py`.
+
+**Blast-radius coverage:**
+
+| Domain | Docs updated | Deferred |
+|--------|--------------|----------|
+| Enterprise DB planning | `AGENTS.md` index → `docs/database report.md` | Merge `.todo-branch.txt` roadmap into `docs/TODO.md`; remove `.todo-branch.txt` / `.todo-diff.txt` from repo if accidental |
+| Vehicle GVW/year | `docs/TODO.md` §3, `docs/DATABASE.md` deploy step 3 (`--overflow-gvw-only`) | Prod dry-run `--overflow-gvw-only` on backup copy |
+| GL extraction / limits | `docs/EXTRACTION.md`, `gl_extraction_remediation_2026-07.md` (committed earlier today) | `test_accuracy.py` rebaseline not required (no prompt/schema change) |
+| Collection compare / driver diff | `AGENTS.md` (uncommitted) | Commit WIP module + tests |
+| Commercial customer cleanup | — | `scripts/backfill_commercial_customer_cleanup.py` deploy note in `DATABASE.md` |
+
+**Risk flags:** Two unpushed commits on `main`. `vehicle_utils.py` and `gl_flat_limits.py` changes auto-bump extraction cache — expect cache misses on re-extract. No Alembic edits. Legacy overflow GVW rows need targeted `--overflow-gvw-only` backfill on production copies. **Test regression:** `test_normalize_policy_data_overlays_coi_summary_limits_before_reconcile` fails on committed HEAD — fix before push.
+
+**Docs updated:** `docs/DATABASE.md`, `docs/TODO.md` §3, `AGENTS.md` (index + uncommitted blast-radius row), this handoff section.
+
+**Verification:** `.venv\Scripts\python.exe -m pytest tests/ -q --ignore=tests/test_accuracy.py` — exit `1` — **526 passed**, 3 skipped, **1 failed** (`test_policy_normalization.py::test_normalize_policy_data_overlays_coi_summary_limits_before_reconcile` — `normalize_policy_data` uses stale `policy_data` ref after `overlay_coi_summary_limits_into_policy` replaces `extraction_result["policy"]`; regression from unpushed GL work). Targeted domain tests: **75 passed**.
+
+**In progress (uncommitted):** `core/collection_compare.py`, `tests/test_collection_compare.py`, driver-diff wiring in `history_service.py`, `policy_factory.py`, `policy_query.py`, review/diff views, `AGENTS.md` blast-radius row.
+
+---
+
 ## Open next steps
 
-1. **[P0] Enterprise backfill on production copy** — Dry-run then `--apply`: `backfill_party_account_from_customers`, `backfill_policy_master_term`, `backfill_policy_transactions`, `backfill_premium_source` per `docs/DATABASE.md` steps 7–9.
-2. **[P1] Manual smoke** — Process Policies: duplicate/update preview readability; Bitrix Premiums auto-sync panel + **Sync now**; Database → Reports exports; Create COI + extraction flows.
-3. **[P1] Extraction accuracy gate** — `pytest tests/test_accuracy.py` with `GEMINI_API_KEY`; record pass count before Streamlit Cloud deploy.
-4. **[P2] Commercial customer cleanup** — Review and commit `scripts/backfill_commercial_customer_cleanup.py`; dry-run on backup copy.
-5. **[P2] Streamlit Cloud** — Confirm deployment tracks `main`; run Alembic stamp/upgrade path if schema head not yet applied.
-6. **[P3] Re-run all backfill scripts** after any Settings backup import (enterprise FKs nulled on import).
+1. **[P0] Fix COI overlay regression** — In `normalize_policy_data`, use `extraction_result["policy"]` after overlay (not stale `policy_data` variable); re-run `test_policy_normalization.py`.
+2. **[P0] Push unpushed commits** — `git push origin main` (`0c787c0`, `b7a9bfd`: GL memorandum extraction + update-diff preview).
+3. **[P0] Commit collection compare WIP** — `core/collection_compare.py` + tests + view wiring; then push.
+4. **[P0] Enterprise backfill on production copy** — Dry-run then `--apply`: `backfill_party_account_from_customers`, `backfill_policy_master_term`, `backfill_policy_transactions`, `backfill_premium_source` per `docs/DATABASE.md` steps 7–9.
+5. **[P1] GVW overflow backfill** — Dry-run `scripts/normalize_vehicle_records.py --overflow-gvw-only --db insurance_data.db` on backup copy; apply if counts look correct.
+6. **[P1] Manual smoke** — Process Policies: memo re-extract GL limits in update-diff preview; vehicle editor GVW/year sanitization; Bitrix auto-sync; Create COI.
+7. **[P1] Extraction accuracy gate** — `pytest tests/test_accuracy.py` with `GEMINI_API_KEY`; record pass count before Streamlit Cloud deploy.
+8. **[P2] Commercial customer cleanup** — Dry-run `scripts/backfill_commercial_customer_cleanup.py` on backup copy; add deploy-order note if counts warrant.
+9. **[P2] Roadmap cleanup** — Merge `.todo-branch.txt` simplification into `docs/TODO.md` or delete draft artifacts from repo.
+10. **[P3] Re-run all backfill scripts** after any Settings backup import (enterprise FKs nulled on import).
 
 ---
 

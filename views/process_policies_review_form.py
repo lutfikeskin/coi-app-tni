@@ -623,6 +623,7 @@ def render_review_form_column(app_runtime, current_item, fname) -> None:
             duplicate_info,
             diff_preview,
             incoming_payload=review_extraction_result,
+            current_payload=(diff_preview or {}).get("current_payload"),
         )
 
     if preview_error:

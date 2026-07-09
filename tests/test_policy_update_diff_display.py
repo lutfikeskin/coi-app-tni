@@ -142,6 +142,39 @@ def test_prepare_update_diff_display_prefers_incoming_payload_for_collections():
     assert any("Jane Driver" in line for line in collection.current_lines)
 
 
+def test_prepare_update_diff_display_prefers_current_payload_for_saved_casing():
+    display = prepare_update_diff_display(
+        [
+            {
+                "field": "drivers",
+                "old_value": [("abdulhaluk alkis", "L1", "")],
+                "new_value": [("abdulhaluk alkis", "L1", "")],
+            }
+        ],
+        current_payload={
+            "drivers": [
+                {
+                    "full_name": "Abdulhaluk Alkis",
+                    "license_number": "L1",
+                    "is_excluded": False,
+                }
+            ]
+        },
+        incoming_payload={
+            "drivers": [
+                {
+                    "full_name": "Abdulhaluk Alkis",
+                    "license_number": "L1",
+                }
+            ]
+        },
+    )
+    collection = display.collection_changes[0]
+    assert any("Abdulhaluk Alkis" in line for line in collection.current_lines)
+    assert any("Abdulhaluk Alkis" in line for line in collection.incoming_lines)
+    assert not any(line == "abdulhaluk alkis — L1" for line in collection.current_lines)
+
+
 def test_prepare_update_diff_display_gl_limit_labels():
     display = prepare_update_diff_display(
         [

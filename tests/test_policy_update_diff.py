@@ -188,3 +188,94 @@ def test_rebber_memo_gl_limits_visible_on_reextract(mock_db_session):
     assert gl_changes["gl_general_aggregate"]["new_value"] == "$2,000,000"
     assert gl_changes["gl_products_completed_operations_aggregate"]["new_value"] == "$2,000,000"
     assert preview["collection_changes"]["coverages"] is True
+
+
+def test_reextract_same_drivers_omitted_is_excluded_no_false_positive(mock_db_session):
+    """Re-extract with omitted is_excluded should not flag driver multiset changes."""
+    policy = Policy(
+        policy_number="DRV-REEX-1",
+        carrier_name="Carrier A",
+        insured_name="Test Fleet LLC",
+    )
+    policy.drivers.append(
+        Driver(full_name="Abdulhaluk Alkis", license_number="L1", is_excluded=False)
+    )
+    policy.drivers.append(
+        Driver(full_name="Jane Driver", license_number="L2", is_excluded=False)
+    )
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+
+    preview = PolicyService(mock_db_session).preview_update_from_extraction(
+        policy,
+        {
+            "classification": {"policy_type": "commercial_auto"},
+            "policy": {
+                "policy_number": "DRV-REEX-1",
+                "carrier_name": "Carrier A",
+                "insured_name": "Test Fleet LLC",
+            },
+            "vehicles": [],
+            "drivers": [
+                {"full_name": "Abdulhaluk Alkis", "license_number": "L1"},
+                {"full_name": "Jane Driver", "license_number": "L2"},
+            ],
+            "coverages": [],
+            "additional_interests": [],
+        },
+    )
+
+    changed_fields = {change["field"] for change in preview["changes"]}
+    assert "drivers" not in changed_fields
+    assert preview["collection_changes"]["drivers"] is False
+    assert preview["current_payload"]["drivers"] == [
+        {
+            "full_name": "Abdulhaluk Alkis",
+            "license_number": "L1",
+            "is_excluded": False,
+        },
+        {
+            "full_name": "Jane Driver",
+            "license_number": "L2",
+            "is_excluded": False,
+        },
+    ]
+
+
+def test_reextract_driver_excluded_change_still_detected(mock_db_session):
+    policy = Policy(
+        policy_number="DRV-EX-1",
+        carrier_name="Carrier A",
+        insured_name="Test Fleet LLC",
+    )
+    policy.drivers.append(
+        Driver(full_name="Jane Driver", license_number="D1", is_excluded=False)
+    )
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+
+    preview = PolicyService(mock_db_session).preview_update_from_extraction(
+        policy,
+        {
+            "classification": {"policy_type": "commercial_auto"},
+            "policy": {
+                "policy_number": "DRV-EX-1",
+                "carrier_name": "Carrier A",
+                "insured_name": "Test Fleet LLC",
+            },
+            "vehicles": [],
+            "drivers": [
+                {
+                    "full_name": "Jane Driver",
+                    "license_number": "D1",
+                    "is_excluded": True,
+                }
+            ],
+            "coverages": [],
+            "additional_interests": [],
+        },
+    )
+
+    changed_fields = {change["field"] for change in preview["changes"]}
+    assert "drivers" in changed_fields
+    assert preview["collection_changes"]["drivers"] is True

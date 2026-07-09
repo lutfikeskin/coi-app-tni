@@ -13,6 +13,7 @@ from core.application.policy_normalization import (
     reconcile_flat_limits_into_coverages,
 )
 from core.application.policy_service_support import extract_field_confidences
+from core.collection_compare import normalize_driver_record
 from core.coverage_persistence import append_coverage_from_dict, norm_vin
 from core.database import AdditionalInterest, Coverage, Driver, Policy, Vehicle
 from core.policy_limits import derive_coverage_flags
@@ -40,11 +41,18 @@ def normalize_policy_data(extraction_result: dict) -> dict:
     )
     apply_extraction_premium_metadata(policy_data)
     overlay_coi_summary_limits_into_policy(extraction_result)
+    policy_data = extraction_result.get("policy", policy_data)
+    raw_drivers = extraction_result.get("drivers", [])
+    drivers = [
+        normalize_driver_record(row)
+        for row in raw_drivers
+        if isinstance(row, dict) and row.get("full_name")
+    ]
     normalized = {
         "policy": policy_data,
         "vehicles": extraction_result.get("vehicles", []),
         "coverages": extraction_result.get("coverages", []),
-        "drivers": extraction_result.get("drivers", []),
+        "drivers": drivers,
         "additional_interests": extraction_result.get("additional_interests", []),
         "policy_data_source": extraction_result.get("policy_data_source"),
         "classification": classification,

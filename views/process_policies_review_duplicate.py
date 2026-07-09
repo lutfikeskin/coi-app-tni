@@ -44,8 +44,13 @@ def _render_update_diff_preview(
     changes: list[dict[str, Any]],
     *,
     incoming_payload: dict[str, Any] | None = None,
+    current_payload: dict[str, Any] | None = None,
 ) -> None:
-    display = prepare_update_diff_display(changes, incoming_payload=incoming_payload)
+    display = prepare_update_diff_display(
+        changes,
+        incoming_payload=incoming_payload,
+        current_payload=current_payload,
+    )
     if display.total_change_groups == 0:
         st.info("No user-visible changes detected against the existing policy.")
         return
@@ -68,6 +73,7 @@ def _render_duplicate_preview(
     diff_preview: dict | None,
     *,
     incoming_payload: dict[str, Any] | None = None,
+    current_payload: dict[str, Any] | None = None,
 ):
     status = duplicate_info.get("status")
     existing = duplicate_info.get("existing_policy") or {}
@@ -105,4 +111,8 @@ def _render_duplicate_preview(
     if not changes:
         st.info("No field-level changes detected against the existing policy.")
         return
-    _render_update_diff_preview(changes, incoming_payload=incoming_payload)
+    _render_update_diff_preview(
+        changes,
+        incoming_payload=incoming_payload,
+        current_payload=current_payload or diff_preview.get("current_payload"),
+    )

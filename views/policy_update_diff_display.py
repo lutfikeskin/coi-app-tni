@@ -325,10 +325,23 @@ def _incoming_collection_lines(field: str, incoming_payload: dict[str, Any] | No
     return [_format_collection_record(field, record) for record in records]
 
 
+def _current_collection_lines(field: str, current_payload: dict[str, Any] | None) -> list[str] | None:
+    if not current_payload:
+        return None
+    key = INCOMING_COLLECTION_KEYS.get(field)
+    if not key:
+        return None
+    records = current_payload.get(key) or []
+    if not isinstance(records, list):
+        return None
+    return [_format_collection_record(field, record) for record in records]
+
+
 def prepare_update_diff_display(
     changes: list[dict[str, Any]],
     *,
     incoming_payload: dict[str, Any] | None = None,
+    current_payload: dict[str, Any] | None = None,
 ) -> UpdateDiffDisplay:
     scalar_changes: list[ScalarChangeDisplay] = []
     collection_changes: list[CollectionChangeDisplay] = []
@@ -346,7 +359,9 @@ def prepare_update_diff_display(
             added_count = len(new_set - old_set)
             removed_count = len(old_set - new_set)
             label = _collection_label(field)
-            current_lines = sorted(_format_collection_sig(field, sig) for sig in old_sigs)
+            current_lines = _current_collection_lines(field, current_payload)
+            if current_lines is None:
+                current_lines = sorted(_format_collection_sig(field, sig) for sig in old_sigs)
             incoming_lines = _incoming_collection_lines(field, incoming_payload)
             if incoming_lines is None:
                 incoming_lines = sorted(_format_collection_sig(field, sig) for sig in new_sigs)
