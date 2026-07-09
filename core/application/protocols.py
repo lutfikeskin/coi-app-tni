@@ -9,6 +9,7 @@ from core.database import Policy
 
 class PolicyUpdatePort(Protocol):
     def update_policy(self, policy: Policy, updated_data: dict[str, Any]) -> tuple[bool, str]: ...
+    def promote_application_to_active(self, policy_id: int, evidence_type: str) -> tuple[bool, str]: ...
 
 
 class PolicyQueryPort(Protocol):

@@ -1,3 +1,6 @@
+import os
+
+
 POLICY_TYPES = [
     "personal_auto", 
     "commercial_auto", 
@@ -39,7 +42,7 @@ INTEREST_TYPES = [
 
 VIN_REGEX = "^[A-HJ-NPR-Z0-9]{17}$"
 
-DEFAULT_DAILY_BUDGET = 2.5
+DEFAULT_DAILY_BUDGET = float(os.getenv("EXTRACTION_DAILY_BUDGET", "2.5"))
 
 # Policy list/search (Database table, COI, Dashboard pickers)
 POLICY_SEARCH_PAGE_LIMIT = 100

@@ -12,6 +12,7 @@ from core.application.policy_review import PolicyReviewPreview
 from core.application.policy_service_support import compute_completeness_score
 from core.constants import INTEREST_TYPES, VEHICLE_TYPES, VIN_REGEX
 from core.coverage_ontology import COVERAGE_REGISTRY
+from core.collection_compare import normalize_nullish_value
 from core.customer_resolver import CustomerResolver
 from core.database import Customer, get_session
 from core.insured_entity import is_organization_name
@@ -55,13 +56,15 @@ def _coverage_editor_rows(coverages: list) -> list[dict]:
         limits = c.get("limits") if isinstance(c.get("limits"), dict) else {}
         rows.append(
             {
-                "type": _coverage_type_label(c),
-                "coverage_code": c.get("coverage_code"),
-                "vehicle_vin": c.get("vehicle_vin"),
-                "per_occurrence": limits.get("per_occurrence"),
-                "aggregate": limits.get("aggregate"),
-                "combined_single_limit": limits.get("combined_single_limit"),
-                "deductible": c.get("deductible"),
+                "type": normalize_nullish_value(_coverage_type_label(c)),
+                "coverage_code": normalize_nullish_value(c.get("coverage_code")),
+                "vehicle_vin": normalize_nullish_value(c.get("vehicle_vin")),
+                "per_occurrence": normalize_nullish_value(limits.get("per_occurrence")),
+                "aggregate": normalize_nullish_value(limits.get("aggregate")),
+                "combined_single_limit": normalize_nullish_value(limits.get("combined_single_limit")),
+                "deductible": normalize_nullish_value(
+                    c.get("deductible") if c.get("deductible") is not None else limits.get("deductible")
+                ),
             }
         )
     return rows
@@ -214,8 +217,8 @@ def _merge_vehicle_deductible_edits(
         if not vin:
             continue
         for code, field in (("COMP", "comp_deductible"), ("COLL", "coll_deductible")):
-            raw = vehicle.get(field)
-            if raw is None or (isinstance(raw, float) and pd.isna(raw)):
+            raw = normalize_nullish_value(vehicle.get(field))
+            if raw is None:
                 continue
             try:
                 ded = int(raw)
@@ -245,12 +248,7 @@ def _dataframe_to_record_list(df: pd.DataFrame) -> list:
     for rec in df.to_dict("records"):
         row = {}
         for k, v in rec.items():
-            if v is None:
-                row[k] = None
-            elif isinstance(v, float) and pd.isna(v):
-                row[k] = None
-            else:
-                row[k] = v
+            row[k] = normalize_nullish_value(v)
         out.append(row)
     return out
 
@@ -262,33 +260,53 @@ def _coverages_from_editor_rows(c_data: list, edited_c: pd.DataFrame) -> list:
     rows = edited_c.to_dict("records")
     out = []
     for idx, row in enumerate(rows):
-        code = row.get("coverage_code")
-        if isinstance(code, float) and pd.isna(code):
-            code = None
+        code = normalize_nullish_value(row.get("coverage_code"))
         code = (str(code).strip() if code is not None else "") or None
-        t = row.get("type")
-        if isinstance(t, float) and pd.isna(t):
-            t = None
+        t = normalize_nullish_value(row.get("type"))
         t = (str(t).strip() if t is not None else "") or None
         if not t and code:
             t = _registry_display_name(code) or code
         if not t and not code:
             continue
         orig = c_data[idx] if idx < len(c_data) and isinstance(c_data[idx], dict) else {}
-        limits = dict(orig.get("limits") or {})
+        limits = {
+            key: normalize_nullish_value(value)
+            for key, value in (orig.get("limits") or {}).items()
+            if normalize_nullish_value(value) is not None
+        }
         for k in ("per_occurrence", "aggregate", "combined_single_limit", "deductible"):
-            v = row.get(k)
-            if v is not None and v != "":
+            v = normalize_nullish_value(row.get(k))
+            if v is not None:
                 limits[k] = v
-        item = {k: v for k, v in orig.items() if k not in ("limits", "display_name", "type")}
+            else:
+                # A blank editor cell preserves a blank source field and clears a populated one.
+                limits.pop(k, None)
+        item = {
+            key: normalize_nullish_value(value)
+            for key, value in orig.items()
+            if key not in ("limits", "display_name", "type")
+            and normalize_nullish_value(value) is not None
+        }
         item["display_name"] = t
         item["type"] = t
-        item["coverage_code"] = code or row.get("coverage_code")
-        if row.get("vehicle_vin"):
-            item["vehicle_vin"] = row.get("vehicle_vin")
+        if code:
+            item["coverage_code"] = code
+        else:
+            item.pop("coverage_code", None)
+        vehicle_vin = normalize_nullish_value(row.get("vehicle_vin"))
+        if vehicle_vin is not None:
+            item["vehicle_vin"] = str(vehicle_vin).strip() or None
+            if item["vehicle_vin"] is None:
+                item.pop("vehicle_vin", None)
+        else:
+            item.pop("vehicle_vin", None)
         item["limits"] = limits
-        if row.get("deductible") is not None and row.get("deductible") != "":
-            item["deductible"] = row.get("deductible")
+        deductible = normalize_nullish_value(row.get("deductible"))
+        if deductible is not None:
+            item["deductible"] = deductible
+        else:
+            item.pop("deductible", None)
+            item["limits"].pop("deductible", None)
         out.append(item)
     return out
 
@@ -419,7 +437,7 @@ def render_review_form_column(app_runtime, current_item, fname) -> None:
 
     c1, c2 = st.columns(2)
 
-    locs = p.get('field_locations', [])
+    locs = current_item["data"].get("field_evidence") or {}
 
     r_carrier = c1.text_input(_confidence_label("Carrier (Brand)", "carrier_name", confidence_map), value=p.get('carrier_name', ''), help=get_source_help("carrier_name", locs))
     r_underwriter = c2.text_input("Underwriter (Legal Entity)", value=p.get("underwriter_name", ""))
@@ -433,7 +451,7 @@ def render_review_form_column(app_runtime, current_item, fname) -> None:
 
     current_naic, naic_warning = resolve_review_naic(p)
 
-    locs = p.get('field_locations', [])
+    locs = current_item["data"].get("field_evidence") or {}
 
     r_naic = c3.text_input("NAIC Code", value=current_naic)
     if naic_warning:
@@ -543,7 +561,13 @@ def render_review_form_column(app_runtime, current_item, fname) -> None:
         with st.expander("Extraction text repairs (read-only)", expanded=False):
             for line in repair_lines:
                 st.caption(line)
-    r_status = st.selectbox("Status", ["Active", "Pending", "Quote", "Expired"], index=0)
+    is_application_document = document_type == "application"
+    if is_application_document:
+        st.warning("Applications are not bound coverage and must be saved as Pending.")
+        r_status = "Pending"
+        st.selectbox("Status", ["Pending"], disabled=True, key=f"application_status_{fname}")
+    else:
+        r_status = st.selectbox("Status", ["Active", "Pending", "Quote", "Expired"], index=0)
 
     st.divider()
     st.markdown("#### Detailed Inventory (Editable)")
@@ -784,6 +808,7 @@ def render_review_form_column(app_runtime, current_item, fname) -> None:
 
     b_col_warn = st.container()
 
+    original_extraction_result = copy.deepcopy(current_item["data"])
     review_extraction_result = copy.deepcopy(current_item["data"])
     pol_save = review_extraction_result.setdefault("policy", {})
     pol_save.update(
@@ -886,14 +911,49 @@ def render_review_form_column(app_runtime, current_item, fname) -> None:
     if preview_error:
         st.error(f"Could not load duplicate preview: {preview_error}")
     else:
+        is_exact_noop = bool(
+            duplicate_info.get("status") == "exact_policy_match"
+            and diff_preview is not None
+            and not diff_preview.get("is_changed")
+        )
+        if is_exact_noop:
+            noop_session = get_session(st.session_state.db_engine)
+            noop_service = app_runtime.policy_review(
+                noop_session,
+                actor=current_audit_actor(st.session_state),
+            )
+            try:
+                noop_service.record_noop_match(
+                    review_extraction_result,
+                    int(duplicate_info["existing_policy_id"]),
+                )
+            except Exception:
+                # A trace-link failure must not turn a truthful no-op into a policy update.
+                st.warning("The policy is unchanged, but its extraction trace could not be linked.")
+            finally:
+                noop_session.close()
+
         b_col1, b_col2, b_col3 = st.columns([1, 1, 1])
         has_existing_policy = review_preview.has_existing_policy
         primary_label, next_label = _review_button_labels(has_existing_policy)
-        saved = b_col1.button(primary_label, type="secondary", key=f"save_review_{fname}")
-        save_next = b_col2.button(next_label, type="primary", key=f"save_next_review_{fname}")
+        saved = b_col1.button(
+            primary_label,
+            type="secondary",
+            key=f"save_review_{fname}",
+            disabled=is_exact_noop,
+        )
+        save_next = b_col2.button(
+            next_label,
+            type="primary",
+            key=f"save_next_review_{fname}",
+            disabled=is_exact_noop,
+        )
         discarded = b_col3.button("🗑️ Discard", key=f"discard_review_{fname}")
         if has_existing_policy:
-            st.caption("To create a separate policy entry instead, edit the incoming policy number first.")
+            if is_exact_noop:
+                st.caption("Update is disabled until a reviewer makes a real change.")
+            else:
+                st.caption("To create a separate policy entry instead, edit the incoming policy number first.")
 
         if saved or save_next:
             session = get_session(st.session_state.db_engine)
@@ -904,6 +964,7 @@ def render_review_form_column(app_runtime, current_item, fname) -> None:
             try:
                 result = service.save_reviewed(
                     review_extraction_result,
+                    original_extraction_result=original_extraction_result,
                     has_existing_policy=has_existing_policy,
                 )
 

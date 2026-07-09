@@ -58,6 +58,7 @@ def _limit_value(row, field):
 
 
 @pytest.mark.skipif(not os.getenv("GEMINI_API_KEY"), reason="Requires GEMINI_API_KEY env var")
+@pytest.mark.live_accuracy
 @pytest.mark.parametrize("pdf_path,json_path", get_golden_pairs())
 def test_extraction_accuracy(pdf_path, json_path):
     api_key = os.getenv("GEMINI_API_KEY")

@@ -2,7 +2,10 @@
 
 import json
 import os
+import tempfile
 from typing import Optional
+
+from filelock import FileLock, Timeout
 
 from core.logger import logger
 
@@ -20,14 +23,40 @@ class ExtractionCache:
     def __init__(self, cache_dir=".cache/extraction_cache"):
         self.cache_dir = cache_dir
         self.index_file = os.path.join(cache_dir, "index.json")
+        self._lock_file = f"{self.index_file}.lock"
         self._ensure_cache_exists()
 
     def _ensure_cache_exists(self):
         if not os.path.exists(self.cache_dir):
             os.makedirs(self.cache_dir, exist_ok=True)
         if not os.path.exists(self.index_file):
-            with open(self.index_file, "w") as f:
-                json.dump({}, f)
+            self._atomic_write(self.index_file, {})
+
+    def _lock(self):
+        return FileLock(self._lock_file, timeout=5)
+
+    @staticmethod
+    def _atomic_write(path: str, data: dict) -> None:
+        directory = os.path.dirname(path) or "."
+        fd, tmp_path = tempfile.mkstemp(prefix=".tmp_extract_", suffix=".json", dir=directory)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(data, handle, indent=2)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp_path, path)
+        finally:
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+
+    def _read_index(self) -> dict:
+        try:
+            with open(self.index_file, "r", encoding="utf-8") as handle:
+                value = json.load(handle)
+            return value if isinstance(value, dict) else {}
+        except (OSError, json.JSONDecodeError) as exc:
+            logger.warning(f"Gemini cache index reset after read failure: {exc}")
+            return {}
 
     @staticmethod
     def _result_storage_key(file_hash: str, cache_scope: str) -> str:
@@ -39,7 +68,7 @@ class ExtractionCache:
         try:
             cache_path = os.path.join(self.cache_dir, f"{key}.json")
             if os.path.exists(cache_path):
-                with open(cache_path, "r") as f:
+                with open(cache_path, "r", encoding="utf-8") as f:
                     logger.info(f"CACHE HIT: {key}")
                     return json.load(f)
         except Exception as e:
@@ -50,8 +79,7 @@ class ExtractionCache:
         key = self._result_storage_key(file_hash, cache_scope)
         try:
             cache_path = os.path.join(self.cache_dir, f"{key}.json")
-            with open(cache_path, "w") as f:
-                json.dump(data, f, indent=2)
+            self._atomic_write(cache_path, data)
             logger.debug(f"CACHE SAVED: {key}")
         except Exception as e:
             logger.error(f"Cache Write Error: {e}")
@@ -59,9 +87,11 @@ class ExtractionCache:
     def get_gemini_cache_meta(self, file_hash: str) -> Optional[dict]:
         """Returns persisted Gemini cache metadata for this file hash, if any."""
         try:
-            with open(self.index_file, "r") as f:
-                index = json.load(f)
-            return index.get(f"{CACHE_VERSION}_{file_hash}")
+            with self._lock():
+                return self._read_index().get(f"{CACHE_VERSION}_{file_hash}")
+        except Timeout:
+            logger.warning("Gemini cache index lock timeout; treating as cache miss")
+            return None
         except Exception as e:
             logger.debug(f"Gemini cache meta read error: {e}")
             return None
@@ -71,35 +101,33 @@ class ExtractionCache:
     ):
         """Persists Gemini cache metadata so repeated runs can reuse active cache."""
         try:
-            with open(self.index_file, "r") as f:
-                index = json.load(f)
-            index[f"{CACHE_VERSION}_{file_hash}"] = {
-                "cache_name": cache_name,
-                "expire_time": expire_time,
-                "model": model,
-            }
-            with open(self.index_file, "w") as f:
-                json.dump(index, f, indent=2)
+            with self._lock():
+                index = self._read_index()
+                index[f"{CACHE_VERSION}_{file_hash}"] = {
+                    "cache_name": cache_name,
+                    "expire_time": expire_time,
+                    "model": model,
+                }
+                self._atomic_write(self.index_file, index)
         except Exception as e:
             logger.debug(f"Gemini cache meta write error: {e}")
 
     def mark_non_cacheable(self, file_hash: str, reason: str):
         """Remember that this hash should skip cache-create attempts."""
         try:
-            with open(self.index_file, "r") as f:
-                index = json.load(f)
-            key = f"{CACHE_VERSION}_{file_hash}_cacheability"
-            index[key] = {"non_cacheable": True, "reason": reason}
-            with open(self.index_file, "w") as f:
-                json.dump(index, f, indent=2)
+            with self._lock():
+                index = self._read_index()
+                key = f"{CACHE_VERSION}_{file_hash}_cacheability"
+                index[key] = {"non_cacheable": True, "reason": reason}
+                self._atomic_write(self.index_file, index)
         except Exception as e:
             logger.debug(f"Non-cacheable marker write error: {e}")
 
     def is_marked_non_cacheable(self, file_hash: str) -> bool:
         try:
-            with open(self.index_file, "r") as f:
-                index = json.load(f)
-            key = f"{CACHE_VERSION}_{file_hash}_cacheability"
-            return bool(index.get(key, {}).get("non_cacheable"))
+            with self._lock():
+                index = self._read_index()
+                key = f"{CACHE_VERSION}_{file_hash}_cacheability"
+                return bool(index.get(key, {}).get("non_cacheable"))
         except Exception:
             return False

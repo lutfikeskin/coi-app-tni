@@ -25,6 +25,7 @@ class ExtractionContext:
     errors: list = field(default_factory=list)
     carrier_hints: str = ""
     variant_status: str = "known"
+    extraction_run_id: int | None = None
 
     @property
     def policy_type(self) -> str:

@@ -12,6 +12,8 @@ from core.audit import AuditActor
 from core.application.policy_normalization import ACCOUNT_TYPE_BY_POLICY, EXISTING_POLICY_STATUSES
 from core.application.policy_persistence import PolicyPersistenceService
 from core.application.policy_query import PolicyQueryService
+from core.application.extraction_runs import ExtractionRunService
+from core.database import Document
 
 
 @dataclass(frozen=True)
@@ -93,12 +95,31 @@ class PolicyReviewService:
         self,
         extraction_result: dict[str, Any],
         *,
+        original_extraction_result: dict[str, Any] | None = None,
         has_existing_policy: bool | None = None,
     ) -> PolicyReviewSaveResult:
+        preview = self.preview(extraction_result)
         if has_existing_policy is None:
-            has_existing_policy = self.preview(extraction_result).has_existing_policy
+            has_existing_policy = preview.has_existing_policy
         duplicate_action = "update_existing" if has_existing_policy else "create_new"
+        if (
+            has_existing_policy
+            and preview.duplicate_info.get("status") == "exact_policy_match"
+            and preview.diff_preview is not None
+            and not preview.diff_preview.get("is_changed")
+        ):
+            policy_id = preview.duplicate_info.get("existing_policy_id")
+            if policy_id:
+                self.record_noop_match(extraction_result, int(policy_id))
+            return PolicyReviewSaveResult(
+                success=True,
+                message="No changes detected — the extracted document matches the current policy.",
+                duplicate_action=duplicate_action,
+                updated_existing=False,
+            )
         payload = copy.deepcopy(extraction_result)
+        if original_extraction_result is not None:
+            payload["_original_extraction_result"] = copy.deepcopy(original_extraction_result)
         payload["_duplicate_action"] = duplicate_action
         success, message = self.persistence.save_policy_from_extraction(payload)
         return PolicyReviewSaveResult(
@@ -107,6 +128,41 @@ class PolicyReviewService:
             duplicate_action=duplicate_action,
             updated_existing=bool(has_existing_policy and success),
         )
+
+    def record_noop_match(self, extraction_result: dict[str, Any], policy_id: int) -> None:
+        """Record a traceable exact re-extraction match without mutating policy data."""
+        duplicate_info = self.queries.detect_duplicate_for_extraction(extraction_result)
+        if (
+            duplicate_info.get("status") != "exact_policy_match"
+            or duplicate_info.get("existing_policy_id") != policy_id
+        ):
+            raise ValueError("No-op matching is limited to an exact existing-policy match.")
+        policy = self.queries.get_policy_by_id(policy_id)
+        if policy is None:
+            raise ValueError("Matched policy no longer exists.")
+        preview = self.queries.preview_update_from_extraction(policy, extraction_result)
+        if preview.get("is_changed"):
+            raise ValueError("No-op matching requires a canonically unchanged policy preview.")
+
+        source_hash = extraction_result.get("_source_document_sha256")
+        document = None
+        if source_hash:
+            document = (
+                self.session.query(Document)
+                .filter_by(policy_id=policy_id, sha256=str(source_hash))
+                .order_by(Document.id.desc())
+                .first()
+            )
+        ExtractionRunService(self.session, actor=self.actor).record_noop_match(
+            extraction_result.get("_extraction_run_id"),
+            policy_id=policy_id,
+            document_id=document.id if document is not None else None,
+        )
+
+    def promote_application_to_active(
+        self, policy_id: int, evidence_type: str
+    ) -> tuple[bool, str]:
+        return self.persistence.promote_application_to_active(policy_id, evidence_type)
 
     def save_manual_policy(self, policy_payload: dict[str, Any]) -> tuple[bool, str]:
         return self.persistence.save_manual_policy_from_payload(copy.deepcopy(policy_payload))

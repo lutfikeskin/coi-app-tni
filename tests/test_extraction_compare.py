@@ -1,4 +1,10 @@
-from core.extraction_compare import compare_coverage_limits
+from core.extraction_compare import compare_coverage_limits, normalize_policy_field
+
+
+def test_liability_csl_display_suffix_is_canonical_equivalent():
+    assert normalize_policy_field("liability_limit", "$1,000,000 CSL") == "1000000"
+    assert normalize_policy_field("liability_limit", "$1,000,000") == "1000000"
+    assert normalize_policy_field("cargo_limit", "$1,000,000 CSL") == "1000000 csl"
 
 
 def test_compare_identity_treats_string_null_as_none_for_vin_match():

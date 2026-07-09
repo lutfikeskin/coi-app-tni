@@ -69,6 +69,14 @@ Taxonomy routing uses `core.document_taxonomy.DOCUMENT_TYPES` → `extraction_go
 
 `GeminiExtractionPipeline` requires a caller-provided SQLAlchemy session for usage logging and telemetry. The Streamlit app passes `get_session(st.session_state.db_engine)` via `ExtractionService`. Parallel batch workers each open and close their own session against the shared cached engine.
 
+## Durable run and review provenance
+
+Every extraction attempt now creates an `ExtractionRun` before cache lookup. The run follows the PDF SHA-256 through validation, cache lookup, Gemini context, routing, invocation, parsing, post-processing, assembly, cache save, and final outcome. It stores model/contract identity, token/cost/latency metadata, bounded step statuses, and eventual policy/document links. It never stores PDF bytes, raw model text, policy numbers, VINs, or names in operational telemetry.
+
+The reviewed document record is the durable location for sensitive extraction provenance. `ExtractedField` rows retain raw extraction value, saved value, correction flag, producing run, and conservative page evidence. Evidence comes from deterministic local-text matching or existing deterministic repair records only; no evidence is invented and no second model call is made.
+
+Only a canonical difference between the original extraction and the reviewed save is a verified correction. Field comparison normalizes whitespace, dates, and display-only liability suffixes; coverage comparison normalizes integer limits and ignores row ordering. The system does not treat model confidence or an unchanged save as truth, and it never changes prompts from runtime carrier-profile files. `ExtractionQualityService` groups correction deltas by carrier, document type, policy type, contract version, field, and deterministic repair source.
+
 ## Canonical limits contract
 
 When `coverages[]` is non-empty (full-policy extractions), **structured coverage rows are the single source of truth** for limit amounts and structures (`limit_structure`: csl, split, per_occurrence, deductible_only). Integer limits live under each row's `limits` object.
@@ -117,9 +125,15 @@ Slash-limit strings such as `$500,000/$1,000,000` are parsed once in `core/cover
 
 Local extraction cache keys include `CACHE_VERSION` from `cache_version.py`, derived from all prompt and schema variants **plus** a hash of routing/orchestration/assembly/normalization/audit modules (`pipeline.py`, `document_routing.py`, `extraction_assembly.py`, `coverage_registry_minify.py`, `coverage_signal_audit.py`, `coverage_text_candidates.py`, `gl_flat_limits.py`, `memo_cargo_reefer.py`, `memo_physical_damage.py`, `coverage_backfill.py`, `core/coverage_extraction_vocabulary.py`, `core/coverage_normalization.py`, `core/policy_limits.py`, `core/extraction_canonical.py`). Changing prompts, schemas, prompt vocabulary, routing, or post-assembly canonicalization invalidates cached results automatically.
 
-## Known follow-up
+The cache contract also includes the explicit extraction contract version, routing/extraction model IDs, generation thinking budget, and tracked static `data/carrier_hints.json` digest. Runtime confidence profiles are not prompt input. Cache JSON and Gemini-cache metadata index writes are atomic and lock-protected.
 
-- **Local cache index locking:** `extraction_local_cache.py` read-modify-writes `index.json` without file locking; Streamlit multi-worker deployments may race on Gemini cache metadata (low frequency).
+## Product profiles and evaluation
+
+`modules/extraction/product_profiles.py` registers the certified `personal_auto` and `commercial_auto` extraction profiles. A future product must supply a response schema, compact coverage registry, prompt scope, deterministic validation/enrichment hook, and fixture requirements before it is certified. Shared COI, memorandum, and endorsement routing remains common orchestration.
+
+Sanitized live fixtures are declared in `tests/accuracy_manifest.json`; protected real-layout holdouts are supplied through `EXTRACTION_PRIVATE_ACCURACY_ROOT` and never committed. Default tests never invoke Gemini. Provider-backed evaluation is intentionally scheduled/nightly or release-only and uses `EXTRACTION_DAILY_BUDGET` as its shared cost ceiling. The current manifest is readiness scaffolding, not a release corpus: it has five sanitized fixtures and requires forty before release gating.
+
+Evaluation reports read token totals, latency, and cost from the durable `ExtractionRun`, so a routing classifier and the final extraction are counted together rather than reporting only the last Gemini call.
 
 ## Verification
 
@@ -144,3 +158,13 @@ Both sides are passed through `canonicalize_extraction_payload()` before compare
 **Live pairs under `tests/data/` (2026-07-09):** Progressive commercial-auto declarations (`commercial_auto_standard`, `commercial_auto_variant_a`); GEICO COI (`coi_standard`); generic COI seed; GEICO memorandum (`geico/memorandum/kimpho_inc_memo`) locking cargo/reefer/GL flats and VIN-scoped Comp/Coll. Geico carrier critical fields in `tests/accuracy_config.py` include `reefer_*`, `cargo_deductible`, and `gl_*` aggregates.
 
 **Accuracy status (2026-07-09):** Live `pytest tests/test_accuracy.py -k "kimpho or coi_standard or coi_generic"` — **3 passed** (Kimpho memo + both COI goldens) under expanded geico critical fields. Progressive `commercial_auto_*` historically fail on coverage recall (UM/UIM/PD, rental limit); see `docs/HANDOFF_2026-06.md` §2026-06-29 triage.
+
+**Hardening smoke (2026-07-09):** The evaluation harness passed one current sanitized COI fixture through provider routing and extraction with 3,675 total tokens, $0.002 estimated cost, and 18.1 s duration. This confirms durable run accounting; it is not a release-quality baseline because the approved corpus remains 5 / 40 fixtures.
+
+## Re-extraction review semantics
+
+An exact existing-policy match is compared after deterministic normalization of scalar fields and all persisted collections. Review-editor missing values (`None`, `NaN`, `<NA>`, and textual `nan`/`null`) are absent values, never VINs, limits, or deductibles. Re-uploading a canonically unchanged document shows **No changes detected**, disables both update actions, does not replace collections, and does not create a `PolicyHistory` version, transaction, document, or extracted-field snapshot.
+
+The durable extraction run remains traceable: an unchanged review links its `ExtractionRun` to the matched policy and to an already-existing same-SHA document when one exists. The link emits bounded `extraction.noop_matched` audit and `extraction_noop_matched` telemetry events once per run and policy. It stores no policy values, VINs, names, snippets, or PDF bytes in telemetry.
+
+Collection comparison uses a multiset so repeated rows remain distinct. A coverage with exactly one saved and one incoming shared identity `(coverage_code, vehicle_vin)` is displayed as one paired before/after modification when a deductible or limit changes. Duplicate identities stay as explicit additions/removals rather than being guessed. Static registry metadata such as `limit_structure` is rehydrated when deriving flat display values from ORM coverage rows, so structured coverage authority does not create a phantom flat-limit diff.

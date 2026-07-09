@@ -1,0 +1,288 @@
+from core.application.extraction_runs import ExtractionRunService
+from core.application.extraction_quality import ExtractionQualityService
+import copy
+
+import core.history_model  # noqa: F401 - registers PolicyHistory for SQLAlchemy mappers
+
+from core.application.policy_persistence import PolicyPersistenceService
+from core.application.policy_review import PolicyReviewService
+from core.database import AppEvent, ApiUsage, AuditEvent, Document, ExtractedField, ExtractionRun, Policy
+from core.history_model import PolicyHistory
+
+
+def _application_payload():
+    return {
+        "_source_document_sha256": "a" * 64,
+        "classification": {"document_type": "application", "policy_type": "commercial_auto"},
+        "policy": {
+            "policy_number": "APP-100",
+            "carrier_name": "GEICO",
+            "insured_name": "Acme Logistics LLC",
+            "effective_date": "2026-03-04",
+            "expiration_date": "2027-03-04",
+            "status": "Active",
+        },
+        "vehicles": [],
+        "drivers": [],
+        "coverages": [],
+    }
+
+
+def test_extraction_run_records_steps_and_links_saved_policy(mock_db_session):
+    runs = ExtractionRunService(mock_db_session)
+    run = runs.start_pipeline_run(
+        correlation_id="extract_test_run",
+        document_sha256="b" * 64,
+        requested_policy_type="commercial_auto",
+    )
+    runs.record_pipeline_step(run.id, "validated", "success")
+    mock_db_session.add_all(
+        [
+            ApiUsage(
+                correlation_id=run.correlation_id,
+                model_name="gemini-3.1-flash-lite",
+                input_tokens=11,
+                cached_input_tokens=3,
+                output_tokens=2,
+                total_tokens=13,
+                cost=0.01,
+                status="success",
+                request_type="classification",
+            ),
+            ApiUsage(
+                correlation_id=run.correlation_id,
+                model_name="gemini-3.1-flash-lite",
+                input_tokens=17,
+                cached_input_tokens=5,
+                output_tokens=7,
+                total_tokens=24,
+                cost=0.02,
+                status="success",
+                request_type="universal_one_shot",
+            ),
+        ]
+    )
+    mock_db_session.commit()
+    runs.finish_pipeline_run(
+        run.id,
+        "success",
+        {"source": "api", "duration_ms": 12, "prompt_tokens": 8, "output_tokens": 4},
+        result_summary={"policy_type": "commercial_auto", "document_type": "declarations_page"},
+    )
+    saved = mock_db_session.get(ExtractionRun, run.id)
+    assert saved.status == "success"
+    assert saved.steps_json[-1]["name"] == "validated"
+    assert (saved.input_tokens, saved.cached_input_tokens, saved.output_tokens) == (28, 8, 9)
+    assert saved.total_tokens == 37
+    assert saved.cost == 0.03
+
+
+def test_successful_completion_clears_prior_error_class(mock_db_session):
+    runs = ExtractionRunService(mock_db_session)
+    run = runs.start_pipeline_run(
+        correlation_id="extract_recovered_run",
+        document_sha256="e" * 64,
+        requested_policy_type="commercial_auto",
+    )
+    runs.fail_pipeline_run(run.id, "transient_error")
+    runs.finish_pipeline_run(run.id, "success", {"source": "api"})
+
+    recovered = mock_db_session.get(ExtractionRun, run.id)
+    assert recovered.status == "success"
+    assert recovered.error_class is None
+
+
+def test_application_save_is_pending_and_promotion_is_explicit(mock_db_session):
+    runs = ExtractionRunService(mock_db_session)
+    run = runs.start_pipeline_run(
+        correlation_id="extract_application",
+        document_sha256="c" * 64,
+        requested_policy_type="commercial_auto",
+    )
+    payload = _application_payload()
+    payload["_extraction_run_id"] = run.id
+
+    success, _ = PolicyPersistenceService(mock_db_session).save_policy_from_extraction(payload)
+    assert success is True
+    policy = mock_db_session.query(Policy).one()
+    assert policy.status == "Pending"
+    assert policy.policy_status == "pending"
+    assert mock_db_session.get(ExtractionRun, run.id).policy_id == policy.id
+
+    service = PolicyPersistenceService(mock_db_session)
+    assert service.promote_application_to_active(policy.id, "bad")[0] is False
+    assert service.promote_application_to_active(policy.id, "declaration_page")[0] is True
+    assert policy.status == "Active"
+    assert policy.policy_status == "active"
+
+
+def test_reviewed_provenance_keeps_raw_and_corrected_values(mock_db_session):
+    runs = ExtractionRunService(mock_db_session)
+    run = runs.start_pipeline_run(
+        correlation_id="extract_correction",
+        document_sha256="d" * 64,
+        requested_policy_type="commercial_auto",
+    )
+    runs.finish_pipeline_run(
+        run.id,
+        "success",
+        {"source": "api", "duration_ms": 1},
+        result_summary={"policy_type": "commercial_auto", "document_type": "declarations_page"},
+    )
+    original = _application_payload()
+    original["classification"]["document_type"] = "declarations_page"
+    original["policy"]["policy_number"] = "RAW-100"
+    reviewed = _application_payload()
+    reviewed["classification"]["document_type"] = "declarations_page"
+    reviewed["policy"]["policy_number"] = "FINAL-100"
+    reviewed["_source_document_sha256"] = "d" * 64
+    reviewed["_extraction_run_id"] = run.id
+    reviewed["_original_extraction_result"] = original
+
+    success, _ = PolicyPersistenceService(mock_db_session).save_policy_from_extraction(reviewed)
+    assert success is True
+    field = (
+        mock_db_session.query(ExtractedField)
+        .filter_by(field_name="policy_number", extraction_run_id=run.id)
+        .one()
+    )
+    assert field.raw_value == {"value": "RAW-100"}
+    assert field.normalized_value == {"value": "FINAL-100"}
+    assert field.human_corrected is True
+    assert field.provenance["repair_source"] == "model_output"
+
+    rows = ExtractionQualityService(mock_db_session).correction_summary()
+    assert any(
+        row["field_name"] == "policy_number"
+        and row["repair_source"] == "model_output"
+        and row["corrected"] == 1
+        for row in rows
+    )
+
+
+def _kimpho_shaped_payload(*, premium: str = "$2,800") -> dict:
+    vins = [f"1HGCM82633A{index:06d}" for index in range(10)]
+    coverages = [
+        {
+            "coverage_code": code,
+            "family": "physical_damage",
+            "vehicle_vin": vin,
+            "deductible": 1000 if code == "COMP" else 2500,
+            "limits": {},
+        }
+        for vin in vins
+        for code in ("COMP", "COLL")
+    ]
+    coverages.extend(
+        [
+            {
+                "coverage_code": "AUTO_LIAB_CSL",
+                "family": "auto_liability",
+                "limits": {"combined_single_limit": 1_000_000},
+            },
+            {
+                "coverage_code": "CARGO_LEGAL_LIAB",
+                "family": "cargo",
+                "limits": {"per_occurrence": 100_000},
+                "deductible": 1000,
+            },
+            {
+                "coverage_code": "UM_CSL",
+                "family": "uninsured_motorist",
+                "limits": {"combined_single_limit": 1_000_000},
+            },
+            {
+                "coverage_code": "MED_PAY",
+                "family": "medical_payments",
+                "limit_descriptor": "Included",
+                "limits": {},
+            },
+            {"coverage_code": "GL_OCCURRENCE", "family": "general_liability", "limits": {"per_occurrence": 1_000_000}},
+            {"coverage_code": "GL_AGGREGATE", "family": "general_liability", "limits": {"aggregate": 2_000_000}},
+            {"coverage_code": "GL_PRODUCTS_COMP_OPS", "family": "general_liability", "limits": {"aggregate": 2_000_000}},
+            {"coverage_code": "CARGO_REEFER", "family": "cargo", "limits": {"per_occurrence": 50_000}},
+        ]
+    )
+    assert len(coverages) == 28
+    return {
+        "classification": {
+            "document_type": "memorandum",
+            "policy_type": "commercial_auto",
+            "confidence": "high",
+            "signals": [],
+        },
+        "policy": {
+            "policy_number": "KIMPHO-NOOP-100",
+            "carrier_name": "GEICO Marine Insurance Company",
+            "insured_name": "Kimpho Inc",
+            "premium": premium,
+        },
+        "vehicles": [
+            {
+                "vin": vin,
+                "make": "Honda",
+                "model": "Accord",
+                "gvw": 4001,
+                "type": "Private Passenger Auto",
+                "chassis": "Passenger",
+            }
+            for vin in vins
+        ],
+        "drivers": [],
+        "coverages": coverages,
+        "additional_interests": [],
+    }
+
+
+def test_kimpho_shaped_noop_reextraction_links_run_without_history_or_provenance(mock_db_session):
+    initial = _kimpho_shaped_payload()
+    assert PolicyPersistenceService(mock_db_session).save_policy_from_extraction(copy.deepcopy(initial))[0] is True
+    policy = mock_db_session.query(Policy).filter_by(policy_number="KIMPHO-NOOP-100").one()
+    source_hash = "f" * 64
+    document = Document(
+        tenant_id=1,
+        sha256=source_hash,
+        document_type="memorandum",
+        source_channel="upload",
+        parse_status="extracted",
+        review_status="completed",
+        policy_id=policy.id,
+    )
+    mock_db_session.add(document)
+    mock_db_session.commit()
+    run = ExtractionRunService(mock_db_session).start_pipeline_run(
+        correlation_id="extract_kimpho_noop",
+        document_sha256=source_hash,
+        requested_policy_type="commercial_auto",
+    )
+    incoming = _kimpho_shaped_payload()
+    incoming["_source_document_sha256"] = source_hash
+    incoming["_extraction_run_id"] = run.id
+
+    review = PolicyReviewService(mock_db_session)
+    first = review.save_reviewed(incoming, has_existing_policy=True)
+    second = review.save_reviewed(incoming, has_existing_policy=True)
+
+    mock_db_session.refresh(run)
+    assert first.success is True
+    assert first.updated_existing is False
+    assert second.success is True
+    assert run.policy_id == policy.id
+    assert run.document_id == document.id
+    assert mock_db_session.query(PolicyHistory).filter_by(policy_id=policy.id).count() == 0
+    assert mock_db_session.query(ExtractedField).filter_by(extraction_run_id=run.id).count() == 0
+    assert mock_db_session.query(AuditEvent).filter_by(
+        action="extraction.noop_matched", correlation_id=run.correlation_id
+    ).count() == 1
+    assert mock_db_session.query(AppEvent).filter_by(
+        event_name="extraction_noop_matched", correlation_id=run.correlation_id
+    ).count() == 1
+
+    edited = _kimpho_shaped_payload(premium="$2,900")
+    edited["_source_document_sha256"] = source_hash
+    edited["_extraction_run_id"] = run.id
+    updated = review.save_reviewed(edited, has_existing_policy=True)
+
+    assert updated.success is True
+    assert updated.updated_existing is True
+    assert mock_db_session.query(PolicyHistory).filter_by(policy_id=policy.id).count() == 1

@@ -1,7 +1,10 @@
 import json
 import os
+import tempfile
 from datetime import datetime
 from typing import Any
+
+from filelock import FileLock, Timeout
 
 from core.logger import logger
 
@@ -10,6 +13,7 @@ VARIANT_DB_PATH = ".cache/layout_variants.json"
 
 class VariantTracker:
     def __init__(self) -> None:
+        self._lock_file = f"{VARIANT_DB_PATH}.lock"
         self._ensure_exists()
         self.db = self._load()
 
@@ -18,8 +22,10 @@ class VariantTracker:
             os.makedirs(".cache", exist_ok=True)
             if os.path.exists(VARIANT_DB_PATH):
                 return
-            with open(VARIANT_DB_PATH, "w", encoding="utf-8") as handle:
-                json.dump({"known_variants": {}, "candidates": []}, handle, indent=2)
+            with FileLock(self._lock_file, timeout=5):
+                if not os.path.exists(VARIANT_DB_PATH):
+                    with open(VARIANT_DB_PATH, "w", encoding="utf-8") as handle:
+                        json.dump({"known_variants": {}, "candidates": []}, handle, indent=2)
         except Exception as exc:
             logger.warning(f"VARIANT TRACKER: failed to initialize db file: {exc}")
 
@@ -38,15 +44,30 @@ class VariantTracker:
 
     def _save(self) -> bool:
         try:
-            with open(VARIANT_DB_PATH, "w", encoding="utf-8") as handle:
-                json.dump(self.db, handle, indent=2)
+            with FileLock(self._lock_file, timeout=5):
+                directory = os.path.dirname(VARIANT_DB_PATH) or "."
+                fd, tmp_path = tempfile.mkstemp(prefix=".tmp_variant_", suffix=".json", dir=directory)
+                try:
+                    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                        json.dump(self.db, handle, indent=2)
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                    os.replace(tmp_path, VARIANT_DB_PATH)
+                finally:
+                    if os.path.exists(tmp_path):
+                        os.unlink(tmp_path)
             return True
+        except Timeout:
+            logger.warning("VARIANT TRACKER: lock timeout")
+            return False
         except Exception as exc:
             logger.warning(f"VARIANT TRACKER: failed to save db: {exc}")
             return False
 
-    def _make_variant_key(self, fingerprint: str, document_type: str, policy_type: str) -> str:
-        return f"{fingerprint}_{document_type}_{policy_type}"
+    def _make_variant_key(
+        self, fingerprint: str, carrier_name: str, document_type: str, policy_type: str
+    ) -> str:
+        return f"{carrier_name.casefold()}_{fingerprint}_{document_type}_{policy_type}"
 
     def check_and_record(
         self,
@@ -59,8 +80,10 @@ class VariantTracker:
     ) -> dict[str, str]:
         try:
             known = self.db.get("known_variants", {})
-            variant_key = self._make_variant_key(fingerprint, document_type, policy_type)
             carrier_name_clean = (carrier_name or "unknown").strip()
+            variant_key = self._make_variant_key(
+                fingerprint, carrier_name_clean, document_type, policy_type
+            )
 
             if variant_key in known:
                 known_item = known[variant_key]

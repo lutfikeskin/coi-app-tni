@@ -74,6 +74,7 @@ def create_policy_from_dict(data: dict) -> Policy:
     expiration_dt = pd.to_datetime(data.get("expiration_date"), errors="coerce")
 
     status_val = data.get("status", "Active")
+    policy_status_val = data.get("policy_status") or str(status_val).strip().lower()
 
     data = dict(data)
     normalize_policy_naic_fields(data)
@@ -112,6 +113,7 @@ def create_policy_from_dict(data: dict) -> Policy:
         classification_confidence=data.get("classification_confidence"),
         classification_signals=signals_json,
         status=status_val,
+        policy_status=policy_status_val,
         extraction_extras=data.get("extraction_extras"),
     )
 

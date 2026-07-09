@@ -4,7 +4,9 @@ from typing import Any, Callable, Optional
 
 from google.genai import types
 
-from .gemini_transport import EXTRACTION_MODEL, GeminiTransport
+from .gemini_transport import GeminiTransport
+from .extraction_contract import EXTRACTION_MODEL, THINKING_BUDGET
+from .product_profiles import get_product_profile
 from .prompts import (
     get_extract_all_prompt,
     get_extract_coi_prompt,
@@ -44,7 +46,8 @@ _EXTRACTION_DISPATCH: dict[
             carrier_hints_suffix=kw["carrier_hint_block"],
             unreliable_fields=kw["unreliable_fields"],
         ),
-        lambda scoped: build_complete_policy_schema(scoped),
+        lambda scoped: (get_product_profile(scoped).response_schema("full_policy")
+                        if get_product_profile(scoped) else build_complete_policy_schema(scoped)),
         "universal_one_shot",
     ),
 }
@@ -79,7 +82,7 @@ def invoke_extraction(
     config = types.GenerateContentConfig(
         response_mime_type="application/json",
         response_schema=schema,
-        thinking_config=types.ThinkingConfig(thinking_budget=0),
+        thinking_config=types.ThinkingConfig(thinking_budget=THINKING_BUDGET),
     )
     contents = [prompt]
     if active_cache:

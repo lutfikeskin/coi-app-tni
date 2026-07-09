@@ -427,7 +427,7 @@ Add external systems through explicit adapters, jobs, audit events, and review s
 
 This can run alongside database, ops, and integration work.
 
-- [ ] Standardize audit event taxonomy across extraction, premium import, Bitrix upload processing, batch upload, COI, Gmail, backup, and admin actions
+- [~] Standardize audit event taxonomy across extraction, premium import, Bitrix upload processing, batch upload, COI, Gmail, backup, and admin actions — extraction runs now retain correlation, bounded pipeline steps, and policy/document links; remaining integration categories are future work.
 - [ ] Extend `AppEvent.category` beyond current loose values (`admin`, `coi`, `batch`, `test`) with a defined enum/registry
 - [ ] Categorize extraction audit payloads (`extraction_audit`, `audits.premium`, rejected coverages) consistently
 - [ ] Make integration jobs log structured events with correlation IDs

@@ -7,7 +7,8 @@ import json
 from datetime import date, datetime
 from typing import Any
 
-from core.database import Document, ExtractedField, Policy
+from core.database import Document, ExtractedField, ExtractionRun, Policy
+from core.application.extraction_corrections import is_human_correction
 
 DEFAULT_TENANT_ID = 1
 
@@ -35,6 +36,35 @@ def _json_safe_value(value: Any) -> Any:
     return value
 
 
+def _repair_source(evidence_items: Any) -> str:
+    """Return a bounded provenance category, never reviewer or PDF text."""
+    sources = {
+        str(item.get("source"))
+        for item in (evidence_items or [])
+        if isinstance(item, dict)
+        and item.get("source")
+        and item.get("source") != "local_exact_match"
+    }
+    return ",".join(sorted(sources)) or "model_output"
+
+
+def _coverage_repair_source(extraction_result: dict, evidence: dict) -> str:
+    sources = set()
+    for item in evidence.get("coverages") or []:
+        if isinstance(item, dict) and item.get("source"):
+            sources.add(str(item["source"]))
+    audit = extraction_result.get("extraction_audit") or {}
+    for key in (
+        "general_liability_text_limits",
+        "memo_cargo_reefer",
+        "memo_physical_damage",
+        "coverage_text_candidates",
+    ):
+        if audit.get(key):
+            sources.add(key)
+    return ",".join(sorted(sources)) or "model_output"
+
+
 class DocumentProvenanceService:
     def __init__(self, session):
         self.session = session
@@ -45,78 +75,121 @@ class DocumentProvenanceService:
         extraction_result: dict,
         *,
         source_channel: str = "extraction",
+        original_extraction_result: dict | None = None,
     ) -> Document | None:
         policy_block = extraction_result.get("policy") or {}
+        original_result = original_extraction_result or extraction_result.get("_original_extraction_result") or extraction_result
+        original_policy = original_result.get("policy") or {}
         if not policy_block and not extraction_result.get("classification"):
             return None
 
-        digest_source = {
-            "policy_number": policy.policy_number,
-            "insured_name": policy.insured_name,
-            "classification": extraction_result.get("classification"),
-            "policy": policy_block,
-        }
-        content_digest = _stable_digest(digest_source)
+        content_digest = extraction_result.get("_source_document_sha256") or original_result.get("_source_document_sha256")
+        if not content_digest:
+            digest_source = {
+                "policy_number": policy.policy_number,
+                "insured_name": policy.insured_name,
+                "classification": extraction_result.get("classification"),
+                "policy": original_policy,
+            }
+            content_digest = _stable_digest(digest_source)
+        run_id = extraction_result.get("_extraction_run_id") or original_result.get("_extraction_run_id")
         existing = (
             self.session.query(Document)
             .filter_by(policy_id=policy.id, sha256=content_digest)
             .first()
         )
-        if existing is not None:
+        if existing is not None and not run_id:
+            # Preserve the prior idempotent behavior for manual and legacy save
+            # paths that do not originate from a durable pipeline run.
             return existing
+        if existing is not None:
+            document = existing
+        else:
+            document = Document(
+                tenant_id=DEFAULT_TENANT_ID,
+                sha256=content_digest,
+                document_type=(extraction_result.get("classification") or {}).get("document_type")
+                or policy.document_type
+                or "policy_declaration",
+                source_channel=source_channel,
+                storage_path=extraction_result.get("_source_filename"),
+                parse_status="extracted",
+                review_status="completed",
+                policy_id=policy.id,
+                policy_term_id=policy.policy_term_id,
+            )
+            self.session.add(document)
+            self.session.flush()
 
-        document = Document(
-            tenant_id=DEFAULT_TENANT_ID,
-            sha256=content_digest,
-            document_type=(extraction_result.get("classification") or {}).get("document_type")
-            or policy.document_type
-            or "policy_declaration",
-            source_channel=source_channel,
-            storage_path=extraction_result.get("_source_filename"),
-            parse_status="extracted",
-            review_status="completed",
-            policy_id=policy.id,
-            policy_term_id=policy.policy_term_id,
-        )
-        self.session.add(document)
-        self.session.flush()
+        if run_id:
+            run = self.session.get(ExtractionRun, int(run_id))
+            if run is not None:
+                run.document_id = document.id
+                run.policy_id = policy.id
 
-        confidences = policy.field_confidences or extraction_result.get("policy", {}).get("field_confidences") or {}
+        confidences = original_policy.get("field_confidences") or policy.field_confidences or {}
         if isinstance(confidences, str):
             try:
                 confidences = json.loads(confidences)
             except json.JSONDecodeError:
                 confidences = {}
 
+        evidence = original_result.get("field_evidence") or {}
+        existing_run_rows = []
+        if run_id:
+            existing_run_rows = (
+                self.session.query(ExtractedField)
+                .filter_by(document_id=document.id, extraction_run_id=int(run_id))
+                .all()
+            )
+        for row in existing_run_rows:
+            self.session.delete(row)
+
         for field_name in TRACKED_POLICY_FIELDS:
             value = getattr(policy, field_name, None)
             if value is None:
                 value = policy_block.get(field_name)
-            if value is None:
+            raw_value = original_policy.get(field_name)
+            if value is None and raw_value is None:
                 continue
+            raw_safe = _json_safe_value(raw_value)
+            normalized_safe = _json_safe_value(value)
             self.session.add(
                 ExtractedField(
                     document_id=document.id,
+                    extraction_run_id=int(run_id) if run_id else None,
                     field_name=field_name,
-                    raw_value={"value": _json_safe_value(value)},
-                    normalized_value={"value": _json_safe_value(value)},
+                    raw_value={"value": raw_safe},
+                    normalized_value={"value": normalized_safe},
                     confidence=confidences.get(field_name) or confidences.get(f"{field_name}_confidence"),
-                    provenance={"source": source_channel},
-                    human_corrected=False,
+                    provenance={
+                        "source": source_channel,
+                        "run_id": int(run_id) if run_id else None,
+                        "evidence": evidence.get(field_name) or [],
+                        "repair_source": _repair_source(evidence.get(field_name)),
+                    },
+                    human_corrected=is_human_correction(field_name, raw_safe, normalized_safe),
                 )
             )
 
         coverages = extraction_result.get("coverages") or []
-        if coverages:
+        raw_coverages = original_result.get("coverages") or []
+        if coverages or raw_coverages:
             self.session.add(
                 ExtractedField(
                     document_id=document.id,
+                    extraction_run_id=int(run_id) if run_id else None,
                     field_name="coverages",
-                    raw_value={"items": coverages},
-                    normalized_value={"count": len(coverages)},
+                    raw_value={"items": raw_coverages},
+                    normalized_value={"items": coverages},
                     confidence=None,
-                    provenance={"source": source_channel},
-                    human_corrected=False,
+                    provenance={
+                        "source": source_channel,
+                        "run_id": int(run_id) if run_id else None,
+                        "evidence": evidence.get("coverages") or [],
+                        "repair_source": _coverage_repair_source(extraction_result, evidence),
+                    },
+                    human_corrected=is_human_correction("coverages", raw_coverages, coverages),
                 )
             )
 

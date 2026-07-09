@@ -31,13 +31,30 @@ def _render_scalar_changes(scalar_changes) -> None:
 def _render_collection_change(collection_change) -> None:
     st.markdown(f"**{collection_change.label}**")
     st.caption(collection_change.summary)
-    left, right = st.columns(2)
-    with left:
-        st.markdown("**Current**")
-        st.markdown(bullet_list_markdown(collection_change.current_lines))
-    with right:
-        st.markdown("**After update**")
-        st.markdown(bullet_list_markdown(collection_change.incoming_lines))
+    if collection_change.modified_pairs:
+        st.markdown("**Modified**")
+        left, right = st.columns(2)
+        with left:
+            st.markdown("**Current**")
+            st.markdown(
+                bullet_list_markdown([before for before, _after in collection_change.modified_pairs])
+            )
+        with right:
+            st.markdown("**After update**")
+            st.markdown(
+                bullet_list_markdown([after for _before, after in collection_change.modified_pairs])
+            )
+
+    if collection_change.current_lines or collection_change.incoming_lines:
+        if collection_change.modified_pairs:
+            st.markdown("**Added / removed**")
+        left, right = st.columns(2)
+        with left:
+            st.markdown("**Current**")
+            st.markdown(bullet_list_markdown(collection_change.current_lines))
+        with right:
+            st.markdown("**After update**")
+            st.markdown(bullet_list_markdown(collection_change.incoming_lines))
 
 
 def _render_update_diff_preview(
@@ -92,7 +109,10 @@ def _render_duplicate_preview(
             "Policy number already exists, but key identity fields differ. Review carefully before updating."
         )
     elif status == "exact_policy_match":
-        st.warning("Policy number already exists. Saving will update the current policy.")
+        if diff_preview and not diff_preview.get("is_changed"):
+            st.success("No changes detected — the extracted document matches the current policy.")
+        else:
+            st.warning("Policy number already exists. Saving will update the current policy.")
 
     if existing:
         carrier = _carrier_display(existing.get("carrier_name"), existing.get("underwriter_name"))

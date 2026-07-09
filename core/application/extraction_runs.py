@@ -3,12 +3,21 @@
 from __future__ import annotations
 
 import hashlib
+from datetime import datetime
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from core.application.audit_telemetry_support import record_audit, record_telemetry_with_log
 from core.audit import AuditActor
 from core.telemetry import new_correlation_id
+from core.database import ApiUsage, AppEvent, AuditEvent, ExtractionRun
+from core.extraction_contract import (
+    EXTRACTION_CONTRACT_VERSION,
+    EXTRACTION_MODEL,
+    ROUTING_MODEL,
+    extraction_contract_fingerprint,
+)
 
 
 class ExtractionRunService:
@@ -17,6 +26,217 @@ class ExtractionRunService:
     def __init__(self, session: Session, actor: AuditActor | None = None):
         self.session = session
         self.actor = actor
+
+    def start_pipeline_run(
+        self,
+        *,
+        correlation_id: str,
+        document_sha256: str,
+        requested_policy_type: str | None,
+    ) -> ExtractionRun:
+        """Create a durable operational record before any provider call."""
+        run = ExtractionRun(
+            correlation_id=correlation_id,
+            document_sha256=document_sha256,
+            requested_policy_type=requested_policy_type,
+            status="started",
+            contract_version=EXTRACTION_CONTRACT_VERSION,
+            routing_model=ROUTING_MODEL,
+            extraction_model=EXTRACTION_MODEL,
+            config_fingerprint=extraction_contract_fingerprint(),
+            steps_json=[],
+        )
+        self.session.add(run)
+        self.session.commit()
+        self.session.refresh(run)
+        return run
+
+    def record_pipeline_step(
+        self,
+        run_id: int,
+        step_name: str,
+        status: str,
+        *,
+        duration_ms: int | None = None,
+        metadata: dict | None = None,
+    ) -> None:
+        """Append a bounded, non-sensitive pipeline step to a run."""
+        run = self.session.get(ExtractionRun, run_id)
+        if run is None:
+            return
+        steps = list(run.steps_json or [])[-19:]
+        entry = {"name": step_name, "status": status}
+        if duration_ms is not None:
+            entry["duration_ms"] = int(duration_ms)
+        if metadata:
+            entry["metadata"] = {
+                str(k): v
+                for k, v in metadata.items()
+                if k in {"source", "routing_source", "model", "count", "error_class", "goal"}
+            }
+        steps.append(entry)
+        run.steps_json = steps
+        self.session.commit()
+
+    def finish_pipeline_run(
+        self,
+        run_id: int,
+        outcome: str,
+        usage_metadata: dict | None,
+        *,
+        result_summary: dict | None = None,
+    ) -> None:
+        run = self.session.get(ExtractionRun, run_id)
+        if run is None:
+            return
+        usage = usage_metadata or {}
+        run.status = outcome
+        if outcome != "failed":
+            run.error_class = None
+        run.source = usage.get("source") or run.source
+        run.duration_ms = usage.get("duration_ms")
+        usage_totals = self.session.query(
+            func.coalesce(func.sum(ApiUsage.input_tokens), 0),
+            func.coalesce(func.sum(ApiUsage.cached_input_tokens), 0),
+            func.coalesce(func.sum(ApiUsage.output_tokens), 0),
+            func.coalesce(
+                func.sum(
+                    func.coalesce(
+                        ApiUsage.total_tokens,
+                        func.coalesce(ApiUsage.input_tokens, 0)
+                        + func.coalesce(ApiUsage.output_tokens, 0),
+                    )
+                ),
+                0,
+            ),
+            func.coalesce(func.sum(ApiUsage.cost), 0.0),
+        ).filter(ApiUsage.correlation_id == run.correlation_id).one()
+        # Legacy usage rows did not persist cache or total token counts.  The
+        # result metadata remains a useful fallback for a run with no rows.
+        run.input_tokens = int(usage_totals[0] or usage.get("prompt_tokens") or 0)
+        run.cached_input_tokens = int(
+            usage_totals[1] or usage.get("cached_content_tokens") or 0
+        )
+        run.output_tokens = int(usage_totals[2] or usage.get("output_tokens") or 0)
+        fallback_total = usage.get("total_tokens") or (
+            int(usage.get("prompt_tokens") or 0)
+            + int(usage.get("output_tokens") or 0)
+        )
+        run.total_tokens = int(usage_totals[3] or fallback_total)
+        run.retry_count = int(usage.get("llm_retries") or 0)
+        run.completed_at = datetime.utcnow()
+        if result_summary:
+            run.resolved_policy_type = result_summary.get("policy_type")
+            run.document_type = result_summary.get("document_type")
+            run.extraction_goal = result_summary.get("extraction_goal")
+            run.routing_source = result_summary.get("routing_source")
+            run.quality_flags_json = result_summary.get("quality_flags")
+        run.cost = float(usage_totals[4] or 0.0)
+        self.session.commit()
+
+    def fail_pipeline_run(
+        self,
+        run_id: int,
+        error_class: str,
+        usage_metadata: dict | None = None,
+    ) -> None:
+        self.finish_pipeline_run(run_id, "failed", usage_metadata)
+        run = self.session.get(ExtractionRun, run_id)
+        if run is not None:
+            run.error_class = error_class[:120]
+            self.session.commit()
+
+    def link_saved_entities(
+        self,
+        run_id: int | None,
+        document_id: int | None,
+        policy_id: int | None,
+    ) -> bool:
+        """Link a run once; refuse to silently reassign it to another entity."""
+        if not run_id:
+            return False
+        run = self.session.get(ExtractionRun, int(run_id))
+        if run is None:
+            return False
+        if policy_id is not None and run.policy_id not in (None, policy_id):
+            raise ValueError("Extraction run is already linked to a different policy.")
+        if document_id is not None and run.document_id not in (None, document_id):
+            raise ValueError("Extraction run is already linked to a different document.")
+        changed = False
+        if policy_id is not None and run.policy_id != policy_id:
+            run.policy_id = policy_id
+            changed = True
+        if document_id is not None and run.document_id != document_id:
+            run.document_id = document_id
+            changed = True
+        if not changed:
+            return False
+        self.session.commit()
+        return True
+
+    def record_noop_match(
+        self,
+        run_id: int | None,
+        *,
+        policy_id: int,
+        document_id: int | None = None,
+    ) -> bool:
+        """Link an exact no-op run once and emit bounded operational audit events."""
+        if not run_id:
+            return False
+        run = self.session.get(ExtractionRun, int(run_id))
+        if run is None:
+            return False
+        correlation_id = run.correlation_id
+        linked = self.link_saved_entities(run.id, document_id, policy_id)
+
+        audit_exists = (
+            self.session.query(AuditEvent.id)
+            .filter(
+                AuditEvent.action == "extraction.noop_matched",
+                AuditEvent.correlation_id == correlation_id,
+                AuditEvent.object_type == "policy",
+                AuditEvent.object_id == str(policy_id),
+            )
+            .first()
+            is not None
+        )
+        if not audit_exists:
+            record_audit(
+                self.session,
+                "extraction.noop_matched",
+                category="extraction",
+                outcome="success",
+                actor=self.actor,
+                correlation_id=correlation_id,
+                object_type="policy",
+                object_id=policy_id,
+                metadata={"source": "exact_policy_match"},
+            )
+
+        telemetry_exists = (
+            self.session.query(AppEvent.id)
+            .filter(
+                AppEvent.event_name == "extraction_noop_matched",
+                AppEvent.correlation_id == correlation_id,
+                AppEvent.object_type == "policy",
+                AppEvent.object_id == str(policy_id),
+            )
+            .first()
+            is not None
+        )
+        if not telemetry_exists:
+            record_telemetry_with_log(
+                self.session,
+                "extraction_noop_matched",
+                category="extraction",
+                status="success",
+                correlation_id=correlation_id,
+                object_type="policy",
+                object_id=str(policy_id),
+                metadata={"source": "exact_policy_match"},
+            )
+        return linked or not audit_exists or not telemetry_exists
 
     @staticmethod
     def new_correlation_id(prefix: str) -> str:

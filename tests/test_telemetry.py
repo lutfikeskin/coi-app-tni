@@ -212,6 +212,8 @@ def test_usage_service_records_failed_usage(tmp_path):
         input_tokens=0,
         output_tokens=0,
         request_type="classification",
+        cached_input_tokens=0,
+        total_tokens=0,
         status="failure",
         correlation_id="llm_abc",
         error_message="model failed",
@@ -224,6 +226,8 @@ def test_usage_service_records_failed_usage(tmp_path):
     assert stored.correlation_id == "llm_abc"
     assert stored.error_message == "model failed"
     assert stored.latency_ms == 321
+    assert stored.cached_input_tokens == 0
+    assert stored.total_tokens == 0
     assert stored.cost == 0
 
     session.close()

@@ -8,7 +8,6 @@ from datetime import datetime
 
 from core.audit import AuditActor, AuditService
 from core.database import Customer, Policy
-from core.logger import logger
 from core.telemetry import TelemetryService
 
 CRITICAL_CONFIDENCE_FIELDS = (
@@ -53,17 +52,6 @@ def build_manual_extraction_result(policy_payload: dict) -> dict:
             "policy_type": policy_payload.get("policy_type"),
         },
         "classification_signals": policy_payload.get("classification_signals", ["Manual Entry"]),
-    }
-
-
-def field_confidences_from_extraction(extraction_result: dict) -> dict[str, str]:
-    policy_payload = extraction_result.get("policy", {}) if isinstance(extraction_result, dict) else {}
-    if not isinstance(policy_payload, dict):
-        return {}
-    return {
-        key.replace("_confidence", ""): value
-        for key, value in policy_payload.items()
-        if isinstance(key, str) and key.endswith("_confidence")
     }
 
 
@@ -201,27 +189,6 @@ def score_policy_relationship(existing, extraction_result):
         relationship_type = "same_customer_new_policy"
 
     return min(score, 1.0), relationship_type
-
-
-def record_carrier_profile_if_high_confidence(extraction_result: dict, policy: Policy) -> None:
-    try:
-        from modules.extraction.knowledge_base import CarrierKnowledgeBase
-
-        field_confs = field_confidences_from_extraction(extraction_result)
-        if not field_confs:
-            return
-        overall_high = sum(1 for v in field_confs.values() if v == "high")
-        if overall_high < len(field_confs) * CarrierKnowledgeBase.HIGH_OVERALL_THRESHOLD:
-            return
-        kb = CarrierKnowledgeBase()
-        kb.record_successful_extraction(
-            carrier_name=policy.carrier_name,
-            document_type=policy.document_type,
-            policy_type=policy.policy_type,
-            field_confidences=field_confs,
-        )
-    except Exception as exc:
-        logger.warning(f"Carrier profile update skipped: {exc}")
 
 
 def record_policy_event(

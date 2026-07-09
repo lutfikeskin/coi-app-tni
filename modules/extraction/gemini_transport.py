@@ -13,9 +13,7 @@ from core.telemetry import TelemetryService, log_event, new_correlation_id
 from core.application.usage_service import UsageService
 
 from .extraction_local_cache import ExtractionCache
-
-ROUTING_MODEL = "gemini-3.1-flash-lite"
-EXTRACTION_MODEL = "gemini-3.1-flash-lite"
+from .extraction_contract import EXTRACTION_MODEL, ROUTING_MODEL, THINKING_BUDGET
 
 
 class GeminiTransport:
@@ -24,6 +22,11 @@ class GeminiTransport:
         self.usage_service = usage_service
         self.telemetry = TelemetryService(usage_service.session)
         self._last_call_retries = 0
+        self._retries_by_correlation: dict[str, int] = {}
+
+    def retries_for(self, correlation_id: str) -> int:
+        """Return retries across every provider call belonging to one run."""
+        return self._retries_by_correlation.get(correlation_id, 0)
 
     def upload_to_gemini(self, file_bytes: bytes):
         with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp:
@@ -179,6 +182,9 @@ class GeminiTransport:
                 time.sleep(sleep_s)
                 attempt += 1
         elapsed_ms = int((time.perf_counter() - started_at) * 1000)
+        self._retries_by_correlation[correlation_id] = (
+            self._retries_by_correlation.get(correlation_id, 0) + attempt
+        )
 
         if response is None:
             error_message = str(last_error) if last_error else "LLM call failed"
@@ -235,6 +241,7 @@ class GeminiTransport:
                 output_tokens=response.usage_metadata.candidates_token_count or 0,
                 request_type=request_type,
                 cached_input_tokens=cached_tokens,
+                total_tokens=response.usage_metadata.total_token_count or 0,
                 status="success",
                 correlation_id=correlation_id,
                 latency_ms=elapsed_ms,

@@ -18,7 +18,9 @@ class ApiUsage(Base):
     timestamp = Column(DateTime, default=datetime.utcnow, index=True)
     model_name = Column(String, index=True)
     input_tokens = Column(Integer)
+    cached_input_tokens = Column(Integer, nullable=True)
     output_tokens = Column(Integer)
+    total_tokens = Column(Integer, nullable=True)
     cost = Column(Float) # Estimated USD
     status = Column(String, index=True) # success/failure/budget_blocked
     request_type = Column(String, index=True) # e.g. "scout", "extraction", "query"
@@ -326,6 +328,7 @@ class Document(Base):
     policy = relationship("Policy", back_populates="documents", foreign_keys=[policy_id])
     policy_term = relationship("PolicyTerm", back_populates="documents", foreign_keys=[policy_term_id])
     extracted_fields = relationship("ExtractedField", back_populates="document", cascade="all, delete-orphan")
+    extraction_runs = relationship("ExtractionRun", back_populates="document", foreign_keys="ExtractionRun.document_id")
 
 
 class ExtractedField(Base):
@@ -333,6 +336,7 @@ class ExtractedField(Base):
 
     id = Column(Integer, primary_key=True)
     document_id = Column(Integer, ForeignKey('documents.id'), nullable=False)
+    extraction_run_id = Column(Integer, ForeignKey('extraction_runs.id'), nullable=True, index=True)
     field_name = Column(String, nullable=False)
     raw_value = Column(JSON, nullable=True)
     normalized_value = Column(JSON, nullable=True)
@@ -341,6 +345,51 @@ class ExtractedField(Base):
     human_corrected = Column(Boolean, default=False)
 
     document = relationship("Document", back_populates="extracted_fields")
+    extraction_run = relationship("ExtractionRun", back_populates="extracted_fields")
+
+
+class ExtractionRun(Base):
+    """Durable, non-sensitive operational record for one PDF extraction attempt."""
+
+    __tablename__ = "extraction_runs"
+    __table_args__ = (
+        Index("ix_extraction_runs_document_status", "document_sha256", "status"),
+        Index("ix_extraction_runs_completed_status", "completed_at", "status"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1)
+    correlation_id = Column(String, nullable=False, unique=True, index=True)
+    document_sha256 = Column(String, nullable=False, index=True)
+    requested_policy_type = Column(String, nullable=True)
+    resolved_policy_type = Column(String, nullable=True)
+    document_type = Column(String, nullable=True)
+    extraction_goal = Column(String, nullable=True)
+    routing_source = Column(String, nullable=True)
+    source = Column(String, nullable=True)
+    status = Column(String, nullable=False, default="started", index=True)
+    contract_version = Column(String, nullable=True)
+    routing_model = Column(String, nullable=True)
+    extraction_model = Column(String, nullable=True)
+    config_fingerprint = Column(String, nullable=True)
+    started_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    completed_at = Column(DateTime, nullable=True)
+    duration_ms = Column(Integer, nullable=True)
+    input_tokens = Column(Integer, nullable=True)
+    cached_input_tokens = Column(Integer, nullable=True)
+    output_tokens = Column(Integer, nullable=True)
+    total_tokens = Column(Integer, nullable=True)
+    cost = Column(Float, nullable=True)
+    retry_count = Column(Integer, nullable=False, default=0)
+    error_class = Column(String, nullable=True)
+    steps_json = Column(JSON, nullable=True)
+    quality_flags_json = Column(JSON, nullable=True)
+    document_id = Column(Integer, ForeignKey("documents.id"), nullable=True, index=True)
+    policy_id = Column(Integer, ForeignKey("policies.id"), nullable=True, index=True)
+
+    document = relationship("Document", back_populates="extraction_runs", foreign_keys=[document_id])
+    policy = relationship("Policy", back_populates="extraction_runs", foreign_keys=[policy_id])
+    extracted_fields = relationship("ExtractedField", back_populates="extraction_run")
 
 
 class PolicyTransaction(Base):
@@ -456,6 +505,7 @@ class Policy(Base):
     policy_master = relationship("PolicyMaster", back_populates="policies", foreign_keys=[policy_master_id])
     policy_term = relationship("PolicyTerm", back_populates="policies", foreign_keys=[policy_term_id])
     documents = relationship("Document", back_populates="policy", foreign_keys="Document.policy_id")
+    extraction_runs = relationship("ExtractionRun", back_populates="policy", foreign_keys="ExtractionRun.policy_id")
     policy_relationships = relationship(
         "PolicyRelationship",
         foreign_keys="PolicyRelationship.policy_id",
@@ -677,6 +727,10 @@ def _apply_sqlite_compatibility_upgrades(connection) -> None:
         connection.execute(text("ALTER TABLE api_usage ADD COLUMN error_message TEXT"))
     if "latency_ms" not in usage_cols:
         connection.execute(text("ALTER TABLE api_usage ADD COLUMN latency_ms INTEGER"))
+    if "cached_input_tokens" not in usage_cols:
+        connection.execute(text("ALTER TABLE api_usage ADD COLUMN cached_input_tokens INTEGER"))
+    if "total_tokens" not in usage_cols:
+        connection.execute(text("ALTER TABLE api_usage ADD COLUMN total_tokens INTEGER"))
 
     customer_cols = {c["name"] for c in insp.get_columns("customers")}
     if "primary_email" not in customer_cols:
@@ -711,6 +765,18 @@ def _apply_sqlite_compatibility_upgrades(connection) -> None:
         connection.execute(text("ALTER TABLE customer_entities ADD COLUMN first_seen DATETIME"))
 
     table_names = set(insp.get_table_names())
+    if "extracted_fields" in table_names:
+        extracted_field_cols = {c["name"] for c in insp.get_columns("extracted_fields")}
+        if "extraction_run_id" not in extracted_field_cols:
+            connection.execute(
+                text("ALTER TABLE extracted_fields ADD COLUMN extraction_run_id INTEGER")
+            )
+            connection.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_extracted_fields_extraction_run_id "
+                    "ON extracted_fields (extraction_run_id)"
+                )
+            )
     if "oauth_states" in table_names:
         oauth_state_cols = {c["name"] for c in insp.get_columns("oauth_states")}
         if "code_verifier" not in oauth_state_cols:

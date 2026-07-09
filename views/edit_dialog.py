@@ -7,6 +7,19 @@ from core.policy_limits import format_policy_limits, resolve_policy_limits
 from utils.vehicle_utils import sanitize_vehicle_editor_rows
 
 
+def history_changes_dataframe(changes: list[dict]) -> pd.DataFrame:
+    """Prepare JSON history values for Streamlit's Arrow-backed dataframe."""
+    rows = []
+    for change in changes:
+        row = dict(change)
+        for key in ("old_value", "new_value"):
+            if key in row:
+                value = row[key]
+                row[key] = "—" if value is None else str(value)
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
 @st.dialog("✏️ Edit Policy Details", width="large")
 def edit_policy_dialog(policy, service: PolicyUpdatePort):
     st.write(f"Editing Policy: **{policy.policy_number}**")
@@ -36,7 +49,24 @@ def edit_policy_dialog(policy, service: PolicyUpdatePort):
                 new_conf = st.selectbox("Confidence", options=CONFIDENCE_OPTIONS, index=CONFIDENCE_OPTIONS.index(curr_conf))
                 
                 curr_status = policy.status if policy.status in STATUS_OPTIONS else "Active"
-                new_status = st.selectbox("Status", options=STATUS_OPTIONS, index=STATUS_OPTIONS.index(curr_status))
+                pending_application = (
+                    policy.document_type == "application"
+                    and (policy.policy_status or "").lower() != "active"
+                )
+                promote_application = False
+                evidence_type = ""
+                if pending_application:
+                    st.warning("This policy came from an application and remains Pending until bound evidence is verified.")
+                    new_status = "Pending"
+                    st.selectbox("Status", options=["Pending"], disabled=True)
+                    promote_application = st.checkbox("I verified separate bound coverage evidence")
+                    evidence_type = st.selectbox(
+                        "Evidence type",
+                        options=["declaration_page", "certificate_of_insurance", "carrier_confirmation", "other"],
+                        disabled=not promote_application,
+                    )
+                else:
+                    new_status = st.selectbox("Status", options=STATUS_OPTIONS, index=STATUS_OPTIONS.index(curr_status))
 
             with col2:
                 new_eff = st.date_input("Effective Date", value=policy.effective_date)
@@ -92,6 +122,11 @@ def edit_policy_dialog(policy, service: PolicyUpdatePort):
                 else: success, msg = result, "Updated."
                 
                 if success:
+                    if pending_application and promote_application:
+                        success, msg = service.promote_application_to_active(policy.id, evidence_type)
+                        if not success:
+                            st.error(msg)
+                            return
                     st.success(msg)
                     st.rerun()
                 else:
@@ -286,6 +321,6 @@ def edit_policy_dialog(policy, service: PolicyUpdatePort):
                      st.caption(f"Source: {h.source}")
                      if h.changes:
                          st.markdown("##### Fields Modified")
-                         st.dataframe(pd.DataFrame(h.changes), width=700, hide_index=True)
+                         st.dataframe(history_changes_dataframe(h.changes), width=700, hide_index=True)
                      else:
                          st.write("No specific field changes logged.")

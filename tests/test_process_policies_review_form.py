@@ -64,6 +64,54 @@ def test_coverages_from_editor_rows_keeps_code_when_type_empty():
     assert out[0]["deductible"] == 1000
 
 
+def test_coverages_from_editor_rows_removes_nullish_values_and_honors_clear():
+    c_data = [
+        {
+            "coverage_code": "COMP",
+            "family": "physical_damage",
+            "limits": {"per_occurrence": 100000, "aggregate": None},
+            "vehicle_vin": "1FDBF6P86NKA63293",
+            "deductible": 1000,
+        },
+        {
+            "coverage_code": "AUTO_LIAB_CSL",
+            "family": "auto_liability",
+            "limits": {"combined_single_limit": 1000000},
+        },
+    ]
+    edited = pd.DataFrame(
+        [
+            {
+                "type": "Comprehensive / OTC",
+                "coverage_code": "COMP",
+                "vehicle_vin": "<NA>",
+                "per_occurrence": float("nan"),
+                "aggregate": "nan",
+                "combined_single_limit": None,
+                "deductible": None,
+            },
+            {
+                "type": "Auto Liability - Combined Single Limit",
+                "coverage_code": "AUTO_LIAB_CSL",
+                "vehicle_vin": float("nan"),
+                "per_occurrence": None,
+                "aggregate": None,
+                "combined_single_limit": 1000000,
+                "deductible": "null",
+            },
+        ]
+    )
+
+    rebuilt = _coverages_from_editor_rows(c_data, edited)
+
+    assert "vehicle_vin" not in rebuilt[0]
+    assert "deductible" not in rebuilt[0]
+    assert "per_occurrence" not in rebuilt[0]["limits"]
+    assert "vehicle_vin" not in rebuilt[1]
+    assert rebuilt[1]["limits"]["combined_single_limit"] == 1000000
+    assert "nan" not in str(rebuilt).lower()
+
+
 def test_merge_flat_has_flags_ors_when_coverages_already_present():
     limit_display = {
         "has_general_liability": False,

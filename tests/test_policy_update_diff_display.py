@@ -168,8 +168,8 @@ def test_prepare_update_diff_display_prefers_current_payload_for_saved_casing():
         [
             {
                 "field": "drivers",
-                "old_value": [("abdulhaluk alkis", "L1", "")],
-                "new_value": [("abdulhaluk alkis", "L1", "")],
+                "old_value": [("abdulhaluk alkis", "l1", "")],
+                "new_value": [("abdulhaluk alkis", "l1", "1")],
             }
         ],
         current_payload={
@@ -186,6 +186,7 @@ def test_prepare_update_diff_display_prefers_current_payload_for_saved_casing():
                 {
                     "full_name": "Abdulhaluk Alkis",
                     "license_number": "L1",
+                    "is_excluded": True,
                 }
             ]
         },
@@ -194,6 +195,50 @@ def test_prepare_update_diff_display_prefers_current_payload_for_saved_casing():
     assert any("Abdulhaluk Alkis" in line for line in collection.current_lines)
     assert any("Abdulhaluk Alkis" in line for line in collection.incoming_lines)
     assert not any(line == "abdulhaluk alkis — L1" for line in collection.current_lines)
+
+
+def test_prepare_update_diff_display_pairs_unique_coverage_modification():
+    vin = "1FDBF6P86NKA63293"
+    old = ("COMP", "physical_damage", "", vin, "", "", "", "", "", "1000", "")
+    new = ("COMP", "physical_damage", "", vin, "", "", "", "", "", "2500", "")
+
+    display = prepare_update_diff_display(
+        [{"field": "coverages", "old_value": [old], "new_value": [new]}],
+        current_payload={
+            "coverages": [{"coverage_code": "COMP", "vehicle_vin": vin, "deductible": 1000}]
+        },
+        incoming_payload={
+            "coverages": [{"coverage_code": "COMP", "vehicle_vin": vin, "deductible": 2500}]
+        },
+    )
+
+    collection = display.collection_changes[0]
+    assert collection.modified_count == 1
+    assert collection.added_count == 0
+    assert collection.removed_count == 0
+    assert "$1,000" in collection.modified_pairs[0][0]
+    assert "$2,500" in collection.modified_pairs[0][1]
+    assert "~1 row modified" in collection.summary
+
+
+def test_prepare_update_diff_display_keeps_duplicate_coverage_identities_unpaired():
+    vin = "1FDBF6P86NKA63293"
+    old = [
+        ("COMP", "physical_damage", "", vin, "", "", "", "", "", "1000", ""),
+        ("COMP", "physical_damage", "", vin, "", "", "", "", "", "2000", ""),
+    ]
+    new = [
+        ("COMP", "physical_damage", "", vin, "", "", "", "", "", "3000", ""),
+        ("COMP", "physical_damage", "", vin, "", "", "", "", "", "4000", ""),
+    ]
+
+    collection = prepare_update_diff_display(
+        [{"field": "coverages", "old_value": old, "new_value": new}]
+    ).collection_changes[0]
+
+    assert collection.modified_pairs == []
+    assert collection.added_count == 2
+    assert collection.removed_count == 2
 
 
 def test_prepare_update_diff_display_gl_limit_labels():

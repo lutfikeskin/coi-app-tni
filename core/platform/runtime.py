@@ -13,6 +13,7 @@ from core.application.backup_service import BackupService
 from core.application.coi_delivery import COIDeliveryService
 from core.application.coi_workflow import COIWorkflowService
 from core.application.extraction_runs import ExtractionRunService
+from core.application.extraction_quality import ExtractionQualityService
 from core.application.identity_service import IdentityService
 from core.application.policy_services import PolicyPersistenceService, PolicyQueryService
 from core.application.policy_review import PolicyReviewService
@@ -83,6 +84,9 @@ class AppRuntime:
         actor: AuditActor | None = None,
     ) -> ExtractionRunService:
         return ExtractionRunService(session, actor=actor)
+
+    def extraction_quality(self, session) -> ExtractionQualityService:
+        return ExtractionQualityService(session)
 
     def extraction(self, session) -> ExtractionService:
         return ExtractionService(session)

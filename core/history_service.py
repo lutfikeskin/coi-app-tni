@@ -5,7 +5,13 @@ from sqlalchemy.orm import Session
 
 from core.policy_limits import build_limit_field_diff_changes
 
-from .collection_compare import driver_compare_sig
+from .collection_compare import (
+    additional_interest_compare_sig,
+    coverage_compare_sig,
+    driver_compare_sig,
+    normalize_nullish_value,
+    vehicle_compare_sig,
+)
 from .database import Policy
 from .history_model import PolicyHistory
 
@@ -51,7 +57,7 @@ class HistoryService:
         if isinstance(val, str) and ('$' in val or ',' in val):
              pass
 
-        return normalize_string(val)
+        return normalize_string(normalize_nullish_value(val))
 
     def _sig_value(self, val):
         normalized = self._normalize(val)
@@ -90,74 +96,16 @@ class HistoryService:
         }
 
     def _vehicle_sig(self, vehicle):
-        if isinstance(vehicle, dict):
-            return (
-                self._sig_value(vehicle.get("vin")),
-                self._sig_value(vehicle.get("year")),
-                self._sig_value(vehicle.get("make")),
-                self._sig_value(vehicle.get("model")),
-                self._sig_value(vehicle.get("gvw")),
-                self._sig_value(vehicle.get("type") or vehicle.get("vehicle_type")),
-                self._sig_value(vehicle.get("chassis")),
-                self._sig_value(vehicle.get("body")),
-            )
-        return (
-            self._sig_value(getattr(vehicle, "vin", None)),
-            self._sig_value(getattr(vehicle, "year", None)),
-            self._sig_value(getattr(vehicle, "make", None)),
-            self._sig_value(getattr(vehicle, "model", None)),
-            self._sig_value(getattr(vehicle, "gvw", None)),
-            self._sig_value(getattr(vehicle, "vehicle_type", None)),
-            self._sig_value(getattr(vehicle, "chassis", None)),
-            self._sig_value(getattr(vehicle, "body", None)),
-        )
+        return vehicle_compare_sig(vehicle)
 
     def _driver_sig(self, driver):
         return driver_compare_sig(driver)
 
     def _coverage_sig(self, coverage):
-        if isinstance(coverage, dict):
-            limits = coverage.get("limits") if isinstance(coverage.get("limits"), dict) else {}
-            return (
-                self._sig_value(coverage.get("coverage_code")),
-                self._sig_value(coverage.get("family")),
-                self._sig_value(coverage.get("type") or coverage.get("display_name")),
-                self._sig_value(coverage.get("vehicle_vin")),
-                self._sig_value(coverage.get("per_person") if coverage.get("per_person") is not None else limits.get("per_person")),
-                self._sig_value(coverage.get("per_accident") if coverage.get("per_accident") is not None else limits.get("per_accident")),
-                self._sig_value(coverage.get("per_occurrence") if coverage.get("per_occurrence") is not None else limits.get("per_occurrence")),
-                self._sig_value(coverage.get("combined_single_limit") if coverage.get("combined_single_limit") is not None else limits.get("combined_single_limit")),
-                self._sig_value(coverage.get("aggregate") if coverage.get("aggregate") is not None else limits.get("aggregate")),
-                self._sig_value(coverage.get("deductible")),
-                self._sig_value(coverage.get("limit_descriptor")),
-            )
-        vehicle = getattr(coverage, "vehicle", None)
-        return (
-            self._sig_value(getattr(coverage, "coverage_code", None)),
-            self._sig_value(getattr(coverage, "family", None)),
-            self._sig_value(getattr(coverage, "type", None)),
-            self._sig_value(getattr(vehicle, "vin", None)),
-            self._sig_value(getattr(coverage, "per_person", None)),
-            self._sig_value(getattr(coverage, "per_accident", None)),
-            self._sig_value(getattr(coverage, "per_occurrence", None)),
-            self._sig_value(getattr(coverage, "combined_single_limit", None)),
-            self._sig_value(getattr(coverage, "aggregate", None)),
-            self._sig_value(getattr(coverage, "deductible", None)),
-            self._sig_value(getattr(coverage, "limit_descriptor", None)),
-        )
+        return coverage_compare_sig(coverage)
 
     def _additional_interest_sig(self, interest):
-        if isinstance(interest, dict):
-            return (
-                self._sig_value(interest.get("name")),
-                self._sig_value(interest.get("address")),
-                self._sig_value(interest.get("interest_type")),
-            )
-        return (
-            self._sig_value(getattr(interest, "name", None)),
-            self._sig_value(getattr(interest, "address", None)),
-            self._sig_value(getattr(interest, "interest_type", None)),
-        )
+        return additional_interest_compare_sig(interest)
 
     def _sorted_sigs(self, rows, sig_func):
         return sorted(sig_func(row) for row in rows)
@@ -232,16 +180,6 @@ class HistoryService:
                 })
                 collection_changes["additional_interests"] = True
 
-        if "extraction_extras" in new_data:
-            new_ex = new_data.get("extraction_extras")
-            old_ex = getattr(policy, "extraction_extras", None)
-            if self._normalize(new_ex) != self._normalize(old_ex):
-                changes.append({
-                    "field": "extraction_extras",
-                    "old_value": str(old_ex)[:500] if old_ex else "",
-                    "new_value": str(new_ex)[:500] if new_ex else "",
-                })
-
         existing_fields = {change["field"] for change in changes}
         for limit_change in build_limit_field_diff_changes(policy, new_data):
             if limit_change["field"] not in existing_fields:
@@ -256,6 +194,8 @@ class HistoryService:
         Mutates SCALAR fields here, but returns flags for COLLECTIONS to be mutated by caller.
         """
         is_changed, changes, collection_changes = self.preview_changes(policy, new_data)
+        if not is_changed:
+            return False, changes, collection_changes
         p_data = new_data.get('policy', {})
 
         for json_key, attr in self.SCALAR_FIELD_MAP.items():

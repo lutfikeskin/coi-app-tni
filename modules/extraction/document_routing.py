@@ -10,7 +10,8 @@ from core.document_taxonomy import DOCUMENT_TYPES
 from core.logger import logger
 
 from .extraction_response import parse_json_response
-from .gemini_transport import ROUTING_MODEL, GeminiTransport
+from .gemini_transport import GeminiTransport
+from .extraction_contract import ROUTING_MODEL, THINKING_BUDGET
 from .pdf_ops import PdfProcessor
 from .prompts import CLASSIFY_POLICY_PROMPT
 from .schemas import CLASSIFICATION_SCHEMA
@@ -173,7 +174,7 @@ def classify_policy(
     config = types.GenerateContentConfig(
         response_mime_type="application/json",
         response_schema=CLASSIFICATION_SCHEMA,
-        thinking_config=types.ThinkingConfig(thinking_budget=0),
+        thinking_config=types.ThinkingConfig(thinking_budget=THINKING_BUDGET),
     )
     contents = [CLASSIFY_POLICY_PROMPT]
     if active_cache:

@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
 
-from core.coverage_normalization import coerce_limit_int
+from core.coverage_normalization import coerce_limit_int, enrich_coverage_from_registry
 from core.coverage_ontology import (
     CoverageFamily,
     summarize_auto_liability,
@@ -149,7 +149,9 @@ class PolicyLimitView:
 
 def coverages_to_dict_list(policy: Any) -> list[dict]:
     rows = getattr(policy, "coverages", None) or []
-    return [coverage_to_dict(c) for c in rows]
+    # limit_structure is not a relational column. Rehydrate static registry metadata
+    # before deriving display limits so ORM and incoming extraction rows compare alike.
+    return [enrich_coverage_from_registry(coverage_to_dict(c)) for c in rows]
 
 
 def resolve_limits_from_coverages(coverages: list) -> PolicyLimitView:

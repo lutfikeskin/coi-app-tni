@@ -1,5 +1,7 @@
 import hashlib
 import io
+import json
+import re
 import pypdf
 from core.logger import logger
 
@@ -23,6 +25,46 @@ class PdfProcessor:
     def get_hash(self) -> str:
         """Returns SHA256 hash of the file bytes."""
         return hashlib.sha256(self.file_bytes).hexdigest()
+
+    def layout_fingerprint(self) -> str:
+        """Hash a PDF's early-page text shape without using customer content.
+
+        This deliberately retains page and line structure but maps words and
+        identifiers to token classes, so two documents on the same carrier
+        layout can be recognized as one variant.
+        """
+        try:
+            pages = []
+            for index, page in enumerate(self.reader.pages[:2]):
+                text = page.extract_text() or ""
+                lines = []
+                for line in text.splitlines()[:120]:
+                    tokens = re.findall(r"[A-Za-z]+|\d+|[^\w\s]", line)
+                    shape = []
+                    for token in tokens[:80]:
+                        if token.isdigit():
+                            shape.append("N")
+                        elif token.isalpha() and token.isupper():
+                            shape.append("U")
+                        elif token.isalpha():
+                            shape.append("W")
+                        else:
+                            shape.append("P")
+                    if shape:
+                        lines.append("".join(shape))
+                pages.append(
+                    {
+                        "page": index,
+                        "width": round(float(page.mediabox.width), 1),
+                        "height": round(float(page.mediabox.height), 1),
+                        "lines": lines,
+                    }
+                )
+            payload = {"page_count": self.get_page_count(), "pages": pages}
+            return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
+        except Exception as exc:
+            logger.warning(f"Layout fingerprint fallback: {exc}")
+            return hashlib.sha256(b"unreadable-layout").hexdigest()
 
     def get_dimensions(self) -> list[dict]:
         """Returns list of {width, height} for each page."""

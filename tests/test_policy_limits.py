@@ -148,6 +148,22 @@ def test_resolve_med_pay_from_orm_limit_descriptor():
     assert formatted["med_pay_limit"] == "Included"
 
 
+def test_resolve_um_csl_from_orm_without_persisted_limit_structure():
+    policy = SimpleNamespace(
+        coverages=[
+            _coverage(
+                coverage_code="UM_CSL",
+                family="uninsured_motorist",
+                combined_single_limit=1_000_000,
+            )
+        ],
+    )
+
+    formatted = format_policy_limits(resolve_policy_limits(policy))
+
+    assert formatted["um_uim_limit"] == "UMOnly: 1,000,000 CSL"
+
+
 def test_apply_derived_limit_display_sets_flags_and_cargo():
     policy = {}
     coverages = [

@@ -73,6 +73,7 @@ class UsageService:
         output_tokens: int,
         request_type: str = "extraction",
         cached_input_tokens: int = 0,
+        total_tokens: int | None = None,
         *,
         status: str = "success",
         correlation_id: str | None = None,
@@ -93,7 +94,9 @@ class UsageService:
         usage = ApiUsage(
             model_name=model_name,
             input_tokens=input_tokens,
+            cached_input_tokens=cached_input_tokens,
             output_tokens=output_tokens,
+            total_tokens=total_tokens if total_tokens is not None else input_tokens + output_tokens,
             cost=cost,
             status=status,
             request_type=request_type,

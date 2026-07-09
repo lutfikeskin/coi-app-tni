@@ -33,7 +33,6 @@ from core.application.policy_service_support import (
     clean_text,
     compute_completeness_score,
     delete_orphan_customer_if_safe,
-    record_carrier_profile_if_high_confidence,
     record_policy_event,
 )
 from core.audit import AuditActor, AuditService
@@ -228,6 +227,22 @@ class PolicyPersistenceService:
             source_channel=source_channel,
         )
 
+    @staticmethod
+    def _is_application_payload(extraction_result: dict) -> bool:
+        classification = extraction_result.get("classification") or {}
+        policy = extraction_result.get("policy") or {}
+        return (
+            classification.get("document_type") == "application"
+            or policy.get("document_type") == "application"
+        )
+
+    def _enforce_application_pending_gate(self, extraction_result: dict) -> None:
+        if not self._is_application_payload(extraction_result):
+            return
+        policy = extraction_result.setdefault("policy", {})
+        policy["status"] = "Pending"
+        policy["policy_status"] = "pending"
+
     def _sync_enterprise_after_policy_change(
         self,
         policy: Policy,
@@ -287,8 +302,6 @@ class PolicyPersistenceService:
         )
 
         self.session.commit()
-        if ctx.source == "extraction":
-            record_carrier_profile_if_high_confidence(ctx.extraction_result, policy)
 
         success_message = (
             "Saved successfully" if ctx.source == "extraction" else "Saved policy manually."
@@ -370,7 +383,6 @@ class PolicyPersistenceService:
             source_channel="extraction",
         )
         self.session.commit()
-        record_carrier_profile_if_high_confidence(extraction_result, existing)
         self._record_policy_event(
             "policy_updated",
             policy=existing,
@@ -396,6 +408,7 @@ class PolicyPersistenceService:
             raise
 
     def _save_policy_from_extraction_impl(self, extraction_result):
+        self._enforce_application_pending_gate(extraction_result)
         if extraction_result.get("policy_data_source") == "endorsement_summary":
             return self.save_endorsement_from_extraction(extraction_result)
         extraction_result["_related_policy_candidates"] = self._queries.find_related_policies(extraction_result)
@@ -638,6 +651,13 @@ class PolicyPersistenceService:
         else:
             final_payload = {"policy": updated_data}
 
+        proposed_status = (final_payload.get("policy") or {}).get("status")
+        if (
+            policy.document_type == "application"
+            and str(proposed_status or "").casefold() == "active"
+        ):
+            return False, "Application policies require explicit bound-evidence promotion before becoming Active."
+
         normalize_policy_naic_fields(final_payload.setdefault("policy", {}), policy)
 
         is_changed, changes, collection_changes = history_svc.compare_and_record(
@@ -678,6 +698,32 @@ class PolicyPersistenceService:
             policy=policy,
         )
         return True, "No changes detected."
+
+    def promote_application_to_active(self, policy_id: int, evidence_type: str) -> tuple[bool, str]:
+        """Promote a Pending application only after a reviewer confirms bound evidence."""
+        allowed = {
+            "declaration_page",
+            "certificate_of_insurance",
+            "carrier_confirmation",
+            "other",
+        }
+        if evidence_type not in allowed:
+            return False, "Select a valid bound-coverage evidence type."
+        policy = self.session.get(Policy, policy_id)
+        if policy is None:
+            return False, "Policy not found."
+        if policy.document_type != "application":
+            return False, "Only application-sourced policies use bound-evidence promotion."
+        policy.status = "Active"
+        policy.policy_status = "active"
+        policy.updated_at = datetime.utcnow()
+        self.session.commit()
+        self._record_policy_event(
+            "policy_application_promoted",
+            policy=policy,
+            metadata={"evidence_type": evidence_type, "source": "bound_evidence_confirmation"},
+        )
+        return True, "Application policy promoted to Active."
 
     def delete_policy(self, policy: Policy):
         customer_id = policy.customer_id

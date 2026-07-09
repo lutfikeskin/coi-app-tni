@@ -2,6 +2,7 @@ import core.history_model  # noqa: F401 - registers PolicyHistory for SQLAlchemy
 
 from core.database import Coverage, Driver, Policy, Vehicle
 from core.history_model import PolicyHistory
+from core.history_service import HistoryService
 from core.services import PolicyService
 
 
@@ -279,3 +280,70 @@ def test_reextract_driver_excluded_change_still_detected(mock_db_session):
     changed_fields = {change["field"] for change in preview["changes"]}
     assert "drivers" in changed_fields
     assert preview["collection_changes"]["drivers"] is True
+
+
+def test_reextract_nullish_coverage_values_do_not_create_a_false_diff(mock_db_session):
+    policy = Policy(
+        policy_number="NULLISH-COV-1",
+        carrier_name="Carrier A",
+        insured_name="Test Fleet LLC",
+        policy_type="commercial_auto",
+        account_type="Commercial",
+        document_type="declarations_page",
+    )
+    policy.coverages.append(
+        Coverage(
+            coverage_code="AUTO_LIAB_CSL",
+            family="auto_liability",
+            combined_single_limit=1_000_000,
+        )
+    )
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+
+    preview = PolicyService(mock_db_session).preview_update_from_extraction(
+        policy,
+        {
+            "classification": {"document_type": "declarations_page", "policy_type": "commercial_auto"},
+            "policy": {
+                "policy_number": "NULLISH-COV-1",
+                "carrier_name": "Carrier A",
+                "insured_name": "Test Fleet LLC",
+            },
+            "vehicles": [],
+            "drivers": [],
+            "coverages": [
+                {
+                    "coverage_code": "AUTO_LIAB_CSL",
+                    "family": "auto_liability",
+                    "vehicle_vin": float("nan"),
+                    "deductible": "<NA>",
+                    "limits": {"combined_single_limit": 1_000_000, "aggregate": "nan"},
+                }
+            ],
+            "additional_interests": [],
+        },
+    )
+
+    assert preview["collection_changes"]["coverages"] is False
+    assert "coverages" not in {change["field"] for change in preview["changes"]}
+    assert preview["current_payload"]["coverages"][0]["coverage_code"] == "AUTO_LIAB_CSL"
+
+
+def test_extraction_extras_alone_do_not_make_a_policy_update(mock_db_session):
+    policy = Policy(policy_number="EXTRAS-1", extraction_extras="{\"old\": true}")
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+
+    changed, changes, collection_changes = HistoryService(mock_db_session).preview_changes(
+        policy,
+        {"policy": {}, "extraction_extras": "{\"new\": true}"},
+    )
+    assert changed is False
+    assert changes == []
+    assert collection_changes == {
+        "vehicles": False,
+        "drivers": False,
+        "coverages": False,
+        "additional_interests": False,
+    }

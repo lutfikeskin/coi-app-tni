@@ -1,6 +1,18 @@
+import io
 from unittest.mock import MagicMock
 
+from pypdf import PdfWriter
+
 from modules.extraction.pdf_ops import PdfProcessor
+
+
+def test_layout_fingerprint_is_stable_for_the_same_pdf():
+    writer = PdfWriter()
+    writer.add_blank_page(width=612, height=792)
+    payload = io.BytesIO()
+    writer.write(payload)
+
+    assert PdfProcessor(payload.getvalue()).layout_fingerprint() == PdfProcessor(payload.getvalue()).layout_fingerprint()
 
 
 class _EarlyTextStub:

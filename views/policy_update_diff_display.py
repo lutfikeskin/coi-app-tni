@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from typing import Any
 
+from core.collection_compare import (
+    additional_interest_compare_sig,
+    coverage_compare_sig,
+    coverage_identity_from_sig,
+    driver_compare_sig,
+    vehicle_compare_sig,
+)
 from core.coverage_ontology import COVERAGE_REGISTRY
 from core.display_format import format_coverage_limit, format_deductible
 from utils.vehicle_display import format_vehicle_label
@@ -96,6 +104,8 @@ class CollectionChangeDisplay:
     incoming_lines: list[str]
     added_count: int
     removed_count: int
+    modified_pairs: list[tuple[str, str]]
+    modified_count: int
 
 
 @dataclass(frozen=True)
@@ -298,19 +308,24 @@ def _format_collection_sig(field: str, sig: tuple | list) -> str:
     return str(sig)
 
 
-def _normalize_sig_set(sigs: Any) -> set[tuple[str, ...]]:
+def _normalize_sigs(sigs: Any) -> list[tuple[str, ...]]:
     if not isinstance(sigs, (list, tuple)):
-        return set()
-    normalized: set[tuple[str, ...]] = set()
+        return []
+    normalized: list[tuple[str, ...]] = []
     for sig in sigs:
         if isinstance(sig, (list, tuple)):
-            normalized.add(tuple(str(v) if v is not None else "" for v in sig))
+            normalized.append(tuple(str(v) if v is not None else "" for v in sig))
         else:
-            normalized.add((str(sig),))
+            normalized.append((str(sig),))
     return normalized
 
 
-def _collection_delta_summary(label: str, added_count: int, removed_count: int) -> str:
+def _collection_delta_summary(
+    label: str,
+    added_count: int,
+    removed_count: int,
+    modified_count: int = 0,
+) -> str:
     parts: list[str] = []
     if added_count:
         noun = "row" if added_count == 1 else "rows"
@@ -318,33 +333,92 @@ def _collection_delta_summary(label: str, added_count: int, removed_count: int) 
     if removed_count:
         noun = "row" if removed_count == 1 else "rows"
         parts.append(f"−{removed_count} {noun} removed")
+    if modified_count:
+        noun = "row" if modified_count == 1 else "rows"
+        parts.append(f"~{modified_count} {noun} modified")
     if not parts:
         return f"{label}: updated"
     return f"{label}: {', '.join(parts)}"
 
 
-def _incoming_collection_lines(field: str, incoming_payload: dict[str, Any] | None) -> list[str] | None:
-    if not incoming_payload:
-        return None
-    key = INCOMING_COLLECTION_KEYS.get(field)
-    if not key:
-        return None
-    records = incoming_payload.get(key) or []
-    if not isinstance(records, list):
-        return None
-    return [_format_collection_record(field, record) for record in records]
+def _record_signature(field: str, record: Any) -> tuple[str, ...] | None:
+    if field == "vehicles":
+        return vehicle_compare_sig(record)
+    if field == "drivers":
+        return driver_compare_sig(record)
+    if field == "coverages":
+        return coverage_compare_sig(record)
+    if field == "additional_interests":
+        return additional_interest_compare_sig(record)
+    return None
 
 
-def _current_collection_lines(field: str, current_payload: dict[str, Any] | None) -> list[str] | None:
-    if not current_payload:
+def _payload_records(field: str, payload: dict[str, Any] | None) -> list[Any] | None:
+    if not payload:
         return None
     key = INCOMING_COLLECTION_KEYS.get(field)
-    if not key:
-        return None
-    records = current_payload.get(key) or []
-    if not isinstance(records, list):
-        return None
-    return [_format_collection_record(field, record) for record in records]
+    records = payload.get(key) if key else None
+    return records if isinstance(records, list) else None
+
+
+def _lines_for_signatures(
+    field: str,
+    signatures: list[tuple[str, ...]],
+    payload: dict[str, Any] | None,
+) -> list[str]:
+    """Render only changed rows, preserving payload casing whenever available."""
+    remaining = Counter(signatures)
+    lines: list[str] = []
+    records = _payload_records(field, payload)
+    if records is not None:
+        for record in records:
+            signature = _record_signature(field, record)
+            if signature is not None and remaining[signature] > 0:
+                lines.append(_format_collection_record(field, record))
+                remaining[signature] -= 1
+    for signature in sorted(remaining.elements()):
+        lines.append(_format_collection_sig(field, signature))
+    return lines
+
+
+def _coverage_modification_pairs(
+    old_sigs: list[tuple[str, ...]],
+    new_sigs: list[tuple[str, ...]],
+    old_remaining: Counter[tuple[str, ...]],
+    new_remaining: Counter[tuple[str, ...]],
+    current_payload: dict[str, Any] | None,
+    incoming_payload: dict[str, Any] | None,
+) -> list[tuple[str, str]]:
+    """Pair only a uniquely identifiable old/new coverage row; never guess duplicates."""
+    old_by_identity: dict[tuple[str, str], list[tuple[str, ...]]] = defaultdict(list)
+    new_by_identity: dict[tuple[str, str], list[tuple[str, ...]]] = defaultdict(list)
+    for signature in old_sigs:
+        identity = coverage_identity_from_sig(signature)
+        if identity is not None:
+            old_by_identity[identity].append(signature)
+    for signature in new_sigs:
+        identity = coverage_identity_from_sig(signature)
+        if identity is not None:
+            new_by_identity[identity].append(signature)
+
+    pairs: list[tuple[str, str]] = []
+    for identity in sorted(set(old_by_identity) & set(new_by_identity)):
+        old_rows = old_by_identity[identity]
+        new_rows = new_by_identity[identity]
+        if len(old_rows) != 1 or len(new_rows) != 1:
+            continue
+        old_sig, new_sig = old_rows[0], new_rows[0]
+        if old_sig == new_sig or old_remaining[old_sig] <= 0 or new_remaining[new_sig] <= 0:
+            continue
+        old_remaining[old_sig] -= 1
+        new_remaining[new_sig] -= 1
+        pairs.append(
+            (
+                _lines_for_signatures("coverages", [old_sig], current_payload)[0],
+                _lines_for_signatures("coverages", [new_sig], incoming_payload)[0],
+            )
+        )
+    return pairs
 
 
 def prepare_update_diff_display(
@@ -362,28 +436,47 @@ def prepare_update_diff_display(
             continue
 
         if field in COLLECTION_FIELDS:
-            old_sigs = change.get("old_value") or []
-            new_sigs = change.get("new_value") or []
-            old_set = _normalize_sig_set(old_sigs)
-            new_set = _normalize_sig_set(new_sigs)
-            added_count = len(new_set - old_set)
-            removed_count = len(old_set - new_set)
+            old_sigs = _normalize_sigs(change.get("old_value") or [])
+            new_sigs = _normalize_sigs(change.get("new_value") or [])
+            old_counts = Counter(old_sigs)
+            new_counts = Counter(new_sigs)
+            shared_counts = old_counts & new_counts
+            old_remaining = old_counts - shared_counts
+            new_remaining = new_counts - shared_counts
+            modified_pairs: list[tuple[str, str]] = []
+            if field == "coverages":
+                modified_pairs = _coverage_modification_pairs(
+                    old_sigs,
+                    new_sigs,
+                    old_remaining,
+                    new_remaining,
+                    current_payload,
+                    incoming_payload,
+                )
+            removed_sigs = sorted(old_remaining.elements())
+            added_sigs = sorted(new_remaining.elements())
+            added_count = len(added_sigs)
+            removed_count = len(removed_sigs)
+            modified_count = len(modified_pairs)
             label = _collection_label(field)
-            current_lines = _current_collection_lines(field, current_payload)
-            if current_lines is None:
-                current_lines = sorted(_format_collection_sig(field, sig) for sig in old_sigs)
-            incoming_lines = _incoming_collection_lines(field, incoming_payload)
-            if incoming_lines is None:
-                incoming_lines = sorted(_format_collection_sig(field, sig) for sig in new_sigs)
+            current_lines = _lines_for_signatures(field, removed_sigs, current_payload)
+            incoming_lines = _lines_for_signatures(field, added_sigs, incoming_payload)
             collection_changes.append(
                 CollectionChangeDisplay(
                     field=field,
                     label=label,
-                    summary=_collection_delta_summary(label, added_count, removed_count),
+                    summary=_collection_delta_summary(
+                        label,
+                        added_count,
+                        removed_count,
+                        modified_count,
+                    ),
                     current_lines=current_lines,
                     incoming_lines=incoming_lines,
                     added_count=added_count,
                     removed_count=removed_count,
+                    modified_pairs=modified_pairs,
+                    modified_count=modified_count,
                 )
             )
             continue

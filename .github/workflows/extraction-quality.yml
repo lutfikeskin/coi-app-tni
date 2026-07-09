@@ -1,0 +1,46 @@
+name: Extraction quality
+
+on:
+  workflow_dispatch:
+    inputs:
+      tier:
+        description: Evaluation tier
+        required: true
+        default: sanitized
+        type: choice
+        options: [sanitized, release]
+  schedule:
+    - cron: "30 9 * * *"
+
+jobs:
+  deterministic:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: pytest tests/ -q --ignore=tests/test_accuracy.py
+
+  live-readiness:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: deterministic
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Check protected evaluation prerequisites
+        env:
+          GEMINI_API_KEY: ${{ secrets.EXTRACTION_ACCURACY_GEMINI_API_KEY }}
+          ACCURACY_TIER: ${{ inputs.tier || 'sanitized' }}
+          ACCURACY_ALLOW_LIVE: "1"
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "Protected live evaluation secret is not configured." >&2
+            exit 1
+          fi
+          python scripts/run_extraction_evaluation.py

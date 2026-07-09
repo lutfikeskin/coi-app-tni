@@ -20,13 +20,20 @@ def _carrier_display(carrier_name: str | None, underwriter_name: str | None) -> 
     return carrier or underwriter or ""
 
 
-def get_source_help(field_name, field_locations):
-    if not field_locations:
+def get_source_help(field_name, field_evidence):
+    """Return only conservative, deterministic page evidence for review."""
+    if not field_evidence:
         return None
-    for loc in field_locations:
+    if isinstance(field_evidence, dict):
+        locations = field_evidence.get(field_name) or []
+    else:
+        locations = field_evidence
+    for loc in locations:
         if loc.get("field") == field_name:
             page = loc.get("page_number")
             return f"Found on Page {page}"
+        if isinstance(field_evidence, dict) and loc.get("page_number"):
+            return f"Found on Page {loc.get('page_number')}"
     return None
 
 

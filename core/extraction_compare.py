@@ -29,6 +29,20 @@ def normalize(val):
     return s.strip()
 
 
+def normalize_policy_field(field: str, value):
+    """Normalize a policy value without treating a CSL display suffix as a value.
+
+    Structured coverage rows carry the liability limit structure.  In the
+    legacy flat policy display, ``$1,000,000`` and ``$1,000,000 CSL`` express
+    the same amount, so the presentation suffix must not create a regression
+    on an otherwise equivalent COI fixture.
+    """
+    normalized = normalize(value)
+    if field == "liability_limit":
+        return re.sub(r"\s+csl$", "", normalized)
+    return normalized
+
+
 def get_compare_mode(golden_data: dict) -> str:
     meta = golden_data.get("_meta") or {}
     mode = meta.get("compare_mode")
@@ -194,8 +208,8 @@ def compare_extraction(extracted, golden, *, carrier_config):
     for field in carrier_config["critical"]:
         if field in carrier_config["skip"]:
             continue
-        ext_val = normalize(policy_ext.get(field))
-        gold_val = normalize(policy_gold.get(field))
+        ext_val = normalize_policy_field(field, policy_ext.get(field))
+        gold_val = normalize_policy_field(field, policy_gold.get(field))
         if ext_val != gold_val:
             critical_errors.append(
                 f"CRITICAL {field}: expected '{gold_val}' got '{ext_val}'"

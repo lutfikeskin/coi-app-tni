@@ -1,11 +1,14 @@
 """Tests for shared collection comparison helpers."""
 
 from core.collection_compare import (
+    coverage_compare_sig,
     driver_compare_sig,
     driver_record_from_row,
+    is_nullish,
+    policy_collection_payload,
     sig_bool,
 )
-from core.database import Driver
+from core.database import AdditionalInterest, Coverage, Driver, Policy, Vehicle
 
 
 def test_sig_bool_treats_false_and_none_as_not_excluded():
@@ -53,3 +56,52 @@ def test_driver_record_from_row_coerces_defaults():
 
     orm = Driver(full_name="Jane Driver", license_number="D1", is_excluded=True)
     assert driver_record_from_row(orm)["is_excluded"] is True
+
+
+def test_nullish_values_include_editor_and_legacy_representations():
+    assert is_nullish(float("nan")) is True
+    assert is_nullish("<NA>") is True
+    assert is_nullish("nan") is True
+    assert is_nullish("null") is True
+    assert is_nullish(0) is False
+
+
+def test_coverage_signature_treats_nullish_editor_values_as_absent():
+    stored = {
+        "coverage_code": "AUTO_LIAB_CSL",
+        "family": "auto_liability",
+        "limits": {"combined_single_limit": 1_000_000},
+    }
+    from_editor = {
+        "coverage_code": "AUTO_LIAB_CSL",
+        "family": "auto_liability",
+        "vehicle_vin": float("nan"),
+        "deductible": "<NA>",
+        "limits": {
+            "combined_single_limit": 1_000_000,
+            "per_person": "nan",
+        },
+    }
+    assert coverage_compare_sig(stored) == coverage_compare_sig(from_editor)
+
+
+def test_coverage_signature_matches_editor_float_and_persisted_integer_limits():
+    stored = {"coverage_code": "COMP", "deductible": 1000, "limits": {}}
+    from_editor = {"coverage_code": "COMP", "deductible": 1000.0, "limits": {}}
+    assert coverage_compare_sig(stored) == coverage_compare_sig(from_editor)
+
+
+def test_policy_collection_payload_contains_all_saved_collections():
+    policy = Policy(policy_number="SNAP-100")
+    vehicle = Vehicle(vin="1FDBF6P86NKA63293", year=2022, make="Ford", model="F-550")
+    policy.vehicles.append(vehicle)
+    policy.drivers.append(Driver(full_name="Jane Driver", license_number="D1"))
+    policy.coverages.append(Coverage(coverage_code="COMP", deductible=1000, vehicle=vehicle))
+    policy.additional_interests.append(AdditionalInterest(name="Lender", interest_type="Loss Payee"))
+
+    payload = policy_collection_payload(policy)
+
+    assert payload["vehicles"][0]["vin"] == "1FDBF6P86NKA63293"
+    assert payload["drivers"][0]["full_name"] == "Jane Driver"
+    assert payload["coverages"][0]["vehicle_vin"] == "1FDBF6P86NKA63293"
+    assert payload["additional_interests"][0]["name"] == "Lender"

@@ -6,6 +6,13 @@ from pathlib import Path
 from typing import Tuple
 
 from core.logger import logger
+from core.extraction_contract import (
+    EXTRACTION_CONTRACT_VERSION,
+    EXTRACTION_MODEL,
+    ROUTING_MODEL,
+    THINKING_BUDGET,
+    static_carrier_hints_digest,
+)
 
 from .schemas import (
     CLASSIFICATION_SCHEMA,
@@ -69,6 +76,11 @@ def _compute_cache_version() -> str:
         + json.dumps(COI_SUMMARY_SCHEMA, sort_keys=True)
         + json.dumps(ENDORSEMENT_SCHEMA, sort_keys=True)
         + _assembly_content_hash()
+        + EXTRACTION_CONTRACT_VERSION
+        + EXTRACTION_MODEL
+        + ROUTING_MODEL
+        + str(THINKING_BUDGET)
+        + static_carrier_hints_digest()
     )
     return hashlib.md5(content.encode()).hexdigest()[:8]
 

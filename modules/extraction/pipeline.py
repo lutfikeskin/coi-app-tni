@@ -7,10 +7,12 @@ from core.database import get_db_engine, get_session
 from core.logger import logger
 from core.telemetry import persist_event, new_correlation_id, short_hash
 from core.application.usage_service import UsageService
+from core.application.extraction_runs import ExtractionRunService
 from core.variant_tracker import VariantTracker
 
 from .knowledge_base import CarrierKnowledgeBase
 from .coverage_registry_minify import get_cached_registry_json
+from .product_profiles import get_product_profile
 from .cache_version import POLICY_TYPE_ENUM
 from .extraction_types import ExtractionContext
 from .extraction_local_cache import (
@@ -43,6 +45,8 @@ from .document_routing import (
     routing_needs_llm_classifier,
 )
 from .gemini_transport import GeminiTransport, EXTRACTION_MODEL
+from .extraction_contract import extraction_contract_fingerprint
+from .extraction_evidence import build_field_evidence
 from .pdf_ops import PdfProcessor
 
 
@@ -51,6 +55,7 @@ class GeminiExtractionPipeline:
         self.client = genai.Client(api_key=api_key)
         self.session = session
         self.usage_service = UsageService(self.session)
+        self.run_service = ExtractionRunService(self.session)
         self.kb = CarrierKnowledgeBase()
         self._transport = GeminiTransport(self.client, self.usage_service)
 
@@ -78,6 +83,17 @@ class GeminiExtractionPipeline:
             "manual" if user_policy_type else "auto"
         )
 
+        try:
+            run = self.run_service.start_pipeline_run(
+                correlation_id=ctx.correlation_id,
+                document_sha256=ctx.file_hash,
+                requested_policy_type=user_policy_type,
+            )
+            ctx.extraction_run_id = run.id
+            self._record_run_step(ctx, "validated", "success")
+        except Exception as exc:
+            logger.warning(f"Extraction run persistence unavailable: {exc}")
+
         page_count = processor.get_page_count()
         persist_event(
             self.session,
@@ -97,10 +113,18 @@ class GeminiExtractionPipeline:
 
         cache_system = ExtractionCache()
         cached_result = cache_system.get(ctx.file_hash, cache_scope)
+        self._record_run_step(
+            ctx, "cache_lookup", "hit" if cached_result and not force_refresh else "miss",
+            metadata={"source": cache_scope},
+        )
         if cached_result and not force_refresh:
             outcome = cache_hit_outcome(
                 self.session, cached_result, ctx, page_count, started_at
             )
+            self._finish_run(ctx, "cache_hit", outcome.usage, extraction_goal="cache")
+            if isinstance(outcome.data, dict):
+                outcome.data["_extraction_run_id"] = ctx.extraction_run_id
+                outcome.data["_source_document_sha256"] = ctx.file_hash
             return outcome.data, outcome.usage, outcome.error
 
         uploaded_file = None
@@ -110,6 +134,7 @@ class GeminiExtractionPipeline:
             uploaded_file, active_cache = self._prepare_gemini_context(
                 file_bytes, processor, ctx, cache_system, status_callback
             )
+            self._record_run_step(ctx, "gemini_context", "success")
 
             if routing_needs_llm_classifier(
                 user_policy_type,
@@ -131,6 +156,12 @@ class GeminiExtractionPipeline:
             )
             ctx.classification = decision.classification
             extraction_goal = effective_extraction_goal(decision)
+            self._record_run_step(
+                ctx,
+                "routing",
+                "success",
+                metadata={"routing_source": decision.skip_reason, "goal": extraction_goal},
+            )
 
             if not decision.extractable:
                 outcome = non_extractable_outcome(
@@ -140,12 +171,21 @@ class GeminiExtractionPipeline:
                     started_at,
                     self._track_variant,
                 )
+                self._finish_run(ctx, "non_extractable", outcome.usage, extraction_goal=extraction_goal, routing_source=decision.skip_reason)
+                if isinstance(outcome.data, dict):
+                    outcome.data["_extraction_run_id"] = ctx.extraction_run_id
+                    outcome.data["_source_document_sha256"] = ctx.file_hash
                 return outcome.data, outcome.usage, outcome.error
 
             if status_callback:
                 status_callback(" PerformingExtraction (Universal One-Shot)...")
 
-            registry_json = get_cached_registry_json(decision.scoped_policy_type)
+            profile = get_product_profile(decision.scoped_policy_type)
+            registry_json = (
+                profile.compact_registry_json()
+                if profile is not None
+                else get_cached_registry_json(decision.scoped_policy_type)
+            )
             carrier_ctx = build_carrier_context(
                 self.kb,
                 early_text_lower=processor.early_page_text_lower(),
@@ -167,12 +207,16 @@ class GeminiExtractionPipeline:
                 unreliable_fields=carrier_ctx.unreliable_fields,
                 correlation_id=ctx.correlation_id,
             )
+            self._record_run_step(ctx, "invocation", "success", metadata={"model": EXTRACTION_MODEL})
             self._record_llm_usage(ctx, response)
 
             raw_data = parse_json_response(response.text, ctx)
             if not raw_data:
                 outcome = parse_error_outcome(self.session, ctx, started_at)
+                self._record_run_step(ctx, "response_parse", "failed", metadata={"error_class": "parse_error"})
+                self._fail_run(ctx, "parse_error", outcome.usage)
                 return outcome.data, outcome.usage, outcome.error
+            self._record_run_step(ctx, "response_parse", "success")
 
             post_error = apply_parsed_extraction(
                 raw_data,
@@ -182,12 +226,16 @@ class GeminiExtractionPipeline:
             )
             if post_error:
                 outcome = unknown_policy_outcome(self.session, ctx, started_at)
+                self._record_run_step(ctx, "postprocess", "failed", metadata={"error_class": "unknown_policy_type"})
+                self._fail_run(ctx, "unknown_policy_type", outcome.usage)
                 return outcome.data, outcome.usage, outcome.error
+            self._record_run_step(ctx, "postprocess", "success")
 
             ctx.variant_status = self._track_variant(processor, ctx)
 
         except Exception as e:
             outcome = exception_outcome(self.session, ctx, started_at, e)
+            self._fail_run(ctx, type(e).__name__, outcome.usage)
             return outcome.data, outcome.usage, outcome.error
 
         finally:
@@ -206,6 +254,7 @@ class GeminiExtractionPipeline:
             }
         else:
             final_result = assemble_extraction_result(ctx, processor)
+            self._record_run_step(ctx, "assembly", "success")
             if extraction_goal == "full_policy":
                 final_policy_type = (
                     (final_result.get("classification") or {}).get("policy_type")
@@ -227,6 +276,7 @@ class GeminiExtractionPipeline:
                     final_result.setdefault("extraction_audit", {})[
                         "coverage_signal_audit"
                     ] = signal_warnings
+            final_result["field_evidence"] = build_field_evidence(processor, final_result)
             final_result["policy_data_source"] = ctx.usage_metadata.get(
                 "policy_data_source", "full_policy"
             )
@@ -234,11 +284,70 @@ class GeminiExtractionPipeline:
 
         try:
             cache_system.save(ctx.file_hash, final_result, cache_scope)
+            self._record_run_step(ctx, "local_cache_save", "success")
         except Exception as e:
             logger.error(f"Failed to save cache: {e}")
+            self._record_run_step(ctx, "local_cache_save", "failed", metadata={"error_class": type(e).__name__})
 
         outcome = success_outcome(self.session, ctx, started_at, final_result)
+        self._finish_run(ctx, "success", outcome.usage, extraction_goal=extraction_goal, routing_source=decision.skip_reason, final_result=final_result)
+        final_result["_extraction_run_id"] = ctx.extraction_run_id
+        final_result["_source_document_sha256"] = ctx.file_hash
         return outcome.data, outcome.usage, outcome.error
+
+    def _record_run_step(self, ctx: ExtractionContext, name: str, status: str, *, metadata: dict | None = None) -> None:
+        if not ctx.extraction_run_id:
+            return
+        try:
+            self.run_service.record_pipeline_step(ctx.extraction_run_id, name, status, metadata=metadata)
+        except Exception as exc:
+            logger.warning(f"Extraction run step unavailable: {exc}")
+
+    def _finish_run(
+        self,
+        ctx: ExtractionContext,
+        outcome: str,
+        usage: dict | None,
+        *,
+        extraction_goal: str | None = None,
+        routing_source: str | None = None,
+        final_result: dict | None = None,
+    ) -> None:
+        if not ctx.extraction_run_id:
+            return
+        result = final_result or {}
+        usage = dict(usage or {})
+        usage["llm_retries"] = self._transport.retries_for(ctx.correlation_id)
+        quality_flags = {
+            "rejected_coverages": len((result.get("extraction_audit") or {}).get("rejected_coverages") or []),
+            "signal_warnings": len((result.get("extraction_audit") or {}).get("coverage_signal_audit") or []),
+        }
+        try:
+            self.run_service.record_pipeline_step(ctx.extraction_run_id, "completed", outcome)
+            self.run_service.finish_pipeline_run(
+                ctx.extraction_run_id,
+                outcome,
+                usage,
+                result_summary={
+                    "policy_type": ctx.policy_type,
+                    "document_type": ctx.classification.get("document_type"),
+                    "extraction_goal": extraction_goal,
+                    "routing_source": routing_source,
+                    "quality_flags": quality_flags,
+                    "config_fingerprint": extraction_contract_fingerprint(),
+                },
+            )
+        except Exception as exc:
+            logger.warning(f"Extraction run finish unavailable: {exc}")
+
+    def _fail_run(self, ctx: ExtractionContext, error_class: str, usage: dict | None) -> None:
+        if not ctx.extraction_run_id:
+            return
+        try:
+            self.run_service.record_pipeline_step(ctx.extraction_run_id, "completed", "failed", metadata={"error_class": error_class})
+            self.run_service.fail_pipeline_run(ctx.extraction_run_id, error_class, usage)
+        except Exception as exc:
+            logger.warning(f"Extraction run failure persistence unavailable: {exc}")
 
     def _prepare_gemini_context(
         self, file_bytes, processor, ctx, cache_system, status_callback
@@ -298,7 +407,7 @@ class GeminiExtractionPipeline:
         try:
             tracker = VariantTracker()
             variant_result = tracker.check_and_record(
-                fingerprint=ctx.file_hash,
+                fingerprint=processor.layout_fingerprint(),
                 carrier_name=ctx.classification.get("carrier_name", "unknown"),
                 document_type=ctx.classification.get("document_type", "unknown"),
                 policy_type=ctx.classification.get("policy_type", "unknown"),

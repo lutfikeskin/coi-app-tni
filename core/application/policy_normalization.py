@@ -83,7 +83,19 @@ def build_extraction_extras_json(extraction_result: dict) -> str | None:
     raw_audit = extraction_result.get("extraction_audit") or {}
     extraction_audit = {
         k: raw_audit[k]
-        for k in ("backfilled_coverages", "rejected_coverages", "liability_normalization")
+        for k in (
+            "backfilled_coverages",
+            "rejected_coverages",
+            "liability_normalization",
+            "coverage_signal_audit",
+            "coverage_text_candidates",
+            "general_liability_text_limits",
+            "memo_cargo_reefer",
+            "memo_physical_damage",
+            "classification_warnings",
+            "ontology_notes",
+            "commercial_flags",
+        )
         if raw_audit.get(k)
     }
     pol_ont = {

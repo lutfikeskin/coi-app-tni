@@ -46,6 +46,14 @@ Each event stores a UUID, UTC timestamp, optional `app_users` reference, normali
 
 Audit metadata must never contain OAuth credentials, API keys, generated files, email bodies or recipients, complete policy payloads, policy numbers, VINs, driver license numbers, or raw policy edit values. Policy edits store only changed field names in audit metadata; detailed values remain in `policy_history`.
 
+## Extraction run provenance
+
+`extraction_runs` is the durable operational history for each PDF attempt. It stores the real PDF SHA-256, correlation ID, routing/extraction contract identity, step-status summary, aggregate routing-plus-extraction input/cached-input/output/total token data, cost, latency, outcome, and nullable document/policy links. It complements 90-day operational telemetry and does not contain raw PDF bytes or model response text.
+
+`documents` identifies a source PDF; many extraction runs may reference one document. `extracted_fields.extraction_run_id` identifies the run that produced a value. New extraction saves retain both original extracted value and reviewed/saved value, mark human corrections when they differ, and store bounded page evidence plus a non-sensitive deterministic repair-source category in the document-scoped provenance JSON. Older fields remain valid with a null run link.
+
+An exact no-op re-extraction is deliberately different from an extraction save. It links the existing `ExtractionRun` to the matched `Policy` and, only when that policy already has a `Document` with the exact source SHA-256, to that document. It creates no `PolicyHistory`, `PolicyTransaction`, `Document`, or `ExtractedField` row. One bounded audit action (`extraction.noop_matched`) and one telemetry event (`extraction_noop_matched`) record the match idempotently by correlation ID and policy; their metadata contains only the fixed match source, never customer or policy content.
+
 The default audit retention is 365 days and can be changed with `AUDIT_RETENTION_DAYS`. Cleanup is independent from telemetry retention. Unified backup format v2 includes audit events, deduplicates them by UUID, and remaps actors by normalized email. Version-1 bundles remain importable.
 
 ## Telemetry retention
