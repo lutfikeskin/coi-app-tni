@@ -1,6 +1,6 @@
 # Insurance Document Platform — Agent Guide
 
-Agent context for Codex/Cursor. **Active branch:** `main` (extraction pipeline + backend decoupling; canonical development line).
+Agent context for Codex/Cursor. **Active branch:** `feat/reefer-breakdown-coi` (Reefer Breakdown COI + GEICO memorandum extraction repairs; dual-run until merge to `main`). Canonical production line remains `main` until merge.
 
 This file holds **constraints, blast-radius dependencies, and verification**. Domain detail lives in linked docs — read those before large changes.
 
@@ -17,6 +17,7 @@ This file holds **constraints, blast-radius dependencies, and verification**. Do
 | Schema, audit, coverage, Gmail drafts, NAIC/VIN | [`docs/DATABASE.md`](docs/DATABASE.md) |
 | Phased roadmap and backfill checklists | [`docs/TODO.md`](docs/TODO.md) |
 | HTMX/Postgres strategy, session handoff | [`docs/HANDOFF_2026-06.md`](docs/HANDOFF_2026-06.md) |
+| Kimpho memo extraction completeness (living) | [`docs/execplans/kimpho_memo_extraction_completeness.md`](docs/execplans/kimpho_memo_extraction_completeness.md) |
 | ExecPlan index (completed archive) | [`docs/execplans/completed/README.md`](docs/execplans/completed/README.md) |
 | Backend service boundaries (`AppRuntime`, `core/application`) | [`docs/execplans/completed/backend_domain_platform.md`](docs/execplans/completed/backend_domain_platform.md) |
 | Backend boundary cleanup (2026-07-01) | [`docs/execplans/completed/backend_domain_boundary_cleanup_2026-07-01.md`](docs/execplans/completed/backend_domain_boundary_cleanup_2026-07-01.md) |
@@ -33,7 +34,7 @@ This file holds **constraints, blast-radius dependencies, and verification**. Do
 | Code quality review (June 2026) | [`docs/CODE_QUALITY_REVIEW_2026-06-26.md`](docs/CODE_QUALITY_REVIEW_2026-06-26.md) |
 | ExecPlan authoring format | [`.agent/PLANS.md`](.agent/PLANS.md) |
 
-**Other branches (not checked out):** `codex/google-oauth-gmail-drafts-latest` (archived Gmail/COI reference), `feat/batch-upload-ux`.
+**Other branches (not checked out):** `main` (canonical production line), `codex/google-oauth-gmail-drafts-latest` (archived Gmail/COI reference), `feat/batch-upload-ux`.
 
 ---
 
@@ -88,7 +89,7 @@ When changing any row below, also update the listed downstream files.
 | `core/database.py` (model add/modify) | Alembic migration, `services.py`, UI display, [`docs/DATABASE.md`](docs/DATABASE.md) |
 | `core/database.py` (engine/init/bootstrap) | `app.py` (`get_db_engine`), `get_session` callers, `core/db_config.py`, `alembic/env.py`, [`docs/DATABASE.md`](docs/DATABASE.md), [`docs/POSTGRES.md`](docs/POSTGRES.md), `tests/test_policy_recency_schema.py`, `tests/test_postgres_integration.py` |
 | `core/database.py` (relationship change) | Late imports at file bottom (PolicyHistory pattern) |
-| Extraction pipeline + helpers (`pipeline.py`, `cache_version.py`, `gemini_transport.py`, `extraction_assembly.py`, `extraction_response.py`, `extraction_postprocess.py`, `extraction_invoke.py`, `extraction_outcomes.py`, `extraction_hints.py`, `document_routing.py`, `extraction_local_cache.py`, `extraction_types.py`, `coverage_registry_minify.py`, `coverage_signal_audit.py`, `coverage_text_candidates.py`, `gl_flat_limits.py`, `pdf_ops.py`, `core/extraction_canonical.py`, `core/coverage_extraction_vocabulary.py`) | Grep call sites; `gemini_transport.py` → `core/application/usage_service.py`, `core/telemetry.py`; UI → `core/extraction_service.py`; vocabulary/signal tests |
+| Extraction pipeline + helpers (`pipeline.py`, `cache_version.py`, `gemini_transport.py`, `extraction_assembly.py`, `extraction_response.py`, `extraction_postprocess.py`, `extraction_invoke.py`, `extraction_outcomes.py`, `extraction_hints.py`, `document_routing.py`, `extraction_local_cache.py`, `extraction_types.py`, `coverage_registry_minify.py`, `coverage_signal_audit.py`, `coverage_text_candidates.py`, `gl_flat_limits.py`, `memo_cargo_reefer.py`, `memo_physical_damage.py`, `pdf_ops.py`, `core/extraction_canonical.py`, `core/coverage_extraction_vocabulary.py`) | Grep call sites; `gemini_transport.py` → `core/application/usage_service.py`, `core/telemetry.py`; UI → `core/extraction_service.py`; vocabulary/signal tests |
 | `views/*.py` | No key collisions; form vs non-form consistency |
 | `core/services.py` (save flow) | Both new-save **and** update-save branches |
 | Policy recency/search | `core/policy_search.py`, `core/constants.py`, `views/policy_search_ui.py`, `views/coi/policy_picker.py`, `views/create_coi.py`, `views/database_page.py`, `views/dashboard.py`, `tests/test_policy_search*.py`, [`docs/DATABASE.md`](docs/DATABASE.md) |

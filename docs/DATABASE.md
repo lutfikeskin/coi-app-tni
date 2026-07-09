@@ -56,6 +56,8 @@ Operational `app_events` and `api_usage` rows use a default 90-day retention win
 
 Policy-level string limit columns (`liability_limit`, `cargo_limit`, etc.) were removed from the `policies` model. Canonical limit amounts live as integers on `coverages` rows; UI and COI format at display time via `core/policy_limits.py`. Extraction assembly also derives flat `policy.*` limit display strings from `coverages[]` when present so review JSON matches DB/COI output. Non-numeric values such as Med Pay **Included** use `coverages.limit_descriptor`.
 
+**Reefer Breakdown (2026-07-09):** Flat display slots `reefer_limit` / `reefer_deductible` / `has_reefer` are separate from Motor Truck Cargo (`cargo_*` / `has_cargo`). Ontology code `CARGO_REEFER` is synthesized at save time by `coverage_backfill` from those flats (same pattern as `CARGO_LEGAL_LIAB` from cargo flats). No Alembic or deploy-order change — new saves only.
+
 **Deploy order (required for existing Streamlit Cloud databases):**
 
 1. Export a SQLite backup from Settings.

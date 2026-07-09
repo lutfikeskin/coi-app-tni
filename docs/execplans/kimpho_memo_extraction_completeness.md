@@ -43,7 +43,7 @@ After this work, uploading a GEICO-style Memorandum of Insurance (Kimpho Inc Mem
 
 ## Outcomes & Retrospective
 
-Kimpho memorandum extraction now surfaces the coverages operators need on review. Remaining follow-ups: optional GL premises/med-exp flat fields on review; golden accuracy fixture if desired; rotate any API key pasted in chat.
+Kimpho memorandum extraction now surfaces the coverages operators need on review. Live accuracy golden checked in at `tests/data/geico/memorandum/kimpho_inc_memo.{pdf,json}`. Remaining follow-ups: optional GL premises/med-exp flat fields on review; rotate any API key pasted in chat.
 
 ## Context and Orientation
 

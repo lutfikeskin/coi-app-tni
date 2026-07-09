@@ -111,7 +111,7 @@ Slash-limit strings such as `$500,000/$1,000,000` are parsed once in `core/cover
 
 ## Cache versioning
 
-Local extraction cache keys include `CACHE_VERSION` from `cache_version.py`, derived from all prompt and schema variants **plus** a hash of routing/orchestration/assembly/normalization/audit modules (`pipeline.py`, `document_routing.py`, `extraction_assembly.py`, `coverage_registry_minify.py`, `coverage_signal_audit.py`, `coverage_text_candidates.py`, `gl_flat_limits.py`, `coverage_backfill.py`, `core/coverage_extraction_vocabulary.py`, `core/coverage_normalization.py`, `core/policy_limits.py`, `core/extraction_canonical.py`). Changing prompts, schemas, prompt vocabulary, routing, or post-assembly canonicalization invalidates cached results automatically.
+Local extraction cache keys include `CACHE_VERSION` from `cache_version.py`, derived from all prompt and schema variants **plus** a hash of routing/orchestration/assembly/normalization/audit modules (`pipeline.py`, `document_routing.py`, `extraction_assembly.py`, `coverage_registry_minify.py`, `coverage_signal_audit.py`, `coverage_text_candidates.py`, `gl_flat_limits.py`, `memo_cargo_reefer.py`, `memo_physical_damage.py`, `coverage_backfill.py`, `core/coverage_extraction_vocabulary.py`, `core/coverage_normalization.py`, `core/policy_limits.py`, `core/extraction_canonical.py`). Changing prompts, schemas, prompt vocabulary, routing, or post-assembly canonicalization invalidates cached results automatically.
 
 ## Known follow-up
 
@@ -133,8 +133,10 @@ Set `ACCURACY_FORCE_REFRESH=1` when authoring or re-baselining goldens to bypass
 | Mode | When | Compares |
 |------|------|----------|
 | `structured` | Full-policy fixtures with `coverages[]` (default when coverages present) | Canonicalized payloads: derived flat limits + strict integer coverage rows; `_meta.required_coverages`, `optional_coverages`, `identity_required` |
-| `flat` | COI fixtures with empty `coverages[]` | Flat `policy.*` limit strings and metadata |
+| `flat` | COI/memorandum fixtures (may still include VIN-scoped COMP/COLL rows) | Flat `policy.*` limit strings and metadata; coverage rows compared when golden `coverages[]` is non-empty |
 
 Both sides are passed through `canonicalize_extraction_payload()` before compare.
 
-**Accuracy status (2026-06-29):** With `GEMINI_API_KEY`, **8/10** pass (`test_accuracy.py`). COI goldens pass. Progressive `commercial_auto_*` fail on coverage recall (UM/UIM/PD, rental limit) and comparator identity edge cases — not flat `liability_limit` format (fixed by canonical derive). See `docs/HANDOFF_2026-06.md` §2026-06-29 triage.
+**Live pairs under `tests/data/` (2026-07-09):** Progressive commercial-auto declarations (`commercial_auto_standard`, `commercial_auto_variant_a`); GEICO COI (`coi_standard`); generic COI seed; GEICO memorandum (`geico/memorandum/kimpho_inc_memo`) locking cargo/reefer/GL flats and VIN-scoped Comp/Coll. Geico carrier critical fields in `tests/accuracy_config.py` include `reefer_*`, `cargo_deductible`, and `gl_*` aggregates.
+
+**Accuracy status (2026-07-09):** Live `pytest tests/test_accuracy.py -k "kimpho or coi_standard or coi_generic"` — **3 passed** (Kimpho memo + both COI goldens) under expanded geico critical fields. Progressive `commercial_auto_*` historically fail on coverage recall (UM/UIM/PD, rental limit); see `docs/HANDOFF_2026-06.md` §2026-06-29 triage.

@@ -464,5 +464,5 @@ If comparing to an earlier version of this doc:
 ## Out of scope for this file
 
 - Day-to-day production hotfixes in the Streamlit deployment copy (see `README.md` maintenance policy)
-- Accuracy golden updates unless a TODO item changes extraction schemas or prompts
+- Accuracy golden updates unless a TODO item changes extraction schemas or prompts (2026-07-09: Kimpho memorandum golden added under `tests/data/geico/memorandum/` after schema/prompt + memo repair work on `feat/reefer-breakdown-coi`)
 - Full provider implementation details before credentials, docs, and API access are confirmed
