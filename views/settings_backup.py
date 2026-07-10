@@ -29,6 +29,25 @@ def _record_backup_export(
         ).record_backup_export(action, outcome, metadata)
 
 
+_BACKUP_BYTES_KEY = "settings_unified_backup_bytes"
+_BACKUP_FILENAME_KEY = "settings_unified_backup_filename"
+
+
+def _clear_prepared_backup() -> None:
+    st.session_state.pop(_BACKUP_BYTES_KEY, None)
+    st.session_state.pop(_BACKUP_FILENAME_KEY, None)
+
+
+def _record_backup_export_and_clear(
+    app_runtime: AppRuntime,
+    action: str,
+    outcome: str = "success",
+    metadata: dict[str, Any] | None = None,
+) -> None:
+    _record_backup_export(app_runtime, action, outcome, metadata)
+    _clear_prepared_backup()
+
+
 def render_unified_backup_section(backup_service, app_runtime: AppRuntime) -> None:
     st.caption(
         "One local backup file includes insurance_data.db, COI holder library, "
@@ -36,16 +55,37 @@ def render_unified_backup_section(backup_service, app_runtime: AppRuntime) -> No
     )
 
     if os.path.exists("insurance_data.db"):
-        try:
-            backup_bytes = backup_service.build_unified_backup()
+        if st.session_state.get(_BACKUP_BYTES_KEY) is None:
+            if st.button(
+                "Prepare backup download (.zip)",
+                key="settings_unified_backup_prepare",
+                width="stretch",
+                type="secondary",
+            ):
+                try:
+                    with st.spinner("Building backup..."):
+                        st.session_state[_BACKUP_BYTES_KEY] = (
+                            backup_service.build_unified_backup()
+                        )
+                        st.session_state[_BACKUP_FILENAME_KEY] = (
+                            f"insurance_app_backup_"
+                            f"{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}.zip"
+                        )
+                    st.rerun()
+                except BackupBundleError as exc:
+                    st.error(str(exc))
+        else:
             st.download_button(
-                "Backup app data (.zip)",
-                data=backup_bytes,
-                file_name=f"insurance_app_backup_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}.zip",
+                "Download app data (.zip)",
+                data=st.session_state[_BACKUP_BYTES_KEY],
+                file_name=st.session_state.get(
+                    _BACKUP_FILENAME_KEY,
+                    "insurance_app_backup.zip",
+                ),
                 mime="application/zip",
                 key="settings_unified_backup_download",
                 width="stretch",
-                on_click=_record_backup_export,
+                on_click=_record_backup_export_and_clear,
                 args=(
                     app_runtime,
                     "admin.backup_exported",
@@ -53,8 +93,13 @@ def render_unified_backup_section(backup_service, app_runtime: AppRuntime) -> No
                     {"source": "unified_backup"},
                 ),
             )
-        except BackupBundleError as exc:
-            st.error(str(exc))
+            if st.button(
+                "Discard prepared backup",
+                key="settings_unified_backup_discard",
+                width="stretch",
+            ):
+                _clear_prepared_backup()
+                st.rerun()
     else:
         st.warning("No insurance_data.db file found in the project root.")
 
