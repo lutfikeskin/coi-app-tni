@@ -521,47 +521,51 @@ Local DB (`insurance_data.db`) and `.streamlit/secrets.toml` are **not** in git 
 
 ## 2026-07-09 — daily sync (heavy)
 
-**Branch:** `feat/reefer-breakdown-coi` — in sync with `origin/feat/reefer-breakdown-coi`; **1 commit ahead** of `origin/main` (`90d17ab`) plus uncommitted Kimpho accuracy golden
-**Mode:** heavy — triggered by: ≥25 distinct files in session, ≥3 blast-radius domains (extraction, coverage/limits, COI UI, collection compare)
+**Branch:** `feat/reefer-breakdown-coi` — **up to date** with `origin/feat/reefer-breakdown-coi`; **4 commits ahead** of `origin/main` (`90d17ab` … `2acc60a`; `6f7d719` already on `main`)
+**Mode:** heavy — triggered by: 5 commits today, ≥75 distinct files, ≥3 blast-radius domains, schema + extraction combo in `2acc60a`
 
 **Grouped changes:**
 
-- **Collection compare** — `6f7d719` (on `main`): `core/collection_compare.py` shared driver/collection signatures for policy update diff and sync docs.
-- **Reefer Breakdown + memo repairs** — `90d17ab`: ontology `CARGO_REEFER`; separate `reefer_*` / `has_reefer` slots; COI nested UI + split PDF; deterministic `memo_cargo_reefer.py`, `memo_physical_damage.py`, collapsed-text fix in `gl_flat_limits.py`; coi_summary schema/prompt/save/backfill; Process Policies Reefer + VIN Comp/Coll review; `CACHE_VERSION` hashes new memo modules.
-- **Kimpho accuracy golden** — uncommitted: `tests/data/geico/memorandum/kimpho_inc_memo.{pdf,json}`, expanded geico critical fields in `tests/accuracy_config.py`, COI golden null flats for new criticals.
+- **Collection compare / policy update diff** — `6f7d719` (on `main`): shared driver/collection signatures in `core/collection_compare.py`; wired through `history_service`, `policy_factory`, `policy_query`, review/diff views; docs sync.
+- **Reefer Breakdown + memo deterministic repairs** — `90d17ab`: ontology `CARGO_REEFER`; separate `reefer_*` / `has_reefer` slots; COI nested UI + split PDF; `memo_cargo_reefer.py`, `memo_physical_damage.py`, collapsed-text fix in `gl_flat_limits.py`; coi_summary schema/prompt/save/backfill; Process Policies Reefer + VIN Comp/Coll review; `CACHE_VERSION` hashes new memo modules.
+- **Kimpho accuracy golden** — `84e7280`: live PDF/JSON pair under `tests/data/geico/memorandum/`; expanded geico critical fields in `tests/accuracy_config.py`; COI golden null flats for new criticals.
+- **Memo review / assembly integrity** — `35ab950`: Coverage Type labels, single-policy coverage synthesize, review/save fallbacks in `process_policies_review_form.py`; Kimpho golden refresh; ExecPlan `review_screen_memo_coverage_integrity.md`.
+- **Extraction enterprise hardening + noop re-extraction** — `2acc60a`: `ExtractionRun` persistence + Alembic `c9f0a1b2d3e4` / `d0e1f2a3b4c5`; durable run provenance, correction deltas, noop re-extraction diff integrity; evaluation manifest/CI scaffold; expanded `collection_compare` ORM rehydration; ExecPlans `extraction_enterprise_hardening.md`, `re_extraction_diff_integrity.md`.
 
 **Blast-radius coverage:**
 
 | Domain | Docs updated | Deferred |
 |--------|--------------|----------|
-| Collection compare | `AGENTS.md` blast-radius row (in `6f7d719`) | — |
-| Reefer / cargo limits | `docs/EXTRACTION.md`, `docs/DATABASE.md` (reefer flats + save backfill), Kimpho ExecPlan | Optional GL premises/med-exp review fields |
-| Memo extraction repairs | `docs/EXTRACTION.md` (cache hash list + memo modules), `AGENTS.md` extraction blast-radius | Progressive commercial-auto accuracy failures |
-| Accuracy goldens | `docs/EXTRACTION.md` live-pair inventory; `docs/TODO.md` out-of-scope note | Full accuracy matrix (personal auto / GL / umbrella) until PDFs supplied |
-| Agent guide | Active branch → `feat/reefer-breakdown-coi`; Kimpho ExecPlan index link | Move Kimpho ExecPlan to `completed/` after merge |
+| Collection compare / update diff | `AGENTS.md`, `docs/HANDOFF_2026-06.md`, `docs/TODO.md` (in `6f7d719`) | — |
+| Reefer / cargo limits + COI | `docs/EXTRACTION.md`, `docs/DATABASE.md`, Kimpho ExecPlan | Optional GL premises/med-exp review fields |
+| Memo extraction + review UI | `review_screen_memo_coverage_integrity.md`, `docs/EXTRACTION.md` | Progressive commercial-auto accuracy failures |
+| Accuracy goldens | `docs/EXTRACTION.md`, `docs/TODO.md` out-of-scope note | Full accuracy matrix until more PDFs supplied |
+| Extraction audit / noop re-extraction | `docs/DATABASE.md`, `docs/EXTRACTION.md`, execplans; `AGENTS.md` index (EOD sync) | Populate 40-fixture release corpus per enterprise hardening ExecPlan |
+| Agent guide | Active branch, new execplan index links | Archive Kimpho/review execplans under `completed/` after merge |
 
-**Risk flags:** Prompt/schema + `cache_version` changed — expect extraction cache misses. No Alembic. Live Kimpho + COI accuracy **3 passed** (`-k "kimpho or coi_standard or coi_generic"`). Rotate any Gemini API key pasted in earlier chat sessions.
+**Risk flags:** Prompt/schema + `cache_version` changed — expect extraction cache misses on re-extract. Two new Alembic revisions — run `scripts/stamp_alembic_head_if_current.py` on SQLite before `alembic upgrade head`. Extraction-run migration handles pre-created `init_db()` tables. No legacy `scripts/backfill_*` deploy-order change for reefer (save-time synthesis only). `.github/workflows/extraction-quality.yml` added — needs `GEMINI_API_KEY` secret for CI accuracy gate.
 
-**Docs updated:** `AGENTS.md`, `docs/EXTRACTION.md`, `docs/DATABASE.md`, `docs/TODO.md`, `docs/execplans/kimpho_memo_extraction_completeness.md`, this handoff section.
+**Docs updated:** `AGENTS.md` (execplan index), `docs/DATABASE.md` (Alembic 2026-07-09 note), this handoff section.
 
-**Verification:** `.venv\Scripts\python.exe -m pytest tests/ -q --ignore=tests/test_accuracy.py` — exit `0` — **536 passed**, 3 skipped. Targeted domain tests (`test_memo_coverage_repairs`, `test_gl_flat_limits`, `test_policy_limits`, `test_collection_compare`, `test_extraction_prompt_vocabulary`) — **26 passed**. Live accuracy subset earlier today — **3 passed** (`kimpho` + COI goldens).
+**Verification:** `.venv\Scripts\python.exe -m pytest tests/ -q --ignore=tests/test_accuracy.py` — exit `0` — **571 passed**, 3 skipped. Targeted domain tests (`test_extraction_runs`, `test_collection_compare`, `test_policy_update_diff*`, `test_memo_coverage_repairs`, `test_gl_flat_limits`, `test_policy_limits`, `test_extraction_assembly`, `test_process_policies_review_form`, `test_application_services`) — **97 passed**. Live `test_accuracy.py` not re-run this sync (`GEMINI_API_KEY` required).
 
-**In progress (uncommitted):** Kimpho golden pair + `accuracy_config.py` + doc sync edits on this branch (commit when ready).
+**In progress (uncommitted):** `views/process_policies_review_form.py` (large refactor), `views/process_policies_review.py`, `assets/style.css`, `data/coi_holders.json` (operational holder edits — handoff only).
 
 ---
 
 ## Open next steps
 
-1. **[P0] Manual smoke** — Process Policies: Kimpho memo extract → review (Coverage Type labels, Has GL/Auto/Cargo/Reefer, synthesized coverages, VIN Comp/Coll) → save → re-upload diff; Create COI: Cargo + nested Reefer Breakdown PDF split.
-2. **[P0] Commit + push review-screen memo integrity** — assembly enrich/synthesize, review/save fallbacks, ExecPlan `review_screen_memo_coverage_integrity.md`; then push `feat/reefer-breakdown-coi`.
-3. **[P1] PR / merge to `main`** — when smoke is green; reset `AGENTS.md` Active branch to `main` on merge.
+1. **[P0] Manual smoke** — Process Policies: Kimpho memo extract → review (Coverage Type labels, Has GL/Auto/Cargo/Reefer, synthesized coverages, VIN Comp/Coll) → save → re-upload (noop diff + `extraction.noop_matched` audit); Create COI: Cargo + nested Reefer Breakdown PDF split.
+2. **[P0] Finish/commit review-form WIP** — uncommitted `process_policies_review_form.py` / `process_policies_review.py` refactor; run targeted review-form tests before commit.
+3. **[P1] PR / merge to `main`** — open PR for 4 commits ahead of `main`; run `alembic upgrade head` (or stamp helper) on Streamlit Cloud after merge; reset `AGENTS.md` Active branch to `main` on merge.
 4. **[P1] Enterprise backfill on production copy** — Dry-run then `--apply`: `backfill_party_account_from_customers`, `backfill_policy_master_term`, `backfill_policy_transactions`, `backfill_premium_source` per `docs/DATABASE.md` steps 7–9.
 5. **[P1] GVW overflow backfill** — Dry-run `scripts/normalize_vehicle_records.py --overflow-gvw-only --db insurance_data.db` on backup copy; apply if counts look correct.
-6. **[P2] Progressive accuracy triage** — re-run full `pytest tests/test_accuracy.py`; stabilize or re-baseline Progressive `commercial_auto_*` (see §2026-06-29).
-7. **[P2] Optional Kimpho follow-ups** — GL premises/med-exp flat fields on review; archive Kimpho ExecPlan under `docs/execplans/completed/` after merge.
-8. **[P2] Commercial customer cleanup** — Dry-run `scripts/backfill_commercial_customer_cleanup.py` on backup copy.
-9. **[P2] Roadmap cleanup** — Merge `.todo-branch.txt` simplification into `docs/TODO.md` or delete draft artifacts from repo.
-10. **[P3] Re-run all backfill scripts** after any Settings backup import (enterprise FKs nulled on import).
+6. **[P2] Live accuracy** — `pytest tests/test_accuracy.py` with `GEMINI_API_KEY`; Kimpho + COI goldens expected green; Progressive `commercial_auto_*` may still fail (see §2026-06-29).
+7. **[P2] Extraction quality CI** — configure `GEMINI_API_KEY` GitHub secret for `.github/workflows/extraction-quality.yml`; populate release corpus per `extraction_enterprise_hardening.md`.
+8. **[P2] Optional Kimpho follow-ups** — GL premises/med-exp flat fields on review; archive Kimpho/review execplans under `docs/execplans/completed/` after merge.
+9. **[P2] Commercial customer cleanup** — Dry-run `scripts/backfill_commercial_customer_cleanup.py` on backup copy.
+10. **[P2] Roadmap cleanup** — Merge `.todo-branch.txt` simplification into `docs/TODO.md` or delete draft artifacts from repo.
+11. **[P3] Re-run all backfill scripts** after any Settings backup import (enterprise FKs nulled on import).
 
 ---
 

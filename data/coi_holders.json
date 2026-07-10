@@ -1825,5 +1825,50 @@
         "state": "PA",
         "zip": "18707",
         "email": ""
+    },
+    {
+        "name": "Auto Line Logistics Cypress",
+        "full_address": "10073 Valley view st #120\nCypress, CA 90630",
+        "address": "10073 Valley view st #120",
+        "city": "Cypress",
+        "state": "CA",
+        "zip": "90630",
+        "email": "dispatch@autolinelogistics.com"
+    },
+    {
+        "name": "Jones Motor Co",
+        "full_address": "654 Enterprise Dr,\nRoyersford,, PA 19468",
+        "address": "654 Enterprise Dr,",
+        "city": "Royersford,",
+        "state": "PA",
+        "zip": "19468",
+        "email": "rgray@jonesmotor.com"
+    },
+    {
+        "name": "DAT Freight Tech, LLC",
+        "full_address": "10260 SW Greenburg Road, Suite 464\nTigard,, OR 97223",
+        "address": "10260 SW Greenburg Road, Suite 464",
+        "city": "Tigard,",
+        "state": "OR",
+        "zip": "97223",
+        "email": "carrierinsurance@convoy.com"
+    },
+    {
+        "name": "MH Grove Logistics",
+        "full_address": "124 Edinburgh Ct  Suite 101\nGreenville,, SC 29607",
+        "address": "124 Edinburgh Ct  Suite 101",
+        "city": "Greenville,",
+        "state": "SC",
+        "zip": "29607",
+        "email": ""
+    },
+    {
+        "name": "GOOD 1 TRANSPORTATION CO",
+        "full_address": "2938 N LAWNDALE AVE\nCHICAGO,, IL 60618",
+        "address": "2938 N LAWNDALE AVE",
+        "city": "CHICAGO,",
+        "state": "IL",
+        "zip": "60618",
+        "email": ""
     }
 ]
