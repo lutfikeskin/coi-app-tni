@@ -8,7 +8,7 @@ from typing import Any
 from core.coverage_normalization import coerce_limit_int, parse_slash_limits
 
 from .coverage_text_candidates import _money_display, _page_lines
-from .gl_flat_limits import _normalize_memo_collapsed_text
+from .memo_text import normalize_memo_collapsed_text
 
 
 _CARGO_SECTION_RE = re.compile(
@@ -39,12 +39,14 @@ def extract_memo_cargo_reefer_limits(processor) -> dict[str, Any]:
 
     for page_index, lines in _page_lines(processor):
         for raw in lines:
-            text = _normalize_memo_collapsed_text(raw)
+            text = normalize_memo_collapsed_text(raw)
             if not _CARGO_SECTION_RE.search(text):
                 continue
 
             cargo_amt = cargo_ded = None
             reefer_amt = reefer_ded = None
+            reefer_pair_index: int | None = None
+            reefer_pair_strategy: str | None = None
             pairs = list(_SLASH_PAIR_RE.finditer(text))
             if pairs:
                 cargo_amt = coerce_limit_int(pairs[0].group(1))
@@ -58,6 +60,7 @@ def extract_memo_cargo_reefer_limits(processor) -> dict[str, Any]:
                     "field": "cargo_limit",
                     "page_index": page_index,
                     "matched_text": text[:240],
+                    "slash_pair_index": 0,
                 })
             if cargo_ded is not None and "cargo_deductible" not in out:
                 out["cargo_deductible"] = _money_display(cargo_ded)
@@ -65,16 +68,21 @@ def extract_memo_cargo_reefer_limits(processor) -> dict[str, Any]:
                     "field": "cargo_deductible",
                     "page_index": page_index,
                     "matched_text": text[:240],
+                    "slash_pair_index": 0,
                 })
 
             reefer_match = _REEFER_MARK_RE.search(text)
+            # Require an explicit reefer cue before assigning a second slash pair.
             if reefer_match and len(pairs) >= 2:
                 # GEICO memo layout: first slash pair is cargo, second is reefer.
                 reefer_amt = coerce_limit_int(pairs[1].group(1))
                 reefer_ded = coerce_limit_int(pairs[1].group(2))
+                reefer_pair_index = 1
+                reefer_pair_strategy = "second_slash_pair_after_reefer_mark"
             elif reefer_match:
                 after = text[reefer_match.end():]
                 reefer_amt, reefer_ded = _first_slash_pair(after)
+                reefer_pair_strategy = "first_slash_pair_after_reefer_mark"
 
             if reefer_amt is not None and "reefer_limit" not in out:
                 out["reefer_limit"] = _money_display(reefer_amt)
@@ -82,6 +90,8 @@ def extract_memo_cargo_reefer_limits(processor) -> dict[str, Any]:
                     "field": "reefer_limit",
                     "page_index": page_index,
                     "matched_text": text[reefer_match.start(): reefer_match.start() + 240],
+                    "slash_pair_index": reefer_pair_index,
+                    "pair_strategy": reefer_pair_strategy,
                 })
             if reefer_ded is not None and "reefer_deductible" not in out:
                 out["reefer_deductible"] = _money_display(reefer_ded)
@@ -89,12 +99,13 @@ def extract_memo_cargo_reefer_limits(processor) -> dict[str, Any]:
                     "field": "reefer_deductible",
                     "page_index": page_index,
                     "matched_text": text[reefer_match.start(): reefer_match.start() + 240],
+                    "slash_pair_index": reefer_pair_index,
+                    "pair_strategy": reefer_pair_strategy,
                 })
 
     if audit:
         out["_audit"] = audit
     return out
-
 
 def _apply_flat_if_empty(target: dict, repairs: dict, keys: tuple[str, ...]) -> bool:
     changed = False

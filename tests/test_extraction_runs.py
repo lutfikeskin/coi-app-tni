@@ -2,6 +2,8 @@ from core.application.extraction_runs import ExtractionRunService
 from core.application.extraction_quality import ExtractionQualityService
 import copy
 
+import pytest
+
 import core.history_model  # noqa: F401 - registers PolicyHistory for SQLAlchemy mappers
 
 from core.application.policy_persistence import PolicyPersistenceService
@@ -286,3 +288,41 @@ def test_kimpho_shaped_noop_reextraction_links_run_without_history_or_provenance
     assert updated.success is True
     assert updated.updated_existing is True
     assert mock_db_session.query(PolicyHistory).filter_by(policy_id=policy.id).count() == 1
+
+
+def test_apply_run_entity_links_refuses_policy_reassignment_without_commit(mock_db_session):
+    runs = ExtractionRunService(mock_db_session)
+    run = runs.start_pipeline_run(
+        correlation_id="extract_link_guard",
+        document_sha256="c" * 64,
+        requested_policy_type="commercial_auto",
+    )
+    runs.apply_run_entity_links(run.id, document_id=None, policy_id=11, commit=False)
+    mock_db_session.flush()
+    mock_db_session.refresh(run)
+    assert run.policy_id == 11
+
+    with pytest.raises(ValueError, match="different policy"):
+        runs.apply_run_entity_links(run.id, document_id=None, policy_id=22, commit=False)
+
+
+def test_provenance_save_links_run_via_guarded_apply(mock_db_session):
+    from core.application.document_provenance import DocumentProvenanceService
+
+    runs = ExtractionRunService(mock_db_session)
+    run = runs.start_pipeline_run(
+        correlation_id="extract_provenance_link",
+        document_sha256="d" * 64,
+        requested_policy_type="commercial_auto",
+    )
+    payload = _application_payload()
+    payload["_extraction_run_id"] = run.id
+    payload["_source_document_sha256"] = "d" * 64
+    ok, _ = PolicyPersistenceService(mock_db_session).save_policy_from_extraction(payload)
+    assert ok is True
+    policy = mock_db_session.query(Policy).filter_by(policy_number="APP-100").one()
+    mock_db_session.refresh(run)
+    assert run.policy_id == policy.id
+    assert run.document_id is not None
+    document = mock_db_session.query(Document).filter_by(id=run.document_id).one()
+    assert document.policy_id == policy.id

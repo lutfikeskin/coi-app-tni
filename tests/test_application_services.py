@@ -702,6 +702,64 @@ def test_backup_export_audit_uses_fresh_session_after_close(mock_db_session):
         verify.close()
 
 
+def test_prepare_unified_backup_file_writes_disk_not_session_bytes(tmp_path):
+    """Prepared backup metadata is path-only; zip bytes live on disk until cleanup."""
+    db_path = tmp_path / "insurance_data.db"
+    engine = init_db(str(db_path))
+    cache_dir = tmp_path / "backups"
+    session = get_session(engine)
+    try:
+        service = BackupService(
+            session,
+            db_path=db_path,
+            prepared_backup_dir=cache_dir,
+        )
+        prepared = service.prepare_unified_backup_file()
+        session_meta = {
+            "path": str(prepared.path),
+            "filename": prepared.filename,
+            "size_bytes": prepared.size_bytes,
+        }
+        assert "zip_bytes" not in session_meta
+        assert all(not isinstance(value, (bytes, bytearray)) for value in session_meta.values())
+        assert prepared.path.is_file()
+        assert prepared.path.parent == cache_dir
+        assert prepared.size_bytes == prepared.path.stat().st_size
+        assert prepared.size_bytes > 0
+
+        read_back = service.read_prepared_backup_bytes(prepared.path)
+        assert len(read_back) == prepared.size_bytes
+
+        service.cleanup_prepared_backup(prepared.path)
+        assert not prepared.path.exists()
+        service.cleanup_prepared_backup(prepared.path)  # idempotent
+    finally:
+        session.close()
+        engine.dispose()
+
+
+def test_prepare_unified_backup_file_enforces_size_ceiling(tmp_path, monkeypatch):
+    db_path = tmp_path / "insurance_data.db"
+    engine = init_db(str(db_path))
+    session = get_session(engine)
+    try:
+        service = BackupService(
+            session,
+            db_path=db_path,
+            prepared_backup_dir=tmp_path / "backups",
+        )
+        monkeypatch.setattr(
+            service,
+            "build_unified_backup",
+            lambda: b"x" * 100,
+        )
+        with pytest.raises(BackupBundleError, match="exceeds"):
+            service.prepare_unified_backup_file(max_bytes=50)
+    finally:
+        session.close()
+        engine.dispose()
+
+
 def test_backup_service_unified_import_failure_records_audit_and_telemetry(mock_db_session):
     service = BackupService(mock_db_session)
 

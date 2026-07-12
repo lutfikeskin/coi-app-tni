@@ -2,7 +2,7 @@
 
 ## When to do this
 
-After production hosting is stable. Do **not** combine this with a major schema redesign or HTMX migration. Streamlit Cloud continues on SQLite until an explicit cutover decision.
+After production hosting is stable. Do **not** combine this with a major schema redesign or a large UI migration. Streamlit Cloud continues on SQLite until an explicit cutover decision. The next UI is React + TypeScript + Vite (separate repo) — see [`FRONTEND_STRATEGY.md`](FRONTEND_STRATEGY.md).
 
 ## Local development
 

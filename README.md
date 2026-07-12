@@ -10,7 +10,7 @@ Former `wip/extraction-pipeline-decompose` was fast-forward promoted to `main` (
 
 This branch already includes Gmail OAuth, COI draft creation, policy search, extraction-pipeline decomposition, audit logging, coverage/NAIC/VIN work, and the June 2026 platform roadmap scaffold. Streamlit Cloud deployment can track this branch when you are ready to move off the older Gmail-only line (`codex/google-oauth-gmail-drafts-latest`).
 
-For agent constraints, module map, and verification steps, see [`AGENTS.md`](AGENTS.md). Roadmap and HTMX/Postgres handoff notes live in [`docs/HANDOFF_2026-06.md`](docs/HANDOFF_2026-06.md) and [`docs/TODO.md`](docs/TODO.md).
+For agent constraints, module map, and verification steps, see [`AGENTS.md`](AGENTS.md). Roadmap lives in [`docs/TODO.md`](docs/TODO.md). Production Streamlit vs React frontend strategy: [`docs/FRONTEND_STRATEGY.md`](docs/FRONTEND_STRATEGY.md).
 
 ## Scope
 

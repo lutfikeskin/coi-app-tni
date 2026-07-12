@@ -10,7 +10,7 @@ from core.coverage_normalization import coerce_limit_int
 from utils.vehicle_utils import normalize_vin
 
 from .coverage_text_candidates import _money_display, _page_lines
-from .gl_flat_limits import _normalize_memo_collapsed_text
+from .memo_text import normalize_memo_collapsed_text
 
 
 _COMP_DED_RE = re.compile(
@@ -88,7 +88,7 @@ def extract_memo_physical_damage_schedule(
     audit: list[dict[str, Any]] = []
 
     for page_index, lines in _page_lines(processor):
-        text = _normalize_memo_collapsed_text("\n".join(lines))
+        text = normalize_memo_collapsed_text("\n".join(lines))
         vin_hits = _vin_positions(text, known_vins)
         stanzas = _stanza_deductibles(text)
         if not vin_hits or not stanzas:

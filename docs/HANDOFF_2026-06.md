@@ -1,10 +1,12 @@
 # Handoff — June 2026 (COI app platform & strategy)
 
-Summary of planning and implementation from the June 2026 Cursor sessions. Use this when picking up HTMX + Postgres work or briefing IT.
+> **Superseded (2026-07-12):** HTMX/Flask UI migration is **retired**. Active frontend strategy is **React + TypeScript + Vite** in a separate repo; this repo stays Streamlit production on `main`. See [`docs/FRONTEND_STRATEGY.md`](FRONTEND_STRATEGY.md). Sections below that reference HTMX/`webapp/` are **historical** only.
+
+Summary of planning and implementation from the June 2026 Cursor sessions. Use for Postgres/platform context; do **not** use for UI migration planning.
 
 **Current dev branch:** `feat/reefer-breakdown-coi` (Reefer Breakdown + Kimpho memo repairs; merge to `main` when ready)  
 **Production Gmail/COI branch:** `codex/google-oauth-gmail-drafts-latest`  
-**Platform scaffold branch (merge when ready):** `feat/pre-api-platform-roadmap` (`0d5abbd`)
+**Platform scaffold branch (Postgres/deploy only; HTMX portions retired):** `feat/pre-api-platform-roadmap` (`0d5abbd`)
 
 ### Thermo remediation (2026-07-02)
 
@@ -30,21 +32,21 @@ Summary of planning and implementation from the June 2026 Cursor sessions. Use t
 
 ---
 
-## Agreed focus (as of end of session)
+## Agreed focus (historical — HTMX superseded 2026-07-12)
 
-**Build now:**
+**Was planned (no longer active):**
 
-1. **HTMX + Flask** (`webapp/`) — page-by-page migration, shared `core/services.py`
+1. ~~**HTMX + Flask** (`webapp/`)~~ — **retired**; see [`docs/FRONTEND_STRATEGY.md`](FRONTEND_STRATEGY.md)
 2. **PostgreSQL** — dev/staging first; import periodic backups from Streamlit for realistic data
 
-**Defer:**
+**Still defer:**
 
 - Production hosting / real domain cutover (IT handoff later)
-- Migrating Streamlit Cloud to Postgres before HTMX cutover
+- Migrating Streamlit Cloud to Postgres before the React app is ready
 - EZLynx API sync (after hosted Postgres + schema 3a/3b stable)
 - Full AMS-style schema rewrite
 
-**One-line strategy:** *CCMs stay on Streamlit Cloud; you build HTMX + Flask + Postgres in parallel; cut over when Create COI + Gmail parity exists.*
+**Current one-line strategy:** *CCMs stay on Streamlit Cloud; build React + API in parallel; cut over workflows when parity exists.*
 
 ---
 

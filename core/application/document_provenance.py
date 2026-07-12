@@ -7,8 +7,9 @@ import json
 from datetime import date, datetime
 from typing import Any
 
-from core.database import Document, ExtractedField, ExtractionRun, Policy
+from core.database import Document, ExtractedField, Policy
 from core.application.extraction_corrections import is_human_correction
+from core.application.extraction_runs import ExtractionRunService
 
 DEFAULT_TENANT_ID = 1
 
@@ -122,10 +123,12 @@ class DocumentProvenanceService:
             self.session.flush()
 
         if run_id:
-            run = self.session.get(ExtractionRun, int(run_id))
-            if run is not None:
-                run.document_id = document.id
-                run.policy_id = policy.id
+            ExtractionRunService(self.session).apply_run_entity_links(
+                int(run_id),
+                document.id,
+                policy.id,
+                commit=False,
+            )
 
         confidences = original_policy.get("field_confidences") or policy.field_confidences or {}
         if isinstance(confidences, str):

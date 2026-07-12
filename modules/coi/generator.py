@@ -3,9 +3,11 @@ import textwrap
 import pypdf
 import json
 import os
+from dataclasses import dataclass
 from functools import lru_cache
 from datetime import datetime, date
 from core.logger import logger
+from core.display_format import format_limit_for_pdf
 from modules.coi.constants import (
     CARGO_BOX_LABEL,
     CARGO_LIMIT_LABEL,
@@ -40,6 +42,76 @@ def _format_cargo_left_lines(cargo_limit: str, cargo_ded: str) -> tuple[str, str
 
 def _format_reefer_right_text(reefer_limit: str, reefer_ded: str) -> str:
     return f"{reefer_limit} {REEFER_LIMIT_LABEL}\n{reefer_ded} Ded"
+
+
+@dataclass(frozen=True)
+class OtherPolicyLimitPlan:
+    """How Other Policy limit cells are filled for cargo / reefer / Comp-Coll."""
+
+    use_split: bool
+    cargo_limit_field: str
+    left_text: str
+    right_text: str
+    fallback_cargo_limit_field: str
+    fallback_reefer_description_line: str
+
+
+def _build_other_policy_limit_plan(
+    *,
+    has_cargo: bool,
+    has_reefer: bool,
+    has_comp_coll: bool,
+    cargo_limit: str,
+    cargo_ded: str,
+    reefer_limit: str,
+    reefer_ded: str,
+    comp_ded: str,
+    coll_ded: str,
+) -> OtherPolicyLimitPlan:
+    """Plan form-field vs split insert_text layout, including fitz-failure fallbacks."""
+    cargo_only_field = f"{cargo_limit} Cargo\n{cargo_ded} Ded" if has_cargo else ""
+    reefer_desc = ""
+    if has_cargo and has_reefer:
+        reefer_desc = f"Reefer Breakdown: {reefer_limit} / {reefer_ded} Ded"
+
+    use_split = bool(has_cargo and has_reefer)
+    if use_split:
+        left_line1, left_line2 = _format_cargo_left_lines(cargo_limit, cargo_ded)
+        return OtherPolicyLimitPlan(
+            use_split=True,
+            cargo_limit_field="",
+            left_text=f"{left_line1}\n{left_line2}",
+            right_text=_format_reefer_right_text(reefer_limit, reefer_ded),
+            fallback_cargo_limit_field=cargo_only_field,
+            fallback_reefer_description_line=reefer_desc,
+        )
+    if has_cargo:
+        return OtherPolicyLimitPlan(
+            use_split=False,
+            cargo_limit_field=cargo_only_field,
+            left_text="",
+            right_text="",
+            fallback_cargo_limit_field=cargo_only_field,
+            fallback_reefer_description_line="",
+        )
+    if has_comp_coll:
+        field = f"Comp Ded: {comp_ded}\nColl Ded: {coll_ded}"
+        return OtherPolicyLimitPlan(
+            use_split=False,
+            cargo_limit_field=field,
+            left_text="",
+            right_text="",
+            fallback_cargo_limit_field=field,
+            fallback_reefer_description_line="",
+        )
+    return OtherPolicyLimitPlan(
+        use_split=False,
+        cargo_limit_field="",
+        left_text="",
+        right_text="",
+        fallback_cargo_limit_field="",
+        fallback_reefer_description_line="",
+    )
 
 
 OTHER_POLICY_LIMIT_LEFT_SUFFIXES = (
@@ -178,6 +250,53 @@ def _load_field_map(mapping_path: str) -> dict[str, str]:
         logger.warning("mapping.json not found in module, using empty map.")
         return {}
 
+
+def _fill_template_pdf(template_path: str, fields: dict[str, str]) -> bytes:
+    """Fill ACORD form fields with pypdf and return PDF bytes (not flattened)."""
+    reader = pypdf.PdfReader(io.BytesIO(_load_template_bytes(template_path)))
+    writer = pypdf.PdfWriter()
+    writer.add_page(reader.pages[0])
+    if "/AcroForm" in reader.trailer["/Root"]:
+        writer.root_object.update({
+            pypdf.generic.NameObject("/AcroForm"): reader.trailer["/Root"]["/AcroForm"]
+        })
+        for annotation_ref in writer.pages[0].get("/Annots", []):
+            annotation = annotation_ref.get_object()
+            appearance_owners = [annotation]
+            if annotation.get("/Parent"):
+                appearance_owners.append(annotation["/Parent"].get_object())
+            for owner in appearance_owners:
+                default_appearance = owner.get("/DA")
+                if default_appearance and "/ArialMT" in str(default_appearance):
+                    owner[pypdf.generic.NameObject("/DA")] = pypdf.generic.TextStringObject(
+                        str(default_appearance).replace("/ArialMT", "/Helvetica")
+                    )
+    writer.update_page_form_field_values(writer.pages[0], fields)
+    output_buffer = io.BytesIO()
+    writer.write(output_buffer)
+    return output_buffer.getvalue()
+
+
+def _pdf_bytes_for_split_layout_fallback(
+    *,
+    template_path: str,
+    field_map: dict[str, str],
+    fields: dict[str, str],
+    plan: OtherPolicyLimitPlan,
+    full_description: str,
+) -> bytes:
+    """Restore cargo into Cargo_Limit and append reefer to description when fitz fails."""
+    fallback_fields = dict(fields)
+    cargo_pdf_field = field_map.get("Cargo_Limit")
+    if cargo_pdf_field:
+        fallback_fields[cargo_pdf_field] = plan.fallback_cargo_limit_field
+    desc_pdf_field = field_map.get("Holder_Description")
+    if desc_pdf_field and plan.fallback_reefer_description_line:
+        desc = full_description or ""
+        if plan.fallback_reefer_description_line not in desc:
+            desc = f"{desc}\n{plan.fallback_reefer_description_line}".strip()
+        fallback_fields[desc_pdf_field] = desc
+    return _fill_template_pdf(template_path, fallback_fields)
 
 def _gl_limit_or_default(raw, default: str, clean_limit_fn) -> str:
     cleaned = clean_limit_fn(raw) if raw not in (None, "") else ""
@@ -333,8 +452,6 @@ class COIGenerator:
                 return "" # Return empty string for None/Text to let explicit strings pass if needed, or handle elsewhere
             
             def clean_limit(val):
-                from core.display_format import format_limit_for_pdf
-
                 return format_limit_for_pdf(val)
 
             has_gl = bool(policy_data.get('has_general_liability'))
@@ -382,24 +499,21 @@ class COIGenerator:
                     has_reefer = False
 
             # Split left/right layout only when Reefer Breakdown is included.
-            use_split_other_policy_limits = has_cargo and has_reefer
-            if use_split_other_policy_limits:
-                left_line1, left_line2 = _format_cargo_left_lines(cargo_limit, cargo_ded)
-                other_policy_left_text = f"{left_line1}\n{left_line2}"
-                other_policy_right_text = _format_reefer_right_text(reefer_limit, reefer_ded)
-                cargo_limit_field = ""
-            elif has_cargo:
-                other_policy_left_text = ""
-                other_policy_right_text = ""
-                cargo_limit_field = f"{cargo_limit} Cargo\n{cargo_ded} Ded"
-            elif has_comp_coll:
-                other_policy_left_text = ""
-                other_policy_right_text = ""
-                cargo_limit_field = f"Comp Ded: {comp_ded}\nColl Ded: {coll_ded}"
-            else:
-                other_policy_left_text = ""
-                other_policy_right_text = ""
-                cargo_limit_field = ""
+            other_policy_plan = _build_other_policy_limit_plan(
+                has_cargo=has_cargo,
+                has_reefer=has_reefer,
+                has_comp_coll=has_comp_coll,
+                cargo_limit=cargo_limit,
+                cargo_ded=cargo_ded,
+                reefer_limit=reefer_limit,
+                reefer_ded=reefer_ded,
+                comp_ded=comp_ded,
+                coll_ded=coll_ded,
+            )
+            use_split_other_policy_limits = other_policy_plan.use_split
+            other_policy_left_text = other_policy_plan.left_text
+            other_policy_right_text = other_policy_plan.right_text
+            cargo_limit_field = other_policy_plan.cargo_limit_field
 
             desc_lines = []
             
@@ -524,9 +638,25 @@ class COIGenerator:
                 return flattened_buffer.getvalue()
             except ImportError:
                 logger.warning("PyMuPDF (fitz) not found. PDF will not be flattened/baked.")
+                if use_split_other_policy_limits:
+                    return _pdf_bytes_for_split_layout_fallback(
+                        template_path=self.template_path,
+                        field_map=field_map,
+                        fields=fields,
+                        plan=other_policy_plan,
+                        full_description=full_description,
+                    )
                 return filled_pdf_bytes
             except Exception as e:
                 logger.error(f"Error flattening PDF: {e}")
+                if use_split_other_policy_limits:
+                    return _pdf_bytes_for_split_layout_fallback(
+                        template_path=self.template_path,
+                        field_map=field_map,
+                        fields=fields,
+                        plan=other_policy_plan,
+                        full_description=full_description,
+                    )
                 return filled_pdf_bytes
 
         except Exception as e:

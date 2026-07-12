@@ -14,6 +14,7 @@ from core.policy_limits import (
 )
 
 from .coverage_text_candidates import _money_value, _page_lines
+from .memo_text import normalize_memo_collapsed_text
 
 
 _SECTION_START_RE = re.compile(
@@ -54,19 +55,6 @@ _LABEL_PATTERNS = (
     ),
 )
 
-# GEICO memoranda often collapse headers without whitespace (INCLSchedule, LIABILITYEach).
-_COLLAPSED_HEADER_FIXES = (
-    (re.compile(r"(?i)incl(?=schedule\b)"), "INCL "),
-    (re.compile(r"(?i)aggregate(?=cargo\b)"), "aggregate "),
-    (re.compile(r"(?i)limit(?=personal\b)"), "Limit "),
-    (re.compile(r"(?i)limit(?=product)"), "Limit "),
-    (re.compile(r"(?i)liability(?=each\b)"), "Liability "),
-    (re.compile(r"(?i)coverage(?=motor\b)"), "Coverage "),
-    (re.compile(r"(?i)refrigeration(?=\$)"), "Refrigeration "),
-    (re.compile(r"(?i)deductible(?=\$)"), "deductible "),
-    (re.compile(r"(?<=[a-z])(?=[A-Z])"), " "),
-)
-
 
 def _money_display(amount: int | None) -> str | None:
     if amount is None:
@@ -81,21 +69,13 @@ def _snippet(text: str, index: int, width: int = 240) -> str:
     return text[start:end].strip()
 
 
-def _normalize_memo_collapsed_text(line: str) -> str:
-    """Insert boundaries so section/label regexes match GEICO collapsed lines."""
-    text = str(line or "")
-    for pattern, replacement in _COLLAPSED_HEADER_FIXES:
-        text = pattern.sub(replacement, text)
-    return re.sub(r"\s+", " ", text).strip()
-
-
 def _section_chunks(lines: list[str]) -> list[str]:
     chunks: list[str] = []
     current: list[str] = []
     in_section = False
 
     for raw_line in lines:
-        line = _normalize_memo_collapsed_text(raw_line)
+        line = normalize_memo_collapsed_text(raw_line)
         segment = line
         if not in_section:
             start_match = _SECTION_START_RE.search(line)

@@ -146,13 +146,19 @@ class ExtractionRunService:
             run.error_class = error_class[:120]
             self.session.commit()
 
-    def link_saved_entities(
+    def apply_run_entity_links(
         self,
         run_id: int | None,
         document_id: int | None,
         policy_id: int | None,
+        *,
+        commit: bool = True,
     ) -> bool:
-        """Link a run once; refuse to silently reassign it to another entity."""
+        """Link a run once; refuse to silently reassign it to another entity.
+
+        When ``commit`` is False, only the in-session ORM state is updated so a
+        mid-transaction caller (document provenance) can keep one unit of work.
+        """
         if not run_id:
             return False
         run = self.session.get(ExtractionRun, int(run_id))
@@ -171,8 +177,23 @@ class ExtractionRunService:
             changed = True
         if not changed:
             return False
-        self.session.commit()
+        if commit:
+            self.session.commit()
         return True
+
+    def link_saved_entities(
+        self,
+        run_id: int | None,
+        document_id: int | None,
+        policy_id: int | None,
+    ) -> bool:
+        """Link a run and commit (noop / standalone callers)."""
+        return self.apply_run_entity_links(
+            run_id,
+            document_id,
+            policy_id,
+            commit=True,
+        )
 
     def record_noop_match(
         self,

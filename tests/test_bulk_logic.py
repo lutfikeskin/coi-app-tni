@@ -9,6 +9,7 @@ from core.coi_draft_operations import COIDraftOperationResult
 from core.services import COIService
 from modules.coi import COIGenerator
 from modules.coi.generator import (
+    _build_other_policy_limit_plan,
     _format_cargo_box_label,
     _format_cargo_left_lines,
     _format_reefer_right_text,
@@ -316,6 +317,74 @@ def test_cargo_with_reefer_populates_other_policy_fields():
     assert "$100,000 Reefer" in limits["right"]
     assert "$2,500" in limits["right"]
 
+
+def test_other_policy_limit_plan_split_keeps_fallback_cargo_field():
+    plan = _build_other_policy_limit_plan(
+        has_cargo=True,
+        has_reefer=True,
+        has_comp_coll=False,
+        cargo_limit="$100,000",
+        cargo_ded="$1,000",
+        reefer_limit="$100,000",
+        reefer_ded="$2,500",
+        comp_ded="",
+        coll_ded="",
+    )
+    assert plan.use_split is True
+    assert plan.cargo_limit_field == ""
+    assert "$100,000 Cargo" in plan.fallback_cargo_limit_field
+    assert "Reefer Breakdown" in plan.fallback_reefer_description_line
+
+
+def test_cargo_reefer_fitz_failure_restores_cargo_limit_field(monkeypatch):
+    """When PyMuPDF flatten fails, cargo must not ship as a blank Other-Policy cell."""
+    import sys
+    import types
+
+    real_fitz = sys.modules.get("fitz")
+    fake_fitz = types.SimpleNamespace(
+        open=lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("forced fitz failure"))
+    )
+    monkeypatch.setitem(sys.modules, "fitz", fake_fitz)
+
+    gen = COIGenerator(template_path="data/COI Example.pdf")
+    pdf = gen.generate_coi(
+        _base_policy(
+            has_reefer=True,
+            reefer_limit="$100,000",
+            reefer_deductible="$2,500",
+        ),
+        _base_holder(description="Ops description"),
+    )
+
+    # Restore real PyMuPDF for PDF inspection helpers.
+    if real_fitz is not None:
+        monkeypatch.setitem(sys.modules, "fitz", real_fitz)
+    else:
+        monkeypatch.delitem(sys.modules, "fitz", raising=False)
+        __import__("fitz")
+
+    limits = _other_policy_limit_text(pdf)
+    combined = f"{limits['left']}\n{limits['right']}"
+    assert "$100,000 Cargo" in combined
+    holder_desc = _holder_description_text(pdf)
+    assert "Reefer Breakdown" in holder_desc
+
+def _holder_description_text(pdf_bytes: bytes) -> str:
+    import fitz
+
+    field_map = _load_field_map("modules/coi/mapping.json")
+    desc_key = field_map.get("Holder_Description", "")
+    doc = fitz.open("pdf", pdf_bytes)
+    try:
+        for page in doc:
+            for widget in page.widgets():
+                wname = widget.field_name or ""
+                if wname == desc_key or desc_key.endswith(wname) or wname.endswith(desc_key):
+                    return widget.field_value or ""
+    finally:
+        doc.close()
+    return ""
 
 def test_cargo_without_reefer_keeps_single_limit_layout():
     gen = COIGenerator(template_path="data/COI Example.pdf")

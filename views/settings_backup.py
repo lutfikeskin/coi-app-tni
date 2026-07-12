@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 import streamlit as st
@@ -13,6 +13,12 @@ from core.backup_bundle import BackupBundleError
 from core.db_import import DbImportError
 from core.platform.runtime import AppRuntime
 from modules.coi.holders import COIHolderError
+
+
+_BACKUP_PATH_KEY = "settings_unified_backup_path"
+_BACKUP_FILENAME_KEY = "settings_unified_backup_filename"
+_BACKUP_SIZE_KEY = "settings_unified_backup_size_bytes"
+_BACKUP_CREATED_KEY = "settings_unified_backup_created_at"
 
 
 def _record_backup_export(
@@ -29,13 +35,30 @@ def _record_backup_export(
         ).record_backup_export(action, outcome, metadata)
 
 
-_BACKUP_BYTES_KEY = "settings_unified_backup_bytes"
-_BACKUP_FILENAME_KEY = "settings_unified_backup_filename"
+def _clear_prepared_backup_metadata() -> None:
+    for key in (
+        _BACKUP_PATH_KEY,
+        _BACKUP_FILENAME_KEY,
+        _BACKUP_SIZE_KEY,
+        _BACKUP_CREATED_KEY,
+    ):
+        st.session_state.pop(key, None)
 
 
-def _clear_prepared_backup() -> None:
-    st.session_state.pop(_BACKUP_BYTES_KEY, None)
-    st.session_state.pop(_BACKUP_FILENAME_KEY, None)
+def _cleanup_prepared_backup_file(app_runtime: AppRuntime, path: str | None) -> None:
+    if not path:
+        return
+    with app_runtime.session_scope() as session:
+        app_runtime.backup(
+            session,
+            actor=current_audit_actor(st.session_state),
+        ).cleanup_prepared_backup(path)
+
+
+def _clear_prepared_backup(app_runtime: AppRuntime) -> None:
+    path = st.session_state.get(_BACKUP_PATH_KEY)
+    _cleanup_prepared_backup_file(app_runtime, path if isinstance(path, str) else None)
+    _clear_prepared_backup_metadata()
 
 
 def _record_backup_export_and_clear(
@@ -44,18 +67,31 @@ def _record_backup_export_and_clear(
     outcome: str = "success",
     metadata: dict[str, Any] | None = None,
 ) -> None:
+    path = st.session_state.get(_BACKUP_PATH_KEY)
     _record_backup_export(app_runtime, action, outcome, metadata)
-    _clear_prepared_backup()
+    _cleanup_prepared_backup_file(app_runtime, path if isinstance(path, str) else None)
+    _clear_prepared_backup_metadata()
+
+
+def _prepared_backup_is_ready() -> bool:
+    path = st.session_state.get(_BACKUP_PATH_KEY)
+    return isinstance(path, str) and Path(path).is_file()
 
 
 def render_unified_backup_section(backup_service, app_runtime: AppRuntime) -> None:
     st.caption(
         "One local backup file includes insurance_data.db, COI holder library, "
-        "and telemetry tables. Import merges records back after restart or move."
+        "and telemetry tables. Import merges records back after restart or move. "
+        "Prepare writes a temporary zip under .cache/backups/; session state keeps "
+        "only the file path, never the zip bytes."
     )
 
+    # Drop stale metadata when the prepared file was deleted externally.
+    if st.session_state.get(_BACKUP_PATH_KEY) and not _prepared_backup_is_ready():
+        _clear_prepared_backup_metadata()
+
     if os.path.exists("insurance_data.db"):
-        if st.session_state.get(_BACKUP_BYTES_KEY) is None:
+        if not _prepared_backup_is_ready():
             if st.button(
                 "Prepare backup download (.zip)",
                 key="settings_unified_backup_prepare",
@@ -64,20 +100,29 @@ def render_unified_backup_section(backup_service, app_runtime: AppRuntime) -> No
             ):
                 try:
                     with st.spinner("Building backup..."):
-                        st.session_state[_BACKUP_BYTES_KEY] = (
-                            backup_service.build_unified_backup()
-                        )
-                        st.session_state[_BACKUP_FILENAME_KEY] = (
-                            f"insurance_app_backup_"
-                            f"{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}.zip"
-                        )
+                        prepared = backup_service.prepare_unified_backup_file()
+                        st.session_state[_BACKUP_PATH_KEY] = str(prepared.path)
+                        st.session_state[_BACKUP_FILENAME_KEY] = prepared.filename
+                        st.session_state[_BACKUP_SIZE_KEY] = prepared.size_bytes
+                        st.session_state[_BACKUP_CREATED_KEY] = prepared.created_at
                     st.rerun()
                 except BackupBundleError as exc:
                     st.error(str(exc))
         else:
+            path = st.session_state[_BACKUP_PATH_KEY]
+            try:
+                download_bytes = backup_service.read_prepared_backup_bytes(path)
+            except BackupBundleError as exc:
+                st.error(str(exc))
+                _clear_prepared_backup(app_runtime)
+                st.rerun()
+                return
+
+            size_bytes = int(st.session_state.get(_BACKUP_SIZE_KEY) or len(download_bytes))
+            st.caption(f"Prepared backup ready ({size_bytes:,} bytes). Download clears the temp file.")
             st.download_button(
                 "Download app data (.zip)",
-                data=st.session_state[_BACKUP_BYTES_KEY],
+                data=download_bytes,
                 file_name=st.session_state.get(
                     _BACKUP_FILENAME_KEY,
                     "insurance_app_backup.zip",
@@ -90,7 +135,7 @@ def render_unified_backup_section(backup_service, app_runtime: AppRuntime) -> No
                     app_runtime,
                     "admin.backup_exported",
                     "success",
-                    {"source": "unified_backup"},
+                    {"source": "unified_backup", "size_bytes": size_bytes},
                 ),
             )
             if st.button(
@@ -98,7 +143,7 @@ def render_unified_backup_section(backup_service, app_runtime: AppRuntime) -> No
                 key="settings_unified_backup_discard",
                 width="stretch",
             ):
-                _clear_prepared_backup()
+                _clear_prepared_backup(app_runtime)
                 st.rerun()
     else:
         st.warning("No insurance_data.db file found in the project root.")

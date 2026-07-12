@@ -15,7 +15,7 @@ The app is still a working Streamlit + SQLite deployment. The strongest complete
 - [x] NAIC normalization is centralized and active for new saves and review flows.
 - [x] SQLite startup is serialized across workers to avoid concurrent `init_db()` races.
 - [x] Legacy production rows backfilled before the next database/platform phase — **Phase 1 §1 complete 2026-07-02** (backup copy + production import verified).
-- [ ] PostgreSQL, Railway deployment, Flask/Jinja/HTMX, and provider APIs (EZLynx/IVANS) are future phases.
+- [ ] PostgreSQL, Railway deployment, React frontend (separate repo), and provider APIs (EZLynx/IVANS) are future phases.
 - [x] Bitrix premium import + scheduled auto-sync (2026-07-02) — see `docs/TODO.md` §9.
 
 The practical next milestone is not "rewrite the app." It is: finish production-data backfill, stabilize service boundaries, then migrate or integrate one workflow at a time.
@@ -29,8 +29,8 @@ Sections are ordered by recommended execution sequence, not by topic importance.
 ### One-line summary
 
 ```text
-Data backfill -> Postgres/service layer -> Ops/Railway -> HTMX UI -> Integrations
-     (1-4)              (5-6)              (7)          (8)        (9-11)
+Data backfill -> Postgres/service layer -> Ops/Railway -> React UI + API -> Integrations
+     (1-4)              (5-6)              (7)            (8)           (9-11)
 ```
 
 ### Phased roadmap
@@ -40,7 +40,7 @@ Data backfill -> Postgres/service layer -> Ops/Railway -> HTMX UI -> Integration
 | 1 - Data contracts | 1 -> 2 -> 3 -> 4 | Finish canonical vehicles, coverages, limits, and NAIC before schema or UI migration |
 | 2 - Platform foundation | 5 -> 6 | Move toward Postgres and shared services while keeping Streamlit functional |
 | 3 - Ops and deployment | 7 | Prepare Railway, secrets, workers, storage, backup, and CI/CD |
-| 4 - UI migration | 8 | Build Flask + Jinja + HTMX beside Streamlit, one workflow at a time |
+| 4 - UI migration | 8 | Build React + TypeScript + Vite frontend (separate repo) against shared API/services; Streamlit stays production on `main` |
 | 5 - Integrations | 9 -> 10 -> 11 | Add Bitrix first, then EZLynx/IVANS-style provider adapters |
 
 ### What can run in parallel
@@ -52,23 +52,23 @@ Data backfill -> Postgres/service layer -> Ops/Railway -> HTMX UI -> Integration
 
 ### Main mistake to avoid
 
-Do not treat this as a single rewrite. Keep Streamlit working while extracting shared business logic and moving future workflows into Flask/HTMX one vertical slice at a time.
+Do not treat this as a single rewrite. Keep Streamlit working for CCMs while extracting shared business logic and exposing APIs for the React frontend one vertical slice at a time. See [`docs/FRONTEND_STRATEGY.md`](FRONTEND_STRATEGY.md).
 
 Target migration shape:
 
 ```text
-Streamlit UI           Flask/HTMX UI
-     |                      |
-     +---- shared services -+
-               |
-          SQLAlchemy models
-               |
-       SQLite now, Postgres later
+Streamlit UI (production)     React + TS + Vite (next UI)
+            |                            |
+            +-------- shared services + HTTP API --+
+                              |
+                       SQLAlchemy models
+                              |
+                  SQLite now, Postgres later
 ```
 
 ### Agentic coding guardrails
 
-Use small, scoped coding tasks. Avoid broad prompts like "migrate the app to Flask" or "integrate Bitrix."
+Use small, scoped coding tasks. Avoid broad prompts like "migrate the app to React" or "integrate Bitrix."
 
 Each coding task should define:
 
@@ -80,7 +80,7 @@ Each coding task should define:
 Good examples:
 
 - "Extract policy update logic from `views/...` into `PolicyService` with tests."
-- "Build a read-only Flask policy detail page using existing service calls."
+- "Add a read-only `/api/policies/:id` route using existing `PolicyQueryService` with tests."
 - "Create a Bitrix premium import matcher with mocked API responses."
 - "Add a review screen for applying matched Bitrix premiums."
 
@@ -110,7 +110,7 @@ flowchart TD
     end
 
     subgraph phase4 [Phase 4 - UI]
-        S8[8 Flask + Jinja + HTMX]
+        S8[8 React + TS + Vite + API]
     end
 
     subgraph phase5 [Phase 5 - Integrations]
@@ -237,9 +237,9 @@ Persist the contracts in a production-grade database and isolate business logic 
 ### 6. Shared service layer and migration safety
 
 - [ ] Move remaining business logic out of Streamlit views into shared service modules
-- [ ] Keep Streamlit pages and future Flask routes thin: load input, call service, render result
+- [ ] Keep Streamlit pages and future API route handlers thin: load input, call service, render/serialize result
 - [ ] Preserve existing behavior while extracting services; add tests before changing workflows
-- [ ] Make both Streamlit and Flask call the same policy/customer/extraction/COI services during the transition
+- [ ] Make Streamlit, API handlers, and the React app call the same policy/customer/extraction/COI services during the transition
 - [ ] Add or tighten service boundaries:
   - [ ] `PolicyService`
   - [ ] `CustomerService`
@@ -249,10 +249,10 @@ Persist the contracts in a production-grade database and isolate business logic 
   - [ ] `TelemetryService`
   - [ ] `IntegrationJobService`
   - [ ] `BitrixService`
-- [ ] Keep external API calls out of templates, Streamlit pages, and Flask route handlers
+- [ ] Keep external API calls out of templates, Streamlit pages, and API route handlers
 - [ ] Add idempotent job records for long-running extraction, Gmail, Bitrix, and provider work
 
-**Simple explanation:** This is the control point for the whole migration. If business logic lives in shared services, Streamlit can keep working while Flask/HTMX pages and integrations are added around the same tested behavior.
+**Simple explanation:** This is the control point for the whole migration. If business logic lives in shared services, Streamlit can keep working for CCMs while React pages and integrations are added around the same tested behavior.
 
 **Implementation note (2026-06-29):** `docs/execplans/completed/backend_domain_platform.md` is the living ExecPlan for the backend-first decoupling pass. `core.platform.runtime.AppRuntime` now creates framework-neutral services; `core/application` owns policy query/persistence, COI workflow, admin, and telemetry query behavior; `tests/test_architecture_boundaries.py` prevents Streamlit imports under backend packages. Thermos remediation completed in `docs/execplans/completed/thermos_remediation_2026-06-29.md` (`af52c1f`): policy service split, backup export audit fix, canonical extraction limits (`core/extraction_canonical.py`, `core/extraction_compare.py`).
 
@@ -290,10 +290,10 @@ Make the stack deployable and operable before relying on it for production workf
 - [ ] Observability: structured logging, retention policies, job status, failed-job retry visibility
 - [ ] Backup/restore runbook for Postgres plus object storage
 - [ ] CI/CD pipeline: pytest gate, migration apply, deploy to staging, then production
-- [ ] API boundaries needed by HTMX and future integrations
+- [ ] API boundaries needed by the React frontend and future integrations
 - [ ] Complete related documentation updates (`docs/PROMPTS.md`, `docs/DATABASE.md`, roadmaps)
 
-**Simple explanation:** Railway is a reasonable target after the HTMX/Jinja migration if the app uses Postgres, workers, scheduled jobs, secrets, and object storage correctly. Do not use local disk as the source of truth for production PDFs or backups.
+**Simple explanation:** Railway is a reasonable target after the React frontend and API layer are stable if the app uses Postgres, workers, scheduled jobs, secrets, and object storage correctly. Do not use local disk as the source of truth for production PDFs or backups.
 
 **Tier guidance:** Hobby is enough while building and staging. Pro is the right default once real users or customer data depend on the hosted app. Enterprise only makes sense if procurement or compliance requires SSO, RBAC, HIPAA BAA, dedicated infrastructure, longer audit retention, or support commitments.
 
@@ -303,13 +303,14 @@ Make the stack deployable and operable before relying on it for production workf
 
 Rebuild presentation last, on stable backend contracts and shared services.
 
-### 8. Flask + Jinja + HTMX migration
+### 8. React + TypeScript + Vite frontend (separate repo)
 
-- [ ] Use Flask for the main server-rendered web app
-- [ ] Use Jinja as the HTML template layer for full pages and partial fragments
-- [ ] Use HTMX for partial-page updates, cards, side panels, modals, filters, row edits, upload/review interactions, and table refreshes
-- [ ] Keep Streamlit active while Flask/HTMX reaches workflow parity
-- [ ] Start with read-only pages:
+**Supersedes:** retired Flask/Jinja/HTMX plan. Canonical strategy: [`docs/FRONTEND_STRATEGY.md`](FRONTEND_STRATEGY.md).
+
+- [ ] Scaffold React + TS + Vite project (separate repository)
+- [ ] Add HTTP API layer in this repo wired through `AppRuntime` / `core/application/*`
+- [ ] Keep Streamlit on `main` as production for CCM teams until workflow parity exists
+- [ ] Start with read-only API + pages:
   - [ ] customer/policy database
   - [ ] policy detail page
   - [ ] coverage tables
@@ -319,28 +320,27 @@ Rebuild presentation last, on stable backend contracts and shared services.
   - [ ] edit coverages
   - [ ] review extracted fields
   - [ ] apply Bitrix premium matches
-- [ ] Preserve existing workflows:
+- [ ] Preserve existing workflows before Streamlit deprecation per workflow:
   - [ ] policy upload/review
   - [ ] COI creation
   - [ ] customer database
   - [ ] settings/backup
   - [ ] telemetry and audit admin pages
-- [ ] Add parity checklist against current `views/*.py` flows before Streamlit deprecation
-- [ ] Keep large pages paginated, filtered, or lazy-loaded instead of rendering thousands of rows/cards at once
+- [ ] Add parity checklist against current `views/*.py` flows before each Streamlit workflow is retired
+- [ ] Keep large lists paginated, filtered, or virtualized instead of rendering thousands of rows at once
 
-**Simple explanation:** Flask handles routes, sessions, redirects, forms, and permissions. Jinja renders HTML from Python data. HTMX lets a click or form submit update only the part of the page that changed, which is enough for policy cards, detail panels, coverage tables, review screens, and edit-in-place workflows.
+**Simple explanation:** The React app is a separate deploy. This repo exposes APIs backed by the same services Streamlit uses. CCMs keep using Streamlit until each workflow is explicitly cut over.
 
 Example target interaction:
 
 ```text
-User clicks policy card
--> HTMX requests /policies/:id/summary
--> Flask loads policy through PolicyService
--> Jinja renders a detail fragment
--> HTMX swaps it into the side panel
+User opens policy detail in React
+-> GET /api/policies/:id
+-> API handler calls PolicyQueryService
+-> JSON response rendered in React
 ```
 
-**Why this stack fits:** This is a document/workflow system with forms, review screens, tables, uploads, edits, audit views, and admin tools. It does not need a full JavaScript single-page app to be scalable or maintainable.
+**Why this stack:** Rich client UX, component reuse, and a clear split between production Streamlit and greenfield UI — without duplicating domain logic in the frontend.
 
 ---
 
@@ -436,7 +436,7 @@ This can run alongside database, ops, and integration work.
 
 **Simple explanation:** Once external systems are involved, support depends on knowing who changed what, which job ran, what failed, and whether retrying is safe.
 
-**Touchpoints:** `core/audit.py`, `core/telemetry.py`, `views/telemetry.py`, `views/process_policies.py`, `utils/premium_audit.py`, future Flask admin templates
+**Touchpoints:** `core/audit.py`, `core/telemetry.py`, `views/telemetry.py`, `views/process_policies.py`, `utils/premium_audit.py`, future React admin pages via API
 
 ---
 
@@ -453,7 +453,7 @@ If comparing to an earlier version of this doc:
 | 2 | PostgreSQL schema | 5 |
 | 7 | Audit categorization | Audit and telemetry follow-up |
 | 8 | Production prep | 7 |
-| 1 | HTMX migration | 8 |
+| 1 | React frontend migration | 8 |
 | New | Shared service layer and migration safety | 6 |
 | New | Bitrix premium import | 9 |
 | New | Bitrix memorandum automation | 10 |

@@ -41,6 +41,7 @@ _ASSEMBLY_HASH_FILES = (
     Path(__file__).resolve().parent / "coverage_signal_audit.py",
     Path(__file__).resolve().parent / "coverage_text_candidates.py",
     Path(__file__).resolve().parent / "gl_flat_limits.py",
+    Path(__file__).resolve().parent / "memo_text.py",
     Path(__file__).resolve().parent / "memo_cargo_reefer.py",
     Path(__file__).resolve().parent / "memo_physical_damage.py",
     Path(__file__).resolve().parent / "coverage_backfill.py",

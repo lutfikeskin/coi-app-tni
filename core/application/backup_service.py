@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import os
 import tempfile
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +15,7 @@ from sqlalchemy.orm import Session
 from core.application.admin_operations import record_admin_operation
 from core.audit import AuditActor, AuditService
 from core.backup_bundle import (
+    BackupBundleError,
     BackupImportResult,
     build_backup_bundle,
     import_backup_bundle,
@@ -27,6 +31,20 @@ from modules.coi.holders import (
     merge_coi_holders_from_bytes,
 )
 
+# Streamlit Cloud free tier is memory-constrained; refuse oversized prepared zips.
+DEFAULT_PREPARED_BACKUP_MAX_BYTES = 200 * 1024 * 1024
+PREPARED_BACKUP_DIR = Path(".cache") / "backups"
+
+
+@dataclass(frozen=True)
+class PreparedBackup:
+    """Metadata for a file-backed prepared backup (never holds zip bytes)."""
+
+    path: Path
+    filename: str
+    size_bytes: int
+    created_at: str
+
 
 class BackupService:
     """Application service for local backup and restore operations."""
@@ -38,16 +56,62 @@ class BackupService:
         actor: AuditActor | None = None,
         target_engine=None,
         db_path: str | Path = "insurance_data.db",
+        prepared_backup_dir: str | Path | None = None,
     ) -> None:
         self.session = session
         self.actor = actor
         self.target_engine = target_engine or session.get_bind()
         self.db_path = Path(db_path)
+        self.prepared_backup_dir = Path(prepared_backup_dir) if prepared_backup_dir else PREPARED_BACKUP_DIR
         self.audit = AuditService(session)
         self.telemetry = TelemetryService(session)
 
     def build_unified_backup(self) -> bytes:
         return build_backup_bundle(self.session, self.db_path)
+
+    def prepare_unified_backup_file(
+        self,
+        *,
+        max_bytes: int | None = DEFAULT_PREPARED_BACKUP_MAX_BYTES,
+    ) -> PreparedBackup:
+        """Write a sanitized backup zip under the prepared-backup cache directory.
+
+        Session/UI layers must store only the returned metadata, never the zip bytes.
+        """
+        payload = self.build_unified_backup()
+        size_bytes = len(payload)
+        if max_bytes is not None and size_bytes > int(max_bytes):
+            raise BackupBundleError(
+                f"Prepared backup is {size_bytes} bytes, which exceeds the "
+                f"{int(max_bytes)} byte limit for Streamlit Cloud downloads."
+            )
+
+        self.prepared_backup_dir.mkdir(parents=True, exist_ok=True)
+        created_at = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        filename = f"insurance_app_backup_{created_at}.zip"
+        path = self.prepared_backup_dir / f"{created_at}_{uuid.uuid4().hex[:12]}.zip"
+        path.write_bytes(payload)
+        return PreparedBackup(
+            path=path,
+            filename=filename,
+            size_bytes=size_bytes,
+            created_at=created_at,
+        )
+
+    def read_prepared_backup_bytes(self, path: str | Path) -> bytes:
+        backup_path = Path(path)
+        if not backup_path.is_file():
+            raise BackupBundleError(f"Prepared backup file not found: {backup_path}")
+        return backup_path.read_bytes()
+
+    def cleanup_prepared_backup(self, path: str | Path | None) -> None:
+        if not path:
+            return
+        backup_path = Path(path)
+        try:
+            backup_path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
     def import_unified_backup(self, data: bytes) -> BackupImportResult:
         try:

@@ -34,3 +34,15 @@ def test_stamp_head_if_current_dry_run(tmp_path, monkeypatch):
 
     stamped = stamp_head_if_current(db_path, dry_run=True)
     assert stamped is True
+
+
+def test_schema_matches_head_requires_extraction_runs(tmp_path):
+    from scripts.stamp_alembic_head_if_current import ALEMBIC_HEAD_REVISION, ENTERPRISE_TABLES
+
+    assert ALEMBIC_HEAD_REVISION == "d0e1f2a3b4c5"
+    assert "extraction_runs" in ENTERPRISE_TABLES
+    engine = init_db(str(tmp_path / "with_runs.db"))
+    try:
+        assert schema_matches_head(engine) is True
+    finally:
+        engine.dispose()
