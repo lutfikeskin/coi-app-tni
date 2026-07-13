@@ -32,6 +32,7 @@ from core.platform.config import RuntimeSettings
 from core.platform.unit_of_work import UnitOfWork
 from core.application.bitrix_sync import BitrixSyncService
 from core.application.usage_service import UsageService
+from core.application.web_sessions import WebSessionService
 from core.telemetry import TelemetryService
 from integrations.bitrix import BitrixClient, BitrixPremiumImportService
 
@@ -49,6 +50,19 @@ class AppRuntime:
             engine if engine is not None else get_db_engine(),
         )
         self.settings = settings if settings is not None else RuntimeSettings.from_env()
+
+    def web_sessions(
+        self,
+        session,
+        *,
+        absolute_hours: int = 8,
+        idle_minutes: int = 60,
+    ) -> WebSessionService:
+        return WebSessionService(
+            session,
+            absolute_hours=absolute_hours,
+            idle_minutes=idle_minutes,
+        )
 
     def unit_of_work(self) -> UnitOfWork:
         """Create an explicit transaction boundary for HTTP and worker use cases."""

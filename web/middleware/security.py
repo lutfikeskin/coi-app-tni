@@ -1,4 +1,4 @@
-"""Request metadata and secure response policy middleware."""
+"""Request identity, browser-session, CSRF, and response security middleware."""
 
 from __future__ import annotations
 
@@ -6,9 +6,12 @@ from collections.abc import Awaitable, Callable
 from uuid import UUID, uuid4
 
 from fastapi import Request, Response
+from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from core.application.context import RequestContext
+from core.audit import AuditActor
+from web.security.cookies import clear_session_cookie
 from web.settings import WebSettings
 
 _SECURITY_HEADERS = {
@@ -22,6 +25,7 @@ _SECURITY_HEADERS = {
     "Cross-Origin-Opener-Policy": "same-origin",
     "Cross-Origin-Resource-Policy": "same-origin",
 }
+_UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
 def _safe_identifier(value: str | None) -> str:
@@ -31,6 +35,33 @@ def _safe_identifier(value: str | None) -> str:
         except (ValueError, TypeError, AttributeError):
             pass
     return str(uuid4())
+
+
+def _safe_error(status_code: int, message: str, error_code: str, correlation_id: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=status_code,
+        content={
+            "message": message,
+            "error_code": error_code,
+            "correlation_id": correlation_id,
+            "field_errors": [],
+        },
+    )
+
+
+def _apply_security_headers(
+    response: Response,
+    *,
+    request_id: str,
+    correlation_id: str,
+    settings: WebSettings,
+) -> None:
+    response.headers["X-Request-ID"] = request_id
+    response.headers["X-Correlation-ID"] = correlation_id
+    for name, value in _SECURITY_HEADERS.items():
+        response.headers[name] = value
+    if settings.is_production:
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
 
 
 def install_security_middleware(app, settings: WebSettings) -> None:
@@ -49,12 +80,79 @@ def install_security_middleware(app, settings: WebSettings) -> None:
             request_id=request_id,
             correlation_id=correlation_id,
         )
+        request.state.web_session = None
 
-        response = await call_next(request)
-        response.headers["X-Request-ID"] = request_id
-        response.headers["X-Correlation-ID"] = correlation_id
-        for name, value in _SECURITY_HEADERS.items():
-            response.headers[name] = value
-        if settings.is_production:
-            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        raw_token = request.cookies.get(settings.session_cookie_name)
+        if raw_token:
+            with request.app.state.runtime.unit_of_work() as uow:
+                service = request.app.state.runtime.web_sessions(
+                    uow.session,
+                    absolute_hours=settings.session_absolute_hours,
+                    idle_minutes=settings.session_idle_minutes,
+                )
+                resolved = service.resolve(raw_token)
+                if resolved is not None:
+                    actor = AuditActor(
+                        user_id=resolved.app_user_id,
+                        email=resolved.email,
+                        role=resolved.role.value,
+                    )
+                    request.state.context = RequestContext.from_actor(
+                        actor,
+                        role=resolved.role,
+                        request_id=request_id,
+                        correlation_id=correlation_id,
+                        recent_authenticated_at=resolved.recently_authenticated_at,
+                    )
+                    request.state.web_session = resolved
+                    uow.commit()
+
+        if request.method in _UNSAFE_METHODS:
+            web_session = request.state.web_session
+            if web_session is None:
+                response = _safe_error(
+                    401,
+                    "Authentication is required.",
+                    "auth.unauthorized",
+                    correlation_id,
+                )
+            elif request.headers.get("Origin") not in {None, settings.public_origin}:
+                response = _safe_error(
+                    403,
+                    "The request origin is not allowed.",
+                    "csrf.invalid_origin",
+                    correlation_id,
+                )
+            elif request.headers.get("Sec-Fetch-Site", "").lower() == "cross-site":
+                response = _safe_error(
+                    403,
+                    "Cross-site requests are not allowed.",
+                    "csrf.cross_site",
+                    correlation_id,
+                )
+            else:
+                supplied_token = request.headers.get("X-CSRF-Token")
+                with request.app.state.runtime.unit_of_work() as uow:
+                    service = request.app.state.runtime.web_sessions(uow.session)
+                    valid_csrf = service.validate_csrf(web_session, supplied_token)
+                if not valid_csrf:
+                    response = _safe_error(
+                        403,
+                        "The security token is invalid or expired.",
+                        "csrf.invalid",
+                        correlation_id,
+                    )
+                else:
+                    response = await call_next(request)
+        else:
+            response = await call_next(request)
+
+        if raw_token and request.state.web_session is None:
+            clear_session_cookie(response, settings)
+        _apply_security_headers(
+            response,
+            request_id=request_id,
+            correlation_id=correlation_id,
+            settings=settings,
+        )
         return response

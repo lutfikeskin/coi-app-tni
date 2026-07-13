@@ -72,6 +72,42 @@ class AppUser(Base):
         uselist=False,
         cascade="all, delete-orphan",
     )
+    web_sessions = relationship(
+        "WebSession",
+        back_populates="app_user",
+        cascade="all, delete-orphan",
+    )
+
+
+class WebSession(Base):
+    __tablename__ = "web_sessions"
+    __table_args__ = (
+        Index("ix_web_sessions_user_active", "app_user_id", "revoked_at"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    app_user_id = Column(
+        Integer,
+        ForeignKey("app_users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    token_hash = Column(String(64), nullable=False, unique=True, index=True)
+    csrf_token = Column(String(64), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    last_seen_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    idle_expires_at = Column(DateTime, nullable=False, index=True)
+    absolute_expires_at = Column(DateTime, nullable=False, index=True)
+    recently_authenticated_at = Column(DateTime, nullable=False)
+    revoked_at = Column(DateTime, nullable=True, index=True)
+    revoked_reason = Column(String(64), nullable=True)
+    rotated_from_id = Column(
+        Integer,
+        ForeignKey("web_sessions.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+    app_user = relationship("AppUser", back_populates="web_sessions")
 
 
 class GmailOAuthCredential(Base):

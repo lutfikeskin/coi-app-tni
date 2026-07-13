@@ -15,6 +15,17 @@ class WebSettings:
     environment: str
     public_origin: str
     allowed_hosts: tuple[str, ...]
+    session_absolute_hours: int = 8
+    session_idle_minutes: int = 60
+    recent_auth_minutes: int = 15
+
+    @property
+    def session_cookie_name(self) -> str:
+        return "__Host-coi_session" if self.is_production else "coi_session"
+
+    @property
+    def session_cookie_secure(self) -> bool:
+        return self.is_production
 
     @property
     def is_production(self) -> bool:
@@ -42,4 +53,25 @@ class WebSettings:
             environment=environment,
             public_origin=public_origin,
             allowed_hosts=allowed_hosts,
+            session_absolute_hours=_bounded_duration(
+                source.get("WEB_SESSION_ABSOLUTE_HOURS"), 8, maximum=168
+            ),
+            session_idle_minutes=_bounded_duration(
+                source.get("WEB_SESSION_IDLE_MINUTES"), 60, maximum=1440
+            ),
+            recent_auth_minutes=_bounded_duration(
+                source.get("WEB_RECENT_AUTH_MINUTES"), 15, maximum=120
+            ),
         )
+
+
+def _bounded_duration(value: str | None, default: int, *, maximum: int) -> int:
+    if value is None or not value.strip():
+        return default
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise ValueError("Web session durations must be integers.") from exc
+    if parsed <= 0 or parsed > maximum:
+        raise ValueError(f"Web session duration must be between 1 and {maximum}.")
+    return parsed

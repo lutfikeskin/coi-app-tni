@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+from fastapi import Request
 from fastapi.testclient import TestClient
 
+from core.application.web_sessions import WebSessionService
+from core.database import AppUser, init_db
+from core.platform.unit_of_work import UnitOfWork
 from web.app import create_app
 from web.settings import WebSettings
 
 
 def test_health_endpoints_report_live_and_ready(monkeypatch, tmp_path):
-    monkeypatch.setenv("COI_DB_PATH", str(tmp_path / "web-health.db"))
+    monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "web-health.db"))
 
     with TestClient(create_app()) as client:
         assert client.get("/health/live").json() == {"status": "ok"}
@@ -18,7 +22,7 @@ def test_health_endpoints_report_live_and_ready(monkeypatch, tmp_path):
 
 
 def test_api_documentation_is_not_public(monkeypatch, tmp_path):
-    monkeypatch.setenv("COI_DB_PATH", str(tmp_path / "web-docs.db"))
+    monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "web-docs.db"))
 
     with TestClient(create_app()) as client:
         docs = client.get("/docs")
@@ -30,7 +34,7 @@ def test_api_documentation_is_not_public(monkeypatch, tmp_path):
 
 
 def test_security_headers_and_request_metadata_are_added(monkeypatch, tmp_path):
-    monkeypatch.setenv("COI_DB_PATH", str(tmp_path / "web-security.db"))
+    monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "web-security.db"))
     supplied_request_id = "b650b40e-e1b8-4a96-bc3d-e5df09f12c57"
 
     with TestClient(create_app()) as client:
@@ -46,7 +50,7 @@ def test_security_headers_and_request_metadata_are_added(monkeypatch, tmp_path):
 
 
 def test_invalid_request_identifier_is_replaced(monkeypatch, tmp_path):
-    monkeypatch.setenv("COI_DB_PATH", str(tmp_path / "web-request-id.db"))
+    monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "web-request-id.db"))
 
     with TestClient(create_app()) as client:
         response = client.get("/health/live", headers={"X-Request-ID": "not-a-uuid"})
@@ -56,7 +60,7 @@ def test_invalid_request_identifier_is_replaced(monkeypatch, tmp_path):
 
 
 def test_untrusted_host_is_rejected(monkeypatch, tmp_path):
-    monkeypatch.setenv("COI_DB_PATH", str(tmp_path / "web-host.db"))
+    monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "web-host.db"))
     settings = WebSettings(
         environment="production",
         public_origin="https://coi.example.com",
@@ -70,7 +74,7 @@ def test_untrusted_host_is_rejected(monkeypatch, tmp_path):
 
 
 def test_production_responses_include_hsts(monkeypatch, tmp_path):
-    monkeypatch.setenv("COI_DB_PATH", str(tmp_path / "web-hsts.db"))
+    monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "web-hsts.db"))
     settings = WebSettings(
         environment="production",
         public_origin="https://coi.example.com",
@@ -82,6 +86,59 @@ def test_production_responses_include_hsts(monkeypatch, tmp_path):
 
     assert response.status_code == 200
     assert response.headers["Strict-Transport-Security"].startswith("max-age=31536000")
+
+
+def test_persistent_session_resolves_context_and_enforces_csrf(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-session-middleware.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    with UnitOfWork(engine) as uow:
+        user = AppUser(email="operator@example.com", role="operator", status="approved")
+        uow.session.add(user)
+        uow.session.flush()
+        user_id = int(user.id)
+        created = WebSessionService(uow.session).create(user_id)
+        uow.commit()
+
+    app = create_app()
+
+    @app.post("/test/mutation")
+    def mutation(request: Request):
+        return {"user_id": request.state.context.user_id}
+
+    with TestClient(app) as client:
+        client.cookies.set("coi_session", created.raw_token)
+        missing = client.post("/test/mutation")
+        cross_origin = client.post(
+            "/test/mutation",
+            headers={
+                "X-CSRF-Token": created.csrf_token,
+                "Origin": "https://attacker.example",
+            },
+        )
+        accepted = client.post(
+            "/test/mutation",
+            headers={"X-CSRF-Token": created.csrf_token},
+        )
+
+    assert missing.status_code == 403
+    assert missing.json()["error_code"] == "csrf.invalid"
+    assert cross_origin.status_code == 403
+    assert cross_origin.json()["error_code"] == "csrf.invalid_origin"
+    assert accepted.status_code == 200
+    assert accepted.json() == {"user_id": user_id}
+
+
+def test_invalid_session_cookie_is_cleared(monkeypatch, tmp_path):
+    monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "web-invalid-session.db"))
+
+    with TestClient(create_app()) as client:
+        client.cookies.set("coi_session", "invalid-session-token")
+        response = client.get("/health/live")
+
+    assert response.status_code == 200
+    assert "coi_session=" in response.headers["set-cookie"]
+    assert "Max-Age=0" in response.headers["set-cookie"]
 
 
 def test_production_origin_must_use_https():
