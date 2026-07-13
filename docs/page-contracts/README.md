@@ -1,14 +1,14 @@
 # Page contracts
 
-Canonical product and API-trace contracts for migrating the TNI insurance document platform from its production Streamlit presentation to a separate React + TypeScript + Vite frontend.
+Canonical product and HTTP-trace contracts for migrating the TNI insurance document platform from its production Streamlit presentation to the in-repository FastAPI, Jinja2, and HTMX frontend.
 
-**Baseline inspected:** `coi-app-tni` `main` at `4420caf` on 2026-07-12. The source application remains live; re-baseline affected contracts whenever its page behavior or application-service boundaries change.
+**Baseline inspected:** `coi-app-tni` `main` at `4420caf` on 2026-07-12 and preserved in migration-branch commit `4f9c055`. On 2026-07-13, technology-specific wording was revised for FastAPI/Jinja/HTMX without changing the protected Streamlit behavior. The source application remains live; re-baseline affected contracts whenever its page behavior or application-service boundaries change.
 
 ## Contract policy
 
 - `coi-app-tni` remains authoritative for business rules and current behavior. Source references in these contracts are snapshots, not copied implementation.
-- A parity baseline protects user outcomes, validation, permissions, audit, and data integrity. React improvements are labeled separately.
-- API entries describe required `/api/v1` capabilities. Exact OpenAPI schemas are designed with the backend slice, not invented here.
+- A parity baseline protects user outcomes, validation, permissions, audit, and data integrity. Intentional server-rendered UX improvements are labeled separately.
+- Backend entries describe required full-page routes, HTMX fragments, form actions, jobs, artifacts, and machine APIs by purpose. Exact request/response schemas are designed with each implementation slice, not invented here.
 - Visual sections define hierarchy, information, states, and responsive behavior. Final visual language requires a later concept and design-system approval pass.
 - Each contract is **Baselined** against the backend and awaits product approval. Approval changes status to **Approved**; a shipped, verified slice becomes **Implemented**.
 
@@ -98,7 +98,7 @@ Every current Streamlit view module is assigned below. Package markers are mappe
 
 ## Cross-contract decisions
 
-- Route names are conceptual until React Router and FastAPI route inventories are approved; capabilities use `/api/v1` as the stable namespace.
+- Route names are conceptual until the FastAPI route inventory is approved. Product HTML uses stable canonical routes for full-page and HTMX responses; `/api/v1` is reserved for integrations and machine clients where HTML is inappropriate.
 - Desktop data tables remain tables. Mobile may use a constrained record detail/summary pattern, but must not hide required fields or actions.
 - Long-running extraction, backup, provider sync, and document generation must expose explicit progress/status and safe retry semantics rather than blocking the browser request.
 - Destructive and externally visible actions require explicit confirmation, idempotency where applicable, and an auditable result.
@@ -108,8 +108,8 @@ Every current Streamlit view module is assigned below. Package markers are mappe
 These could not be derived safely from current Streamlit behavior and are intentionally deferred:
 
 - Approved visual concepts, design tokens, typography, icon system, density, and exact responsive breakpoints.
-- Final React route inventory and whether complex detail/edit surfaces use pages, drawers, or both.
-- FastAPI session/cookie and CSRF design, OAuth return-context encoding, and recent-auth requirements.
-- Long-running job transport (polling, SSE, or websocket), cancellation semantics, and client draft retention duration.
+- Final FastAPI route inventory and whether complex detail/edit surfaces use pages, dialogs, or both.
+- FastAPI session/cookie and CSRF design details, OAuth return-context encoding, and recent-auth requirements.
+- Long-running job polling and cancellation semantics, plus server-draft retention duration.
 - PDF/backup artifact storage, expiration, encryption, object-storage provider, and production restore guarantees.
 - The supported mobile editing depth for dense extraction, policy, and COI workspaces; mobile read/status access is required.

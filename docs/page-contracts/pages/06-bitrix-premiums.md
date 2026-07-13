@@ -18,7 +18,7 @@ Preview Bitrix premium matches, review eligibility/status, export the preview, a
 
 Support configured or admin-supplied webhook source, status filter, sold/AOR versus all-stage fetch, changed-only versus all-premium preview, configuration guidance, preview table, CSV export, confirmation-gated apply, latest auto-sync summary, scheduler configuration state, and manual Sync now. Protected manual/extraction premiums remain protected according to backend rules.
 
-## React UX improvements
+## Server-rendered UX improvements
 
 Separate provider configuration status, preview criteria, match results, and sync history. Treat fetch/apply/sync as tracked operations with timestamps, counts, retryable failures, and explicit stale-preview invalidation before apply.
 
@@ -48,7 +48,7 @@ Unconfigured, ready, fetching, preview empty/loaded/stale/failed, confirmation r
 
 Display Bitrix deal/policy identifiers, stages, premium values, match status/reason, eligibility, source protection, and run summaries. Backend owns policy-number normalization, matching, premium source protection, transactionality, and job reconciliation. Paginate large previews.
 
-## Backend and API trace
+## Backend and HTTP trace
 
 - Services/adapters: Bitrix client, `AppRuntime.bitrix_premium_import()`, `AppRuntime.bitrix_sync()`.
 - Capabilities: configuration/health; create/read preview; export; confirm/apply by stable preview id; latest/list/start sync run.

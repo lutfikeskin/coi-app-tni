@@ -1,8 +1,8 @@
 # Handoff — June 2026 (COI app platform & strategy)
 
-> **Superseded (2026-07-12):** HTMX/Flask UI migration is **retired**. Active frontend strategy is **React + TypeScript + Vite** in a separate repo; this repo stays Streamlit production on `main`. See [`docs/FRONTEND_STRATEGY.md`](FRONTEND_STRATEGY.md). Sections below that reference HTMX/`webapp/` are **historical** only.
+> **Superseded:** This June 2026 handoff does not define the current frontend. The active strategy, approved on 2026-07-13, is a fresh FastAPI + Jinja + HTMX implementation on `feat/htmx-jinja-migration` while production remains on Streamlit `main`. See [`docs/FRONTEND_STRATEGY.md`](FRONTEND_STRATEGY.md). The `webapp/` code, branch instructions, commands, and architecture below are historical only and must not be merged or treated as the current design.
 
-Summary of planning and implementation from the June 2026 Cursor sessions. Use for Postgres/platform context; do **not** use for UI migration planning.
+Summary of planning and implementation from the June 2026 Cursor sessions. Use only for historical Postgres/platform context; do **not** use it for current UI migration implementation.
 
 **Current dev branch:** `feat/reefer-breakdown-coi` (Reefer Breakdown + Kimpho memo repairs; merge to `main` when ready)  
 **Production Gmail/COI branch:** `codex/google-oauth-gmail-drafts-latest`  
@@ -15,7 +15,7 @@ Summary of planning and implementation from the June 2026 Cursor sessions. Use f
 - `views/process_policies.py` decomposed: `process_policies_review.py`, `process_policies_endorsement.py` (main page 174 lines).
 - COI/Gmail views route correlation IDs and cache invalidation through `COIDeliveryService` / `AuthWorkflowService`.
 - Canonical helpers: `premium_values_differ` in Bitrix import; `utils/policy_number_utils.py` for matching vs master-key normalization.
-- Tests: 483 passed (`--ignore=tests/test_accuracy.py`); see [`docs/execplans/completed/thermo_remediation_2026-07-02.md`](docs/execplans/completed/thermo_remediation_2026-07-02.md).
+- Tests: 483 passed (`--ignore=tests/test_accuracy.py`); see [`docs/execplans/completed/thermo_remediation_2026-07-02.md`](execplans/completed/thermo_remediation_2026-07-02.md).
 
 ---
 

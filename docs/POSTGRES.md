@@ -2,7 +2,9 @@
 
 ## When to do this
 
-After production hosting is stable. Do **not** combine this with a major schema redesign or a large UI migration. Streamlit Cloud continues on SQLite until an explicit cutover decision. The next UI is React + TypeScript + Vite (separate repo) — see [`FRONTEND_STRATEGY.md`](FRONTEND_STRATEGY.md).
+PostgreSQL development and integration testing proceed alongside the FastAPI/Jinja/HTMX migration, but production database cutover remains a separately rehearsed operation. Streamlit continues on SQLite until the database cutover gate is approved. Before the first new-web **write** workflow reaches production, Streamlit and FastAPI must share the same managed PostgreSQL database so workflow rollback can switch presentation layers without losing current data. See [`FRONTEND_STRATEGY.md`](FRONTEND_STRATEGY.md).
+
+Do not combine the production database switch with a large schema redesign or a frontend workflow launch. Prepare and test schema, migration, reconciliation, backup, and rollback first; move Streamlit to PostgreSQL and soak it; then enable web writes in a later change.
 
 ## Local development
 
@@ -46,7 +48,9 @@ When `DATABASE_URL` is unset, the app uses `insurance_data.db` (SQLite) as today
 
 ## Rollback
 
-Keep the SQLite file until Postgres has run cleanly for at least one week. To roll back, unset `DATABASE_URL` and restart against `insurance_data.db`.
+Keep the reconciled SQLite file and migration evidence until PostgreSQL has run cleanly for at least one business week. Before any production write reaches PostgreSQL, rollback may unset `DATABASE_URL` and restart Streamlit against `insurance_data.db` after verifying that no newer write would be lost.
+
+After Streamlit or FastAPI accepts a new production write in PostgreSQL, the old SQLite file is no longer a valid rollback target. From that point, workflow rollback means disabling the new web feature flag and routing users back to Streamlit while both presentations continue to use PostgreSQL. Database recovery uses managed PostgreSQL snapshots or point-in-time recovery, not the stale SQLite file.
 
 ## Notes
 

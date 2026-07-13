@@ -18,7 +18,7 @@ Find the correct policy efficiently and return a stable selection to Dashboard, 
 
 Support normalized search by policy/customer/carrier context, bounded suggestions, active/recency ordering, duplicate policy-number disambiguation using stable ids and supporting labels, result counts/captions, initial selected policy, and no-result behavior.
 
-## React UX improvements
+## Server-rendered UX improvements
 
 Use a debounced accessible combobox for compact selection and a URL-backed server search for full Database results. Show enough context—policy number, customer, carrier, term/status—to distinguish records without overloading each option.
 
@@ -47,7 +47,7 @@ Idle, typing/debouncing, loading, results, empty, error, selected, and stale sel
 
 Display stable id only as non-prominent disambiguation when necessary plus normalized policy number, customer, carrier/underwriter, type, term, and status. Backend owns matching, recency, eligibility, and sorting. Page size is bounded; no full portfolio client download.
 
-## Backend and API trace
+## Backend and HTTP trace
 
 - Services: policy search/query/portfolio capabilities.
 - Capabilities: paginated policy search with scope/status and stable suggestions; summary/detail by id.

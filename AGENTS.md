@@ -1,6 +1,6 @@
 # Insurance Document Platform — Agent Guide
 
-Agent context for Codex/Cursor. **Active branch:** `main` (Reefer Breakdown COI + GEICO memorandum extraction repairs merged; Thermos production hardening in progress).
+Agent context for Codex/Cursor. **Production branch:** `main`. **Active frontend-migration branch:** `feat/htmx-jinja-migration`. Production continues to deploy from `main`; unfinished migration work must not alter that deployment.
 
 This file holds **constraints, blast-radius dependencies, and verification**. Domain detail lives in linked docs — read those before large changes.
 
@@ -16,8 +16,9 @@ This file holds **constraints, blast-radius dependencies, and verification**. Do
 | Extraction pipeline, caching, canonical limits | [`docs/EXTRACTION.md`](docs/EXTRACTION.md) |
 | Schema, audit, coverage, Gmail drafts, NAIC/VIN | [`docs/DATABASE.md`](docs/DATABASE.md) |
 | Phased roadmap and backfill checklists | [`docs/TODO.md`](docs/TODO.md) |
-| React frontend strategy, production vs next UI | [`docs/FRONTEND_STRATEGY.md`](docs/FRONTEND_STRATEGY.md) |
-| Postgres strategy, June 2026 session handoff (HTMX sections superseded) | [`docs/HANDOFF_2026-06.md`](docs/HANDOFF_2026-06.md) |
+| FastAPI/Jinja/HTMX migration strategy and production continuity | [`docs/FRONTEND_STRATEGY.md`](docs/FRONTEND_STRATEGY.md) |
+| Web architecture, security, and operations | [`docs/WEB_ARCHITECTURE.md`](docs/WEB_ARCHITECTURE.md), [`docs/SECURITY.md`](docs/SECURITY.md), [`docs/RUNBOOK_WEB.md`](docs/RUNBOOK_WEB.md) |
+| Historical June 2026 handoff (superseded; do not merge its webapp) | [`docs/HANDOFF_2026-06.md`](docs/HANDOFF_2026-06.md) |
 | Kimpho memo extraction completeness (living) | [`docs/execplans/kimpho_memo_extraction_completeness.md`](docs/execplans/kimpho_memo_extraction_completeness.md) |
 | Review screen memo coverage integrity (living) | [`docs/execplans/review_screen_memo_coverage_integrity.md`](docs/execplans/review_screen_memo_coverage_integrity.md) |
 | Extraction enterprise hardening (living) | [`docs/execplans/extraction_enterprise_hardening.md`](docs/execplans/extraction_enterprise_hardening.md) |
@@ -39,7 +40,7 @@ This file holds **constraints, blast-radius dependencies, and verification**. Do
 | Code quality review (June 2026) | [`docs/CODE_QUALITY_REVIEW_2026-06-26.md`](docs/CODE_QUALITY_REVIEW_2026-06-26.md) |
 | ExecPlan authoring format | [`.agent/PLANS.md`](.agent/PLANS.md) |
 
-**Other branches (not checked out):** `main` (canonical production line), `codex/google-oauth-gmail-drafts-latest` (archived Gmail/COI reference), `feat/batch-upload-ux`. **Deprecated (HTMX — do not merge):** `feat/htmx-parity`, `codex/htmx-ui-polish`, `coi-app-tni-htmx`.
+**Branch policy:** `main` is the canonical production line. `feat/htmx-jinja-migration` is the approved migration line. Historical branches `feat/htmx-parity`, `codex/htmx-ui-polish`, and `coi-app-tni-htmx` remain deprecated and must not be merged; the current migration is a fresh implementation against current services and contracts.
 
 ---
 
@@ -67,7 +68,7 @@ This file holds **constraints, blast-radius dependencies, and verification**. Do
 
 ## Hard constraints
 
-- **Stack:** Streamlit + SQLite (PostgreSQL planned) + SQLAlchemy + **Gemini 3.1 Flash-Lite** for routing/extraction (`modules/extraction/gemini_transport.py`: `ROUTING_MODEL` / `EXTRACTION_MODEL`)
+- **Stack:** Production is Streamlit + SQLite today; migration target is FastAPI + Jinja2 + HTMX with shared PostgreSQL before web writes, Celery/Redis workers, private object storage, SQLAlchemy, and **Gemini 3.1 Flash-Lite** for routing/extraction (`modules/extraction/gemini_transport.py`: `ROUTING_MODEL` / `EXTRACTION_MODEL`)
 - **Extraction:** One-shot `GeminiExtractionPipeline` in `pipeline.py` — preserve architecture; see [`docs/EXTRACTION.md`](docs/EXTRACTION.md)
 - **Canonical limits:** When `coverages[]` is non-empty, integer coverage rows + `limit_structure` are authoritative; flat `policy.*` limit display is derived in assembly (`core/extraction_canonical.py`, `core/policy_limits.py`) — do not goldens/compare raw LLM limit strings independently
 - **Data integrity:** Extract only what is present; null for absent fields; never invent data
@@ -76,10 +77,14 @@ This file holds **constraints, blast-radius dependencies, and verification**. Do
 - **Token efficiency** is a hard constraint, not optional
 - **Cache invalidation:** Prompt/schema/assembly canonicalization changes auto-bump `cache_version.py` (do not duplicate hash logic). Local cache: `.cache/extraction_cache/`; Gemini context cache: `gemini_transport.py`
 - **Secrets/runtime data:** Never commit `.streamlit/secrets.toml`, local SQLite DBs, logs, extraction cache, generated COI PDFs, OAuth tokens, or API keys; Gmail credentials are excluded from downloadable backups
-- **Production continuity:** Keep the Streamlit + SQLite app usable for CCM teams on `main`; new UI is React + TypeScript + Vite in a separate frontend repo — see [`docs/FRONTEND_STRATEGY.md`](docs/FRONTEND_STRATEGY.md)
+- **Production continuity:** Keep the Streamlit + SQLite app usable for CCM teams on `main`; build FastAPI/Jinja/HTMX only on the migration line and cut over one approved workflow at a time — see [`docs/FRONTEND_STRATEGY.md`](docs/FRONTEND_STRATEGY.md)
+- **Branch isolation:** Do not push migration commits directly to `main` or repoint the production deployment. Hosted migration previews require a separate staging service and hostname.
 - **Backfill gate:** Finish and verify legacy coverage/vehicle/NAIC backfill before production Postgres/schema migration work; see [`docs/TODO.md`](docs/TODO.md) §1 and [`docs/DATABASE.md`](docs/DATABASE.md) deploy order
-- **Service boundaries:** Keep business logic in `core/application/*` and shared services — Streamlit views call `AppRuntime` factories; do not re-grow monolithic `core/services.py` or put provider logic in views
+- **Service boundaries:** Keep business logic in `core/application/*` and shared services — Streamlit views and FastAPI routes call `AppRuntime` factories; Jinja presenters format DTOs only; do not re-grow monolithic `core/services.py` or put provider logic in presentation code
 - **View adapters:** `views/*.py` and `app.py` must not construct `AuditService`, `TelemetryService`, `PolicyService`, or related backend services directly, and must not call `log_event()` — route audit/telemetry through application services (`coi_delivery`, `extraction_runs`, `portfolio`, etc.); enforced by AST tests in `tests/test_architecture_boundaries.py`
+- **Web adapters:** `web/routes/*`, `web/templates/*`, `web/presenters/*`, and browser JavaScript must not own insurance rules, authorization truth, transactions, provider calls, artifact paths, or secrets. Full-page and HTMX requests use the same canonical route and backend service.
+- **Minimal JavaScript:** Vendor HTMX and PDF.js locally. First-party JavaScript is limited to HTMX CSRF headers, focus/live-region behavior, narrowly scoped dirty-leave warnings, and PDF.js startup. Do not add a client state store or duplicate backend validation.
+- **HTTP security:** All mutations require server authorization, CSRF, typed validation, safe errors, and idempotency where applicable. UUID secrecy is not authorization; jobs, artifacts, and provider operations require actor/resource checks.
 - **Integrations:** Add Bitrix/EZLynx/IVANS-style work through adapters, idempotent job records, audit events, and review screens; do not put provider logic directly in views
 - **Noop re-extraction:** Exact duplicate matches link the existing `ExtractionRun` only — no `PolicyHistory`, `Document`, or `ExtractedField` rows; see [`docs/execplans/re_extraction_diff_integrity.md`](docs/execplans/re_extraction_diff_integrity.md)
 - **Application promotion:** Application-sourced policies stay pending until explicit bound-evidence promotion via `PolicyReviewService.promote_application_to_active`

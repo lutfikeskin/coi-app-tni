@@ -12,7 +12,7 @@
 
 ## Goal and boundaries
 
-Manage pending users, extraction API configuration status, daily usage controls, retention operations, and local backup/restore. The React frontend never stores backend secrets or performs database import logic.
+Manage pending users, extraction API configuration status, daily usage controls, retention operations, and portable backup/restore. The web presentation never stores backend secrets or performs database import logic.
 
 ## Parity baseline
 
@@ -22,7 +22,7 @@ Manage pending users, extraction API configuration status, daily usage controls,
 - Reset daily usage meter; purge telemetry/audit older than configured retention periods.
 - Prepare/download/cancel unified backup, import uploaded backup/database, preview/confirm where required, surface warnings, and preserve backup exclusions such as Gmail credentials.
 
-## React UX improvements
+## Server-rendered UX improvements
 
 Use a dedicated settings route with sections and explicit high-risk action confirmation, recent operation status, and re-authentication where appropriate. Represent API key as configured/not configured rather than prefilled secret text. Treat backup preparation/import and purges as tracked operations.
 
@@ -53,7 +53,7 @@ Section loading/errors are independent. Mutations use confirming, running, succe
 
 Display users/roles/status, configuration flags, usage summary, retention values, backup metadata, import preview/result counts. Collect new secret value only transiently and backup upload bytes through secure transport. Backend owns approval, encryption/config storage, retention rules, export sanitization, import validation, migrations, and post-import reconciliation.
 
-## Backend and API trace
+## Backend and HTTP trace
 
 - Services: `AppRuntime.admin()`, `AppRuntime.backup()`, auth workflow as needed.
 - Capabilities: list/approve/deny users; configuration status/update; usage read/reset; retention operation; backup prepare/status/download/cancel; import validate/preview/confirm/status.

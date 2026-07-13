@@ -11,7 +11,7 @@ This document describes the decomposed extraction pipeline under `modules/extrac
 | `core.extraction_service.ExtractionService.process_pdf` | Streamlit UI and integration callers with an injected SQLAlchemy session |
 | `modules.extraction.process_pdf` | Tests, scripts, and backward-compatible callers (creates a short-lived session when none is passed) |
 
-`ExtractionService` is intentionally thin: it forwards to `process_pdf` with an injected session so Streamlit and future Flask routes share one boundary without duplicating orchestration logic.
+`ExtractionService` is intentionally thin: it forwards to `process_pdf` with an injected session so Streamlit, FastAPI routes, and background workers share one boundary without duplicating orchestration logic.
 
 Both return `(data, usage_metadata, error_message)`.
 

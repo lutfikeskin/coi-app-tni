@@ -18,7 +18,7 @@ Convert a selected policy and user-reviewed certificate choices into correct sin
 
 Single/bulk mode; policy-derived resets; insured/operations/holder/coverage/vehicle configuration; holder-specific operations; blocking validation and warnings; PDF generation/preview/download; ZIP bulk output; compose fallback; prepared Gmail operations; explicit confirmation; one Gmail client per batch; per-holder success/failure; ambiguous-result reconciliation; retention cleanup.
 
-## React UX improvements
+## Server-rendered UX improvements
 
 Provide continuously visible validation, draft-safe policy/mode changes, deterministic step completion, server artifact status, and a delivery center with per-holder retry/reconciliation. Keep bulk shared versus holder-specific values explicit.
 
@@ -49,7 +49,7 @@ Draft clean/dirty; validation unknown/valid/warning/invalid; artifact none/gener
 
 Display/collect composition concepts listed in PC-05, generated artifact metadata, and delivery recipient/result data. Backend owns holder lookup, validation, payload construction, coverage/limit projection, PDF bytes, filenames, operation confirmation hash, Gmail behavior, and retention.
 
-## Backend and API trace
+## Backend and HTTP trace
 
 - Services: COI workflow, delivery, draft operations, Gmail credentials, backup/artifact support as currently composed.
 - Capabilities: validate composition; create/read/regenerate artifact; secure preview/download; prepare/confirm/status/reconcile/retry delivery batch.

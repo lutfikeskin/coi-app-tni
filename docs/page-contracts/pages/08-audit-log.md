@@ -18,7 +18,7 @@ Allow administrators to find and export attributable user/business actions with 
 
 Admin-only access; filters for user, action, outcome, and object type; date/time context; 100-row pagination; table results; Previous/Next; and export with an audit event. Query/export failures must not expose sensitive metadata.
 
-## React UX improvements
+## Server-rendered UX improvements
 
 Use URL-backed filters/page, a date-range control, stable event detail disclosure, direct object links when authorized, and server-generated export jobs for large ranges. Keep the table dense and do not convert it to decorative cards.
 
@@ -47,7 +47,7 @@ Loading, empty, results, query error, stale page after deletion/retention, expor
 
 Display timestamp, actor, action, outcome, object type/id, and allowlisted metadata. Backend owns filtering, sanitization, retention, and export content. Validate filters against available options and paginate/sort server-side with deterministic ordering.
 
-## Backend and API trace
+## Backend and HTTP trace
 
 - Services: `AppRuntime.audit()` query/filter/export recording.
 - Capabilities: filter options; paginated audit query; sanitized event detail; prepared export/download.

@@ -18,7 +18,7 @@ Create a sanitized, downloadable backup and validate/restore an approved backup 
 
 Prepare file-backed unified backup, enforce size ceiling, expose metadata, download once/explicitly, clear/cancel prepared artifact, report missing database, upload supported backup/database, validate/import, show counts and up to bounded warnings, and audit export/import outcomes. Gmail credentials remain excluded.
 
-## React UX improvements
+## Server-rendered UX improvements
 
 Use tracked operations with preparation/import progress, artifact expiration, import preview, explicit restore confirmation, maintenance guidance, downloadable result report, and safe recovery instructions. Separate backup and restore visually.
 
@@ -48,7 +48,7 @@ Backup: idle, preparing, ready, downloading, cancelled, expired, failed. Restore
 
 Display artifact name/type/size/time/expiry/exclusions and import source/schema/count/warning/result metadata. Collect one bounded file. Backend owns bundle construction, sanitization, schema/version checks, deduplication, migration compatibility, transactions, post-import backfills/reconciliation, and filesystem cleanup.
 
-## Backend and API trace
+## Backend and HTTP trace
 
 - Services: `AppRuntime.backup()`, backup bundle and database import modules, admin operations.
 - Capabilities: prepare/status/download/cancel backup; upload/validate/preview/confirm/status import; result report.

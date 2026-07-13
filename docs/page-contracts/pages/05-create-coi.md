@@ -22,7 +22,7 @@ Create accurate single-holder or bulk certificates from an eligible policy, prev
 - Generate one or multiple PDFs, preview, download individual/bulk ZIP output, open compose fallback, or create Gmail drafts with confirmation and partial-result handling.
 - Surface Gmail connect/callback/disconnect state and preserve server-side credentials.
 
-## React UX improvements
+## Server-rendered UX improvements
 
 Use an explicit step/workspace model—policy, insured, certificate details, coverage/vehicles, holders, review/delivery—without forcing completion in a rigid wizard. Autosave only non-sensitive local draft state with clear provenance and provide side-by-side validation/preview on wide screens.
 
@@ -53,7 +53,7 @@ No selection, loading policy, ineligible/missing policy, clean/dirty form, valid
 
 Display/collect policy identity, insured name/address, operations descriptions, holder data, selected coverage/limit presentation, vehicles, certificate mode, and delivery recipients. Backend owns canonical COI payload, coverage derivation, GL rules, validation, holder data, PDF bytes, and Gmail operations. Do not persist generated PDFs or OAuth credentials in browser storage.
 
-## Backend and API trace
+## Backend and HTTP trace
 
 - Services: `AppRuntime.coi_workflow()`, `AppRuntime.coi_delivery()`, Gmail credential/draft operation services, portfolio/policy query.
 - Capabilities: policy COI summary; validate composition; generate/refresh artifact; download; prepare/confirm/reconcile single or batch Gmail operations.

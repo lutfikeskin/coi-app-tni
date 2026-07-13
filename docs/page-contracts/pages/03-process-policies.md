@@ -23,7 +23,7 @@ Create or update policies from uploaded insurance documents or manual entry whil
 - Application-sourced policies remain Pending; exact duplicate re-extraction must not create history/document/field rows.
 - Manual entry validates required identity/policy fields and saves through `PolicyReviewService`.
 
-## React UX improvements
+## Server-rendered UX improvements
 
 Model extraction as durable jobs with resumable queue state, per-file status, retry, cancellation, and explicit unsaved-change protection. Use a review workspace with stable sections and diff-first duplicate decisions rather than Streamlit rerun sequencing.
 
@@ -55,7 +55,7 @@ States include API missing, idle, drag validation, uploading, queued, extracting
 
 Display document metadata, extraction outcome/evidence, canonical policy/customer/carrier dates, coverage rows/limit structure, vehicles, drivers, interests, confidence, and duplicate diffs. Backend owns ontology, normalization, recency, application status, no-op semantics, and data integrity. Enforce PDF limits and server-side validation; absent source fields remain null/empty.
 
-## Backend and API trace
+## Backend and HTTP trace
 
 - Services: extraction service, `AppRuntime.extraction_runs()`, `AppRuntime.policy_review()`, policy query/persistence delegates and provenance services.
 - Capabilities: create/list/read/cancel/retry extraction jobs; fetch review payload/evidence; duplicate preview; relationship choices; validate/save/skip reviewed item; manual create.

@@ -22,7 +22,7 @@ Provide persistent identity, role-aware navigation, service status, Gmail connec
 - Show signed-in email, Gmail connection controls, Gemini availability, daily spend/calls/tokens, budget warning, recent usage, and logout.
 - Programmatic navigation from Dashboard/Database to edit or Create COI preserves the selected policy context.
 
-## React UX improvements
+## Server-rendered UX improvements
 
 - Use URL-backed routes, active navigation, breadcrumbs where useful, and a responsive drawer instead of session-state navigation requests.
 - Move detailed usage into a compact status popover while keeping warnings persistent and perceivable.
@@ -54,7 +54,7 @@ Skeleton only while session/role loads. Navigation remains usable when noncritic
 
 Display identity email, admin flag, destination list, Gmail status, Gemini configured state, usage totals/budget, and recent usage summary. Backend is authoritative for roles and usage. Never persist secrets, OAuth tokens, or API keys client-side.
 
-## Backend and API trace
+## Backend and HTTP trace
 
 - Services: current-session/auth workflow, `AppRuntime.usage()`, Gmail credential/auth workflow services.
 - Capabilities: current user/role, usage summary, Gmail status, logout; page capabilities live in their contracts.

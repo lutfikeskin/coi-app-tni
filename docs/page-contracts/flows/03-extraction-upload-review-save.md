@@ -18,7 +18,7 @@ Turn uploaded insurance PDFs into reviewed, correctly related policy records wit
 
 Validate/upload batches; show bounded parallel extraction status; friendly per-file errors; record extraction run lifecycle; retain successful results; review document/product classifications and multi-policy results; edit extracted scalars/collections with confidence/evidence; handle non-extractable skip, applications, endorsements, duplicate/no-op updates, renewal/replacement/same-customer relationships; save and advance queue.
 
-## React UX improvements
+## Server-rendered UX improvements
 
 Persist queue/job state server-side, permit refresh/resume, show document preview and field evidence beside review, centralize blocking errors/warnings, and expose a clear diff/relationship decision step. Avoid implicit rerun state and hidden action outcomes.
 
@@ -50,7 +50,7 @@ Define batch and item state machines separately. Batch: validating, queued/runni
 
 Display extraction run/document ids, stage/outcome/error class, document/product types, raw/canonical reviewed fields, per-field confidence/evidence, coverage rows/limits, vehicles/drivers/interests, match/diff/relationship choices. Backend owns all domain validation and exact duplicate invariants. Human corrections—not confidence or unchanged saves—feed quality truth.
 
-## Backend and API trace
+## Backend and HTTP trace
 
 - Services: extraction pipeline adapter, extraction runs, policy review/persistence, document provenance, corrections/quality, policy lifecycle/transactions.
 - Capabilities: batch/job creation and status; artifact/evidence review DTO; validate draft; duplicate/diff preview; save new/update/no-op/relationship/endorsement; skip/cancel/retry.

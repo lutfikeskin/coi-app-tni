@@ -22,7 +22,7 @@ Search, inspect, export, and maintain policy/customer records. Entry is navigati
 - Report selection, expiring-window choice, matching-policy export, size warning, generation, CSV/XLSX download, and export audit.
 - Edit details, coverages, vehicles, drivers, additional interests, and history timeline through one controlled flow.
 
-## React UX improvements
+## Server-rendered UX improvements
 
 Use URL-backed tabs, filters, pagination, selected record, and detail routes. Separate read-only policy detail from the edit drawer/page, require optimistic-concurrency handling, and make destructive confirmation explicit. Generate large reports as tracked jobs when synchronous generation is unsafe.
 
@@ -54,7 +54,7 @@ Each subroute defines initial/loading/empty/error/stale states. Filters and pagi
 
 Display policy/customer summaries, coverages, collections, relationships, history, report estimates, and export files. Backend owns search normalization, policy recency, identity resolution, coverage display derivation, deletion cleanup, and report content. Paginate all large lists; never fetch full portfolio for client filtering.
 
-## Backend and API trace
+## Backend and HTTP trace
 
 - Services: `AppRuntime.portfolio()`, `AppRuntime.identity()`, database reports and policy export services, policy update port.
 - Capabilities: policy/customer search and detail, relationships/history, update/delete, customer/entity update, report estimate/generate/download.

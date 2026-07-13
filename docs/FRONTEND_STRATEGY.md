@@ -1,100 +1,165 @@
-# Frontend strategy — React + TypeScript + Vite
+# Frontend strategy — FastAPI + Jinja + HTMX
 
-**Status (2026-07-12):** HTMX/Flask UI migration is **retired**. New product UI work happens in a separate **React + TypeScript + Vite** frontend. This repository (`coi-app-tni`) remains the **production Streamlit app** for CCM teams on `main`.
+**Status (2026-07-13):** FastAPI, Jinja2, and HTMX permanently supersede the former React + TypeScript + Vite roadmap. The migration is being developed on `feat/htmx-jinja-migration`. The production Streamlit deployment continues to track `main` and must remain usable until each workflow passes its contract and cutover gates.
 
 ---
 
-## Two-repo model
+## One-repository model
 
 | Layer | Repo / path | Role |
 |-------|-------------|------|
-| **Production (CCMs)** | This repo, branch `main` | Streamlit + SQLite on Streamlit Cloud — daily operations, no disruption |
-| **Next UI** | Separate React + TS + Vite project (TBD repo name) | New workflows, modern UX, consumes backend APIs |
-| **Shared backend** | This repo, `core/application/*` + `AppRuntime` | Business logic, persistence, extraction, COI, integrations — shared by Streamlit now and API later |
+| **Production during migration** | This repo, branch `main` | Existing Streamlit application used by CCM teams; no unfinished migration work is deployed here |
+| **Migration line** | This repo, branch `feat/htmx-jinja-migration` | FastAPI HTTP application, Jinja templates, HTMX fragments, workers, tests, and deployment definitions |
+| **Shared backend** | `core/application/*` + `core/platform/runtime.py` | Business rules, persistence, extraction, COI, integrations, audit, and telemetry used by both presentations |
+| **New web presentation** | `web/` | Thin routes, authorization, request validation, presenters, templates, static assets, and secure document streaming |
+| **Background execution** | `worker/` | Durable extraction, report, PDF/ZIP, Gmail, Bitrix, backup, retention, and reconciliation jobs |
 
-**One-line strategy:** *CCMs stay on Streamlit Cloud; build React + API in parallel; cut over workflows when parity and hosting are ready.*
+**One-line strategy:** *Keep Streamlit stable on `main`; build FastAPI + Jinja + HTMX on an isolated branch; move one approved workflow at a time; retire Streamlit only after complete parity and operational proof.*
 
----
+## Why this stack
 
-## What stays in this repo
+The product is form-heavy, table-heavy, and server-owned. Most authoritative behavior already lives in Python application services. A server-rendered frontend keeps validation, authorization, state transitions, and insurance rules close to those services without introducing a second application state model.
 
-- Streamlit views (`views/*`, `app.py`) — production UI until each workflow is replaced
-- Domain services (`core/application/*`) — the stable boundary for any future API
-- Extraction pipeline, database models, Alembic, integrations (Bitrix, etc.)
-- Postgres prep (`core/db_config.py`, `docs/POSTGRES.md`) — independent of UI choice
+FastAPI supplies the HTTP and dependency boundary. Jinja2 renders complete HTML. HTMX progressively replaces selected regions using the same canonical routes. Native navigation and form submission remain the baseline. The only substantial browser dependency beyond HTMX is a pinned PDF.js viewer for consistent memorandum and generated-COI preview.
 
-## What does **not** continue here
-
-- Flask + Jinja + HTMX (`webapp/`) — abandoned; local branches may still exist but are not maintained
-- HTMX parity checklists, partial-page Jinja fragments, or `scripts/run_webapp.py`
-- Planning that assumes server-rendered HTMX as the next UI
+This is not a revival or merge of the retired June HTMX branches. Those branches predate the current `AppRuntime`, service boundaries, page contracts, provenance guarantees, backup hardening, and security requirements. Reuse current backend services and contracts; do not copy old product routes or templates.
 
 ---
 
-## Backend API direction (for the React app)
+## What stays authoritative
 
-The React frontend should call **HTTP APIs backed by existing application services**, not duplicate business logic.
+- `app.py` and `views/*` remain the production parity reference until their workflows are cut over.
+- `core/platform/runtime.py` remains the service composition boundary.
+- `core/application/*` owns use cases and must not import FastAPI, Jinja, HTMX, or Streamlit.
+- Coverage ontology, canonical limits, recency, duplicate/no-op behavior, identity, policy relationships, COI payload construction, extraction provenance, audit sanitization, and backup rules remain backend-owned.
+- SQLAlchemy models and Alembic remain the persistence contract. Existing migrations are immutable.
+- `docs/page-contracts/` remains the behavioral cutover authority.
 
-Recommended shape (implement incrementally):
+## New application boundaries
 
-1. **API layer** — FastAPI or Flask-RESTX (or similar) in this repo or a thin `api/` package, wired through `AppRuntime` factories
-2. **Auth** — session/JWT aligned with current Google OAuth or password dev flow; Gmail OAuth remains server-side
-3. **First vertical slices** (read-only first):
-   - Policy search / portfolio list
-   - Policy detail + coverages
-   - Audit / telemetry (admin)
-4. **Then write flows:** review queue, COI generation, settings/backup (admin)
+Create the web application in this repository:
 
-Each slice should:
+- `web/app.py` — application factory, middleware, route registration, lifespan, and health endpoints.
+- `web/security/` — opaque server sessions, CSRF, capability authorization, safe redirects, rate limiting, trusted hosts/proxies, and security headers.
+- `web/routes/` — thin full-page and HTMX handlers grouped by workflow.
+- `web/dto/` — Pydantic request/form models and mappings into application commands.
+- `web/presenters/` — conversion of application DTOs into template view models; formatting only, never insurance decisions.
+- `web/templates/` — Jinja pages, fragments, errors, and macros with autoescape enabled.
+- `web/static/css/` — semantic design tokens and accessible component/layout styles.
+- `web/static/js/app.js` — HTMX CSRF, focus restoration, and live announcements only.
+- `web/static/js/pdf-viewer.js` and `web/static/vendor/pdfjs/` — isolated PDF preview.
+- `worker/` — Celery configuration, tasks, schedules, outbox dispatch, and reconciliation.
 
-- Call the same `core/application/*` services Streamlit uses today
-- Include pytest coverage for API handlers + existing service tests
-- Leave Streamlit paths unchanged until that workflow is explicitly cut over
-
----
-
-## Postgres and hosting
-
-- **Streamlit Cloud:** SQLite until an explicit production cutover decision
-- **React app hosting:** separate deploy (Vite static + API server, or SSR if added later)
-- **Postgres:** dev/staging for API/React work; do not block CCM Streamlit on Postgres migration
-
-See [`docs/POSTGRES.md`](POSTGRES.md) and [`docs/TODO.md`](TODO.md) §5–7.
+HTML is the primary product contract. Full-page and HTMX requests use the same stable route; `HX-Request` selects a full page or fragment response. Use `/api/v1` only for integrations, webhooks, or machine clients where HTML is inappropriate.
 
 ---
 
-## Local development (this repo — Streamlit production path)
+## Production security baseline
 
-Unchanged for CCM parity work:
+No workflow is production-ready until the HTTP layer includes:
 
-```powershell
-cd C:\Users\Lutfy\Projects\coi-app-tni
-$env:APP_PASSWORD = "123"
-.\.venv\Scripts\python.exe -m streamlit run app.py
-```
+- Google OIDC application login with exact redirect allowlists, PKCE, one-time expiring state, safe internal returns, and verified identity.
+- PostgreSQL-backed opaque sessions with secure `__Host-` cookies, rotation, revocation, idle/absolute expiry, and recent-auth state.
+- Synchronizer-token CSRF protection for every state-changing request, including HTMX requests.
+- Server-side capability checks at both route and application-service boundaries. Hidden navigation is never authorization.
+- Optimistic concurrency and idempotency for writes, destructive actions, provider operations, generation, and delivery.
+- Strict Jinja autoescaping, no dynamic user/provider content marked safe, and a CSP without `unsafe-inline` or `unsafe-eval`.
+- Rate limits for authentication and sensitive operations.
+- Authorized opaque job and artifact identifiers; UUID secrecy alone is not access control.
+- Bounded, streamed, quarantined, validated, and malware-scanned uploads.
+- Redacted structured errors and logs with correlation IDs.
+- Recent authentication for privilege, secret, retention, backup, and restore operations.
 
-React app: follow the separate frontend repo README when it exists.
-
----
-
-## Deprecated HTMX branches (do not merge)
-
-These branches contain experimental HTMX work and are **not** part of the roadmap:
-
-- `feat/htmx-parity`
-- `codex/htmx-ui-polish`
-- `coi-app-tni-htmx`
-- `feat/pre-api-platform-roadmap` (partial scaffold; Postgres/deploy pieces may still be useful — HTMX `webapp/` is not)
-
-Safe to delete locally when no longer needed: `git branch -D feat/htmx-parity codex/htmx-ui-polish coi-app-tni-htmx`
-
-Historical June 2026 HTMX planning is archived in [`docs/HANDOFF_2026-06.md`](HANDOFF_2026-06.md) (marked superseded).
+See `docs/SECURITY.md` after Milestone 0 creates it.
 
 ---
 
-## Agent guardrails
+## Durable state and document handling
 
-- Do **not** add or revive `webapp/`, HTMX templates, or Flask page routes for product UI
-- Do **not** put business logic in React or Streamlit views — keep it in `core/application/*`
-- Prefer small API endpoints + existing services over rewriting workflows in the frontend repo
-- Keep Streamlit production-stable on every merge to `main`
+Do not replace `st.session_state` with large browser state or hidden form blobs.
+
+- Read filters, sorting, pagination, selected resources, and active sections belong in stable URLs.
+- Editable, refresh-sensitive workflows use owner-scoped, versioned server drafts with expiry.
+- Extraction, reports, PDF/ZIP generation, Gmail batches, Bitrix sync, backup, restore, and reconciliation use durable PostgreSQL job records.
+- Celery and Redis dispatch work, but PostgreSQL remains the source of truth through a transactional outbox.
+- Uploads and generated documents live in private S3-compatible storage and are referenced by authorized expiring artifact records.
+- PDF.js requests same-origin range-capable artifact routes. Object-store keys and filesystem paths never enter HTML.
+- Job progress uses small HTMX polling fragments and stops polling at terminal status.
+
+---
+
+## Migration waves
+
+The page-contract waves remain the implementation and cutover order:
+
+1. **Wave 0 — foundation:** authentication, pending/denied access, secure sessions, shell, navigation, permissions, Gmail connection, shared errors, and accessible design-system primitives.
+2. **Wave 1 — read-only:** Dashboard, policy search/detail, Database policy/customer/report views, Telemetry, and Audit Log.
+3. **Wave 2 — controlled writes:** policy edit/history/deletion, customer identity actions, and Bitrix preview/apply/sync.
+4. **Wave 3 — extraction:** secure upload, durable jobs, review drafts, duplicate and relationship decisions, save, skip, retry, and recovery.
+5. **Wave 4 — COI:** single/bulk composition, PDF/ZIP jobs, authorized preview/download, Gmail preparation, confirmation, reconciliation, and results.
+6. **Wave 5 — administration:** users, write-only secret controls, usage, retention, portable application export/import, and restore safeguards.
+
+A workflow may move only when all of the following are true:
+
+1. Its page and flow contracts are `Approved`.
+2. Backend DTOs, authorization, transaction ownership, and error behavior are complete.
+3. Full-page and HTMX behavior are complete.
+4. Unit, integration, browser, accessibility, authorization, CSRF, IDOR, conflict, and rollback tests pass.
+5. Metrics, logs, alerts, and an operations runbook exist.
+6. Operator parity validation is recorded.
+7. A per-workflow feature flag and rollback path are tested.
+8. The equivalent Streamlit mutation becomes read-only or unavailable at cutover.
+9. The production soak has no unresolved severity-one or severity-two defects.
+10. The contract is marked `Implemented` with evidence.
+
+---
+
+## PostgreSQL and hosting
+
+Development may begin before production cutover, but the first production write workflow cannot move until both Streamlit and FastAPI use the same managed PostgreSQL database. The required sequence is:
+
+1. Reconcile and back up SQLite.
+2. Migrate to managed PostgreSQL.
+3. Run Streamlit against PostgreSQL.
+4. Pass deterministic tests and production smoke tests.
+5. Soak for at least one business week.
+6. Complete database and object-storage recovery drills.
+7. Enable web mutations one workflow at a time.
+
+The default hosted topology is Railway Pro for the FastAPI web service, Celery workers, singleton scheduler, managed PostgreSQL, and managed Redis, plus a private S3-compatible object store and malware-scanning service. Production continues to track `main`. Any migration preview uses a separate staging service and hostname bound to `feat/htmx-jinja-migration`; do not repoint the production service.
+
+See `docs/POSTGRES.md` and `docs/RUNBOOK_WEB.md`.
+
+---
+
+## Minimal JavaScript policy
+
+Allowed first-party JavaScript is narrowly scoped:
+
+- HTMX itself, vendored and pinned.
+- CSRF-header injection for HTMX requests.
+- Focus restoration and accessible live-region announcements after swaps.
+- A dirty-leave warning for the small gap between browser edits and the last server draft.
+- PDF.js bootstrap for document preview.
+
+Do not introduce React, Vue, Svelte, a JavaScript state store, client-side insurance validation, browser-persisted PDFs, runtime CDN dependencies, or a mandatory frontend build pipeline. Prefer native HTML controls, CSS, URL state, server drafts, and backend validation.
+
+---
+
+## Branch and deployment guardrails
+
+- Perform migration work on `feat/htmx-jinja-migration` or reviewed child branches that merge into it.
+- Never push migration commits directly to `main`.
+- Keep `main` production-stable and continue accepting unrelated production fixes.
+- Integrate current `main` changes into the migration branch regularly and rerun the full deterministic suite.
+- Do not alter the production deployment branch, hostname, database, or secrets for a staging preview.
+- Do not merge retired HTMX branches. Historical code may be inspected only to understand past attempts.
+- Do not retire or delete Streamlit code in the same change that launches a replacement workflow.
+
+---
+
+## Verification expectations
+
+Every migrated slice must include service tests, HTTP tests, PostgreSQL integration tests for writes, Playwright browser tests, automated accessibility checks, and an operator walkthrough. Before cutover, run the complete deterministic suite and the affected end-to-end workflow. Run the protected extraction accuracy suite only when extraction behavior changes rather than transport or presentation.
+
+The migration is complete only when all page and flow contracts are `Implemented`, no production-only Streamlit path remains, final data and audit reconciliation passes, recovery has been exercised by someone other than the implementer, and Streamlit retirement is performed as a separate cleanup phase.

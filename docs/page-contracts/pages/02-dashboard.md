@@ -18,7 +18,7 @@ Give staff an immediate view of portfolio health and fast access to a policy. En
 
 Show total/active/expiring policy metrics, expiration groups (within 30 days and 31–60 days), portfolio analytics, recent activity, and policy quick lookup. Selected policies can open editing or Create COI. Empty data and query failures must be explicit.
 
-## React UX improvements
+## Server-rendered UX improvements
 
 Use independently loading regions, direct links to filtered Database views, stable URL-backed quick lookup, and clearer urgency ordering. Do not turn dense policy lists into decorative metric cards or invent unsupported analytics.
 
@@ -47,7 +47,7 @@ Use section skeletons for initial loading, section-level retries for recoverable
 
 Display aggregate counts, expiration buckets, analytics DTOs, recent activity, and policy suggestion summaries. Search matching, active status, and recency remain backend-defined. Lists must be bounded/paginated; dates show a consistent business timezone.
 
-## Backend and API trace
+## Backend and HTTP trace
 
 - Services: `AppRuntime.portfolio()` dashboard composition and policy lookup capabilities.
 - Capabilities: dashboard summary, expiration list/filter, recent activity, policy suggestions, policy summary by stable id.

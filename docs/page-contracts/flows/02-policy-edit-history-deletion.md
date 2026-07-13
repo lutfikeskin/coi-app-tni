@@ -12,13 +12,13 @@
 
 ## Goal and boundaries
 
-Safely edit policy details and collections, inspect history, and delete a policy with understood impact. The flow does not recalculate canonical coverage/limits, collection signatures, history diffs, recency, or customer cleanup in React.
+Safely edit policy details and collections, inspect history, and delete a policy with understood impact. The presentation layer does not recalculate canonical coverage/limits, collection signatures, history diffs, recency, or customer cleanup.
 
 ## Parity baseline
 
 Edit Details, Coverages, Vehicles, Drivers, Additional Interests, and Changes Timeline. Save through backend services with normalization and history. Show related data and user-visible diffs. Delete only through a danger-zone confirmation and return cleanup/result information.
 
-## React UX improvements
+## Server-rendered UX improvements
 
 Separate read and edit modes, use conflict-safe version tokens, preserve a draft through recoverable failures, provide a review-changes step for material mutations, and use a dedicated history panel/page instead of nested expanders.
 
@@ -48,7 +48,7 @@ Read loading/error/stale; edit clean/dirty/validating/invalid/saving/saved; no-o
 
 Collect policy scalar fields and coverage/vehicle/driver/interest collections. Backend owns normalization, NAIC/VIN/year/GVW rules, coverage ontology, GL projections, diff computation, history, recency, identity/customer cleanup, and permissions. Use stable row ids where available.
 
-## Backend and API trace
+## Backend and HTTP trace
 
 - Services: portfolio update/delete capabilities, policy review/normalization, history and collection comparison.
 - Capabilities: detail with version token; validate/update; computed change preview; paginated history; delete impact preview; confirmed delete.

@@ -18,7 +18,7 @@ Connect the signed-in application user to a server-managed Gmail authorization f
 
 Show configured/unconfigured and connected/disconnected/invalid state; build connect URL with protected state; process callback success/error; associate credential with current user; disconnect; surface invalid-grant recovery; keep Gmail credentials excluded from downloadable backups.
 
-## React UX improvements
+## Server-rendered UX improvements
 
 Use a dedicated callback/status route with return-to context, explicit account identity where safe, reconnect guidance, and a durable status component shared by shell and COI. Do not render raw provider error details or tokens.
 
@@ -47,7 +47,7 @@ Provider unconfigured, disconnected, connecting/redirecting, callback processing
 
 Display connection status and safe account identity/last-updated metadata if available. Backend owns OAuth client configuration, state, redirect validation, code exchange, encryption, refresh, invalidation, credential association, and backup exclusion.
 
-## Backend and API trace
+## Backend and HTTP trace
 
 - Services: `AppRuntime.auth_workflow()`, Gmail credential service, COI draft operations for usage-time invalidation.
 - Capabilities: connection status; begin authorization with safe return context; complete callback; disconnect; reconnect.

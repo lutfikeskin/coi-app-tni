@@ -18,7 +18,7 @@ Help administrators understand application health, extraction outcomes, COI prod
 
 Provide range selection; health label/note; core success/failure/volume/latency metrics; extraction outcomes; COI production; LLM usage by type; recent incidents; event summary; and expandable raw recent events/usage. Use clear empty states and 90-day retention semantics.
 
-## React UX improvements
+## Server-rendered UX improvements
 
 Use shareable range/filter URLs, independent chart/table states, last-refreshed information, and drill-down from metrics to filtered incidents/events. Do not invent metrics or imply model confidence is verified quality.
 
@@ -47,7 +47,7 @@ Initial/loading, healthy/warning/error, empty, section error, stale snapshot, fo
 
 Display only metrics and DTOs defined by telemetry queries. Backend owns calculation, retention, timestamps, costs, and health classification. Validate allowed ranges server-side; render consistent timezone and units.
 
-## Backend and API trace
+## Backend and HTTP trace
 
 - Services: `AppRuntime.telemetry_queries()` and usage query capabilities.
 - Capabilities: telemetry dashboard summary by range; extraction/COI/LLM breakdowns; incidents; event and usage pages.

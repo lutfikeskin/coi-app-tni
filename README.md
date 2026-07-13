@@ -2,15 +2,15 @@
 
 Internal Streamlit app for Truckers National Insurance COI generation and policy-document extraction.
 
-## Development branch
+## Development branches
 
-**Primary branch:** `main` — clone, pull, and open feature branches from `main`.
+**Production branch:** `main` — the live Streamlit deployment continues to track this branch.
 
-Former `wip/extraction-pipeline-decompose` was fast-forward promoted to `main` (July 2026). `codex/google-oauth-gmail-drafts-latest` is archived reference only.
+**Frontend migration branch:** `feat/htmx-jinja-migration` — the approved FastAPI, Jinja2, and HTMX replacement is developed here without changing the production deployment. Any hosted preview must use a separate staging service and hostname.
 
-This branch already includes Gmail OAuth, COI draft creation, policy search, extraction-pipeline decomposition, audit logging, coverage/NAIC/VIN work, and the June 2026 platform roadmap scaffold. Streamlit Cloud deployment can track this branch when you are ready to move off the older Gmail-only line (`codex/google-oauth-gmail-drafts-latest`).
+Former experimental HTMX branches and `codex/google-oauth-gmail-drafts-latest` are historical references only and must not be merged into the current migration.
 
-For agent constraints, module map, and verification steps, see [`AGENTS.md`](AGENTS.md). Roadmap lives in [`docs/TODO.md`](docs/TODO.md). Production Streamlit vs React frontend strategy: [`docs/FRONTEND_STRATEGY.md`](docs/FRONTEND_STRATEGY.md).
+For agent constraints, module map, and verification steps, see [`AGENTS.md`](AGENTS.md). The roadmap lives in [`docs/TODO.md`](docs/TODO.md). The current frontend strategy is [`docs/FRONTEND_STRATEGY.md`](docs/FRONTEND_STRATEGY.md); target boundaries and controls are documented in [`docs/WEB_ARCHITECTURE.md`](docs/WEB_ARCHITECTURE.md), [`docs/SECURITY.md`](docs/SECURITY.md), and [`docs/RUNBOOK_WEB.md`](docs/RUNBOOK_WEB.md).
 
 ## Scope
 

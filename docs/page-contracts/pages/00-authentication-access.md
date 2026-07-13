@@ -23,7 +23,7 @@ Entry is an unauthenticated request or OAuth return. Success exits to the authen
 - Local password development grants the configured local administrative behavior only when the backend enables that mode.
 - Clear application session state on logout and invoke provider logout when applicable.
 
-## React UX improvements
+## Server-rendered UX improvements
 
 - Use dedicated sign-in, pending-review, denied, and recoverable-error views instead of transient rerun messages.
 - Preserve the attempted destination and return there after successful authorization when allowed.
@@ -56,7 +56,7 @@ Initial checks session and auth configuration. Loading blocks duplicate submits.
 
 Collect only provider identity response or local password. Display email and access state. Validate OAuth state, issuer/client configuration, subject, and backend account decision server-side. Treat identity tokens and passwords as secrets; do not store them in browser persistence.
 
-## Backend and API trace
+## Backend and HTTP trace
 
 - Services: `AppRuntime.auth_workflow()`, account resolution in `core/app_auth.py`, audit actor construction.
 - Capabilities: begin login, complete login, read current session/role, local-development login when enabled, logout.

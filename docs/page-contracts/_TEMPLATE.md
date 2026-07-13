@@ -18,7 +18,7 @@ State the user outcome, prerequisites, entry points, successful exits, alternate
 
 List behavior that current Streamlit users depend on. Preserve business outcomes, validation, permissions, audit effects, and navigation—not Streamlit-specific layout limitations.
 
-## React UX improvements
+## Server-rendered UX improvements
 
 List intentional improvements separately. An improvement may not weaken validation, authorization, audit, or data-integrity behavior.
 
@@ -44,11 +44,11 @@ Define initial, loading, empty, validation, success, recoverable error, terminal
 
 List displayed and collected concepts, validation rules, canonical ownership, sensitive fields, sorting/filtering/pagination, and freshness expectations. Do not duplicate backend domain logic in the frontend.
 
-## Backend and API trace
+## Backend and HTTP trace
 
 - Current application services and runtime factories.
-- Proposed `/api/v1` capabilities stated by purpose, not exact JSON shape.
-- Mutations, idempotency needs, long-running job behavior, downloads, and provider boundaries.
+- Proposed full-page routes, HTMX fragments, form actions, jobs, artifacts, and machine APIs stated by purpose, not exact wire shape.
+- Mutations, authorization, idempotency needs, long-running job behavior, downloads, and provider boundaries.
 
 ## Security, audit, telemetry, and performance
 
@@ -64,7 +64,7 @@ Define heading order, landmark structure, labels, keyboard operation, focus plac
 - [ ] Every interaction has success and failure behavior.
 - [ ] Required states are specified.
 - [ ] Roles and server-side authorization are explicit.
-- [ ] Backend service ownership and API capabilities are traced.
+- [ ] Backend service ownership and HTTP/job/artifact capabilities are traced.
 - [ ] Audit/telemetry effects match backend behavior.
 - [ ] Accessibility and responsive behavior are testable.
 - [ ] Streamlit parity behavior is preserved or an improvement is explicitly approved.
