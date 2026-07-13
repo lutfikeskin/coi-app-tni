@@ -7,7 +7,10 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from core.platform.runtime import AppRuntime
+from web.errors import install_error_handlers
+from web.middleware.security import install_security_middleware
 from web.routes.health import router as health_router
+from web.settings import WebSettings
 
 
 @asynccontextmanager
@@ -17,13 +20,17 @@ async def lifespan(app: FastAPI):
     app.state.runtime.engine.dispose()
 
 
-def create_app() -> FastAPI:
+def create_app(settings: WebSettings | None = None) -> FastAPI:
+    web_settings = settings if settings is not None else WebSettings.from_env()
     app = FastAPI(
         title="TNI COI Platform",
         docs_url=None,
         redoc_url=None,
         lifespan=lifespan,
     )
+    app.state.web_settings = web_settings
+    install_security_middleware(app, web_settings)
+    install_error_handlers(app)
     app.include_router(health_router)
     return app
 

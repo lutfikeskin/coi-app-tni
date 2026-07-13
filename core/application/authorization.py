@@ -9,7 +9,8 @@ from core.application.errors import ForbiddenError
 
 
 class CapabilityContext(Protocol):
-    capabilities: frozenset["Capability"]
+    @property
+    def capabilities(self) -> frozenset["Capability"]: ...
 
 
 class UserRole(str, Enum):
