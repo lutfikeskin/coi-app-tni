@@ -1,0 +1,93 @@
+"""Framework-neutral roles and capabilities for application authorization."""
+
+from __future__ import annotations
+
+from enum import Enum
+from typing import Protocol
+
+from core.application.errors import ForbiddenError
+
+
+class CapabilityContext(Protocol):
+    capabilities: frozenset["Capability"]
+
+
+class UserRole(str, Enum):
+    PENDING = "pending"
+    DENIED = "denied"
+    OPERATOR = "operator"
+    ADMIN = "admin"
+    SYSTEM = "system"
+
+    @classmethod
+    def normalize(cls, value: "UserRole | str | None") -> "UserRole | None":
+        if value is None or isinstance(value, cls):
+            return value
+        normalized = value.strip().lower()
+        if normalized == "user":
+            normalized = cls.OPERATOR.value
+        try:
+            return cls(normalized)
+        except ValueError as exc:
+            raise ValueError(f"Unsupported user role: {value!r}") from exc
+
+
+class Capability(str, Enum):
+    POLICY_READ = "policy.read"
+    POLICY_WRITE = "policy.write"
+    POLICY_DELETE = "policy.delete"
+    COI_COMPOSE = "coi.compose"
+    GMAIL_CONNECT = "gmail.connect"
+    BITRIX_MANAGE = "bitrix.manage"
+    TELEMETRY_READ = "telemetry.read"
+    AUDIT_READ = "audit.read"
+    AUDIT_EXPORT = "audit.export"
+    ADMIN_USERS = "admin.users"
+    ADMIN_SECRETS = "admin.secrets"
+    ADMIN_USAGE = "admin.usage"
+    ADMIN_RETENTION = "admin.retention"
+    ADMIN_BACKUP = "admin.backup"
+    ADMIN_RESTORE = "admin.restore"
+
+
+_OPERATOR_CAPABILITIES = frozenset(
+    {
+        Capability.POLICY_READ,
+        Capability.POLICY_WRITE,
+        Capability.POLICY_DELETE,
+        Capability.COI_COMPOSE,
+        Capability.GMAIL_CONNECT,
+    }
+)
+
+_ADMIN_CAPABILITIES = frozenset(Capability)
+
+
+def capabilities_for_role(role: UserRole | str | None) -> frozenset[Capability]:
+    """Return the default capability set for a normalized application role."""
+
+    normalized = UserRole.normalize(role)
+    if normalized in {UserRole.ADMIN, UserRole.SYSTEM}:
+        return _ADMIN_CAPABILITIES
+    if normalized is UserRole.OPERATOR:
+        return _OPERATOR_CAPABILITIES
+    return frozenset()
+
+
+def require_capability(
+    context: CapabilityContext | None,
+    capability: Capability,
+) -> None:
+    """Require a capability when a caller supplies an authorization context.
+
+    ``None`` keeps existing Streamlit adapters compatible while service families
+    migrate. New HTTP and worker adapters must always provide a context.
+    """
+
+    if context is None:
+        return
+    if capability not in context.capabilities:
+        raise ForbiddenError(
+            "You do not have permission to perform this operation.",
+            error_code="auth.missing_capability",
+        )

@@ -28,15 +28,18 @@ def test_init_db_backfills_updated_at_and_is_idempotent(tmp_path):
     engine = init_db(str(db_path))
 
     inspector = inspect(engine)
-    assert "updated_at" in {column["name"] for column in inspector.get_columns("policies")}
+    policy_columns = {column["name"] for column in inspector.get_columns("policies")}
+    assert "updated_at" in policy_columns
+    assert "version" in policy_columns
     assert "ix_policies_updated_at_id" in {
         index["name"] for index in inspector.get_indexes("policies")
     }
     with engine.connect() as connection:
         row = connection.exec_driver_sql(
-            "SELECT created_at, updated_at FROM policies WHERE policy_number = 'LEGACY-1'"
+            "SELECT created_at, updated_at, version FROM policies WHERE policy_number = 'LEGACY-1'"
         ).one()
     assert datetime.fromisoformat(str(row.updated_at)) == datetime.fromisoformat(str(row.created_at))
+    assert row.version == 1
 
 
 def test_fresh_policy_gets_both_timestamps(tmp_path):
@@ -52,6 +55,7 @@ def test_fresh_policy_gets_both_timestamps(tmp_path):
         session.commit()
         assert policy.created_at is not None
         assert policy.updated_at is not None
+        assert policy.version == 1
     finally:
         session.close()
 

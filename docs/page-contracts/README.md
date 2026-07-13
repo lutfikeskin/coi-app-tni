@@ -10,7 +10,7 @@ Canonical product and HTTP-trace contracts for migrating the TNI insurance docum
 - A parity baseline protects user outcomes, validation, permissions, audit, and data integrity. Intentional server-rendered UX improvements are labeled separately.
 - Backend entries describe required full-page routes, HTMX fragments, form actions, jobs, artifacts, and machine APIs by purpose. Exact request/response schemas are designed with each implementation slice, not invented here.
 - Visual sections define hierarchy, information, states, and responsive behavior. Final visual language requires a later concept and design-system approval pass.
-- Each contract is **Baselined** against the backend and awaits product approval. Approval changes status to **Approved**; a shipped, verified slice becomes **Implemented**.
+- Each contract was **Baselined** against the backend and approved as the migration baseline on 2026-07-13. A shipped, verified slice becomes **Implemented**.
 
 ## Roles
 
@@ -26,27 +26,27 @@ Server-side authorization is mandatory even when navigation hides an unavailable
 
 | ID | Surface | Role | Wave | Status |
 |---|---|---|---:|---|
-| PC-00 | [Authentication and access](pages/00-authentication-access.md) | Public/pending/operator/admin | 0 | Baselined |
-| PC-01 | [Application shell and navigation](pages/01-app-shell-navigation.md) | Operator/admin | 0 | Baselined |
-| PC-02 | [Dashboard](pages/02-dashboard.md) | Operator/admin | 1 | Baselined |
-| PC-03 | [Process Policies](pages/03-process-policies.md) | Operator/admin + extraction API | 3 | Baselined |
-| PC-04 | [Database](pages/04-database.md) | Operator/admin | 1-2 | Baselined |
-| PC-05 | [Create COI](pages/05-create-coi.md) | Operator/admin | 4 | Baselined |
-| PC-06 | [Bitrix Premiums](pages/06-bitrix-premiums.md) | Admin | 2 | Baselined |
-| PC-07 | [Telemetry](pages/07-telemetry.md) | Admin | 1 | Baselined |
-| PC-08 | [Audit Log](pages/08-audit-log.md) | Admin | 1 | Baselined |
-| PC-09 | [Admin Settings](pages/09-admin-settings.md) | Admin | 5 | Baselined |
+| PC-00 | [Authentication and access](pages/00-authentication-access.md) | Public/pending/operator/admin | 0 | Approved |
+| PC-01 | [Application shell and navigation](pages/01-app-shell-navigation.md) | Operator/admin | 0 | Approved |
+| PC-02 | [Dashboard](pages/02-dashboard.md) | Operator/admin | 1 | Approved |
+| PC-03 | [Process Policies](pages/03-process-policies.md) | Operator/admin + extraction API | 3 | Approved |
+| PC-04 | [Database](pages/04-database.md) | Operator/admin | 1-2 | Approved |
+| PC-05 | [Create COI](pages/05-create-coi.md) | Operator/admin | 4 | Approved |
+| PC-06 | [Bitrix Premiums](pages/06-bitrix-premiums.md) | Admin | 2 | Approved |
+| PC-07 | [Telemetry](pages/07-telemetry.md) | Admin | 1 | Approved |
+| PC-08 | [Audit Log](pages/08-audit-log.md) | Admin | 1 | Approved |
+| PC-09 | [Admin Settings](pages/09-admin-settings.md) | Admin | 5 | Approved |
 
 ## Shared-flow contracts
 
 | ID | Flow | Used by | Wave | Status |
 |---|---|---|---:|---|
-| FC-01 | [Policy search and selection](flows/01-policy-search-selection.md) | Dashboard, Database, Create COI, Process Policies | 1 | Baselined |
-| FC-02 | [Policy edit, history, and deletion](flows/02-policy-edit-history-deletion.md) | Database, Dashboard | 2 | Baselined |
-| FC-03 | [Extraction upload, review, and save](flows/03-extraction-upload-review-save.md) | Process Policies | 3 | Baselined |
-| FC-04 | [COI compose, preview, and delivery](flows/04-coi-compose-preview-delivery.md) | Create COI | 4 | Baselined |
-| FC-05 | [Gmail connection](flows/05-gmail-connection.md) | Shell, Create COI | 0/4 | Baselined |
-| FC-06 | [Backup and restore](flows/06-backup-restore.md) | Admin Settings | 5 | Baselined |
+| FC-01 | [Policy search and selection](flows/01-policy-search-selection.md) | Dashboard, Database, Create COI, Process Policies | 1 | Approved |
+| FC-02 | [Policy edit, history, and deletion](flows/02-policy-edit-history-deletion.md) | Database, Dashboard | 2 | Approved |
+| FC-03 | [Extraction upload, review, and save](flows/03-extraction-upload-review-save.md) | Process Policies | 3 | Approved |
+| FC-04 | [COI compose, preview, and delivery](flows/04-coi-compose-preview-delivery.md) | Create COI | 4 | Approved |
+| FC-05 | [Gmail connection](flows/05-gmail-connection.md) | Shell, Create COI | 0/4 | Approved |
+| FC-06 | [Backup and restore](flows/06-backup-restore.md) | Admin Settings | 5 | Approved |
 
 ## Migration waves
 

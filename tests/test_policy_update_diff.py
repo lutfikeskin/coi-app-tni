@@ -1,5 +1,7 @@
 import core.history_model  # noqa: F401 - registers PolicyHistory for SQLAlchemy mappers
+import utils.vehicle_utils as vehicle_utils
 
+from core.application.policy_persistence import PolicyPersistenceService
 from core.database import Coverage, Driver, Policy, Vehicle
 from core.history_model import PolicyHistory
 from core.history_service import HistoryService
@@ -79,6 +81,51 @@ def test_update_preview_does_not_mutate_or_write_history(mock_db_session):
     assert policy.vehicles[0].model == "F150"
     assert policy.drivers[0].is_excluded is False
     assert mock_db_session.query(PolicyHistory).count() == 0
+
+
+def test_vehicle_preview_uses_same_canonical_normalization_as_persistence(
+    mock_db_session, monkeypatch
+):
+    monkeypatch.setattr(vehicle_utils, "decode_vin_nhtsa", lambda vin: {"VIN": vin})
+    payload = {
+        "classification": {"policy_type": "commercial_auto", "document_type": "memorandum"},
+        "policy": {
+            "policy_number": "VEHICLE-NOOP-1",
+            "carrier_name": "Carrier A",
+            "insured_name": "Canonical Fleet LLC",
+        },
+        "vehicles": [
+            {
+                "year": 2003,
+                "make": "Honda",
+                "model": "Accord",
+                "vin": "1HGCM82633A004352",
+                "type": "Private Passenger Auto",
+            }
+        ],
+        "drivers": [],
+        "coverages": [],
+        "additional_interests": [],
+    }
+    assert PolicyPersistenceService(mock_db_session).save_policy_from_extraction(payload)[0] is True
+    policy = mock_db_session.query(Policy).filter_by(policy_number="VEHICLE-NOOP-1").one()
+    assert str(policy.vehicles[0].vehicle_type) == "Truck"
+
+    preview = PolicyService(mock_db_session).preview_update_from_extraction(policy, payload)
+
+    assert preview["is_changed"] is False
+    assert preview["collection_changes"]["vehicles"] is False
+
+    changed_payload = {
+        **payload,
+        "vehicles": [{**payload["vehicles"][0], "model": "Civic"}],
+    }
+    changed_preview = PolicyService(mock_db_session).preview_update_from_extraction(
+        policy, changed_payload
+    )
+
+    assert changed_preview["is_changed"] is True
+    assert changed_preview["collection_changes"]["vehicles"] is True
 
 
 def test_preview_update_from_extraction_resolves_naic_for_insurer_change(mock_db_session):

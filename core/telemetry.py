@@ -260,6 +260,7 @@ class TelemetryService:
         value_float: float | None = None,
         message: str | None = None,
         metadata: dict[str, Any] | None = None,
+        commit: bool = True,
     ):
         event = AppEvent(
             event_name=event_name,
@@ -276,9 +277,11 @@ class TelemetryService:
         )
         try:
             self.session.add(event)
-            self.session.commit()
+            if commit:
+                self.session.commit()
         except Exception as exc:
-            self.session.rollback()
+            if commit:
+                self.session.rollback()
             logger.warning(f"Telemetry event write failed: {exc}")
             return None
         return event

@@ -7,7 +7,7 @@
 | Route or entry point | Conceptual `/policies/process` |
 | Roles | Operator, admin; configured extraction API required for upload |
 | Migration wave | 3 |
-| Status | Baselined |
+| Status | Approved |
 | Backend sources | `views/process_policies*.py`, `views/process_policy_limit_fields.py`, `core/application/policy_review.py`, `core/application/extraction_runs.py` |
 
 ## Goal and boundaries

@@ -7,7 +7,7 @@
 | Route or entry point | PC-05 after policy selection |
 | Roles | Operator, admin |
 | Migration wave | 4 |
-| Status | Baselined |
+| Status | Approved |
 | Backend sources | `views/create_coi.py`, `views/coi/bulk_ui.py`, `views/coi/holder_ui.py`, `views/coi/preview_ui.py`, `views/coi/coi_draft_flow.py` |
 
 ## Goal and boundaries

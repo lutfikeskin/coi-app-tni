@@ -183,6 +183,7 @@ Authorization is capability-based and server-owned. The minimum capabilities are
 - `audit.export`
 - `admin.users`
 - `admin.secrets`
+- `admin.usage`
 - `admin.retention`
 - `admin.backup`
 - `admin.restore`

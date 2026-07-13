@@ -308,8 +308,8 @@ Rebuild presentation on stable backend contracts and shared services, one approv
 **Supersedes:** the retired React + TypeScript + Vite roadmap and the older abandoned HTMX branches. Canonical strategy: [`docs/FRONTEND_STRATEGY.md`](FRONTEND_STRATEGY.md).
 
 - [x] Create `feat/htmx-jinja-migration` from production `main`; keep production deployment tracking `main`
-- [ ] Preserve and approve `docs/page-contracts/` as the behavioral baseline
-- [ ] Add the FastAPI application under `web/`, wired through `AppRuntime` / `core/application/*`
+- [x] Preserve and approve `docs/page-contracts/` as the behavioral baseline
+- [x] Add the FastAPI application under `web/`, wired through `AppRuntime` / `core/application/*`
 - [ ] Add secure PostgreSQL-backed sessions, CSRF, capability authorization, rate limiting, security headers, and typed request/error contracts
 - [ ] Add workers, Redis dispatch, PostgreSQL job/outbox records, object-backed artifacts, secure uploads, and scheduled reconciliation
 - [ ] Keep Streamlit on `main` as production for CCM teams until workflow parity exists

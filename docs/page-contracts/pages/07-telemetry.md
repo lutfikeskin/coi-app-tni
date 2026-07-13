@@ -7,7 +7,7 @@
 | Route or entry point | Conceptual `/admin/telemetry` |
 | Roles | Admin |
 | Migration wave | 1 |
-| Status | Baselined |
+| Status | Approved |
 | Backend sources | `views/telemetry.py`, `core/application/telemetry_queries.py`, `core/telemetry.py` |
 
 ## Goal and boundaries

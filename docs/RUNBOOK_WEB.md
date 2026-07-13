@@ -71,11 +71,14 @@ git branch --show-current
 
 Expect `feat/htmx-jinja-migration` for migration work.
 
-After `deploy/docker-compose.yml` exists, start local dependencies:
+Start the Milestone 1 local PostgreSQL profile:
 
 ```powershell
-docker compose -f deploy/docker-compose.yml up -d postgres redis minio clamav
+docker compose -f deploy/docker-compose.yml up -d postgres
+$env:DATABASE_URL = "postgresql+psycopg2://coi_app:coi_app_dev@localhost:5432/coi_app"
 ```
+
+Milestone 3 extends this compose profile with Redis, S3-compatible storage, and malware scanning before jobs or uploads depend on them.
 
 Apply migrations:
 

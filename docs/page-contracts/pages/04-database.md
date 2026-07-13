@@ -7,7 +7,7 @@
 | Route or entry point | Conceptual `/database` with policies/customers/reports subroutes |
 | Roles | Operator, admin |
 | Migration wave | 1 read-only, 2 mutations |
-| Status | Baselined |
+| Status | Approved |
 | Backend sources | `views/database_page.py`, `views/database_reports_ui.py`, `views/edit_dialog.py`, `core/application/portfolio.py`, `core/application/database_reports.py` |
 
 ## Goal and boundaries

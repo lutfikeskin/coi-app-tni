@@ -7,7 +7,7 @@
 | Route or entry point | Conceptual `/admin/audit` |
 | Roles | Admin |
 | Migration wave | 1 |
-| Status | Baselined |
+| Status | Approved |
 | Backend sources | `views/audit_log.py`, `core/audit.py`, `core/application/audit_telemetry_support.py` |
 
 ## Goal and boundaries

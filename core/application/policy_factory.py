@@ -42,6 +42,12 @@ def normalize_policy_data(extraction_result: dict) -> dict:
     apply_extraction_premium_metadata(policy_data)
     overlay_coi_summary_limits_into_policy(extraction_result)
     policy_data = extraction_result.get("policy", policy_data)
+    raw_vehicles = extraction_result.get("vehicles", [])
+    vehicles = [
+        normalize_vehicle_record(row)
+        for row in raw_vehicles
+        if isinstance(row, dict) and (row.get("vin") or row.get("make"))
+    ]
     raw_drivers = extraction_result.get("drivers", [])
     drivers = [
         normalize_driver_record(row)
@@ -50,7 +56,7 @@ def normalize_policy_data(extraction_result: dict) -> dict:
     ]
     normalized = {
         "policy": policy_data,
-        "vehicles": extraction_result.get("vehicles", []),
+        "vehicles": vehicles,
         "coverages": extraction_result.get("coverages", []),
         "drivers": drivers,
         "additional_interests": extraction_result.get("additional_interests", []),

@@ -7,7 +7,7 @@
 | Route or entry point | Wraps all product routes |
 | Roles | Operator, admin |
 | Migration wave | 0 |
-| Status | Baselined |
+| Status | Approved |
 | Backend sources | `app.py`, `views/coi/gmail_draft_ui.py`, `core/application/usage_service.py` |
 
 ## Goal and boundaries

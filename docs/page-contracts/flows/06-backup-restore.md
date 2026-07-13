@@ -7,7 +7,7 @@
 | Route or entry point | PC-09 Backup & Restore section |
 | Roles | Admin |
 | Migration wave | 5 |
-| Status | Baselined |
+| Status | Approved |
 | Backend sources | `views/settings_backup.py`, `core/application/backup_service.py`, `core/backup_bundle.py`, `core/db_import.py` |
 
 ## Goal and boundaries

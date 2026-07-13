@@ -269,6 +269,7 @@ def test_kimpho_shaped_noop_reextraction_links_run_without_history_or_provenance
     assert first.success is True
     assert first.updated_existing is False
     assert second.success is True
+    assert second.updated_existing is False
     assert run.policy_id == policy.id
     assert run.document_id == document.id
     assert mock_db_session.query(PolicyHistory).filter_by(policy_id=policy.id).count() == 0

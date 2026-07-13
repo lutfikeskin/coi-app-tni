@@ -7,7 +7,7 @@
 | Route or entry point | Database detail/edit; Dashboard handoff |
 | Roles | Operator/admin according to backend permission policy |
 | Migration wave | 2 |
-| Status | Baselined |
+| Status | Approved |
 | Backend sources | `views/edit_dialog.py`, `views/policy_update_diff_display.py`, `core/application/portfolio.py`, `core/application/policy_review.py`, `core/history_service.py` |
 
 ## Goal and boundaries

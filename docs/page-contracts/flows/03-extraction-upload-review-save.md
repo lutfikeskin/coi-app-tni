@@ -7,7 +7,7 @@
 | Route or entry point | PC-03 upload/review workspace |
 | Roles | Operator, admin; extraction API required |
 | Migration wave | 3 |
-| Status | Baselined |
+| Status | Approved |
 | Backend sources | `views/process_policies_extraction.py`, `views/process_policies_review*.py`, `views/process_policies_endorsement.py`, extraction/application services |
 
 ## Goal and boundaries

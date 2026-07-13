@@ -13,6 +13,8 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from core.application.admin_operations import record_admin_operation
+from core.application.authorization import Capability, require_capability
+from core.application.context import RequestContext
 from core.audit import AuditActor, AuditService
 from core.backup_bundle import (
     BackupBundleError,
@@ -54,19 +56,25 @@ class BackupService:
         session: Session,
         *,
         actor: AuditActor | None = None,
+        context: RequestContext | None = None,
         target_engine=None,
         db_path: str | Path = "insurance_data.db",
         prepared_backup_dir: str | Path | None = None,
     ) -> None:
         self.session = session
-        self.actor = actor
+        self.context = context
+        self.actor = actor or (context.actor if context is not None else None)
         self.target_engine = target_engine or session.get_bind()
         self.db_path = Path(db_path)
         self.prepared_backup_dir = Path(prepared_backup_dir) if prepared_backup_dir else PREPARED_BACKUP_DIR
         self.audit = AuditService(session)
         self.telemetry = TelemetryService(session)
 
+    def _require(self, capability: Capability) -> None:
+        require_capability(self.context, capability)
+
     def build_unified_backup(self) -> bytes:
+        self._require(Capability.ADMIN_BACKUP)
         return build_backup_bundle(self.session, self.db_path)
 
     def prepare_unified_backup_file(
@@ -78,6 +86,7 @@ class BackupService:
 
         Session/UI layers must store only the returned metadata, never the zip bytes.
         """
+        self._require(Capability.ADMIN_BACKUP)
         payload = self.build_unified_backup()
         size_bytes = len(payload)
         if max_bytes is not None and size_bytes > int(max_bytes):
@@ -99,12 +108,14 @@ class BackupService:
         )
 
     def read_prepared_backup_bytes(self, path: str | Path) -> bytes:
+        self._require(Capability.ADMIN_BACKUP)
         backup_path = Path(path)
         if not backup_path.is_file():
             raise BackupBundleError(f"Prepared backup file not found: {backup_path}")
         return backup_path.read_bytes()
 
     def cleanup_prepared_backup(self, path: str | Path | None) -> None:
+        self._require(Capability.ADMIN_BACKUP)
         if not path:
             return
         backup_path = Path(path)
@@ -114,6 +125,7 @@ class BackupService:
             pass
 
     def import_unified_backup(self, data: bytes) -> BackupImportResult:
+        self._require(Capability.ADMIN_RESTORE)
         try:
             result = import_backup_bundle(self.target_engine, self.session, data)
         except Exception as exc:
@@ -164,9 +176,11 @@ class BackupService:
         return result
 
     def preview_database_import(self, data: bytes) -> DbImportPreview:
+        self._require(Capability.ADMIN_RESTORE)
         return self._with_uploaded_db(data, validate_sqlite_db)
 
     def merge_database_import(self, data: bytes) -> MergeResult:
+        self._require(Capability.ADMIN_RESTORE)
         try:
             result = self._with_uploaded_db(
                 data,
@@ -215,9 +229,11 @@ class BackupService:
         return result
 
     def export_holder_library(self) -> bytes:
+        self._require(Capability.ADMIN_BACKUP)
         return export_coi_holders_bytes()
 
     def merge_holder_library(self, data: bytes) -> HolderMergeResult:
+        self._require(Capability.ADMIN_RESTORE)
         try:
             result = merge_coi_holders_from_bytes(data)
         except Exception as exc:
@@ -284,6 +300,7 @@ class BackupService:
         outcome: str = "success",
         metadata: dict[str, Any] | None = None,
     ) -> None:
+        self._require(Capability.ADMIN_BACKUP)
         self._record_operation(
             audit_action=action,
             audit_outcome=outcome,

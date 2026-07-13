@@ -203,6 +203,7 @@ def record_policy_event(
     metadata: dict | None = None,
     duration_ms: int | None = None,
     count_value: int | None = None,
+    commit: bool = True,
 ) -> None:
     object_id = getattr(policy, "id", None) if policy is not None else None
     telemetry.record_event(
@@ -215,6 +216,7 @@ def record_policy_event(
         duration_ms=duration_ms,
         count_value=count_value,
         metadata=metadata or {},
+        commit=commit,
     )
     action_map = {
         "policy_saved": "policy.created",
@@ -232,6 +234,7 @@ def record_policy_event(
         object_type="policy" if policy is not None else None,
         object_id=object_id,
         metadata=metadata or {},
+        commit=commit,
     )
 
 

@@ -112,8 +112,20 @@ class PortfolioService:
     def delete_policy(self, policy: Policy):
         return self.persistence.delete_policy(policy)
 
-    def update_policy(self, policy: Policy, payload: dict[str, Any]):
-        return self.persistence.update_policy(policy, payload)
+    def update_policy(
+        self,
+        policy: Policy,
+        payload: dict[str, Any],
+        *,
+        expected_version: int | None = None,
+        commit: bool = True,
+    ):
+        return self.persistence.update_policy(
+            policy,
+            payload,
+            expected_version=expected_version,
+            commit=commit,
+        )
 
     def promote_application_to_active(self, policy_id: int, evidence_type: str):
         return self.persistence.promote_application_to_active(policy_id, evidence_type)

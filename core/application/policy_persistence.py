@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import cast
 
 import pandas as pd
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
+
+from core.application.errors import StaleVersionError
 
 from core.application.coi_summary_save import (
     build_coi_summary_extraction_payload,
@@ -630,20 +634,59 @@ class PolicyPersistenceService:
         )
         return saved_result
 
-    def update_policy(self, policy: Policy, updated_data: dict):
+    def update_policy(
+        self,
+        policy: Policy,
+        updated_data: dict,
+        *,
+        expected_version: int | None = None,
+        commit: bool = True,
+    ):
         try:
-            return self._update_policy_impl(policy, updated_data)
-        except Exception as exc:
-            self.session.rollback()
-            self._record_policy_event(
-                "policy_manual_update_failed",
-                status="failure",
-                policy=policy,
-                metadata={"source": "manual", "error_class": type(exc).__name__},
+            return self._update_policy_impl(
+                policy,
+                updated_data,
+                expected_version=expected_version,
+                commit=commit,
             )
+        except StaleDataError as exc:
+            stale_error = StaleVersionError(
+                "This policy changed after you opened it. Reload and try again."
+            )
+            if commit:
+                self.session.rollback()
+                self._record_policy_event(
+                    "policy_manual_update_failed",
+                    status="failure",
+                    policy=policy,
+                    metadata={"source": "manual", "error_class": type(stale_error).__name__},
+                )
+            raise stale_error from exc
+        except Exception as exc:
+            if commit:
+                self.session.rollback()
+                self._record_policy_event(
+                    "policy_manual_update_failed",
+                    status="failure",
+                    policy=policy,
+                    metadata={"source": "manual", "error_class": type(exc).__name__},
+                )
             raise
 
-    def _update_policy_impl(self, policy: Policy, updated_data: dict):
+    def _update_policy_impl(
+        self,
+        policy: Policy,
+        updated_data: dict,
+        *,
+        expected_version: int | None,
+        commit: bool,
+    ):
+        current_version = cast(int, policy.version)
+        if expected_version is not None and current_version != expected_version:
+            raise StaleVersionError(
+                "This policy changed after you opened it. Reload and try again."
+            )
+
         history_svc = HistoryService(self.session)
 
         if any(k in updated_data for k in ("policy", "vehicles", "drivers", "coverages", "additional_interests")):
@@ -665,6 +708,7 @@ class PolicyPersistenceService:
         )
 
         if is_changed:
+            policy.version = current_version + 1
             premium_changed = any(change.get("field") == "premium" for change in changes)
             if premium_changed:
                 policy.premium_source = PREMIUM_SOURCE_MANUAL
@@ -681,7 +725,6 @@ class PolicyPersistenceService:
                 source="manual_edit",
                 changes=changes,
             )
-            self.session.commit()
             self._record_policy_event(
                 "policy_manual_updated",
                 policy=policy,
@@ -690,13 +733,21 @@ class PolicyPersistenceService:
                     "changed_fields": [change.get("field") for change in changes],
                     "collection_changes": collection_changes,
                 },
+                commit=False,
             )
+            self.session.flush()
+            if commit:
+                self.session.commit()
             return True, f"Updated ({len(changes)} changes logged)."
+
         self._record_policy_event(
             "policy_manual_update_noop",
             status="skipped",
             policy=policy,
+            commit=False,
         )
+        if commit:
+            self.session.commit()
         return True, "No changes detected."
 
     def promote_application_to_active(self, policy_id: int, evidence_type: str) -> tuple[bool, str]:

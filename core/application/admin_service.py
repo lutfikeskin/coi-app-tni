@@ -15,6 +15,8 @@ from core.app_auth import (
     list_recent_app_users,
     list_users_by_status,
 )
+from core.application.authorization import Capability, require_capability
+from core.application.context import RequestContext
 from core.audit import AuditActor, AuditService
 from core.database import AppUser
 from core.platform.config import RuntimeSettings
@@ -44,15 +46,21 @@ class AdminService:
         session: Session,
         *,
         actor: AuditActor | None = None,
+        context: RequestContext | None = None,
         settings: RuntimeSettings | None = None,
     ) -> None:
         self.session = session
-        self.actor = actor
+        self.context = context
+        self.actor = actor or (context.actor if context is not None else None)
         self.settings = settings or RuntimeSettings.from_env()
         self.audit = AuditService(session)
         self.telemetry = TelemetryService(session)
 
+    def _require(self, capability: Capability) -> None:
+        require_capability(self.context, capability)
+
     def reset_daily_usage_meter(self) -> AdminActionResult:
+        self._require(Capability.ADMIN_USAGE)
         success, message = UsageService(self.session).clear_usage()
         self.audit.record(
             "admin.usage_reset",
@@ -76,6 +84,7 @@ class AdminService:
         return AdminActionResult(success=success, message=message)
 
     def user_approval_overview(self, admin_email: str) -> UserApprovalData:
+        self._require(Capability.ADMIN_USERS)
         normalized = (admin_email or "").strip().lower()
         admin_user = (
             self.session.query(AppUser)
@@ -117,6 +126,7 @@ class AdminService:
         )
 
     def approve_app_user(self, user_id: int, admin_email: str) -> AdminActionResult:
+        self._require(Capability.ADMIN_USERS)
         if not self._can_administer_users(admin_email):
             return AdminActionResult(False, "Only configured admins can approve users.")
         user = self.session.query(AppUser).filter(AppUser.id == user_id).one()
@@ -142,6 +152,7 @@ class AdminService:
         )
 
     def deny_app_user(self, user_id: int, admin_email: str) -> AdminActionResult:
+        self._require(Capability.ADMIN_USERS)
         if not self._can_administer_users(admin_email):
             return AdminActionResult(False, "Only configured admins can deny users.")
         user = self.session.query(AppUser).filter(AppUser.id == user_id).one()
@@ -167,6 +178,7 @@ class AdminService:
         )
 
     def record_api_key_updated(self) -> AdminActionResult:
+        self._require(Capability.ADMIN_SECRETS)
         self.audit.record(
             "admin.api_key_updated",
             category="admin",
@@ -185,6 +197,7 @@ class AdminService:
         record_when_empty: bool = True,
         source: str | None = None,
     ) -> AdminActionResult:
+        self._require(Capability.ADMIN_RETENTION)
         days = retention_days or self.settings.event_retention_days
         deleted = self.telemetry.purge_old_events(days)
         metadata = {"retention_days": days}
@@ -222,6 +235,7 @@ class AdminService:
         *,
         record_when_empty: bool = True,
     ) -> AdminActionResult:
+        self._require(Capability.ADMIN_RETENTION)
         days = retention_days or self.settings.audit_retention_days
         deleted = self.audit.purge_expired(days)
         if deleted or record_when_empty:

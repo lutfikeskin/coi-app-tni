@@ -7,7 +7,7 @@
 | Route or entry point | Embedded combobox/search or `/database` search state |
 | Roles | Operator, admin |
 | Migration wave | 1 |
-| Status | Baselined |
+| Status | Approved |
 | Backend sources | `views/policy_search_ui.py`, `core/policy_search.py`, `core/application/policy_query.py` |
 
 ## Goal and boundaries

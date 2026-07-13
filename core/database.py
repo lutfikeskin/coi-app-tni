@@ -1,4 +1,5 @@
 from sqlalchemy import create_engine, Column, Integer, String, Date, Boolean, ForeignKey, Float, DateTime, Text, JSON, Index, LargeBinary, inspect, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import declarative_base, relationship, sessionmaker
 import os
 import threading
@@ -490,6 +491,11 @@ class Policy(Base):
         default=datetime.utcnow,
         onupdate=datetime.utcnow,
     )
+    version = Column(Integer, nullable=False, default=1, server_default="1")
+    __mapper_args__ = {
+        "version_id_col": version,
+        "version_id_generator": False,
+    }
 
     # Ontology / compliance / extra fields not mapped to relational columns (JSON string)
     extraction_extras = Column(Text, nullable=True)
@@ -681,6 +687,13 @@ def _normalize_db_name(db_name: str) -> str:
     return os.path.abspath(db_name)
 
 
+def _sqlite_db_name_from_url(url: str) -> str:
+    parsed = make_url(url)
+    if parsed.get_backend_name() != "sqlite":
+        raise ValueError("Expected a SQLite database URL")
+    return parsed.database or ":memory:"
+
+
 def _create_sqlite_engine(db_name: str):
     normalized_name = _normalize_db_name(db_name)
     connect_args = {}
@@ -713,6 +726,11 @@ def _apply_sqlite_compatibility_upgrades(connection) -> None:
                 "WHERE updated_at IS NULL"
             )
         )
+    if "version" not in policy_cols:
+        connection.execute(
+            text("ALTER TABLE policies ADD COLUMN version INTEGER NOT NULL DEFAULT 1")
+        )
+    connection.execute(text("UPDATE policies SET version = 1 WHERE version IS NULL"))
     connection.execute(
         text(
             "CREATE INDEX IF NOT EXISTS ix_policies_updated_at_id "
@@ -842,10 +860,11 @@ def init_db(db_name="insurance_data.db"):
         Base.metadata.create_all(engine)
         return engine
 
-    engine = _create_sqlite_engine(db_name)
+    sqlite_db_name = _sqlite_db_name_from_url(url)
+    engine = _create_sqlite_engine(sqlite_db_name)
     with engine.connect() as connection:
         if engine.dialect.name == "sqlite":
-            _acquire_sqlite_schema_lock(connection, db_name)
+            _acquire_sqlite_schema_lock(connection, sqlite_db_name)
         try:
             Base.metadata.create_all(connection)
             if engine.dialect.name == "sqlite":
@@ -858,8 +877,8 @@ def init_db(db_name="insurance_data.db"):
 
 
 def get_db_engine(db_name="insurance_data.db"):
-    explicit_url = (os.getenv("DATABASE_URL") or "").strip()
-    cache_key = explicit_url or _normalize_db_name(db_name)
+    resolved_url = resolve_database_url(db_name)
+    cache_key = resolved_url
     with _ENGINE_CACHE_LOCK:
         engine = _ENGINE_CACHE.get(cache_key)
         if engine is None:

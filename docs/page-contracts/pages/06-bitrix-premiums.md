@@ -7,7 +7,7 @@
 | Route or entry point | Conceptual `/admin/bitrix-premiums` |
 | Roles | Admin |
 | Migration wave | 2 |
-| Status | Baselined |
+| Status | Approved |
 | Backend sources | `views/bitrix_premiums.py`, `views/bitrix_premiums_support.py`, `core/application/bitrix_sync.py`, `integrations/bitrix/*` |
 
 ## Goal and boundaries

@@ -7,7 +7,7 @@
 | Route or entry point | Application root before an authenticated session |
 | Roles | Anonymous, pending, denied, operator, admin |
 | Migration wave | 0 |
-| Status | Baselined |
+| Status | Approved |
 | Backend sources | `app.py`, `core/application/auth_workflow.py`, `core/app_auth.py` |
 
 ## Goal and boundaries

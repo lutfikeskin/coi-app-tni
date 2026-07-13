@@ -1,0 +1,71 @@
+"""Safe framework-neutral errors raised by application use cases."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Iterable
+
+
+@dataclass(frozen=True)
+class FieldError:
+    field: str
+    message: str
+    code: str = "invalid"
+
+
+class ApplicationError(Exception):
+    """Base error containing only client-safe application information."""
+
+    default_error_code = "application.error"
+
+    def __init__(
+        self,
+        detail: str,
+        *,
+        error_code: str | None = None,
+        field_errors: Iterable[FieldError] = (),
+    ) -> None:
+        super().__init__(detail)
+        self.detail = detail
+        self.error_code = error_code or self.default_error_code
+        self.field_errors = tuple(field_errors)
+
+
+class ApplicationValidationError(ApplicationError):
+    default_error_code = "validation.failed"
+
+
+class UnauthorizedError(ApplicationError):
+    default_error_code = "auth.unauthorized"
+
+
+class ForbiddenError(ApplicationError):
+    default_error_code = "auth.forbidden"
+
+
+class ResourceNotFoundError(ApplicationError):
+    default_error_code = "resource.not_found"
+
+
+class ConflictError(ApplicationError):
+    default_error_code = "resource.conflict"
+
+
+class StaleVersionError(ConflictError):
+    default_error_code = "resource.stale_version"
+
+
+class IdempotencyConflictError(ConflictError):
+    default_error_code = "idempotency.conflict"
+
+
+class UnsupportedMediaError(ApplicationError):
+    default_error_code = "upload.unsupported_media"
+
+
+class ProviderUnavailableError(ApplicationError):
+    default_error_code = "provider.unavailable"
+
+
+class OperationNotCancellableError(ConflictError):
+    default_error_code = "operation.not_cancellable"

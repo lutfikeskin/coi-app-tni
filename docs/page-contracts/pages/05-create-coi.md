@@ -7,7 +7,7 @@
 | Route or entry point | Conceptual `/coi/create?policyId=...` |
 | Roles | Operator, admin |
 | Migration wave | 4 |
-| Status | Baselined |
+| Status | Approved |
 | Backend sources | `views/create_coi.py`, `views/coi/*`, `core/application/coi_workflow.py`, `core/application/coi_delivery.py` |
 
 ## Goal and boundaries

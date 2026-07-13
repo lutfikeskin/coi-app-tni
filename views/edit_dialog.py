@@ -1,5 +1,6 @@
 import streamlit as st
 import pandas as pd
+from core.application.errors import StaleVersionError
 from core.application.protocols import PolicyUpdatePort
 from core.constants import POLICY_TYPES, STATUS_OPTIONS, CONFIDENCE_OPTIONS, VEHICLE_TYPES, INTEREST_TYPES, VIN_REGEX
 from core.display_format import format_coverage_limit, format_deductible
@@ -20,10 +21,28 @@ def history_changes_dataframe(changes: list[dict]) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def _save_policy_update(
+    service: PolicyUpdatePort,
+    policy,
+    payload: dict,
+    *,
+    expected_version: int,
+) -> tuple[bool, str]:
+    try:
+        return service.update_policy(
+            policy,
+            payload,
+            expected_version=expected_version,
+        )
+    except StaleVersionError as exc:
+        return False, exc.detail
+
+
 @st.dialog("✏️ Edit Policy Details", width="large")
 def edit_policy_dialog(policy, service: PolicyUpdatePort):
     st.write(f"Editing Policy: **{policy.policy_number}**")
-    
+    displayed_version = int(getattr(policy, "version", 1) or 1)
+
     tab_details, tab_covs, tab_vehs, tab_drvs, tab_ais, tab_history = st.tabs(["📝 Details", "🛡️ Coverages", "🚙 Vehicles", "👤 Drivers", "🏢 Add'l Interests", "📜 History"])
     
     limit_display = format_policy_limits(resolve_policy_limits(policy))
@@ -116,7 +135,11 @@ def edit_policy_dialog(policy, service: PolicyUpdatePort):
                     "status": new_status
                 }
                 
-                result = service.update_policy(policy, updated_data)
+                result = _save_policy_update(service,
+                    policy,
+                    updated_data,
+                    expected_version=displayed_version,
+                )
                 
                 if isinstance(result, tuple): success, msg = result
                 else: success, msg = result, "Updated."
@@ -222,7 +245,11 @@ def edit_policy_dialog(policy, service: PolicyUpdatePort):
                      })
                  
                  payload = {"vehicles": new_vehs_list}
-                 result = service.update_policy(policy, payload)
+                 result = _save_policy_update(service,
+                     policy,
+                     payload,
+                     expected_version=displayed_version,
+                 )
                  if isinstance(result, tuple): success, msg = result
                  else: success, msg = result, "Updated."
                  if success:
@@ -260,7 +287,11 @@ def edit_policy_dialog(policy, service: PolicyUpdatePort):
                       })
                   
                   payload = {"drivers": new_d_list}
-                  result = service.update_policy(policy, payload)
+                  result = _save_policy_update(service,
+                     policy,
+                     payload,
+                     expected_version=displayed_version,
+                 )
                   if isinstance(result, tuple): success, msg = result
                   else: success, msg = result, "Updated."
                   if success:
@@ -301,7 +332,11 @@ def edit_policy_dialog(policy, service: PolicyUpdatePort):
                      })
                  
                  payload = {"additional_interests": new_ai_list}
-                 result = service.update_policy(policy, payload)
+                 result = _save_policy_update(service,
+                     policy,
+                     payload,
+                     expected_version=displayed_version,
+                 )
                  if isinstance(result, tuple): success, msg = result
                  else: success, msg = result, "Updated."
                  if success:

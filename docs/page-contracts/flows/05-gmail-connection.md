@@ -7,7 +7,7 @@
 | Route or entry point | Shell or Create COI connect/disconnect action and OAuth callback |
 | Roles | Operator, admin |
 | Migration wave | 0 foundation, 4 delivery use |
-| Status | Baselined |
+| Status | Approved |
 | Backend sources | `views/coi/gmail_draft_ui.py`, `views/coi/page_context.py`, `core/application/auth_workflow.py`, `core/gmail_credentials.py` |
 
 ## Goal and boundaries

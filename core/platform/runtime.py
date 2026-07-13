@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import cast
 
 from sqlalchemy.engine import Engine
 
@@ -12,6 +13,7 @@ from core.application.auth_workflow import AuthWorkflowService
 from core.application.backup_service import BackupService
 from core.application.coi_delivery import COIDeliveryService
 from core.application.coi_workflow import COIWorkflowService
+from core.application.context import RequestContext
 from core.application.extraction_runs import ExtractionRunService
 from core.application.extraction_quality import ExtractionQualityService
 from core.application.identity_service import IdentityService
@@ -27,6 +29,7 @@ from core.extraction_service import ExtractionService
 from core.gmail_credentials import GmailCredentialService
 from core.platform.bitrix_config import resolve_bitrix_webhook_url
 from core.platform.config import RuntimeSettings
+from core.platform.unit_of_work import UnitOfWork
 from core.application.bitrix_sync import BitrixSyncService
 from core.application.usage_service import UsageService
 from core.telemetry import TelemetryService
@@ -41,15 +44,25 @@ class AppRuntime:
         engine: Engine | None = None,
         settings: RuntimeSettings | None = None,
     ) -> None:
-        self.engine = engine if engine is not None else get_db_engine()
+        self.engine: Engine = cast(
+            Engine,
+            engine if engine is not None else get_db_engine(),
+        )
         self.settings = settings if settings is not None else RuntimeSettings.from_env()
+
+    def unit_of_work(self) -> UnitOfWork:
+        """Create an explicit transaction boundary for HTTP and worker use cases."""
+
+        return UnitOfWork(self.engine)
 
     @contextmanager
     def session_scope(self) -> Iterator:
-        """Open a session, commit on success, rollback on error, always close.
+        """Open the legacy Streamlit transaction boundary.
 
-        Callers that only read should avoid mutating ORM state before exit;
-        services opened inside the scope may also commit independently.
+        This compatibility helper commits on normal exit. New HTTP and worker
+        callers should use ``unit_of_work()`` and commit explicitly. Services
+        opened inside this legacy scope may still commit independently until
+        their service family is migrated.
         """
         session = get_session(self.engine)
         try:
@@ -141,11 +154,33 @@ class AppRuntime:
     ) -> COIDeliveryService:
         return COIDeliveryService(session, actor=actor)
 
-    def admin(self, session, actor: AuditActor | None = None) -> AdminService:
-        return AdminService(session, actor=actor, settings=self.settings)
+    def admin(
+        self,
+        session,
+        actor: AuditActor | None = None,
+        *,
+        context: RequestContext | None = None,
+    ) -> AdminService:
+        return AdminService(
+            session,
+            actor=actor,
+            context=context,
+            settings=self.settings,
+        )
 
-    def backup(self, session, actor: AuditActor | None = None) -> BackupService:
-        return BackupService(session, actor=actor, target_engine=self.engine)
+    def backup(
+        self,
+        session,
+        actor: AuditActor | None = None,
+        *,
+        context: RequestContext | None = None,
+    ) -> BackupService:
+        return BackupService(
+            session,
+            actor=actor,
+            context=context,
+            target_engine=self.engine,
+        )
 
     def audit(self, session) -> AuditService:
         return AuditService(session)

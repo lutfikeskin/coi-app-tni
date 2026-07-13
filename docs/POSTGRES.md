@@ -8,13 +8,17 @@ Do not combine the production database switch with a large schema redesign or a 
 
 ## Local development
 
+The checked-in compose profile binds PostgreSQL only to localhost and uses development-only defaults from `.env.example`:
+
 ```powershell
-# Example Docker or managed Postgres
-$env:DATABASE_URL = "postgresql+psycopg2://coi_app:password@localhost:5432/coi_app"
+docker compose -f deploy/docker-compose.yml up -d postgres
+$env:DATABASE_URL = "postgresql+psycopg2://coi_app:coi_app_dev@localhost:5432/coi_app"
 .\.venv\Scripts\python.exe -m alembic upgrade head
 ```
 
-When `DATABASE_URL` is unset, the app uses `insurance_data.db` (SQLite) as today.
+Use `docker compose -f deploy/docker-compose.yml down` to stop the container without deleting data. Add `-v` only when intentionally deleting the local PostgreSQL volume.
+
+When `DATABASE_URL` is unset, the app uses `SQLITE_DB_PATH` or `insurance_data.db` as today. The application and Alembic now resolve the same SQLite override path.
 
 ## Migration steps
 

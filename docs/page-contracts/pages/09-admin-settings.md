@@ -7,7 +7,7 @@
 | Route or entry point | Conceptual `/admin/settings` |
 | Roles | Admin |
 | Migration wave | 5 |
-| Status | Baselined |
+| Status | Approved |
 | Backend sources | `app.py`, `views/admin_users.py`, `views/settings_backup.py`, `core/application/admin_service.py`, `core/application/backup_service.py` |
 
 ## Goal and boundaries

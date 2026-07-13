@@ -7,7 +7,7 @@
 | Route or entry point | Conceptual `/dashboard`; authenticated default |
 | Roles | Operator, admin |
 | Migration wave | 1 |
-| Status | Baselined |
+| Status | Approved |
 | Backend sources | `views/dashboard.py`, `core/application/portfolio.py` |
 
 ## Goal and boundaries
