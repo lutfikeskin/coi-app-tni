@@ -36,8 +36,7 @@
 
 <div class="collection-columns">
 {% if vehicle_edit_mode %}{% include "fragments/policy_vehicles_editor.html" %}{% else %}{% include "fragments/policy_vehicles_read.html" %}{% endif %}
-<section class="record-section"><div class="section-heading"><h2>Drivers</h2><span>{{ detail.policy.drivers | length }}</span></div>
-{% if detail.policy.drivers %}<ul class="record-list">{% for driver in detail.policy.drivers %}<li><strong>{{ driver.full_name }}</strong><span>{% if driver.is_excluded %}Excluded driver{% else %}Listed driver{% endif %}</span></li>{% endfor %}</ul>{% else %}<p class="section-empty">No drivers recorded.</p>{% endif %}</section>
+{% if driver_edit_mode %}{% include "fragments/policy_drivers_editor.html" %}{% else %}{% include "fragments/policy_drivers_read.html" %}{% endif %}
 </div>
 
 <div class="read-only-note"><strong>Controlled-write migration slice.</strong> Scalar details can be edited here. Collections, coverages, history browsing, deletion, and Create COI handoff remain deferred.</div>

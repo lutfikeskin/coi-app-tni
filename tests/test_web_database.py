@@ -404,6 +404,99 @@ def test_vehicle_editor_preserves_invalid_and_stale_drafts(monkeypatch, tmp_path
         assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 1
 
 
+def test_driver_collection_editor_updates_drivers_without_clearing_other_collections(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-driver-edit.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=3)
+    with UnitOfWork(engine) as uow:
+        policy_id = int(uow.session.query(Policy).filter_by(policy_number="TNI-0002").one().id)
+
+    form = {
+        "_csrf": session.csrf_token,
+        "version": "1",
+        "drivers_present": "1",
+        "drivers.0.full_name": "Taylor Morgan Updated",
+        "drivers.0.license_number": "TX-100",
+        "drivers.1.full_name": "Excluded Driver",
+        "drivers.1.license_number": "TX-200",
+        "drivers.1.is_excluded": "1",
+    }
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        editor = client.get(
+            f"/database/policies/{policy_id}/drivers/edit",
+            headers={"HX-Request": "true"},
+        )
+        response = client.post(
+            f"/database/policies/{policy_id}/drivers",
+            data=form,
+            headers={"HX-Request": "true", "X-CSRF-Token": session.csrf_token},
+        )
+
+    assert editor.status_code == 200
+    assert 'name="drivers.0.full_name"' in editor.text
+    assert response.status_code == 200
+    assert "Taylor Morgan Updated" in response.text
+    assert "Excluded driver" in response.text
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.get(Policy, policy_id)
+        assert policy.version == 2
+        assert len(policy.drivers) == 2
+        assert len(policy.vehicles) == 1
+        assert len(policy.coverages) == 1
+        assert policy.drivers[1].is_excluded is True
+        assert policy.drivers[1].license_number == "TX-200"
+        history = uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).one()
+        assert history.changes[0]["field"] == "drivers"
+
+
+def test_driver_editor_preserves_validation_and_stale_drafts(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-driver-conflict.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=2)
+    with UnitOfWork(engine) as uow:
+        policy_id = int(uow.session.query(Policy).filter_by(policy_number="TNI-0002").one().id)
+
+    invalid_form = {
+        "_csrf": session.csrf_token, "version": "1", "drivers_present": "1",
+        "drivers.5.full_name": "", "drivers.5.license_number": "DRAFT-LICENSE",
+    }
+    winner = {
+        "_csrf": session.csrf_token, "version": "1", "drivers_present": "1",
+        "drivers.0.full_name": "Winner Driver", "drivers.0.license_number": "WIN-1",
+    }
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        invalid = client.post(
+            f"/database/policies/{policy_id}/drivers", data=invalid_form,
+            headers={"HX-Request": "true", "X-CSRF-Token": session.csrf_token},
+        )
+        first = client.post(
+            f"/database/policies/{policy_id}/drivers", data=winner,
+            headers={"HX-Request": "true", "X-CSRF-Token": session.csrf_token},
+        )
+        stale = client.post(
+            f"/database/policies/{policy_id}/drivers",
+            data={**winner, "drivers.0.full_name": "Losing Driver Draft"},
+            headers={"HX-Request": "true", "X-CSRF-Token": session.csrf_token},
+        )
+
+    assert invalid.status_code == 422
+    assert "DRAFT-LICENSE" in invalid.text
+    assert "Full name is required" in invalid.text
+    assert first.status_code == 200
+    assert stale.status_code == 409
+    assert "Losing Driver Draft" in stale.text
+    assert "driver draft was preserved" in stale.text
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.get(Policy, policy_id)
+        assert [driver.full_name for driver in policy.drivers] == ["Winner Driver"]
+        assert policy.version == 2
+        assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 1
+
+
 def test_policy_history_is_paginated_safe_and_htmx_addressable(monkeypatch, tmp_path):
     db_path = tmp_path / "web-policy-history.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))

@@ -766,6 +766,22 @@ class PolicyPersistenceService:
             commit=commit,
         )
 
+    def update_driver_collection(
+        self,
+        policy: Policy,
+        drivers: list[dict],
+        *,
+        expected_version: int,
+        commit: bool = True,
+    ):
+        """Replace only the driver collection under policy-level concurrency."""
+        return self.update_policy(
+            policy,
+            {"drivers": drivers},
+            expected_version=expected_version,
+            commit=commit,
+        )
+
     def promote_application_to_active(self, policy_id: int, evidence_type: str) -> tuple[bool, str]:
         """Promote a Pending application only after a reviewer confirms bound evidence."""
         allowed = {

@@ -78,6 +78,7 @@ class VehicleSummary:
 class DriverSummary:
     full_name: str
     is_excluded: bool
+    license_number: str | None = None
 
 
 @dataclass(frozen=True)

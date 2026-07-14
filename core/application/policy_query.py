@@ -286,6 +286,9 @@ class PolicyQueryService:
                 DriverSummary(
                     full_name=str(driver.full_name or "Unnamed driver"),
                     is_excluded=bool(driver.is_excluded),
+                    license_number=(
+                        str(driver.license_number) if driver.license_number else None
+                    ),
                 )
                 for driver in policy.drivers
             ),

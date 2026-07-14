@@ -18,6 +18,7 @@ from core.application.errors import (
     StaleVersionError,
 )
 from web.presenters.database import (
+    present_driver_editor,
     present_policy_detail,
     present_policy_editor,
     present_policy_history,
@@ -362,6 +363,174 @@ async def policy_vehicles_update(
             request=request,
             name="fragments/policy_vehicles_read.html",
             context={"detail": present_policy_detail(refreshed), "vehicle_notice": message},
+        )
+    return RedirectResponse(f"/database/policies/{policy_id}?saved=1", status_code=303)
+
+
+_DRIVER_FIELDS = frozenset({"full_name", "license_number", "is_excluded"})
+
+
+def _parse_driver_rows(form) -> tuple[list[dict[str, str]], list[dict], dict[int, dict[str, str]], str | None]:
+    grouped: dict[int, dict[str, str]] = {}
+    collection_error = None
+    for key, value in form.multi_items():
+        if not key.startswith("drivers."):
+            continue
+        parts = key.split(".")
+        if len(parts) != 3 or not parts[1].isdigit() or parts[2] not in _DRIVER_FIELDS:
+            collection_error = "The driver form structure is invalid."
+            continue
+        index = int(parts[1])
+        if index > 9999:
+            collection_error = "The driver row index is invalid."
+            continue
+        row = grouped.setdefault(index, {})
+        if parts[2] in row:
+            collection_error = "A driver field was submitted more than once."
+            continue
+        row[parts[2]] = str(value)
+    if len(grouped) > 50:
+        collection_error = "A policy can contain at most 50 drivers in this editor."
+    drafts: list[dict[str, str]] = []
+    normalized: list[dict] = []
+    errors: dict[int, dict[str, str]] = {}
+    for output_index, source_index in enumerate(sorted(grouped)):
+        source = grouped[source_index]
+        raw = {
+            "full_name": source.get("full_name", "").strip(),
+            "license_number": source.get("license_number", "").strip(),
+            "is_excluded": "1" if source.get("is_excluded") in {"1", "true", "on", "yes"} else "",
+        }
+        if not any(raw.values()):
+            continue
+        drafts.append(raw)
+        row_errors: dict[str, str] = {}
+        if not raw["full_name"]:
+            row_errors["full_name"] = "Full name is required for a populated driver row."
+        if len(raw["full_name"]) > 255:
+            row_errors["full_name"] = "Must be 255 characters or fewer."
+        if len(raw["license_number"]) > 100:
+            row_errors["license_number"] = "Must be 100 characters or fewer."
+        normalized.append(
+            {
+                "full_name": raw["full_name"] or None,
+                "license_number": raw["license_number"] or None,
+                "is_excluded": bool(raw["is_excluded"]),
+            }
+        )
+        if row_errors:
+            errors[output_index] = row_errors
+    return drafts, normalized, errors, collection_error
+
+
+def _render_driver_editor(
+    request: Request,
+    context: RequestContext,
+    detail,
+    *,
+    rows: list[dict[str, str]] | None = None,
+    errors: dict[int, dict[str, str]] | None = None,
+    message: str | None = None,
+    collection_error: str | None = None,
+    status_code: int = 200,
+):
+    editor = present_driver_editor(
+        detail,
+        rows=rows,
+        errors=errors,
+        message=message,
+        collection_error=collection_error,
+    )
+    fragment = {"driver_editor": editor, "csrf_token": request.state.web_session.csrf_token}
+    if request.headers.get("HX-Request", "").lower() == "true":
+        return templates.TemplateResponse(
+            request=request,
+            name="fragments/policy_drivers_editor.html",
+            context=fragment,
+            status_code=status_code,
+        )
+    with request.app.state.runtime.unit_of_work() as uow:
+        history_result = request.app.state.runtime.portfolio(uow.session).list_policy_history(
+            detail.id, page=1, page_size=10
+        )
+    shell = build_shell_context(request, context)
+    shell.update(
+        {
+            "page_title": f"Edit drivers · {detail.policy_number}",
+            "detail": present_policy_detail(detail),
+            "history": present_policy_history(history_result, policy_id=detail.id),
+            "driver_editor": editor,
+            "driver_edit_mode": True,
+        }
+    )
+    return templates.TemplateResponse(
+        request=request,
+        name="pages/policy_detail.html",
+        context=shell,
+        status_code=status_code,
+    )
+
+
+@router.get("/database/policies/{policy_id}/drivers/edit", response_class=HTMLResponse)
+def policy_drivers_edit(
+    policy_id: int,
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+):
+    return _render_driver_editor(request, context, _load_policy_detail(request, policy_id))
+
+
+@router.post("/database/policies/{policy_id}/drivers", response_class=HTMLResponse)
+async def policy_drivers_update(
+    policy_id: int,
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+):
+    form = await request.form()
+    detail = _load_policy_detail(request, policy_id)
+    drafts, drivers, errors, collection_error = _parse_driver_rows(form)
+    if str(form.get("drivers_present") or "") != "1":
+        collection_error = "The driver collection marker is missing."
+    try:
+        expected_version = int(str(form.get("version") or ""))
+        if expected_version < 1:
+            raise ValueError
+    except ValueError:
+        expected_version = 0
+        collection_error = "The policy version is invalid. Reload and try again."
+    if errors or collection_error:
+        return _render_driver_editor(
+            request, context, detail, rows=drafts, errors=errors,
+            collection_error=collection_error,
+            message="Correct the driver fields before saving.", status_code=422,
+        )
+    try:
+        with request.app.state.runtime.unit_of_work() as uow:
+            policy = request.app.state.runtime.portfolio(uow.session).get_policy(policy_id)
+            if policy is None:
+                raise ResourceNotFoundError("The requested policy no longer exists.", error_code="policy.not_found")
+            success, message = request.app.state.runtime.policy_persistence(
+                uow.session, actor=context.actor
+            ).update_driver_collection(
+                policy, drivers, expected_version=expected_version, commit=False
+            )
+            if not success:
+                raise ApplicationValidationError(message)
+            uow.commit()
+    except StaleVersionError:
+        current = _load_policy_detail(request, policy_id)
+        return _render_driver_editor(
+            request, context, current, rows=drafts,
+            collection_error="This policy changed after you opened the driver editor.",
+            message="Your driver draft was preserved. Review and submit it again.",
+            status_code=409,
+        )
+    if request.headers.get("HX-Request", "").lower() == "true":
+        refreshed = _load_policy_detail(request, policy_id)
+        return templates.TemplateResponse(
+            request=request,
+            name="fragments/policy_drivers_read.html",
+            context={"detail": present_policy_detail(refreshed), "driver_notice": message},
         )
     return RedirectResponse(f"/database/policies/{policy_id}?saved=1", status_code=303)
 

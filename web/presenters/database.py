@@ -110,6 +110,23 @@ class VehicleEditorView:
     cancel_href: str
 
 
+@dataclass(frozen=True)
+class DriverEditorRowView:
+    index: int
+    values: dict[str, str]
+    errors: dict[str, str]
+
+
+@dataclass(frozen=True)
+class DriverEditorView:
+    policy_id: int
+    version: int
+    rows: tuple[DriverEditorRowView, ...]
+    message: str | None
+    collection_error: str | None
+    cancel_href: str
+
+
 def _date_label(value: date | None) -> str:
     return value.strftime("%b %d, %Y") if value else "Not available"
 
@@ -299,6 +316,36 @@ def present_vehicle_editor(
         version=policy.version,
         rows=tuple(
             VehicleEditorRowView(index=index, values=row, errors=(errors or {}).get(index, {}))
+            for index, row in enumerate(rows)
+        ),
+        message=message,
+        collection_error=collection_error,
+        cancel_href=f"/database/policies/{policy.id}",
+    )
+
+
+def present_driver_editor(
+    policy: PolicyDetail,
+    *,
+    rows: list[dict[str, str]] | None = None,
+    errors: dict[int, dict[str, str]] | None = None,
+    message: str | None = None,
+    collection_error: str | None = None,
+) -> DriverEditorView:
+    if rows is None:
+        rows = [
+            {
+                "full_name": driver.full_name,
+                "license_number": driver.license_number or "",
+                "is_excluded": "1" if driver.is_excluded else "",
+            }
+            for driver in policy.drivers
+        ]
+    return DriverEditorView(
+        policy_id=policy.id,
+        version=policy.version,
+        rows=tuple(
+            DriverEditorRowView(index=index, values=row, errors=(errors or {}).get(index, {}))
             for index, row in enumerate(rows)
         ),
         message=message,

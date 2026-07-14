@@ -54,7 +54,31 @@
       return;
     }
     const removeButton = event.target.closest('[data-remove-vehicle]');
-    if (removeButton) removeButton.closest('[data-vehicle-row]')?.remove();
+    if (removeButton) {
+      removeButton.closest('[data-vehicle-row]')?.remove();
+      return;
+    }
+    const addDriver = event.target.closest('[data-add-driver]');
+    if (addDriver) {
+      const form = addDriver.closest('[data-driver-editor]');
+      const template = form?.querySelector('[data-driver-template]');
+      const rows = form?.querySelector('[data-driver-rows]');
+      if (!template || !rows) return;
+      const indexes = [...form.querySelectorAll('input[name^="drivers."]')]
+        .map((input) => Number(input.name.split('.')[1]))
+        .filter(Number.isFinite);
+      const index = indexes.length ? Math.max(...indexes) + 1 : 0;
+      const fragment = template.content.cloneNode(true);
+      fragment.querySelectorAll('[data-field]').forEach((input) => {
+        input.name = `drivers.${index}.${input.dataset.field}`;
+        input.removeAttribute('data-field');
+      });
+      rows.append(fragment);
+      rows.lastElementChild?.querySelector('input')?.focus();
+      return;
+    }
+    const removeDriver = event.target.closest('[data-remove-driver]');
+    if (removeDriver) removeDriver.closest('[data-driver-row]')?.remove();
   });
 
   document.body.addEventListener('htmx:responseError', () => {
