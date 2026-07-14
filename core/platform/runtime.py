@@ -32,6 +32,7 @@ from core.platform.config import RuntimeSettings
 from core.platform.unit_of_work import UnitOfWork
 from core.application.bitrix_sync import BitrixSyncService
 from core.application.usage_service import UsageService
+from core.application.web_auth_attempts import WebAuthAttemptService
 from core.application.web_sessions import WebSessionService
 from core.telemetry import TelemetryService
 from integrations.bitrix import BitrixClient, BitrixPremiumImportService
@@ -50,6 +51,9 @@ class AppRuntime:
             engine if engine is not None else get_db_engine(),
         )
         self.settings = settings if settings is not None else RuntimeSettings.from_env()
+
+    def web_auth_attempts(self, session) -> WebAuthAttemptService:
+        return WebAuthAttemptService(session)
 
     def web_sessions(
         self,

@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from urllib.parse import parse_qs, urlparse
+
 from fastapi.testclient import TestClient
 
-from core.database import AuditEvent, WebSession, init_db
+from core.database import AppUser, AuditEvent, WebAuthAttempt, WebSession, init_db
 from core.platform.unit_of_work import UnitOfWork
 from web.app import create_app
+from web.security.google_oidc import GoogleIdentity
 from web.security.rate_limit import MemoryRateLimiter
 from web.settings import WebSettings
 
@@ -111,6 +114,126 @@ def test_logout_requires_csrf_then_revokes_session(monkeypatch, tmp_path):
     with UnitOfWork(engine) as uow:
         assert uow.session.query(WebSession).one().revoked_at is not None
         assert uow.session.query(AuditEvent).filter_by(action="auth.logout").count() == 1
+
+
+def _google_settings() -> WebSettings:
+    return WebSettings(
+        environment="development",
+        public_origin="http://testserver",
+        allowed_hosts=("testserver",),
+        google_client_id="google-client-id",
+        google_client_secret="google-client-secret",
+        google_redirect_uri="http://testserver/auth/callback",
+    )
+
+
+def test_google_login_creates_bound_pkce_attempt(monkeypatch, tmp_path):
+    db_path = tmp_path / "auth-google-attempt.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+
+    with TestClient(create_app(_google_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        response = client.get("/auth/login?next=/database", follow_redirects=False)
+
+    assert response.status_code == 302
+    redirect = urlparse(response.headers["location"])
+    query = parse_qs(redirect.query)
+    assert redirect.netloc == "accounts.google.com"
+    assert query["scope"] == ["openid email profile"]
+    assert query["code_challenge_method"] == ["S256"]
+    assert query["nonce"]
+    assert response.cookies.get("coi_auth_attempt")
+
+    engine = init_db(str(db_path))
+    with UnitOfWork(engine) as uow:
+        attempt = uow.session.query(WebAuthAttempt).one()
+        assert attempt.return_to == "/database"
+        assert str(attempt.state_hash) != query["state"][0]
+        assert str(attempt.binding_hash) != response.cookies.get("coi_auth_attempt")
+
+
+def test_google_callback_issues_approved_admin_session(monkeypatch, tmp_path):
+    db_path = tmp_path / "auth-google-approved.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("ADMIN_EMAILS", "admin@example.com")
+
+    async def fake_exchange(*args, **kwargs):
+        return GoogleIdentity(
+            email="admin@example.com",
+            name="Admin User",
+            subject="google-subject-1",
+            issuer="https://accounts.google.com",
+        )
+
+    monkeypatch.setattr("web.routes.auth.exchange_google_callback", fake_exchange)
+    with TestClient(create_app(_google_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        login = client.get("/auth/login?next=/dashboard", follow_redirects=False)
+        state = parse_qs(urlparse(login.headers["location"]).query)["state"][0]
+        callback = client.get(
+            f"/auth/callback?code=test-code&state={state}",
+            follow_redirects=False,
+        )
+
+    assert callback.status_code == 303
+    assert callback.headers["location"] == "/dashboard"
+    assert "coi_session=" in callback.headers["set-cookie"]
+
+    engine = init_db(str(db_path))
+    with UnitOfWork(engine) as uow:
+        user = uow.session.query(AppUser).one()
+        assert user.status == "approved"
+        assert user.role == "admin"
+        assert uow.session.query(WebSession).count() == 1
+        assert uow.session.query(AuditEvent).filter_by(action="auth.login").count() == 1
+        assert uow.session.query(AuditEvent).filter_by(action="user.auto_approved").count() == 1
+
+
+def test_google_callback_renders_pending_without_session(monkeypatch, tmp_path):
+    db_path = tmp_path / "auth-google-pending.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.delenv("ADMIN_EMAILS", raising=False)
+    monkeypatch.delenv("AUTO_APPROVED_DOMAINS", raising=False)
+
+    async def fake_exchange(*args, **kwargs):
+        return GoogleIdentity(
+            email="external@example.net",
+            name="External User",
+            subject="google-subject-2",
+            issuer="https://accounts.google.com",
+        )
+
+    monkeypatch.setattr("web.routes.auth.exchange_google_callback", fake_exchange)
+    with TestClient(create_app(_google_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        login = client.get("/auth/login", follow_redirects=False)
+        state = parse_qs(urlparse(login.headers["location"]).query)["state"][0]
+        callback = client.get(f"/auth/callback?code=test-code&state={state}")
+
+    assert callback.status_code == 202
+    assert "Your access is pending" in callback.text
+    assert "coi_session=" not in callback.headers.get("set-cookie", "")
+
+
+def test_google_callback_rejects_replayed_state(monkeypatch, tmp_path):
+    db_path = tmp_path / "auth-google-replay.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+
+    async def fake_exchange(*args, **kwargs):
+        return GoogleIdentity(
+            email="external@example.net",
+            name="External User",
+            subject="google-subject-3",
+            issuer="https://accounts.google.com",
+        )
+
+    monkeypatch.setattr("web.routes.auth.exchange_google_callback", fake_exchange)
+    with TestClient(create_app(_google_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        login = client.get("/auth/login", follow_redirects=False)
+        state = parse_qs(urlparse(login.headers["location"]).query)["state"][0]
+        first = client.get(f"/auth/callback?code=test-code&state={state}")
+        replay = client.get(f"/auth/callback?code=test-code&state={state}")
+
+    assert first.status_code == 202
+    assert replay.status_code == 400
+    assert "invalid or expired" in replay.text
 
 
 def test_google_login_reports_unconfigured_provider(monkeypatch, tmp_path):

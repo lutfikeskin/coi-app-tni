@@ -11,14 +11,19 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from core.application.authorization import UserRole
+from core.app_auth import AuthConfig
 from core.audit import AuditActor
 from core.database import AppUser
 from web.security.cookies import clear_session_cookie, set_session_cookie
+from web.security.google_oidc import (
+    build_google_authorization_url,
+    exchange_google_callback,
+)
 
 router = APIRouter(tags=["authentication"])
 templates = Jinja2Templates(directory="web/templates")
 _LOGIN_CSRF_COOKIE = "coi_login_csrf"
+_AUTH_ATTEMPT_COOKIE = "coi_auth_attempt"
 
 
 def safe_return_target(value: str | None, *, fallback: str = "/dashboard") -> str:
@@ -68,14 +73,156 @@ def auth_gate(request: Request, next: str | None = None):
 
 
 @router.get("/auth/login")
-def google_login_unavailable(request: Request, next: str | None = None):
+def google_login(request: Request, next: str | None = None):
     settings = request.app.state.web_settings
-    if not settings.google_client_id or not settings.google_client_secret:
+    if not (
+        settings.google_client_id
+        and settings.google_client_secret
+        and settings.google_redirect_uri
+    ):
         return RedirectResponse("/?error=google_unavailable", status_code=303)
-    return RedirectResponse(
-        "/?error=google_not_implemented&next=" + safe_return_target(next),
-        status_code=303,
+
+    runtime = request.app.state.runtime
+    with runtime.unit_of_work() as uow:
+        attempt = runtime.web_auth_attempts(uow.session).create(
+            return_to=safe_return_target(next)
+        )
+        uow.commit()
+    response = RedirectResponse(
+        build_google_authorization_url(
+            settings,
+            state=attempt.state,
+            code_challenge=attempt.code_challenge,
+            nonce=attempt.nonce,
+        ),
+        status_code=302,
     )
+    response.set_cookie(
+        _AUTH_ATTEMPT_COOKIE,
+        attempt.browser_binding,
+        max_age=600,
+        secure=settings.session_cookie_secure,
+        httponly=True,
+        samesite="lax",
+        path="/auth/callback",
+    )
+    return response
+
+
+@router.get("/auth/callback")
+async def google_callback(
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+):
+    settings = request.app.state.web_settings
+    runtime = request.app.state.runtime
+    binding = request.cookies.get(_AUTH_ATTEMPT_COOKIE)
+    if error or not code:
+        return templates.TemplateResponse(
+            request=request,
+            name="auth/error.html",
+            context={"message": "Google sign-in was not completed. Start a new sign-in attempt."},
+            status_code=400,
+        )
+
+    with runtime.unit_of_work() as uow:
+        attempt = runtime.web_auth_attempts(uow.session).consume(
+            state=state,
+            browser_binding=binding,
+        )
+        if attempt is not None:
+            uow.commit()
+    if attempt is None:
+        return templates.TemplateResponse(
+            request=request,
+            name="auth/error.html",
+            context={"message": "This sign-in attempt is invalid or expired. Start again."},
+            status_code=400,
+        )
+
+    try:
+        identity = await exchange_google_callback(
+            settings,
+            code=code,
+            code_verifier=attempt.code_verifier,
+            nonce=attempt.nonce,
+        )
+        with runtime.unit_of_work() as uow:
+            workflow = runtime.auth_workflow(uow.session)
+            resolution = workflow.resolve_google_login(
+                email=identity.email,
+                name=identity.name,
+                google_subject=identity.subject,
+                google_issuer=identity.issuer,
+                config=AuthConfig(
+                    admin_emails=set(runtime.settings.admin_emails),
+                    auto_approved_domains=set(runtime.settings.auto_approved_domains),
+                ),
+            )
+            user = resolution.user
+            user_id = int(user.id)
+            user_email = str(user.email)
+            user_role = str(user.role)
+            user_status = str(user.status)
+            approval_mode = str(user.approved_by or "manual")
+            actor = AuditActor(user_id=user_id, email=user_email, role=user_role)
+            outcome = "success" if user_status == "approved" else user_status
+            workflow.record_auth_event(
+                "auth.login",
+                outcome,
+                actor=actor,
+                object_id=user_id,
+                metadata={
+                    "provider": "google",
+                    "status": user_status,
+                    "approval_mode": approval_mode,
+                },
+            )
+            if (
+                user_status == "approved"
+                and resolution.prior_status != "approved"
+                and approval_mode in {"ADMIN_EMAILS", "AUTO_APPROVED_DOMAINS"}
+            ):
+                workflow.record_auth_event(
+                    "user.auto_approved",
+                    "success",
+                    actor=actor,
+                    object_id=user_id,
+                    metadata={"approval_mode": approval_mode},
+                )
+            created = None
+            if user_status == "approved":
+                created = runtime.web_sessions(
+                    uow.session,
+                    absolute_hours=settings.session_absolute_hours,
+                    idle_minutes=settings.session_idle_minutes,
+                ).create(user_id)
+            uow.commit()
+    except Exception:
+        response = templates.TemplateResponse(
+            request=request,
+            name="auth/error.html",
+            context={"message": "Google sign-in could not be verified. Start a new attempt."},
+            status_code=400,
+        )
+        response.delete_cookie(_AUTH_ATTEMPT_COOKIE, path="/auth/callback")
+        return response
+
+    if created is not None:
+        response = RedirectResponse(attempt.return_to, status_code=303)
+        set_session_cookie(response, created.raw_token, settings)
+    else:
+        template = "auth/denied.html" if user_status == "denied" else "auth/pending.html"
+        response = templates.TemplateResponse(
+            request=request,
+            name=template,
+            context={"email": user_email},
+            status_code=403 if user_status == "denied" else 202,
+        )
+    response.delete_cookie(_AUTH_ATTEMPT_COOKIE, path="/auth/callback")
+    return response
 
 
 @router.post("/auth/local-login")

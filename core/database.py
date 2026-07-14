@@ -110,6 +110,20 @@ class WebSession(Base):
     app_user = relationship("AppUser", back_populates="web_sessions")
 
 
+class WebAuthAttempt(Base):
+    __tablename__ = "web_auth_attempts"
+
+    id = Column(Integer, primary_key=True)
+    state_hash = Column(String(64), nullable=False, unique=True, index=True)
+    binding_hash = Column(String(64), nullable=False, index=True)
+    code_verifier = Column(String(128), nullable=False)
+    nonce = Column(String(128), nullable=False)
+    return_to = Column(String(500), nullable=False, default="/dashboard")
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    expires_at = Column(DateTime, nullable=False, index=True)
+    consumed_at = Column(DateTime, nullable=True, index=True)
+
+
 class GmailOAuthCredential(Base):
     """Encrypted, durable Gmail compose authorization for one app user."""
 
