@@ -10,17 +10,28 @@ from core.platform.runtime import AppRuntime
 from web.errors import install_error_handlers
 from web.middleware.security import install_security_middleware
 from web.routes.health import router as health_router
+from web.security.rate_limit import RateLimiter, build_rate_limiter
 from web.settings import WebSettings
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.runtime = AppRuntime()
+    app.state.rate_limiter = (
+        app.state.rate_limiter_override
+        if app.state.rate_limiter_override is not None
+        else build_rate_limiter(app.state.web_settings)
+    )
     yield
+    await app.state.rate_limiter.close()
     app.state.runtime.engine.dispose()
 
 
-def create_app(settings: WebSettings | None = None) -> FastAPI:
+def create_app(
+    settings: WebSettings | None = None,
+    *,
+    rate_limiter: RateLimiter | None = None,
+) -> FastAPI:
     web_settings = settings if settings is not None else WebSettings.from_env()
     app = FastAPI(
         title="TNI COI Platform",
@@ -29,6 +40,7 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.web_settings = web_settings
+    app.state.rate_limiter_override = rate_limiter
     install_security_middleware(app, web_settings)
     install_error_handlers(app)
     app.include_router(health_router)

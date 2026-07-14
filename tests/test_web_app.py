@@ -7,6 +7,7 @@ from core.application.web_sessions import WebSessionService
 from core.database import AppUser, init_db
 from core.platform.unit_of_work import UnitOfWork
 from web.app import create_app
+from web.security.rate_limit import MemoryRateLimiter
 from web.settings import WebSettings
 
 
@@ -67,7 +68,7 @@ def test_untrusted_host_is_rejected(monkeypatch, tmp_path):
         allowed_hosts=("coi.example.com",),
     )
 
-    with TestClient(create_app(settings)) as client:
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
         response = client.get("/health/live", headers={"Host": "attacker.example"})
 
     assert response.status_code == 400
@@ -81,7 +82,7 @@ def test_production_responses_include_hsts(monkeypatch, tmp_path):
         allowed_hosts=("testserver",),
     )
 
-    with TestClient(create_app(settings)) as client:
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
         response = client.get("/health/live")
 
     assert response.status_code == 200

@@ -18,6 +18,8 @@ class WebSettings:
     session_absolute_hours: int = 8
     session_idle_minutes: int = 60
     recent_auth_minutes: int = 15
+    redis_url: str = ""
+    mutation_rate_limit: int = 60
 
     @property
     def session_cookie_name(self) -> str:
@@ -61,6 +63,10 @@ class WebSettings:
             ),
             recent_auth_minutes=_bounded_duration(
                 source.get("WEB_RECENT_AUTH_MINUTES"), 15, maximum=120
+            ),
+            redis_url=(source.get("REDIS_URL") or "").strip(),
+            mutation_rate_limit=_bounded_duration(
+                source.get("WEB_MUTATION_RATE_LIMIT"), 60, maximum=10_000
             ),
         )
 

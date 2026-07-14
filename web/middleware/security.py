@@ -12,6 +12,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from core.application.context import RequestContext
 from core.audit import AuditActor
 from web.security.cookies import clear_session_cookie
+from web.security.rate_limit import RateLimitResult, rate_limit_key
 from web.settings import WebSettings
 
 _SECURITY_HEADERS = {
@@ -107,9 +108,29 @@ def install_security_middleware(app, settings: WebSettings) -> None:
                     request.state.web_session = resolved
                     uow.commit()
 
+        rate_result: RateLimitResult | None = None
         if request.method in _UNSAFE_METHODS:
             web_session = request.state.web_session
-            if web_session is None:
+            client_host = request.client.host if request.client is not None else None
+            result = await request.app.state.rate_limiter.check(
+                rate_limit_key(
+                    user_id=request.state.context.user_id,
+                    client_host=client_host,
+                    scope="mutation",
+                ),
+                limit=settings.mutation_rate_limit,
+                window_seconds=60,
+            )
+            rate_result = result
+            if not result.allowed:
+                response = _safe_error(
+                    429,
+                    "Too many requests. Try again later.",
+                    "rate_limit.exceeded",
+                    correlation_id,
+                )
+                response.headers["Retry-After"] = str(result.retry_after)
+            elif web_session is None:
                 response = _safe_error(
                     401,
                     "Authentication is required.",
@@ -149,6 +170,9 @@ def install_security_middleware(app, settings: WebSettings) -> None:
 
         if raw_token and request.state.web_session is None:
             clear_session_cookie(response, settings)
+        if rate_result is not None:
+            response.headers["X-RateLimit-Limit"] = str(rate_result.limit)
+            response.headers["X-RateLimit-Remaining"] = str(rate_result.remaining)
         _apply_security_headers(
             response,
             request_id=request_id,
