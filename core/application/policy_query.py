@@ -17,6 +17,8 @@ from core.application.dto.policies import (
     CoverageSummary,
     DriverSummary,
     PolicyDetail,
+    PolicyHistoryChange,
+    PolicyHistoryEntry,
     PolicySearchQuery,
     PolicySummary,
     VehicleSummary,
@@ -34,6 +36,7 @@ from core.application.usage_service import UsageService
 from core.audit import AuditActor
 from core.database import Account, Customer, CustomerEntity, Party, PartyAlias, Policy, PolicyRelationship
 from core.duplicate_detection import DuplicateDetectionService
+from core.history_model import PolicyHistory
 from core.history_service import HistoryService
 from utils.naic_utils import normalize_policy_naic_fields
 
@@ -294,6 +297,57 @@ class PolicyQueryService:
                 str(policy.insured_state_code) if policy.insured_state_code else None
             ),
             insured_zip=str(policy.insured_zip) if policy.insured_zip else None,
+        )
+
+    def list_policy_history(
+        self,
+        policy_id: int,
+        *,
+        page: int = 1,
+        page_size: int = 25,
+    ) -> PageResult[PolicyHistoryEntry] | None:
+        if page < 1:
+            raise ValueError("page must be at least 1")
+        if page_size < 1 or page_size > 100:
+            raise ValueError("page_size must be between 1 and 100")
+        if self.session.get(Policy, policy_id) is None:
+            return None
+        query = self.session.query(PolicyHistory).filter(PolicyHistory.policy_id == policy_id)
+        total = query.count()
+        rows = (
+            query.order_by(PolicyHistory.timestamp.desc(), PolicyHistory.id.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+            .all()
+        )
+        entries = []
+        for row in rows:
+            changes = []
+            for item in row.changes if isinstance(row.changes, list) else []:
+                if not isinstance(item, dict):
+                    continue
+                changes.append(
+                    PolicyHistoryChange(
+                        field=str(item.get("field") or "Unknown field"),
+                        old_value=item.get("old_value"),
+                        new_value=item.get("new_value"),
+                    )
+                )
+            entries.append(
+                PolicyHistoryEntry(
+                    id=int(row.id),
+                    timestamp=row.timestamp,
+                    source=str(row.source) if row.source else None,
+                    event_type=str(row.event_type or "UPDATE"),
+                    policy_version=int(row.policy_version or 1),
+                    changes=tuple(changes),
+                )
+            )
+        return PageResult(
+            items=tuple(entries),
+            page=page,
+            page_size=page_size,
+            total_items=total,
         )
 
     def _customer_query(self, term: str | None = None, *, orphan_filter: str = "active"):

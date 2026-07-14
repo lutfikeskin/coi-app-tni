@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import date, datetime
 from urllib.parse import urlencode
 
 from core.application.dto.common import PageResult
-from core.application.dto.policies import PolicyDetail, PolicySearchQuery, PolicySummary
+from core.application.dto.policies import (
+    PolicyDetail,
+    PolicyHistoryEntry,
+    PolicySearchQuery,
+    PolicySummary,
+)
 
 
 @dataclass(frozen=True)
@@ -60,6 +66,31 @@ class PolicyEditorView:
     errors: dict[str, str]
     message: str | None
     cancel_href: str
+
+
+@dataclass(frozen=True)
+class PolicyHistoryChangeView:
+    field: str
+    old_value: str
+    new_value: str
+
+
+@dataclass(frozen=True)
+class PolicyHistoryEntryView:
+    timestamp: str
+    source: str
+    event_type: str
+    version_label: str
+    changes: tuple[PolicyHistoryChangeView, ...]
+
+
+@dataclass(frozen=True)
+class PolicyHistoryView:
+    entries: tuple[PolicyHistoryEntryView, ...]
+    total_items: int
+    page_label: str
+    previous_href: str | None
+    next_href: str | None
 
 
 def _date_label(value: date | None) -> str:
@@ -177,4 +208,48 @@ def present_policy_editor(
         errors=errors or {},
         message=message,
         cancel_href=f"/database/policies/{policy.id}",
+    )
+
+
+def _history_value(value: object) -> str:
+    if value is None:
+        return "Not set"
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    if isinstance(value, (dict, list, tuple)):
+        rendered = json.dumps(value, sort_keys=True, ensure_ascii=False)
+    else:
+        rendered = str(value)
+    return rendered if len(rendered) <= 1000 else rendered[:997] + "…"
+
+
+def present_policy_history(
+    result: PageResult[PolicyHistoryEntry],
+    *,
+    policy_id: int,
+) -> PolicyHistoryView:
+    entries = tuple(
+        PolicyHistoryEntryView(
+            timestamp=item.timestamp.strftime("%b %d, %Y · %I:%M %p"),
+            source=(item.source or "Unknown source").replace("_", " ").title(),
+            event_type=item.event_type.replace("_", " ").title(),
+            version_label=f"History version {item.policy_version}",
+            changes=tuple(
+                PolicyHistoryChangeView(
+                    field=change.field.replace("_", " ").title(),
+                    old_value=_history_value(change.old_value),
+                    new_value=_history_value(change.new_value),
+                )
+                for change in item.changes
+            ),
+        )
+        for item in result.items
+    )
+    base = f"/database/policies/{policy_id}/history"
+    return PolicyHistoryView(
+        entries=entries,
+        total_items=result.total_items,
+        page_label=f"Page {result.page} of {max(1, result.total_pages)}",
+        previous_href=f"{base}?page={result.page - 1}" if result.has_previous else None,
+        next_href=f"{base}?page={result.page + 1}" if result.has_next else None,
     )

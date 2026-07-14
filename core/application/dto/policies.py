@@ -90,6 +90,23 @@ class DashboardPolicySummary:
 
 
 @dataclass(frozen=True)
+class PolicyHistoryChange:
+    field: str
+    old_value: object
+    new_value: object
+
+
+@dataclass(frozen=True)
+class PolicyHistoryEntry:
+    id: int
+    timestamp: datetime
+    source: str | None
+    event_type: str
+    policy_version: int
+    changes: tuple[PolicyHistoryChange, ...]
+
+
+@dataclass(frozen=True)
 class PolicyDetail:
     id: int
     version: int

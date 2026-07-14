@@ -322,6 +322,18 @@ progress::-moz-progress-bar { background: var(--navy-2); border-radius: 0 4px 4p
 .editor-actions button { min-height: 42px; border: 0; background: var(--navy); color: #fff; padding: 0 18px; font-weight: 700; }
 @media (max-width: 620px) { .policy-editor { grid-template-columns: 1fr; } }
 
+.policy-history { margin-top: 34px; }
+.history-list { display: grid; gap: 14px; padding: 0; list-style: none; }
+.history-list > li { padding: 16px; border: 1px solid var(--line); background: #fff; }
+.history-list header { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+.history-list header div { display: grid; gap: 3px; }
+.history-list header span, .history-list time { color: var(--muted); font-size: .72rem; }
+.history-changes { border-top: 1px solid var(--line); }
+.history-change { display: grid; grid-template-columns: minmax(130px,.7fr) 1fr 1fr; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.history-change span { overflow-wrap: anywhere; white-space: pre-wrap; }
+.history-change-heading { color: var(--muted); font-size: .68rem; text-transform: uppercase; }
+@media (max-width: 620px) { .history-list header { flex-direction: column; } .history-change { grid-template-columns: 1fr; gap: 4px; } .history-change-heading { display: none; } }
+
 @media (prefers-reduced-motion: reduce) {
   .rail, .htmx-indicator { transition: none; }
 }

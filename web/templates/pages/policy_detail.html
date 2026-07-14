@@ -12,6 +12,8 @@
 
 {% if edit_mode %}{% include "fragments/policy_details_editor.html" %}{% else %}{% include "fragments/policy_details_read.html" %}{% endif %}
 
+{% if history %}{% include "fragments/policy_history.html" %}{% endif %}
+
 <section class="record-section">
   <div class="section-heading"><div><p class="page-kicker">Coverage schedule</p><h2>Coverages</h2></div><span>{{ detail.policy.coverages | length }}</span></div>
   {% if detail.policy.coverages %}

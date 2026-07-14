@@ -286,6 +286,57 @@ def test_policy_update_preserves_draft_on_validation_and_stale_conflict(monkeypa
         assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 1
 
 
+def test_policy_history_is_paginated_safe_and_htmx_addressable(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-policy-history.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=2)
+    with UnitOfWork(engine) as uow:
+        policy_id = int(uow.session.query(Policy).filter_by(policy_number="TNI-0002").one().id)
+        now = datetime.utcnow()
+        for index in range(12):
+            uow.session.add(
+                PolicyHistory(
+                    policy_id=policy_id,
+                    timestamp=now - timedelta(minutes=index),
+                    source="Manual_Edit",
+                    event_type="MANUAL_EDIT",
+                    policy_version=index + 1,
+                    changes=[
+                        {
+                            "field": "insured_name",
+                            "old_value": "<script>alert(1)</script>" if index == 0 else f"old-{index}",
+                            "new_value": {"value": "x" * 1100} if index == 0 else f"new-{index}",
+                        }
+                    ],
+                )
+            )
+        uow.commit()
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        detail = client.get(f"/database/policies/{policy_id}")
+        fragment = client.get(
+            f"/database/policies/{policy_id}/history?page=2",
+            headers={"HX-Request": "true"},
+        )
+        missing = client.get("/database/policies/999999/history")
+
+    assert detail.status_code == fragment.status_code == 200
+    assert "Policy history" in detail.text
+    assert "History version 1" in detail.text
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in detail.text
+    assert "<script>alert(1)</script>" not in detail.text
+    assert "…" in detail.text
+    assert '<section id="policy-history"' in fragment.text
+    assert "Page 2 of 2" in fragment.text
+    assert "History version 11" in fragment.text
+    assert "<html" not in fragment.text
+    assert 'hx-target="#policy-history"' in fragment.text
+    assert missing.status_code == 404
+    assert missing.json()["error_code"] == "policy.not_found"
+
+
 def test_database_alias_redirects_to_canonical_policy_workspace(monkeypatch, tmp_path):
     monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "web-database-alias.db"))
 

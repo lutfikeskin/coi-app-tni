@@ -102,6 +102,9 @@ class PortfolioService:
     def get_policy_detail_dto(self, policy_id: int) -> PolicyDetail | None:
         return self.query.get_policy_detail_dto(policy_id)
 
+    def list_policy_history(self, policy_id: int, *, page: int = 1, page_size: int = 25):
+        return self.query.list_policy_history(policy_id, page=page, page_size=page_size)
+
     def search_policies(
         self,
         term: str | None = None,

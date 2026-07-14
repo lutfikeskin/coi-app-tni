@@ -20,6 +20,7 @@ from core.application.errors import (
 from web.presenters.database import (
     present_policy_detail,
     present_policy_editor,
+    present_policy_history,
     present_policy_results,
 )
 from web.routes.shell import build_shell_context
@@ -104,11 +105,18 @@ def policy_detail(
     request: Request,
     back: str = "/database/policies",
     saved: int = 0,
+    history_page: int = 1,
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
 ):
     with request.app.state.runtime.unit_of_work() as uow:
-        detail = request.app.state.runtime.portfolio(uow.session).get_policy_detail_dto(policy_id)
-    if detail is None:
+        portfolio = request.app.state.runtime.portfolio(uow.session)
+        detail = portfolio.get_policy_detail_dto(policy_id)
+        history_result = portfolio.list_policy_history(
+            policy_id,
+            page=history_page,
+            page_size=10,
+        )
+    if detail is None or history_result is None:
         raise ResourceNotFoundError(
             "The requested policy no longer exists.",
             error_code="policy.not_found",
@@ -123,12 +131,49 @@ def policy_detail(
                 back_href=back_href,
                 notice="Policy details updated." if saved else None,
             ),
+            "history": present_policy_history(history_result, policy_id=policy_id),
         }
     )
     return templates.TemplateResponse(
         request=request,
         name="pages/policy_detail.html",
         context=shell,
+    )
+
+
+@router.get("/database/policies/{policy_id}/history", response_class=HTMLResponse)
+def policy_history(
+    policy_id: int,
+    request: Request,
+    page: int = 1,
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
+):
+    try:
+        with request.app.state.runtime.unit_of_work() as uow:
+            result = request.app.state.runtime.portfolio(uow.session).list_policy_history(
+                policy_id,
+                page=page,
+                page_size=10,
+            )
+    except ValueError as exc:
+        raise ApplicationValidationError(
+            "The history page is invalid.",
+            field_errors=(FieldError("page", str(exc)),),
+        ) from exc
+    if result is None:
+        raise ResourceNotFoundError(
+            "The requested policy no longer exists.",
+            error_code="policy.not_found",
+        )
+    if request.headers.get("HX-Request", "").lower() != "true":
+        return RedirectResponse(
+            f"/database/policies/{policy_id}?history_page={page}",
+            status_code=303,
+        )
+    return templates.TemplateResponse(
+        request=request,
+        name="fragments/policy_history.html",
+        context={"history": present_policy_history(result, policy_id=policy_id)},
     )
 
 
