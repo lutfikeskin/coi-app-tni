@@ -14,7 +14,9 @@
 </header>
 
 <form class="policy-filters" method="get" action="/database/policies"
-      hx-get="/database/policies" hx-target="#policy-results" hx-swap="outerHTML" hx-push-url="true">
+      hx-get="/database/policies" hx-target="#policy-results" hx-swap="outerHTML" hx-push-url="true"
+      hx-trigger="submit, input changed delay:350ms from:#policy-query, change from:select"
+      hx-indicator="#policy-loading" hx-disabled-elt="button[type='submit']">
   <div class="search-field">
     <label for="policy-query">Search policies</label>
     <input id="policy-query" name="query" type="search" value="{{ results.query }}"
@@ -34,6 +36,7 @@
   </div>
   <button type="submit">Search</button>
   <a class="clear-filters" href="/database/policies">Clear</a>
+  <span id="policy-loading" class="htmx-indicator" role="status">Refreshing policies…</span>
 </form>
 
 {% include "fragments/policy_results.html" %}

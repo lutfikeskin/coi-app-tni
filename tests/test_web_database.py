@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+import hashlib
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -104,6 +106,9 @@ def test_htmx_request_returns_only_matching_results_fragment(monkeypatch, tmp_pa
 
     assert full.status_code == fragment.status_code == 200
     assert '<section id="policy-results"' in fragment.text
+    assert "/static/vendor/htmx/htmx-2.0.9.min.js" in full.text
+    assert "/static/js/app.js" in full.text
+    assert 'hx-trigger="submit, input changed delay:350ms' in full.text
     assert "<html" not in fragment.text
     assert "Application navigation" not in fragment.text
     assert "TNI-0030" in full.text and "TNI-0030" in fragment.text
@@ -132,6 +137,18 @@ def test_policy_detail_is_detached_and_read_only(monkeypatch, tmp_path):
     assert "Read-only migration slice" in detail.text
     assert missing.status_code == 404
     assert missing.json()["error_code"] == "policy.not_found"
+
+
+def test_pinned_htmx_asset_is_served_locally(monkeypatch, tmp_path):
+    monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "web-htmx-asset.db"))
+    asset = Path("web/static/vendor/htmx/htmx-2.0.9.min.js")
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        response = client.get("/static/vendor/htmx/htmx-2.0.9.min.js")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/javascript")
+    assert hashlib.sha256(asset.read_bytes()).hexdigest() == "57d9191515339922bd1356d7b2d80b1ee3b29f1b3a2c65a078bb8b2e8fd9ae5f"
 
 
 def test_database_alias_redirects_to_canonical_policy_workspace(monkeypatch, tmp_path):

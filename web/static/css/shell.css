@@ -89,6 +89,8 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px soli
 .policy-filters input, .policy-filters select { min-height: 44px; width: 100%; border: 1px solid #8798a7; padding: 9px 10px; color: var(--navy); background: #fff; }
 .policy-filters button { min-height: 44px; padding: 9px 18px; border: 1px solid var(--signal); color: #fff; background: var(--signal); font-weight: 700; cursor: pointer; }
 .clear-filters { min-height: 44px; display: grid; place-items: center; padding: 9px 10px; font-weight: 700; }
+.htmx-indicator { grid-column: 1 / -1; min-height: 1.2em; opacity: 0; color: var(--muted); font-size: .75rem; transition: opacity .12s ease; }
+.htmx-request .htmx-indicator, .htmx-request.htmx-indicator { opacity: 1; }
 .policy-results { margin-top: 18px; }
 .result-summary { display: flex; justify-content: space-between; gap: 16px; padding: 12px 2px; color: var(--muted); font-size: .82rem; }
 .result-summary p { margin: 0; }
