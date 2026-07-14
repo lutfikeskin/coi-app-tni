@@ -10,6 +10,7 @@ import pandas as pd
 from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
+from core.application.dto.common import PageResult
 from core.database import ApiUsage, AppEvent
 
 
@@ -58,6 +59,61 @@ class TelemetryDashboard:
     health_note: str
 
 
+@dataclass(frozen=True)
+class TelemetryBreakdownRow:
+    label: str
+    status: str
+    count: int
+    cost: float = 0.0
+    avg_latency_ms: int = 0
+    aggregate_value: int = 0
+
+
+@dataclass(frozen=True)
+class TelemetryIncidentRow:
+    timestamp: datetime
+    source: str
+    event: str
+    status: str
+    detail: str
+    correlation_id: str | None
+
+
+@dataclass(frozen=True)
+class TelemetryEventRow:
+    timestamp: datetime
+    event: str
+    category: str | None
+    status: str | None
+    correlation_id: str | None
+    count: int | None
+    duration_ms: int | None
+
+
+@dataclass(frozen=True)
+class TelemetryUsageRow:
+    timestamp: datetime
+    model: str
+    request_type: str
+    status: str
+    input_tokens: int
+    output_tokens: int
+    cost: float
+    latency_ms: int
+    correlation_id: str | None
+
+
+@dataclass(frozen=True)
+class TelemetrySnapshot:
+    dashboard: TelemetryDashboard
+    usage_by_type: tuple[TelemetryBreakdownRow, ...]
+    incidents: tuple[TelemetryIncidentRow, ...]
+    event_summary: tuple[TelemetryBreakdownRow, ...]
+    events: PageResult[TelemetryEventRow]
+    usage_rows: PageResult[TelemetryUsageRow]
+    refreshed_at: datetime
+
+
 class TelemetryQueryService:
     def __init__(self, session: Session):
         self.session = session
@@ -93,6 +149,133 @@ class TelemetryQueryService:
             health_label=health_label,
             health_tone=health_tone,
             health_note=health_note,
+        )
+
+    def snapshot(
+        self,
+        label: str,
+        *,
+        event_page: int = 1,
+        usage_page: int = 1,
+        page_size: int = 25,
+    ) -> TelemetrySnapshot:
+        if label not in RANGE_OPTIONS:
+            raise ValueError("Unsupported telemetry range.")
+        if event_page < 1 or usage_page < 1:
+            raise ValueError("Telemetry pages must be at least 1.")
+        size = min(max(int(page_size), 1), 100)
+        dashboard = self.dashboard(label)
+        window = dashboard.window
+
+        usage_groups = (
+            usage_query(self.session, window)
+            .with_entities(
+                ApiUsage.request_type,
+                ApiUsage.status,
+                func.count(ApiUsage.id),
+                func.sum(ApiUsage.cost),
+                func.avg(ApiUsage.latency_ms),
+            )
+            .group_by(ApiUsage.request_type, ApiUsage.status)
+            .order_by(ApiUsage.request_type.asc(), ApiUsage.status.asc())
+            .all()
+        )
+        usage_by_type = tuple(
+            TelemetryBreakdownRow(
+                label=str(request_type or "unknown"),
+                status=str(status or "unknown"),
+                count=int(count or 0),
+                cost=float(cost or 0.0),
+                avg_latency_ms=int(avg_latency or 0),
+            )
+            for request_type, status, count, cost, avg_latency in usage_groups
+        )
+
+        incidents_frame = self.incident_dataframe(window)
+        incidents = tuple(
+            TelemetryIncidentRow(
+                timestamp=row["timestamp"],
+                source=str(row.get("source") or "unknown"),
+                event=str(row.get("event") or "unknown"),
+                status=str(row.get("status") or "unknown"),
+                detail=str(row.get("detail") or ""),
+                correlation_id=str(row.get("correlation_id")) if row.get("correlation_id") else None,
+            )
+            for row in incidents_frame.to_dict("records")
+        )
+
+        summary_frame = self.event_summary_dataframe(days=window.days or 36500)
+        event_summary = tuple(
+            TelemetryBreakdownRow(
+                label=str(row.get("event_name") or "unknown"),
+                status=str(row.get("status") or "unknown"),
+                count=int(row.get("events") or 0),
+                aggregate_value=int(row.get("count_value") or 0),
+            )
+            for row in summary_frame.to_dict("records")
+        )
+
+        event_query = apply_window(self.session.query(AppEvent), AppEvent, window)
+        event_total = event_query.count()
+        event_models = (
+            event_query.order_by(AppEvent.timestamp.desc(), AppEvent.id.desc())
+            .offset((event_page - 1) * size)
+            .limit(size)
+            .all()
+        )
+        events = PageResult(
+            items=tuple(
+                TelemetryEventRow(
+                    timestamp=row.timestamp,
+                    event=str(row.event_name),
+                    category=str(row.category) if row.category else None,
+                    status=str(row.status) if row.status else None,
+                    correlation_id=str(row.correlation_id) if row.correlation_id else None,
+                    count=row.count_value,
+                    duration_ms=row.duration_ms,
+                )
+                for row in event_models
+            ),
+            page=event_page,
+            page_size=size,
+            total_items=event_total,
+        )
+
+        raw_usage_query = usage_query(self.session, window)
+        usage_total = raw_usage_query.count()
+        usage_models = (
+            raw_usage_query.order_by(ApiUsage.timestamp.desc(), ApiUsage.id.desc())
+            .offset((usage_page - 1) * size)
+            .limit(size)
+            .all()
+        )
+        usage_rows = PageResult(
+            items=tuple(
+                TelemetryUsageRow(
+                    timestamp=row.timestamp,
+                    model=str(row.model_name or "unknown"),
+                    request_type=str(row.request_type or "unknown"),
+                    status=str(row.status or "unknown"),
+                    input_tokens=int(row.input_tokens or 0),
+                    output_tokens=int(row.output_tokens or 0),
+                    cost=float(row.cost or 0.0),
+                    latency_ms=int(row.latency_ms or 0),
+                    correlation_id=str(row.correlation_id) if row.correlation_id else None,
+                )
+                for row in usage_models
+            ),
+            page=usage_page,
+            page_size=size,
+            total_items=usage_total,
+        )
+        return TelemetrySnapshot(
+            dashboard=dashboard,
+            usage_by_type=usage_by_type,
+            incidents=incidents,
+            event_summary=event_summary,
+            events=events,
+            usage_rows=usage_rows,
+            refreshed_at=datetime.utcnow(),
         )
 
     def event_dataframe(self, window: TelemetryWindow) -> pd.DataFrame:

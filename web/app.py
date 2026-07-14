@@ -16,6 +16,7 @@ from web.routes.database import router as database_router
 from web.routes.gmail import router as gmail_router
 from web.routes.health import router as health_router
 from web.routes.shell import router as shell_router
+from web.routes.telemetry import router as telemetry_router
 from web.security.rate_limit import RateLimiter, build_rate_limiter
 from web.settings import WebSettings
 
@@ -55,6 +56,7 @@ def create_app(
     app.include_router(database_router)
     app.include_router(gmail_router)
     app.include_router(shell_router)
+    app.include_router(telemetry_router)
     app.include_router(health_router)
     return app
 
