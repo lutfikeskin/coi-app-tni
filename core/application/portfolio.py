@@ -7,6 +7,8 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from core.application.dto.common import PageResult
+from core.application.dto.policies import PolicyDetail, PolicySearchQuery, PolicySummary
 from core.application.policy_persistence import PolicyPersistenceService
 from core.application.policy_query import PolicyQueryService
 from core.application.usage_service import UsageService
@@ -61,6 +63,15 @@ class PortfolioService:
             expiration_timeline=self.query.get_expiration_timeline(months=timeline_months),
             recent_policies=list(self.query.get_recent_policies(recent_limit)),
         )
+
+    def list_policy_summaries(
+        self,
+        query: PolicySearchQuery,
+    ) -> PageResult[PolicySummary]:
+        return self.query.list_policy_summaries(query)
+
+    def get_policy_detail_dto(self, policy_id: int) -> PolicyDetail | None:
+        return self.query.get_policy_detail_dto(policy_id)
 
     def search_policies(
         self,

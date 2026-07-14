@@ -1,0 +1,51 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<a class="back-link" href="{{ detail.updated_back_href }}">← Back to policy results</a>
+<header class="policy-detail-heading">
+  <div>
+    <p class="page-kicker">Policy record #{{ detail.policy.id }}</p>
+    <h1>{{ detail.policy.policy_number }}</h1>
+    <p>{{ detail.policy.insured_name }}{% if detail.policy.business_name %} · {{ detail.policy.business_name }}{% endif %}</p>
+  </div>
+  <span class="status-badge status-{{ detail.policy.status }}">{{ detail.status_label }}</span>
+</header>
+
+<section class="detail-grid" aria-label="Policy summary">
+  <div><span>Carrier</span><strong>{{ detail.policy.carrier_name or 'Not recorded' }}</strong></div>
+  <div><span>Underwriter</span><strong>{{ detail.policy.underwriter_name or 'Not recorded' }}</strong></div>
+  <div><span>Policy type</span><strong>{{ (detail.policy.policy_type or 'Unclassified') | replace('_', ' ') | title }}</strong></div>
+  <div><span>Term</span><strong>{{ detail.term }}</strong></div>
+  <div><span>Premium</span><strong>{{ detail.policy.premium or 'Not recorded' }}</strong></div>
+  <div><span>NAIC</span><strong>{{ detail.policy.naic_number or 'Not recorded' }}</strong></div>
+  <div class="detail-wide"><span>Insured address</span><strong>{{ detail.policy.address or 'Not recorded' }}</strong></div>
+</section>
+
+<section class="record-section">
+  <div class="section-heading"><div><p class="page-kicker">Coverage schedule</p><h2>Coverages</h2></div><span>{{ detail.policy.coverages | length }}</span></div>
+  {% if detail.policy.coverages %}
+  <div class="coverage-grid">
+    {% for coverage in detail.policy.coverages %}
+    <article><h3>{{ coverage.name }}</h3>{% if coverage.code %}<p class="record-code">{{ coverage.code }}</p>{% endif %}
+      <dl>
+        {% if coverage.combined_single_limit %}<div><dt>Combined limit</dt><dd>${{ '{:,}'.format(coverage.combined_single_limit) }}</dd></div>{% endif %}
+        {% if coverage.per_person %}<div><dt>Per person</dt><dd>${{ '{:,}'.format(coverage.per_person) }}</dd></div>{% endif %}
+        {% if coverage.per_accident %}<div><dt>Per accident</dt><dd>${{ '{:,}'.format(coverage.per_accident) }}</dd></div>{% endif %}
+        {% if coverage.per_occurrence %}<div><dt>Per occurrence</dt><dd>${{ '{:,}'.format(coverage.per_occurrence) }}</dd></div>{% endif %}
+        {% if coverage.aggregate %}<div><dt>Aggregate</dt><dd>${{ '{:,}'.format(coverage.aggregate) }}</dd></div>{% endif %}
+        {% if coverage.deductible %}<div><dt>Deductible</dt><dd>${{ '{:,}'.format(coverage.deductible) }}</dd></div>{% endif %}
+        {% if coverage.descriptor %}<div><dt>Details</dt><dd>{{ coverage.descriptor }}</dd></div>{% endif %}
+      </dl>
+    </article>{% endfor %}
+  </div>
+  {% else %}<p class="section-empty">No coverage records are attached to this policy.</p>{% endif %}
+</section>
+
+<div class="collection-columns">
+<section class="record-section"><div class="section-heading"><h2>Vehicles</h2><span>{{ detail.policy.vehicles | length }}</span></div>
+{% if detail.policy.vehicles %}<ul class="record-list">{% for vehicle in detail.policy.vehicles %}<li><strong>{{ vehicle.year or '' }} {{ vehicle.make or '' }} {{ vehicle.model or '' }}</strong><span>{{ vehicle.vehicle_type or 'Vehicle' }}{% if vehicle.vin %} · {{ vehicle.vin }}{% endif %}</span></li>{% endfor %}</ul>{% else %}<p class="section-empty">No vehicles recorded.</p>{% endif %}</section>
+<section class="record-section"><div class="section-heading"><h2>Drivers</h2><span>{{ detail.policy.drivers | length }}</span></div>
+{% if detail.policy.drivers %}<ul class="record-list">{% for driver in detail.policy.drivers %}<li><strong>{{ driver.full_name }}</strong><span>{% if driver.is_excluded %}Excluded driver{% else %}Listed driver{% endif %}</span></li>{% endfor %}</ul>{% else %}<p class="section-empty">No drivers recorded.</p>{% endif %}</section>
+</div>
+
+<div class="read-only-note"><strong>Read-only migration slice.</strong> Editing, history, deletion, and Create COI handoff remain in the production application until their approved contracts are implemented.</div>
+{% endblock %}

@@ -1,0 +1,40 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<header class="workspace-heading">
+  <div>
+    <p class="page-kicker">Portfolio records</p>
+    <h1>Database</h1>
+    <p>Find and inspect policies using canonical server-side search and ordering.</p>
+  </div>
+  <nav class="workspace-tabs" aria-label="Database areas">
+    <a href="/database/policies" aria-current="page">Policies</a>
+    <span aria-disabled="true">Customers <small>Next slice</small></span>
+    <span aria-disabled="true">Reports <small>Next slice</small></span>
+  </nav>
+</header>
+
+<form class="policy-filters" method="get" action="/database/policies"
+      hx-get="/database/policies" hx-target="#policy-results" hx-swap="outerHTML" hx-push-url="true">
+  <div class="search-field">
+    <label for="policy-query">Search policies</label>
+    <input id="policy-query" name="query" type="search" value="{{ results.query }}"
+           placeholder="Policy number, insured, carrier, or customer" autocomplete="off">
+  </div>
+  <div>
+    <label for="policy-status">Status</label>
+    <select id="policy-status" name="status">
+      {% for value, label in status_options %}<option value="{{ value }}" {% if value == results.status %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+  </div>
+  <div>
+    <label for="policy-sort">Sort</label>
+    <select id="policy-sort" name="sort">
+      {% for value, label in sort_options %}<option value="{{ value }}" {% if value == results.sort %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+  </div>
+  <button type="submit">Search</button>
+  <a class="clear-filters" href="/database/policies">Clear</a>
+</form>
+
+{% include "fragments/policy_results.html" %}
+{% endblock %}

@@ -1,0 +1,46 @@
+<section id="policy-results" class="policy-results" aria-live="polite" aria-busy="false">
+  <div class="result-summary">
+    {% if results.total_items %}
+    <p>Showing <strong>{{ results.start_item }}–{{ results.end_item }}</strong> of <strong>{{ results.total_items }}</strong> policies</p>
+    {% else %}<p>0 policies</p>{% endif %}
+    <span>Page {{ results.page }}{% if results.total_pages %} of {{ results.total_pages }}{% endif %}</span>
+  </div>
+
+  {% if results.rows %}
+  <div class="policy-table-wrap">
+    <table class="policy-table">
+      <caption class="visually-hidden">Policy search results</caption>
+      <thead><tr>
+        <th scope="col">Policy</th><th scope="col">Insured</th><th scope="col">Carrier</th>
+        <th scope="col">Type</th><th scope="col">Term</th><th scope="col">Status</th><th scope="col"><span class="visually-hidden">Open</span></th>
+      </tr></thead>
+      <tbody>
+      {% for row in results.rows %}
+        <tr>
+          <td data-label="Policy"><a href="{{ row.detail_href }}?back={{ results_url | urlencode }}">{{ row.policy_number }}</a><small>Record #{{ row.id }}</small></td>
+          <td data-label="Insured">{{ row.insured_name }}</td>
+          <td data-label="Carrier">{{ row.carrier }}</td>
+          <td data-label="Type">{{ row.policy_type }}</td>
+          <td data-label="Term">{{ row.term }}</td>
+          <td data-label="Status"><span class="status-badge status-{{ row.status_key }}">{{ row.status_label }}</span></td>
+          <td><a class="row-action" href="{{ row.detail_href }}">View<span class="visually-hidden"> {{ row.policy_number }}</span></a></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="database-empty">
+    <p class="page-kicker">No results</p><h2>{{ results.empty_title }}</h2><p>{{ results.empty_message }}</p>
+    {% if results.query or results.status %}<a href="/database/policies">Clear search and filters</a>{% endif %}
+  </div>
+  {% endif %}
+
+  {% if results.previous_href or results.next_href %}
+  <nav class="pagination" aria-label="Policy result pages">
+    {% if results.previous_href %}<a href="{{ results.previous_href }}" hx-get="{{ results.previous_href }}" hx-target="#policy-results" hx-swap="outerHTML" hx-push-url="true">Previous</a>{% else %}<span aria-disabled="true">Previous</span>{% endif %}
+    <span>Page {{ results.page }} of {{ results.total_pages }}</span>
+    {% if results.next_href %}<a href="{{ results.next_href }}" hx-get="{{ results.next_href }}" hx-target="#policy-results" hx-swap="outerHTML" hx-push-url="true">Next</a>{% else %}<span aria-disabled="true">Next</span>{% endif %}
+  </nav>
+  {% endif %}
+</section>

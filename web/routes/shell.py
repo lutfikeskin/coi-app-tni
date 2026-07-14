@@ -48,7 +48,7 @@ PAGE_TITLES = {
 }
 
 
-def _shell_context(request: Request, context: RequestContext) -> dict:
+def build_shell_context(request: Request, context: RequestContext) -> dict:
     visible = [item for item in NAV_ITEMS if item.capability in context.capabilities]
     settings_visible = any(
         capability in context.capabilities
@@ -104,7 +104,7 @@ def _render(
     status_code: int = 200,
     extra: dict | None = None,
 ) -> HTMLResponse:
-    template_context = _shell_context(request, context)
+    template_context = build_shell_context(request, context)
     if extra:
         template_context.update(extra)
     return templates.TemplateResponse(
@@ -127,14 +127,6 @@ def dashboard(
 def process_policies(
     request: Request,
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
-):
-    return _render(request, context, template_name="pages/migration_placeholder.html")
-
-
-@router.get("/database", response_class=HTMLResponse)
-def database_page(
-    request: Request,
-    context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
 ):
     return _render(request, context, template_name="pages/migration_placeholder.html")
 

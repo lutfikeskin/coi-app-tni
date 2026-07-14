@@ -9,11 +9,21 @@ from datetime import date, timedelta
 
 from google import genai
 from google.genai import types
-from sqlalchemy import func, or_, text
+from sqlalchemy import case, func, or_, text
 from sqlalchemy.orm import Session, selectinload
 
+from core.application.dto.common import PageResult
+from core.application.dto.policies import (
+    CoverageSummary,
+    DriverSummary,
+    PolicyDetail,
+    PolicySearchQuery,
+    PolicySummary,
+    VehicleSummary,
+)
 from core.application.policy_factory import normalize_policy_data
 from core.collection_compare import policy_collection_payload
+from core.application.policy_lifecycle import resolve_policy_status
 from core.application.policy_normalization import SQL_SCHEMA_CONTEXT
 from core.application.policy_service_support import (
     RELATIONSHIP_CANDIDATE_LIMIT,
@@ -124,6 +134,149 @@ class PolicyQueryService:
 
     def count_policies(self, term: str | None = None) -> int:
         return self._policy_search_query(term).count()
+
+    @staticmethod
+    def _policy_status_expression():
+        today = date.today()
+        policy_status = func.lower(
+            func.replace(func.replace(func.coalesce(Policy.policy_status, ""), "-", "_"), " ", "_")
+        )
+        legacy_status = func.lower(
+            func.replace(func.replace(func.coalesce(Policy.status, ""), "-", "_"), " ", "_")
+        )
+        explicit = ("canceled", "cancelled", "expired", "future", "lapsed", "non_renewed", "nonrenewed", "replaced", "rescinded")
+        return case(
+            (policy_status.in_(explicit), case((policy_status == "cancelled", "canceled"), (policy_status == "nonrenewed", "non_renewed"), else_=policy_status)),
+            (legacy_status.in_(explicit), case((legacy_status == "cancelled", "canceled"), (legacy_status == "nonrenewed", "non_renewed"), else_=legacy_status)),
+            (Policy.effective_date > today, "future"),
+            (Policy.expiration_date < today, "expired"),
+            else_="active",
+        )
+
+    def list_policy_summaries(self, query: PolicySearchQuery) -> PageResult[PolicySummary]:
+        q = self.session.query(Policy)
+        if query.query:
+            pattern = self._literal_policy_search_pattern(query.query)
+            q = q.filter(
+                or_(
+                    Policy.policy_number.ilike(pattern, escape="\\"),
+                    Policy.insured_name.ilike(pattern, escape="\\"),
+                    Policy.business_name.ilike(pattern, escape="\\"),
+                    Policy.carrier_name.ilike(pattern, escape="\\"),
+                    Policy.underwriter_name.ilike(pattern, escape="\\"),
+                    Policy.customer.has(Customer.full_name.ilike(pattern, escape="\\")),
+                )
+            )
+        status_expression = self._policy_status_expression()
+        if query.status:
+            q = q.filter(status_expression == query.status)
+        total = q.count()
+        if query.sort == "policy_number_asc":
+            q = q.order_by(Policy.policy_number.asc(), Policy.id.asc())
+        elif query.sort == "insured_name_asc":
+            q = q.order_by(Policy.insured_name.asc(), Policy.id.asc())
+        elif query.sort == "expiration_asc":
+            q = q.order_by(Policy.expiration_date.is_(None), Policy.expiration_date.asc(), Policy.id.asc())
+        else:
+            q = q.order_by(Policy.updated_at.desc(), Policy.id.desc())
+        policies = q.offset((query.page - 1) * query.page_size).limit(query.page_size).all()
+        return PageResult(
+            items=tuple(
+                PolicySummary(
+                    id=int(policy.id),
+                    policy_number=str(policy.policy_number or ""),
+                    insured_name=str(policy.insured_name or policy.business_name or "Unknown insured"),
+                    carrier_name=str(policy.carrier_name) if policy.carrier_name else None,
+                    underwriter_name=str(policy.underwriter_name) if policy.underwriter_name else None,
+                    policy_type=str(policy.policy_type) if policy.policy_type else None,
+                    effective_date=policy.effective_date,
+                    expiration_date=policy.expiration_date,
+                    status=resolve_policy_status(policy),
+                    updated_at=policy.updated_at,
+                )
+                for policy in policies
+            ),
+            page=query.page,
+            page_size=query.page_size,
+            total_items=total,
+        )
+
+    def get_policy_detail_dto(self, policy_id: int) -> PolicyDetail | None:
+        policy = (
+            self.session.query(Policy)
+            .options(
+                selectinload(Policy.vehicles),
+                selectinload(Policy.drivers),
+                selectinload(Policy.coverages),
+            )
+            .filter(Policy.id == policy_id)
+            .one_or_none()
+        )
+        if policy is None:
+            return None
+        address = ", ".join(
+            part
+            for part in (
+                str(policy.insured_address or "").strip(),
+                str(policy.insured_city or "").strip(),
+                " ".join(
+                    part
+                    for part in (
+                        str(policy.insured_state_code or "").strip(),
+                        str(policy.insured_zip or "").strip(),
+                    )
+                    if part
+                ),
+            )
+            if part
+        )
+        return PolicyDetail(
+            id=int(policy.id),
+            version=int(policy.version),
+            policy_number=str(policy.policy_number or ""),
+            insured_name=str(policy.insured_name or "Unknown insured"),
+            business_name=str(policy.business_name) if policy.business_name else None,
+            carrier_name=str(policy.carrier_name) if policy.carrier_name else None,
+            underwriter_name=str(policy.underwriter_name) if policy.underwriter_name else None,
+            naic_number=str(policy.naic_number) if policy.naic_number else None,
+            policy_type=str(policy.policy_type) if policy.policy_type else None,
+            status=resolve_policy_status(policy),
+            effective_date=policy.effective_date,
+            expiration_date=policy.expiration_date,
+            premium=str(policy.premium) if policy.premium else None,
+            address=address,
+            coverages=tuple(
+                CoverageSummary(
+                    name=str(coverage.type or coverage.coverage_code or "Coverage"),
+                    code=str(coverage.coverage_code) if coverage.coverage_code else None,
+                    per_person=coverage.per_person,
+                    per_accident=coverage.per_accident,
+                    per_occurrence=coverage.per_occurrence,
+                    combined_single_limit=coverage.combined_single_limit,
+                    aggregate=coverage.aggregate,
+                    deductible=coverage.deductible,
+                    descriptor=str(coverage.limit_descriptor) if coverage.limit_descriptor else None,
+                )
+                for coverage in policy.coverages
+            ),
+            vehicles=tuple(
+                VehicleSummary(
+                    year=vehicle.year,
+                    make=str(vehicle.make) if vehicle.make else None,
+                    model=str(vehicle.model) if vehicle.model else None,
+                    vin=str(vehicle.vin) if vehicle.vin else None,
+                    vehicle_type=str(vehicle.vehicle_type) if vehicle.vehicle_type else None,
+                )
+                for vehicle in policy.vehicles
+            ),
+            drivers=tuple(
+                DriverSummary(
+                    full_name=str(driver.full_name or "Unnamed driver"),
+                    is_excluded=bool(driver.is_excluded),
+                )
+                for driver in policy.drivers
+            ),
+        )
 
     def _customer_query(self, term: str | None = None, *, orphan_filter: str = "active"):
         q = self.session.query(Customer)

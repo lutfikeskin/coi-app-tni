@@ -26,12 +26,12 @@
       <nav aria-label="Primary" class="primary-nav">
         <p class="nav-label">Workspace</p>
         {% for item in nav_items if item.group == 'primary' %}
-        <a href="{{ item.href }}" {% if item.href == active_path %}aria-current="page"{% endif %}>{{ item.label }}</a>
+        <a href="{{ item.href }}" {% if item.href == active_path or (item.href == '/database' and active_path.startswith('/database')) %}aria-current="page"{% endif %}>{{ item.label }}</a>
         {% endfor %}
         {% if nav_items | selectattr('group', 'equalto', 'admin') | list %}
         <p class="nav-label admin-label">Administration</p>
         {% for item in nav_items if item.group == 'admin' %}
-        <a href="{{ item.href }}" {% if item.href == active_path %}aria-current="page"{% endif %}>{{ item.label }}</a>
+        <a href="{{ item.href }}" {% if item.href == active_path or (item.href == '/database' and active_path.startswith('/database')) %}aria-current="page"{% endif %}>{{ item.label }}</a>
         {% endfor %}
         {% endif %}
       </nav>
