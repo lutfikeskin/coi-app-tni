@@ -1,0 +1,127 @@
+from __future__ import annotations
+
+from fastapi.testclient import TestClient
+
+from core.application.web_sessions import WebSessionService
+from core.database import AppUser, init_db
+from core.platform.unit_of_work import UnitOfWork
+from web.app import create_app
+from web.security.rate_limit import MemoryRateLimiter
+from web.settings import WebSettings
+
+
+OPERATOR_LABELS = ("Dashboard", "Process Policies", "Database", "Create COI")
+ADMIN_LABELS = ("Bitrix Premiums", "Telemetry", "Audit Log")
+
+
+def _settings() -> WebSettings:
+    return WebSettings(
+        environment="development",
+        public_origin="http://testserver",
+        allowed_hosts=("testserver",),
+    )
+
+
+def _session(engine, *, role: str, email: str):
+    with UnitOfWork(engine) as uow:
+        user = AppUser(email=email, role=role, status="approved")
+        uow.session.add(user)
+        uow.session.flush()
+        created = WebSessionService(uow.session).create(int(user.id))
+        uow.commit()
+        return created
+
+
+def test_anonymous_dashboard_is_not_rendered(monkeypatch, tmp_path):
+    monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "shell-anonymous.db"))
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        response = client.get("/dashboard")
+
+    assert response.status_code == 401
+    assert response.json()["error_code"] == "auth.unauthorized"
+    assert "Authenticated workspace" not in response.text
+
+
+def test_operator_shell_has_only_operator_destinations(monkeypatch, tmp_path):
+    db_path = tmp_path / "shell-operator.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    session = _session(init_db(str(db_path)), role="user", email="operator@example.com")
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        response = client.get("/dashboard")
+
+    assert response.status_code == 200
+    for label in OPERATOR_LABELS:
+        assert f">{label}<" in response.text
+    for label in ADMIN_LABELS + ("Settings",):
+        assert f">{label}<" not in response.text
+    assert 'href="/dashboard" aria-current="page"' in response.text
+    assert "operator@example.com" in response.text
+    assert "Operator" in response.text
+
+
+def test_admin_shell_has_all_destinations_and_settings(monkeypatch, tmp_path):
+    db_path = tmp_path / "shell-admin.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    session = _session(init_db(str(db_path)), role="admin", email="admin@example.com")
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        response = client.get("/dashboard")
+
+    assert response.status_code == 200
+    for label in OPERATOR_LABELS + ADMIN_LABELS + ("Settings",):
+        assert f">{label}<" in response.text
+    assert "admin@example.com" in response.text
+    assert "Admin" in response.text
+
+
+def test_operator_direct_admin_route_is_forbidden(monkeypatch, tmp_path):
+    db_path = tmp_path / "shell-forbidden.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    session = _session(init_db(str(db_path)), role="user", email="operator@example.com")
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        response = client.get("/admin/telemetry")
+
+    assert response.status_code == 403
+    assert response.json()["error_code"] == "auth.missing_capability"
+
+
+def test_shell_contains_accessible_navigation_and_logout(monkeypatch, tmp_path):
+    db_path = tmp_path / "shell-accessibility.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    session = _session(init_db(str(db_path)), role="admin", email="admin@example.com")
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        response = client.get("/database")
+
+    assert response.status_code == 200
+    assert 'class="skip-link" href="#main-content"' in response.text
+    assert '<nav aria-label="Primary"' in response.text
+    assert '<main class="content" id="main-content"' in response.text
+    assert 'aria-controls="shell-nav" aria-expanded="false"' in response.text
+    assert 'aria-label="Close navigation"' in response.text
+    assert 'action="/auth/logout"' in response.text
+    assert 'name="_csrf"' in response.text
+    assert 'href="/database" aria-current="page"' in response.text
+    assert "Gmail" in response.text and "Not configured" in response.text
+    assert "Usage" in response.text
+
+
+def test_placeholder_destination_is_guarded_and_not_a_404(monkeypatch, tmp_path):
+    db_path = tmp_path / "shell-placeholder.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    session = _session(init_db(str(db_path)), role="user", email="operator@example.com")
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        response = client.get("/coi/create")
+
+    assert response.status_code == 200
+    assert "Not yet migrated" in response.text
+    assert "current production application" in response.text

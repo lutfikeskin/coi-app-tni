@@ -1,0 +1,16 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<header class="page-heading">
+  <p class="page-kicker">Authenticated workspace</p>
+  <h1>Dashboard</h1>
+  <p>The application shell is active. Portfolio totals and operational work queues will arrive with the approved PC-02 dashboard slice.</p>
+</header>
+<section class="migration-card" aria-labelledby="next-slice-title">
+  <span class="card-index" aria-hidden="true">W1</span>
+  <div>
+    <p class="card-label">Migration status</p>
+    <h2 id="next-slice-title">Foundation ready for read-only workflows</h2>
+    <p>Authentication, authorization, navigation, sessions, CSRF, security headers, and rate limiting are now shared by every migrated page.</p>
+  </div>
+</section>
+{% endblock %}

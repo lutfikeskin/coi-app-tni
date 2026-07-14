@@ -1,0 +1,17 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<header class="page-heading">
+  <p class="page-kicker">Approved destination</p>
+  <h1>{{ page_title }}</h1>
+  <p>This destination is secured and URL-backed. Its business workflow remains in Streamlit until the corresponding approved page contract is implemented and verified.</p>
+</header>
+<section class="migration-card" aria-labelledby="migration-title">
+  <span class="card-index" aria-hidden="true">—</span>
+  <div>
+    <p class="card-label">Migration boundary</p>
+    <h2 id="migration-title">Not yet migrated</h2>
+    <p>Use the current production application for this workflow. No data or actions have been duplicated into this placeholder.</p>
+    <a class="text-link" href="/dashboard">Return to Dashboard</a>
+  </div>
+</section>
+{% endblock %}

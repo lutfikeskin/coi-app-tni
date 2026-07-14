@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>{{ page_title }} · TNI COI Platform</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='/css/shell.css') }}">
+  <script src="{{ url_for('static', path='/js/shell.js') }}" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <div class="shell">
+    <header class="mobile-bar">
+      <a class="mobile-brand" href="/dashboard" aria-label="TNI COI Platform dashboard">TNI</a>
+      <button class="nav-toggle" type="button" aria-controls="shell-nav" aria-expanded="false">Open navigation</button>
+    </header>
+
+    <aside class="rail" id="shell-nav" aria-label="Application navigation">
+      <div class="rail-brand">
+        <span class="rail-mark" aria-hidden="true">T</span>
+        <div><strong>TNI</strong><span>COI operations</span></div>
+        <button class="nav-close" type="button" aria-label="Close navigation">Close</button>
+      </div>
+
+      <nav aria-label="Primary" class="primary-nav">
+        <p class="nav-label">Workspace</p>
+        {% for item in nav_items if item.group == 'primary' %}
+        <a href="{{ item.href }}" {% if item.href == active_path %}aria-current="page"{% endif %}>{{ item.label }}</a>
+        {% endfor %}
+        {% if nav_items | selectattr('group', 'equalto', 'admin') | list %}
+        <p class="nav-label admin-label">Administration</p>
+        {% for item in nav_items if item.group == 'admin' %}
+        <a href="{{ item.href }}" {% if item.href == active_path %}aria-current="page"{% endif %}>{{ item.label }}</a>
+        {% endfor %}
+        {% endif %}
+      </nav>
+
+      <div class="rail-utility">
+        <details class="service-status">
+          <summary>Service status</summary>
+          <dl>
+            <div><dt>Gemini</dt><dd>{{ gemini_status }}</dd></div>
+            <div><dt>Gmail</dt><dd>{{ gmail_status }}</dd></div>
+            <div><dt>Usage</dt><dd>{{ usage_status }}</dd></div>
+            {% if daily_cost is not none %}<div><dt>Today</dt><dd>${{ '%.4f' | format(daily_cost) }} · {{ daily_calls }} calls</dd></div>{% endif %}
+          </dl>
+        </details>
+
+        <div class="identity-card">
+          <span class="role-chip">{{ role_label }}</span>
+          <strong>{{ identity_email }}</strong>
+          {% if settings_visible %}<a href="/admin/settings">Settings</a>{% endif %}
+          <form method="post" action="/auth/logout">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button type="submit">Log out</button>
+          </form>
+        </div>
+      </div>
+    </aside>
+
+    <div class="nav-scrim" data-nav-close tabindex="-1"></div>
+    <main class="content" id="main-content" tabindex="-1">
+      <div class="global-status" role="status" aria-live="polite"></div>
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+</body>
+</html>
