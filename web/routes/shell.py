@@ -174,14 +174,6 @@ def telemetry_page(
     return _render(request, context, template_name="pages/migration_placeholder.html")
 
 
-@router.get("/admin/audit-log", response_class=HTMLResponse)
-def audit_log(
-    request: Request,
-    context: RequestContext = Depends(require_http_capability(Capability.AUDIT_READ)),
-):
-    return _render(request, context, template_name="pages/migration_placeholder.html")
-
-
 @router.get("/admin/settings", response_class=HTMLResponse)
 def settings_page(
     request: Request,

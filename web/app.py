@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from core.platform.runtime import AppRuntime
 from web.errors import install_error_handlers
 from web.middleware.security import install_security_middleware
+from web.routes.audit import router as audit_router
 from web.routes.auth import router as auth_router
 from web.routes.database import router as database_router
 from web.routes.gmail import router as gmail_router
@@ -49,6 +50,7 @@ def create_app(
     install_security_middleware(app, web_settings)
     install_error_handlers(app)
     app.mount("/static", StaticFiles(directory="web/static"), name="static")
+    app.include_router(audit_router)
     app.include_router(auth_router)
     app.include_router(database_router)
     app.include_router(gmail_router)

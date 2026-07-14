@@ -1,0 +1,30 @@
+<section id="audit-results" class="audit-results" aria-live="polite">
+  <div class="audit-result-heading">
+    <div><p>Showing <strong>{{ results.start_item }}–{{ results.end_item }}</strong> of <strong>{{ results.total }}</strong> events</p><small>{{ results.applied_summary }}</small></div>
+    <a class="export-link" href="{{ results.export_href }}">Export sanitized CSV</a>
+  </div>
+  {% if results.rows %}
+  <div class="audit-table-wrap">
+    <table class="audit-table">
+      <thead><tr><th scope="col">Timestamp</th><th scope="col">Actor</th><th scope="col">Action</th><th scope="col">Outcome</th><th scope="col">Object</th><th scope="col">Context</th></tr></thead>
+      <tbody>
+      {% for row in results.rows %}
+        <tr>
+          <td data-label="Timestamp">{{ row.timestamp }}</td>
+          <td data-label="Actor">{{ row.actor }}</td>
+          <td data-label="Action"><strong>{{ row.action }}</strong><small>{{ row.category }}</small></td>
+          <td data-label="Outcome"><span class="outcome outcome-{{ row.outcome | lower }}">{{ row.outcome }}</span></td>
+          <td data-label="Object">{% if row.object_href %}<a href="{{ row.object_href }}">{{ row.object_label }}</a>{% else %}{{ row.object_label }}{% endif %}</td>
+          <td data-label="Context">{% if row.metadata %}<details><summary>View details</summary><pre>{{ row.metadata }}</pre></details>{% else %}<span class="muted">No metadata</span>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}<div class="audit-empty"><h2>No audit events found</h2><p>Adjust the filters or choose a newer date range.</p></div>{% endif %}
+  <nav class="pagination" aria-label="Audit log pages">
+    {% if results.previous_href %}<a href="{{ results.previous_href }}" hx-get="{{ results.previous_href }}" hx-target="#audit-results" hx-swap="outerHTML" hx-push-url="true">Previous</a>{% else %}<span aria-disabled="true">Previous</span>{% endif %}
+    <strong>Page {{ results.page }} of {{ results.total_pages }}</strong>
+    {% if results.next_href %}<a href="{{ results.next_href }}" hx-get="{{ results.next_href }}" hx-target="#audit-results" hx-swap="outerHTML" hx-push-url="true">Next</a>{% else %}<span aria-disabled="true">Next</span>{% endif %}
+  </nav>
+</section>
