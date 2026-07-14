@@ -153,6 +153,13 @@ class PolicyQueryService:
             else_="active",
         )
 
+    def count_policies_by_status(self, status: str) -> int:
+        return (
+            self.session.query(Policy)
+            .filter(self._policy_status_expression() == status)
+            .count()
+        )
+
     def list_policy_summaries(self, query: PolicySearchQuery) -> PageResult[PolicySummary]:
         q = self.session.query(Policy)
         if query.query:
@@ -420,34 +427,40 @@ class PolicyQueryService:
             .group_by(Policy.carrier_name)
             .all()
         )
-        return {name or "Unknown": count for name, count in results}
+        ordered = sorted(
+            ((name or "Unknown", int(count)) for name, count in results),
+            key=lambda item: (-item[1], item[0].casefold()),
+        )
+        return dict(ordered)
 
     def get_expiration_timeline(self, months=6):
         today = date.today()
-        cutoff = today + timedelta(days=months * 30)
+        start_month = today.replace(day=1)
 
+        def month_at(offset: int) -> date:
+            month_index = start_month.month - 1 + offset
+            return date(start_month.year + month_index // 12, month_index % 12 + 1, 1)
+
+        month_starts = [month_at(index) for index in range(months)]
+        cutoff = month_at(months)
         expiring = (
             self.session.query(Policy.expiration_date)
             .filter(
                 Policy.expiration_date != None,
                 Policy.expiration_date >= today,
-                Policy.expiration_date <= cutoff,
+                Policy.expiration_date < cutoff,
             )
             .all()
         )
-
-        monthly = {}
-        for i in range(months):
-            future = today + timedelta(days=i * 30)
-            label = f"{calendar.month_abbr[future.month]} {future.year}"
-            monthly[label] = 0
-
+        monthly = {
+            f"{calendar.month_abbr[month.month]} {month.year}": 0
+            for month in month_starts
+        }
         for (exp_date,) in expiring:
             if exp_date:
                 label = f"{calendar.month_abbr[exp_date.month]} {exp_date.year}"
                 if label in monthly:
                     monthly[label] += 1
-
         return monthly
 
     def find_related_policies(self, extraction_result: dict) -> list:

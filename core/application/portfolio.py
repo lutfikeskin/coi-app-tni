@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import date, datetime
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from core.application.dto.common import PageResult
-from core.application.dto.policies import PolicyDetail, PolicySearchQuery, PolicySummary
+from core.application.dto.policies import (
+    DashboardPolicySummary,
+    PolicyDetail,
+    PolicySearchQuery,
+    PolicySummary,
+)
+from core.application.policy_lifecycle import resolve_policy_status
 from core.application.policy_persistence import PolicyPersistenceService
 from core.application.policy_query import PolicyQueryService
 from core.application.usage_service import UsageService
@@ -22,11 +29,14 @@ class PortfolioDashboardData:
     total_vehicles: int
     total_premium: float
     daily_spend: float
-    expiring_soon: list[Policy]
-    expiring_later: list[Policy]
+    expiring_soon: tuple[DashboardPolicySummary, ...]
+    expiring_later: tuple[DashboardPolicySummary, ...]
     carrier_distribution: dict[str, int]
     expiration_timeline: dict[str, int]
-    recent_policies: list[Policy]
+    recent_policies: tuple[DashboardPolicySummary, ...]
+    active_policies: int = 0
+    expiring_soon_count: int = 0
+    refreshed_at: datetime = field(default_factory=datetime.utcnow)
 
 
 class PortfolioService:
@@ -45,23 +55,42 @@ class PortfolioService:
         days_soon: int = 30,
         days_later: int = 60,
         recent_limit: int = 5,
+        expiration_limit: int = 10,
         timeline_months: int = 6,
     ) -> PortfolioDashboardData:
+        today = date.today()
         total_policies, total_vehicles, total_premium = self.query.get_dashboard_metrics()
-        expiring_soon = list(self.query.get_expiring_policies(days=days_soon))
+        expiring_soon_all = list(self.query.get_expiring_policies(days=days_soon))
         expiring_later_all = list(self.query.get_expiring_policies(days=days_later))
-        soon_ids = {policy.id for policy in expiring_soon}
-        expiring_later = [policy for policy in expiring_later_all if policy.id not in soon_ids]
+        soon_ids = {policy.id for policy in expiring_soon_all}
+        expiring_later_all = [policy for policy in expiring_later_all if policy.id not in soon_ids]
+
+        def detach(policy: Policy) -> DashboardPolicySummary:
+            expiration = policy.expiration_date
+            return DashboardPolicySummary(
+                id=int(policy.id),
+                policy_number=str(policy.policy_number or ""),
+                insured_name=str(policy.insured_name or policy.business_name or "Unknown insured"),
+                carrier_name=str(policy.carrier_name) if policy.carrier_name else None,
+                expiration_date=expiration,
+                status=resolve_policy_status(policy),
+                updated_at=policy.updated_at,
+                days_until_expiration=(expiration - today).days if expiration else None,
+            )
+
         return PortfolioDashboardData(
             total_policies=total_policies,
+            active_policies=self.query.count_policies_by_status("active"),
+            expiring_soon_count=len(expiring_soon_all),
             total_vehicles=total_vehicles,
             total_premium=total_premium,
             daily_spend=self.usage.get_daily_usage(),
-            expiring_soon=expiring_soon,
-            expiring_later=expiring_later,
+            expiring_soon=tuple(detach(policy) for policy in expiring_soon_all[:expiration_limit]),
+            expiring_later=tuple(detach(policy) for policy in expiring_later_all[:expiration_limit]),
             carrier_distribution=self.query.get_carrier_distribution(),
             expiration_timeline=self.query.get_expiration_timeline(months=timeline_months),
-            recent_policies=list(self.query.get_recent_policies(recent_limit)),
+            recent_policies=tuple(detach(policy) for policy in self.query.get_recent_policies(recent_limit)),
+            refreshed_at=datetime.utcnow(),
         )
 
     def list_policy_summaries(

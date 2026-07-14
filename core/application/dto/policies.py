@@ -78,6 +78,18 @@ class DriverSummary:
 
 
 @dataclass(frozen=True)
+class DashboardPolicySummary:
+    id: int
+    policy_number: str
+    insured_name: str
+    carrier_name: str | None
+    expiration_date: date | None
+    status: str
+    updated_at: datetime
+    days_until_expiration: int | None
+
+
+@dataclass(frozen=True)
 class PolicyDetail:
     id: int
     version: int

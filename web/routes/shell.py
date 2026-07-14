@@ -10,6 +10,8 @@ from fastapi.templating import Jinja2Templates
 
 from core.application.authorization import Capability
 from core.application.context import RequestContext
+from core.application.dto.policies import PolicySearchQuery
+from web.presenters.dashboard import present_dashboard
 from web.presenters.gmail import load_gmail_status
 from web.security.authorization import require_http_capability
 
@@ -118,9 +120,26 @@ def _render(
 @router.get("/dashboard", response_class=HTMLResponse)
 def dashboard(
     request: Request,
+    query: str = "",
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
 ):
-    return _render(request, context, template_name="pages/dashboard.html")
+    lookup_query = query.strip()
+    with request.app.state.runtime.unit_of_work() as uow:
+        portfolio = request.app.state.runtime.portfolio(uow.session)
+        data = portfolio.dashboard()
+        lookup = (
+            portfolio.list_policy_summaries(
+                PolicySearchQuery(query=lookup_query, page=1, page_size=10)
+            )
+            if lookup_query
+            else None
+        )
+    return _render(
+        request,
+        context,
+        template_name="pages/dashboard.html",
+        extra={"dashboard": present_dashboard(data, lookup_query=lookup_query, lookup=lookup)},
+    )
 
 
 @router.get("/policies/process", response_class=HTMLResponse)
