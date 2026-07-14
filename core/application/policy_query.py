@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from core.application.dto.common import PageResult
 from core.application.dto.policies import (
+    AdditionalInterestSummary,
     CoverageSummary,
     DriverSummary,
     PolicyDetail,
@@ -218,6 +219,7 @@ class PolicyQueryService:
                 selectinload(Policy.vehicles),
                 selectinload(Policy.drivers),
                 selectinload(Policy.coverages),
+                selectinload(Policy.additional_interests),
             )
             .filter(Policy.id == policy_id)
             .one_or_none()
@@ -309,6 +311,16 @@ class PolicyQueryService:
                 str(policy.insured_state_code) if policy.insured_state_code else None
             ),
             insured_zip=str(policy.insured_zip) if policy.insured_zip else None,
+            additional_interests=tuple(
+                AdditionalInterestSummary(
+                    name=str(interest.name or "Unnamed interest"),
+                    address=str(interest.address) if interest.address else None,
+                    interest_type=(
+                        str(interest.interest_type) if interest.interest_type else None
+                    ),
+                )
+                for interest in policy.additional_interests
+            ),
         )
 
     def list_policy_history(

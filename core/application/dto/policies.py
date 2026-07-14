@@ -96,6 +96,13 @@ class DashboardPolicySummary:
 
 
 @dataclass(frozen=True)
+class AdditionalInterestSummary:
+    name: str
+    address: str | None
+    interest_type: str | None
+
+
+@dataclass(frozen=True)
 class PolicyHistoryChange:
     field: str
     old_value: object
@@ -136,3 +143,4 @@ class PolicyDetail:
     insured_city: str | None = None
     insured_state_code: str | None = None
     insured_zip: str | None = None
+    additional_interests: tuple[AdditionalInterestSummary, ...] = ()

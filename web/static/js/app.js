@@ -102,7 +102,31 @@
       return;
     }
     const removeCoverage = event.target.closest('[data-remove-coverage]');
-    if (removeCoverage) removeCoverage.closest('[data-coverage-row]')?.remove();
+    if (removeCoverage) {
+      removeCoverage.closest('[data-coverage-row]')?.remove();
+      return;
+    }
+    const addInterest = event.target.closest('[data-add-interest]');
+    if (addInterest) {
+      const form = addInterest.closest('[data-interest-editor]');
+      const template = form?.querySelector('[data-interest-template]');
+      const rows = form?.querySelector('[data-interest-rows]');
+      if (!template || !rows) return;
+      const indexes = [...form.querySelectorAll('[name^="interests."]')]
+        .map((input) => Number(input.name.split('.')[1]))
+        .filter(Number.isFinite);
+      const index = indexes.length ? Math.max(...indexes) + 1 : 0;
+      const fragment = template.content.cloneNode(true);
+      fragment.querySelectorAll('[data-field]').forEach((input) => {
+        input.name = `interests.${index}.${input.dataset.field}`;
+        input.removeAttribute('data-field');
+      });
+      rows.append(fragment);
+      rows.lastElementChild?.querySelector('input, select')?.focus();
+      return;
+    }
+    const removeInterest = event.target.closest('[data-remove-interest]');
+    if (removeInterest) removeInterest.closest('[data-interest-row]')?.remove();
   });
 
   document.body.addEventListener('htmx:responseError', () => {

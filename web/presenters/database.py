@@ -149,6 +149,24 @@ class CoverageEditorView:
     cancel_href: str
 
 
+@dataclass(frozen=True)
+class InterestEditorRowView:
+    index: int
+    values: dict[str, str]
+    errors: dict[str, str]
+
+
+@dataclass(frozen=True)
+class InterestEditorView:
+    policy_id: int
+    version: int
+    rows: tuple[InterestEditorRowView, ...]
+    type_options: tuple[str, ...]
+    message: str | None
+    collection_error: str | None
+    cancel_href: str
+
+
 def _date_label(value: date | None) -> str:
     return value.strftime("%b %d, %Y") if value else "Not available"
 
@@ -426,6 +444,39 @@ def present_coverage_editor(
             for code, meta in sorted(COVERAGE_REGISTRY.items())
         ),
         vehicle_options=vehicle_options,
+        message=message,
+        collection_error=collection_error,
+        cancel_href=f"/database/policies/{policy.id}",
+    )
+
+
+def present_interest_editor(
+    policy: PolicyDetail,
+    *,
+    rows: list[dict[str, str]] | None = None,
+    errors: dict[int, dict[str, str]] | None = None,
+    message: str | None = None,
+    collection_error: str | None = None,
+) -> InterestEditorView:
+    if rows is None:
+        rows = [
+            {
+                "name": interest.name,
+                "address": interest.address or "",
+                "interest_type": interest.interest_type or "",
+            }
+            for interest in policy.additional_interests
+        ]
+    return InterestEditorView(
+        policy_id=policy.id,
+        version=policy.version,
+        rows=tuple(
+            InterestEditorRowView(index=index, values=row, errors=(errors or {}).get(index, {}))
+            for index, row in enumerate(rows)
+        ),
+        type_options=(
+            "Certificate Holder", "Additional Insured", "Loss Payee", "Lienholder", "Other"
+        ),
         message=message,
         collection_error=collection_error,
         cancel_href=f"/database/policies/{policy.id}",

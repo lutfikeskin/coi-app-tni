@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from core.application.web_sessions import WebSessionService
 from core.database import (
+    AdditionalInterest,
     AppEvent,
     AppUser,
     AuditEvent,
@@ -605,6 +606,100 @@ def test_coverage_editor_rejects_invalid_limits_and_preserves_stale_draft(monkey
     with UnitOfWork(engine) as uow:
         policy = uow.session.get(Policy, policy_id)
         assert [coverage.coverage_code for coverage in policy.coverages] == ["GL_OCCURRENCE"]
+        assert policy.version == 2
+        assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 1
+
+
+def test_interest_collection_editor_updates_interests_without_clearing_other_data(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-interest-edit.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=3)
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.query(Policy).filter_by(policy_number="TNI-0002").one()
+        policy_id = int(policy.id)
+        policy.additional_interests.append(
+            AdditionalInterest(name="Old Bank", address="1 Old St", interest_type="Loss Payee")
+        )
+        uow.commit()
+
+    form = {
+        "_csrf": session.csrf_token, "version": "1", "interests_present": "1",
+        "interests.0.name": "New Bank LLC", "interests.0.address": "100 Main St",
+        "interests.0.interest_type": "Loss Payee",
+        "interests.1.name": "Certificate Holder LLC", "interests.1.address": "200 Oak Ave",
+        "interests.1.interest_type": "Certificate Holder",
+    }
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        editor = client.get(
+            f"/database/policies/{policy_id}/interests/edit", headers={"HX-Request": "true"}
+        )
+        response = client.post(
+            f"/database/policies/{policy_id}/interests", data=form,
+            headers={"HX-Request": "true", "X-CSRF-Token": session.csrf_token},
+        )
+
+    assert editor.status_code == 200
+    assert 'name="interests.0.name"' in editor.text
+    assert response.status_code == 200
+    assert "New Bank LLC" in response.text and "Certificate Holder LLC" in response.text
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.get(Policy, policy_id)
+        assert policy.version == 2
+        assert len(policy.additional_interests) == 2
+        assert len(policy.vehicles) == len(policy.drivers) == len(policy.coverages) == 1
+        assert {row.interest_type for row in policy.additional_interests} == {"Loss Payee", "Certificate Holder"}
+        history = uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).one()
+        assert history.changes[0]["field"] == "additional_interests"
+        audit = uow.session.query(AuditEvent).filter_by(action="policy.manual_updated").one()
+        assert "additional_interests" in audit.metadata_json["changed_fields"]
+
+
+def test_interest_editor_preserves_invalid_and_stale_drafts(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-interest-conflict.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=2)
+    with UnitOfWork(engine) as uow:
+        policy_id = int(uow.session.query(Policy).filter_by(policy_number="TNI-0002").one().id)
+
+    invalid = {
+        "_csrf": session.csrf_token, "version": "1", "interests_present": "1",
+        "interests.3.name": "", "interests.3.address": "DRAFT ADDRESS",
+        "interests.3.interest_type": "Loss Payee",
+    }
+    winner = {
+        "_csrf": session.csrf_token, "version": "1", "interests_present": "1",
+        "interests.0.name": "Winner Interest", "interests.0.address": "Winner Address",
+        "interests.0.interest_type": "Additional Insured",
+    }
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        invalid_response = client.post(
+            f"/database/policies/{policy_id}/interests", data=invalid,
+            headers={"HX-Request": "true", "X-CSRF-Token": session.csrf_token},
+        )
+        first = client.post(
+            f"/database/policies/{policy_id}/interests", data=winner,
+            headers={"HX-Request": "true", "X-CSRF-Token": session.csrf_token},
+        )
+        stale = client.post(
+            f"/database/policies/{policy_id}/interests",
+            data={**winner, "interests.0.name": "Losing Interest Draft"},
+            headers={"HX-Request": "true", "X-CSRF-Token": session.csrf_token},
+        )
+
+    assert invalid_response.status_code == 422
+    assert "DRAFT ADDRESS" in invalid_response.text
+    assert "Name is required" in invalid_response.text
+    assert first.status_code == 200
+    assert stale.status_code == 409
+    assert "Losing Interest Draft" in stale.text
+    assert "additional-interest draft was preserved" in stale.text
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.get(Policy, policy_id)
+        assert [row.name for row in policy.additional_interests] == ["Winner Interest"]
         assert policy.version == 2
         assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 1
 

@@ -798,6 +798,22 @@ class PolicyPersistenceService:
             commit=commit,
         )
 
+    def update_additional_interest_collection(
+        self,
+        policy: Policy,
+        additional_interests: list[dict],
+        *,
+        expected_version: int,
+        commit: bool = True,
+    ):
+        """Replace only additional interests under policy-level concurrency."""
+        return self.update_policy(
+            policy,
+            {"additional_interests": additional_interests},
+            expected_version=expected_version,
+            commit=commit,
+        )
+
     def promote_application_to_active(self, policy_id: int, evidence_type: str) -> tuple[bool, str]:
         """Promote a Pending application only after a reviewer confirms bound evidence."""
         allowed = {

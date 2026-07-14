@@ -23,6 +23,7 @@ from core.application.errors import (
 from web.presenters.database import (
     present_coverage_editor,
     present_driver_editor,
+    present_interest_editor,
     present_policy_detail,
     present_policy_editor,
     present_policy_history,
@@ -736,6 +737,153 @@ async def policy_coverages_update(
         return templates.TemplateResponse(
             request=request, name="fragments/policy_coverages_read.html",
             context={"detail": present_policy_detail(refreshed), "coverage_notice": message},
+        )
+    return RedirectResponse(f"/database/policies/{policy_id}?saved=1", status_code=303)
+
+
+_INTEREST_FIELDS = frozenset({"name", "address", "interest_type"})
+_INTEREST_TYPES = frozenset({"Certificate Holder", "Additional Insured", "Loss Payee", "Lienholder", "Other"})
+
+
+def _parse_interest_rows(form):
+    grouped: dict[int, dict[str, str]] = {}
+    collection_error = None
+    for key, value in form.multi_items():
+        if not key.startswith("interests."):
+            continue
+        parts = key.split(".")
+        if len(parts) != 3 or not parts[1].isdigit() or parts[2] not in _INTEREST_FIELDS:
+            collection_error = "The additional-interest form structure is invalid."
+            continue
+        index = int(parts[1])
+        if index > 9999:
+            collection_error = "The additional-interest row index is invalid."
+            continue
+        row = grouped.setdefault(index, {})
+        if parts[2] in row:
+            collection_error = "An additional-interest field was submitted more than once."
+            continue
+        row[parts[2]] = str(value)
+    if len(grouped) > 50:
+        collection_error = "A policy can contain at most 50 additional interests in this editor."
+    drafts, normalized = [], []
+    errors: dict[int, dict[str, str]] = {}
+    identities: set[tuple[str, str, str]] = set()
+    for output_index, source_index in enumerate(sorted(grouped)):
+        raw = {field: grouped[source_index].get(field, "").strip() for field in _INTEREST_FIELDS}
+        if not any(raw.values()):
+            continue
+        drafts.append(raw)
+        row_errors: dict[str, str] = {}
+        if not raw["name"]:
+            row_errors["name"] = "Name is required for a populated interest row."
+        if len(raw["name"]) > 255:
+            row_errors["name"] = "Must be 255 characters or fewer."
+        if len(raw["address"]) > 500:
+            row_errors["address"] = "Must be 500 characters or fewer."
+        if raw["interest_type"] and raw["interest_type"] not in _INTEREST_TYPES:
+            row_errors["interest_type"] = "Select a supported interest type."
+        identity = (raw["name"].casefold(), raw["interest_type"].casefold(), raw["address"].casefold())
+        if identity in identities:
+            row_errors["name"] = "Duplicate additional-interest row."
+        identities.add(identity)
+        normalized.append({
+            "name": raw["name"] or None,
+            "address": raw["address"] or None,
+            "interest_type": raw["interest_type"] or None,
+        })
+        if row_errors:
+            errors[output_index] = row_errors
+    return drafts, normalized, errors, collection_error
+
+
+def _render_interest_editor(
+    request: Request, context: RequestContext, detail, *, rows=None, errors=None,
+    message=None, collection_error=None, status_code: int = 200,
+):
+    editor = present_interest_editor(
+        detail, rows=rows, errors=errors, message=message, collection_error=collection_error
+    )
+    fragment = {"interest_editor": editor, "csrf_token": request.state.web_session.csrf_token}
+    if request.headers.get("HX-Request", "").lower() == "true":
+        return templates.TemplateResponse(
+            request=request, name="fragments/policy_interests_editor.html",
+            context=fragment, status_code=status_code,
+        )
+    with request.app.state.runtime.unit_of_work() as uow:
+        history_result = request.app.state.runtime.portfolio(uow.session).list_policy_history(
+            detail.id, page=1, page_size=10
+        )
+    shell = build_shell_context(request, context)
+    shell.update({
+        "page_title": f"Edit interests · {detail.policy_number}",
+        "detail": present_policy_detail(detail),
+        "history": present_policy_history(history_result, policy_id=detail.id),
+        "interest_editor": editor,
+        "interest_edit_mode": True,
+    })
+    return templates.TemplateResponse(
+        request=request, name="pages/policy_detail.html", context=shell, status_code=status_code
+    )
+
+
+@router.get("/database/policies/{policy_id}/interests/edit", response_class=HTMLResponse)
+def policy_interests_edit(
+    policy_id: int, request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+):
+    return _render_interest_editor(request, context, _load_policy_detail(request, policy_id))
+
+
+@router.post("/database/policies/{policy_id}/interests", response_class=HTMLResponse)
+async def policy_interests_update(
+    policy_id: int, request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+):
+    form = await request.form()
+    detail = _load_policy_detail(request, policy_id)
+    drafts, interests, errors, collection_error = _parse_interest_rows(form)
+    if str(form.get("interests_present") or "") != "1":
+        collection_error = "The additional-interest collection marker is missing."
+    try:
+        expected_version = int(str(form.get("version") or ""))
+        if expected_version < 1:
+            raise ValueError
+    except ValueError:
+        expected_version = 0
+        collection_error = "The policy version is invalid. Reload and try again."
+    if errors or collection_error:
+        return _render_interest_editor(
+            request, context, detail, rows=drafts, errors=errors,
+            collection_error=collection_error,
+            message="Correct the additional-interest fields before saving.", status_code=422,
+        )
+    try:
+        with request.app.state.runtime.unit_of_work() as uow:
+            policy = request.app.state.runtime.portfolio(uow.session).get_policy(policy_id)
+            if policy is None:
+                raise ResourceNotFoundError("The requested policy no longer exists.", error_code="policy.not_found")
+            success, message = request.app.state.runtime.policy_persistence(
+                uow.session, actor=context.actor
+            ).update_additional_interest_collection(
+                policy, interests, expected_version=expected_version, commit=False
+            )
+            if not success:
+                raise ApplicationValidationError(message)
+            uow.commit()
+    except StaleVersionError:
+        current = _load_policy_detail(request, policy_id)
+        return _render_interest_editor(
+            request, context, current, rows=drafts,
+            collection_error="This policy changed after you opened the additional-interest editor.",
+            message="Your additional-interest draft was preserved. Review and submit it again.",
+            status_code=409,
+        )
+    if request.headers.get("HX-Request", "").lower() == "true":
+        refreshed = _load_policy_detail(request, policy_id)
+        return templates.TemplateResponse(
+            request=request, name="fragments/policy_interests_read.html",
+            context={"detail": present_policy_detail(refreshed), "interest_notice": message},
         )
     return RedirectResponse(f"/database/policies/{policy_id}?saved=1", status_code=303)
 

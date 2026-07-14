@@ -21,5 +21,7 @@
 {% if driver_edit_mode %}{% include "fragments/policy_drivers_editor.html" %}{% else %}{% include "fragments/policy_drivers_read.html" %}{% endif %}
 </div>
 
-<div class="read-only-note"><strong>Controlled-write migration slice.</strong> Policy details, vehicles, drivers, and canonical coverages can be edited here. Additional interests, deletion, and Create COI handoff remain deferred.</div>
+{% if interest_edit_mode %}{% include "fragments/policy_interests_editor.html" %}{% else %}{% include "fragments/policy_interests_read.html" %}{% endif %}
+
+<div class="read-only-note"><strong>Controlled-write migration slice.</strong> Policy details and ordinary collections can be edited here. Deletion and Create COI handoff remain deferred.</div>
 {% endblock %}
