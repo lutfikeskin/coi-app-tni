@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from urllib.parse import parse_qs
 from uuid import UUID, uuid4
 
 from fastapi import Request, Response
@@ -27,6 +28,7 @@ _SECURITY_HEADERS = {
     "Cross-Origin-Resource-Policy": "same-origin",
 }
 _UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+_PREAUTH_MUTATIONS = frozenset({"/auth/local-login"})
 
 
 def _safe_identifier(value: str | None) -> str:
@@ -130,6 +132,8 @@ def install_security_middleware(app, settings: WebSettings) -> None:
                     correlation_id,
                 )
                 response.headers["Retry-After"] = str(result.retry_after)
+            elif request.url.path in _PREAUTH_MUTATIONS:
+                response = await call_next(request)
             elif web_session is None:
                 response = _safe_error(
                     401,
@@ -153,6 +157,10 @@ def install_security_middleware(app, settings: WebSettings) -> None:
                 )
             else:
                 supplied_token = request.headers.get("X-CSRF-Token")
+                content_type = request.headers.get("Content-Type", "").split(";", 1)[0]
+                if not supplied_token and content_type == "application/x-www-form-urlencoded":
+                    form = parse_qs((await request.body()).decode("utf-8", errors="replace"))
+                    supplied_token = (form.get("_csrf") or [None])[0]
                 with request.app.state.runtime.unit_of_work() as uow:
                     service = request.app.state.runtime.web_sessions(uow.session)
                     valid_csrf = service.validate_csrf(web_session, supplied_token)

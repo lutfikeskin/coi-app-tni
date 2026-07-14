@@ -134,6 +134,19 @@ class WebSessionService:
             row.revoked_at = now or datetime.utcnow()
             row.revoked_reason = reason[:64]
 
+    def revoke_by_id(
+        self,
+        session_id: int,
+        reason: str,
+        *,
+        now: datetime | None = None,
+    ) -> bool:
+        row = self.session.get(WebSession, session_id)
+        if row is None or row.revoked_at is not None:
+            return False
+        self.revoke(row, reason, now=now)
+        return True
+
     def revoke_all_for_user(
         self,
         app_user_id: int,

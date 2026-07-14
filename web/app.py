@@ -5,10 +5,12 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 
 from core.platform.runtime import AppRuntime
 from web.errors import install_error_handlers
 from web.middleware.security import install_security_middleware
+from web.routes.auth import router as auth_router
 from web.routes.health import router as health_router
 from web.security.rate_limit import RateLimiter, build_rate_limiter
 from web.settings import WebSettings
@@ -43,6 +45,8 @@ def create_app(
     app.state.rate_limiter_override = rate_limiter
     install_security_middleware(app, web_settings)
     install_error_handlers(app)
+    app.mount("/static", StaticFiles(directory="web/static"), name="static")
+    app.include_router(auth_router)
     app.include_router(health_router)
     return app
 

@@ -1,0 +1,43 @@
+{% extends "auth/base.html" %}
+{% block title %}Sign in · TNI COI Platform{% endblock %}
+{% block content %}
+<section class="auth-panel" aria-labelledby="auth-title">
+  <div class="panel-rule" aria-hidden="true"></div>
+  <p class="section-label">Authorized personnel</p>
+  <h1 id="auth-title">Sign in to the operations desk</h1>
+  <p class="lede">Review insurance documents, manage policy records, and prepare certificates from one secured workspace.</p>
+
+  {% if error %}
+  <div class="alert" role="alert" tabindex="-1">
+    <strong>Sign-in was not completed.</strong>
+    <span>{% if error == 'google_unavailable' %}Google sign-in is not configured for this environment.{% else %}Check your credentials and try again.{% endif %}</span>
+  </div>
+  {% endif %}
+
+  <div class="action-stack">
+    {% if google_enabled %}
+    <a class="button button-primary" href="/auth/login?next={{ next_target | urlencode }}">Continue with Google</a>
+    {% else %}
+    <button class="button button-primary" type="button" disabled>Google sign-in unavailable</button>
+    {% endif %}
+
+    {% if local_login_enabled %}
+    <div class="local-divider"><span>Local development access</span></div>
+    <form method="post" action="/auth/local-login" class="local-form">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="next" value="{{ next_target }}">
+      <label for="password">Development password</label>
+      <div class="field-action">
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button class="button button-secondary" type="submit">Sign in locally</button>
+      </div>
+    </form>
+    {% endif %}
+  </div>
+
+  <div class="access-note">
+    <p><strong>Application access</strong> is managed by TNI administrators. Connecting Gmail for certificate drafts is a separate step after sign-in.</p>
+    <p>Need access? Contact your team administrator.</p>
+  </div>
+</section>
+{% endblock %}

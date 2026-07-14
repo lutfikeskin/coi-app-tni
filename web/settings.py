@@ -20,6 +20,11 @@ class WebSettings:
     recent_auth_minutes: int = 15
     redis_url: str = ""
     mutation_rate_limit: int = 60
+    local_password: str = ""
+    local_admin_email: str = "local-admin@localhost"
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    google_redirect_uri: str = ""
 
     @property
     def session_cookie_name(self) -> str:
@@ -45,6 +50,9 @@ class WebSettings:
             raise ValueError("WEB_PUBLIC_ORIGIN must not contain a path, query, or fragment.")
         if environment == "production" and origin.scheme != "https":
             raise ValueError("WEB_PUBLIC_ORIGIN must use HTTPS in production.")
+        local_password = (source.get("APP_PASSWORD") or "").strip()
+        if environment == "production" and local_password:
+            raise ValueError("APP_PASSWORD local login is not allowed in production.")
 
         allowed_hosts = parse_csv(source.get("WEB_ALLOWED_HOSTS"))
         if not allowed_hosts:
@@ -68,6 +76,13 @@ class WebSettings:
             mutation_rate_limit=_bounded_duration(
                 source.get("WEB_MUTATION_RATE_LIMIT"), 60, maximum=10_000
             ),
+            local_password=local_password,
+            local_admin_email=(
+                source.get("WEB_LOCAL_ADMIN_EMAIL") or "local-admin@localhost"
+            ).strip().lower(),
+            google_client_id=(source.get("GOOGLE_OAUTH_CLIENT_ID") or "").strip(),
+            google_client_secret=(source.get("GOOGLE_OAUTH_CLIENT_SECRET") or "").strip(),
+            google_redirect_uri=(source.get("GOOGLE_OAUTH_REDIRECT_URI") or "").strip(),
         )
 
 

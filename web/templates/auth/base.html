@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>{% block title %}TNI COI Platform{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='/css/auth.css') }}">
+</head>
+<body>
+  <div class="auth-frame">
+    <aside class="folio-edge" aria-hidden="true">
+      <span>TNI</span>
+      <span>ACCESS</span>
+      <span>01</span>
+    </aside>
+    <main class="auth-main" id="main-content">
+      <header class="brand-lockup">
+        <span class="brand-mark" aria-hidden="true">T</span>
+        <div>
+          <p class="eyebrow">Thornton, Nohe &amp; Associates</p>
+          <p class="product-name">COI operations platform</p>
+        </div>
+      </header>
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+</body>
+</html>
