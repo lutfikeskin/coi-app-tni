@@ -8,6 +8,9 @@ from datetime import date, datetime
 from urllib.parse import urlencode
 
 from core.application.dto.common import PageResult
+from core.coverage_ontology import COVERAGE_REGISTRY
+from utils.vehicle_utils import normalize_vin
+
 from core.application.dto.policies import (
     PolicyDetail,
     PolicyHistoryEntry,
@@ -122,6 +125,25 @@ class DriverEditorView:
     policy_id: int
     version: int
     rows: tuple[DriverEditorRowView, ...]
+    message: str | None
+    collection_error: str | None
+    cancel_href: str
+
+
+@dataclass(frozen=True)
+class CoverageEditorRowView:
+    index: int
+    values: dict[str, str]
+    errors: dict[str, str]
+
+
+@dataclass(frozen=True)
+class CoverageEditorView:
+    policy_id: int
+    version: int
+    rows: tuple[CoverageEditorRowView, ...]
+    code_options: tuple[tuple[str, str], ...]
+    vehicle_options: tuple[tuple[str, str], ...]
     message: str | None
     collection_error: str | None
     cancel_href: str
@@ -348,6 +370,62 @@ def present_driver_editor(
             DriverEditorRowView(index=index, values=row, errors=(errors or {}).get(index, {}))
             for index, row in enumerate(rows)
         ),
+        message=message,
+        collection_error=collection_error,
+        cancel_href=f"/database/policies/{policy.id}",
+    )
+
+
+def present_coverage_editor(
+    policy: PolicyDetail,
+    *,
+    rows: list[dict[str, str]] | None = None,
+    errors: dict[int, dict[str, str]] | None = None,
+    message: str | None = None,
+    collection_error: str | None = None,
+) -> CoverageEditorView:
+    if rows is None:
+        rows = [
+            {
+                "coverage_code": coverage.code or "",
+                "vehicle_vin": coverage.vehicle_vin or "",
+                "per_person": str(coverage.per_person or ""),
+                "per_accident": str(coverage.per_accident or ""),
+                "per_occurrence": str(coverage.per_occurrence or ""),
+                "combined_single_limit": str(coverage.combined_single_limit or ""),
+                "aggregate": str(coverage.aggregate or ""),
+                "deductible": str(coverage.deductible or ""),
+                "limit_descriptor": coverage.descriptor or "",
+            }
+            for coverage in policy.coverages
+        ]
+    vin_counts: dict[str, int] = {}
+    vehicles_by_vin: dict[str, str] = {}
+    for vehicle in policy.vehicles:
+        vin = normalize_vin(vehicle.vin)
+        if not vin:
+            continue
+        vin_counts[vin] = vin_counts.get(vin, 0) + 1
+        vehicles_by_vin[vin] = " ".join(
+            part for part in (str(vehicle.year or ""), vehicle.make or "", vehicle.model or "", vin) if part
+        )
+    vehicle_options = tuple(
+        (vin, label)
+        for vin, label in sorted(vehicles_by_vin.items())
+        if vin_counts[vin] == 1
+    )
+    return CoverageEditorView(
+        policy_id=policy.id,
+        version=policy.version,
+        rows=tuple(
+            CoverageEditorRowView(index=index, values=row, errors=(errors or {}).get(index, {}))
+            for index, row in enumerate(rows)
+        ),
+        code_options=tuple(
+            (code, str(meta["display_name"]))
+            for code, meta in sorted(COVERAGE_REGISTRY.items())
+        ),
+        vehicle_options=vehicle_options,
         message=message,
         collection_error=collection_error,
         cancel_href=f"/database/policies/{policy.id}",

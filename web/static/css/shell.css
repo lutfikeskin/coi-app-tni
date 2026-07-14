@@ -355,6 +355,15 @@ progress::-moz-progress-bar { background: var(--navy-2); border-radius: 0 4px 4p
 .driver-editor .editor-actions { margin-top: 14px; }
 @media (max-width: 700px) { .driver-editor-row { grid-template-columns: 1fr; } }
 
+.coverage-editor-rows { display: grid; gap: 14px; margin-top: 14px; }
+.coverage-editor-row { position: relative; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; padding: 18px; border: 1px solid var(--line); background: #f8f7f3; }
+.coverage-editor-row label { display: grid; gap: 5px; color: var(--muted); font-size: .7rem; font-weight: 700; text-transform: uppercase; }
+.coverage-editor-row input, .coverage-editor-row select { min-height: 40px; border: 1px solid var(--line); padding: 7px 9px; background: #fff; }
+.remove-coverage { position: absolute; top: 8px; right: 8px; border: 0; background: transparent; color: var(--signal); font-weight: 700; }
+.coverage-editor .editor-actions { margin-top: 14px; }
+@media (max-width: 900px) { .coverage-editor-row { grid-template-columns: repeat(2,1fr); } }
+@media (max-width: 560px) { .coverage-editor-row { grid-template-columns: 1fr; } }
+
 @media (prefers-reduced-motion: reduce) {
   .rail, .htmx-indicator { transition: none; }
 }

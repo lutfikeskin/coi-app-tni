@@ -266,6 +266,12 @@ class PolicyQueryService:
                     aggregate=coverage.aggregate,
                     deductible=coverage.deductible,
                     descriptor=str(coverage.limit_descriptor) if coverage.limit_descriptor else None,
+                    family=str(coverage.family) if coverage.family else None,
+                    vehicle_vin=(
+                        str(coverage.vehicle.vin)
+                        if coverage.vehicle is not None and coverage.vehicle.vin
+                        else None
+                    ),
                 )
                 for coverage in policy.coverages
             ),

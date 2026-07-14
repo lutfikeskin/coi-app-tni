@@ -14,30 +14,12 @@
 
 {% if history %}{% include "fragments/policy_history.html" %}{% endif %}
 
-<section class="record-section">
-  <div class="section-heading"><div><p class="page-kicker">Coverage schedule</p><h2>Coverages</h2></div><span>{{ detail.policy.coverages | length }}</span></div>
-  {% if detail.policy.coverages %}
-  <div class="coverage-grid">
-    {% for coverage in detail.policy.coverages %}
-    <article><h3>{{ coverage.name }}</h3>{% if coverage.code %}<p class="record-code">{{ coverage.code }}</p>{% endif %}
-      <dl>
-        {% if coverage.combined_single_limit %}<div><dt>Combined limit</dt><dd>${{ '{:,}'.format(coverage.combined_single_limit) }}</dd></div>{% endif %}
-        {% if coverage.per_person %}<div><dt>Per person</dt><dd>${{ '{:,}'.format(coverage.per_person) }}</dd></div>{% endif %}
-        {% if coverage.per_accident %}<div><dt>Per accident</dt><dd>${{ '{:,}'.format(coverage.per_accident) }}</dd></div>{% endif %}
-        {% if coverage.per_occurrence %}<div><dt>Per occurrence</dt><dd>${{ '{:,}'.format(coverage.per_occurrence) }}</dd></div>{% endif %}
-        {% if coverage.aggregate %}<div><dt>Aggregate</dt><dd>${{ '{:,}'.format(coverage.aggregate) }}</dd></div>{% endif %}
-        {% if coverage.deductible %}<div><dt>Deductible</dt><dd>${{ '{:,}'.format(coverage.deductible) }}</dd></div>{% endif %}
-        {% if coverage.descriptor %}<div><dt>Details</dt><dd>{{ coverage.descriptor }}</dd></div>{% endif %}
-      </dl>
-    </article>{% endfor %}
-  </div>
-  {% else %}<p class="section-empty">No coverage records are attached to this policy.</p>{% endif %}
-</section>
+{% if coverage_edit_mode %}{% include "fragments/policy_coverages_editor.html" %}{% else %}{% include "fragments/policy_coverages_read.html" %}{% endif %}
 
 <div class="collection-columns">
 {% if vehicle_edit_mode %}{% include "fragments/policy_vehicles_editor.html" %}{% else %}{% include "fragments/policy_vehicles_read.html" %}{% endif %}
 {% if driver_edit_mode %}{% include "fragments/policy_drivers_editor.html" %}{% else %}{% include "fragments/policy_drivers_read.html" %}{% endif %}
 </div>
 
-<div class="read-only-note"><strong>Controlled-write migration slice.</strong> Scalar details can be edited here. Collections, coverages, history browsing, deletion, and Create COI handoff remain deferred.</div>
+<div class="read-only-note"><strong>Controlled-write migration slice.</strong> Policy details, vehicles, drivers, and canonical coverages can be edited here. Additional interests, deletion, and Create COI handoff remain deferred.</div>
 {% endblock %}

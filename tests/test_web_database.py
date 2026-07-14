@@ -497,6 +497,118 @@ def test_driver_editor_preserves_validation_and_stale_drafts(monkeypatch, tmp_pa
         assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 1
 
 
+def test_coverage_collection_editor_persists_canonical_rows_and_vehicle_links(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-coverage-edit.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=3)
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.query(Policy).filter_by(policy_number="TNI-0002").one()
+        policy_id = int(policy.id)
+        policy.coverages[0].coverage_code = "AUTO_LIAB_CSL"
+        policy.coverages[0].family = "auto_liability"
+        policy.coverages[0].type = "Auto Liability - Combined Single Limit - Automobile Liability"
+        uow.commit()
+
+    vin = "4V4NC9EH0RN000001"
+    form = {
+        "_csrf": session.csrf_token, "version": "1", "coverages_present": "1",
+        "coverages.0.coverage_code": "AUTO_LIAB_CSL",
+        "coverages.0.vehicle_vin": "",
+        "coverages.0.combined_single_limit": "$1m",
+        "coverages.0.limit_descriptor": "Primary auto liability",
+        "coverages.1.coverage_code": "COMP",
+        "coverages.1.vehicle_vin": vin,
+        "coverages.1.deductible": "1,000",
+    }
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        editor = client.get(
+            f"/database/policies/{policy_id}/coverages/edit",
+            headers={"HX-Request": "true"},
+        )
+        response = client.post(
+            f"/database/policies/{policy_id}/coverages", data=form,
+            headers={"HX-Request": "true", "X-CSRF-Token": session.csrf_token},
+        )
+
+    assert editor.status_code == 200
+    assert 'name="coverages.0.coverage_code"' in editor.text
+    assert vin in editor.text
+    assert response.status_code == 200
+    assert "AUTO_LIAB_CSL" in response.text and "COMP" in response.text
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.get(Policy, policy_id)
+        assert policy.version == 2
+        assert len(policy.coverages) == 2
+        assert len(policy.vehicles) == 1 and len(policy.drivers) == 1
+        liability = next(row for row in policy.coverages if row.coverage_code == "AUTO_LIAB_CSL")
+        comp = next(row for row in policy.coverages if row.coverage_code == "COMP")
+        assert liability.combined_single_limit == 1_000_000
+        assert liability.family == "auto_liability"
+        assert liability.vehicle is None
+        assert comp.deductible == 1000
+        assert comp.vehicle is not None and comp.vehicle.vin == vin
+        history = uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).one()
+        assert history.changes[0]["field"] == "coverages"
+        audit = uow.session.query(AuditEvent).filter_by(action="policy.manual_updated").one()
+        assert "coverages" in audit.metadata_json["changed_fields"]
+
+
+def test_coverage_editor_rejects_invalid_limits_and_preserves_stale_draft(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-coverage-conflict.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=2)
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.query(Policy).filter_by(policy_number="TNI-0002").one()
+        policy_id = int(policy.id)
+        policy.coverages[0].coverage_code = "AUTO_LIAB_CSL"
+        policy.coverages[0].family = "auto_liability"
+        policy.coverages[0].type = "Auto Liability - Combined Single Limit - Automobile Liability"
+        uow.commit()
+
+    invalid = {
+        "_csrf": session.csrf_token, "version": "1", "coverages_present": "1",
+        "coverages.4.coverage_code": "AUTO_LIAB_CSL",
+        "coverages.4.per_person": "500/1000",
+        "coverages.4.limit_descriptor": "DRAFT-DESCRIPTOR",
+    }
+    winner = {
+        "_csrf": session.csrf_token, "version": "1", "coverages_present": "1",
+        "coverages.0.coverage_code": "GL_OCCURRENCE",
+        "coverages.0.per_occurrence": "1000000",
+    }
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        invalid_response = client.post(
+            f"/database/policies/{policy_id}/coverages", data=invalid,
+            headers={"HX-Request": "true", "X-CSRF-Token": session.csrf_token},
+        )
+        first = client.post(
+            f"/database/policies/{policy_id}/coverages", data=winner,
+            headers={"HX-Request": "true", "X-CSRF-Token": session.csrf_token},
+        )
+        stale = client.post(
+            f"/database/policies/{policy_id}/coverages",
+            data={**winner, "coverages.0.limit_descriptor": "LOSING-COVERAGE-DRAFT"},
+            headers={"HX-Request": "true", "X-CSRF-Token": session.csrf_token},
+        )
+
+    assert invalid_response.status_code == 422
+    assert "DRAFT-DESCRIPTOR" in invalid_response.text
+    assert "one non-negative monetary amount" in invalid_response.text
+    assert first.status_code == 200
+    assert stale.status_code == 409
+    assert "LOSING-COVERAGE-DRAFT" in stale.text
+    assert "coverage draft was preserved" in stale.text
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.get(Policy, policy_id)
+        assert [coverage.coverage_code for coverage in policy.coverages] == ["GL_OCCURRENCE"]
+        assert policy.version == 2
+        assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 1
+
+
 def test_policy_history_is_paginated_safe_and_htmx_addressable(monkeypatch, tmp_path):
     db_path = tmp_path / "web-policy-history.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))

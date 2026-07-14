@@ -60,6 +60,8 @@ class CoverageSummary:
     aggregate: int | None
     deductible: int | None
     descriptor: str | None
+    family: str | None = None
+    vehicle_vin: str | None = None
 
 
 @dataclass(frozen=True)

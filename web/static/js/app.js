@@ -78,7 +78,31 @@
       return;
     }
     const removeDriver = event.target.closest('[data-remove-driver]');
-    if (removeDriver) removeDriver.closest('[data-driver-row]')?.remove();
+    if (removeDriver) {
+      removeDriver.closest('[data-driver-row]')?.remove();
+      return;
+    }
+    const addCoverage = event.target.closest('[data-add-coverage]');
+    if (addCoverage) {
+      const form = addCoverage.closest('[data-coverage-editor]');
+      const template = form?.querySelector('[data-coverage-template]');
+      const rows = form?.querySelector('[data-coverage-rows]');
+      if (!template || !rows) return;
+      const indexes = [...form.querySelectorAll('[name^="coverages."]')]
+        .map((input) => Number(input.name.split('.')[1]))
+        .filter(Number.isFinite);
+      const index = indexes.length ? Math.max(...indexes) + 1 : 0;
+      const fragment = template.content.cloneNode(true);
+      fragment.querySelectorAll('[data-field]').forEach((input) => {
+        input.name = `coverages.${index}.${input.dataset.field}`;
+        input.removeAttribute('data-field');
+      });
+      rows.append(fragment);
+      rows.lastElementChild?.querySelector('select, input')?.focus();
+      return;
+    }
+    const removeCoverage = event.target.closest('[data-remove-coverage]');
+    if (removeCoverage) removeCoverage.closest('[data-coverage-row]')?.remove();
   });
 
   document.body.addEventListener('htmx:responseError', () => {

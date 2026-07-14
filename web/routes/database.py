@@ -11,6 +11,9 @@ from fastapi.templating import Jinja2Templates
 from core.application.authorization import Capability
 from core.application.context import RequestContext
 from core.application.dto.policies import PolicySearchQuery
+from core.coverage_normalization import coerce_limit_int, is_slash_limit_value
+from core.coverage_ontology import COVERAGE_REGISTRY, validate_coverage
+
 from core.application.errors import (
     ApplicationValidationError,
     FieldError,
@@ -18,6 +21,7 @@ from core.application.errors import (
     StaleVersionError,
 )
 from web.presenters.database import (
+    present_coverage_editor,
     present_driver_editor,
     present_policy_detail,
     present_policy_editor,
@@ -531,6 +535,207 @@ async def policy_drivers_update(
             request=request,
             name="fragments/policy_drivers_read.html",
             context={"detail": present_policy_detail(refreshed), "driver_notice": message},
+        )
+    return RedirectResponse(f"/database/policies/{policy_id}?saved=1", status_code=303)
+
+
+_COVERAGE_FIELDS = frozenset({
+    "coverage_code", "vehicle_vin", "per_person", "per_accident", "per_occurrence",
+    "combined_single_limit", "aggregate", "deductible", "limit_descriptor",
+})
+_COVERAGE_LIMIT_FIELDS = (
+    "per_person", "per_accident", "per_occurrence", "combined_single_limit", "aggregate"
+)
+
+
+def _eligible_coverage_vins(detail) -> set[str]:
+    counts: dict[str, int] = {}
+    for vehicle in detail.vehicles:
+        vin = normalize_vin(vehicle.vin)
+        if vin:
+            counts[vin] = counts.get(vin, 0) + 1
+    return {vin for vin, count in counts.items() if count == 1}
+
+
+def _coverage_edit_blocker(detail) -> str | None:
+    eligible = _eligible_coverage_vins(detail)
+    for coverage in detail.coverages:
+        if coverage.code not in COVERAGE_REGISTRY:
+            return "A legacy coverage uses an unknown ontology code. Normalize it before editing coverages here."
+        if coverage.vehicle_vin and normalize_vin(coverage.vehicle_vin) not in eligible:
+            return "A vehicle-specific coverage cannot be matched to one canonical VIN. Correct vehicle VINs first."
+    return None
+
+
+def _parse_coverage_rows(form, *, eligible_vins: set[str]):
+    grouped: dict[int, dict[str, str]] = {}
+    collection_error = None
+    for key, value in form.multi_items():
+        if not key.startswith("coverages."):
+            continue
+        parts = key.split(".")
+        if len(parts) != 3 or not parts[1].isdigit() or parts[2] not in _COVERAGE_FIELDS:
+            collection_error = "The coverage form structure is invalid."
+            continue
+        index = int(parts[1])
+        if index > 9999:
+            collection_error = "The coverage row index is invalid."
+            continue
+        row = grouped.setdefault(index, {})
+        if parts[2] in row:
+            collection_error = "A coverage field was submitted more than once."
+            continue
+        row[parts[2]] = str(value)
+    if len(grouped) > 50:
+        collection_error = "A policy can contain at most 50 coverages in this editor."
+    drafts, normalized = [], []
+    errors: dict[int, dict[str, str]] = {}
+    identities: set[tuple[str, str]] = set()
+    for output_index, source_index in enumerate(sorted(grouped)):
+        raw = {field: grouped[source_index].get(field, "").strip() for field in _COVERAGE_FIELDS}
+        if not any(raw.values()):
+            continue
+        drafts.append(raw)
+        row_errors: dict[str, str] = {}
+        code = raw["coverage_code"]
+        registry = COVERAGE_REGISTRY.get(code)
+        if registry is None:
+            row_errors["coverage_code"] = "Select a canonical coverage."
+        vehicle_vin = normalize_vin(raw["vehicle_vin"]) if raw["vehicle_vin"] else None
+        if raw["vehicle_vin"] and vehicle_vin not in eligible_vins:
+            row_errors["vehicle_vin"] = "Select one of this policy's uniquely identified vehicles."
+        parsed: dict[str, int | None] = {}
+        for field in (*_COVERAGE_LIMIT_FIELDS, "deductible"):
+            text = raw[field]
+            value = coerce_limit_int(text) if text else None
+            if text and (is_slash_limit_value(text) or text.lstrip().startswith("-") or value is None):
+                row_errors[field] = "Enter one non-negative monetary amount."
+            elif value is not None and value > 2_147_483_647:
+                row_errors[field] = "Amount exceeds the supported maximum."
+            parsed[field] = value
+        if len(raw["limit_descriptor"]) > 255:
+            row_errors["limit_descriptor"] = "Must be 255 characters or fewer."
+        if registry is not None:
+            coverage = {
+                "coverage_code": code,
+                "type": registry["display_name"],
+                "display_name": registry["display_name"],
+                "family": registry["family"],
+                "limit_structure": registry["limit_structure"],
+                "limits": {field: parsed[field] for field in _COVERAGE_LIMIT_FIELDS},
+                "deductible": parsed["deductible"],
+                "limit_descriptor": raw["limit_descriptor"] or None,
+                "vehicle_vin": vehicle_vin,
+            }
+            valid, validation_message = validate_coverage(coverage)
+            if not valid and not row_errors:
+                row_errors["coverage_code"] = str(validation_message)
+            normalized.append(coverage)
+            identity = (code, vehicle_vin or "")
+            if identity in identities:
+                row_errors["coverage_code"] = "Duplicate coverage for the same vehicle association."
+            identities.add(identity)
+        else:
+            normalized.append({})
+        if row_errors:
+            errors[output_index] = row_errors
+    return drafts, normalized, errors, collection_error
+
+
+def _render_coverage_editor(
+    request: Request, context: RequestContext, detail, *, rows=None, errors=None,
+    message=None, collection_error=None, status_code: int = 200,
+):
+    editor = present_coverage_editor(
+        detail, rows=rows, errors=errors, message=message, collection_error=collection_error
+    )
+    fragment = {"coverage_editor": editor, "csrf_token": request.state.web_session.csrf_token}
+    if request.headers.get("HX-Request", "").lower() == "true":
+        return templates.TemplateResponse(
+            request=request, name="fragments/policy_coverages_editor.html",
+            context=fragment, status_code=status_code,
+        )
+    with request.app.state.runtime.unit_of_work() as uow:
+        history_result = request.app.state.runtime.portfolio(uow.session).list_policy_history(
+            detail.id, page=1, page_size=10
+        )
+    shell = build_shell_context(request, context)
+    shell.update({
+        "page_title": f"Edit coverages · {detail.policy_number}",
+        "detail": present_policy_detail(detail),
+        "history": present_policy_history(history_result, policy_id=detail.id),
+        "coverage_editor": editor,
+        "coverage_edit_mode": True,
+    })
+    return templates.TemplateResponse(
+        request=request, name="pages/policy_detail.html", context=shell, status_code=status_code
+    )
+
+
+@router.get("/database/policies/{policy_id}/coverages/edit", response_class=HTMLResponse)
+def policy_coverages_edit(
+    policy_id: int, request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+):
+    detail = _load_policy_detail(request, policy_id)
+    return _render_coverage_editor(
+        request, context, detail, collection_error=_coverage_edit_blocker(detail)
+    )
+
+
+@router.post("/database/policies/{policy_id}/coverages", response_class=HTMLResponse)
+async def policy_coverages_update(
+    policy_id: int, request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+):
+    form = await request.form()
+    detail = _load_policy_detail(request, policy_id)
+    blocker = _coverage_edit_blocker(detail)
+    drafts, coverages, errors, collection_error = _parse_coverage_rows(
+        form, eligible_vins=_eligible_coverage_vins(detail)
+    )
+    collection_error = blocker or collection_error
+    if str(form.get("coverages_present") or "") != "1":
+        collection_error = "The coverage collection marker is missing."
+    try:
+        expected_version = int(str(form.get("version") or ""))
+        if expected_version < 1:
+            raise ValueError
+    except ValueError:
+        expected_version = 0
+        collection_error = "The policy version is invalid. Reload and try again."
+    if errors or collection_error:
+        return _render_coverage_editor(
+            request, context, detail, rows=drafts, errors=errors,
+            collection_error=collection_error,
+            message="Correct the coverage fields before saving.", status_code=422,
+        )
+    try:
+        with request.app.state.runtime.unit_of_work() as uow:
+            policy = request.app.state.runtime.portfolio(uow.session).get_policy(policy_id)
+            if policy is None:
+                raise ResourceNotFoundError("The requested policy no longer exists.", error_code="policy.not_found")
+            success, message = request.app.state.runtime.policy_persistence(
+                uow.session, actor=context.actor
+            ).update_coverage_collection(
+                policy, coverages, expected_version=expected_version, commit=False
+            )
+            if not success:
+                raise ApplicationValidationError(message)
+            uow.commit()
+    except StaleVersionError:
+        current = _load_policy_detail(request, policy_id)
+        return _render_coverage_editor(
+            request, context, current, rows=drafts,
+            collection_error="This policy changed after you opened the coverage editor.",
+            message="Your coverage draft was preserved. Review and submit it again.",
+            status_code=409,
+        )
+    if request.headers.get("HX-Request", "").lower() == "true":
+        refreshed = _load_policy_detail(request, policy_id)
+        return templates.TemplateResponse(
+            request=request, name="fragments/policy_coverages_read.html",
+            context={"detail": present_policy_detail(refreshed), "coverage_notice": message},
         )
     return RedirectResponse(f"/database/policies/{policy_id}?saved=1", status_code=303)
 
