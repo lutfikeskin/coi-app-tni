@@ -15,6 +15,15 @@
     if (target) target.setAttribute('aria-busy', 'false');
   });
 
+  document.body.addEventListener('htmx:beforeSwap', (event) => {
+    const status = event.detail.xhr?.status;
+    const contentType = event.detail.xhr?.getResponseHeader('content-type') || '';
+    if ([409, 422].includes(status) && contentType.includes('text/html')) {
+      event.detail.shouldSwap = true;
+      event.detail.isError = false;
+    }
+  });
+
   document.body.addEventListener('htmx:afterSwap', (event) => {
     if (event.detail.target?.id !== 'policy-results') return;
     const summary = event.detail.target.querySelector('.result-summary p');

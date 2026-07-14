@@ -108,3 +108,8 @@ class PolicyDetail:
     coverages: tuple[CoverageSummary, ...]
     vehicles: tuple[VehicleSummary, ...]
     drivers: tuple[DriverSummary, ...]
+    financial_responsibility_name: str | None = None
+    insured_address: str | None = None
+    insured_city: str | None = None
+    insured_state_code: str | None = None
+    insured_zip: str | None = None

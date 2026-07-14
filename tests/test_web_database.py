@@ -7,7 +7,18 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from core.application.web_sessions import WebSessionService
-from core.database import Coverage, Driver, Policy, Vehicle, AppUser, init_db
+from core.database import (
+    AppEvent,
+    AppUser,
+    AuditEvent,
+    Coverage,
+    Driver,
+    Policy,
+    PolicyTransaction,
+    Vehicle,
+    init_db,
+)
+from core.history_model import PolicyHistory
 from core.platform.unit_of_work import UnitOfWork
 from web.app import create_app
 from web.security.rate_limit import MemoryRateLimiter
@@ -117,7 +128,7 @@ def test_htmx_request_returns_only_matching_results_fragment(monkeypatch, tmp_pa
     assert 'hx-target="#policy-results"' in fragment.text
 
 
-def test_policy_detail_is_detached_and_read_only(monkeypatch, tmp_path):
+def test_policy_detail_is_detached_and_exposes_controlled_edit(monkeypatch, tmp_path):
     db_path = tmp_path / "web-policy-detail.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     engine = init_db(str(db_path))
@@ -136,7 +147,8 @@ def test_policy_detail_is_detached_and_read_only(monkeypatch, tmp_path):
     assert "$1,000,000" in detail.text
     assert "2024 Volvo VNL" in detail.text
     assert "Taylor Morgan" in detail.text
-    assert "Read-only migration slice" in detail.text
+    assert "Controlled-write migration slice" in detail.text
+    assert f'/database/policies/{policy_id}/edit' in detail.text
     assert missing.status_code == 404
     assert missing.json()["error_code"] == "policy.not_found"
 
@@ -151,6 +163,127 @@ def test_pinned_htmx_asset_is_served_locally(monkeypatch, tmp_path):
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/javascript")
     assert hashlib.sha256(asset.read_bytes()).hexdigest() == "57d9191515339922bd1356d7b2d80b1ee3b29f1b3a2c65a078bb8b2e8fd9ae5f"
+
+
+def test_policy_edit_fragment_contains_canonical_values_version_and_csrf(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-policy-edit.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=3)
+    with UnitOfWork(engine) as uow:
+        policy_id = int(uow.session.query(Policy).filter_by(policy_number="TNI-0002").one().id)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        response = client.get(
+            f"/database/policies/{policy_id}/edit",
+            headers={"HX-Request": "true"},
+        )
+
+    assert response.status_code == 200
+    assert '<section id="policy-details"' in response.text
+    assert '<input type="hidden" name="version" value="1">' in response.text
+    assert f'name="_csrf" value="{session.csrf_token}"' in response.text
+    assert 'name="insured_name" value="Fleet 2 LLC"' in response.text
+    assert "Coverages, vehicles, drivers, status, and policy number are unchanged." in response.text
+    assert "<html" not in response.text
+
+
+def test_policy_scalar_update_is_atomic_versioned_and_audited(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-policy-update.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=3)
+    with UnitOfWork(engine) as uow:
+        policy_id = int(uow.session.query(Policy).filter_by(policy_number="TNI-0002").one().id)
+
+    payload = {
+        "_csrf": session.csrf_token,
+        "version": "1",
+        "insured_name": "Updated Fleet LLC",
+        "business_name": "Updated Fleet DBA",
+        "carrier_name": "Northstar Mutual",
+        "underwriter_name": "Jordan Lee",
+        "naic_number": "12345",
+        "effective_date": date.today().isoformat(),
+        "expiration_date": (date.today() + timedelta(days=365)).isoformat(),
+        "premium": "$2,500.00",
+        "financial_responsibility_name": "Updated Fleet LLC",
+        "insured_address": "100 Main Street",
+        "insured_city": "Austin",
+        "insured_state_code": "tx",
+        "insured_zip": "78701",
+    }
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        response = client.post(
+            f"/database/policies/{policy_id}",
+            data=payload,
+            headers={"HX-Request": "true", "X-CSRF-Token": session.csrf_token},
+        )
+
+    assert response.status_code == 200
+    assert "Updated Fleet LLC" in response.text
+    assert "Updated (" in response.text
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.get(Policy, policy_id)
+        assert policy.insured_name == "Updated Fleet LLC"
+        assert policy.insured_state_code == "TX"
+        assert policy.version == 2
+        assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 1
+        assert (
+            uow.session.query(PolicyTransaction)
+            .filter_by(policy_term_id=policy.policy_term_id)
+            .count()
+            == 1
+        )
+        audit = uow.session.query(AuditEvent).filter_by(action="policy.manual_updated").one()
+        assert "insured_name" in audit.metadata_json["changed_fields"]
+        assert "Updated Fleet LLC" not in str(audit.metadata_json)
+        assert uow.session.query(AppEvent).filter_by(event_name="policy_manual_updated").count() == 1
+
+
+def test_policy_update_preserves_draft_on_validation_and_stale_conflict(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-policy-conflict.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=2)
+    with UnitOfWork(engine) as uow:
+        policy_id = int(uow.session.query(Policy).filter_by(policy_number="TNI-0002").one().id)
+
+    base = {"_csrf": session.csrf_token, "version": "1", "insured_name": "First Writer LLC"}
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        missing_csrf = client.post(f"/database/policies/{policy_id}", data={"version": "1", "insured_name": "Blocked"})
+        invalid = client.post(
+            f"/database/policies/{policy_id}",
+            data={**base, "insured_name": "", "effective_date": "2027-01-01", "expiration_date": "2026-01-01"},
+            headers={"HX-Request": "true", "X-CSRF-Token": session.csrf_token},
+        )
+        first = client.post(
+            f"/database/policies/{policy_id}",
+            data=base,
+            headers={"HX-Request": "true", "X-CSRF-Token": session.csrf_token},
+        )
+        stale = client.post(
+            f"/database/policies/{policy_id}",
+            data={**base, "insured_name": "Losing Draft LLC"},
+            headers={"HX-Request": "true", "X-CSRF-Token": session.csrf_token},
+        )
+
+    assert missing_csrf.status_code == 403
+    assert invalid.status_code == 422
+    assert "Insured name is required." in invalid.text
+    assert "Expiration must not be before the effective date." in invalid.text
+    assert first.status_code == 200
+    assert stale.status_code == 409
+    assert "Losing Draft LLC" in stale.text
+    assert "This policy changed after you opened it." in stale.text
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.get(Policy, policy_id)
+        assert policy.insured_name == "First Writer LLC"
+        assert policy.version == 2
+        assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 1
 
 
 def test_database_alias_redirects_to_canonical_policy_workspace(monkeypatch, tmp_path):

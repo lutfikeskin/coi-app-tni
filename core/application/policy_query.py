@@ -283,6 +283,17 @@ class PolicyQueryService:
                 )
                 for driver in policy.drivers
             ),
+            financial_responsibility_name=(
+                str(policy.financial_responsibility_name)
+                if policy.financial_responsibility_name
+                else None
+            ),
+            insured_address=str(policy.insured_address) if policy.insured_address else None,
+            insured_city=str(policy.insured_city) if policy.insured_city else None,
+            insured_state_code=(
+                str(policy.insured_state_code) if policy.insured_state_code else None
+            ),
+            insured_zip=str(policy.insured_zip) if policy.insured_zip else None,
         )
 
     def _customer_query(self, term: str | None = None, *, orphan_filter: str = "active"):

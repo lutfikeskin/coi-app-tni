@@ -47,6 +47,19 @@ class PolicyDetailView:
     status_label: str
     term: str
     updated_back_href: str
+    notice: str | None = None
+    notice_tone: str = "success"
+
+
+@dataclass(frozen=True)
+class PolicyEditorView:
+    policy_id: int
+    policy_number: str
+    version: int
+    values: dict[str, str]
+    errors: dict[str, str]
+    message: str | None
+    cancel_href: str
 
 
 def _date_label(value: date | None) -> str:
@@ -117,10 +130,51 @@ def present_policy_results(
     )
 
 
-def present_policy_detail(policy: PolicyDetail, *, back_href: str = "/database/policies") -> PolicyDetailView:
+def present_policy_detail(
+    policy: PolicyDetail,
+    *,
+    back_href: str = "/database/policies",
+    notice: str | None = None,
+    notice_tone: str = "success",
+) -> PolicyDetailView:
     return PolicyDetailView(
         policy=policy,
         status_label=_status_label(policy.status),
         term=f"{_date_label(policy.effective_date)} – {_date_label(policy.expiration_date)}",
         updated_back_href=back_href,
+        notice=notice,
+        notice_tone=notice_tone,
+    )
+
+
+def present_policy_editor(
+    policy: PolicyDetail,
+    *,
+    values: dict[str, str] | None = None,
+    errors: dict[str, str] | None = None,
+    message: str | None = None,
+) -> PolicyEditorView:
+    canonical = {
+        "insured_name": policy.insured_name,
+        "business_name": policy.business_name or "",
+        "carrier_name": policy.carrier_name or "",
+        "underwriter_name": policy.underwriter_name or "",
+        "naic_number": policy.naic_number or "",
+        "effective_date": policy.effective_date.isoformat() if policy.effective_date else "",
+        "expiration_date": policy.expiration_date.isoformat() if policy.expiration_date else "",
+        "premium": policy.premium or "",
+        "financial_responsibility_name": policy.financial_responsibility_name or "",
+        "insured_address": policy.insured_address or "",
+        "insured_city": policy.insured_city or "",
+        "insured_state_code": policy.insured_state_code or "",
+        "insured_zip": policy.insured_zip or "",
+    }
+    return PolicyEditorView(
+        policy_id=policy.id,
+        policy_number=policy.policy_number,
+        version=policy.version,
+        values=values or canonical,
+        errors=errors or {},
+        message=message,
+        cancel_href=f"/database/policies/{policy.id}",
     )

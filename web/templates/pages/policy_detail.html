@@ -10,15 +10,7 @@
   <span class="status-badge status-{{ detail.policy.status }}">{{ detail.status_label }}</span>
 </header>
 
-<section class="detail-grid" aria-label="Policy summary">
-  <div><span>Carrier</span><strong>{{ detail.policy.carrier_name or 'Not recorded' }}</strong></div>
-  <div><span>Underwriter</span><strong>{{ detail.policy.underwriter_name or 'Not recorded' }}</strong></div>
-  <div><span>Policy type</span><strong>{{ (detail.policy.policy_type or 'Unclassified') | replace('_', ' ') | title }}</strong></div>
-  <div><span>Term</span><strong>{{ detail.term }}</strong></div>
-  <div><span>Premium</span><strong>{{ detail.policy.premium or 'Not recorded' }}</strong></div>
-  <div><span>NAIC</span><strong>{{ detail.policy.naic_number or 'Not recorded' }}</strong></div>
-  <div class="detail-wide"><span>Insured address</span><strong>{{ detail.policy.address or 'Not recorded' }}</strong></div>
-</section>
+{% if edit_mode %}{% include "fragments/policy_details_editor.html" %}{% else %}{% include "fragments/policy_details_read.html" %}{% endif %}
 
 <section class="record-section">
   <div class="section-heading"><div><p class="page-kicker">Coverage schedule</p><h2>Coverages</h2></div><span>{{ detail.policy.coverages | length }}</span></div>
@@ -47,5 +39,5 @@
 {% if detail.policy.drivers %}<ul class="record-list">{% for driver in detail.policy.drivers %}<li><strong>{{ driver.full_name }}</strong><span>{% if driver.is_excluded %}Excluded driver{% else %}Listed driver{% endif %}</span></li>{% endfor %}</ul>{% else %}<p class="section-empty">No drivers recorded.</p>{% endif %}</section>
 </div>
 
-<div class="read-only-note"><strong>Read-only migration slice.</strong> Editing, history, deletion, and Create COI handoff remain in the production application until their approved contracts are implemented.</div>
+<div class="read-only-note"><strong>Controlled-write migration slice.</strong> Scalar details can be edited here. Collections, coverages, history browsing, deletion, and Create COI handoff remain deferred.</div>
 {% endblock %}
