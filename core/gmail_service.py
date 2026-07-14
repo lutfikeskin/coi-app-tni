@@ -272,6 +272,8 @@ def create_oauth_state(
     purpose: str = GMAIL_OAUTH_PURPOSE,
     redirect_after: str | None = "Create COI",
     code_verifier: str | None = None,
+    app_user_id: int | None = None,
+    web_session_id: int | None = None,
     ttl_minutes: int = 15,
 ) -> OAuthState:
     now = datetime.utcnow()
@@ -281,6 +283,8 @@ def create_oauth_state(
         purpose=purpose,
         redirect_after=redirect_after,
         code_verifier=code_verifier,
+        app_user_id=app_user_id,
+        web_session_id=web_session_id,
         created_at=now,
         expires_at=now + timedelta(minutes=ttl_minutes),
     )
@@ -296,6 +300,8 @@ def consume_oauth_state(
     state: str,
     email: str | None = None,
     purpose: str = GMAIL_OAUTH_PURPOSE,
+    app_user_id: int | None = None,
+    web_session_id: int | None = None,
 ) -> OAuthState:
     query = session.query(OAuthState).filter(
         OAuthState.state == state,
@@ -303,6 +309,10 @@ def consume_oauth_state(
     )
     if email is not None:
         query = query.filter(OAuthState.email == email.lower().strip())
+    if app_user_id is not None:
+        query = query.filter(OAuthState.app_user_id == app_user_id)
+    if web_session_id is not None:
+        query = query.filter(OAuthState.web_session_id == web_session_id)
     row = query.one_or_none()
     now = datetime.utcnow()
     if row is None:

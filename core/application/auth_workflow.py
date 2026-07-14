@@ -43,6 +43,9 @@ class AuthWorkflowService:
         self.session = session
         self.audit = AuditService(session)
 
+    def current_user(self, app_user_id: int) -> AppUser | None:
+        return self.session.get(AppUser, app_user_id)
+
     def record_auth_event(
         self,
         action: str,
@@ -98,6 +101,8 @@ class AuthWorkflowService:
         app_user_email: str = "",
         force_consent: bool = True,
         redirect_after: str | None = "Create COI",
+        app_user_id: int | None = None,
+        web_session_id: int | None = None,
     ) -> str:
         authorization_url, generated_state, code_verifier = build_authorization_url(
             config=gmail_config,
@@ -111,6 +116,8 @@ class AuthWorkflowService:
             purpose=GMAIL_OAUTH_PURPOSE,
             redirect_after=redirect_after,
             code_verifier=code_verifier,
+            app_user_id=app_user_id,
+            web_session_id=web_session_id,
             ttl_minutes=15,
         )
         return authorization_url
@@ -149,11 +156,14 @@ class AuthWorkflowService:
         expected_email: str,
         expected_subject: str,
         encryption_key: str,
+        web_session_id: int | None = None,
     ) -> GmailAuthorizationResult:
         oauth_state = consume_oauth_state(
             self.session,
             state=state,
             purpose=GMAIL_OAUTH_PURPOSE,
+            app_user_id=app_user_id,
+            web_session_id=web_session_id,
         )
         credentials = exchange_code_for_credentials(
             config=gmail_config,

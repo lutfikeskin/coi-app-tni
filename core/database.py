@@ -180,6 +180,8 @@ class OAuthState(Base):
     purpose = Column(String, nullable=False, index=True)
     redirect_after = Column(String, nullable=True)
     code_verifier = Column(Text, nullable=True)
+    app_user_id = Column(Integer, ForeignKey("app_users.id", ondelete="CASCADE"), nullable=True, index=True)
+    web_session_id = Column(Integer, ForeignKey("web_sessions.id", ondelete="CASCADE"), nullable=True, index=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     expires_at = Column(DateTime, nullable=False, index=True)
     consumed_at = Column(DateTime, nullable=True)

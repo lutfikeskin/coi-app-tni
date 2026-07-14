@@ -37,6 +37,10 @@ button, input { font: inherit; }
 .service-status dl div { display: flex; justify-content: space-between; gap: 12px; }
 .service-status dt { color: #aebfcb; }
 .service-status dd { margin: 0; text-align: right; }
+.gmail-row { align-items: flex-start; }
+.gmail-status { display: grid; justify-items: end; gap: 6px; }
+.gmail-status p, .gmail-status form { margin: 0; }
+.gmail-status button { padding: 4px 7px; color: #fff; border: 1px solid #8aa0b2; background: transparent; cursor: pointer; font-size: .7rem; }
 .identity-card { display: grid; gap: 8px; padding: 13px 12px; overflow-wrap: anywhere; font-size: .78rem; }
 .role-chip { width: fit-content; padding: 3px 7px; color: #fff; background: var(--signal-dark); font: 700 .64rem/1 Consolas, monospace; letter-spacing: .08em; text-transform: uppercase; }
 .identity-card a { color: #fff; }

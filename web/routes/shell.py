@@ -10,6 +10,7 @@ from fastapi.templating import Jinja2Templates
 
 from core.application.authorization import Capability
 from core.application.context import RequestContext
+from web.presenters.gmail import load_gmail_status
 from web.security.authorization import require_http_capability
 
 router = APIRouter(tags=["application-shell"])
@@ -72,10 +73,10 @@ def _shell_context(request: Request, context: RequestContext) -> dict:
     except Exception:
         pass
 
-    gmail_status = (
-        "Not configured"
-        if not request.app.state.runtime.settings.gmail_token_encryption_key
-        else "Status unavailable"
+    gmail = load_gmail_status(
+        request.app.state.runtime,
+        request.app.state.web_settings,
+        context,
     )
     return {
         "nav_items": visible,
@@ -85,7 +86,7 @@ def _shell_context(request: Request, context: RequestContext) -> dict:
         "identity_email": context.user_email,
         "role_label": "Admin" if context.is_admin else "Operator",
         "csrf_token": request.state.web_session.csrf_token,
-        "gmail_status": gmail_status,
+        "gmail": gmail,
         "gemini_status": (
             "Configured" if request.app.state.runtime.settings.gemini_api_key else "Not configured"
         ),

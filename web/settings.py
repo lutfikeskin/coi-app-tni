@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Mapping
 from urllib.parse import urlsplit
 
+from core.gmail_service import GmailOAuthConfig
 from core.platform.config import parse_csv
 
 
@@ -25,6 +26,23 @@ class WebSettings:
     google_client_id: str = ""
     google_client_secret: str = ""
     google_redirect_uri: str = ""
+    gmail_redirect_uri: str = ""
+    gmail_token_encryption_key: str = ""
+
+    @property
+    def gmail_oauth_config(self) -> GmailOAuthConfig | None:
+        if not (
+            self.google_client_id
+            and self.google_client_secret
+            and self.gmail_redirect_uri
+            and self.gmail_token_encryption_key
+        ):
+            return None
+        return GmailOAuthConfig(
+            client_id=self.google_client_id,
+            client_secret=self.google_client_secret,
+            redirect_uri=self.gmail_redirect_uri,
+        )
 
     @property
     def session_cookie_name(self) -> str:
@@ -83,6 +101,10 @@ class WebSettings:
             google_client_id=(source.get("GOOGLE_OAUTH_CLIENT_ID") or "").strip(),
             google_client_secret=(source.get("GOOGLE_OAUTH_CLIENT_SECRET") or "").strip(),
             google_redirect_uri=(source.get("GOOGLE_OAUTH_REDIRECT_URI") or "").strip(),
+            gmail_redirect_uri=(source.get("GMAIL_OAUTH_REDIRECT_URI") or "").strip(),
+            gmail_token_encryption_key=(
+                source.get("GMAIL_TOKEN_ENCRYPTION_KEY") or ""
+            ).strip(),
         )
 
 
