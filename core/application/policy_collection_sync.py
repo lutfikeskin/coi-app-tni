@@ -15,10 +15,17 @@ def sync_policy_collections_from_dict(
 ) -> None:
     """Replace vehicles/drivers/coverages/interests on policy from dict payload."""
     if collection_changes.get("vehicles"):
+        coverage_vehicle_vins = [
+            (
+                coverage,
+                norm_vin(getattr(getattr(coverage, "vehicle", None), "vin", None)),
+            )
+            for coverage in policy.coverages
+        ]
         policy.vehicles.clear()
         for vehicle in payload.get("vehicles", []):
             if isinstance(vehicle, dict):
-                vehicle = normalize_vehicle_record(vehicle)
+                vehicle = normalize_vehicle_record(vehicle, skip_nhtsa=True)
             policy.vehicles.append(
                 Vehicle(
                     year=vehicle.get("year"),
@@ -31,6 +38,13 @@ def sync_policy_collections_from_dict(
                     body=vehicle.get("body"),
                 )
             )
+        replacement_by_vin = {
+            norm_vin(vehicle.vin): vehicle
+            for vehicle in policy.vehicles
+            if norm_vin(vehicle.vin)
+        }
+        for coverage, vehicle_vin in coverage_vehicle_vins:
+            coverage.vehicle = replacement_by_vin.get(vehicle_vin)
 
     if collection_changes.get("drivers"):
         policy.drivers.clear()

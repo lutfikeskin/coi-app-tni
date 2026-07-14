@@ -334,6 +334,18 @@ progress::-moz-progress-bar { background: var(--navy-2); border-radius: 0 4px 4p
 .history-change-heading { color: var(--muted); font-size: .68rem; text-transform: uppercase; }
 @media (max-width: 620px) { .history-list header { flex-direction: column; } .history-change { grid-template-columns: 1fr; gap: 4px; } .history-change-heading { display: none; } }
 
+.vehicle-editor { margin-top: 14px; }
+.vehicle-editor-rows { display: grid; gap: 14px; }
+.vehicle-editor-row { position: relative; display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; padding: 18px; border: 1px solid var(--line); background: #f8f7f3; }
+.vehicle-editor-row legend { font-weight: 700; }
+.vehicle-editor-row label { display: grid; gap: 5px; color: var(--muted); font-size: .7rem; font-weight: 700; text-transform: uppercase; }
+.vehicle-editor-row input { min-height: 40px; border: 1px solid var(--line); padding: 7px 9px; }
+.remove-vehicle { position: absolute; top: 8px; right: 8px; border: 0; background: transparent; color: var(--signal); font-weight: 700; }
+.vehicle-editor .editor-actions { margin-top: 14px; }
+.record-list small { color: var(--muted); }
+@media (max-width: 900px) { .vehicle-editor-row { grid-template-columns: repeat(2,1fr); } }
+@media (max-width: 560px) { .vehicle-editor-row { grid-template-columns: 1fr; } }
+
 @media (prefers-reduced-motion: reduce) {
   .rail, .htmx-indicator { transition: none; }
 }

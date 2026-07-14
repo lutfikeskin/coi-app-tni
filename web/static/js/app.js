@@ -33,6 +33,30 @@
     }
   });
 
+  document.body.addEventListener('click', (event) => {
+    const addButton = event.target.closest('[data-add-vehicle]');
+    if (addButton) {
+      const form = addButton.closest('[data-vehicle-editor]');
+      const template = form?.querySelector('[data-vehicle-template]');
+      const rows = form?.querySelector('[data-vehicle-rows]');
+      if (!template || !rows) return;
+      const indexes = [...form.querySelectorAll('input[name^="vehicles."]')]
+        .map((input) => Number(input.name.split('.')[1]))
+        .filter(Number.isFinite);
+      const index = indexes.length ? Math.max(...indexes) + 1 : 0;
+      const fragment = template.content.cloneNode(true);
+      fragment.querySelectorAll('[data-field]').forEach((input) => {
+        input.name = `vehicles.${index}.${input.dataset.field}`;
+        input.removeAttribute('data-field');
+      });
+      rows.append(fragment);
+      rows.lastElementChild?.querySelector('input')?.focus();
+      return;
+    }
+    const removeButton = event.target.closest('[data-remove-vehicle]');
+    if (removeButton) removeButton.closest('[data-vehicle-row]')?.remove();
+  });
+
   document.body.addEventListener('htmx:responseError', () => {
     const announcement = document.querySelector('.global-status');
     if (announcement) announcement.textContent = 'The page could not be refreshed. Your search options are unchanged.';

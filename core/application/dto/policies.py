@@ -69,6 +69,9 @@ class VehicleSummary:
     model: str | None
     vin: str | None
     vehicle_type: str | None
+    gvw: int | None = None
+    chassis: str | None = None
+    body: str | None = None
 
 
 @dataclass(frozen=True)

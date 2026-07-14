@@ -35,8 +35,7 @@
 </section>
 
 <div class="collection-columns">
-<section class="record-section"><div class="section-heading"><h2>Vehicles</h2><span>{{ detail.policy.vehicles | length }}</span></div>
-{% if detail.policy.vehicles %}<ul class="record-list">{% for vehicle in detail.policy.vehicles %}<li><strong>{{ vehicle.year or '' }} {{ vehicle.make or '' }} {{ vehicle.model or '' }}</strong><span>{{ vehicle.vehicle_type or 'Vehicle' }}{% if vehicle.vin %} · {{ vehicle.vin }}{% endif %}</span></li>{% endfor %}</ul>{% else %}<p class="section-empty">No vehicles recorded.</p>{% endif %}</section>
+{% if vehicle_edit_mode %}{% include "fragments/policy_vehicles_editor.html" %}{% else %}{% include "fragments/policy_vehicles_read.html" %}{% endif %}
 <section class="record-section"><div class="section-heading"><h2>Drivers</h2><span>{{ detail.policy.drivers | length }}</span></div>
 {% if detail.policy.drivers %}<ul class="record-list">{% for driver in detail.policy.drivers %}<li><strong>{{ driver.full_name }}</strong><span>{% if driver.is_excluded %}Excluded driver{% else %}Listed driver{% endif %}</span></li>{% endfor %}</ul>{% else %}<p class="section-empty">No drivers recorded.</p>{% endif %}</section>
 </div>

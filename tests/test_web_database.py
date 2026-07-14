@@ -286,6 +286,124 @@ def test_policy_update_preserves_draft_on_validation_and_stale_conflict(monkeypa
         assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 1
 
 
+def test_vehicle_collection_editor_replaces_vehicles_without_clearing_other_collections(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-vehicle-edit.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=3)
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.query(Policy).filter_by(policy_number="TNI-0002").one()
+        policy_id = int(policy.id)
+        policy.coverages[0].vehicle = policy.vehicles[0]
+        uow.commit()
+
+    form = {
+        "_csrf": session.csrf_token,
+        "version": "1",
+        "vehicles_present": "1",
+        "vehicles.0.year": "2025",
+        "vehicles.0.make": "Volvo",
+        "vehicles.0.model": "VNL 860",
+        "vehicles.0.vin": "4v4nc9eh0rn000001",
+        "vehicles.0.gvw": "80,000 lbs",
+        "vehicles.0.type": "Tractor",
+        "vehicles.0.chassis": "Sleeper",
+        "vehicles.0.body": "Truck tractor",
+        "vehicles.4.year": "2024",
+        "vehicles.4.make": "Great Dane",
+        "vehicles.4.model": "Everest",
+        "vehicles.4.vin": "INVALID-VIN",
+        "vehicles.4.gvw": "65000",
+        "vehicles.4.type": "Trailer",
+    }
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        editor = client.get(
+            f"/database/policies/{policy_id}/vehicles/edit",
+            headers={"HX-Request": "true"},
+        )
+        response = client.post(
+            f"/database/policies/{policy_id}/vehicles",
+            data=form,
+            headers={"HX-Request": "true", "X-CSRF-Token": session.csrf_token},
+        )
+
+    assert editor.status_code == 200
+    assert 'name="vehicles.0.gvw"' in editor.text
+    assert response.status_code == 200
+    assert "VOLVO" in response.text and "GREAT DANE" in response.text
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.get(Policy, policy_id)
+        assert policy.version == 2
+        assert len(policy.vehicles) == 2
+        assert len(policy.drivers) == 1
+        assert len(policy.coverages) == 1
+        assert policy.vehicles[0].gvw == 80000
+        assert {vehicle.vin for vehicle in policy.vehicles} == {"4V4NC9EH0RN000001", "INVALID-VIN"}
+        assert policy.coverages[0].vehicle is not None
+        assert policy.coverages[0].vehicle.vin == "4V4NC9EH0RN000001"
+        history = uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).one()
+        assert history.changes[0]["field"] == "vehicles"
+        audit = uow.session.query(AuditEvent).filter_by(action="policy.manual_updated").one()
+        assert audit.metadata_json["changed_fields"] == ["vehicles"]
+
+
+def test_vehicle_editor_preserves_invalid_and_stale_drafts(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-vehicle-conflict.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=2)
+    with UnitOfWork(engine) as uow:
+        policy_id = int(uow.session.query(Policy).filter_by(policy_number="TNI-0002").one().id)
+
+    invalid_form = {
+        "_csrf": session.csrf_token,
+        "version": "1",
+        "vehicles_present": "1",
+        "vehicles.7.year": "not-a-year",
+        "vehicles.7.make": "Draft Make",
+        "vehicles.7.gvw": "too-heavy-999999",
+    }
+    winner = {
+        "_csrf": session.csrf_token,
+        "version": "1",
+        "vehicles_present": "1",
+        "vehicles.0.year": "2025",
+        "vehicles.0.make": "Winner Truck",
+    }
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        invalid = client.post(
+            f"/database/policies/{policy_id}/vehicles",
+            data=invalid_form,
+            headers={"HX-Request": "true", "X-CSRF-Token": session.csrf_token},
+        )
+        first = client.post(
+            f"/database/policies/{policy_id}/vehicles",
+            data=winner,
+            headers={"HX-Request": "true", "X-CSRF-Token": session.csrf_token},
+        )
+        stale = client.post(
+            f"/database/policies/{policy_id}/vehicles",
+            data={**winner, "vehicles.0.make": "Losing Draft Truck"},
+            headers={"HX-Request": "true", "X-CSRF-Token": session.csrf_token},
+        )
+
+    assert invalid.status_code == 422
+    assert "not-a-year" in invalid.text
+    assert "Draft Make" in invalid.text
+    assert "Enter a valid model year." in invalid.text
+    assert first.status_code == 200
+    assert stale.status_code == 409
+    assert "Losing Draft Truck" in stale.text
+    assert "vehicle draft was preserved" in stale.text
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.get(Policy, policy_id)
+        assert [vehicle.make for vehicle in policy.vehicles] == ["WINNER TRUCK"]
+        assert policy.version == 2
+        assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 1
+
+
 def test_policy_history_is_paginated_safe_and_htmx_addressable(monkeypatch, tmp_path):
     db_path = tmp_path / "web-policy-history.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))

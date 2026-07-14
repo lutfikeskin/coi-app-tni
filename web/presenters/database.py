@@ -93,6 +93,23 @@ class PolicyHistoryView:
     next_href: str | None
 
 
+@dataclass(frozen=True)
+class VehicleEditorRowView:
+    index: int
+    values: dict[str, str]
+    errors: dict[str, str]
+
+
+@dataclass(frozen=True)
+class VehicleEditorView:
+    policy_id: int
+    version: int
+    rows: tuple[VehicleEditorRowView, ...]
+    message: str | None
+    collection_error: str | None
+    cancel_href: str
+
+
 def _date_label(value: date | None) -> str:
     return value.strftime("%b %d, %Y") if value else "Not available"
 
@@ -252,4 +269,39 @@ def present_policy_history(
         page_label=f"Page {result.page} of {max(1, result.total_pages)}",
         previous_href=f"{base}?page={result.page - 1}" if result.has_previous else None,
         next_href=f"{base}?page={result.page + 1}" if result.has_next else None,
+    )
+
+
+def present_vehicle_editor(
+    policy: PolicyDetail,
+    *,
+    rows: list[dict[str, str]] | None = None,
+    errors: dict[int, dict[str, str]] | None = None,
+    message: str | None = None,
+    collection_error: str | None = None,
+) -> VehicleEditorView:
+    if rows is None:
+        rows = [
+            {
+                "year": str(vehicle.year or ""),
+                "make": vehicle.make or "",
+                "model": vehicle.model or "",
+                "vin": vehicle.vin or "",
+                "gvw": str(vehicle.gvw or ""),
+                "type": vehicle.vehicle_type or "",
+                "chassis": vehicle.chassis or "",
+                "body": vehicle.body or "",
+            }
+            for vehicle in policy.vehicles
+        ]
+    return VehicleEditorView(
+        policy_id=policy.id,
+        version=policy.version,
+        rows=tuple(
+            VehicleEditorRowView(index=index, values=row, errors=(errors or {}).get(index, {}))
+            for index, row in enumerate(rows)
+        ),
+        message=message,
+        collection_error=collection_error,
+        cancel_href=f"/database/policies/{policy.id}",
     )

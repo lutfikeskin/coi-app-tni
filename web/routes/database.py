@@ -22,9 +22,11 @@ from web.presenters.database import (
     present_policy_editor,
     present_policy_history,
     present_policy_results,
+    present_vehicle_editor,
 )
 from web.routes.shell import build_shell_context
 from web.security.authorization import require_http_capability
+from utils.vehicle_utils import normalize_vin, parse_gvw_pounds, parse_vehicle_year
 
 router = APIRouter(tags=["policy-database"])
 templates = Jinja2Templates(directory="web/templates")
@@ -175,6 +177,193 @@ def policy_history(
         name="fragments/policy_history.html",
         context={"history": present_policy_history(result, policy_id=policy_id)},
     )
+
+
+_VEHICLE_FIELDS = frozenset({"year", "make", "model", "vin", "gvw", "type", "chassis", "body"})
+
+
+def _parse_vehicle_rows(form) -> tuple[list[dict[str, str]], list[dict], dict[int, dict[str, str]], str | None]:
+    grouped: dict[int, dict[str, str]] = {}
+    collection_error = None
+    for key, value in form.multi_items():
+        if not key.startswith("vehicles."):
+            continue
+        parts = key.split(".")
+        if len(parts) != 3 or not parts[1].isdigit() or parts[2] not in _VEHICLE_FIELDS:
+            collection_error = "The vehicle form structure is invalid."
+            continue
+        index = int(parts[1])
+        if index > 9999:
+            collection_error = "The vehicle row index is invalid."
+            continue
+        row = grouped.setdefault(index, {})
+        if parts[2] in row:
+            collection_error = "A vehicle field was submitted more than once."
+            continue
+        row[parts[2]] = str(value)
+    if len(grouped) > 50:
+        collection_error = "A policy can contain at most 50 vehicles in this editor."
+    drafts: list[dict[str, str]] = []
+    normalized: list[dict] = []
+    errors: dict[int, dict[str, str]] = {}
+    for output_index, source_index in enumerate(sorted(grouped)):
+        raw = {field: grouped[source_index].get(field, "").strip() for field in _VEHICLE_FIELDS}
+        if not any(raw.values()):
+            continue
+        drafts.append(raw)
+        row_errors: dict[str, str] = {}
+        year = parse_vehicle_year(raw["year"])
+        if raw["year"] and year is None:
+            row_errors["year"] = "Enter a valid model year."
+        gvw = parse_gvw_pounds(raw["gvw"])
+        if raw["gvw"] and gvw is None:
+            row_errors["gvw"] = "Enter a GVW between 500 and 100,000 pounds."
+        for field in ("make", "model", "vin", "type", "chassis", "body"):
+            if len(raw[field]) > 255:
+                row_errors[field] = "Must be 255 characters or fewer."
+        vin_text = raw["vin"].upper()
+        vin = normalize_vin(vin_text) or (vin_text or None)
+        normalized.append(
+            {
+                "year": year,
+                "make": raw["make"] or None,
+                "model": raw["model"] or None,
+                "vin": vin,
+                "gvw": gvw,
+                "type": raw["type"] or None,
+                "chassis": raw["chassis"] or None,
+                "body": raw["body"] or None,
+            }
+        )
+        if row_errors:
+            errors[output_index] = row_errors
+    return drafts, normalized, errors, collection_error
+
+
+def _render_vehicle_editor(
+    request: Request,
+    context: RequestContext,
+    detail,
+    *,
+    rows: list[dict[str, str]] | None = None,
+    errors: dict[int, dict[str, str]] | None = None,
+    message: str | None = None,
+    collection_error: str | None = None,
+    status_code: int = 200,
+):
+    editor = present_vehicle_editor(
+        detail,
+        rows=rows,
+        errors=errors,
+        message=message,
+        collection_error=collection_error,
+    )
+    fragment = {"vehicle_editor": editor, "csrf_token": request.state.web_session.csrf_token}
+    if request.headers.get("HX-Request", "").lower() == "true":
+        return templates.TemplateResponse(
+            request=request,
+            name="fragments/policy_vehicles_editor.html",
+            context=fragment,
+            status_code=status_code,
+        )
+    with request.app.state.runtime.unit_of_work() as uow:
+        history_result = request.app.state.runtime.portfolio(uow.session).list_policy_history(
+            detail.id,
+            page=1,
+            page_size=10,
+        )
+    shell = build_shell_context(request, context)
+    shell.update(
+        {
+            "page_title": f"Edit vehicles · {detail.policy_number}",
+            "detail": present_policy_detail(detail),
+            "history": present_policy_history(history_result, policy_id=detail.id),
+            "vehicle_editor": editor,
+            "vehicle_edit_mode": True,
+        }
+    )
+    return templates.TemplateResponse(
+        request=request,
+        name="pages/policy_detail.html",
+        context=shell,
+        status_code=status_code,
+    )
+
+
+@router.get("/database/policies/{policy_id}/vehicles/edit", response_class=HTMLResponse)
+def policy_vehicles_edit(
+    policy_id: int,
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+):
+    return _render_vehicle_editor(request, context, _load_policy_detail(request, policy_id))
+
+
+@router.post("/database/policies/{policy_id}/vehicles", response_class=HTMLResponse)
+async def policy_vehicles_update(
+    policy_id: int,
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+):
+    form = await request.form()
+    detail = _load_policy_detail(request, policy_id)
+    drafts, vehicles, errors, collection_error = _parse_vehicle_rows(form)
+    if str(form.get("vehicles_present") or "") != "1":
+        collection_error = "The vehicle collection marker is missing."
+    try:
+        expected_version = int(str(form.get("version") or ""))
+        if expected_version < 1:
+            raise ValueError
+    except ValueError:
+        expected_version = 0
+        collection_error = "The policy version is invalid. Reload and try again."
+    if errors or collection_error:
+        return _render_vehicle_editor(
+            request,
+            context,
+            detail,
+            rows=drafts,
+            errors=errors,
+            collection_error=collection_error,
+            message="Correct the vehicle fields before saving.",
+            status_code=422,
+        )
+    try:
+        with request.app.state.runtime.unit_of_work() as uow:
+            policy = request.app.state.runtime.portfolio(uow.session).get_policy(policy_id)
+            if policy is None:
+                raise ResourceNotFoundError("The requested policy no longer exists.", error_code="policy.not_found")
+            success, message = request.app.state.runtime.policy_persistence(
+                uow.session,
+                actor=context.actor,
+            ).update_vehicle_collection(
+                policy,
+                vehicles,
+                expected_version=expected_version,
+                commit=False,
+            )
+            if not success:
+                raise ApplicationValidationError(message)
+            uow.commit()
+    except StaleVersionError:
+        current = _load_policy_detail(request, policy_id)
+        return _render_vehicle_editor(
+            request,
+            context,
+            current,
+            rows=drafts,
+            collection_error="This policy changed after you opened the vehicle editor.",
+            message="Your vehicle draft was preserved. Review and submit it again.",
+            status_code=409,
+        )
+    if request.headers.get("HX-Request", "").lower() == "true":
+        refreshed = _load_policy_detail(request, policy_id)
+        return templates.TemplateResponse(
+            request=request,
+            name="fragments/policy_vehicles_read.html",
+            context={"detail": present_policy_detail(refreshed), "vehicle_notice": message},
+        )
+    return RedirectResponse(f"/database/policies/{policy_id}?saved=1", status_code=303)
 
 
 def _policy_form_values(**values: str) -> tuple[dict[str, str | None], dict[str, str]]:

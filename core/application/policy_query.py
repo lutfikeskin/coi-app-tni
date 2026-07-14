@@ -276,6 +276,9 @@ class PolicyQueryService:
                     model=str(vehicle.model) if vehicle.model else None,
                     vin=str(vehicle.vin) if vehicle.vin else None,
                     vehicle_type=str(vehicle.vehicle_type) if vehicle.vehicle_type else None,
+                    gvw=vehicle.gvw,
+                    chassis=str(vehicle.chassis) if vehicle.chassis else None,
+                    body=str(vehicle.body) if vehicle.body else None,
                 )
                 for vehicle in policy.vehicles
             ),
