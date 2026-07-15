@@ -1,0 +1,204 @@
+# Complete the FastAPI, Jinja, and HTMX migration one production-safe workflow at a time
+
+This ExecPlan is a living document. The sections `Progress`, `Surprises & Discoveries`, `Decision Log`, and `Outcomes & Retrospective` must be kept current as work proceeds. Maintain this document in accordance with `.agent/PLANS.md`.
+
+## Purpose / Big Picture
+
+The production application is still the Streamlit interface on `main`. This plan governs the replacement FastAPI, Jinja2, and HTMX presentation on `feat/htmx-jinja-migration`. The goal is not a visual rewrite in isolation: each workflow must use the existing application services and database truth, preserve Streamlit until cutover gates are met, and become independently observable, testable, accessible, authorized, auditable, and reversible.
+
+After the migration, an approved operator can use the web application for the same policy, customer, report, extraction, COI, integration, telemetry, audit, and administration workflows currently provided by Streamlit. Production cutover remains workflow-by-workflow. A route or template existing does not mean its contract is implemented or production-ready; the relevant page and flow contracts become `Implemented` only after all cutover evidence is recorded.
+
+## Progress
+
+- [x] (2026-07-14) Established the FastAPI application foundation, validated settings, security middleware, authenticated sessions, Google/local authentication, shell navigation, application errors, local HTMX assets, and runtime composition.
+- [x] (2026-07-14) Implemented read-only Dashboard, Audit Log, Telemetry, policy search, policy detail, and URL-backed pagination/filtering.
+- [x] (2026-07-14) Implemented conflict-safe policy scalar editing, policy history, vehicles, drivers, coverages, and additional interests through the application/UoW boundary.
+- [x] (2026-07-14) Implemented guarded policy deletion with impact review, exact confirmation, optimistic concurrency, dependency blocking, atomic cleanup/audit/telemetry, native-form recovery, and success feedback.
+- [x] (2026-07-14) Implemented the read-only customer directory and detail workflow with detached DTOs, active/all/orphan filters, literal identity search, deterministic pagination, HTMX/full-page parity, and shared Database navigation.
+- [x] (2026-07-14) Ran the deterministic suite after the customer/deletion slice: 689 passed and 3 skipped. Exercised the running customer workflow through authenticated HTTP requests. Browser-pixel verification remains blocked because the connected Playwright browser requires unavailable Chrome and the fallback Edge debugging endpoint was not authorized.
+- [x] (2026-07-14) Added explicit repository guidance requiring this ExecPlan’s `Progress`, `Surprises & Discoveries`, and `Decision Log` to remain current.
+- [x] (2026-07-14) Stabilized the policy deletion/customer workspace with focused and full deterministic verification; local harness artifacts remain outside product scope.
+- [x] (2026-07-14) Implemented and verified the bounded synchronous Expiring Policies report with 30/60/90-day estimates, CSV/XLSX downloads, row/source/generated-byte guards, explicit export capability, formula neutralization, no-store responses, and success-only audit persistence.
+- [x] (2026-07-14) Added injected renderer-failure coverage proving report-generation failures return a safe error and do not create a successful export audit event. Final deterministic result: 695 passed and 3 skipped.
+- [x] (2026-07-14) Began Milestone 3 with a generic persisted Job/JobOutbox/Artifact schema, UUID-only transactional delivery envelope, lease-fenced report executor, explicit HTMX report-job status/download flow, and development/test-only inline plus in-memory adapters. Production asynchronous reports remain disabled pending Celery/Redis and private S3-compatible adapters.
+- [ ] Complete the remaining Wave 2 customer identity mutation design and Bitrix web surfaces after customer aggregate concurrency and identity ownership rules are explicit.
+- [ ] Complete Wave 3 Process Policies extraction/upload/review/save without weakening the active extraction hardening ExecPlans or protected accuracy gates.
+- [ ] Complete Wave 4 Create COI compose/preview/delivery and Gmail draft workflows using durable operations and authorized artifact access.
+- [ ] Complete Wave 5 administration, backup/restore, retention, job/artifact operations, production cutover evidence, and eventual Streamlit retirement.
+
+## Surprises & Discoveries
+
+- Observation: The migration had strategy, architecture, page contracts, and many completed commits but no living migration ExecPlan under `docs/execplans/`.
+  Evidence: `docs/execplans/README.md` reserves the directory for active plans; the active files govern database, extraction, Bitrix, and hardening work rather than the HTMX migration.
+
+- Observation: The existing Streamlit customer identity writes directly mutate ORM state and commit without aggregate versioning or identity-change audit events.
+  Evidence: `views/database_page.py` performs real-name repair and alternate-entity insertion directly; `Customer` has no integer version column. The web customer milestone was therefore kept read-only.
+
+- Observation: The complete Reports page contract assumes durable jobs and private expiring artifacts, but the repository currently has only job/artifact DTO contracts, not the production job/outbox/worker/storage implementation.
+  Evidence: `core/application/dto/operations.py` defines snapshots/descriptors; `docs/WEB_ARCHITECTURE.md` describes future durable job and artifact infrastructure. No active Job repository, report worker, object-store adapter, or authorized artifact-content route exists.
+
+- Observation: Policy deletion previously hid transaction, concurrency, progressive-enhancement, and operational-record edge cases.
+  Evidence: Review found raw `StaleDataError`, bare fragments for non-HTMX failures, discarded cleanup results, inaccurate operational-record wording, and partial Streamlit bulk deletion. The corrected focused and full suites pass.
+
+- Observation: Runtime HTTP verification works in this Windows environment, but browser automation is not currently reproducible through the connected MCP browser.
+  Evidence: the MCP browser requires Google Chrome, while installed Edge requires an explicitly authorized CDP endpoint. Keep browser verification open rather than presenting HTTP verification as pixel/accessibility evidence.
+
+- Observation: The Expiring Policies implementation was already substantially present in the uncommitted migration workspace when this milestone resumed, while the living plan still described it as future work.
+  Evidence: the request/estimate/file DTOs, application preparation/rendering APIs, report routes, templates, configuration bounds, and positive/oversized tests were present. The remaining acceptance gap was explicit injected renderer-failure coverage and fresh milestone verification.
+
+- Observation: Adding the SQLite compatibility index unconditionally broke bootstrap of a deliberately minimal legacy `policies` table that has no `expiration_date` column.
+  Evidence: the full deterministic suite failed in `tests/test_policy_recency_schema.py` with `no such column: expiration_date`. Compatibility bootstrap now creates the index only when that legacy column exists; Alembic remains authoritative for normal schema evolution.
+
+## Decision Log
+
+- Decision: Treat `docs/FRONTEND_STRATEGY.md`, `docs/WEB_ARCHITECTURE.md`, current page/flow contracts, active ExecPlans, and this plan as a single governance chain.
+  Rationale: Strategy defines ordering, architecture defines boundaries, page contracts define behavior, active domain ExecPlans protect cross-cutting invariants, and this plan records actual execution and deviations.
+  Date/Author: 2026-07-14 / Claude and project owner.
+
+- Decision: Do not copy or merge retired June `webapp/` implementations or deprecated HTMX branches.
+  Rationale: Current migration documents explicitly require a fresh implementation against current `AppRuntime`, application services, database models, and page contracts.
+  Date/Author: 2026-07-14 / repository architecture decision.
+
+- Decision: Keep customer web behavior read-only until a customer aggregate version, audited application commands, duplicate semantics, and legacy Customer/CustomerEntity versus Party/PartyAlias ownership are designed.
+  Rationale: Adding web writes now would reproduce unaudited last-write-wins behavior and violate the approved conflict-safe mutation contract.
+  Date/Author: 2026-07-14 / Claude.
+
+- Decision: Implement Reports incrementally, starting with a bounded synchronous Expiring Policies vertical slice.
+  Rationale: This report exercises parameter validation, estimate/warning behavior, CSV/XLSX responses, authorization, audit-on-download, and user-visible limits while avoiding false claims that durable jobs/artifacts already exist.
+  Date/Author: 2026-07-14 / Claude.
+
+- Decision: Defer unbounded full-database, all-search-results, and customer-directory web downloads until durable job and artifact infrastructure exists, unless an explicit safe row/byte bound is demonstrated and documented.
+  Rationale: Generated binary truth must not live in browser storage, signed cookies, process memory across requests, or server session state. The target architecture requires tracked jobs and private expiring artifacts for unsafe synchronous work.
+  Date/Author: 2026-07-14 / Claude.
+
+- Decision: Continue using `Capability.POLICY_READ` for the read-only Database workspace and require the dedicated `Capability.DATABASE_EXPORT` capability for report downloads rather than adding route-local role checks.
+  Rationale: Authorization truth belongs in the application capability model; estimates remain ordinary Database reads while generated exports receive an explicit cross-cutting capability check.
+  Date/Author: 2026-07-14 / Claude.
+
+- Decision: Treat renderer exceptions as failed downloads and persist the export audit only after preparation, rendering, and all byte-bound checks succeed.
+  Rationale: A success audit must describe a delivered result, not an attempted generation. Injected failure coverage protects this ordering.
+  Date/Author: 2026-07-14 / Claude.
+
+- Decision: Preserve minimal legacy SQLite bootstrap compatibility by conditionally creating the expiration-date index when the column exists.
+  Rationale: Production schema evolution remains Alembic-owned, but `init_db` intentionally supports older SQLite fixtures and must not fail solely because a historical table predates that column.
+  Date/Author: 2026-07-14 / Claude.
+
+- Decision: Prove the generic durable database contract before adding distributed adapters; inline development execution must still consume a committed UUID-only outbox record and atomically claim a lease.
+  Rationale: This validates idempotency, fencing, authorization, and HTTP state without pretending process-local execution is Celery or that memory bytes are private object storage.
+  Date/Author: 2026-07-14 / Claude.
+
+- Decision: Keep bounded synchronous downloads as the default and require an explicit background-generation action when the development adapter is enabled.
+  Rationale: Durable work must reflect explicit operator intent, and production asynchronous submission remains unavailable until broker and object-storage integrations pass their recovery gates.
+  Date/Author: 2026-07-14 / Claude.
+
+## Outcomes & Retrospective
+
+The migration now has a truthful execution record. The implemented web line demonstrates the intended dependency direction: routes parse and authorize HTTP concerns, `AppRuntime` creates UoWs and application services, application queries return detached DTOs, presenters format display data, and Jinja fragments support both canonical HTML and HTMX enhancement.
+
+The Database workspace is substantially implemented for policies, read-only customers, and the bounded synchronous Expiring Policies report. PC-04 remains `Approved`, not `Implemented`: unbounded reports still require durable jobs/artifacts, customer identity writes are intentionally deferred, browser/accessibility evidence is incomplete, feature-flag and rollback evidence is not recorded, and production mutation cutover is blocked until Streamlit and web share managed PostgreSQL and complete the required soak/recovery gates.
+
+## Context and Orientation
+
+`app.py` and `views/` are the production Streamlit presentation. `web/` is the migration presentation. Both depend on `core/platform/runtime.py`, whose `AppRuntime` creates application services and units of work. `core/application/` owns transport-neutral use cases, authorization, DTOs, queries, persistence, audit, telemetry, reporting, extraction, and integration behavior. `core/database.py` owns SQLAlchemy models and SQLite compatibility initialization. Alembic revisions own schema evolution.
+
+The authoritative migration strategy is `docs/FRONTEND_STRATEGY.md`. The target request, transaction, job, artifact, security, and cutover architecture is `docs/WEB_ARCHITECTURE.md`. Page and flow behavior is under `docs/page-contracts/`. `AGENTS.md` is the blast-radius guide. Active domain plans under `docs/execplans/` continue to constrain this work, especially `enterprise_database_evolution.md`, `extraction_enterprise_hardening.md`, `re_extraction_diff_integrity.md`, and the memo/extraction integrity plans.
+
+The Database report service is `core/application/database_reports.py`. It already builds policy, portfolio, expiring-policy, search-result, and customer-directory reports for Streamlit. `views/database_reports_ui.py` is the parity reference for selection, estimates, warnings, generation, and downloads, but its use of Streamlit session state for report bytes must not be copied into the web application. `web/routes/audit.py` is the closest HTTP reference for an authorized audited download response.
+
+## Plan of Work
+
+### Milestone 1: Stabilize the current Database policy/customer slice
+
+Preserve the current application, route, presenter, template, and test changes for guarded deletion and read-only customers. Confirm no local transcript, browser profile, disposable database, or settings-only artifact is accidentally treated as product code. Keep the deterministic suite green. Record browser verification as incomplete until a permitted browser harness can capture actual HTMX history, focus, responsive layout, downloads, and accessibility behavior.
+
+This milestone is complete when a fresh contributor can run the focused policy/customer tests and the full deterministic gate, start the FastAPI application, sign in locally, search policies and customers, inspect details, edit supported policy fields and collections, review history, and delete a policy through exact confirmation without violating transaction or concurrency rules.
+
+### Milestone 2: Deliver a bounded synchronous Expiring Policies report
+
+Add a report request/estimate contract to `core/application/dto/` and extend `DatabaseReportService` only where needed so CSV and XLSX generation can be requested independently. Preserve its current canonical status resolution and report-audit metadata.
+
+Add a safe synchronous threshold in application/web configuration. The threshold must be expressed as rows and, if practical, a payload-byte guard after generation. The initial default must be conservative and testable. Estimation is read-only and does not create audit events. Requests above the threshold render a clear unavailable/deferred state rather than performing unbounded work.
+
+Add `GET /database/reports` as the canonical report page and HTMX estimate route. It accepts only the Expiring Policies report in this milestone and validates 30, 60, or 90 days. Enable the Reports Database tab. The page displays the estimate, selected window, configured synchronous limit, and format-specific download links only when the estimate is within the limit.
+
+Add authenticated, capability-checked CSV and XLSX download routes. Generate bytes entirely inside the request through `AppRuntime.database_reports(...)`; do not place them in browser storage, cookies, web-session rows, globals, or cross-request process memory. Return explicit MIME type, sanitized deterministic filename, `Content-Disposition: attachment`, and `Cache-Control: private, no-store`. Record exactly one successful `database.exported` result during a successful download request. Page views, estimates, invalid parameters, oversized requests, and failed generation must not record a success export.
+
+Follow the full-page/fragment pattern already used by Database policies and customers. All controls and links must remain functional without HTMX. Add explicit estimate, within-limit, oversized, empty, and failure states. Do not label the report as queued, ready, expired, or retryable because no durable job/artifact exists yet.
+
+### Milestone 3: Build durable job and artifact infrastructure before unbounded reports
+
+Implement the architecture’s durable Job record, outbox/dispatch boundary, worker execution, artifact repository, private object-storage adapter, authorized artifact metadata/content routes, expiry, cleanup, retry, and cancellation semantics. This milestone must follow the deployment and infrastructure sequencing in `docs/RUNBOOK_WEB.md` and must have Redis/object-storage integration tests before report workflows depend on it.
+
+Once durable infrastructure exists, migrate full policy database, all matching search results, and customer-directory reports to tracked background operations when their estimates exceed synchronous limits. The UI may then expose preparing, ready, expired, failed, retry, and cancel states truthfully. Downloads must be authorization- and purpose-checked and audited exactly once according to the finalized download semantics.
+
+### Milestone 4: Complete remaining Wave 2 workflows
+
+Design and implement customer identity writes only after adding an aggregate version and resolving canonical synchronization across Customer, CustomerEntity, Party, PartyAlias, and Account. Add audited application commands, expected-version forms, 422 validation, recoverable 409 conflicts, and PostgreSQL concurrency coverage.
+
+Implement Bitrix web controls against the existing application service and scheduled-sync invariants. Do not place provider tokens or synchronization truth in browser storage. Preserve premium-source priority and canonical transaction/audit behavior from the active Bitrix/database plans.
+
+### Milestone 5: Complete extraction, COI, administration, and cutover
+
+Implement Process Policies and extraction review using durable uploads/jobs/artifacts and the existing extraction lifecycle, correction, provenance, diff, memo, and quality services. Do not regenerate protected accuracy goldens incidentally. Complete the approved release corpus before claiming extraction cutover readiness.
+
+Implement Create COI and Gmail delivery through canonical policy/holder selection, server-owned drafts, generated private artifacts, and durable idempotent delivery operations. Complete administration, backup/restore, retention, job operations, integration health, feature flags, rollback, operator parity, accessibility evidence, telemetry, and production soak.
+
+Streamlit retirement is a final owner decision after every relevant page/flow contract is `Implemented`, data/audit reconciliation passes, recovery is exercised, and the web workflows complete their production soak.
+
+## Concrete Steps
+
+Work from `C:\Users\Lutfy\Projects\coi-app-tni` on `feat/htmx-jinja-migration`.
+
+Before each milestone, inspect this plan and update `Progress`. Read the applicable page and flow contracts, `AGENTS.md` change matrix, and active domain ExecPlans. After discoveries or deviations, update `Surprises & Discoveries` and `Decision Log` before continuing.
+
+For deterministic verification, run:
+
+    ./.venv/Scripts/python.exe -m pytest tests/ -v --ignore=tests/test_accuracy.py
+
+For the FastAPI application, run:
+
+    ./.venv/Scripts/python.exe -m uvicorn web.app:create_app --factory --host 127.0.0.1 --port 8080
+
+Use an isolated database and development local password for runtime verification. The project browser recipe is documented in `.claude/skills/verify/SKILL.md`; if its browser handle is unavailable, record the blocker rather than substituting HTTP evidence for pixel/accessibility evidence.
+
+For Reports development, begin with focused application and HTTP tests for the expiring-policy estimate and download routes. Run existing `tests/test_database_reports.py`, `tests/test_web_database.py`, audit tests, authorization tests, architecture tests, and the full deterministic gate. PostgreSQL-specific coverage must be added before report or write cutover when the query/transaction behavior differs from SQLite.
+
+## Validation and Acceptance
+
+The current Database milestone is accepted for development when policy/customer focused tests and the deterministic suite pass, and a running authenticated application demonstrates policy/customer search, detail, supported edits, history, guarded deletion, and customer list/detail behavior. This does not mark PC-04 `Implemented` because Reports and cutover evidence remain open.
+
+The bounded Reports milestone is accepted when an authenticated authorized operator can open `/database/reports`, select 30, 60, or 90 days, see a server-derived estimate and limit, and download either CSV or XLSX only when within the synchronous bound. The response must have the correct MIME type, filename, attachment disposition, and no-store cache header. Exactly one export audit event must exist after each successful download, while estimates, invalid requests, oversized requests, and injected failures create no successful export event. A non-HTMX browser must be able to use the same flow.
+
+No workflow becomes production-ready until the applicable service, HTTP, PostgreSQL, browser, accessibility, operator-parity, telemetry, feature-flag, and rollback gates in `docs/FRONTEND_STRATEGY.md` and `docs/WEB_ARCHITECTURE.md` are complete and recorded.
+
+## Idempotence and Recovery
+
+All development verification uses disposable databases or existing test fixtures. Re-running estimates and page views is read-only. Re-running report download requests creates another download and therefore another explicit export audit event; tests must assert one event per request, not global uniqueness.
+
+If report generation fails, return a safe error without caching partial bytes or recording success. If generated payload size exceeds the post-generation byte guard, discard it and return the oversized/deferred state. Do not leave report bytes in session state or temporary source-controlled paths.
+
+The migration remains parallel to Streamlit. If a web workflow is disabled or rolled back, Streamlit continues as the production path. Never remove the Streamlit workflow in the same change that introduces its web replacement.
+
+## Artifacts and Notes
+
+Current verification evidence recorded on 2026-07-14:
+
+    Focused customer/query and web tests: 32 passed.
+    Architecture/application/customer regressions: 54 passed.
+    Reports/customer/policy/migration regression set after failure coverage: 87 passed.
+    Legacy SQLite bootstrap plus expiration-index migration: 4 passed.
+    Full deterministic suite after the Reports milestone: 695 passed, 3 skipped.
+    Durable operations focused regression set: 60 passed.
+    Full deterministic suite after the first Milestone 3 increment: 699 passed, 3 skipped.
+    Authenticated HTTP runtime walkthrough: customer tabs, filters, identity search, pagination, detail/back state, literal wildcard behavior, missing and invalid states passed.
+    Browser pixel/accessibility walkthrough: blocked by unavailable permitted browser handle.
+
+## Interfaces and Dependencies
+
+Continue to use `AppRuntime.unit_of_work()` for web requests and commit once at the route/use-case boundary. Presentation code must receive detached DTOs. Application code must not import FastAPI, Starlette, Jinja, HTMX, Celery, or Streamlit.
+
+The Reports milestone should expose a validated request/estimate DTO and format-specific report generation through `core/application/database_reports.py` and `AppRuntime.database_reports(...)`. Web routes own query/form parsing, capabilities, response headers, full-page/fragment selection, and download responses. `AuditService` and the existing report/export audit helpers own sanitized audit persistence.
+
+Do not introduce a job queue or object-store dependency only inside a route. Durable jobs and artifacts require application contracts, repositories, schema/migrations, runtime factories, worker adapters, operations routes, tests, deployment configuration, and recovery behavior as one separately verifiable milestone.
+
+Revision note (2026-07-14): Created this living migration ExecPlan after discovering that strategy, architecture, and page contracts existed without a milestone-by-milestone execution record. Reconstructed completed progress from branch history and the current working tree, recorded customer/deletion deviations, and selected a bounded synchronous Expiring Policies report as the next honest production-grade slice before durable job/artifact infrastructure.

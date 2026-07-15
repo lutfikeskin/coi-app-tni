@@ -77,6 +77,7 @@ def test_runtime_creates_unit_of_work():
 def test_role_normalization_and_capability_defaults():
     assert UserRole.normalize("user") is UserRole.OPERATOR
     assert Capability.POLICY_READ in capabilities_for_role(UserRole.OPERATOR)
+    assert Capability.DATABASE_EXPORT in capabilities_for_role(UserRole.OPERATOR)
     assert Capability.AUDIT_READ not in capabilities_for_role(UserRole.OPERATOR)
     assert Capability.AUDIT_READ in capabilities_for_role(UserRole.ADMIN)
     assert capabilities_for_role(UserRole.PENDING) == frozenset()

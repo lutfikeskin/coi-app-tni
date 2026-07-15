@@ -9,12 +9,14 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from core.application.dto.common import PageResult
+from core.application.dto.customers import CustomerDetail, CustomerSearchQuery, CustomerSummary
 from core.application.dto.policies import (
     DashboardPolicySummary,
     PolicyDetail,
     PolicySearchQuery,
     PolicySummary,
 )
+from core.application.errors import StaleVersionError
 from core.application.policy_lifecycle import resolve_policy_status
 from core.application.policy_persistence import PolicyPersistenceService
 from core.application.policy_query import PolicyQueryService
@@ -102,6 +104,18 @@ class PortfolioService:
     def get_policy_detail_dto(self, policy_id: int) -> PolicyDetail | None:
         return self.query.get_policy_detail_dto(policy_id)
 
+    def list_customer_summaries(
+        self,
+        query: CustomerSearchQuery,
+    ) -> PageResult[CustomerSummary]:
+        return self.query.list_customer_summaries(query)
+
+    def get_customer_detail_dto(self, customer_id: int) -> CustomerDetail | None:
+        return self.query.get_customer_detail_dto(customer_id)
+
+    def get_policy_deletion_impact(self, policy_id: int):
+        return self.query.get_policy_deletion_impact(policy_id)
+
     def list_policy_history(self, policy_id: int, *, page: int = 1, page_size: int = 25):
         return self.query.list_policy_history(policy_id, page=page, page_size=page_size)
 
@@ -152,8 +166,50 @@ class PortfolioService:
     ) -> int:
         return self.query.count_customers(term, orphan_filter=orphan_filter)
 
-    def delete_policy(self, policy: Policy):
-        return self.persistence.delete_policy(policy)
+    def delete_policy(
+        self,
+        policy: Policy,
+        *,
+        expected_version: int | None = None,
+        commit: bool = True,
+    ):
+        return self.persistence.delete_policy(
+            policy,
+            expected_version=expected_version,
+            commit=commit,
+        )
+
+    def delete_policy_by_id(
+        self,
+        policy_id: int,
+        *,
+        expected_version: int,
+        commit: bool = True,
+    ):
+        policy = self.query.get_policy(policy_id)
+        if policy is None:
+            return None
+        return self.delete_policy(
+            policy,
+            expected_version=expected_version,
+            commit=commit,
+        )
+
+    def delete_policies(self, policies: list[Policy]):
+        try:
+            results = [self.delete_policy(policy, commit=False) for policy in policies]
+            self.session.commit()
+            return results
+        except StaleVersionError:
+            self.session.rollback()
+            raise
+        except Exception as exc:
+            self.session.rollback()
+            self.persistence.record_policy_delete_failure(type(exc).__name__)
+            raise
+
+    def record_policy_delete_failure(self, error_class: str, *, commit: bool = True) -> None:
+        self.persistence.record_policy_delete_failure(error_class, commit=commit)
 
     def update_policy(
         self,
@@ -184,6 +240,7 @@ class PortfolioService:
         policy_count: int = 0,
         customer_count: int = 0,
         search_term: str | None = None,
+        commit: bool = True,
     ) -> None:
         AuditService(self.session).record(
             "database.exported",
@@ -200,4 +257,5 @@ class PortfolioService:
                 "customer_count": customer_count,
                 "search_term": search_term,
             },
+            commit=commit,
         )

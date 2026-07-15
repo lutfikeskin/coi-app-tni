@@ -1,0 +1,10 @@
+<section id="policy-delete" class="danger-zone" aria-labelledby="delete-heading">
+  <p class="page-kicker">Danger zone</p>
+  <h2 id="delete-heading">Delete policy</h2>
+  <p>Deletion permanently removes this policy and its policy-owned records. Operational provenance and email-operation records are retained and detached for audit continuity.</p>
+  <a class="danger-action"
+     href="{{ url_for('policy_delete_confirmation', policy_id=delete_view.policy_id) }}"
+     hx-get="{{ url_for('policy_delete_confirmation', policy_id=delete_view.policy_id) }}"
+     hx-target="#policy-delete"
+     hx-swap="outerHTML">Review deletion impact</a>
+</section>

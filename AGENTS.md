@@ -226,4 +226,4 @@ Production-safe fixes for the internal COI app land here. Larger product work st
 
 ## # ExecPlans
 
-When writing complex features or significant refactors, use an ExecPlan (as described in .agent/PLANS.md) from design to implementation.
+When writing complex features or significant refactors, use an ExecPlan (as described in `.agent/PLANS.md`) from design to implementation. Keep the active ExecPlan current at every stopping point: update `Progress`, record discoveries in `Surprises & Discoveries`, and document every deviation or change of course and its rationale in `Decision Log`.

@@ -1,0 +1,42 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<header class="workspace-heading">
+  <div>
+    <p class="page-kicker">Controlled exports</p>
+    <h1>Database Reports</h1>
+    <p>Estimate and download bounded operational reports without placing generated files in browser or session storage.</p>
+  </div>
+  {% include "fragments/database_tabs.html" %}
+</header>
+
+<section class="report-builder" aria-labelledby="report-builder-heading">
+  <div>
+    <p class="page-kicker">Available now</p>
+    <h2 id="report-builder-heading">Expiring policies</h2>
+    <p>Choose a policy-expiration window. Estimates are calculated before generation, and downloads are available only within the configured synchronous limit.</p>
+  </div>
+  <form method="get" action="/database/reports"
+        hx-get="/database/reports" hx-target="#report-estimate" hx-swap="outerHTML" hx-push-url="true"
+        hx-indicator="#report-loading">
+    <label for="report-days">Expiration window</label>
+    <select id="report-days" name="days">
+      {% for value in report_window_options %}<option value="{{ value }}" {% if value == report.days %}selected{% endif %}>Next {{ value }} days</option>{% endfor %}
+    </select>
+    <button type="submit">Update estimate</button>
+    <span id="report-loading" class="htmx-indicator" role="status">Calculating estimate…</span>
+  </form>
+</section>
+
+{% include "fragments/database_report_estimate.html" %}
+
+<section class="record-section" aria-labelledby="deferred-reports-heading">
+  <div class="section-heading"><div><p class="page-kicker">Planned</p><h2 id="deferred-reports-heading">Tracked large reports</h2></div><span>Durable jobs required</span></div>
+  <div class="deferred-report-grid">
+    <article><h3>Full policy database</h3><p>Requires a tracked job and private expiring artifact when the portfolio exceeds safe synchronous bounds.</p></article>
+    <article><h3>All matching search results</h3><p>Will preserve canonical server-side search scope and provide tracked preparation rather than exporting the visible page.</p></article>
+    <article><h3>Customer directory</h3><p>Will use the same identity and policy-count rules as the customer workspace with authorized artifact downloads.</p></article>
+  </div>
+</section>
+
+<div class="read-only-note"><strong>Bounded report migration slice.</strong> Page views and estimates are read-only. A successful download records one sanitized export audit event.</div>
+{% endblock %}

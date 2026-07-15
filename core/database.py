@@ -1,4 +1,4 @@
-from sqlalchemy import create_engine, Column, Integer, String, Date, Boolean, ForeignKey, Float, DateTime, Text, JSON, Index, LargeBinary, inspect, text
+from sqlalchemy import create_engine, Column, Integer, String, Date, Boolean, ForeignKey, Float, DateTime, Text, JSON, Index, LargeBinary, CheckConstraint, UniqueConstraint, inspect, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import declarative_base, relationship, sessionmaker
 import os
@@ -169,6 +169,111 @@ class AuditEvent(Base):
     object_type = Column(String, nullable=True)
     object_id = Column(String, nullable=True)
     metadata_json = Column(JSON, nullable=True)
+
+
+class Job(Base):
+    """Durable application work claimed by workers through an expiring lease."""
+
+    __tablename__ = "jobs"
+    __table_args__ = (
+        CheckConstraint("attempt_count >= 0", name="ck_jobs_attempt_count_nonnegative"),
+        CheckConstraint("progress_current >= 0", name="ck_jobs_progress_current_nonnegative"),
+        CheckConstraint(
+            "progress_total IS NULL OR progress_total >= progress_current",
+            name="ck_jobs_progress_bounds",
+        ),
+        UniqueConstraint("actor_user_id", "idempotency_key", name="uq_jobs_actor_idempotency"),
+        Index("ix_jobs_claim", "status", "available_at", "created_at"),
+        Index("ix_jobs_lease_expiry", "lease_expires_at"),
+        Index("ix_jobs_actor_created", "actor_user_id", "created_at"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    job_uuid = Column(String(36), nullable=False, unique=True, index=True)
+    job_type = Column(String(100), nullable=False, index=True)
+    status = Column(String(32), nullable=False, default="queued", index=True)
+    request_json = Column(JSON, nullable=False, default=dict)
+    request_fingerprint = Column(String(64), nullable=False)
+    idempotency_key = Column(String(128), nullable=True)
+    actor_user_id = Column(Integer, ForeignKey("app_users.id", ondelete="SET NULL"), nullable=True)
+    progress_current = Column(Integer, nullable=False, default=0)
+    progress_total = Column(Integer, nullable=True)
+    attempt_count = Column(Integer, nullable=False, default=0)
+    max_attempts = Column(Integer, nullable=False, default=3)
+    available_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    lease_owner = Column(String(128), nullable=True)
+    lease_token = Column(String(36), nullable=True)
+    lease_expires_at = Column(DateTime, nullable=True)
+    heartbeat_at = Column(DateTime, nullable=True)
+    started_at = Column(DateTime, nullable=True)
+    finished_at = Column(DateTime, nullable=True)
+    cancellation_requested = Column(Boolean, nullable=False, default=False)
+    result_summary_json = Column(JSON, nullable=False, default=dict)
+    error_code = Column(String(100), nullable=True)
+    error_detail = Column(Text, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class JobOutbox(Base):
+    """Transactional delivery record containing only a versioned job reference."""
+
+    __tablename__ = "job_outbox"
+    __table_args__ = (
+        UniqueConstraint("job_id", "topic", name="uq_job_outbox_job_topic"),
+        CheckConstraint("attempt_count >= 0", name="ck_job_outbox_attempt_count_nonnegative"),
+        Index("ix_job_outbox_dispatch", "status", "available_at", "created_at"),
+        Index("ix_job_outbox_lease_expiry", "lease_expires_at"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    message_uuid = Column(String(36), nullable=False, unique=True, index=True)
+    job_id = Column(Integer, ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False, index=True)
+    topic = Column(String(100), nullable=False, default="job.execute")
+    payload_json = Column(JSON, nullable=False)
+    status = Column(String(32), nullable=False, default="pending", index=True)
+    attempt_count = Column(Integer, nullable=False, default=0)
+    available_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    lease_owner = Column(String(128), nullable=True)
+    lease_token = Column(String(36), nullable=True)
+    lease_expires_at = Column(DateTime, nullable=True)
+    last_error_code = Column(String(100), nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    dispatched_at = Column(DateTime, nullable=True)
+
+
+class Artifact(Base):
+    """Private artifact metadata; content lives behind an ArtifactStore adapter."""
+
+    __tablename__ = "artifacts"
+    __table_args__ = (
+        UniqueConstraint("storage_backend", "storage_key", name="uq_artifacts_storage_identity"),
+        UniqueConstraint("job_id", "result_slot", name="uq_artifacts_job_result_slot"),
+        CheckConstraint("byte_count >= 0", name="ck_artifacts_byte_count_nonnegative"),
+        Index("ix_artifacts_job_status", "job_id", "status"),
+        Index("ix_artifacts_expiry", "status", "expires_at"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    artifact_uuid = Column(String(36), nullable=False, unique=True, index=True)
+    job_id = Column(Integer, ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False)
+    result_slot = Column(String(50), nullable=False, default="result")
+    kind = Column(String(100), nullable=False)
+    purpose = Column(String(32), nullable=False)
+    status = Column(String(32), nullable=False, default="ready", index=True)
+    storage_backend = Column(String(50), nullable=False)
+    storage_key = Column(String(500), nullable=False)
+    content_type = Column(String(255), nullable=False)
+    filename = Column(String(255), nullable=False)
+    byte_count = Column(Integer, nullable=False)
+    sha256 = Column(String(64), nullable=False)
+    policy_id = Column(Integer, ForeignKey("policies.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    ready_at = Column(DateTime, nullable=True)
+    expires_at = Column(DateTime, nullable=True)
+    deleted_at = Column(DateTime, nullable=True)
+    delete_error_code = Column(String(100), nullable=True)
 
 
 class OAuthState(Base):
@@ -479,6 +584,7 @@ class Policy(Base):
     __tablename__ = 'policies'
     __table_args__ = (
         Index("ix_policies_updated_at_id", "updated_at", "id"),
+        Index("ix_policies_expiration_date", "expiration_date"),
     )
     
     id = Column(Integer, primary_key=True)
@@ -789,6 +895,13 @@ def _apply_sqlite_compatibility_upgrades(connection) -> None:
             "ON policies (updated_at, id)"
         )
     )
+    if "expiration_date" in policy_cols:
+        connection.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_policies_expiration_date "
+                "ON policies (expiration_date)"
+            )
+        )
 
     usage_cols = {c["name"] for c in insp.get_columns("api_usage")}
     if "correlation_id" not in usage_cols:

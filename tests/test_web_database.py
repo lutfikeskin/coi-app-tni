@@ -12,8 +12,13 @@ from core.database import (
     AppEvent,
     AppUser,
     AuditEvent,
+    Account,
     Coverage,
+    Customer,
+    CustomerEntity,
     Driver,
+    Party,
+    PartyAlias,
     Policy,
     PolicyTransaction,
     Vehicle,
@@ -61,6 +66,58 @@ def _seed(engine, *, count: int = 30):
             uow.session.add(policy)
         uow.commit()
         return web_session
+
+
+def _seed_customer_directory(engine, *, orphan_count: int = 26):
+    with UnitOfWork(engine) as uow:
+        party = Party(
+            party_type="organization",
+            legal_name="Customer Legal Holdings",
+            display_name="Customer Party Display",
+            status="active",
+        )
+        account = Account(
+            account_type="commercial",
+            display_name="Customer Account Display",
+            status="active",
+        )
+        uow.session.add_all([party, account])
+        uow.session.flush()
+        party.aliases.append(
+            PartyAlias(
+                tenant_id=1,
+                alias_type="dba",
+                alias_text="Customer Party Alias",
+                is_primary=False,
+                source="manual",
+            )
+        )
+        active = Customer(
+            full_name="Active Customer LLC",
+            primary_email="active@example.com",
+            primary_phone="555-0100",
+            party_id=party.id,
+            account_id=account.id,
+        )
+        active.entities.append(
+            CustomerEntity(
+                entity_name="Active Customer Transport",
+                entity_type="business",
+                source="manual",
+                is_primary=False,
+            )
+        )
+        policy = uow.session.query(Policy).filter_by(policy_number="TNI-0002").one()
+        policy.customer = active
+        uow.session.add(active)
+        orphans = []
+        for index in range(orphan_count):
+            name = "Literal %_ Customer" if index == 0 else f"Orphan Customer {index + 1:02d}"
+            customer = Customer(full_name=name)
+            uow.session.add(customer)
+            orphans.append(customer)
+        uow.commit()
+        return int(active.id), tuple(int(customer.id) for customer in orphans)
 
 
 def test_database_list_is_authenticated_and_server_paginated(monkeypatch, tmp_path):
@@ -127,6 +184,304 @@ def test_htmx_request_returns_only_matching_results_fragment(monkeypatch, tmp_pa
     assert "Application navigation" not in fragment.text
     assert "TNI-0030" in full.text and "TNI-0030" in fragment.text
     assert 'hx-target="#policy-results"' in fragment.text
+
+
+def test_customer_directory_is_url_backed_paginated_and_htmx_addressable(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-customers.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=2)
+    active_id, orphan_ids = _seed_customer_directory(engine)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        anonymous = client.get("/database/customers")
+        client.cookies.set("coi_session", session.raw_token)
+        active = client.get("/database/customers")
+        all_customers = client.get("/database/customers?filter=all")
+        second_page = client.get("/database/customers?filter=all&page=2")
+        alias = client.get(
+            "/database/customers?query=Customer+Party+Alias&filter=all",
+            headers={"HX-Request": "true"},
+        )
+        literal = client.get("/database/customers", params={"query": "%_", "filter": "all"})
+
+    assert anonymous.status_code == 401
+    assert active.status_code == 200
+    assert "Active Customer LLC" in active.text
+    assert "Orphan Customer 01" not in active.text
+    assert 'href="/database/customers" aria-current="page"' in active.text
+    assert 'href="/database/policies"' in active.text
+    assert "Showing <strong>1–25</strong> of <strong>27</strong> customers" in all_customers.text
+    assert "Showing <strong>26–27</strong>" in second_page.text
+    assert "Orphan Customer 26" in second_page.text
+    assert alias.status_code == 200
+    assert '<section id="customer-results"' in alias.text
+    assert "Active Customer LLC" in alias.text
+    assert "<html" not in alias.text
+    assert "Literal %_ Customer" in literal.text
+    assert "Active Customer LLC" not in literal.text
+    assert active_id not in orphan_ids
+
+
+def test_customer_detail_is_detached_preserves_list_state_and_is_read_only(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-customer-detail.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=2)
+    active_id, orphan_ids = _seed_customer_directory(engine, orphan_count=1)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        detail = client.get(
+            f"/database/customers/{active_id}?query=Active&filter=all&page=2"
+        )
+        orphan = client.get(f"/database/customers/{orphan_ids[0]}?filter=orphans")
+        missing = client.get("/database/customers/999999")
+
+    assert detail.status_code == 200
+    assert "Active Customer LLC" in detail.text
+    assert "Customer Account Display" in detail.text
+    assert "Customer Party Display" in detail.text
+    assert "Active Customer Transport" in detail.text
+    assert "Customer Party Alias" in detail.text
+    assert "TNI-0002" in detail.text
+    assert 'href="/database/customers?query=Active&amp;filter=all&amp;page=2"' in detail.text
+    assert "Edit customer" not in detail.text
+    assert "Add alternate" not in detail.text
+    assert orphan.status_code == 200
+    assert "Orphan profile · No linked policies" in orphan.text
+    assert "No account linked" in orphan.text
+    assert "No party linked" in orphan.text
+    assert "No policies are associated" in orphan.text
+    assert missing.status_code == 404
+    assert "requested customer no longer exists" in missing.text
+
+
+def test_customer_directory_empty_states_and_invalid_filter(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-customer-empty.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=2)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        active_empty = client.get("/database/customers")
+        orphan_empty = client.get("/database/customers?filter=orphans")
+        no_match = client.get("/database/customers?query=missing&filter=all")
+        invalid = client.get("/database/customers?filter=invalid")
+
+    assert "No active customer profiles" in active_empty.text
+    assert "No orphan customer profiles" in orphan_empty.text
+    assert "No customers match this search" in no_match.text
+    assert invalid.status_code == 400
+    assert "Unsupported customer filter" in invalid.text
+
+
+def test_database_reports_estimate_download_headers_and_audit(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-database-reports.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=3)
+    with UnitOfWork(engine) as uow:
+        policies = uow.session.query(Policy).order_by(Policy.id).all()
+        policies[0].expiration_date = date.today() + timedelta(days=10)
+        policies[1].expiration_date = date.today() + timedelta(days=45)
+        policies[2].expiration_date = date.today() + timedelta(days=120)
+        uow.commit()
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        anonymous = client.get("/database/reports")
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get("/database/reports?days=30")
+        estimate = client.get(
+            "/database/reports?days=60",
+            headers={"HX-Request": "true"},
+        )
+        invalid = client.get("/database/reports?days=45")
+        invalid_fragment = client.get(
+            "/database/reports?days=45",
+            headers={"HX-Request": "true"},
+        )
+        missing_csrf = client.post(
+            "/database/reports/expiring-policies/csv",
+            data={"days": "30"},
+        )
+        csv_download = client.post(
+            "/database/reports/expiring-policies/csv",
+            data={"_csrf": session.csrf_token, "days": "30"},
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        xlsx_download = client.post(
+            "/database/reports/expiring-policies/xlsx",
+            data={"_csrf": session.csrf_token, "days": "60"},
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+
+    assert anonymous.status_code == 401
+    assert page.status_code == 200
+    assert 'href="/database/reports" aria-current="page"' in page.text
+    assert "1 policies expire within 30 days" in page.text
+    assert "Download CSV" in page.text and "Download Excel" in page.text
+    assert estimate.status_code == 200
+    assert estimate.text.lstrip().startswith('<section id="report-estimate"')
+    assert "2 policies expire within 60 days" in estimate.text
+    assert "<html" not in estimate.text
+    assert invalid.status_code == 422
+    assert "30, 60, or 90 days" in invalid.text
+    assert invalid_fragment.status_code == 422
+    assert invalid_fragment.text.lstrip().startswith('<section id="report-estimate"')
+    assert "30, 60, or 90 days" in invalid_fragment.text
+    assert missing_csrf.status_code == 403
+    assert "<html" in invalid.text
+    assert csv_download.status_code == 200
+    assert csv_download.headers["content-type"].startswith("text/csv")
+    assert csv_download.headers["content-disposition"] == 'attachment; filename="expiring_policies_30d.csv"'
+    assert csv_download.headers["cache-control"] == "private, no-store"
+    assert b"TNI-0001" in csv_download.content
+    assert b"TNI-0002" not in csv_download.content
+    assert xlsx_download.status_code == 200
+    assert xlsx_download.headers["content-type"].startswith(
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    assert xlsx_download.headers["content-disposition"] == 'attachment; filename="expiring_policies_60d.xlsx"'
+    assert xlsx_download.content.startswith(b"PK")
+    with UnitOfWork(engine) as uow:
+        events = uow.session.query(AuditEvent).filter_by(action="database.exported").all()
+        assert len(events) == 2
+        assert {event.metadata_json["format"] for event in events} == {"csv", "excel"}
+        assert {event.metadata_json["policy_count"] for event in events} == {1, 2}
+
+
+def test_database_reports_enforce_row_and_payload_limits_without_success_audit(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-database-report-limits.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=2)
+    with UnitOfWork(engine) as uow:
+        for index, policy in enumerate(uow.session.query(Policy).order_by(Policy.id).all(), start=1):
+            policy.expiration_date = date.today() + timedelta(days=index)
+        uow.commit()
+    row_limited = WebSettings(
+        environment="development",
+        public_origin="http://testserver",
+        allowed_hosts=("testserver",),
+        report_sync_row_limit=1,
+    )
+    byte_limited = WebSettings(
+        environment="development",
+        public_origin="http://testserver",
+        allowed_hosts=("testserver",),
+        report_sync_row_limit=10,
+        report_sync_byte_limit=1,
+    )
+
+    with TestClient(create_app(row_limited, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get("/database/reports?days=30")
+        oversized = client.post(
+            "/database/reports/expiring-policies/csv",
+            data={"_csrf": session.csrf_token, "days": "30"},
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+    with TestClient(create_app(byte_limited, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        payload_oversized = client.post(
+            "/database/reports/expiring-policies/csv",
+            data={"_csrf": session.csrf_token, "days": "30"},
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+
+    assert page.status_code == 200
+    assert "Tracked generation required" in page.text
+    assert "Download CSV" not in page.text
+    assert oversized.status_code == 413
+    assert "exceeds the synchronous generation limit" in oversized.text
+    assert payload_oversized.status_code == 413
+    assert "exceeds the synchronous payload limit" in payload_oversized.text
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(AuditEvent).filter_by(action="database.exported").count() == 0
+
+
+def test_database_report_job_submission_status_and_private_download(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-database-report-job.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=2)
+    with UnitOfWork(engine) as uow:
+        for policy in uow.session.query(Policy).all():
+            policy.expiration_date = date.today() + timedelta(days=1)
+        uow.commit()
+    settings = WebSettings(
+        environment="development",
+        public_origin="http://testserver",
+        allowed_hosts=("testserver",),
+        report_sync_row_limit=1,
+        report_jobs_inline_enabled=True,
+    )
+
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get("/database/reports?days=30")
+        submitted = client.post(
+            "/database/reports/expiring-policies/csv/jobs",
+            data={
+                "_csrf": session.csrf_token,
+                "days": "30",
+                "idempotency_key": "web-report-job-1",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert submitted.status_code == 303
+        status_path = submitted.headers["location"]
+        status_page = client.get(status_path)
+        fragment = client.get(f"{status_path}/status", headers={"HX-Request": "true"})
+        download = client.get(f"{status_path}/artifact")
+
+    assert "Generate CSV in background" in page.text
+    assert status_page.status_code == 200
+    assert "Succeeded" in status_page.text
+    assert fragment.text.lstrip().startswith('<section id="report-job-status"')
+    assert "hx-trigger" not in fragment.text
+    assert download.status_code == 200
+    assert download.headers["cache-control"] == "private, no-store"
+    assert download.headers["x-content-type-options"] == "nosniff"
+    assert download.content.startswith(b"policy_number")
+
+
+def test_database_report_generation_failure_does_not_record_success_audit(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-database-report-failure.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=1)
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.query(Policy).one()
+        policy.expiration_date = date.today() + timedelta(days=1)
+        uow.commit()
+
+    def fail_render(*args, **kwargs):
+        raise RuntimeError("injected report renderer failure")
+
+    monkeypatch.setattr(
+        "core.application.database_reports.DatabaseReportService.render_expiring_policies_file",
+        fail_render,
+    )
+    with TestClient(
+        create_app(_settings(), rate_limiter=MemoryRateLimiter()),
+        raise_server_exceptions=False,
+    ) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        failed = client.post(
+            "/database/reports/expiring-policies/csv",
+            data={"_csrf": session.csrf_token, "days": "30"},
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+
+    assert failed.status_code == 500
+    assert failed.text == "Internal Server Error"
+    assert "injected report renderer failure" not in failed.text
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(AuditEvent).filter_by(action="database.exported").count() == 0
 
 
 def test_policy_detail_is_detached_and_exposes_controlled_edit(monkeypatch, tmp_path):
@@ -702,6 +1057,80 @@ def test_interest_editor_preserves_invalid_and_stale_drafts(monkeypatch, tmp_pat
         assert [row.name for row in policy.additional_interests] == ["Winner Interest"]
         assert policy.version == 2
         assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 1
+
+
+def test_policy_deletion_requires_exact_confirmation_and_reports_impact(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-policy-delete.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=2)
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.query(Policy).filter_by(policy_number="TNI-0002").one()
+        policy_id = int(policy.id)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        impact = client.get(
+            f"/database/policies/{policy_id}/delete", headers={"HX-Request": "true"}
+        )
+        wrong = client.post(
+            f"/database/policies/{policy_id}/delete",
+            data={"_csrf": session.csrf_token, "version": "1", "confirmation": "wrong"},
+            headers={"HX-Request": "true", "X-CSRF-Token": session.csrf_token},
+        )
+        wrong_full = client.post(
+            f"/database/policies/{policy_id}/delete",
+            data={"_csrf": session.csrf_token, "version": "1", "confirmation": "wrong"},
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        success = client.post(
+            f"/database/policies/{policy_id}/delete",
+            data={"_csrf": session.csrf_token, "version": "1", "confirmation": "TNI-0002"},
+            headers={"HX-Request": "true", "X-CSRF-Token": session.csrf_token},
+        )
+        result_page = client.get(success.headers["hx-redirect"])
+
+    assert impact.status_code == 200
+    assert "Delete TNI-0002" in impact.text
+    assert "Vehicles" in impact.text and "History entries" in impact.text
+    assert "operational records will be retained and detached" in impact.text
+    assert wrong.status_code == 422
+    assert "Type the policy number exactly" in wrong.text
+    assert wrong_full.status_code == 422
+    assert "<html" in wrong_full.text and "Application navigation" in wrong_full.text
+    assert success.status_code == 204
+    assert success.headers["hx-redirect"] == "/database/policies?deleted=TNI-0002&cleanup=none"
+    assert "Policy TNI-0002 was deleted." in result_page.text
+    with UnitOfWork(engine) as uow:
+        assert uow.session.get(Policy, policy_id) is None
+        assert uow.session.query(AuditEvent).filter_by(action="policy.deleted").count() == 1
+        assert uow.session.query(AppEvent).filter_by(event_name="policy_deleted").count() == 1
+
+
+def test_policy_deletion_rejects_stale_version(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-policy-delete-stale.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=2)
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.query(Policy).filter_by(policy_number="TNI-0002").one()
+        policy_id = int(policy.id)
+        policy.version = 2
+        uow.commit()
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        stale = client.post(
+            f"/database/policies/{policy_id}/delete",
+            data={"_csrf": session.csrf_token, "version": "1", "confirmation": "TNI-0002"},
+            headers={"HX-Request": "true", "X-CSRF-Token": session.csrf_token},
+        )
+
+    assert stale.status_code == 409
+    assert "changed after deletion was opened" in stale.text
+    with UnitOfWork(engine) as uow:
+        assert uow.session.get(Policy, policy_id) is not None
+        assert uow.session.query(AuditEvent).filter_by(action="policy.deleted").count() == 0
 
 
 def test_policy_history_is_paginated_safe_and_htmx_addressable(monkeypatch, tmp_path):

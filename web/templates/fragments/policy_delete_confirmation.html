@@ -1,0 +1,37 @@
+<section id="policy-delete" class="danger-zone danger-confirm" aria-labelledby="delete-heading">
+  <p class="page-kicker">Irreversible action</p>
+  <h2 id="delete-heading">Delete {{ delete_view.policy_number }}</h2>
+  {% if delete_view.message %}<p class="form-notice notice-error" role="alert">{{ delete_view.message }}</p>{% endif %}
+  <p>The following policy-owned records will be permanently removed:</p>
+  <dl class="impact-grid">
+    {% for label, count in delete_view.impact_rows %}<div><dt>{{ label }}</dt><dd>{{ count }}</dd></div>{% endfor %}
+  </dl>
+  <p>The following operational records will be retained and detached from the deleted policy:</p>
+  <dl class="impact-grid">
+    {% for label, count in delete_view.retained_rows %}<div><dt>{{ label }}</dt><dd>{{ count }}</dd></div>{% endfor %}
+  </dl>
+  <p>{{ delete_view.customer_message }}</p>
+  {% if delete_view.blocked %}
+  <p class="field-error">Deletion is blocked because another policy identifies this policy as its replacement.</p>
+  {% else %}
+  <form method="post"
+        action="{{ url_for('policy_delete', policy_id=delete_view.policy_id) }}"
+        hx-post="{{ url_for('policy_delete', policy_id=delete_view.policy_id) }}"
+        hx-target="#policy-delete"
+        hx-swap="outerHTML">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="version" value="{{ delete_view.version }}">
+    <label>Type <strong>{{ delete_view.policy_number }}</strong> exactly to confirm
+      <input name="confirmation" value="{{ delete_view.confirmation }}" autocomplete="off" required>
+    </label>
+    <div class="editor-actions">
+      <button class="danger-button" type="submit">Delete policy permanently</button>
+      <a href="{{ delete_view.cancel_href }}"
+         hx-get="{{ delete_view.cancel_href }}"
+         hx-target="#policy-delete"
+         hx-select="#policy-delete"
+         hx-swap="outerHTML">Cancel</a>
+    </div>
+  </form>
+  {% endif %}
+</section>

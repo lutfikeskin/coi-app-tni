@@ -67,9 +67,22 @@ def _split_policy_export_frames(policies_data):
     return df_policy, df_vehicles, df_coverages, df_drivers
 
 
+def _neutralize_spreadsheet_formula(value):
+    if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")):
+        return f"'{value}"
+    return value
+
+
+def _spreadsheet_safe(df: pd.DataFrame) -> pd.DataFrame:
+    safe = df.copy()
+    for column in safe.columns:
+        safe[column] = safe[column].map(_neutralize_spreadsheet_formula)
+    return safe
+
+
 def _dataframe_to_csv_bytes(df: pd.DataFrame) -> bytes:
     buffer = io.BytesIO()
-    df.to_csv(buffer, index=False)
+    _spreadsheet_safe(df).to_csv(buffer, index=False)
     return buffer.getvalue()
 
 
@@ -93,10 +106,10 @@ def create_excel_report(policies_data):
 
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
-        df_policy.to_excel(writer, sheet_name="Summary", index=False)
-        df_vehicles.to_excel(writer, sheet_name="Vehicles", index=False)
-        df_coverages.to_excel(writer, sheet_name="Coverages", index=False)
-        df_drivers.to_excel(writer, sheet_name="Drivers", index=False)
+        _spreadsheet_safe(df_policy).to_excel(writer, sheet_name="Summary", index=False)
+        _spreadsheet_safe(df_vehicles).to_excel(writer, sheet_name="Vehicles", index=False)
+        _spreadsheet_safe(df_coverages).to_excel(writer, sheet_name="Coverages", index=False)
+        _spreadsheet_safe(df_drivers).to_excel(writer, sheet_name="Drivers", index=False)
 
     return output.getvalue()
 
@@ -116,9 +129,9 @@ def create_portfolio_summary_excel(dashboard_data) -> bytes:
 
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
-        overview.to_excel(writer, sheet_name="Overview", index=False)
-        carriers.to_excel(writer, sheet_name="Carrier Distribution", index=False)
-        timeline.to_excel(writer, sheet_name="Expiration Timeline", index=False)
+        _spreadsheet_safe(overview).to_excel(writer, sheet_name="Overview", index=False)
+        _spreadsheet_safe(carriers).to_excel(writer, sheet_name="Carrier Distribution", index=False)
+        _spreadsheet_safe(timeline).to_excel(writer, sheet_name="Expiration Timeline", index=False)
     return output.getvalue()
 
 
@@ -153,7 +166,7 @@ def create_expiring_policies_excel(rows) -> bytes:
     df = pd.DataFrame(rows).reindex(columns=EXPIRING_POLICY_COLUMNS)
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
-        df.to_excel(writer, sheet_name="Expiring Policies", index=False)
+        _spreadsheet_safe(df).to_excel(writer, sheet_name="Expiring Policies", index=False)
     return output.getvalue()
 
 
@@ -166,7 +179,7 @@ def create_customer_directory_excel(rows) -> bytes:
     df = pd.DataFrame(rows).reindex(columns=CUSTOMER_DIRECTORY_COLUMNS)
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
-        df.to_excel(writer, sheet_name="Customers", index=False)
+        _spreadsheet_safe(df).to_excel(writer, sheet_name="Customers", index=False)
     return output.getvalue()
 
 

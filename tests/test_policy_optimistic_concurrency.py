@@ -5,6 +5,7 @@ import pytest
 
 from core.application.errors import StaleVersionError
 from core.application.policy_persistence import PolicyPersistenceService
+from core.application.portfolio import PortfolioService
 from core.database import AppEvent, AuditEvent, Policy, PolicyTransaction, Vehicle, init_db
 from core.history_model import PolicyHistory
 from core.platform.unit_of_work import UnitOfWork
@@ -100,6 +101,69 @@ def test_stale_policy_update_rolls_back_losing_writer(tmp_path):
         assert policy.insured_name == "Winning Fleet LLC"
         assert policy.version == 2
         assert verification.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 1
+
+
+def test_stale_policy_delete_translates_sqlalchemy_conflict(tmp_path):
+    engine = init_db(str(tmp_path / "version-delete-stale.db"))
+    policy_id = _create_policy(engine)
+
+    winner = UnitOfWork(engine)
+    loser = UnitOfWork(engine)
+    with winner as winner_uow, loser as loser_uow:
+        winner_policy = winner_uow.session.get(Policy, policy_id)
+        loser_policy = loser_uow.session.get(Policy, policy_id)
+        assert winner_policy is not None
+        assert loser_policy is not None
+
+        PolicyPersistenceService(winner_uow.session).update_policy(
+            winner_policy,
+            {"insured_name": "Winning Fleet LLC"},
+            expected_version=1,
+            commit=False,
+        )
+        winner_uow.commit()
+
+        with pytest.raises(StaleVersionError, match="changed while deletion was in progress"):
+            PolicyPersistenceService(loser_uow.session).delete_policy(
+                loser_policy,
+                expected_version=1,
+                commit=False,
+            )
+
+    with UnitOfWork(engine) as verification:
+        policy = verification.session.get(Policy, policy_id)
+        assert policy is not None
+        assert policy.insured_name == "Winning Fleet LLC"
+        assert policy.version == 2
+
+
+def test_bulk_policy_delete_rolls_back_when_any_policy_is_blocked(tmp_path):
+    engine = init_db(str(tmp_path / "version-delete-bulk.db"))
+    first_id = _create_policy(engine, policy_number="BULK-1")
+    blocked_id = _create_policy(engine, policy_number="BULK-2")
+    with UnitOfWork(engine) as uow:
+        replacement = Policy(
+            policy_number="BULK-3",
+            insured_name="Replacement Fleet LLC",
+            carrier_name="Carrier B",
+            policy_type="commercial_auto",
+            replaced_by_policy_id=blocked_id,
+        )
+        uow.session.add(replacement)
+        uow.commit()
+
+    with pytest.raises(StaleVersionError):
+        with UnitOfWork(engine) as uow:
+            policies = [
+                uow.session.get(Policy, first_id),
+                uow.session.get(Policy, blocked_id),
+            ]
+            assert all(policy is not None for policy in policies)
+            PortfolioService(uow.session).delete_policies(policies)
+
+    with UnitOfWork(engine) as verification:
+        assert verification.session.get(Policy, first_id) is not None
+        assert verification.session.get(Policy, blocked_id) is not None
 
 
 def test_policy_noop_preserves_version_and_history(tmp_path):

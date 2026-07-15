@@ -103,6 +103,26 @@ class AdditionalInterestSummary:
 
 
 @dataclass(frozen=True)
+class PolicyDeletionImpact:
+    policy_id: int
+    version: int
+    policy_number: str
+    vehicles: int
+    drivers: int
+    coverages: int
+    additional_interests: int
+    history_entries: int
+    endorsements: int
+    relationships: int
+    premium_snapshots: int
+    documents: int
+    extraction_runs: int
+    coi_email_operations: int
+    inbound_replacements: int
+    customer_cleanup_reason: str
+
+
+@dataclass(frozen=True)
 class PolicyHistoryChange:
     field: str
     old_value: object

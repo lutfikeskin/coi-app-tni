@@ -6,12 +6,10 @@
     <h1>Database</h1>
     <p>Find and inspect policies using canonical server-side search and ordering.</p>
   </div>
-  <nav class="workspace-tabs" aria-label="Database areas">
-    <a href="/database/policies" aria-current="page">Policies</a>
-    <span aria-disabled="true">Customers <small>Next slice</small></span>
-    <span aria-disabled="true">Reports <small>Next slice</small></span>
-  </nav>
+  {% include "fragments/database_tabs.html" %}
 </header>
+
+{% if list_notice %}<p class="form-notice notice-success" role="status">{{ list_notice }}</p>{% endif %}
 
 <form class="policy-filters" method="get" action="/database/policies"
       hx-get="/database/policies" hx-target="#policy-results" hx-swap="outerHTML" hx-push-url="true"

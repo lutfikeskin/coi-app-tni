@@ -11,6 +11,7 @@ from core.application.errors import (
     ApplicationError,
     ConflictError,
     ForbiddenError,
+    PayloadTooLargeError,
     ProviderUnavailableError,
     ResourceNotFoundError,
     UnauthorizedError,
@@ -36,6 +37,8 @@ def _application_status(exc: ApplicationError) -> int:
         return 404
     if isinstance(exc, ConflictError):
         return 409
+    if isinstance(exc, PayloadTooLargeError):
+        return 413
     if isinstance(exc, UnsupportedMediaError):
         return 415
     if isinstance(exc, ProviderUnavailableError):

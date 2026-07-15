@@ -56,6 +56,9 @@ class JobSnapshot:
     cancellation_requested: bool = False
     result_summary: Mapping[str, object] = field(default_factory=dict)
     error_code: str | None = None
+    safe_error_message: str | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
 
     def __post_init__(self) -> None:
         if self.progress_current < 0:
@@ -84,6 +87,7 @@ class ArtifactDescriptor:
     byte_count: int
     sha256: str
     created_at: datetime
+    purpose: ArtifactPurpose = ArtifactPurpose.DOWNLOAD
     expires_at: datetime | None = None
     policy_id: int | None = None
     job_id: UUID | None = None
@@ -100,3 +104,43 @@ class ArtifactDescriptor:
 
     def is_expired(self, now: datetime) -> bool:
         return self.expires_at is not None and self.expires_at <= now
+
+
+@dataclass(frozen=True)
+class OutboxEnvelope:
+    version: int
+    job_id: UUID
+
+    def __post_init__(self) -> None:
+        if self.version != 1:
+            raise ValueError("Unsupported outbox envelope version")
+
+    def as_dict(self) -> dict[str, object]:
+        return {"version": self.version, "job_id": str(self.job_id)}
+
+
+@dataclass(frozen=True)
+class JobClaim:
+    job_id: UUID
+    lease_token: UUID
+    lease_owner: str
+    lease_expires_at: datetime
+    attempt_count: int
+
+    def __post_init__(self) -> None:
+        if not self.lease_owner.strip():
+            raise ValueError("lease_owner cannot be blank")
+        if self.attempt_count < 1:
+            raise ValueError("attempt_count must be positive")
+
+
+@dataclass(frozen=True)
+class CreatedJob:
+    snapshot: JobSnapshot
+    created: bool
+
+
+@dataclass(frozen=True)
+class ReportJobDetail:
+    snapshot: JobSnapshot
+    artifact: ArtifactDescriptor | None = None

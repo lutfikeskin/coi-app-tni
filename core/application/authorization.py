@@ -37,6 +37,7 @@ class Capability(str, Enum):
     POLICY_READ = "policy.read"
     POLICY_WRITE = "policy.write"
     POLICY_DELETE = "policy.delete"
+    DATABASE_EXPORT = "database.export"
     COI_COMPOSE = "coi.compose"
     GMAIL_CONNECT = "gmail.connect"
     BITRIX_MANAGE = "bitrix.manage"
@@ -56,6 +57,7 @@ _OPERATOR_CAPABILITIES = frozenset(
         Capability.POLICY_READ,
         Capability.POLICY_WRITE,
         Capability.POLICY_DELETE,
+        Capability.DATABASE_EXPORT,
         Capability.COI_COMPOSE,
         Capability.GMAIL_CONNECT,
     }

@@ -8,6 +8,7 @@ import pytest
 from openpyxl import load_workbook
 
 from core.application.database_reports import DatabaseReportService
+from core.application.dto.reports import ExpiringPoliciesReportRequest
 from core.application.portfolio import PortfolioService
 from core.audit import AuditActor, AuditEvent
 from core.database import Customer, CustomerEntity, Policy
@@ -108,6 +109,15 @@ def test_build_expiring_policies_report(mock_db_session):
             expiration_date=today + timedelta(days=80),
         )
     )
+    mock_db_session.add(
+        Policy(
+            policy_number="CANCELED-EXP",
+            insured_name="Canceled",
+            carrier_name="Carrier",
+            policy_status="canceled",
+            expiration_date=today + timedelta(days=5),
+        )
+    )
     mock_db_session.commit()
 
     service = DatabaseReportService(mock_db_session)
@@ -128,6 +138,82 @@ def test_build_expiring_policies_report(mock_db_session):
         ]
     ).decode("utf-8")
     assert "EXP-1" in csv_text
+
+
+def test_expiring_report_neutralizes_spreadsheet_formulas(mock_db_session):
+    mock_db_session.add(
+        Policy(
+            policy_number='=HYPERLINK("https://example.invalid","click")',
+            insured_name="@Injected Insured",
+            carrier_name="+Injected Carrier",
+            expiration_date=date.today() + timedelta(days=5),
+        )
+    )
+    mock_db_session.commit()
+    service = DatabaseReportService(mock_db_session)
+
+    csv_file = service.build_expiring_policies_file(
+        ExpiringPoliciesReportRequest(days=30, report_format="csv")
+    )
+    xlsx_file = service.build_expiring_policies_file(
+        ExpiringPoliciesReportRequest(days=30, report_format="xlsx")
+    )
+
+    csv_text = csv_file.content.decode("utf-8")
+    assert "'=HYPERLINK" in csv_text
+    assert "'@Injected Insured" in csv_text
+    assert "'+Injected Carrier" in csv_text
+    workbook = load_workbook(BytesIO(xlsx_file.content), read_only=True, data_only=False)
+    row = next(workbook["Expiring Policies"].iter_rows(min_row=2, values_only=True))
+    assert row[0].startswith("'=")
+    assert row[1].startswith("'@")
+    assert row[2].startswith("'+")
+
+
+def test_expiring_report_request_estimate_and_format_specific_files(mock_db_session):
+    today = date.today()
+    mock_db_session.add_all(
+        [
+            Policy(
+                policy_number="BOUND-1",
+                insured_name="Bound One",
+                carrier_name="Carrier",
+                expiration_date=today + timedelta(days=10),
+            ),
+            Policy(
+                policy_number="BOUND-2",
+                insured_name="Bound Two",
+                carrier_name="Carrier",
+                expiration_date=today + timedelta(days=60),
+            ),
+        ]
+    )
+    mock_db_session.commit()
+    service = DatabaseReportService(mock_db_session)
+
+    estimate = service.estimate_expiring_policies_report(days=30, row_limit=5)
+    csv_file = service.build_expiring_policies_file(
+        ExpiringPoliciesReportRequest(days=30, report_format="csv")
+    )
+    xlsx_file = service.build_expiring_policies_file(
+        ExpiringPoliciesReportRequest(days=90, report_format="xlsx")
+    )
+
+    assert estimate.row_count == 1
+    assert estimate.within_limit is True
+    assert csv_file.filename == "expiring_policies_30d.csv"
+    assert csv_file.media_type == "text/csv; charset=utf-8"
+    assert b"BOUND-1" in csv_file.content
+    assert b"BOUND-2" not in csv_file.content
+    assert xlsx_file.filename == "expiring_policies_90d.xlsx"
+    assert xlsx_file.policy_count == 2
+    workbook = load_workbook(BytesIO(xlsx_file.content), read_only=True)
+    assert workbook.sheetnames == ["Expiring Policies"]
+
+    with pytest.raises(ValueError, match="30, 60, or 90"):
+        ExpiringPoliciesReportRequest(days=45)
+    with pytest.raises(ValueError, match="csv or xlsx"):
+        ExpiringPoliciesReportRequest(report_format="pdf")
 
 
 def test_build_customer_directory_report(mock_db_session):

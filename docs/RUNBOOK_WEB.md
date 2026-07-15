@@ -80,6 +80,14 @@ $env:DATABASE_URL = "postgresql+psycopg2://coi_app:coi_app_dev@localhost:5432/co
 
 Milestone 3 extends this compose profile with Redis, S3-compatible storage, and malware scanning before jobs or uploads depend on them.
 
+The first Milestone 3 development slice can exercise the persisted job/outbox/lease/HTMX contract in one process by setting:
+
+```powershell
+$env:WEB_REPORT_JOBS_INLINE = "true"
+```
+
+This mode uses `InMemoryArtifactStore`. It is nondurable, loses bytes on restart, cannot serve multiple processes, and is forced off when `APP_ENV=production`. It is only for local verification and tests; it is not a substitute for the worker and private object-storage services below.
+
 Apply migrations:
 
 ```powershell

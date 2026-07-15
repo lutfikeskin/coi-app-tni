@@ -13,10 +13,19 @@ from sqlalchemy import case, func, or_, text
 from sqlalchemy.orm import Session, selectinload
 
 from core.application.dto.common import PageResult
+from core.application.dto.customers import (
+    CustomerDetail,
+    CustomerEntitySummary,
+    CustomerPolicySummary,
+    CustomerSearchQuery,
+    CustomerSummary,
+    PartyAliasSummary,
+)
 from core.application.dto.policies import (
     AdditionalInterestSummary,
     CoverageSummary,
     DriverSummary,
+    PolicyDeletionImpact,
     PolicyDetail,
     PolicyHistoryChange,
     PolicyHistoryEntry,
@@ -32,10 +41,28 @@ from core.application.policy_service_support import (
     RELATIONSHIP_CANDIDATE_LIMIT,
     RELATIONSHIP_SCORE_THRESHOLD,
     score_policy_relationship,
+    preview_orphan_customer_cleanup,
 )
 from core.application.usage_service import UsageService
 from core.audit import AuditActor
-from core.database import Account, Customer, CustomerEntity, Party, PartyAlias, Policy, PolicyRelationship
+from core.database import (
+    Account,
+    AdditionalInterest,
+    COIEmailOperation,
+    Coverage,
+    Customer,
+    CustomerEntity,
+    Document,
+    Driver,
+    ExternalPremiumSnapshot,
+    ExtractionRun,
+    Party,
+    PartyAlias,
+    Policy,
+    PolicyEndorsement,
+    PolicyRelationship,
+    Vehicle,
+)
 from core.duplicate_detection import DuplicateDetectionService
 from core.history_model import PolicyHistory
 from core.history_service import HistoryService
@@ -323,6 +350,40 @@ class PolicyQueryService:
             ),
         )
 
+    def get_policy_deletion_impact(self, policy_id: int) -> PolicyDeletionImpact | None:
+        policy = self.session.get(Policy, policy_id)
+        if policy is None:
+            return None
+        cleanup = preview_orphan_customer_cleanup(
+            self.session,
+            policy.customer_id,
+            excluding_policy_id=policy_id,
+        )
+        relationships = self.session.query(PolicyRelationship).filter(
+            or_(
+                PolicyRelationship.policy_id == policy_id,
+                PolicyRelationship.related_policy_id == policy_id,
+            )
+        ).count()
+        return PolicyDeletionImpact(
+            policy_id=policy_id,
+            version=int(policy.version),
+            policy_number=str(policy.policy_number),
+            vehicles=self.session.query(Vehicle).filter_by(policy_id=policy_id).count(),
+            drivers=self.session.query(Driver).filter_by(policy_id=policy_id).count(),
+            coverages=self.session.query(Coverage).filter_by(policy_id=policy_id).count(),
+            additional_interests=self.session.query(AdditionalInterest).filter_by(policy_id=policy_id).count(),
+            history_entries=self.session.query(PolicyHistory).filter_by(policy_id=policy_id).count(),
+            endorsements=self.session.query(PolicyEndorsement).filter_by(parent_policy_id=policy_id).count(),
+            relationships=relationships,
+            premium_snapshots=self.session.query(ExternalPremiumSnapshot).filter_by(policy_id=policy_id).count(),
+            documents=self.session.query(Document).filter_by(policy_id=policy_id).count(),
+            extraction_runs=self.session.query(ExtractionRun).filter_by(policy_id=policy_id).count(),
+            coi_email_operations=self.session.query(COIEmailOperation).filter_by(policy_id=policy_id).count(),
+            inbound_replacements=self.session.query(Policy).filter(Policy.replaced_by_policy_id == policy_id).count(),
+            customer_cleanup_reason=str(cleanup.get("reason") or "unknown"),
+        )
+
     def list_policy_history(
         self,
         policy_id: int,
@@ -372,6 +433,173 @@ class PolicyQueryService:
             page=page,
             page_size=page_size,
             total_items=total,
+        )
+
+    def _customer_dto_query(self, query: CustomerSearchQuery):
+        q = self.session.query(Customer)
+        if query.query:
+            pattern = self._literal_policy_search_pattern(query.query)
+            q = q.filter(
+                or_(
+                    Customer.full_name.ilike(pattern, escape="\\"),
+                    Customer.entities.any(CustomerEntity.entity_name.ilike(pattern, escape="\\")),
+                    Customer.account.has(Account.display_name.ilike(pattern, escape="\\")),
+                    Customer.party.has(
+                        or_(
+                            Party.legal_name.ilike(pattern, escape="\\"),
+                            Party.display_name.ilike(pattern, escape="\\"),
+                            Party.aliases.any(PartyAlias.alias_text.ilike(pattern, escape="\\")),
+                        )
+                    ),
+                )
+            )
+        if query.filter == "active":
+            q = q.filter(Customer.policies.any())
+        elif query.filter == "orphans":
+            q = q.filter(~Customer.policies.any())
+        return q
+
+    def list_customer_summaries(
+        self,
+        query: CustomerSearchQuery,
+    ) -> PageResult[CustomerSummary]:
+        q = self._customer_dto_query(query)
+        total = q.count()
+        rows = (
+            q.options(
+                selectinload(Customer.policies),
+                selectinload(Customer.entities),
+                selectinload(Customer.account),
+                selectinload(Customer.party),
+            )
+            .order_by(func.lower(Customer.full_name), Customer.id)
+            .offset((query.page - 1) * query.page_size)
+            .limit(query.page_size)
+            .all()
+        )
+        items = []
+        for customer in rows:
+            policy_statuses = [resolve_policy_status(policy) for policy in customer.policies]
+            alternate_names = tuple(
+                entity.entity_name
+                for entity in sorted(
+                    customer.entities,
+                    key=lambda entity: (
+                        not bool(entity.is_primary),
+                        str(entity.entity_name or "").lower(),
+                        int(entity.id),
+                    ),
+                )
+            )
+            party_name = None
+            if customer.party is not None:
+                party_name = str(customer.party.display_name or customer.party.legal_name or "") or None
+            items.append(
+                CustomerSummary(
+                    id=int(customer.id),
+                    full_name=str(customer.full_name or "Unknown customer"),
+                    primary_email=str(customer.primary_email) if customer.primary_email else None,
+                    primary_phone=str(customer.primary_phone) if customer.primary_phone else None,
+                    needs_real_name_entry=bool(customer.needs_real_name_entry),
+                    account_name=(
+                        str(customer.account.display_name) if customer.account is not None else None
+                    ),
+                    party_name=party_name,
+                    policy_count=len(customer.policies),
+                    active_policy_count=sum(status == "active" for status in policy_statuses),
+                    is_orphan=not customer.policies,
+                    alternate_names=alternate_names,
+                )
+            )
+        return PageResult(
+            items=tuple(items),
+            page=query.page,
+            page_size=query.page_size,
+            total_items=total,
+        )
+
+    def get_customer_detail_dto(self, customer_id: int) -> CustomerDetail | None:
+        customer = (
+            self.session.query(Customer)
+            .options(
+                selectinload(Customer.policies),
+                selectinload(Customer.entities),
+                selectinload(Customer.account),
+                selectinload(Customer.party).selectinload(Party.aliases),
+            )
+            .filter(Customer.id == customer_id)
+            .one_or_none()
+        )
+        if customer is None:
+            return None
+        entities = tuple(
+            CustomerEntitySummary(
+                id=int(entity.id),
+                name=str(entity.entity_name),
+                entity_type=str(entity.entity_type) if entity.entity_type else None,
+                is_primary=bool(entity.is_primary),
+                source=str(entity.source) if entity.source else None,
+            )
+            for entity in sorted(
+                customer.entities,
+                key=lambda entity: (
+                    not bool(entity.is_primary),
+                    str(entity.entity_name or "").lower(),
+                    int(entity.id),
+                ),
+            )
+        )
+        aliases = tuple(
+            PartyAliasSummary(
+                id=int(alias.id),
+                text=str(alias.alias_text),
+                alias_type=str(alias.alias_type),
+                is_primary=bool(alias.is_primary),
+            )
+            for alias in sorted(
+                customer.party.aliases if customer.party is not None else (),
+                key=lambda alias: (str(alias.alias_text or "").lower(), int(alias.id)),
+            )
+        )
+        policies = tuple(
+            CustomerPolicySummary(
+                id=int(policy.id),
+                policy_number=str(policy.policy_number or "Unknown policy"),
+                policy_type=str(policy.policy_type) if policy.policy_type else None,
+                carrier_name=str(policy.carrier_name) if policy.carrier_name else None,
+                effective_date=policy.effective_date,
+                expiration_date=policy.expiration_date,
+                status=resolve_policy_status(policy),
+            )
+            for policy in sorted(
+                customer.policies,
+                key=lambda policy: (
+                    policy.effective_date or date.min,
+                    int(policy.id),
+                ),
+                reverse=True,
+            )
+        )
+        party_name = None
+        if customer.party is not None:
+            party_name = str(customer.party.display_name or customer.party.legal_name or "") or None
+        return CustomerDetail(
+            id=int(customer.id),
+            full_name=str(customer.full_name or "Unknown customer"),
+            primary_email=str(customer.primary_email) if customer.primary_email else None,
+            primary_phone=str(customer.primary_phone) if customer.primary_phone else None,
+            needs_real_name_entry=bool(customer.needs_real_name_entry),
+            created_at=customer.created_at,
+            account_name=(str(customer.account.display_name) if customer.account is not None else None),
+            account_type=(str(customer.account.account_type) if customer.account is not None else None),
+            account_status=(str(customer.account.status) if customer.account is not None else None),
+            party_name=party_name,
+            party_type=(str(customer.party.party_type) if customer.party is not None else None),
+            party_status=(str(customer.party.status) if customer.party is not None else None),
+            entities=entities,
+            aliases=aliases,
+            policies=policies,
+            is_orphan=not policies,
         )
 
     def _customer_query(self, term: str | None = None, *, orphan_filter: str = "active"):
@@ -472,19 +700,24 @@ class PolicyQueryService:
             .all()
         )
 
-    def get_expiring_policies(self, days=30):
+    def _expiring_policies_query(self, days: int):
         today = date.today()
         cutoff = today + timedelta(days=days)
-        return (
-            self.session.query(Policy)
-            .filter(
-                Policy.expiration_date != None,
-                Policy.expiration_date >= today,
-                Policy.expiration_date <= cutoff,
-            )
-            .order_by(Policy.expiration_date.asc())
-            .all()
+        return self.session.query(Policy).filter(
+            Policy.expiration_date.isnot(None),
+            Policy.expiration_date >= today,
+            Policy.expiration_date <= cutoff,
+            self._policy_status_expression() == "active",
         )
+
+    def count_expiring_policies(self, days: int = 30) -> int:
+        return self._expiring_policies_query(days).count()
+
+    def get_expiring_policies(self, days=30):
+        return self._expiring_policies_query(days).order_by(
+            Policy.expiration_date.asc(),
+            Policy.id.asc(),
+        ).all()
 
     def check_duplicate(self, policy_number):
         if not policy_number:

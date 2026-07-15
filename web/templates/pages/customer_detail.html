@@ -1,0 +1,48 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<a class="back-link" href="{{ customer.back_href }}">← Back to customer results</a>
+<header class="policy-detail-heading customer-detail-heading">
+  <div>
+    <p class="page-kicker">Customer profile #{{ customer.id }}</p>
+    <h1>{{ customer.full_name }}</h1>
+    <p>{% if customer.is_orphan %}Orphan profile · No linked policies{% else %}Portfolio customer{% endif %}</p>
+  </div>
+  {% if customer.needs_real_name_entry %}<span class="status-badge status-future">Name review needed</span>{% elif customer.is_orphan %}<span class="status-badge status-expired">Orphan</span>{% else %}<span class="status-badge status-active">Active</span>{% endif %}
+</header>
+
+<section class="detail-grid" aria-label="Customer details">
+  <div><span>Email</span><strong>{{ customer.email }}</strong></div>
+  <div><span>Phone</span><strong>{{ customer.phone }}</strong></div>
+  <div><span>Created</span><strong>{{ customer.created_label }}</strong></div>
+  <div><span>Account</span><strong>{{ customer.account_name }}</strong><small>{{ customer.account_detail }}</small></div>
+  <div><span>Party</span><strong>{{ customer.party_name }}</strong><small>{{ customer.party_detail }}</small></div>
+  <div><span>Identity review</span><strong>{% if customer.needs_real_name_entry %}Real name required{% else %}No review required{% endif %}</strong></div>
+</section>
+
+<div class="collection-columns">
+  <section class="record-section" aria-labelledby="customer-entities-heading">
+    <div class="section-heading"><div><p class="page-kicker">Legacy identity</p><h2 id="customer-entities-heading">Known entities</h2></div><span>{{ customer.entities | length }}</span></div>
+    {% if customer.entities %}<ul class="record-list">{% for entity in customer.entities %}<li><strong>{{ entity.name }}</strong><span>{{ entity.type_label }} · {{ entity.metadata }}</span></li>{% endfor %}</ul>{% else %}<p class="section-empty">No alternate entities recorded.</p>{% endif %}
+  </section>
+
+  <section class="record-section" aria-labelledby="customer-aliases-heading">
+    <div class="section-heading"><div><p class="page-kicker">Normalized identity</p><h2 id="customer-aliases-heading">Party aliases</h2></div><span>{{ customer.aliases | length }}</span></div>
+    {% if customer.aliases %}<ul class="record-list">{% for alias in customer.aliases %}<li><strong>{{ alias.name }}</strong><span>{{ alias.type_label }} · {{ alias.metadata }}</span></li>{% endfor %}</ul>{% else %}<p class="section-empty">No party aliases recorded.</p>{% endif %}
+  </section>
+</div>
+
+<section class="record-section" aria-labelledby="customer-policies-heading">
+  <div class="section-heading"><div><p class="page-kicker">Portfolio</p><h2 id="customer-policies-heading">Linked policies</h2></div><span>{{ customer.policies | length }}</span></div>
+  {% if customer.policies %}
+  <div class="policy-table-wrap customer-policy-table-wrap">
+    <table class="policy-table">
+      <caption class="visually-hidden">Policies linked to {{ customer.full_name }}</caption>
+      <thead><tr><th scope="col">Policy</th><th scope="col">Type</th><th scope="col">Carrier</th><th scope="col">Term</th><th scope="col">Status</th></tr></thead>
+      <tbody>{% for policy in customer.policies %}<tr><td data-label="Policy"><a href="{{ policy.detail_href }}">{{ policy.policy_number }}</a></td><td data-label="Type">{{ policy.policy_type }}</td><td data-label="Carrier">{{ policy.carrier }}</td><td data-label="Term">{{ policy.term }}</td><td data-label="Status"><span class="status-badge status-{{ policy.status_key }}">{{ policy.status_label }}</span></td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+  {% else %}<p class="section-empty">No policies are associated with this customer profile.</p>{% endif %}
+</section>
+
+<div class="read-only-note"><strong>Read-only customer migration slice.</strong> Identity repair and alternate-entity writes remain in the existing production workflow until customer concurrency and audit controls are implemented.</div>
+{% endblock %}

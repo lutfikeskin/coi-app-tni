@@ -23,5 +23,7 @@
 
 {% if interest_edit_mode %}{% include "fragments/policy_interests_editor.html" %}{% else %}{% include "fragments/policy_interests_read.html" %}{% endif %}
 
-<div class="read-only-note"><strong>Controlled-write migration slice.</strong> Policy details and ordinary collections can be edited here. Deletion and Create COI handoff remain deferred.</div>
+{% if delete_confirm_mode %}{% include "fragments/policy_delete_confirmation.html" %}{% elif delete_view %}{% include "fragments/policy_delete_read.html" %}{% endif %}
+
+<div class="read-only-note"><strong>Controlled-write migration slice.</strong> Policy details, ordinary collections, history, and guarded deletion are available. Create COI handoff remains deferred.</div>
 {% endblock %}

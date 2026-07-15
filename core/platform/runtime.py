@@ -9,6 +9,7 @@ from typing import cast
 from sqlalchemy.engine import Engine
 
 from core.application.admin_service import AdminService
+from core.application.artifact_storage import ArtifactStore, InMemoryArtifactStore
 from core.application.auth_workflow import AuthWorkflowService
 from core.application.backup_service import BackupService
 from core.application.coi_delivery import COIDeliveryService
@@ -21,6 +22,8 @@ from core.application.policy_services import PolicyPersistenceService, PolicyQue
 from core.application.policy_review import PolicyReviewService
 from core.application.database_reports import DatabaseReportService
 from core.application.portfolio import PortfolioService
+from core.application.job_operations import JobOperationsService
+from core.application.report_jobs import InlineOutboxDrainer, ReportJobExecutor, ReportJobService
 from core.application.telemetry_queries import TelemetryQueryService
 from core.audit import AuditActor, AuditService
 from core.coi_draft_operations import COIDraftOperationService
@@ -45,12 +48,15 @@ class AppRuntime:
         self,
         engine: Engine | None = None,
         settings: RuntimeSettings | None = None,
+        *,
+        artifact_store: ArtifactStore | None = None,
     ) -> None:
         self.engine: Engine = cast(
             Engine,
             engine if engine is not None else get_db_engine(),
         )
         self.settings = settings if settings is not None else RuntimeSettings.from_env()
+        self._artifact_store = artifact_store or InMemoryArtifactStore()
 
     def web_auth_attempts(self, session) -> WebAuthAttemptService:
         return WebAuthAttemptService(session)
@@ -138,6 +144,29 @@ class AppRuntime:
         actor: AuditActor | None = None,
     ) -> DatabaseReportService:
         return DatabaseReportService(session, actor=actor)
+
+    def job_operations(
+        self,
+        session,
+        actor: AuditActor | None = None,
+    ) -> JobOperationsService:
+        return JobOperationsService(session, actor=actor)
+
+    def report_jobs(
+        self,
+        session,
+        actor: AuditActor | None = None,
+    ) -> ReportJobService:
+        return ReportJobService(session, actor=actor)
+
+    def artifact_store(self) -> ArtifactStore:
+        return self._artifact_store
+
+    def report_job_executor(self) -> ReportJobExecutor:
+        return ReportJobExecutor(self.engine, self._artifact_store)
+
+    def inline_outbox_drainer(self) -> InlineOutboxDrainer:
+        return InlineOutboxDrainer(self.engine, self.report_job_executor())
 
     def coi_workflow(
         self,

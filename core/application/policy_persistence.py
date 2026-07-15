@@ -48,7 +48,10 @@ from core.customer_resolver import CustomerResolver
 from core.database import (
     AdditionalInterest,
     Account,
+    COIEmailOperation,
     Customer,
+    Document,
+    ExtractionRun,
     Party,
     PartyAlias,
     Policy,
@@ -840,41 +843,57 @@ class PolicyPersistenceService:
         )
         return True, "Application policy promoted to Active."
 
-    def delete_policy(self, policy: Policy):
+    def delete_policy(
+        self,
+        policy: Policy,
+        *,
+        expected_version: int | None = None,
+        commit: bool = True,
+    ):
         customer_id = policy.customer_id
         policy_number = policy.policy_number
-        policy_id = policy.id
+        policy_id = int(policy.id)
+        if expected_version is not None and int(policy.version) != expected_version:
+            raise StaleVersionError("This policy changed after deletion was opened. Reload and try again.")
+        if self.session.query(Policy).filter(Policy.replaced_by_policy_id == policy_id).count():
+            raise StaleVersionError("Another policy identifies this policy as its replacement. Remove that link first.")
         try:
+            for model in (Document, ExtractionRun, COIEmailOperation):
+                self.session.query(model).filter(model.policy_id == policy_id).update(
+                    {model.policy_id: None},
+                    synchronize_session=False,
+                )
             self.session.delete(policy)
             self.session.flush()
             customer_cleanup = delete_orphan_customer_if_safe(self.session, customer_id)
-            self.session.commit()
-        except Exception as exc:
-            self.session.rollback()
             self._record_policy_event(
-                "policy_delete_failed",
-                status="failure",
-                metadata={"source": "manual", "error_class": type(exc).__name__},
+                "policy_deleted",
+                policy=policy,
+                metadata={"source": "manual"},
+                commit=False,
             )
+            if commit:
+                self.session.commit()
+        except StaleDataError as exc:
+            if commit:
+                self.session.rollback()
+            raise StaleVersionError(
+                "This policy changed while deletion was in progress. Reload and try again."
+            ) from exc
+        except Exception as exc:
+            if commit:
+                self.session.rollback()
+                self.record_policy_delete_failure(type(exc).__name__)
             raise
-        self.telemetry.record_event(
-            "policy_deleted",
-            category="policy",
-            status="success",
-            object_type="policy",
-            object_id=policy_id,
-            metadata={"source": "manual"},
-        )
-        self.audit.record(
-            "policy.deleted",
-            category="policy",
-            outcome="success",
-            actor=self.actor,
-            object_type="policy",
-            object_id=policy_id,
-            metadata={"source": "manual"},
-        )
         return {
             "deleted_policy_number": policy_number,
             "customer_cleanup": customer_cleanup,
         }
+
+    def record_policy_delete_failure(self, error_class: str, *, commit: bool = True) -> None:
+        self._record_policy_event(
+            "policy_delete_failed",
+            status="failure",
+            metadata={"source": "manual", "error_class": error_class},
+            commit=commit,
+        )

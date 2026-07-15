@@ -247,7 +247,7 @@ def customer_has_manual_value(customer: Customer) -> bool:
     return False
 
 
-def delete_orphan_customer_if_safe(session, customer_id: int | None) -> dict:
+def preview_orphan_customer_cleanup(session, customer_id: int | None, *, excluding_policy_id: int | None = None) -> dict:
     if not customer_id:
         return {"deleted": False, "reason": "no_customer"}
     customer = session.get(Customer, customer_id)
@@ -255,14 +255,23 @@ def delete_orphan_customer_if_safe(session, customer_id: int | None) -> dict:
         return {"deleted": False, "reason": "missing_customer"}
     from core.database import Policy
 
-    remaining = session.query(Policy).filter(Policy.customer_id == customer_id).count()
-    if remaining:
+    query = session.query(Policy).filter(Policy.customer_id == customer_id)
+    if excluding_policy_id is not None:
+        query = query.filter(Policy.id != excluding_policy_id)
+    if query.count():
         return {"deleted": False, "reason": "has_policies", "customer_name": customer.full_name}
     if customer_has_manual_value(customer):
         return {"deleted": False, "reason": "manual_or_contact_data", "customer_name": customer.full_name}
-    customer_name = customer.full_name
-    session.delete(customer)
-    return {"deleted": True, "reason": "orphan_extraction_profile", "customer_name": customer_name}
+    return {"deleted": True, "reason": "orphan_extraction_profile", "customer_name": customer.full_name}
+
+
+def delete_orphan_customer_if_safe(session, customer_id: int | None) -> dict:
+    result = preview_orphan_customer_cleanup(session, customer_id)
+    if result.get("deleted") and customer_id:
+        customer = session.get(Customer, customer_id)
+        if customer is not None:
+            session.delete(customer)
+    return result
 
 
 def compute_completeness_score(policy_data, document_type):

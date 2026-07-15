@@ -21,6 +21,9 @@ class WebSettings:
     recent_auth_minutes: int = 15
     redis_url: str = ""
     mutation_rate_limit: int = 60
+    report_sync_row_limit: int = 500
+    report_sync_byte_limit: int = 5_000_000
+    report_jobs_inline_enabled: bool = False
     local_password: str = ""
     local_admin_email: str = "local-admin@localhost"
     google_client_id: str = ""
@@ -28,6 +31,12 @@ class WebSettings:
     google_redirect_uri: str = ""
     gmail_redirect_uri: str = ""
     gmail_token_encryption_key: str = ""
+
+    def __post_init__(self) -> None:
+        if self.report_sync_row_limit < 1 or self.report_sync_row_limit > 100_000:
+            raise ValueError("report_sync_row_limit must be between 1 and 100000.")
+        if self.report_sync_byte_limit < 1 or self.report_sync_byte_limit > 100_000_000:
+            raise ValueError("report_sync_byte_limit must be between 1 and 100000000.")
 
     @property
     def gmail_oauth_config(self) -> GmailOAuthConfig | None:
@@ -94,6 +103,23 @@ class WebSettings:
             mutation_rate_limit=_bounded_duration(
                 source.get("WEB_MUTATION_RATE_LIMIT"), 60, maximum=10_000
             ),
+            report_sync_row_limit=_bounded_setting(
+                source.get("WEB_REPORT_SYNC_ROW_LIMIT"),
+                500,
+                maximum=100_000,
+                name="WEB_REPORT_SYNC_ROW_LIMIT",
+            ),
+            report_sync_byte_limit=_bounded_setting(
+                source.get("WEB_REPORT_SYNC_BYTE_LIMIT"),
+                5_000_000,
+                maximum=100_000_000,
+                name="WEB_REPORT_SYNC_BYTE_LIMIT",
+            ),
+            report_jobs_inline_enabled=(
+                environment != "production"
+                and (source.get("WEB_REPORT_JOBS_INLINE") or "").strip().lower()
+                in {"1", "true", "yes", "on"}
+            ),
             local_password=local_password,
             local_admin_email=(
                 source.get("WEB_LOCAL_ADMIN_EMAIL") or "local-admin@localhost"
@@ -106,6 +132,24 @@ class WebSettings:
                 source.get("GMAIL_TOKEN_ENCRYPTION_KEY") or ""
             ).strip(),
         )
+
+
+def _bounded_setting(
+    value: str | None,
+    default: int,
+    *,
+    maximum: int,
+    name: str,
+) -> int:
+    if value is None or not value.strip():
+        return default
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be an integer.") from exc
+    if parsed <= 0 or parsed > maximum:
+        raise ValueError(f"{name} must be between 1 and {maximum}.")
+    return parsed
 
 
 def _bounded_duration(value: str | None, default: int, *, maximum: int) -> int:

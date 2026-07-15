@@ -1,0 +1,5 @@
+<nav class="workspace-tabs" aria-label="Database areas">
+  <a href="/database/policies" {% if active_database_tab == 'policies' %}aria-current="page"{% endif %}>Policies</a>
+  <a href="/database/customers" {% if active_database_tab == 'customers' %}aria-current="page"{% endif %}>Customers</a>
+  <a href="/database/reports" {% if active_database_tab == 'reports' %}aria-current="page"{% endif %}>Reports</a>
+</nav>

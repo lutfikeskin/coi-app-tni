@@ -206,3 +206,15 @@ Production Streamlit remains on SQLite until cutover. Local/staging Postgres use
 8. Keep SQLite file for one week before decommissioning.
 
 Unset `DATABASE_URL` to roll back to SQLite.
+
+## Durable jobs, outbox, and artifact metadata
+
+The HTMX migration now includes the first generic durable-operation schema:
+
+| Table | Role |
+|-------|------|
+| `jobs` | Authoritative request, actor/idempotency scope, lifecycle, attempts, progress, and expiring lease/fencing state |
+| `job_outbox` | Transactional UUID-only delivery envelopes; broker delivery may duplicate and workers must claim the job safely |
+| `artifacts` | Private artifact metadata, integrity digest, expiry, and opaque storage identity linked to one job result |
+
+`core/application/job_operations.py` owns legal transitions without committing. `core/application/report_jobs.py` implements the first job type, `database.expiring_policies`, using the existing report preparation/rendering service. The current `InMemoryArtifactStore` and inline outbox drainer are development/test adapters only: bytes are lost on process restart and are not accessible across processes. Production asynchronous workflows remain disabled until Celery/Redis dispatch and private S3-compatible storage adapters are implemented and integration-tested.

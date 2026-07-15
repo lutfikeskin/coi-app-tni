@@ -1,0 +1,45 @@
+<section id="customer-results" class="policy-results customer-results" aria-live="polite" aria-busy="false">
+  <div class="result-summary">
+    {% if results.total_items %}
+    <p>Showing <strong>{{ results.start_item }}–{{ results.end_item }}</strong> of <strong>{{ results.total_items }}</strong> customers</p>
+    {% else %}<p>0 customers</p>{% endif %}
+    <span>Page {{ results.page }}{% if results.total_pages %} of {{ results.total_pages }}{% endif %}</span>
+  </div>
+
+  {% if results.rows %}
+  <div class="policy-table-wrap">
+    <table class="policy-table customer-table">
+      <caption class="visually-hidden">Customer search results</caption>
+      <thead><tr>
+        <th scope="col">Customer</th><th scope="col">Account</th><th scope="col">Contact</th>
+        <th scope="col">Policies</th><th scope="col">Known as</th><th scope="col"><span class="visually-hidden">Open</span></th>
+      </tr></thead>
+      <tbody>
+      {% for row in results.rows %}
+        <tr>
+          <td data-label="Customer"><a href="{{ row.detail_href }}">{{ row.full_name }}</a><small>Customer #{{ row.id }}{% if row.is_orphan %} · Orphan profile{% endif %}</small></td>
+          <td data-label="Account">{{ row.account_name }}</td>
+          <td data-label="Contact">{{ row.contact }}</td>
+          <td data-label="Policies">{{ row.policy_summary }}</td>
+          <td data-label="Known as">{{ row.alternate_names }}</td>
+          <td><a class="row-action" href="{{ row.detail_href }}">View<span class="visually-hidden"> {{ row.full_name }}</span></a></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="database-empty">
+    <p class="page-kicker">No results</p><h2>{{ results.empty_title }}</h2><p>{{ results.empty_message }}</p>
+    {% if results.query or results.filter != 'active' %}<a href="/database/customers">Clear search and filters</a>{% endif %}
+  </div>
+  {% endif %}
+
+  {% if results.previous_href or results.next_href %}
+  <nav class="pagination" aria-label="Customer result pages">
+    {% if results.previous_href %}<a href="{{ results.previous_href }}" hx-get="{{ results.previous_href }}" hx-target="#customer-results" hx-swap="outerHTML" hx-push-url="true">Previous</a>{% else %}<span aria-disabled="true">Previous</span>{% endif %}
+    <span>Page {{ results.page }} of {{ results.total_pages }}</span>
+    {% if results.next_href %}<a href="{{ results.next_href }}" hx-get="{{ results.next_href }}" hx-target="#customer-results" hx-swap="outerHTML" hx-push-url="true">Next</a>{% else %}<span aria-disabled="true">Next</span>{% endif %}
+  </nav>
+  {% endif %}
+</section>

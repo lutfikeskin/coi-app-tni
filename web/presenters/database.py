@@ -8,6 +8,8 @@ from datetime import date, datetime
 from urllib.parse import urlencode
 
 from core.application.dto.common import PageResult
+from core.application.dto.customers import CustomerDetail, CustomerSearchQuery, CustomerSummary
+from core.application.dto.reports import ReportEstimate
 from core.coverage_ontology import COVERAGE_REGISTRY
 from utils.vehicle_utils import normalize_vin
 
@@ -58,6 +60,83 @@ class PolicyDetailView:
     updated_back_href: str
     notice: str | None = None
     notice_tone: str = "success"
+
+
+@dataclass(frozen=True)
+class CustomerRowView:
+    id: int
+    detail_href: str
+    full_name: str
+    account_name: str
+    contact: str
+    policy_summary: str
+    alternate_names: str
+    is_orphan: bool
+
+
+@dataclass(frozen=True)
+class CustomerResultsView:
+    rows: tuple[CustomerRowView, ...]
+    query: str
+    filter: str
+    page: int
+    total_pages: int
+    total_items: int
+    start_item: int
+    end_item: int
+    previous_href: str | None
+    next_href: str | None
+    empty_title: str | None
+    empty_message: str | None
+
+
+@dataclass(frozen=True)
+class CustomerEntityView:
+    name: str
+    type_label: str
+    metadata: str
+
+
+@dataclass(frozen=True)
+class CustomerPolicyView:
+    detail_href: str
+    policy_number: str
+    policy_type: str
+    carrier: str
+    term: str
+    status_key: str
+    status_label: str
+
+
+@dataclass(frozen=True)
+class CustomerDetailView:
+    id: int
+    full_name: str
+    email: str
+    phone: str
+    created_label: str
+    needs_real_name_entry: bool
+    account_name: str
+    account_detail: str
+    party_name: str
+    party_detail: str
+    entities: tuple[CustomerEntityView, ...]
+    aliases: tuple[CustomerEntityView, ...]
+    policies: tuple[CustomerPolicyView, ...]
+    is_orphan: bool
+    back_href: str
+
+
+@dataclass(frozen=True)
+class DatabaseReportEstimateView:
+    days: int
+    row_count: int
+    row_limit: int
+    within_limit: bool
+    status_label: str
+    message: str
+    csv_href: str | None
+    xlsx_href: str | None
 
 
 @dataclass(frozen=True)
@@ -167,6 +246,25 @@ class InterestEditorView:
     cancel_href: str
 
 
+@dataclass(frozen=True)
+class PolicyDeleteView:
+    policy_id: int
+    version: int
+    policy_number: str
+    impact_rows: tuple[tuple[str, int], ...]
+    retained_rows: tuple[tuple[str, int], ...]
+    customer_message: str
+    blocked: bool
+    message: str | None
+    confirmation: str
+    cancel_href: str
+
+
+@dataclass(frozen=True)
+class PolicyDeleteLinkView:
+    policy_id: int
+
+
 def _date_label(value: date | None) -> str:
     return value.strftime("%b %d, %Y") if value else "Not available"
 
@@ -232,6 +330,203 @@ def present_policy_results(
         next_href=_query_href(query, page=result.page + 1) if result.has_next else None,
         empty_title=empty_title,
         empty_message=empty_message,
+    )
+
+
+def _customer_query_href(query: CustomerSearchQuery, *, page: int) -> str:
+    params = {
+        "query": query.query,
+        "filter": query.filter,
+        "page": page,
+    }
+    filtered = {
+        key: value
+        for key, value in params.items()
+        if value not in {"", 1} and not (key == "filter" and value == "active")
+    }
+    return "/database/customers" + (f"?{urlencode(filtered)}" if filtered else "")
+
+
+def present_customer_results(
+    result: PageResult[CustomerSummary],
+    query: CustomerSearchQuery,
+) -> CustomerResultsView:
+    state_params = {
+        "query": query.query,
+        "filter": query.filter,
+        "page": query.page,
+    }
+    encoded_state = urlencode(
+        {
+            key: value
+            for key, value in state_params.items()
+            if value not in {"", 1} and not (key == "filter" and value == "active")
+        }
+    )
+    rows = tuple(
+        CustomerRowView(
+            id=item.id,
+            detail_href=(
+                f"/database/customers/{item.id}?{encoded_state}"
+                if encoded_state
+                else f"/database/customers/{item.id}"
+            ),
+            full_name=item.full_name,
+            account_name=item.account_name or item.party_name or "No account linked",
+            contact=" · ".join(value for value in (item.primary_email, item.primary_phone) if value)
+            or "No contact details",
+            policy_summary=(
+                f"{item.active_policy_count} active · {item.policy_count} total"
+                if item.policy_count
+                else "No policies"
+            ),
+            alternate_names=", ".join(item.alternate_names) or "No alternate names",
+            is_orphan=item.is_orphan,
+        )
+        for item in result.items
+    )
+    start_item = (result.page - 1) * result.page_size + 1 if rows else 0
+    end_item = start_item + len(rows) - 1 if rows else 0
+    if result.total_items == 0 and query.query:
+        empty_title = "No customers match this search"
+        empty_message = "Try a customer, business, account, party, or alternate name."
+    elif result.total_items == 0 and query.filter == "orphans":
+        empty_title = "No orphan customer profiles"
+        empty_message = "Every customer profile is currently linked to at least one policy."
+    elif result.total_items == 0 and query.filter == "active":
+        empty_title = "No active customer profiles"
+        empty_message = "Use All customers to inspect profiles without linked policies."
+    elif result.total_items == 0:
+        empty_title = "No customer profiles yet"
+        empty_message = "Customer profiles will appear after policies and identities are linked."
+    else:
+        empty_title = empty_message = None
+    return CustomerResultsView(
+        rows=rows,
+        query=query.query,
+        filter=query.filter,
+        page=result.page,
+        total_pages=result.total_pages,
+        total_items=result.total_items,
+        start_item=start_item,
+        end_item=end_item,
+        previous_href=_customer_query_href(query, page=result.page - 1) if result.has_previous else None,
+        next_href=_customer_query_href(query, page=result.page + 1) if result.has_next else None,
+        empty_title=empty_title,
+        empty_message=empty_message,
+    )
+
+
+def present_customer_detail(
+    customer: CustomerDetail,
+    *,
+    back_href: str,
+) -> CustomerDetailView:
+    entities = tuple(
+        CustomerEntityView(
+            name=entity.name,
+            type_label=(entity.entity_type or "Unclassified").replace("_", " ").title(),
+            metadata=" · ".join(
+                value
+                for value in (
+                    "Primary" if entity.is_primary else None,
+                    entity.source.title() if entity.source else None,
+                )
+                if value
+            )
+            or "Alternate identity",
+        )
+        for entity in customer.entities
+    )
+    aliases = tuple(
+        CustomerEntityView(
+            name=alias.text,
+            type_label=alias.alias_type.replace("_", " ").title(),
+            metadata="Primary alias" if alias.is_primary else "Party alias",
+        )
+        for alias in customer.aliases
+    )
+    policies = tuple(
+        CustomerPolicyView(
+            detail_href=f"/database/policies/{policy.id}",
+            policy_number=policy.policy_number,
+            policy_type=(policy.policy_type or "Unclassified").replace("_", " ").title(),
+            carrier=policy.carrier_name or "Carrier not recorded",
+            term=f"{_date_label(policy.effective_date)} – {_date_label(policy.expiration_date)}",
+            status_key=policy.status,
+            status_label=_status_label(policy.status),
+        )
+        for policy in customer.policies
+    )
+    account_detail = "No account linked"
+    if customer.account_name:
+        account_detail = " · ".join(
+            value
+            for value in (
+                customer.account_type.replace("_", " ").title() if customer.account_type else None,
+                customer.account_status.replace("_", " ").title() if customer.account_status else None,
+            )
+            if value
+        ) or "Account linked"
+    party_detail = "No party linked"
+    if customer.party_name:
+        party_detail = " · ".join(
+            value
+            for value in (
+                customer.party_type.replace("_", " ").title() if customer.party_type else None,
+                customer.party_status.replace("_", " ").title() if customer.party_status else None,
+            )
+            if value
+        ) or "Party linked"
+    return CustomerDetailView(
+        id=customer.id,
+        full_name=customer.full_name,
+        email=customer.primary_email or "Not recorded",
+        phone=customer.primary_phone or "Not recorded",
+        created_label=_datetime_label(customer.created_at) if customer.created_at else "Not recorded",
+        needs_real_name_entry=customer.needs_real_name_entry,
+        account_name=customer.account_name or "No account linked",
+        account_detail=account_detail,
+        party_name=customer.party_name or "No party linked",
+        party_detail=party_detail,
+        entities=entities,
+        aliases=aliases,
+        policies=policies,
+        is_orphan=customer.is_orphan,
+        back_href=back_href,
+    )
+
+
+def present_database_report_estimate(
+    estimate: ReportEstimate,
+) -> DatabaseReportEstimateView:
+    if estimate.within_limit:
+        status_label = "Available for synchronous download"
+        if estimate.row_count:
+            message = (
+                f"{estimate.row_count} policies expire within {estimate.days} days. "
+                "Choose CSV or Excel to generate the report now."
+            )
+        else:
+            message = f"No policies expire within {estimate.days} days. Empty downloads remain available."
+        csv_href = f"/database/reports/expiring-policies/csv?days={estimate.days}"
+        xlsx_href = f"/database/reports/expiring-policies/xlsx?days={estimate.days}"
+    else:
+        status_label = "Tracked generation required"
+        message = (
+            f"This report contains {estimate.row_count} policies, above the synchronous limit "
+            f"of {estimate.row_limit}. Large-report jobs and private expiring artifacts are not enabled yet."
+        )
+        csv_href = xlsx_href = None
+    return DatabaseReportEstimateView(
+        days=estimate.days,
+        row_count=estimate.row_count,
+        row_limit=estimate.row_limit,
+        within_limit=estimate.within_limit,
+        status_label=status_label,
+        message=message,
+        csv_href=csv_href,
+        xlsx_href=xlsx_href,
     )
 
 
@@ -480,4 +775,39 @@ def present_interest_editor(
         message=message,
         collection_error=collection_error,
         cancel_href=f"/database/policies/{policy.id}",
+    )
+
+
+def present_policy_delete_link(policy_id: int) -> PolicyDeleteLinkView:
+    return PolicyDeleteLinkView(policy_id=policy_id)
+
+
+def present_policy_delete(impact, *, message: str | None = None, confirmation: str = "") -> PolicyDeleteView:
+    customer_messages = {
+        "orphan_extraction_profile": "The extraction-only customer profile will also be removed if it is still orphaned.",
+        "has_policies": "The customer will remain because it has other policies.",
+        "manual_or_contact_data": "The customer will remain because it contains manual or contact data.",
+        "no_customer": "This policy has no linked customer profile.",
+        "missing_customer": "The linked customer profile is already unavailable.",
+    }
+    return PolicyDeleteView(
+        policy_id=impact.policy_id,
+        version=impact.version,
+        policy_number=impact.policy_number,
+        impact_rows=(
+            ("Vehicles", impact.vehicles), ("Drivers", impact.drivers),
+            ("Coverages", impact.coverages), ("Additional interests", impact.additional_interests),
+            ("History entries", impact.history_entries), ("Endorsements", impact.endorsements),
+            ("Policy relationships", impact.relationships), ("Premium snapshots", impact.premium_snapshots),
+        ),
+        retained_rows=(
+            ("Documents", impact.documents),
+            ("Extraction runs", impact.extraction_runs),
+            ("COI email operations", impact.coi_email_operations),
+        ),
+        customer_message=customer_messages.get(impact.customer_cleanup_reason, "Customer cleanup will be recalculated during deletion."),
+        blocked=impact.inbound_replacements > 0,
+        message=message,
+        confirmation=confirmation,
+        cancel_href=f"/database/policies/{impact.policy_id}",
     )

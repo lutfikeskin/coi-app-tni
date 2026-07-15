@@ -7,6 +7,13 @@ from datetime import date
 
 from sqlalchemy.orm import Session
 
+from core.application.dto.reports import (
+    DatabaseReportFile,
+    ExpiringPoliciesReportRequest,
+    ExpiringPolicyReportRow,
+    PreparedExpiringPoliciesReport,
+    ReportEstimate,
+)
 from core.application.policy_export import build_policy_export_entries
 from core.application.policy_lifecycle import resolve_policy_status
 from core.application.policy_query import PolicyQueryService
@@ -134,16 +141,81 @@ class DatabaseReportService:
             policy_count=dashboard.total_policies,
         )
 
-    def build_expiring_policies_report(self, *, days: int) -> DatabaseReportBundle:
+    def prepare_expiring_policies_report(
+        self,
+        *,
+        days: int,
+    ) -> PreparedExpiringPoliciesReport:
+        request = ExpiringPoliciesReportRequest(days=days)
         today = date.today()
-        policies = self.query.get_expiring_policies(days=days)
-        rows = [_expiring_policy_row(policy, today=today) for policy in policies]
+        rows = []
+        for policy in self.query.get_expiring_policies(days=request.days):
+            row = _expiring_policy_row(policy, today=today)
+            rows.append(
+                ExpiringPolicyReportRow(
+                    policy_number=str(row["policy_number"] or ""),
+                    insured_name=str(row["insured_name"] or ""),
+                    carrier_name=str(row["carrier_name"] or ""),
+                    effective_date=str(row["effective_date"] or ""),
+                    expiration_date=str(row["expiration_date"] or ""),
+                    days_remaining=row["days_remaining"],
+                )
+            )
+        return PreparedExpiringPoliciesReport(days=request.days, rows=tuple(rows))
+
+    def estimate_expiring_policies_report(self, *, days: int, row_limit: int) -> ReportEstimate:
+        request = ExpiringPoliciesReportRequest(days=days)
+        if row_limit < 1:
+            raise ValueError("row_limit must be at least 1")
+        return ReportEstimate(
+            days=request.days,
+            row_count=self.query.count_expiring_policies(request.days),
+            row_limit=row_limit,
+        )
+
+    @staticmethod
+    def render_expiring_policies_file(
+        prepared: PreparedExpiringPoliciesReport,
+        request: ExpiringPoliciesReportRequest,
+    ) -> DatabaseReportFile:
+        if prepared.days != request.days:
+            raise ValueError("Prepared report window does not match the download request.")
+        rows = [row.as_dict() for row in prepared.rows]
+        filename_stem = f"expiring_policies_{request.days}d"
+        if request.report_format == "csv":
+            content = create_expiring_policies_csv(rows)
+            filename = f"{filename_stem}.csv"
+            media_type = "text/csv; charset=utf-8"
+        else:
+            content = create_expiring_policies_excel(rows)
+            filename = f"{filename_stem}.xlsx"
+            media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        return DatabaseReportFile(
+            content=content,
+            filename=filename,
+            media_type=media_type,
+            report_format=request.report_format,
+            scope=f"expiring_{request.days}d",
+            policy_count=prepared.row_count,
+        )
+
+    def build_expiring_policies_file(
+        self,
+        request: ExpiringPoliciesReportRequest,
+    ) -> DatabaseReportFile:
+        prepared = self.prepare_expiring_policies_report(days=request.days)
+        return self.render_expiring_policies_file(prepared, request)
+
+    def build_expiring_policies_report(self, *, days: int) -> DatabaseReportBundle:
+        request = ExpiringPoliciesReportRequest(days=days)
+        prepared = self.prepare_expiring_policies_report(days=request.days)
+        rows = [row.as_dict() for row in prepared.rows]
         return DatabaseReportBundle(
             excel_bytes=create_expiring_policies_excel(rows),
             csv_bytes=create_expiring_policies_csv(rows),
-            filename_stem=f"expiring_policies_{days}d",
-            scope=f"expiring_{days}d",
-            policy_count=len(rows),
+            filename_stem=f"expiring_policies_{request.days}d",
+            scope=f"expiring_{request.days}d",
+            policy_count=prepared.row_count,
         )
 
     def build_customer_directory_report(self) -> DatabaseReportBundle:
@@ -170,7 +242,7 @@ class DatabaseReportService:
         if report_key == "portfolio_summary":
             return self.query.count_policies(None)
         if report_key == "expiring_policies":
-            return len(self.query.get_expiring_policies(days=days))
+            return self.query.count_expiring_policies(days=days)
         if report_key == "customer_directory":
             return self.query.count_customers(None, orphan_filter="all")
         return 0

@@ -524,9 +524,10 @@ def _policy_database_workspace(app_runtime):
                 ):
                     cleanup_removed = []
                     cleanup_retained = []
-                    for k in selected_to_delete:
-                        pol = policy_map_del[k]
-                        result = portfolio.delete_policy(pol)
+                    results = portfolio.delete_policies(
+                        [policy_map_del[key] for key in selected_to_delete]
+                    )
+                    for result in results:
                         cleanup = result.get("customer_cleanup", {})
                         customer_name = cleanup.get("customer_name")
                         if cleanup.get("deleted") and customer_name:

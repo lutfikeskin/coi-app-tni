@@ -59,6 +59,10 @@ class IdempotencyConflictError(ConflictError):
     default_error_code = "idempotency.conflict"
 
 
+class PayloadTooLargeError(ApplicationError):
+    default_error_code = "payload.too_large"
+
+
 class UnsupportedMediaError(ApplicationError):
     default_error_code = "upload.unsupported_media"
 
