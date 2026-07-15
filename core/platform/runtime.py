@@ -169,8 +169,12 @@ class AppRuntime:
     ) -> PortfolioService:
         return PortfolioService(session, actor=actor)
 
-    def identity(self, session) -> IdentityService:
-        return IdentityService(session)
+    def identity(
+        self,
+        session,
+        actor: AuditActor | None = None,
+    ) -> IdentityService:
+        return IdentityService(session, actor=actor)
 
     def database_reports(
         self,

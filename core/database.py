@@ -342,6 +342,11 @@ class Customer(Base):
     party_id = Column(Integer, ForeignKey('parties.id'), nullable=True)
     account_id = Column(Integer, ForeignKey('accounts.id'), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
+    version = Column(Integer, nullable=False, default=1, server_default="1")
+    __mapper_args__ = {
+        "version_id_col": version,
+        "version_id_generator": False,
+    }
 
     entities = relationship("CustomerEntity", back_populates="customer", cascade="all, delete-orphan")
     policies = relationship("Policy", back_populates="customer")
@@ -926,6 +931,11 @@ def _apply_sqlite_compatibility_upgrades(connection) -> None:
         connection.execute(text("ALTER TABLE customers ADD COLUMN party_id INTEGER"))
     if "account_id" not in customer_cols:
         connection.execute(text("ALTER TABLE customers ADD COLUMN account_id INTEGER"))
+    if "version" not in customer_cols:
+        connection.execute(
+            text("ALTER TABLE customers ADD COLUMN version INTEGER NOT NULL DEFAULT 1")
+        )
+    connection.execute(text("UPDATE customers SET version = 1 WHERE version IS NULL"))
 
     policy_cols_refresh = {c["name"] for c in insp.get_columns("policies")}
     if "account_id" not in policy_cols_refresh:

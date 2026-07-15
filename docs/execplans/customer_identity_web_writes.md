@@ -17,10 +17,12 @@ After this design plan is complete, a later implementation increment can add a v
 - [x] (2026-07-15) Inventoried Streamlit customer identity mutations in `views/database_page.py` and the IdentityService / CustomerResolver entry points they call.
 - [x] (2026-07-15) Locked aggregate-root, versioning, Party/Account sync, command shapes, HTTP/audit/test expectations in this Decision Log.
 - [x] (2026-07-15) Documented post-command ownership and orphan / missing Party bridge rules for implementers.
-- [ ] Add `customers.version` via a new Alembic migration and SQLAlchemy `version_id_col` on `Customer`, with SQLite `init_db` compatibility matching the Policy pattern.
-- [ ] Implement application commands `repair_customer_personal_name` and `add_customer_alternate_entity` with expected-version checks, validation, and audit events (no ORM commits from `views/` or `web/routes/`).
+- [x] (2026-07-15) Added `customers.version` via Alembic `k7f8g9h0i1j2`, SQLAlchemy `version_id_col` on `Customer`, and SQLite `init_db` compatibility matching Policy.
+- [x] (2026-07-15) Implemented application commands `repair_customer_personal_name` and `add_customer_alternate_entity` with expected-version checks, validation, and audit events (`customer.personal_name_repaired`, `customer.alternate_entity_added`). Streamlit Database Customers still uses ORM-in-view commits; web forms will call these commands.
+- [x] (2026-07-15) Exposed `version` on `CustomerDetail` DTOs for future expected-version forms.
+- [x] (2026-07-15) Added unit coverage for happy path, blank/invalid input, stale version, and missing customer. Opt-in Postgres contention coverage remains a follow-up; SQLite stale-version unit tests are the current gate.
 - [ ] Expose conflict-safe web forms on customer detail (CSRF, capability, expected_version, 409/422) with HTMX and full-page parity.
-- [ ] Add unit and opt-in Postgres contention tests; web tests for repair and alternate-entity flows.
+- [ ] Add web tests for repair and alternate-entity flows; optionally add Postgres contention coverage under the existing concurrency mark.
 - [ ] Only after commands exist: Bitrix web preview/apply/sync surfaces (separate work; not this ExecPlan's product scope).
 
 ## Surprises & Discoveries
@@ -69,9 +71,13 @@ After this design plan is complete, a later implementation increment can add a v
   Rationale: Schema and commands can be proven without browser automation; HTMX parity tests follow the existing `tests/test_web_database.py` customer patterns.
   Date/Author: 2026-07-15 / Cursor agent.
 
+- Decision: Leave Streamlit Database Customers on ORM-in-view identity commits for Increment 2; web forms will be the first callers of the new commands.
+  Rationale: Avoids mixing a production Streamlit refactor with Alembic and command introduction; keeps Streamlit behavior unchanged until HTMX parity.
+  Date/Author: 2026-07-15 / Cursor agent.
+
 ## Outcomes & Retrospective
 
-As of 2026-07-15 this plan locks the design for Wave 2 customer identity writes without shipping schema or HTTP mutations. Milestone 3 report-job work on the HTMX migration line remains separately verifiable. Implementation must not begin Bitrix web until the command layer above is green. Lessons for implementers: prefer mirroring Policy's version column over inventing a Party-level lock; keep Streamlit's entity helper as the sync path for name repair so Party aliases stay coherent without a second code path.
+As of 2026-07-15 Increment 2, `customers.version` and audited IdentityService write commands exist with unit coverage. Streamlit still commits identity edits in-view; web forms remain the next increment. Milestone 3 report-job work on the HTMX migration line remains separately verifiable and may still be uncommitted. Bitrix web stays blocked until web forms consume these commands successfully. Lessons: mirroring Policy's version column kept conflict handling familiar; keeping `add_customer_entity` as the sync path avoided inventing a second Party write.
 
 ## Context and Orientation
 

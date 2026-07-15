@@ -589,6 +589,7 @@ class PolicyQueryService:
             primary_email=str(customer.primary_email) if customer.primary_email else None,
             primary_phone=str(customer.primary_phone) if customer.primary_phone else None,
             needs_real_name_entry=bool(customer.needs_real_name_entry),
+            version=int(customer.version or 1),
             created_at=customer.created_at,
             account_name=(str(customer.account.display_name) if customer.account is not None else None),
             account_type=(str(customer.account.account_type) if customer.account is not None else None),

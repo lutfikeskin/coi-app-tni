@@ -77,6 +77,7 @@ class CustomerDetail:
     primary_email: str | None
     primary_phone: str | None
     needs_real_name_entry: bool
+    version: int
     created_at: datetime | None
     account_name: str | None
     account_type: str | None

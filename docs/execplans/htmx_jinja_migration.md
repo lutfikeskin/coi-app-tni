@@ -31,8 +31,9 @@ After the migration, an approved operator can use the web application for the sa
 - [x] (2026-07-15) Migrated Full policy database exports onto the flag-gated durable report-job path (`database.full_policy_database`): estimate/prepare/render (xlsx + CSV zip), create-job route, shared cancel/retry/status/download. All matching search results remain deferred; no unbounded sync full-DB download on web.
 - [x] (2026-07-15) Migrated All matching search results exports onto the flag-gated durable report-job path (`database.search_results_all`): search term in job payload, estimate/prepare/render (xlsx + CSV zip), create-job route, shared cancel/retry/status/download. Blank terms rejected; no unbounded sync search-results download on web.
 - [x] (2026-07-15) Started Milestone 4 with living ExecPlan [`customer_identity_web_writes.md`](customer_identity_web_writes.md): locked Customer aggregate root, `customers.version` pattern matching Policy, IdentityService-only Party/Account sync, and audited command shapes. Schema, commands, and web forms remain unchecked.
+- [x] (2026-07-15) Milestone 4 Increment 2: `customers.version` (Alembic `k7f8g9h0i1j2`), IdentityService `repair_customer_personal_name` / `add_customer_alternate_entity` with audit and stale-version checks, `CustomerDetail.version`, unit tests. Web forms and Bitrix remain open; Streamlit identity edits still ORM-in-view.
 - [ ] Complete the remaining Milestone 3 production gates: live MinIO/S3 recovery exercises and PostgreSQL soak before enabling asynchronous reports outside development mode.
-- [ ] Implement Wave 2 customer identity writes per [`customer_identity_web_writes.md`](customer_identity_web_writes.md) (`customers.version`, application commands, conflict-safe web forms), then Bitrix web surfaces.
+- [ ] Expose conflict-safe customer identity web forms per [`customer_identity_web_writes.md`](customer_identity_web_writes.md), then Bitrix web surfaces.
 - [ ] Complete Wave 3 Process Policies extraction/upload/review/save without weakening the active extraction hardening ExecPlans or protected accuracy gates.
 - [ ] Complete Wave 4 Create COI compose/preview/delivery and Gmail draft workflows using durable operations and authorized artifact access.
 - [ ] Complete Wave 5 administration, backup/restore, retention, job/artifact operations, production cutover evidence, and eventual Streamlit retirement.
@@ -157,6 +158,10 @@ After the migration, an approved operator can use the web application for the sa
 
 - Decision: Start Milestone 4 with a dedicated living ExecPlan for customer identity writes before any schema or HTTP mutation work; Bitrix web remains blocked until those commands exist.
   Rationale: Streamlit identity edits lack aggregate versioning; locking Customer-as-root, `customers.version`, and IdentityService sync rules prevents copying ORM-in-view commits into FastAPI routes.
+  Date/Author: 2026-07-15 / Cursor agent.
+
+- Decision: Ship Milestone 4 Increment 2 as schema plus IdentityService commands and unit tests without web forms; leave Streamlit ORM-in-view identity commits unchanged until HTMX forms call the new commands.
+  Rationale: Proves concurrency and audit before HTTP adapters; avoids a risky Streamlit refactor in the same slice as Alembic.
   Date/Author: 2026-07-15 / Cursor agent.
 
 ## Outcomes & Retrospective

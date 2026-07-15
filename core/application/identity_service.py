@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import cast
 
+from core.application.errors import (
+    ApplicationValidationError,
+    FieldError,
+    ResourceNotFoundError,
+    StaleVersionError,
+)
+from core.audit import AuditActor, AuditService
 from core.database import (
     Account,
     AccountPartyRole,
     Customer,
-    CustomerEntity,
     Party,
     PartyAlias,
     Policy,
@@ -17,6 +24,7 @@ from core.insured_entity import infer_entity_type_for_insured_name, is_organizat
 from core.customer_resolver import CustomerResolver
 
 DEFAULT_TENANT_ID = 1
+ALLOWED_ALTERNATE_ENTITY_TYPES = frozenset({"business", "dba", "maiden_name", "personal"})
 
 
 @dataclass
@@ -37,8 +45,10 @@ class AccountSummary:
 
 
 class IdentityService:
-    def __init__(self, session):
+    def __init__(self, session, actor: AuditActor | None = None):
         self.session = session
+        self.actor = actor
+        self.audit = AuditService(session)
 
     def sync_after_customer_link(
         self,
@@ -324,4 +334,104 @@ class IdentityService:
             entity_name,
             entity_type,
             source=source,
+        )
+
+    def repair_customer_personal_name(
+        self,
+        customer_id: int,
+        full_name: str,
+        expected_version: int,
+    ) -> Customer:
+        customer = self._require_customer(customer_id)
+        self._assert_expected_version(customer, expected_version)
+        clean_name = (full_name or "").strip()
+        if not clean_name:
+            raise ApplicationValidationError(
+                "Personal name is required.",
+                field_errors=(FieldError(field="full_name", message="Personal name is required."),),
+            )
+
+        customer.full_name = clean_name
+        customer.needs_real_name_entry = False
+        self.add_customer_entity(customer, clean_name, "personal", source="manual")
+        self._bump_customer_version(customer)
+        self._record_identity_audit(
+            "customer.personal_name_repaired",
+            customer=customer,
+            metadata={"full_name": clean_name},
+        )
+        self.session.flush()
+        return customer
+
+    def add_customer_alternate_entity(
+        self,
+        customer_id: int,
+        entity_name: str,
+        entity_type: str,
+        expected_version: int,
+    ) -> Customer:
+        customer = self._require_customer(customer_id)
+        self._assert_expected_version(customer, expected_version)
+        clean_name = (entity_name or "").strip()
+        clean_type = (entity_type or "").strip().lower()
+        if not clean_name:
+            raise ApplicationValidationError(
+                "Entity name is required.",
+                field_errors=(FieldError(field="entity_name", message="Entity name is required."),),
+            )
+        if clean_type not in ALLOWED_ALTERNATE_ENTITY_TYPES:
+            raise ApplicationValidationError(
+                "Unsupported entity type.",
+                field_errors=(
+                    FieldError(
+                        field="entity_type",
+                        message="Entity type must be one of: business, dba, maiden_name, personal.",
+                    ),
+                ),
+            )
+
+        self.add_customer_entity(customer, clean_name, clean_type, source="manual")
+        self._bump_customer_version(customer)
+        self._record_identity_audit(
+            "customer.alternate_entity_added",
+            customer=customer,
+            metadata={"entity_name": clean_name, "entity_type": clean_type},
+        )
+        self.session.flush()
+        return customer
+
+    def _require_customer(self, customer_id: int) -> Customer:
+        customer = self.session.query(Customer).filter(Customer.id == customer_id).one_or_none()
+        if customer is None:
+            raise ResourceNotFoundError("Customer not found.")
+        return customer
+
+    def _assert_expected_version(self, customer: Customer, expected_version: int) -> None:
+        current_version = cast(int, customer.version or 1)
+        if int(expected_version) != current_version:
+            raise StaleVersionError(
+                "This customer changed after you opened it. Reload and try again."
+            )
+
+    def _bump_customer_version(self, customer: Customer) -> None:
+        current_version = cast(int, customer.version or 1)
+        customer.version = current_version + 1
+
+    def _record_identity_audit(
+        self,
+        action: str,
+        *,
+        customer: Customer,
+        metadata: dict | None = None,
+        outcome: str = "success",
+    ) -> None:
+        self.audit.record(
+            action,
+            category="database",
+            outcome=outcome,
+            actor=self.actor,
+            object_type="customer",
+            object_id=customer.id,
+            metadata=metadata,
+            commit=False,
         )

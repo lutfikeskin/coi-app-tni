@@ -158,6 +158,7 @@ def test_customer_paging_is_deterministic_and_detail_is_detached(tmp_path):
     assert first.total_items == second.total_items == 2
     assert detail is not None
     assert detail.full_name == "Northwind Logistics"
+    assert detail.version == 1
     assert detail.account_name == "Northwind Account"
     assert detail.party_name == "Northwind Party"
     assert [entity.name for entity in detail.entities] == ["Northwind Transport"]

@@ -86,9 +86,9 @@ Do not deploy code that expects dropped columns before step 4 completes on produ
 
 **Alembic note (2026-07-02):** Six additive revisions landed after Phase 1 (`d2e3f4a5b6c7` party/account through `b6c7d8e9f0a1` external premium snapshots). SQLite deployments that already match head via `init_db()` column patches should run `scripts/stamp_alembic_head_if_current.py` before `alembic upgrade head` to avoid duplicate DDL. See [`docs/POSTGRES.md`](POSTGRES.md) and [`docs/execplans/enterprise_database_evolution.md`](execplans/enterprise_database_evolution.md).
 
-**Alembic note (2026-07-09):** Two additive revisions: `c9f0a1b2d3e4` (`extraction_runs`, `extracted_fields.extraction_run_id`) and `d0e1f2a3b4c5` (`api_usage` token breakdown columns; production Alembic head on `main`). The extraction-run migration detects a pre-created compatible table from `init_db()` and completes indexes/FKs safely — still run `scripts/stamp_alembic_head_if_current.py` on SQLite before `alembic upgrade head`. On the migration branch the stamp helper expects head `j6e7f8g9h0i1` (includes jobs/outbox/artifacts and web session tables). See [`docs/execplans/extraction_enterprise_hardening.md`](execplans/extraction_enterprise_hardening.md).
+**Alembic note (2026-07-09):** Two additive revisions: `c9f0a1b2d3e4` (`extraction_runs`, `extracted_fields.extraction_run_id`) and `d0e1f2a3b4c5` (`api_usage` token breakdown columns; production Alembic head on `main`). The extraction-run migration detects a pre-created compatible table from `init_db()` and completes indexes/FKs safely — still run `scripts/stamp_alembic_head_if_current.py` on SQLite before `alembic upgrade head`. On the migration branch the stamp helper expects head `k7f8g9h0i1j2` (includes jobs/outbox/artifacts, web session tables, and `customers.version`). See [`docs/execplans/extraction_enterprise_hardening.md`](execplans/extraction_enterprise_hardening.md).
 
-**Alembic note (2026-07-14, migration branch only):** Six additive revisions on `feat/htmx-jinja-migration`:
+**Alembic note (2026-07-14, migration branch only):** Seven additive revisions on `feat/htmx-jinja-migration`:
 
 1. `e1f2a3b4c5d6` — `policies.version` optimistic concurrency column (`Integer NOT NULL DEFAULT 1`)
 2. `f2a3b4c5d6e7` — `web_sessions` table (opaque server sessions with token hash, CSRF, idle/absolute expiry, rotation, revocation)
@@ -96,8 +96,9 @@ Do not deploy code that expects dropped columns before step 4 completes on produ
 4. `h4c5d6e7f8g9` — `oauth_states.app_user_id` and `oauth_states.web_session_id` FK columns (bind Gmail OAuth to authenticated session)
 5. `i5d6e7f8g9h0` — index on `policies.expiration_date`
 6. `j6e7f8g9h0i1` — `jobs`, `job_outbox`, `artifacts` tables
+7. `k7f8g9h0i1j2` — `customers.version` optimistic concurrency column (`Integer NOT NULL DEFAULT 1`)
 
-All are safe additive DDL. The stamp helper (`scripts/stamp_alembic_head_if_current.py`) expects Alembic head `j6e7f8g9h0i1` and includes `web_sessions`, `web_auth_attempts`, `jobs`, `job_outbox`, and `artifacts` in `ENTERPRISE_TABLES`.
+All are safe additive DDL. The stamp helper (`scripts/stamp_alembic_head_if_current.py`) expects Alembic head `k7f8g9h0i1j2` and includes `web_sessions`, `web_auth_attempts`, `jobs`, `job_outbox`, and `artifacts` in `ENTERPRISE_TABLES`.
 
 The migration script imports only `core/coverage_persistence` and `core/coverage_normalization` — it does not require Gemini or extraction dependencies. String limits such as `$1M`, `500K`, and **Included** coerce to integer columns or `limit_descriptor` via `coerce_limit_int`.
 
@@ -141,6 +142,8 @@ Commercial and personal insureds are bridged from the legacy `customers` table i
 | `account_party_roles` | Party roles on an account (named insured, owner, etc.) |
 
 Legacy `customers.party_id` and `customers.account_id` bridge to the new model. `policies.account_id` links policies to accounts. `IdentityService` (`core/application/identity_service.py`) dual-writes on extraction save via `policy_persistence._sync_identity_bridge()`.
+
+`customers.version` provides optimistic concurrency for web identity writes (personal-name repair and alternate-entity add), matching the `policies.version` pattern. Application commands are `IdentityService.repair_customer_personal_name` and `IdentityService.add_customer_alternate_entity`; Streamlit Database Customers still mutate ORM directly until web forms land.
 
 Backfill existing rows:
 
@@ -234,6 +237,10 @@ The HTMX migration adds server-side session and authentication state tables:
 ## Policy optimistic concurrency (migration branch)
 
 `policies.version` (`Integer NOT NULL DEFAULT 1`) enables optimistic concurrency on all web policy mutations. The web routes send the expected version in form data; the application layer increments it on commit and raises `StaleVersionError` on conflict. Streamlit views do not use this column.
+
+## Customer identity optimistic concurrency (migration branch)
+
+`customers.version` (`Integer NOT NULL DEFAULT 1`, Alembic `k7f8g9h0i1j2`) enables optimistic concurrency for identity write commands on `IdentityService` (`repair_customer_personal_name`, `add_customer_alternate_entity`). Audited actions are `customer.personal_name_repaired` and `customer.alternate_entity_added`. Web forms are not shipped yet; Streamlit Database Customers still mutates ORM rows directly without expected-version checks.
 
 ## Durable jobs, outbox, and artifact metadata
 

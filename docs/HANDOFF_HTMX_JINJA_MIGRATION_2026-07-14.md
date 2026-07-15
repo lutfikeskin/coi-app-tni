@@ -578,3 +578,32 @@ Docs-only; no code behavior change. Deterministic suite not re-run for this incr
 1. Implement `customers.version` + application commands + unit/contention tests per the identity ExecPlan.
 2. Wire read-only customer detail → conflict-safe edit forms (CSRF, expected_version, 409/422).
 3. Bitrix web only after identity commands exist; Docker soak when available for Milestone 3 production-async gates.
+
+---
+
+## 2026-07-15 — Milestone 4 increment 2 (identity commands)
+
+**Branch:** `feat/htmx-jinja-migration`
+
+### Completed
+
+1. Schema: Alembic `k7f8g9h0i1j2`, `Customer.version` + `version_id_col`, SQLite `init_db` guard, stamp head bump.
+2. Commands: `IdentityService.repair_customer_personal_name` / `add_customer_alternate_entity` with `StaleVersionError`, validation, audits `customer.personal_name_repaired` / `customer.alternate_entity_added` (`commit=False`).
+3. DTO: `CustomerDetail.version` populated from query.
+4. Tests: identity happy/stale/invalid/missing + customer detail version assertion + stamp head.
+
+### Explicitly not shipped
+
+- Web POST/HTMX identity forms
+- Streamlit refactor off ORM-in-view commits
+- Bitrix web / Docker soak / M3 Inc 5–8 commit
+
+### Verification
+
+`pytest tests/test_identity_service.py tests/test_stamp_alembic_head.py tests/test_customer_query.py -q` — 18 passed.
+
+### Resume next
+
+1. Wire customer detail → conflict-safe edit forms (CSRF, capability, expected_version, 409/422).
+2. Bitrix web only after forms use these commands.
+3. Docker soak when available for Milestone 3 production-async gates; commit M3 Inc 5–8 when asked.

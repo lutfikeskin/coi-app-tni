@@ -31,7 +31,7 @@ ENTERPRISE_TABLES = (
     "artifacts",
 )
 
-ALEMBIC_HEAD_REVISION = "j6e7f8g9h0i1"
+ALEMBIC_HEAD_REVISION = "k7f8g9h0i1j2"
 
 
 def schema_matches_head(engine) -> bool:
