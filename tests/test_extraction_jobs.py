@@ -536,3 +536,83 @@ def test_save_rejects_non_extractable(tmp_path):
 
     assert skipped.disposition == "discarded"
 
+
+def test_save_review_applies_policy_overrides(tmp_path):
+    engine = init_db(str(tmp_path / "extract-override.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="override-1")
+    _execute_with_payload(engine, store, job_uuid, _saveable_payload(policy_number="POL-OV-1"))
+
+    with UnitOfWork(engine) as uow:
+        result = ExtractionJobService(uow.session, store, actor=_actor()).save_review_for_job(
+            job_uuid,
+            idempotency_key="override-save",
+            policy_overrides={
+                "insured_name": "Edited Insured",
+                "policy_number": "POL-OV-EDIT",
+                "carrier_name": "Edited Carrier",
+            },
+        )
+        uow.commit()
+
+    assert result.success is True
+    assert result.disposition == "saved"
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.get(Policy, int(result.policy_id))
+        assert policy.insured_name == "Edited Insured"
+        assert policy.policy_number == "POL-OV-EDIT"
+        assert policy.carrier_name == "Edited Carrier"
+
+
+def test_save_review_rejects_unknown_override_keys(tmp_path):
+    engine = init_db(str(tmp_path / "extract-unknown-ov.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="unknown-ov")
+    _execute_with_payload(engine, store, job_uuid, _saveable_payload(policy_number="POL-UNK-1"))
+
+    with UnitOfWork(engine) as uow:
+        with pytest.raises(ApplicationValidationError, match="not editable"):
+            ExtractionJobService(uow.session, store, actor=_actor()).save_review_for_job(
+                job_uuid,
+                idempotency_key="bad-ov",
+                policy_overrides={"insured_name": "Ok", "secret_field": "nope"},
+            )
+
+
+def test_save_review_identical_overrides_still_noop(tmp_path):
+    engine = init_db(str(tmp_path / "extract-ov-noop.db"))
+    store = InMemoryArtifactStore()
+    payload = _saveable_payload(policy_number="POL-OV-NOOP")
+    job1, _ = _seed_user_and_job(engine, store, idempotency_key="ov-noop-1")
+    _execute_with_payload(engine, store, job1, payload)
+    with UnitOfWork(engine) as uow:
+        first = ExtractionJobService(uow.session, store, actor=_actor()).save_review_for_job(
+            job1, idempotency_key="ov-noop-save-1"
+        )
+        uow.commit()
+    policy_id = int(first.policy_id)
+
+    with UnitOfWork(engine) as uow:
+        history_before = uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count()
+
+    job2, _ = _seed_user_and_job(engine, store, idempotency_key="ov-noop-2")
+    _execute_with_payload(engine, store, job2, payload)
+    with UnitOfWork(engine) as uow:
+        job = JobOperationsService(uow.session).get(job2)
+        run_id = int(job.result_summary_json["extraction_run_id"])
+        second = ExtractionJobService(uow.session, store, actor=_actor()).save_review_for_job(
+            job2,
+            idempotency_key="ov-noop-save-2",
+            policy_overrides={
+                "insured_name": "Ada Lovelace",
+                "policy_number": "POL-OV-NOOP",
+                "carrier_name": "Example Mutual",
+            },
+        )
+        uow.commit()
+
+    assert second.disposition == "noop_acknowledged"
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == history_before
+        assert uow.session.query(ExtractedField).filter_by(extraction_run_id=run_id).count() == 0
+

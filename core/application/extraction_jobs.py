@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
 from datetime import datetime, timedelta
-from typing import Callable
+from typing import Callable, Mapping
 from uuid import uuid4
 
 from core.application.artifact_storage import ArtifactStore
@@ -29,7 +30,11 @@ from core.application.errors import (
     ResourceNotFoundError,
     UnsupportedMediaError,
 )
-from core.application.extraction_review import build_extraction_review_read
+from core.application.extraction_review import (
+    apply_policy_overrides,
+    build_extraction_review_read,
+    normalize_policy_overrides,
+)
 from core.application.job_operations import JobIdempotencyConflictError, JobOperationsService
 from core.application.malware_scan import (
     MalwareScanner,
@@ -312,6 +317,7 @@ class ExtractionJobService:
         job_uuid: str,
         *,
         idempotency_key: str,
+        policy_overrides: Mapping[str, object] | None = None,
     ) -> ReviewDispositionResult:
         key = self._require_idempotency_key(idempotency_key)
         job = self._require_succeeded_job(job_uuid)
@@ -324,18 +330,21 @@ class ExtractionJobService:
             raise ApplicationValidationError(
                 loaded[1] if loaded else "This job has no durable review snapshot.",
             )
-        payload = dict(loaded[0])
-        if payload.get("extractable") is False:
+        artifact = dict(loaded[0])
+        if artifact.get("extractable") is False:
             raise ApplicationValidationError(
                 "This document is not extractable. Discard it instead of saving.",
                 field_errors=(FieldError("extractable", "Save is not available."),),
             )
-        payload = self._inject_run_identity(job, payload)
+        artifact = self._inject_run_identity(job, artifact)
+        original = copy.deepcopy(artifact)
+        overrides = normalize_policy_overrides(policy_overrides)
+        reviewed = apply_policy_overrides(artifact, overrides) if overrides else copy.deepcopy(artifact)
         review = PolicyReviewService(self.session, actor=self.actor)
-        preview = review.preview(payload)
+        preview = review.preview(reviewed)
         result = review.save_reviewed(
-            payload,
-            original_extraction_result=payload,
+            reviewed,
+            original_extraction_result=original,
             has_existing_policy=preview.has_existing_policy,
         )
         if not result.success:
@@ -354,7 +363,7 @@ class ExtractionJobService:
 
         policy_id = self._resolve_policy_id_after_save(
             job,
-            payload,
+            reviewed,
             preview=preview,
             disposition=disposition,
         )

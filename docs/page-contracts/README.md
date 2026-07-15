@@ -29,7 +29,7 @@ Server-side authorization is mandatory even when navigation hides an unavailable
 | PC-00 | [Authentication and access](pages/00-authentication-access.md) | Public/pending/operator/admin | 0 | Approved |
 | PC-01 | [Application shell and navigation](pages/01-app-shell-navigation.md) | Operator/admin | 0 | Approved |
 | PC-02 | [Dashboard](pages/02-dashboard.md) | Operator/admin | 1 | Approved |
-| PC-03 | [Process Policies](pages/03-process-policies.md) | Operator/admin + extraction API | 3 | Approved (history + upload/job + review + as-extracted save/skip progressed; editable drafts not Implemented) |
+| PC-03 | [Process Policies](pages/03-process-policies.md) | Operator/admin + extraction API | 3 | Approved (history + upload/job + review + scalar edit/save/skip progressed; collections/PDF.js not Implemented) |
 | PC-04 | [Database](pages/04-database.md) | Operator/admin | 1-2 | Approved |
 | PC-05 | [Create COI](pages/05-create-coi.md) | Operator/admin | 4 | Approved |
 | PC-06 | [Bitrix Premiums](pages/06-bitrix-premiums.md) | Admin | 2 | Approved |
@@ -43,7 +43,7 @@ Server-side authorization is mandatory even when navigation hides an unavailable
 |---|---|---|---:|---|
 | FC-01 | [Policy search and selection](flows/01-policy-search-selection.md) | Dashboard, Database, Create COI, Process Policies | 1 | Approved |
 | FC-02 | [Policy edit, history, and deletion](flows/02-policy-edit-history-deletion.md) | Database, Dashboard | 2 | Approved |
-| FC-03 | [Extraction upload, review, and save](flows/03-extraction-upload-review-save.md) | Process Policies | 3 | Approved (upload/job + review + as-extracted save/skip progressed; editable drafts not Implemented) |
+| FC-03 | [Extraction upload, review, and save](flows/03-extraction-upload-review-save.md) | Process Policies | 3 | Approved (upload/job + review + scalar edit/save/skip progressed; collections/durable drafts not Implemented) |
 | FC-04 | [COI compose, preview, and delivery](flows/04-coi-compose-preview-delivery.md) | Create COI | 4 | Approved |
 | FC-05 | [Gmail connection](flows/05-gmail-connection.md) | Shell, Create COI | 0/4 | Approved |
 | FC-06 | [Backup and restore](flows/06-backup-restore.md) | Admin Settings | 5 | Approved |

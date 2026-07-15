@@ -14,6 +14,15 @@ class ExtractionReviewField:
 
 
 @dataclass(frozen=True)
+class ExtractionReviewEditableField:
+    name: str
+    label: str
+    input_type: str
+    value: str
+    error: str = ""
+
+
+@dataclass(frozen=True)
 class ExtractionReviewRow:
     cells: Mapping[str, str] = field(default_factory=dict)
 
@@ -42,6 +51,7 @@ class ExtractionReviewRead:
     extractable: bool | None
     classification_summary: str
     policy_fields: tuple[ExtractionReviewField, ...] = ()
+    editable_policy_fields: tuple[ExtractionReviewEditableField, ...] = ()
     coverages: tuple[ExtractionReviewRow, ...] = ()
     vehicles: tuple[ExtractionReviewRow, ...] = ()
     drivers: tuple[ExtractionReviewRow, ...] = ()

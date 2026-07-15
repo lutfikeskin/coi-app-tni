@@ -40,31 +40,6 @@
     <div><dt>Classification</dt><dd>{{ review.classification_summary }}</dd></div>
   </dl>
 
-  <section class="record-section sticky-actions" aria-label="Review actions">
-    <div class="section-heading"><h3>Actions</h3></div>
-    <div class="button-row">
-      {% if review.can_save %}
-      <form method="post" action="{{ review.save_action }}">
-        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-        <input type="hidden" name="idempotency_key" value="{{ review.save_idempotency_key }}">
-        <button type="submit" class="primary-button">Confirm &amp; Save</button>
-      </form>
-      {% endif %}
-      {% if review.can_skip %}
-      <form method="post" action="{{ review.skip_action }}">
-        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-        <input type="hidden" name="idempotency_key" value="{{ review.skip_idempotency_key }}">
-        <button type="submit" class="secondary-button">Discard</button>
-      </form>
-      {% endif %}
-    </div>
-    {% if not review.can_save and not review.can_skip and not review.disposition_label %}
-    <p class="section-empty">No review actions are available for this job.</p>
-    {% elif not review.can_save and review.can_skip and review.extractable_label == "No" %}
-    <p class="section-empty">This document is not extractable. Discard it to leave the queue.</p>
-    {% endif %}
-  </section>
-
   <section class="record-section">
     <div class="section-heading"><h3>Duplicate preview</h3></div>
     <dl class="record-grid">
@@ -78,6 +53,48 @@
     {% endif %}
   </section>
 
+  {% if review.can_save %}
+  <form
+    method="post"
+    action="{{ review.save_action }}"
+    class="review-save-form"
+    data-dirty-leave
+    data-dirty-leave-message="You have unsaved review edits. Leave without saving?"
+  >
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="idempotency_key" value="{{ review.save_idempotency_key }}">
+
+    <section class="record-section" aria-labelledby="review-policy-fields-heading">
+      <div class="section-heading"><h3 id="review-policy-fields-heading">Policy fields</h3></div>
+      {% if review.editable_policy_fields %}
+      <div class="policy-editor">
+        {% for field in review.editable_policy_fields %}
+        <label class="{% if field.error %}has-error{% endif %}">
+          {{ field.label }}
+          <input
+            type="{{ field.input_type }}"
+            name="{{ field.name }}"
+            value="{{ field.value }}"
+            {% if field.name == 'insured_name' %}required{% endif %}
+            {% if field.error %}aria-describedby="error-{{ field.name }}"{% endif %}
+          >
+          {% if field.error %}<span class="field-error" id="error-{{ field.name }}" role="alert">{{ field.error }}</span>{% endif %}
+        </label>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="section-empty">No editable policy scalars in this snapshot.</p>
+      {% endif %}
+    </section>
+
+    <section class="record-section sticky-actions" aria-label="Review actions">
+      <div class="section-heading"><h3>Actions</h3></div>
+      <div class="button-row">
+        <button type="submit" class="primary-button">Confirm &amp; Save</button>
+      </div>
+    </section>
+  </form>
+  {% else %}
   <section class="record-section">
     <div class="section-heading"><h3>Policy fields</h3></div>
     {% if review.policy_fields %}
@@ -93,6 +110,24 @@
     <p class="section-empty">No policy scalars in this snapshot.</p>
     {% endif %}
   </section>
+  {% endif %}
+
+  {% if review.can_skip %}
+  <section class="record-section sticky-actions" aria-label="Discard review">
+    <div class="button-row">
+      <form method="post" action="{{ review.skip_action }}" data-dirty-leave-guard>
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="hidden" name="idempotency_key" value="{{ review.skip_idempotency_key }}">
+        <button type="submit" class="secondary-button">Discard</button>
+      </form>
+    </div>
+    {% if not review.can_save and review.extractable_label == "No" %}
+    <p class="section-empty">This document is not extractable. Discard it to leave the queue.</p>
+    {% endif %}
+  </section>
+  {% elif not review.can_save and not review.disposition_label %}
+  <p class="section-empty">No review actions are available for this job.</p>
+  {% endif %}
 
   {% set table = review.coverage_table %}
   {% include "fragments/process_policies_review_table.html" %}

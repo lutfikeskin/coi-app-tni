@@ -12,7 +12,7 @@ from core.application.artifact_storage import InMemoryArtifactStore
 from core.application.extraction_jobs import ExtractionJobService
 from core.application.web_sessions import WebSessionService
 from core.audit import AuditActor
-from core.database import AppUser, ExtractionRun, init_db
+from core.database import AppUser, ExtractionRun, Policy, init_db
 from core.platform.unit_of_work import UnitOfWork
 from web.app import create_app
 from web.security.rate_limit import MemoryRateLimiter
@@ -308,6 +308,8 @@ def test_save_and_skip_review_actions(monkeypatch, tmp_path):
         review = client.get(f"{job_path}/review")
         assert review.status_code == 200
         assert "Confirm &amp; Save" in review.text or "Confirm & Save" in review.text
+        assert 'data-dirty-leave' in review.text
+        assert 'name="insured_name"' in review.text
         save_csrf, save_idem = _csrf_and_idempotency(review.text)
         assert save_idem
 
@@ -320,7 +322,13 @@ def test_save_and_skip_review_actions(monkeypatch, tmp_path):
 
         saved = client.post(
             f"{job_path}/save",
-            data={"_csrf": session.csrf_token, "idempotency_key": save_idem},
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": save_idem,
+                "insured_name": "Ada Lovelace",
+                "policy_number": "WEB-SAVE-1",
+                "carrier_name": "Example Mutual",
+            },
             headers={"X-CSRF-Token": session.csrf_token},
             follow_redirects=False,
         )
@@ -529,3 +537,117 @@ def test_htmx_fragments_for_list_and_detail(monkeypatch, tmp_path):
     assert detail_frag.status_code == 200
     assert 'id="process-policies-run-detail"' in detail_frag.text
     assert "Authenticated workspace" not in detail_frag.text
+
+
+def test_save_with_edited_scalars_persists_overrides(monkeypatch, tmp_path):
+    db_path = tmp_path / "process-edit-save.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+
+    def _patched(self, file_bytes, api_key, status_callback=None, force_refresh=False,
+                 user_policy_type=None, correlation_id=None):
+        sha = hashlib.sha256(file_bytes).hexdigest()
+        run = ExtractionRun(
+            correlation_id=correlation_id or "extract-edit",
+            document_sha256=sha,
+            status="succeeded",
+            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            steps_json=[],
+        )
+        self.session.add(run)
+        self.session.flush()
+        return (
+            {
+                "document_type": "policy",
+                "classification": {
+                    "policy_type": "commercial_auto",
+                    "document_type": "policy_declaration",
+                },
+                "policy": {
+                    "insured_name": "Original Name",
+                    "policy_number": "WEB-EDIT-1",
+                    "carrier_name": "Original Carrier",
+                    "effective_date": "2026-01-01",
+                    "expiration_date": "2027-01-01",
+                },
+                "coverages": [{"coverage_type": "AL", "limit_amount": 1000000}],
+                "vehicles": [],
+                "drivers": [],
+                "_extraction_run_id": int(run.id),
+                "_source_document_sha256": sha,
+                "raw_model": "SECRET_MODEL_TEXT",
+            },
+            {"source": "test"},
+            None,
+        )
+
+    monkeypatch.setattr(
+        "core.extraction_service.ExtractionService.process_pdf",
+        _patched,
+    )
+    settings = _settings(extraction_jobs_inline_enabled=True)
+    engine = init_db(str(db_path))
+    session = _session(engine, role="user", email="operator@example.com")
+    pdf = _blank_pdf()
+
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get("/policies/process")
+        _, idem = _csrf_and_idempotency(page.text)
+        upload = client.post(
+            "/policies/process/uploads",
+            data={"_csrf": session.csrf_token, "idempotency_key": idem},
+            files={"file": ("policy.pdf", pdf, "application/pdf")},
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        job_path = upload.headers["location"]
+        review = client.get(f"{job_path}/review")
+        assert 'data-dirty-leave' in review.text
+        assert 'name="insured_name"' in review.text
+        _, save_idem = _csrf_and_idempotency(review.text)
+        saved = client.post(
+            f"{job_path}/save",
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": save_idem,
+                "insured_name": "Edited Web Name",
+                "policy_number": "WEB-EDIT-1",
+                "carrier_name": "Edited Web Carrier",
+                "not_allowed_field": "should-fail",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert saved.status_code in {400, 422}
+
+        saved_ok = client.post(
+            f"{job_path}/save",
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": save_idem,
+                "insured_name": "Edited Web Name",
+                "business_name": "",
+                "policy_number": "WEB-EDIT-1",
+                "carrier_name": "Edited Web Carrier",
+                "underwriter_name": "",
+                "naic_number": "",
+                "effective_date": "2026-01-01",
+                "expiration_date": "2027-01-01",
+                "premium": "",
+                "insured_address": "",
+                "insured_city": "",
+                "insured_state_code": "",
+                "insured_zip": "",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert saved_ok.status_code == 303
+        assert "saved=1" in saved_ok.headers["location"]
+
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.query(Policy).filter_by(policy_number="WEB-EDIT-1").one()
+        assert policy.insured_name == "Edited Web Name"
+        assert policy.carrier_name == "Edited Web Carrier"

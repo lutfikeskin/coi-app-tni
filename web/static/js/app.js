@@ -156,4 +156,80 @@
     const announcement = document.querySelector('.global-status');
     if (announcement) announcement.textContent = 'The page could not be refreshed. Your search options are unchanged.';
   });
+
+  const serializeForm = (form) => {
+    const data = new FormData(form);
+    const parts = [];
+    for (const [key, value] of data.entries()) {
+      if (key === '_csrf' || key === 'idempotency_key') continue;
+      parts.push(`${key}=${String(value)}`);
+    }
+    parts.sort();
+    return parts.join('&');
+  };
+
+  const dirtyLeaveForms = () => [...document.querySelectorAll('form[data-dirty-leave]')];
+
+  const markDirtyLeaveBaselines = () => {
+    dirtyLeaveForms().forEach((form) => {
+      form.dataset.dirtyBaseline = serializeForm(form);
+      form.dataset.dirty = '0';
+    });
+  };
+
+  const isDirtyLeaveForm = (form) => {
+    if (!(form instanceof HTMLFormElement) || !form.hasAttribute('data-dirty-leave')) return false;
+    const baseline = form.dataset.dirtyBaseline || '';
+    return serializeForm(form) !== baseline;
+  };
+
+  const anyDirtyLeave = () => dirtyLeaveForms().some((form) => isDirtyLeaveForm(form));
+
+  const dirtyLeaveMessage = () => {
+    const form = dirtyLeaveForms().find((item) => isDirtyLeaveForm(item));
+    return form?.dataset.dirtyLeaveMessage
+      || 'You have unsaved changes. Leave without saving?';
+  };
+
+  markDirtyLeaveBaselines();
+  document.body.addEventListener('htmx:afterSwap', () => {
+    markDirtyLeaveBaselines();
+  });
+
+  document.body.addEventListener('input', (event) => {
+    const form = event.target?.closest?.('form[data-dirty-leave]');
+    if (!(form instanceof HTMLFormElement)) return;
+    form.dataset.dirty = isDirtyLeaveForm(form) ? '1' : '0';
+  });
+  document.body.addEventListener('change', (event) => {
+    const form = event.target?.closest?.('form[data-dirty-leave]');
+    if (!(form instanceof HTMLFormElement)) return;
+    form.dataset.dirty = isDirtyLeaveForm(form) ? '1' : '0';
+  });
+
+  window.addEventListener('beforeunload', (event) => {
+    if (!anyDirtyLeave()) return;
+    event.preventDefault();
+    event.returnValue = '';
+  });
+
+  document.body.addEventListener('submit', (event) => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement)) return;
+    if (form.hasAttribute('data-dirty-leave')) {
+      form.dataset.dirty = '0';
+      form.dataset.dirtyBaseline = serializeForm(form);
+      return;
+    }
+    if (!form.hasAttribute('data-dirty-leave-guard')) return;
+    if (!anyDirtyLeave()) return;
+    const confirmed = window.confirm(dirtyLeaveMessage());
+    if (!confirmed) {
+      event.preventDefault();
+      return;
+    }
+    dirtyLeaveForms().forEach((dirtyForm) => {
+      dirtyForm.dataset.dirty = '0';
+    });
+  });
 })();

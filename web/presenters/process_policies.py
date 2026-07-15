@@ -113,6 +113,15 @@ class ProcessPoliciesReviewFieldView:
 
 
 @dataclass(frozen=True)
+class ProcessPoliciesReviewEditableFieldView:
+    name: str
+    label: str
+    input_type: str
+    value: str
+    error: str
+
+
+@dataclass(frozen=True)
 class ProcessPoliciesReviewTableView:
     title: str
     headers: tuple[str, ...]
@@ -133,6 +142,7 @@ class ProcessPoliciesReviewView:
     extractable_label: str
     classification_summary: str
     policy_fields: tuple[ProcessPoliciesReviewFieldView, ...]
+    editable_policy_fields: tuple[ProcessPoliciesReviewEditableFieldView, ...]
     coverage_table: ProcessPoliciesReviewTableView
     vehicle_table: ProcessPoliciesReviewTableView
     driver_table: ProcessPoliciesReviewTableView
@@ -251,8 +261,8 @@ def present_process_policies_list(
         ),
         empty=result.total_items == 0,
         migration_note=(
-            "As-extracted Confirm & Save and Discard are available on the job review page. "
-            "Field-level edits, relationships, and PDF preview remain in Streamlit."
+            "Overview scalar edits, Confirm & Save, and Discard are available on the job "
+            "review page. Inventory collections, relationships, and PDF preview remain in Streamlit."
         ),
         upload=upload,
     )
@@ -379,7 +389,7 @@ def present_process_policies_review(
     disposition_message = ""
     if disposition == "saved":
         disposition_label = "Saved"
-        disposition_message = "As-extracted policy save completed."
+        disposition_message = "Policy save completed."
     elif disposition == "noop_acknowledged":
         disposition_label = "No-op match"
         disposition_message = (
@@ -410,6 +420,16 @@ def present_process_policies_review(
                 confidence=field.confidence or "—",
             )
             for field in review.policy_fields
+        ),
+        editable_policy_fields=tuple(
+            ProcessPoliciesReviewEditableFieldView(
+                name=field.name,
+                label=field.label,
+                input_type=field.input_type,
+                value=field.value,
+                error=field.error,
+            )
+            for field in review.editable_policy_fields
         ),
         coverage_table=_table_from_rows(
             title="Coverages",
@@ -457,8 +477,9 @@ def present_process_policies_review(
         job_href=f"/policies/process/jobs/{review.job_uuid}",
         back_href="/policies/process",
         note=(
-            "Confirm & Save persists the durable extraction snapshot as-is. "
-            "Field-level edits remain in Streamlit until a later increment."
+            "Edit overview scalars below, then Confirm & Save. "
+            "Unsaved edits warn on leave; refresh discards them. "
+            "Inventory collections and relationships remain in Streamlit."
         ),
         can_save=review.can_save,
         can_skip=review.can_skip,

@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from typing import Any, Mapping
 
 from core.application.dto.extraction_review import (
     ExtractionReviewDuplicateSummary,
+    ExtractionReviewEditableField,
     ExtractionReviewField,
     ExtractionReviewRead,
     ExtractionReviewRow,
 )
+from core.application.errors import ApplicationValidationError, FieldError
 from core.application.policy_review import PolicyReviewPreview
 
 _STRIP_PAYLOAD_KEYS = frozenset(
@@ -41,10 +44,32 @@ _POLICY_FIELD_KEYS = (
     ("mailing_address", "Mailing address"),
 )
 
+# Wave 3 Inc 5: overview scalars editable on web review (collections stay Streamlit).
+REVIEW_POLICY_OVERRIDE_FIELDS: tuple[tuple[str, str, str], ...] = (
+    ("insured_name", "Insured name", "text"),
+    ("business_name", "Business name", "text"),
+    ("policy_number", "Policy number", "text"),
+    ("carrier_name", "Carrier", "text"),
+    ("underwriter_name", "Underwriter", "text"),
+    ("naic_number", "NAIC number", "text"),
+    ("effective_date", "Effective date", "date"),
+    ("expiration_date", "Expiration date", "date"),
+    ("premium", "Premium", "text"),
+    ("insured_address", "Insured address", "text"),
+    ("insured_city", "City", "text"),
+    ("insured_state_code", "State code", "text"),
+    ("insured_zip", "ZIP code", "text"),
+)
+
+ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS = frozenset(
+    key for key, _label, _input_type in REVIEW_POLICY_OVERRIDE_FIELDS
+)
+
 _MAX_COLLECTION_ROWS = 40
 _MAX_EVIDENCE_FIELDS = 40
 _MAX_EVIDENCE_CHARS = 160
 _MAX_REPAIR_NOTES = 20
+_MAX_OVERRIDE_CHARS = 500
 
 
 def sanitize_extraction_payload(data: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -61,6 +86,60 @@ def sanitize_extraction_payload(data: Mapping[str, Any] | None) -> dict[str, Any
             continue
         cleaned[key] = value
     return cleaned
+
+
+def normalize_policy_overrides(
+    overrides: Mapping[str, Any] | None,
+) -> dict[str, str]:
+    """Validate and normalize form overrides; reject unknown keys."""
+    if not overrides:
+        return {}
+    unknown = sorted(str(key) for key in overrides if str(key) not in ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS)
+    if unknown:
+        raise ApplicationValidationError(
+            "One or more review fields are not editable.",
+            field_errors=tuple(
+                FieldError(name, "This field cannot be edited on web review.")
+                for name in unknown
+            ),
+        )
+    cleaned: dict[str, str] = {}
+    for key, _label, _input_type in REVIEW_POLICY_OVERRIDE_FIELDS:
+        if key not in overrides:
+            continue
+        raw = overrides.get(key)
+        if raw is None:
+            text = ""
+        else:
+            text = str(raw).strip()
+        if len(text) > _MAX_OVERRIDE_CHARS:
+            raise ApplicationValidationError(
+                "A review field is too long.",
+                field_errors=(FieldError(key, f"Limit is {_MAX_OVERRIDE_CHARS} characters."),),
+            )
+        cleaned[key] = text
+    return cleaned
+
+
+def apply_policy_overrides(
+    payload: Mapping[str, Any],
+    overrides: Mapping[str, str],
+) -> dict[str, Any]:
+    """Return a deep copy of payload with overview scalars merged into policy{}."""
+    merged = copy.deepcopy(dict(payload))
+    if not overrides:
+        return merged
+    policy = merged.get("policy")
+    if not isinstance(policy, dict):
+        policy = {}
+        merged["policy"] = policy
+    for key, value in overrides.items():
+        policy[key] = value
+        if key == "naic_number":
+            # Keep legacy alias in sync when present in extraction payloads.
+            if "naic" in policy or value:
+                policy["naic"] = value
+    return merged
 
 
 def _fmt_value(value: Any) -> str:
@@ -84,6 +163,36 @@ def _fmt_value(value: Any) -> str:
     if len(text) > 500:
         return text[:499] + "…"
     return text
+
+
+def _raw_policy_value(policy: Mapping[str, Any], key: str) -> str:
+    value = policy.get(key)
+    if (value is None or value == "") and key == "naic_number":
+        value = policy.get("naic")
+    if value is None:
+        return ""
+    return str(value).strip()
+
+
+def _editable_policy_fields(
+    data: Mapping[str, Any],
+    *,
+    can_edit: bool,
+) -> tuple[ExtractionReviewEditableField, ...]:
+    if not can_edit:
+        return ()
+    policy = data.get("policy") if isinstance(data.get("policy"), dict) else {}
+    rows: list[ExtractionReviewEditableField] = []
+    for key, label, input_type in REVIEW_POLICY_OVERRIDE_FIELDS:
+        rows.append(
+            ExtractionReviewEditableField(
+                name=key,
+                label=label,
+                input_type=input_type,
+                value=_raw_policy_value(policy, key),
+            )
+        )
+    return tuple(rows)
 
 
 def _confidence_map(data: dict[str, Any], policy: dict[str, Any]) -> dict[str, Any]:
@@ -350,6 +459,7 @@ def build_extraction_review_read(
         extractable=extractable,
         classification_summary=_classification_summary(cleaned),
         policy_fields=_policy_fields(cleaned),
+        editable_policy_fields=_editable_policy_fields(cleaned, can_edit=can_save),
         coverages=coverages,
         vehicles=vehicles,
         drivers=drivers,

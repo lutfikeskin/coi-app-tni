@@ -820,3 +820,28 @@ Docs-only; no code behavior change. Deterministic suite not re-run for this incr
 
 1. Wave 3 Increment 5: editable review draft fields + dirty-leave (still no PDF.js by default).
 2. Compose soak when Docker is available.
+
+## 2026-07-15 — Wave 3 Increment 5 (editable scalars + dirty-leave)
+
+**Branch:** `feat/htmx-jinja-migration`
+
+### Completed
+
+1. Overview policy scalars editable on `/policies/process/jobs/{uuid}/review` (insured/business/policy/carrier/underwriter/NAIC/dates/premium/address).
+2. `save_review_for_job(..., policy_overrides=)` merges form onto artifact copy; `original_extraction_result` stays the durable artifact for human-correction provenance; empty/identical overrides keep Inc 4 as-extracted/noop behavior.
+3. Narrow dirty-leave in `web/static/js/app.js` (`data-dirty-leave` / Discard guard); form-bound only — refresh loses unsaved edits.
+4. Unknown override keys rejected; collections/relationships/PDF.js still Streamlit.
+
+### Verification
+
+`pytest tests/test_extraction_jobs.py tests/test_web_process_policies.py tests/test_report_jobs.py -q` — 47 passed.
+
+### Still deferred
+
+- Inventory collection editors, durable owner-scoped review drafts, relationships/endorsement/manual entry, PDF.js, multi-file, cancel/retry
+- PC-03 / FC-03 remain Approved (scalar edit progressed; full FC-03 not Implemented)
+
+### Resume next
+
+1. Wave 3 Increment 6: collection editors (vehicles/drivers/coverages/interests) **or** durable server draft if refresh survival is prioritized first.
+2. Compose soak when Docker is available.

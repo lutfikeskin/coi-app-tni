@@ -17,6 +17,7 @@ from core.application.errors import (
     ResourceNotFoundError,
     UnsupportedMediaError,
 )
+from core.application.extraction_review import ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS
 from core.application.job_operations import JobIdempotencyConflictError
 from core.application.pdf_upload import validate_pdf_magic_and_type
 from web.presenters.process_policies import (
@@ -31,6 +32,31 @@ from web.security.authorization import require_http_capability
 
 router = APIRouter(tags=["process-policies"])
 templates = Jinja2Templates(directory="web/templates")
+
+
+def _policy_overrides_from_form(form) -> dict[str, str]:
+    """Collect editable policy scalars; reject unexpected field names."""
+    reserved = {"_csrf", "idempotency_key"}
+    overrides: dict[str, str] = {}
+    unknown: list[str] = []
+    for key in form.keys():
+        name = str(key)
+        if name in reserved:
+            continue
+        if name not in ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS:
+            unknown.append(name)
+            continue
+        raw = form.get(name)
+        overrides[name] = "" if raw is None else str(raw)
+    if unknown:
+        raise ApplicationValidationError(
+            "One or more review fields are not editable.",
+            field_errors=tuple(
+                FieldError(name, "This field cannot be edited on web review.")
+                for name in sorted(set(unknown))
+            ),
+        )
+    return overrides
 
 
 def _review_page(
@@ -255,16 +281,27 @@ def process_policies_job_review(
 
 
 @router.post("/policies/process/jobs/{job_uuid}/save")
-def process_policies_job_save(
+async def process_policies_job_save(
     job_uuid: str,
     request: Request,
-    idempotency_key: str = Form(...),
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
+    form = await request.form()
+    idempotency_key = str(form.get("idempotency_key") or "").strip()
+    if not idempotency_key:
+        raise ApplicationValidationError(
+            "A valid idempotency key is required.",
+            field_errors=(FieldError("idempotency_key", "Required."),),
+        )
+    overrides = _policy_overrides_from_form(form)
     with request.app.state.runtime.unit_of_work() as uow:
         result = request.app.state.runtime.extraction_jobs(
             uow.session, actor=context.actor
-        ).save_review_for_job(job_uuid, idempotency_key=idempotency_key)
+        ).save_review_for_job(
+            job_uuid,
+            idempotency_key=idempotency_key,
+            policy_overrides=overrides or None,
+        )
         uow.commit()
     if result.disposition == "noop_acknowledged":
         return RedirectResponse(
