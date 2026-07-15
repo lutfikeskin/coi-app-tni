@@ -661,8 +661,8 @@ Docs-only; no code behavior change. Deterministic suite not re-run for this incr
 
 ### Resume next
 
-1. Bitrix web preview/export/confirm-apply.
-2. Docker soak when available for Milestone 3 production-async gates; commit M3 Inc 5–8 when asked.
+1. Wave 3 Process Policies extraction/upload/review/save.
+2. Docker soak when available for Milestone 3 production-async gates.
 
 ---
 
@@ -681,7 +681,8 @@ Docs-only; no code behavior change. Deterministic suite not re-run for this incr
 
 - Session webhook paste on web
 - Durable preview snapshot / pagination
-- Milestone 3 Inc 5–8 commit / Docker soak
+- ~~Milestone 3 Inc 5–8 commit~~ (landed separately; see section below)
+- Docker soak / production-async enablement
 
 ### Verification
 
@@ -689,5 +690,31 @@ Docs-only; no code behavior change. Deterministic suite not re-run for this incr
 
 ### Resume next
 
-1. Wave 3 Process Policies extraction/upload/review, or Docker soak / commit M3 Inc 5–8 when asked.
-2. PC-06 durable preview ids and large-preview pagination when prioritized.
+1. Wave 3 Process Policies extraction/upload/review/save.
+2. Docker soak when available for Milestone 3 production-async gates.
+
+---
+
+## 2026-07-15 — Milestone 3 Increments 5–8 committed
+
+**Branch:** `feat/htmx-jinja-migration`
+
+### Completed (landed in git)
+
+1. Cooperative cancel + authorized retry for report jobs; stale-cancelling finalization.
+2. Flag-gated job types: `database.customer_directory`, `database.full_policy_database`, `database.search_results_all` with estimate/create/status/download UX.
+3. `scripts/soak_job_infra.py` and RUNBOOK notes for compose Postgres/MinIO drills.
+
+### Verification
+
+`pytest tests/test_report_jobs.py tests/test_database_reports.py tests/test_web_database.py -q` — 64 passed.
+
+### Still deferred
+
+- Live MinIO/Postgres recovery soak when Docker/compose is available
+- Enabling async reports outside explicit development flags
+
+### Resume next
+
+1. Wave 3 Process Policies extraction/upload/review/save.
+2. `docker compose -f deploy/docker-compose.yml up -d` then `python scripts/soak_job_infra.py --all` when Docker is available.

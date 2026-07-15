@@ -79,3 +79,135 @@ class DatabaseReportFile:
     report_format: str
     scope: str
     policy_count: int
+
+
+@dataclass(frozen=True)
+class CustomerDirectoryReportRequest:
+    report_format: str = "xlsx"
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "report_format", self.report_format.strip().lower())
+        if self.report_format not in REPORT_FORMATS:
+            raise ValueError("Report format must be csv or xlsx.")
+
+
+@dataclass(frozen=True)
+class CustomerDirectoryReportEstimate:
+    row_count: int
+    row_limit: int
+
+    @property
+    def within_limit(self) -> bool:
+        return self.row_count <= self.row_limit
+
+
+@dataclass(frozen=True)
+class CustomerDirectoryReportRow:
+    full_name: str
+    business_entities: str
+    total_policies: int
+    active_policies: int
+    expired_policies: int
+    canceled_policies: int
+    replaced_policies: int
+    created_at: str
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "full_name": self.full_name,
+            "business_entities": self.business_entities,
+            "total_policies": self.total_policies,
+            "active_policies": self.active_policies,
+            "expired_policies": self.expired_policies,
+            "canceled_policies": self.canceled_policies,
+            "replaced_policies": self.replaced_policies,
+            "created_at": self.created_at,
+        }
+
+
+@dataclass(frozen=True)
+class PreparedCustomerDirectoryReport:
+    rows: tuple[CustomerDirectoryReportRow, ...]
+
+    @property
+    def row_count(self) -> int:
+        return len(self.rows)
+
+    @property
+    def estimated_text_bytes(self) -> int:
+        return sum(
+            len(str(value).encode("utf-8"))
+            for row in self.rows
+            for value in row.as_dict().values()
+        )
+
+
+@dataclass(frozen=True)
+class FullPolicyDatabaseReportRequest:
+    report_format: str = "xlsx"
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "report_format", self.report_format.strip().lower())
+        if self.report_format not in REPORT_FORMATS:
+            raise ValueError("Report format must be csv or xlsx.")
+
+
+@dataclass(frozen=True)
+class FullPolicyDatabaseReportEstimate:
+    row_count: int
+    row_limit: int
+
+    @property
+    def within_limit(self) -> bool:
+        return self.row_count <= self.row_limit
+
+
+@dataclass(frozen=True)
+class PreparedFullPolicyDatabaseReport:
+    """Prepared full-portfolio export entries for offline rendering."""
+
+    export_entries: tuple[dict, ...]
+    policy_count: int
+
+    @property
+    def row_count(self) -> int:
+        return self.policy_count
+
+
+@dataclass(frozen=True)
+class SearchResultsReportRequest:
+    search_term: str
+    report_format: str = "xlsx"
+
+    def __post_init__(self) -> None:
+        cleaned = self.search_term.strip() if self.search_term else ""
+        object.__setattr__(self, "search_term", cleaned)
+        object.__setattr__(self, "report_format", self.report_format.strip().lower())
+        if not cleaned:
+            raise ValueError("A non-empty search term is required.")
+        if self.report_format not in REPORT_FORMATS:
+            raise ValueError("Report format must be csv or xlsx.")
+
+
+@dataclass(frozen=True)
+class SearchResultsReportEstimate:
+    search_term: str
+    row_count: int
+    row_limit: int
+
+    @property
+    def within_limit(self) -> bool:
+        return self.row_count <= self.row_limit
+
+
+@dataclass(frozen=True)
+class PreparedSearchResultsReport:
+    """Prepared search-scoped export entries for offline rendering."""
+
+    search_term: str
+    export_entries: tuple[dict, ...]
+    policy_count: int
+
+    @property
+    def row_count(self) -> int:
+        return self.policy_count

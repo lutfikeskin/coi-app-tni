@@ -19,7 +19,13 @@ from core.application.errors import (
     PayloadTooLargeError,
     ResourceNotFoundError,
 )
-from web.presenters.database import present_database_report_estimate
+from core.application.report_jobs import JOB_TYPE_LABELS
+from web.presenters.database import (
+    present_customer_directory_report_estimate,
+    present_database_report_estimate,
+    present_full_policy_database_report_estimate,
+    present_search_results_report_estimate,
+)
 from web.routes.shell import build_shell_context
 from web.security.authorization import require_http_capability
 
@@ -31,6 +37,7 @@ templates = Jinja2Templates(directory="web/templates")
 def database_reports(
     request: Request,
     days: int = 30,
+    q: str = "",
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
 ):
     report_error = None
@@ -42,12 +49,41 @@ def database_reports(
         report_error = str(exc)
         status_code = 422
     row_limit = request.app.state.web_settings.report_sync_row_limit
+    jobs_enabled = request.app.state.web_settings.report_jobs_enabled
+    search_term = (q or "").strip()
+    search_estimate = None
     with request.app.state.runtime.unit_of_work() as uow:
-        estimate = request.app.state.runtime.database_reports(uow.session).estimate_expiring_policies_report(
+        reports = request.app.state.runtime.database_reports(uow.session)
+        estimate = reports.estimate_expiring_policies_report(
             days=report_request.days,
             row_limit=row_limit,
         )
+        customer_estimate = reports.estimate_customer_directory_report(row_limit=row_limit)
+        full_db_estimate = reports.estimate_full_policy_database_report(row_limit=row_limit)
+        if search_term:
+            try:
+                search_estimate = reports.estimate_search_results_report(
+                    search_term=search_term,
+                    row_limit=row_limit,
+                )
+            except ValueError:
+                search_term = ""
+                search_estimate = None
     view = present_database_report_estimate(estimate)
+    customer_view = present_customer_directory_report_estimate(
+        customer_estimate,
+        report_jobs_enabled=jobs_enabled,
+    )
+    full_db_view = present_full_policy_database_report_estimate(
+        full_db_estimate,
+        report_jobs_enabled=jobs_enabled,
+    )
+    search_view = present_search_results_report_estimate(
+        search_estimate,
+        search_term=search_term,
+        row_limit=row_limit,
+        report_jobs_enabled=jobs_enabled,
+    )
     response_headers = {"Vary": "HX-Request"}
     if request.headers.get("HX-Request", "").lower() == "true":
         return templates.TemplateResponse(
@@ -57,7 +93,7 @@ def database_reports(
                 "report": view,
                 "report_error": report_error,
                 "csrf_token": request.state.web_session.csrf_token,
-                "report_jobs_enabled": request.app.state.web_settings.report_jobs_enabled,
+                "report_jobs_enabled": jobs_enabled,
                 "report_job_idempotency_key": str(uuid4()),
             },
             status_code=status_code,
@@ -69,10 +105,16 @@ def database_reports(
             "page_title": "Database Reports",
             "active_database_tab": "reports",
             "report": view,
+            "customer_directory_report": customer_view,
+            "full_policy_database_report": full_db_view,
+            "search_results_report": search_view,
             "report_error": report_error,
             "report_window_options": (30, 60, 90),
-            "report_jobs_enabled": request.app.state.web_settings.report_jobs_enabled,
+            "report_jobs_enabled": jobs_enabled,
             "report_job_idempotency_key": str(uuid4()),
+            "customer_directory_job_idempotency_key": str(uuid4()),
+            "full_policy_database_job_idempotency_key": str(uuid4()),
+            "search_results_job_idempotency_key": str(uuid4()),
         }
     )
     return templates.TemplateResponse(
@@ -185,16 +227,120 @@ def create_expiring_policies_report_job(
     return RedirectResponse(f"/database/report-jobs/{job_uuid}", status_code=303)
 
 
+@router.post("/database/reports/customer-directory/{report_format}/jobs")
+def create_customer_directory_report_job(
+    report_format: str,
+    request: Request,
+    idempotency_key: str = Form(...),
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
+):
+    require_capability(context, Capability.DATABASE_EXPORT)
+    if not request.app.state.web_settings.report_jobs_enabled:
+        raise ResourceNotFoundError("Background report generation is not enabled.")
+    with request.app.state.runtime.unit_of_work() as uow:
+        created = request.app.state.runtime.report_jobs(
+            uow.session, actor=context.actor
+        ).create_customer_directory_job(
+            report_format=report_format,
+            idempotency_key=idempotency_key,
+        )
+        uow.commit()
+    job_uuid = str(created.snapshot.job_id)
+    request.app.state.runtime.dispatch_job(job_uuid)
+    return RedirectResponse(f"/database/report-jobs/{job_uuid}", status_code=303)
+
+
+@router.post("/database/reports/full-policy-database/{report_format}/jobs")
+def create_full_policy_database_report_job(
+    report_format: str,
+    request: Request,
+    idempotency_key: str = Form(...),
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
+):
+    require_capability(context, Capability.DATABASE_EXPORT)
+    if not request.app.state.web_settings.report_jobs_enabled:
+        raise ResourceNotFoundError("Background report generation is not enabled.")
+    with request.app.state.runtime.unit_of_work() as uow:
+        created = request.app.state.runtime.report_jobs(
+            uow.session, actor=context.actor
+        ).create_full_policy_database_job(
+            report_format=report_format,
+            idempotency_key=idempotency_key,
+        )
+        uow.commit()
+    job_uuid = str(created.snapshot.job_id)
+    request.app.state.runtime.dispatch_job(job_uuid)
+    return RedirectResponse(f"/database/report-jobs/{job_uuid}", status_code=303)
+
+
+@router.post("/database/reports/search-results/{report_format}/jobs")
+def create_search_results_report_job(
+    report_format: str,
+    request: Request,
+    search_term: str = Form(...),
+    idempotency_key: str = Form(...),
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
+):
+    require_capability(context, Capability.DATABASE_EXPORT)
+    if not request.app.state.web_settings.report_jobs_enabled:
+        raise ResourceNotFoundError("Background report generation is not enabled.")
+    try:
+        created = None
+        with request.app.state.runtime.unit_of_work() as uow:
+            created = request.app.state.runtime.report_jobs(
+                uow.session, actor=context.actor
+            ).create_search_results_job(
+                search_term=search_term,
+                report_format=report_format,
+                idempotency_key=idempotency_key,
+            )
+            uow.commit()
+    except ValueError as exc:
+        raise ApplicationValidationError(
+            "The search results report options are invalid.",
+            field_errors=(FieldError("search_term", str(exc)),),
+        ) from exc
+    job_uuid = str(created.snapshot.job_id)
+    request.app.state.runtime.dispatch_job(job_uuid)
+    return RedirectResponse(f"/database/report-jobs/{job_uuid}", status_code=303)
+
+
 def _report_job_template_context(request: Request, detail) -> dict[str, object]:
     artifact = detail.artifact
+    status = detail.snapshot.status.value
+    can_cancel = status in {"queued", "running"}
+    can_retry = status in {"failed", "cancelled"} and not (
+        artifact is not None and artifact.status.value == "ready"
+    )
     return {
         "job": detail.snapshot,
+        "job_type_label": JOB_TYPE_LABELS.get(detail.snapshot.job_type, "Tracked report"),
         "artifact": artifact,
         "artifact_expired": bool(artifact and artifact.is_expired(datetime.utcnow())),
         "job_download_href": (
             f"/database/report-jobs/{detail.snapshot.job_id}/artifact" if artifact else None
         ),
+        "csrf_token": request.state.web_session.csrf_token,
+        "can_cancel": can_cancel,
+        "can_retry": can_retry,
+        "cancel_href": f"/database/report-jobs/{detail.snapshot.job_id}/cancel",
+        "retry_href": f"/database/report-jobs/{detail.snapshot.job_id}/retry",
     }
+
+
+def _report_job_status_response(request: Request, detail):
+    context = _report_job_template_context(request, detail)
+    if request.headers.get("HX-Request", "").lower() == "true":
+        return templates.TemplateResponse(
+            request=request,
+            name="fragments/database_report_job_status.html",
+            context=context,
+            headers={"Vary": "HX-Request"},
+        )
+    return RedirectResponse(
+        f"/database/report-jobs/{detail.snapshot.job_id}",
+        status_code=303,
+    )
 
 
 @router.get("/database/report-jobs/{job_uuid}", response_class=HTMLResponse)
@@ -237,6 +383,42 @@ def report_job_status(
         context=_report_job_template_context(request, detail),
         headers={"Vary": "HX-Request"},
     )
+
+
+@router.post("/database/report-jobs/{job_uuid}/cancel")
+def cancel_report_job(
+    job_uuid: str,
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.DATABASE_EXPORT)),
+):
+    with request.app.state.runtime.unit_of_work() as uow:
+        service = request.app.state.runtime.report_jobs(uow.session, actor=context.actor)
+        service.request_cancel(job_uuid)
+        detail = service.detail(job_uuid)
+        uow.commit()
+    if detail is None:
+        raise ResourceNotFoundError("Report job was not found.")
+    return _report_job_status_response(request, detail)
+
+
+@router.post("/database/report-jobs/{job_uuid}/retry")
+def retry_report_job(
+    job_uuid: str,
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.DATABASE_EXPORT)),
+):
+    if not request.app.state.web_settings.report_jobs_enabled:
+        raise ResourceNotFoundError("Background report generation is not enabled.")
+    with request.app.state.runtime.unit_of_work() as uow:
+        created = request.app.state.runtime.report_jobs(
+            uow.session, actor=context.actor
+        ).retry_failed_job(job_uuid)
+        uow.commit()
+    new_job_uuid = str(created.snapshot.job_id)
+    request.app.state.runtime.dispatch_job(new_job_uuid)
+    if request.headers.get("HX-Request", "").lower() == "true":
+        return RedirectResponse(f"/database/report-jobs/{new_job_uuid}", status_code=303)
+    return RedirectResponse(f"/database/report-jobs/{new_job_uuid}", status_code=303)
 
 
 @router.get("/database/report-jobs/{job_uuid}/artifact")

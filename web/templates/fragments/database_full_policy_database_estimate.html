@@ -1,0 +1,26 @@
+<section id="full-policy-database-estimate" class="report-estimate" aria-live="polite">
+  <div class="report-estimate-heading">
+    <div><p class="page-kicker">Available now</p><h2>Full policy database</h2></div>
+    <span class="status-badge {% if full_policy_database_report.jobs_available %}status-active{% else %}status-expired{% endif %}">{{ full_policy_database_report.status_label }}</span>
+  </div>
+  <dl class="report-metrics">
+    <div><dt>Estimated rows</dt><dd>{{ full_policy_database_report.row_count }}</dd></div>
+    <div><dt>Synchronous warning limit</dt><dd>{{ full_policy_database_report.row_limit }}</dd></div>
+    <div><dt>Scope</dt><dd>All policies</dd></div>
+  </dl>
+  <p>{{ full_policy_database_report.message }}</p>
+  {% if full_policy_database_report.jobs_available %}
+  <div class="report-actions">
+    <form method="post" action="/database/reports/full-policy-database/csv/jobs">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="idempotency_key" value="{{ full_policy_database_job_idempotency_key }}-csv">
+      <button class="row-action" type="submit">Generate CSV zip in background</button>
+    </form>
+    <form method="post" action="/database/reports/full-policy-database/xlsx/jobs">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="idempotency_key" value="{{ full_policy_database_job_idempotency_key }}-xlsx">
+      <button class="danger-action report-primary-action" type="submit">Generate Excel in background</button>
+    </form>
+  </div>
+  {% endif %}
+</section>

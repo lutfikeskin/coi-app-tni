@@ -601,6 +601,376 @@ def test_database_report_job_submission_status_and_private_download(monkeypatch,
     assert download.content.startswith(b"policy_number")
 
 
+def test_database_report_job_cancel_and_retry(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-database-report-cancel-retry.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=2)
+    with UnitOfWork(engine) as uow:
+        for policy in uow.session.query(Policy).all():
+            policy.expiration_date = date.today() + timedelta(days=1)
+        uow.commit()
+    settings = WebSettings(
+        environment="development",
+        public_origin="http://testserver",
+        allowed_hosts=("testserver",),
+        report_sync_row_limit=1,
+        report_jobs_inline_enabled=True,
+    )
+
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        # Create a queued job without dispatching by temporarily disabling dispatch.
+        from core.platform.runtime import AppRuntime
+
+        original_dispatch = AppRuntime.dispatch_job
+        monkeypatch.setattr(AppRuntime, "dispatch_job", lambda self, job_uuid: False)
+        submitted = client.post(
+            "/database/reports/expiring-policies/csv/jobs",
+            data={
+                "_csrf": session.csrf_token,
+                "days": "30",
+                "idempotency_key": "web-cancel-job-1",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert submitted.status_code == 303
+        job_path = submitted.headers["location"]
+        cancelled = client.post(
+            f"{job_path}/cancel",
+            data={"_csrf": session.csrf_token},
+            headers={"X-CSRF-Token": session.csrf_token, "HX-Request": "true"},
+        )
+        assert cancelled.status_code == 200
+        assert "Cancelled" in cancelled.text
+        assert "Retry report" in cancelled.text
+
+        monkeypatch.setattr(AppRuntime, "dispatch_job", original_dispatch)
+        retried = client.post(
+            f"{job_path}/retry",
+            data={"_csrf": session.csrf_token},
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert retried.status_code == 303
+        new_path = retried.headers["location"]
+        assert new_path != job_path
+        new_page = client.get(new_path)
+        assert new_page.status_code == 200
+        assert "Succeeded" in new_page.text or "Queued" in new_page.text or "Running" in new_page.text
+
+
+def test_customer_directory_report_job_submission_status_and_download(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-customer-directory-report-job.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=1)
+    with UnitOfWork(engine) as uow:
+        uow.session.add(Customer(full_name="Web Directory Customer"))
+        uow.commit()
+    settings = WebSettings(
+        environment="development",
+        public_origin="http://testserver",
+        allowed_hosts=("testserver",),
+        report_jobs_inline_enabled=True,
+    )
+
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get("/database/reports")
+        submitted = client.post(
+            "/database/reports/customer-directory/csv/jobs",
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": "web-customer-dir-job-1",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert submitted.status_code == 303
+        status_path = submitted.headers["location"]
+        status_page = client.get(status_path)
+        download = client.get(f"{status_path}/artifact")
+
+    assert "Customer directory" in page.text
+    assert "Generate CSV in background" in page.text
+    assert "Full policy database" in page.text
+    assert "Generate CSV zip in background" in page.text
+    assert "All matching search results" in page.text
+    assert "Search term required" in page.text
+    assert status_page.status_code == 200
+    assert "Customer directory report" in status_page.text
+    assert "Succeeded" in status_page.text
+    assert download.status_code == 200
+    assert download.headers["cache-control"] == "private, no-store"
+    assert download.content.startswith(b"full_name")
+    assert b"Web Directory Customer" in download.content
+
+
+def test_customer_directory_report_job_cancel_and_retry(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-customer-directory-cancel-retry.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=1)
+    with UnitOfWork(engine) as uow:
+        uow.session.add(Customer(full_name="Cancel Retry Customer"))
+        uow.commit()
+    settings = WebSettings(
+        environment="development",
+        public_origin="http://testserver",
+        allowed_hosts=("testserver",),
+        report_jobs_inline_enabled=True,
+    )
+
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        from core.platform.runtime import AppRuntime
+
+        original_dispatch = AppRuntime.dispatch_job
+        monkeypatch.setattr(AppRuntime, "dispatch_job", lambda self, job_uuid: False)
+        submitted = client.post(
+            "/database/reports/customer-directory/xlsx/jobs",
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": "web-customer-dir-cancel-1",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert submitted.status_code == 303
+        job_path = submitted.headers["location"]
+        cancelled = client.post(
+            f"{job_path}/cancel",
+            data={"_csrf": session.csrf_token},
+            headers={"X-CSRF-Token": session.csrf_token, "HX-Request": "true"},
+        )
+        assert cancelled.status_code == 200
+        assert "Cancelled" in cancelled.text
+        assert "Customer directory report" in cancelled.text
+        assert "Retry report" in cancelled.text
+
+        monkeypatch.setattr(AppRuntime, "dispatch_job", original_dispatch)
+        retried = client.post(
+            f"{job_path}/retry",
+            data={"_csrf": session.csrf_token},
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert retried.status_code == 303
+        new_path = retried.headers["location"]
+        assert new_path != job_path
+        new_page = client.get(new_path)
+        assert new_page.status_code == 200
+        assert "Customer directory report" in new_page.text
+        assert "Succeeded" in new_page.text or "Queued" in new_page.text or "Running" in new_page.text
+
+
+def test_full_policy_database_report_job_submission_status_and_download(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-full-policy-database-report-job.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=2)
+    settings = WebSettings(
+        environment="development",
+        public_origin="http://testserver",
+        allowed_hosts=("testserver",),
+        report_jobs_inline_enabled=True,
+    )
+
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get("/database/reports")
+        submitted = client.post(
+            "/database/reports/full-policy-database/xlsx/jobs",
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": "web-full-db-job-1",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert submitted.status_code == 303
+        status_path = submitted.headers["location"]
+        status_page = client.get(status_path)
+        download = client.get(f"{status_path}/artifact")
+
+    assert "Full policy database" in page.text
+    assert "Generate Excel in background" in page.text
+    assert "All matching search results" in page.text
+    assert status_page.status_code == 200
+    assert "Full policy database report" in status_page.text
+    assert "Succeeded" in status_page.text
+    assert download.status_code == 200
+    assert download.headers["cache-control"] == "private, no-store"
+    assert download.content[:2] == b"PK"
+
+
+def test_full_policy_database_report_job_cancel_and_retry(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-full-policy-database-cancel-retry.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=1)
+    settings = WebSettings(
+        environment="development",
+        public_origin="http://testserver",
+        allowed_hosts=("testserver",),
+        report_jobs_inline_enabled=True,
+    )
+
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        from core.platform.runtime import AppRuntime
+
+        original_dispatch = AppRuntime.dispatch_job
+        monkeypatch.setattr(AppRuntime, "dispatch_job", lambda self, job_uuid: False)
+        submitted = client.post(
+            "/database/reports/full-policy-database/csv/jobs",
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": "web-full-db-cancel-1",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert submitted.status_code == 303
+        job_path = submitted.headers["location"]
+        cancelled = client.post(
+            f"{job_path}/cancel",
+            data={"_csrf": session.csrf_token},
+            headers={"X-CSRF-Token": session.csrf_token, "HX-Request": "true"},
+        )
+        assert cancelled.status_code == 200
+        assert "Cancelled" in cancelled.text
+        assert "Full policy database report" in cancelled.text
+        assert "Retry report" in cancelled.text
+
+        monkeypatch.setattr(AppRuntime, "dispatch_job", original_dispatch)
+        retried = client.post(
+            f"{job_path}/retry",
+            data={"_csrf": session.csrf_token},
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert retried.status_code == 303
+        new_path = retried.headers["location"]
+        assert new_path != job_path
+        new_page = client.get(new_path)
+        assert new_page.status_code == 200
+        assert "Full policy database report" in new_page.text
+        assert "Succeeded" in new_page.text or "Queued" in new_page.text or "Running" in new_page.text
+
+
+def test_search_results_report_job_submission_status_and_download(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-search-results-report-job.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=2)
+    settings = WebSettings(
+        environment="development",
+        public_origin="http://testserver",
+        allowed_hosts=("testserver",),
+        report_jobs_inline_enabled=True,
+    )
+
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        empty_page = client.get("/database/reports")
+        page = client.get("/database/reports?q=TNI-0001")
+        submitted = client.post(
+            "/database/reports/search-results/xlsx/jobs",
+            data={
+                "_csrf": session.csrf_token,
+                "search_term": "TNI-0001",
+                "idempotency_key": "web-search-results-job-1",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert submitted.status_code == 303
+        status_path = submitted.headers["location"]
+        status_page = client.get(status_path)
+        download = client.get(f"{status_path}/artifact")
+        blank = client.post(
+            "/database/reports/search-results/csv/jobs",
+            data={
+                "_csrf": session.csrf_token,
+                "search_term": "   ",
+                "idempotency_key": "web-search-blank",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+
+    assert "Search term required" in empty_page.text
+    # Empty page should not offer search-results generate buttons (can_generate false).
+    assert 'action="/database/reports/search-results/xlsx/jobs"' not in empty_page.text
+    assert "Search: TNI-0001" in page.text
+    assert 'action="/database/reports/search-results/xlsx/jobs"' in page.text
+    assert status_page.status_code == 200
+    assert "Search results report" in status_page.text
+    assert "Succeeded" in status_page.text
+    assert download.status_code == 200
+    assert download.content[:2] == b"PK"
+    assert blank.status_code == 400
+
+
+def test_search_results_report_job_cancel_and_retry(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-search-results-cancel-retry.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=1)
+    settings = WebSettings(
+        environment="development",
+        public_origin="http://testserver",
+        allowed_hosts=("testserver",),
+        report_jobs_inline_enabled=True,
+    )
+
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        from core.platform.runtime import AppRuntime
+
+        original_dispatch = AppRuntime.dispatch_job
+        monkeypatch.setattr(AppRuntime, "dispatch_job", lambda self, job_uuid: False)
+        submitted = client.post(
+            "/database/reports/search-results/csv/jobs",
+            data={
+                "_csrf": session.csrf_token,
+                "search_term": "TNI-0001",
+                "idempotency_key": "web-search-cancel-1",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert submitted.status_code == 303
+        job_path = submitted.headers["location"]
+        cancelled = client.post(
+            f"{job_path}/cancel",
+            data={"_csrf": session.csrf_token},
+            headers={"X-CSRF-Token": session.csrf_token, "HX-Request": "true"},
+        )
+        assert cancelled.status_code == 200
+        assert "Cancelled" in cancelled.text
+        assert "Search results report" in cancelled.text
+        assert "Retry report" in cancelled.text
+
+        monkeypatch.setattr(AppRuntime, "dispatch_job", original_dispatch)
+        retried = client.post(
+            f"{job_path}/retry",
+            data={"_csrf": session.csrf_token},
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert retried.status_code == 303
+        new_path = retried.headers["location"]
+        assert new_path != job_path
+        new_page = client.get(new_path)
+        assert new_page.status_code == 200
+        assert "Search results report" in new_page.text
+        assert "Succeeded" in new_page.text or "Queued" in new_page.text or "Running" in new_page.text
+
+
 def test_database_report_generation_failure_does_not_record_success_audit(monkeypatch, tmp_path):
     db_path = tmp_path / "web-database-report-failure.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))

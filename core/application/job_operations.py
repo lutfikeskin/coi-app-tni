@@ -18,6 +18,10 @@ from core.application.dto.operations import (
     JobStatus,
     OutboxEnvelope,
 )
+from core.application.errors import (
+    OperationNotCancellableError,
+    ResourceNotFoundError,
+)
 from core.audit import AuditActor, AuditService
 from core.database import Artifact, Job, JobOutbox
 
@@ -284,6 +288,144 @@ class JobOperationsService:
         if changed != 1:
             raise JobLeaseLostError("The outbox lease is no longer owned by this publisher.")
 
+    def request_cancel(self, job_uuid: str) -> JobSnapshot:
+        """Cancel a queued job immediately or request cooperative cancel while running."""
+
+        job = self.get_visible(job_uuid)
+        if job is None:
+            raise ResourceNotFoundError("Report job was not found.")
+        status = JobStatus(job.status)
+        if status == JobStatus.CANCELLING and bool(job.cancellation_requested):
+            return self.snapshot(job)
+        if status.is_terminal:
+            raise OperationNotCancellableError("This report job can no longer be cancelled.")
+        now = self._now()
+        if status == JobStatus.QUEUED:
+            changed = (
+                self.session.query(Job)
+                .filter(
+                    Job.id == job.id,
+                    Job.status == JobStatus.QUEUED.value,
+                )
+                .update(
+                    {
+                        Job.status: JobStatus.CANCELLED.value,
+                        Job.cancellation_requested: True,
+                        Job.finished_at: now,
+                        Job.updated_at: now,
+                        Job.lease_owner: None,
+                        Job.lease_token: None,
+                        Job.lease_expires_at: None,
+                        Job.error_code: "cancelled",
+                        Job.error_detail: "Cancelled before execution started.",
+                    },
+                    synchronize_session=False,
+                )
+            )
+            if changed != 1:
+                raise OperationNotCancellableError("This report job can no longer be cancelled.")
+            AuditService(self.session).record(
+                "database.report_job_cancelled",
+                category="database",
+                outcome="success",
+                actor=self.actor,
+                object_type="job",
+                object_id=job.job_uuid,
+                metadata={"mode": "immediate"},
+                commit=False,
+            )
+        elif status == JobStatus.RUNNING:
+            changed = (
+                self.session.query(Job)
+                .filter(
+                    Job.id == job.id,
+                    Job.status == JobStatus.RUNNING.value,
+                )
+                .update(
+                    {
+                        Job.status: JobStatus.CANCELLING.value,
+                        Job.cancellation_requested: True,
+                        Job.updated_at: now,
+                    },
+                    synchronize_session=False,
+                )
+            )
+            if changed != 1:
+                raise OperationNotCancellableError("This report job can no longer be cancelled.")
+            AuditService(self.session).record(
+                "database.report_job_cancelled",
+                category="database",
+                outcome="accepted",
+                actor=self.actor,
+                object_type="job",
+                object_id=job.job_uuid,
+                metadata={"mode": "cooperative"},
+                commit=False,
+            )
+        else:
+            raise OperationNotCancellableError("This report job can no longer be cancelled.")
+        self.session.flush()
+        refreshed = (
+            self.session.query(Job)
+            .execution_options(populate_existing=True)
+            .filter(Job.job_uuid == job_uuid)
+            .one()
+        )
+        return self.snapshot(refreshed)
+
+    def complete_cancelled(self, claim: JobClaim) -> None:
+        """Lease-fence a running/cancelling job into a terminal cancelled state."""
+
+        now = self._now()
+        changed = (
+            self.session.query(Job)
+            .filter(
+                Job.job_uuid == str(claim.job_id),
+                Job.lease_token == str(claim.lease_token),
+                Job.status.in_(
+                    (
+                        JobStatus.RUNNING.value,
+                        JobStatus.CANCELLING.value,
+                    )
+                ),
+            )
+            .update(
+                {
+                    Job.status: JobStatus.CANCELLED.value,
+                    Job.cancellation_requested: True,
+                    Job.error_code: "cancelled",
+                    Job.error_detail: "Cancelled during execution.",
+                    Job.finished_at: now,
+                    Job.updated_at: now,
+                    Job.lease_owner: None,
+                    Job.lease_token: None,
+                    Job.lease_expires_at: None,
+                },
+                synchronize_session=False,
+            )
+        )
+        if changed != 1:
+            raise JobLeaseLostError("The job lease is no longer owned by this worker.")
+        AuditService(self.session).record(
+            "database.report_job_cancelled",
+            category="database",
+            outcome="success",
+            actor=self.actor,
+            object_type="job",
+            object_id=str(claim.job_id),
+            metadata={"mode": "executor", "attempt_count": claim.attempt_count},
+            commit=False,
+        )
+
+    def is_cancellation_requested(self, job_uuid: str) -> bool:
+        job = self.get(job_uuid)
+        if job is None:
+            return False
+        return bool(job.cancellation_requested) or job.status in {
+            JobStatus.CANCELLING.value,
+            JobStatus.CANCELLED.value,
+        }
+
     def mark_failed(
         self,
         claim: JobClaim,
@@ -546,6 +688,38 @@ class JobOperationsService:
                     Job.status: JobStatus.FAILED.value,
                     Job.error_code: "lease_exhausted",
                     Job.error_detail: "Job exceeded max attempts after lease expiry.",
+                    Job.finished_at: now,
+                    Job.updated_at: now,
+                    Job.lease_owner: None,
+                    Job.lease_token: None,
+                    Job.lease_expires_at: None,
+                    Job.heartbeat_at: None,
+                },
+                synchronize_session=False,
+            )
+        )
+        self.session.flush()
+        return int(changed)
+
+    def finalize_stale_cancelling_jobs(self) -> int:
+        """Terminal-cancel jobs left in cancelling after the worker lease expired."""
+
+        now = self._now()
+        changed = (
+            self.session.query(Job)
+            .filter(
+                Job.status == JobStatus.CANCELLING.value,
+                Job.cancellation_requested.is_(True),
+                or_(
+                    Job.lease_expires_at.is_(None),
+                    Job.lease_expires_at <= now,
+                ),
+            )
+            .update(
+                {
+                    Job.status: JobStatus.CANCELLED.value,
+                    Job.error_code: "cancelled",
+                    Job.error_detail: "Cancelled after worker lease expired.",
                     Job.finished_at: now,
                     Job.updated_at: now,
                     Job.lease_owner: None,

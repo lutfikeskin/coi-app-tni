@@ -8,11 +8,21 @@ from datetime import date
 from sqlalchemy.orm import Session
 
 from core.application.dto.reports import (
+    CustomerDirectoryReportEstimate,
+    CustomerDirectoryReportRequest,
+    CustomerDirectoryReportRow,
     DatabaseReportFile,
     ExpiringPoliciesReportRequest,
     ExpiringPolicyReportRow,
+    FullPolicyDatabaseReportEstimate,
+    FullPolicyDatabaseReportRequest,
+    PreparedCustomerDirectoryReport,
     PreparedExpiringPoliciesReport,
+    PreparedFullPolicyDatabaseReport,
+    PreparedSearchResultsReport,
     ReportEstimate,
+    SearchResultsReportEstimate,
+    SearchResultsReportRequest,
 )
 from core.application.policy_export import build_policy_export_entries
 from core.application.policy_lifecycle import resolve_policy_status
@@ -112,15 +122,106 @@ class DatabaseReportService:
             export_data.extend(build_policy_export_entries(page))
         return export_data, self.query.count_policies(cleaned_term)
 
+    def prepare_full_policy_database_report(self) -> PreparedFullPolicyDatabaseReport:
+        export_data, policy_count = self._collect_policy_export_data(None)
+        return PreparedFullPolicyDatabaseReport(
+            export_entries=tuple(export_data),
+            policy_count=policy_count,
+        )
+
+    def estimate_full_policy_database_report(
+        self, *, row_limit: int
+    ) -> FullPolicyDatabaseReportEstimate:
+        if row_limit < 1:
+            raise ValueError("row_limit must be at least 1")
+        return FullPolicyDatabaseReportEstimate(
+            row_count=self.query.count_policies(None),
+            row_limit=row_limit,
+        )
+
+    @staticmethod
+    def render_full_policy_database_file(
+        prepared: PreparedFullPolicyDatabaseReport,
+        request: FullPolicyDatabaseReportRequest,
+    ) -> DatabaseReportFile:
+        export_data = list(prepared.export_entries)
+        if request.report_format == "csv":
+            content = create_policy_csv_bundle(export_data)
+            filename = "insurance_database_full.zip"
+            media_type = "application/zip"
+        else:
+            content = create_excel_report(export_data)
+            filename = "insurance_database_full.xlsx"
+            media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        return DatabaseReportFile(
+            content=content,
+            filename=filename,
+            media_type=media_type,
+            report_format=request.report_format,
+            scope="full_policy_database",
+            policy_count=prepared.policy_count,
+        )
+
+    def prepare_search_results_report(self, search_term: str) -> PreparedSearchResultsReport:
+        request = SearchResultsReportRequest(search_term=search_term, report_format="xlsx")
+        export_data, policy_count = self._collect_policy_export_data(request.search_term)
+        return PreparedSearchResultsReport(
+            search_term=request.search_term,
+            export_entries=tuple(export_data),
+            policy_count=policy_count,
+        )
+
+    def estimate_search_results_report(
+        self, *, search_term: str, row_limit: int
+    ) -> SearchResultsReportEstimate:
+        if row_limit < 1:
+            raise ValueError("row_limit must be at least 1")
+        request = SearchResultsReportRequest(search_term=search_term, report_format="xlsx")
+        return SearchResultsReportEstimate(
+            search_term=request.search_term,
+            row_count=self.query.count_policies(request.search_term),
+            row_limit=row_limit,
+        )
+
+    @staticmethod
+    def render_search_results_file(
+        prepared: PreparedSearchResultsReport,
+        request: SearchResultsReportRequest,
+    ) -> DatabaseReportFile:
+        if prepared.search_term != request.search_term:
+            raise ValueError("Prepared search term does not match the download request.")
+        export_data = list(prepared.export_entries)
+        if request.report_format == "csv":
+            content = create_policy_csv_bundle(export_data)
+            filename = "insurance_search_results.zip"
+            media_type = "application/zip"
+        else:
+            content = create_excel_report(export_data)
+            filename = "insurance_search_results.xlsx"
+            media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        return DatabaseReportFile(
+            content=content,
+            filename=filename,
+            media_type=media_type,
+            report_format=request.report_format,
+            scope="search_results_all",
+            policy_count=prepared.policy_count,
+        )
+
     def build_policy_database_report(self, *, term: str | None = None) -> DatabaseReportBundle:
         cleaned_term = _clean_search_term(term)
-        export_data, policy_count = self._collect_policy_export_data(cleaned_term)
-        if cleaned_term:
-            scope = "search_results_all"
-            filename_stem = "insurance_search_results"
-        else:
+        if cleaned_term is None:
+            prepared = self.prepare_full_policy_database_report()
+            export_data = list(prepared.export_entries)
+            policy_count = prepared.policy_count
             scope = "full_policy_database"
             filename_stem = "insurance_database_full"
+        else:
+            prepared = self.prepare_search_results_report(cleaned_term)
+            export_data = list(prepared.export_entries)
+            policy_count = prepared.policy_count
+            scope = "search_results_all"
+            filename_stem = "insurance_search_results"
 
         return DatabaseReportBundle(
             excel_bytes=create_excel_report(export_data),
@@ -219,21 +320,68 @@ class DatabaseReportService:
         )
 
     def build_customer_directory_report(self) -> DatabaseReportBundle:
-        rows: list[dict] = []
-        for page in self.query.iter_customer_pages(
-            None,
-            orphan_filter="all",
-            page_size=DATABASE_REPORT_PAGE_SIZE,
-        ):
-            rows.extend(_customer_directory_row(customer) for customer in page)
-
-        customer_count = self.query.count_customers(None, orphan_filter="all")
+        prepared = self.prepare_customer_directory_report()
+        rows = [row.as_dict() for row in prepared.rows]
         return DatabaseReportBundle(
             excel_bytes=create_customer_directory_excel(rows),
             csv_bytes=create_customer_directory_csv(rows),
             filename_stem="customer_directory",
             scope="customer_directory",
-            customer_count=customer_count,
+            customer_count=prepared.row_count,
+        )
+
+    def prepare_customer_directory_report(self) -> PreparedCustomerDirectoryReport:
+        rows: list[CustomerDirectoryReportRow] = []
+        for page in self.query.iter_customer_pages(
+            None,
+            orphan_filter="all",
+            page_size=DATABASE_REPORT_PAGE_SIZE,
+        ):
+            for customer in page:
+                raw = _customer_directory_row(customer)
+                rows.append(
+                    CustomerDirectoryReportRow(
+                        full_name=str(raw["full_name"] or ""),
+                        business_entities=str(raw["business_entities"] or ""),
+                        total_policies=int(raw["total_policies"] or 0),
+                        active_policies=int(raw["active_policies"] or 0),
+                        expired_policies=int(raw["expired_policies"] or 0),
+                        canceled_policies=int(raw["canceled_policies"] or 0),
+                        replaced_policies=int(raw["replaced_policies"] or 0),
+                        created_at=str(raw["created_at"] or ""),
+                    )
+                )
+        return PreparedCustomerDirectoryReport(rows=tuple(rows))
+
+    def estimate_customer_directory_report(self, *, row_limit: int) -> CustomerDirectoryReportEstimate:
+        if row_limit < 1:
+            raise ValueError("row_limit must be at least 1")
+        return CustomerDirectoryReportEstimate(
+            row_count=self.query.count_customers(None, orphan_filter="all"),
+            row_limit=row_limit,
+        )
+
+    @staticmethod
+    def render_customer_directory_file(
+        prepared: PreparedCustomerDirectoryReport,
+        request: CustomerDirectoryReportRequest,
+    ) -> DatabaseReportFile:
+        rows = [row.as_dict() for row in prepared.rows]
+        if request.report_format == "csv":
+            content = create_customer_directory_csv(rows)
+            filename = "customer_directory.csv"
+            media_type = "text/csv; charset=utf-8"
+        else:
+            content = create_customer_directory_excel(rows)
+            filename = "customer_directory.xlsx"
+            media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        return DatabaseReportFile(
+            content=content,
+            filename=filename,
+            media_type=media_type,
+            report_format=request.report_format,
+            scope="customer_directory",
+            policy_count=prepared.row_count,
         )
 
     def estimate_report_size(self, report_key: str, *, search_term: str | None = None, days: int = 30) -> int:

@@ -73,3 +73,7 @@ class ProviderUnavailableError(ApplicationError):
 
 class OperationNotCancellableError(ConflictError):
     default_error_code = "operation.not_cancellable"
+
+
+class OperationNotRetryableError(ConflictError):
+    default_error_code = "operation.not_retryable"

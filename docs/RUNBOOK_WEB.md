@@ -245,18 +245,49 @@ Do not use schema downgrade as the default response to a production incident if 
 
 Operational dashboards must expose queue depth, oldest queued age, running duration, retries, stale leases, failed/ambiguous outcomes, and worker heartbeat.
 
+### Operator cancel / retry (tracked report jobs)
+
+Applies to Expiring Policies (`database.expiring_policies`), Customer directory (`database.customer_directory`), Full policy database (`database.full_policy_database`), and All matching search results (`database.search_results_all`) when report jobs are enabled.
+
+Authorized actors with `DATABASE_EXPORT` may:
+
+- `POST /database/report-jobs/{job_uuid}/cancel` — queued jobs become `cancelled` immediately; running jobs become `cancelling` until the worker observes `cancellation_requested` and lease-fences `cancelled` (no artifact).
+- `POST /database/report-jobs/{job_uuid}/retry` — allowed for `failed` or `cancelled` jobs without a ready artifact; creates a **new** job with a fresh idempotency key and dispatches it. Ambiguous jobs must not be retried from the UI until reconciled.
+
+Customer directory create: `POST /database/reports/customer-directory/{csv|xlsx}/jobs` (CSRF + `DATABASE_EXPORT` + report-jobs flag). Web customer-directory export is job-only; there is no synchronous download route.
+
+Full policy database create: `POST /database/reports/full-policy-database/{csv|xlsx}/jobs`. CSV downloads are a zip of summary/vehicles/coverages/drivers CSVs (`insurance_database_full.zip`). Web full-DB export is job-only; there is no synchronous download route.
+
+Search results create: `POST /database/reports/search-results/{csv|xlsx}/jobs` with form `search_term` (required, non-empty). The job payload stores the cleaned server-owned term. Estimate via `GET /database/reports?q=...`. Web search-results export is job-only.
+
+Cancel/retry routes require CSRF. Prefer the job status page buttons over manual Celery publishes.
+
 A normal retry:
 
 1. verifies the current actor/system capability;
 2. verifies the job type permits retry;
 3. verifies no successful or ambiguous side effect would be duplicated;
-4. creates or reuses an idempotent retry operation;
+4. creates a new idempotent job (fresh key) rather than mutating the failed row;
 5. records the reason and correlation ID;
 6. publishes through the outbox.
 
 Do not manually requeue a database job by publishing arbitrary Celery messages. Workers accept job UUIDs and validate state from PostgreSQL.
 
-On worker loss, the reconciler expires leases and moves jobs to the documented retryable or failed state. Provider ambiguity requires provider-specific reconciliation before retry.
+On worker loss, the reconciler expires leases and moves jobs to the documented retryable or failed state; stale `cancelling` rows become `cancelled`. Provider ambiguity requires provider-specific reconciliation before retry.
+
+### Compose soak harness
+
+```powershell
+docker compose -f deploy/docker-compose.yml up -d
+$env:DATABASE_URL = "postgresql+psycopg://coi_app:coi_app_dev@127.0.0.1:5432/coi_app"
+$env:WEB_S3_BUCKET = "coi-artifacts"
+$env:WEB_S3_ENDPOINT_URL = "http://127.0.0.1:9000"
+$env:WEB_S3_ACCESS_KEY = "coi_minio"
+$env:WEB_S3_SECRET_KEY = "coi_minio_dev"
+.\.venv\Scripts\python.exe scripts/soak_job_infra.py --all
+```
+
+Do not enable unflagged production async reports until this soak passes.
 
 ## Artifact operations
 

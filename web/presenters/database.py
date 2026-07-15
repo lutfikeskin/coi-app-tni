@@ -9,7 +9,12 @@ from urllib.parse import urlencode
 
 from core.application.dto.common import PageResult
 from core.application.dto.customers import CustomerDetail, CustomerSearchQuery, CustomerSummary
-from core.application.dto.reports import ReportEstimate
+from core.application.dto.reports import (
+    CustomerDirectoryReportEstimate,
+    FullPolicyDatabaseReportEstimate,
+    ReportEstimate,
+    SearchResultsReportEstimate,
+)
 from core.coverage_ontology import COVERAGE_REGISTRY
 from utils.vehicle_utils import normalize_vin
 
@@ -149,6 +154,38 @@ class DatabaseReportEstimateView:
     message: str
     csv_href: str | None
     xlsx_href: str | None
+
+
+@dataclass(frozen=True)
+class CustomerDirectoryReportEstimateView:
+    row_count: int
+    row_limit: int
+    within_limit: bool
+    status_label: str
+    message: str
+    jobs_available: bool
+
+
+@dataclass(frozen=True)
+class FullPolicyDatabaseReportEstimateView:
+    row_count: int
+    row_limit: int
+    within_limit: bool
+    status_label: str
+    message: str
+    jobs_available: bool
+
+
+@dataclass(frozen=True)
+class SearchResultsReportEstimateView:
+    search_term: str
+    row_count: int
+    row_limit: int
+    within_limit: bool
+    status_label: str
+    message: str
+    jobs_available: bool
+    can_generate: bool
 
 
 @dataclass(frozen=True)
@@ -566,6 +603,128 @@ def present_database_report_estimate(
         message=message,
         csv_href=csv_href,
         xlsx_href=xlsx_href,
+    )
+
+
+def present_customer_directory_report_estimate(
+    estimate: CustomerDirectoryReportEstimate,
+    *,
+    report_jobs_enabled: bool,
+) -> CustomerDirectoryReportEstimateView:
+    if report_jobs_enabled:
+        status_label = "Available as tracked job"
+        if estimate.row_count:
+            message = (
+                f"{estimate.row_count} customers match the directory export. "
+                "Generate CSV or Excel in the background; downloads use a private expiring artifact."
+            )
+        else:
+            message = (
+                "No customers are currently in the directory. "
+                "Empty background exports remain available for verification."
+            )
+    else:
+        status_label = "Tracked generation required"
+        message = (
+            f"This directory contains {estimate.row_count} customers "
+            f"(synchronous warning limit {estimate.row_limit}). "
+            "Enable report jobs to generate a private expiring artifact."
+        )
+    return CustomerDirectoryReportEstimateView(
+        row_count=estimate.row_count,
+        row_limit=estimate.row_limit,
+        within_limit=estimate.within_limit,
+        status_label=status_label,
+        message=message,
+        jobs_available=report_jobs_enabled,
+    )
+
+
+def present_full_policy_database_report_estimate(
+    estimate: FullPolicyDatabaseReportEstimate,
+    *,
+    report_jobs_enabled: bool,
+) -> FullPolicyDatabaseReportEstimateView:
+    if report_jobs_enabled:
+        status_label = "Available as tracked job"
+        if estimate.row_count:
+            message = (
+                f"{estimate.row_count} policies match the full database export. "
+                "Generate CSV (zip) or Excel in the background; downloads use a private expiring artifact."
+            )
+        else:
+            message = (
+                "No policies are currently in the database. "
+                "Empty background exports remain available for verification."
+            )
+    else:
+        status_label = "Tracked generation required"
+        message = (
+            f"This database contains {estimate.row_count} policies "
+            f"(synchronous warning limit {estimate.row_limit}). "
+            "Enable report jobs to generate a private expiring artifact."
+        )
+    return FullPolicyDatabaseReportEstimateView(
+        row_count=estimate.row_count,
+        row_limit=estimate.row_limit,
+        within_limit=estimate.within_limit,
+        status_label=status_label,
+        message=message,
+        jobs_available=report_jobs_enabled,
+    )
+
+
+def present_search_results_report_estimate(
+    estimate: SearchResultsReportEstimate | None,
+    *,
+    search_term: str,
+    row_limit: int,
+    report_jobs_enabled: bool,
+) -> SearchResultsReportEstimateView:
+    cleaned = (search_term or "").strip()
+    if not cleaned:
+        return SearchResultsReportEstimateView(
+            search_term="",
+            row_count=0,
+            row_limit=row_limit,
+            within_limit=True,
+            status_label="Search term required",
+            message=(
+                "Enter a policy search term to estimate matching exports. "
+                "The job stores the server-owned term, not the visible results page."
+            ),
+            jobs_available=report_jobs_enabled,
+            can_generate=False,
+        )
+    assert estimate is not None
+    if report_jobs_enabled:
+        status_label = "Available as tracked job"
+        if estimate.row_count:
+            message = (
+                f"{estimate.row_count} policies match “{estimate.search_term}”. "
+                "Generate CSV (zip) or Excel in the background; downloads use a private expiring artifact."
+            )
+        else:
+            message = (
+                f"No policies currently match “{estimate.search_term}”. "
+                "Empty background exports remain available for verification."
+            )
+    else:
+        status_label = "Tracked generation required"
+        message = (
+            f"Search “{estimate.search_term}” matches {estimate.row_count} policies "
+            f"(synchronous warning limit {estimate.row_limit}). "
+            "Enable report jobs to generate a private expiring artifact."
+        )
+    return SearchResultsReportEstimateView(
+        search_term=estimate.search_term,
+        row_count=estimate.row_count,
+        row_limit=estimate.row_limit,
+        within_limit=estimate.within_limit,
+        status_label=status_label,
+        message=message,
+        jobs_available=report_jobs_enabled,
+        can_generate=report_jobs_enabled,
     )
 
 

@@ -1,8 +1,8 @@
 <section id="report-job-status" class="report-estimate" aria-live="polite"
-  {% if job.status.value in ('queued', 'running') %}hx-get="/database/report-jobs/{{ job.job_id }}/status" hx-trigger="load delay:2s" hx-swap="outerHTML"{% endif %}>
+  {% if job.status.value in ('queued', 'running', 'cancelling') %}hx-get="/database/report-jobs/{{ job.job_id }}/status" hx-trigger="load delay:2s" hx-swap="outerHTML"{% endif %}>
   <div class="report-estimate-heading">
-    <div><p class="page-kicker">Tracked report</p><h2>Expiring policies report</h2></div>
-    <span class="status-badge {% if job.status.value == 'succeeded' %}status-active{% elif job.status.value in ('failed', 'ambiguous') %}status-expired{% endif %}">{{ job.status.value|replace('_', ' ')|title }}</span>
+    <div><p class="page-kicker">Tracked report</p><h2>{{ job_type_label|default('Tracked report') }}</h2></div>
+    <span class="status-badge {% if job.status.value == 'succeeded' %}status-active{% elif job.status.value in ('failed', 'ambiguous', 'cancelled') %}status-expired{% elif job.status.value == 'cancelling' %}status-expired{% endif %}">{{ job.status.value|replace('_', ' ')|title }}</span>
   </div>
   <dl class="report-metrics">
     <div><dt>Job ID</dt><dd>{{ job.job_id }}</dd></div>
@@ -11,6 +11,10 @@
   </dl>
   {% if job.status.value in ('queued', 'running') %}
     <p role="status">The server is preparing this report. This status survives page refreshes.</p>
+  {% elif job.status.value == 'cancelling' %}
+    <p role="status">Cancellation requested. Waiting for the worker to stop safely.</p>
+  {% elif job.status.value == 'cancelled' %}
+    <p class="form-notice" role="status">{{ job.safe_error_message or 'This report job was cancelled.' }}</p>
   {% elif job.status.value == 'succeeded' and artifact and not artifact_expired %}
     <p>The report is ready. It expires at {{ artifact.expires_at }}.</p>
     <a class="row-action" href="{{ job_download_href }}">Download {{ artifact.filename }}</a>
@@ -20,5 +24,21 @@
     <p class="form-notice notice-error" role="alert">{{ job.safe_error_message or 'The report could not be generated.' }}</p>
   {% elif job.status.value == 'ambiguous' %}
     <p class="form-notice notice-error" role="alert">The report result requires reconciliation before retry.</p>
+  {% endif %}
+  {% if can_cancel or can_retry %}
+  <div class="report-job-actions">
+    {% if can_cancel %}
+    <form method="post" action="{{ cancel_href }}" hx-post="{{ cancel_href }}" hx-target="#report-job-status" hx-swap="outerHTML">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button type="submit" class="row-action">Cancel report</button>
+    </form>
+    {% endif %}
+    {% if can_retry %}
+    <form method="post" action="{{ retry_href }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button type="submit" class="row-action">Retry report</button>
+    </form>
+    {% endif %}
+  </div>
   {% endif %}
 </section>

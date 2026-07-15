@@ -49,12 +49,13 @@ class JobMaintenanceService:
             )
             requeued = operations.requeue_stale_running_jobs()
             failed = operations.fail_exhausted_stale_leases()
+            cancelled = operations.finalize_stale_cancelling_jobs()
             claimable = operations.list_claimable_outbox_job_uuids(limit=outbox_limit)
             uow.commit()
         counters = MaintenanceCounters(
             outbox_reset_for_republish=reset,
             jobs_requeued=requeued,
-            jobs_failed_exhausted=failed,
+            jobs_failed_exhausted=failed + cancelled,
         )
         published = 0
         skipped = 0

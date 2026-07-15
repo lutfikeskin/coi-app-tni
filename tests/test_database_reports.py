@@ -8,7 +8,12 @@ import pytest
 from openpyxl import load_workbook
 
 from core.application.database_reports import DatabaseReportService
-from core.application.dto.reports import ExpiringPoliciesReportRequest
+from core.application.dto.reports import (
+    CustomerDirectoryReportRequest,
+    ExpiringPoliciesReportRequest,
+    FullPolicyDatabaseReportRequest,
+    SearchResultsReportRequest,
+)
 from core.application.portfolio import PortfolioService
 from core.audit import AuditActor, AuditEvent
 from core.database import Customer, CustomerEntity, Policy
@@ -47,6 +52,17 @@ def test_build_full_policy_database_report(mock_db_session):
 
     assert bundle.scope == "full_policy_database"
     assert bundle.policy_count == 7
+    estimate = service.estimate_full_policy_database_report(row_limit=100)
+    assert estimate.row_count == 7
+    assert estimate.within_limit is True
+    prepared = service.prepare_full_policy_database_report()
+    assert prepared.policy_count == 7
+    rendered = DatabaseReportService.render_full_policy_database_file(
+        prepared,
+        FullPolicyDatabaseReportRequest(report_format="csv"),
+    )
+    assert rendered.filename == "insurance_database_full.zip"
+    assert rendered.media_type == "application/zip"
     workbook = load_workbook(BytesIO(bundle.excel_bytes), read_only=True)
     assert workbook["Summary"].max_row == 8
 
@@ -57,6 +73,8 @@ def test_build_full_policy_database_report(mock_db_session):
             "coverages.csv",
             "drivers.csv",
         }
+    with zipfile.ZipFile(BytesIO(rendered.content)) as archive:
+        assert "summary.csv" in archive.namelist()
 
 
 def test_build_search_results_report_uses_term(mock_db_session):
@@ -69,10 +87,23 @@ def test_build_search_results_report_uses_term(mock_db_session):
     assert bundle.scope == "search_results_all"
     assert bundle.policy_count == 1
     assert bundle.search_term == "Alpha"
+    estimate = service.estimate_search_results_report(search_term="Alpha", row_limit=100)
+    assert estimate.row_count == 1
+    assert estimate.search_term == "Alpha"
+    prepared = service.prepare_search_results_report("Alpha")
+    assert prepared.policy_count == 1
+    rendered = DatabaseReportService.render_search_results_file(
+        prepared,
+        SearchResultsReportRequest(search_term="Alpha", report_format="csv"),
+    )
+    assert rendered.filename == "insurance_search_results.zip"
+    assert rendered.media_type == "application/zip"
     workbook = load_workbook(BytesIO(bundle.excel_bytes), read_only=True)
     rows = list(workbook["Summary"].iter_rows(min_row=2, values_only=True))
     assert len(rows) == 1
     assert rows[0][2] == "ALPHA-1"
+    with pytest.raises(ValueError, match="non-empty search term"):
+        SearchResultsReportRequest(search_term="  ", report_format="csv")
 
 
 def test_build_portfolio_summary_report(mock_db_session):
@@ -251,6 +282,17 @@ def test_build_customer_directory_report(mock_db_session):
 
     assert bundle.scope == "customer_directory"
     assert bundle.customer_count == 1
+    estimate = service.estimate_customer_directory_report(row_limit=100)
+    assert estimate.row_count == 1
+    assert estimate.within_limit is True
+    prepared = service.prepare_customer_directory_report()
+    assert prepared.row_count == 1
+    rendered = DatabaseReportService.render_customer_directory_file(
+        prepared,
+        CustomerDirectoryReportRequest(report_format="csv"),
+    )
+    assert rendered.filename == "customer_directory.csv"
+    assert b"Ada Lovelace" in rendered.content
     csv_text = create_customer_directory_csv(
         [
             {
