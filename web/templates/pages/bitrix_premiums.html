@@ -4,13 +4,14 @@
   <div>
     <p class="page-kicker">Administration</p>
     <h1>Bitrix Premiums</h1>
-    <p>Inspect auto-sync status and run an authorized Sync now against configured Bitrix credentials.</p>
+    <p>Preview Bitrix premium matches, export the current view, confirm-apply auto matches, and run Sync now.</p>
   </div>
 </header>
 
 {% include "fragments/bitrix_sync_status.html" %}
+{% include "fragments/bitrix_preview_workspace.html" %}
 
 <p class="section-empty">
-  Preview, CSV export, and confirm-apply remain on the Streamlit Bitrix workspace until the next migration increment.
+  Large-preview pagination and durable preview snapshots remain deferred; this page uses a short-lived server preview for the current browser session.
 </p>
 {% endblock %}

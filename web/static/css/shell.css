@@ -335,6 +335,19 @@ progress::-moz-progress-bar { background: var(--navy-2); border-radius: 0 4px 4p
   .bitrix-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
+.bitrix-criteria { margin-top: 16px; }
+.bitrix-table-wrap { margin-top: 16px; overflow-x: auto; border: 1px solid var(--line); background: #fff; }
+.bitrix-preview-table { width: 100%; border-collapse: collapse; font-size: .76rem; }
+.bitrix-preview-table th, .bitrix-preview-table td { padding: 9px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.bitrix-preview-table th { color: var(--muted); font-size: .65rem; font-weight: 700; text-transform: uppercase; }
+@media (max-width: 900px) {
+  .bitrix-preview-table thead { display: none; }
+  .bitrix-preview-table, .bitrix-preview-table tbody, .bitrix-preview-table tr, .bitrix-preview-table td { display: block; width: 100%; }
+  .bitrix-preview-table tr { padding: 8px 0; border-bottom: 2px solid var(--navy); }
+  .bitrix-preview-table td { display: grid; grid-template-columns: 110px 1fr; border: 0; }
+  .bitrix-preview-table td::before { content: attr(data-label); color: var(--muted); font-size: .65rem; font-weight: 700; text-transform: uppercase; }
+}
+
 .telemetry-heading h1 { margin-bottom: 10px; }
 .telemetry-heading p:last-child, .telemetry-freshness { color: var(--muted); }
 .telemetry-range { display: flex; align-items: end; gap: 10px; margin: 26px 0 16px; }

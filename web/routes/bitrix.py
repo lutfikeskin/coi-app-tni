@@ -1,18 +1,33 @@
-"""Admin Bitrix premium sync status and Sync now."""
+"""Admin Bitrix premium sync, preview, export, and confirm-apply."""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request
-from fastapi.responses import HTMLResponse
+import csv
+import io
+from typing import Any
+
+from fastapi import APIRouter, Depends, Form, Request
+from fastapi.responses import HTMLResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from core.application.authorization import Capability
+from core.application.bitrix_preview_store import BitrixPreviewStore
 from core.application.context import RequestContext
 from core.audit import AuditActor
+from core.platform.bitrix_config import resolve_bitrix_webhook_url
 from core.platform.bitrix_scheduler import run_bitrix_sync_once
+from integrations.bitrix.preview_support import (
+    filter_matches,
+    importable_matches,
+    match_rows,
+)
 from web.presenters.bitrix import (
-    BitrixSyncStatusView,
+    DEFAULT_MAX_RECORDS,
+    BitrixPageView,
+    format_apply_result_notice,
     format_sync_result_notice,
+    present_bitrix_criteria,
+    present_bitrix_page,
     present_bitrix_sync_status,
 )
 from web.routes.shell import build_shell_context
@@ -26,47 +41,106 @@ def _actor(context: RequestContext) -> AuditActor | None:
     return context.actor
 
 
-def _load_status(
+def _preview_store(request: Request) -> BitrixPreviewStore:
+    store = getattr(request.app.state, "bitrix_preview_store", None)
+    if store is None:
+        store = BitrixPreviewStore()
+        request.app.state.bitrix_preview_store = store
+    return store
+
+
+def _truthy(value: str | bool | None) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _parse_criteria(
+    *,
+    max_records: str = "",
+    status: str = "All",
+    changed_only: str | bool = False,
+    fetch_all: str | bool = False,
+    stage_mode: str = "sold",
+    premium_mode: str = "with_premium",
+    settings,
+):
+    try:
+        parsed_max = int(str(max_records).strip() or DEFAULT_MAX_RECORDS)
+    except ValueError:
+        parsed_max = DEFAULT_MAX_RECORDS
+    return present_bitrix_criteria(
+        settings,
+        max_records=parsed_max,
+        status=status or "All",
+        changed_only=_truthy(changed_only),
+        fetch_all=_truthy(fetch_all),
+        stage_mode=stage_mode or "sold",
+        premium_mode=premium_mode or "with_premium",
+    )
+
+
+def _load_page(
     request: Request,
     context: RequestContext,
     *,
-    notice: str | None = None,
-    notice_tone: str = "neutral",
-) -> BitrixSyncStatusView:
+    criteria=None,
+    status: str | None = None,
+    changed_only: bool | None = None,
+    sync_notice: str | None = None,
+    sync_notice_tone: str = "neutral",
+    preview_notice: str | None = None,
+    preview_notice_tone: str = "neutral",
+) -> BitrixPageView:
     runtime = request.app.state.runtime
+    store = _preview_store(request)
+    stored = store.get(request.state.web_session.id)
     with runtime.unit_of_work() as uow:
         sync = runtime.bitrix_sync(uow.session, actor=_actor(context))
         summary = sync.latest_run_summary()
         sync_running = sync.has_active_run()
-    return present_bitrix_sync_status(
+    return present_bitrix_page(
         runtime.settings,
         summary,
+        stored,
         sync_running=sync_running,
-        notice=notice,
-        notice_tone=notice_tone,
+        sync_notice=sync_notice,
+        sync_notice_tone=sync_notice_tone,
+        criteria=criteria,
+        preview_notice=preview_notice,
+        preview_notice_tone=preview_notice_tone,
+        status=status,
+        changed_only=changed_only,
     )
 
 
-def _render_status(
+def _render_page(
     request: Request,
     context: RequestContext,
-    view: BitrixSyncStatusView,
+    page: BitrixPageView,
     *,
     status_code: int = 200,
+    fragment: str | None = None,
 ) -> HTMLResponse:
     csrf_token = request.state.web_session.csrf_token
     if request.headers.get("HX-Request", "").lower() == "true":
+        name = fragment or "fragments/bitrix_preview_workspace.html"
+        if fragment == "fragments/bitrix_sync_status.html":
+            context_data: dict[str, Any] = {"bitrix": page.sync, "csrf_token": csrf_token}
+        else:
+            context_data = {"page": page, "csrf_token": csrf_token}
         return templates.TemplateResponse(
             request=request,
-            name="fragments/bitrix_sync_status.html",
-            context={"bitrix": view, "csrf_token": csrf_token},
+            name=name,
+            context=context_data,
             status_code=status_code,
         )
     shell = build_shell_context(request, context)
     shell.update(
         {
             "page_title": "Bitrix Premiums",
-            "bitrix": view,
+            "page": page,
+            "bitrix": page.sync,
             "csrf_token": csrf_token,
         }
     )
@@ -81,9 +155,26 @@ def _render_status(
 @router.get("/admin/bitrix-premiums", response_class=HTMLResponse)
 def bitrix_premiums_page(
     request: Request,
+    status: str = "All",
+    changed_only: str = "0",
     context: RequestContext = Depends(require_http_capability(Capability.BITRIX_MANAGE)),
 ):
-    return _render_status(request, context, _load_status(request, context))
+    changed = _truthy(changed_only)
+    page = _load_page(
+        request,
+        context,
+        status=status or "All",
+        changed_only=changed,
+        criteria=present_bitrix_criteria(
+            request.app.state.runtime.settings,
+            status=status or "All",
+            changed_only=changed,
+        ),
+    )
+    fragment = None
+    if request.headers.get("HX-Request", "").lower() == "true":
+        fragment = "fragments/bitrix_preview_results.html"
+    return _render_page(request, context, page, fragment=fragment)
 
 
 @router.post("/admin/bitrix-premiums/sync", response_class=HTMLResponse)
@@ -95,42 +186,275 @@ def bitrix_sync_now(
     with runtime.unit_of_work() as uow:
         sync = runtime.bitrix_sync(uow.session, actor=_actor(context))
         if sync.has_active_run():
-            view = present_bitrix_sync_status(
-                runtime.settings,
-                sync.latest_run_summary(),
-                sync_running=True,
-                notice=(
+            page = _load_page(
+                request,
+                context,
+                sync_notice=(
                     "A Bitrix sync is already running. "
                     "Wait for it to finish before starting another."
                 ),
-                notice_tone="error",
+                sync_notice_tone="error",
             )
-            return _render_status(request, context, view, status_code=409)
+            # Force sync_running true in presented sync panel.
+            page = BitrixPageView(
+                sync=present_bitrix_sync_status(
+                    runtime.settings,
+                    sync.latest_run_summary(),
+                    sync_running=True,
+                    notice=page.sync.notice,
+                    notice_tone="error",
+                ),
+                criteria=page.criteria,
+                results=page.results,
+            )
+            return _render_page(
+                request,
+                context,
+                page,
+                status_code=409,
+                fragment="fragments/bitrix_sync_status.html",
+            )
 
     try:
         result = run_bitrix_sync_once(runtime, runtime.engine)
     except Exception as exc:
-        view = _load_status(
+        page = _load_page(
             request,
             context,
-            notice=f"Bitrix sync failed: {exc}",
-            notice_tone="error",
+            sync_notice=f"Bitrix sync failed: {exc}",
+            sync_notice_tone="error",
         )
-        return _render_status(request, context, view, status_code=500)
+        return _render_page(
+            request,
+            context,
+            page,
+            status_code=500,
+            fragment="fragments/bitrix_sync_status.html",
+        )
 
     if result is None:
-        view = _load_status(
+        page = _load_page(
             request,
             context,
-            notice="Bitrix webhook URL is not configured.",
-            notice_tone="error",
+            sync_notice="Bitrix webhook URL is not configured.",
+            sync_notice_tone="error",
         )
-        return _render_status(request, context, view)
+        return _render_page(
+            request,
+            context,
+            page,
+            fragment="fragments/bitrix_sync_status.html",
+        )
 
-    view = _load_status(
+    page = _load_page(
         request,
         context,
-        notice=format_sync_result_notice(result),
-        notice_tone="success",
+        sync_notice=format_sync_result_notice(result),
+        sync_notice_tone="success",
     )
-    return _render_status(request, context, view)
+    return _render_page(
+        request,
+        context,
+        page,
+        fragment="fragments/bitrix_sync_status.html",
+    )
+
+
+@router.post("/admin/bitrix-premiums/preview", response_class=HTMLResponse)
+def bitrix_fetch_preview(
+    request: Request,
+    max_records: str = Form(""),
+    status: str = Form("All"),
+    changed_only: str = Form(""),
+    fetch_all: str = Form(""),
+    stage_mode: str = Form("sold"),
+    premium_mode: str = Form("with_premium"),
+    context: RequestContext = Depends(require_http_capability(Capability.BITRIX_MANAGE)),
+):
+    runtime = request.app.state.runtime
+    criteria = _parse_criteria(
+        max_records=max_records,
+        status=status,
+        changed_only=changed_only,
+        fetch_all=fetch_all,
+        stage_mode=stage_mode,
+        premium_mode=premium_mode,
+        settings=runtime.settings,
+    )
+    if not resolve_bitrix_webhook_url(runtime.settings):
+        page = _load_page(
+            request,
+            context,
+            criteria=criteria,
+            preview_notice="Bitrix webhook URL is not configured.",
+            preview_notice_tone="error",
+        )
+        return _render_page(request, context, page)
+
+    try:
+        client = runtime.bitrix_client()
+        stage_ids = client.sold_stage_ids() if criteria.stage_mode == "sold" else None
+        stage_fallback_notice = None
+        if criteria.stage_mode == "sold" and not stage_ids:
+            stage_fallback_notice = (
+                "No sold/AOR Bitrix stages were discovered; fetching all stages instead."
+            )
+            stage_ids = None
+        with runtime.unit_of_work() as uow:
+            matches = runtime.bitrix_premium_import(
+                uow.session,
+                actor=_actor(context),
+            ).fetch_preview(
+                client,
+                max_records=None if criteria.fetch_all else criteria.max_records,
+                stage_ids=stage_ids,
+                require_premium=criteria.premium_mode == "with_premium",
+            )
+    except Exception as exc:
+        page = _load_page(
+            request,
+            context,
+            criteria=criteria,
+            preview_notice=f"Bitrix premium preview failed: {exc}",
+            preview_notice_tone="error",
+        )
+        return _render_page(request, context, page, status_code=500)
+
+    _preview_store(request).put(
+        request.state.web_session.id,
+        matches,
+        criteria={
+            "max_records": criteria.max_records,
+            "status": criteria.status,
+            "changed_only": criteria.changed_only,
+            "fetch_all": criteria.fetch_all,
+            "stage_mode": criteria.stage_mode,
+            "premium_mode": criteria.premium_mode,
+        },
+    )
+    notice = stage_fallback_notice or f"Loaded {len(matches):,} Bitrix premium matches."
+    page = _load_page(
+        request,
+        context,
+        criteria=criteria,
+        status=criteria.status,
+        changed_only=criteria.changed_only,
+        preview_notice=notice,
+        preview_notice_tone="neutral" if stage_fallback_notice else "success",
+    )
+    return _render_page(request, context, page)
+
+
+@router.get("/admin/bitrix-premiums/export.csv")
+def bitrix_export_preview(
+    request: Request,
+    status: str = "All",
+    changed_only: str = "0",
+    context: RequestContext = Depends(require_http_capability(Capability.BITRIX_MANAGE)),
+):
+    stored = _preview_store(request).get(request.state.web_session.id)
+    if stored is None:
+        return Response(status_code=410, content="Preview expired. Fetch Bitrix premiums again.")
+    filtered = filter_matches(
+        stored.matches,
+        status=status if status else "All",
+        changed_only=_truthy(changed_only),
+    )
+    rows = match_rows(filtered)
+    buffer = io.StringIO()
+    fieldnames = list(rows[0].keys()) if rows else [
+        "Status",
+        "Reason",
+        "Local Policy #",
+        "Bitrix Policy #",
+        "Local Premium",
+        "Bitrix Premium",
+        "Bitrix Has Premium",
+        "Changed",
+        "Carrier",
+        "Stage",
+        "Expiration",
+        "Bitrix Deal ID",
+        "Local Policy ID",
+    ]
+    writer = csv.DictWriter(buffer, fieldnames=fieldnames)
+    writer.writeheader()
+    writer.writerows(rows)
+    return Response(
+        content=buffer.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="bitrix_premium_preview.csv"',
+            "Cache-Control": "private, no-store",
+        },
+    )
+
+
+@router.post("/admin/bitrix-premiums/apply", response_class=HTMLResponse)
+def bitrix_apply_preview(
+    request: Request,
+    preview_token: str = Form(""),
+    confirm: str = Form(""),
+    status: str = Form("All"),
+    changed_only: str = Form(""),
+    context: RequestContext = Depends(require_http_capability(Capability.BITRIX_MANAGE)),
+):
+    runtime = request.app.state.runtime
+    store = _preview_store(request)
+    stored = store.get(request.state.web_session.id)
+    criteria = present_bitrix_criteria(
+        runtime.settings,
+        status=status or "All",
+        changed_only=_truthy(changed_only),
+    )
+    if stored is None or stored.preview_token != (preview_token or "").strip():
+        page = _load_page(
+            request,
+            context,
+            criteria=criteria,
+            preview_notice="This preview expired or no longer matches. Fetch Bitrix premiums again.",
+            preview_notice_tone="error",
+        )
+        return _render_page(request, context, page, status_code=409)
+
+    if not _truthy(confirm):
+        page = _load_page(
+            request,
+            context,
+            criteria=criteria,
+            status=criteria.status,
+            changed_only=criteria.changed_only,
+            preview_notice="Confirm the import before applying premium updates.",
+            preview_notice_tone="error",
+        )
+        return _render_page(request, context, page, status_code=422)
+
+    importable = importable_matches(stored.matches)
+    try:
+        with runtime.unit_of_work() as uow:
+            result = runtime.bitrix_premium_import(
+                uow.session,
+                actor=_actor(context),
+            ).apply_auto_matches(importable)
+            uow.commit()
+    except Exception as exc:
+        page = _load_page(
+            request,
+            context,
+            criteria=criteria,
+            status=criteria.status,
+            changed_only=criteria.changed_only,
+            preview_notice=f"Bitrix premium import failed: {exc}",
+            preview_notice_tone="error",
+        )
+        return _render_page(request, context, page, status_code=500)
+
+    store.clear(request.state.web_session.id)
+    page = _load_page(
+        request,
+        context,
+        criteria=criteria,
+        preview_notice=format_apply_result_notice(result),
+        preview_notice_tone="success",
+    )
+    return _render_page(request, context, page)

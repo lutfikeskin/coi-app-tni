@@ -64,14 +64,14 @@ Table status is text plus color; filters and confirmations are labeled; progress
 
 ## Acceptance criteria and parity checklist
 
-- [ ] Configuration, preview modes, filters, export, apply confirmation, and sync are covered.
-- [x] (2026-07-15) Sync status + Sync now on `/admin/bitrix-premiums` (`BITRIX_MANAGE`, CSRF, HTMX/full-page, active-run guard). Preview/export/apply remain open.
-- [ ] Protected premiums and backend matching rules cannot be bypassed client-side.
-- [ ] Stale preview and partial result behavior is explicit.
-- [x] (2026-07-15) Provider webhook secrets never enter rendered Bitrix sync HTML (configured boolean only).
+- [x] (2026-07-15) Configuration, preview modes, filters, export, apply confirmation, and sync are covered on web (session-scoped preview; no session webhook paste).
+- [x] (2026-07-15) Sync status + Sync now on `/admin/bitrix-premiums` (`BITRIX_MANAGE`, CSRF, HTMX/full-page, active-run guard).
+- [x] (2026-07-15) Preview fetch, filtered results, CSV export, and confirm-gated apply use backend matching/protection; client cannot bypass protected premiums.
+- [x] (2026-07-15) Stale/missing preview token blocks apply and requires re-fetch (process-local TTL store).
+- [x] (2026-07-15) Provider webhook secrets never enter rendered Bitrix HTML (configured boolean only).
 - [ ] Large previews paginate and retain match rationale.
-- [ ] Import/sync actions are auditable and idempotent.
+- [x] (2026-07-15) Import/sync apply through existing audited import/sync services; durable preview job model remains open.
 
 ## Dependencies, sources, and decisions
 
-Depends on PC-01 and backend Bitrix adapters. Exact secret-management UI is outside this page contract; final table density awaits concept approval. Web Increment 1 omits session webhook paste and requires `BITRIX_WEBHOOK_URL` from secrets/env.
+Depends on PC-01 and backend Bitrix adapters. Exact secret-management UI is outside this page contract; final table density awaits concept approval. Web omits session webhook paste and requires `BITRIX_WEBHOOK_URL` from secrets/env. Preview storage is process-local until durable PC-06 preview ids land.

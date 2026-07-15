@@ -1,14 +1,31 @@
-"""Display models for the admin Bitrix premiums sync workspace."""
+"""Display models for the admin Bitrix premiums workspace."""
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
+from urllib.parse import urlencode
 
 from core.application.bitrix_sync import BitrixSyncResult, SyncRunSummary
+from core.application.bitrix_preview_store import StoredBitrixPreview
 from core.platform.bitrix_config import resolve_bitrix_webhook_url
 from core.platform.config import RuntimeSettings
+from integrations.bitrix.premium_import import BitrixPremiumApplyResult, BitrixPremiumMatch
+from integrations.bitrix.preview_support import (
+    STATUS_OPTIONS,
+    filter_matches,
+    importable_matches,
+    match_rows,
+)
 
 SYNC_ACTION = "/admin/bitrix-premiums/sync"
+PREVIEW_ACTION = "/admin/bitrix-premiums/preview"
+APPLY_ACTION = "/admin/bitrix-premiums/apply"
+EXPORT_PATH = "/admin/bitrix-premiums/export.csv"
+
+DEFAULT_MAX_RECORDS = 2000
+MIN_MAX_RECORDS = 50
+MAX_MAX_RECORDS = 10000
 
 
 @dataclass(frozen=True)
@@ -28,6 +45,64 @@ class BitrixSyncStatusView:
     sync_action: str
     notice: str | None = None
     notice_tone: str = "neutral"
+
+
+@dataclass(frozen=True)
+class BitrixPreviewCriteriaView:
+    max_records: int
+    status: str
+    changed_only: bool
+    fetch_all: bool
+    stage_mode: str
+    premium_mode: str
+    status_options: tuple[str, ...]
+    preview_action: str
+    webhook_configured: bool
+
+
+@dataclass(frozen=True)
+class BitrixPreviewRowView:
+    status: str
+    reason: str
+    local_policy_number: str
+    bitrix_policy_number: str
+    local_premium: str
+    bitrix_premium: str
+    bitrix_has_premium: str
+    changed: str
+    carrier: str
+    stage: str
+    expiration: str
+    deal_id: str
+    policy_id: str
+
+
+@dataclass(frozen=True)
+class BitrixPreviewResultsView:
+    has_preview: bool
+    preview_token: str
+    fetched_count: int
+    auto_match_count: int
+    needs_review_count: int
+    no_match_count: int
+    ready_to_import_count: int
+    visible_count: int
+    rows: tuple[BitrixPreviewRowView, ...]
+    status: str
+    changed_only: bool
+    status_options: tuple[str, ...]
+    export_href: str
+    apply_action: str
+    filter_action: str
+    notice: str | None = None
+    notice_tone: str = "neutral"
+
+
+@dataclass(frozen=True)
+class BitrixPageView:
+    sync: BitrixSyncStatusView
+    criteria: BitrixPreviewCriteriaView
+    results: BitrixPreviewResultsView
 
 
 def present_bitrix_sync_status(
@@ -64,4 +139,138 @@ def format_sync_result_notice(result: BitrixSyncResult) -> str:
         f"skipped_protected={result.skipped_protected:,}, "
         f"protected_mismatch={result.protected_mismatch:,}, "
         f"metadata_updated={result.metadata_updated:,}, failed={result.failed:,}."
+    )
+
+
+def format_apply_result_notice(result: BitrixPremiumApplyResult) -> str:
+    return (
+        f"Imported {result.updated_count:,} premiums. "
+        f"{result.metadata_updated_count:,} metadata-only updates, "
+        f"{result.skipped_protected_count:,} protected premiums skipped, "
+        f"{result.protected_mismatch_count:,} protected mismatches (CRM differs from local), "
+        f"{result.unchanged_count:,} unchanged, {result.skipped_count:,} skipped, "
+        f"{result.failed_count:,} failed."
+    )
+
+
+def present_bitrix_criteria(
+    settings: RuntimeSettings,
+    *,
+    max_records: int = DEFAULT_MAX_RECORDS,
+    status: str = "All",
+    changed_only: bool = False,
+    fetch_all: bool = False,
+    stage_mode: str = "sold",
+    premium_mode: str = "with_premium",
+) -> BitrixPreviewCriteriaView:
+    safe_status = status if status in STATUS_OPTIONS else "All"
+    safe_stage = stage_mode if stage_mode in {"sold", "all"} else "sold"
+    safe_premium = premium_mode if premium_mode in {"with_premium", "include_missing"} else "with_premium"
+    bounded = max(MIN_MAX_RECORDS, min(MAX_MAX_RECORDS, int(max_records)))
+    return BitrixPreviewCriteriaView(
+        max_records=bounded,
+        status=safe_status,
+        changed_only=bool(changed_only),
+        fetch_all=bool(fetch_all),
+        stage_mode=safe_stage,
+        premium_mode=safe_premium,
+        status_options=STATUS_OPTIONS,
+        preview_action=PREVIEW_ACTION,
+        webhook_configured=bool(resolve_bitrix_webhook_url(settings)),
+    )
+
+
+def _row_views(matches: list[BitrixPremiumMatch]) -> tuple[BitrixPreviewRowView, ...]:
+    rows = []
+    for raw in match_rows(matches):
+        rows.append(
+            BitrixPreviewRowView(
+                status=str(raw["Status"]),
+                reason=str(raw["Reason"]),
+                local_policy_number=str(raw["Local Policy #"]),
+                bitrix_policy_number=str(raw["Bitrix Policy #"]),
+                local_premium=str(raw["Local Premium"]),
+                bitrix_premium=str(raw["Bitrix Premium"]),
+                bitrix_has_premium=str(raw["Bitrix Has Premium"]),
+                changed=str(raw["Changed"]),
+                carrier=str(raw["Carrier"]),
+                stage=str(raw["Stage"]),
+                expiration=str(raw["Expiration"]),
+                deal_id=str(raw["Bitrix Deal ID"]),
+                policy_id=str(raw["Local Policy ID"]),
+            )
+        )
+    return tuple(rows)
+
+
+def present_bitrix_preview_results(
+    stored: StoredBitrixPreview | None,
+    *,
+    status: str = "All",
+    changed_only: bool = False,
+    notice: str | None = None,
+    notice_tone: str = "neutral",
+) -> BitrixPreviewResultsView:
+    safe_status = status if status in STATUS_OPTIONS else "All"
+    matches = list(stored.matches) if stored else []
+    counts = Counter(match.status for match in matches)
+    importable = importable_matches(matches)
+    filtered = filter_matches(matches, status=safe_status, changed_only=changed_only)
+    query = urlencode({"status": safe_status, "changed_only": "1" if changed_only else "0"})
+    export_href = EXPORT_PATH + (f"?{query}" if query else "")
+    filter_action = "/admin/bitrix-premiums"
+    return BitrixPreviewResultsView(
+        has_preview=stored is not None,
+        preview_token=stored.preview_token if stored else "",
+        fetched_count=len(matches),
+        auto_match_count=int(counts.get("auto_match", 0)),
+        needs_review_count=int(counts.get("needs_review", 0)),
+        no_match_count=int(counts.get("no_match", 0)),
+        ready_to_import_count=len(importable),
+        visible_count=len(filtered),
+        rows=_row_views(filtered),
+        status=safe_status,
+        changed_only=bool(changed_only),
+        status_options=STATUS_OPTIONS,
+        export_href=export_href,
+        apply_action=APPLY_ACTION,
+        filter_action=filter_action,
+        notice=notice,
+        notice_tone=notice_tone,
+    )
+
+
+def present_bitrix_page(
+    settings: RuntimeSettings,
+    summary: SyncRunSummary,
+    stored: StoredBitrixPreview | None,
+    *,
+    sync_running: bool = False,
+    sync_notice: str | None = None,
+    sync_notice_tone: str = "neutral",
+    criteria: BitrixPreviewCriteriaView | None = None,
+    preview_notice: str | None = None,
+    preview_notice_tone: str = "neutral",
+    status: str | None = None,
+    changed_only: bool | None = None,
+) -> BitrixPageView:
+    criteria_view = criteria or present_bitrix_criteria(settings)
+    filter_status = status if status is not None else criteria_view.status
+    filter_changed = changed_only if changed_only is not None else criteria_view.changed_only
+    return BitrixPageView(
+        sync=present_bitrix_sync_status(
+            settings,
+            summary,
+            sync_running=sync_running,
+            notice=sync_notice,
+            notice_tone=sync_notice_tone,
+        ),
+        criteria=criteria_view,
+        results=present_bitrix_preview_results(
+            stored,
+            status=filter_status,
+            changed_only=filter_changed,
+            notice=preview_notice,
+            notice_tone=preview_notice_tone,
+        ),
     )

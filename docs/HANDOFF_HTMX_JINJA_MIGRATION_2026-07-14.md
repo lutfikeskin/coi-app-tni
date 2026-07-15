@@ -663,3 +663,31 @@ Docs-only; no code behavior change. Deterministic suite not re-run for this incr
 
 1. Bitrix web preview/export/confirm-apply.
 2. Docker soak when available for Milestone 3 production-async gates; commit M3 Inc 5–8 when asked.
+
+---
+
+## 2026-07-15 — Bitrix Increment 2 (preview / export / confirm-apply)
+
+**Branch:** `feat/htmx-jinja-migration`
+
+### Completed
+
+1. Shared `integrations/bitrix/preview_support.py`; Streamlit support module re-exports.
+2. Process-local `BitrixPreviewStore` (session key, UUID token, 30-minute TTL).
+3. Routes: `POST /preview`, `GET /export.csv`, `POST /apply` plus expanded page presenters/templates.
+4. Tests for fetch/filter/export/apply/stale token/authz; Inc 1 sync cases retained.
+
+### Explicitly not shipped
+
+- Session webhook paste on web
+- Durable preview snapshot / pagination
+- Milestone 3 Inc 5–8 commit / Docker soak
+
+### Verification
+
+`pytest tests/test_web_bitrix.py -q` — 13 passed.
+
+### Resume next
+
+1. Wave 3 Process Policies extraction/upload/review, or Docker soak / commit M3 Inc 5–8 when asked.
+2. PC-06 durable preview ids and large-preview pagination when prioritized.

@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from core.application.artifact_storage import InMemoryArtifactStore
 from core.application.artifact_storage_fs import FileSystemArtifactStore
 from core.application.artifact_storage_s3 import S3ArtifactStore
+from core.application.bitrix_preview_store import BitrixPreviewStore
 from core.application.job_dispatch import CeleryJobDispatcher, InlineJobDispatcher
 from core.platform.runtime import AppRuntime
 from web.errors import install_error_handlers
@@ -98,6 +99,7 @@ def create_app(
     )
     app.state.web_settings = web_settings
     app.state.rate_limiter_override = rate_limiter
+    app.state.bitrix_preview_store = BitrixPreviewStore()
     install_security_middleware(app, web_settings)
     install_error_handlers(app)
     app.mount("/static", StaticFiles(directory="web/static"), name="static")

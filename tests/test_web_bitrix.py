@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from unittest.mock import MagicMock
 
 from fastapi.testclient import TestClient
 
@@ -8,6 +9,11 @@ from core.application.bitrix_sync import BITRIX_PREMIUM_INTEGRATION, BitrixSyncR
 from core.application.web_sessions import WebSessionService
 from core.database import AppUser, IntegrationSyncRun, init_db
 from core.platform.unit_of_work import UnitOfWork
+from integrations.bitrix.premium_import import (
+    BitrixPremiumApplyResult,
+    BitrixPremiumMatch,
+    BitrixPremiumRecord,
+)
 from web.app import create_app
 from web.security.rate_limit import MemoryRateLimiter
 from web.settings import WebSettings
@@ -31,6 +37,58 @@ def _session(engine, *, role: str, email: str):
         created = WebSessionService(uow.session).create(int(user.id))
         uow.commit()
         return created
+
+
+def _sample_matches() -> list[BitrixPremiumMatch]:
+    return [
+        BitrixPremiumMatch(
+            status="auto_match",
+            reason="Exact policy number match.",
+            bitrix=BitrixPremiumRecord(
+                deal_id="101",
+                policy_number="POL-1",
+                premium="$1,000.00",
+                premium_amount="1000.00",
+                premium_currency="USD",
+                has_premium=True,
+                carrier_name="Carrier A",
+                stage_name="Sold",
+            ),
+            policy_id=1,
+            local_policy_number="POL-1",
+            local_premium="$900.00",
+            premium_changed=True,
+        ),
+        BitrixPremiumMatch(
+            status="needs_review",
+            reason="Multiple local policies.",
+            bitrix=BitrixPremiumRecord(
+                deal_id="102",
+                policy_number="POL-2",
+                premium="$2,000.00",
+                premium_amount="2000.00",
+                premium_currency="USD",
+                has_premium=True,
+            ),
+            policy_id=None,
+            local_policy_number=None,
+            local_premium=None,
+            premium_changed=False,
+        ),
+        BitrixPremiumMatch(
+            status="no_match",
+            reason="No local policy.",
+            bitrix=BitrixPremiumRecord(
+                deal_id="103",
+                policy_number="POL-3",
+                premium="",
+                premium_amount="",
+                premium_currency="",
+                has_premium=False,
+            ),
+            premium_changed=False,
+        ),
+    ]
 
 
 def test_anonymous_bitrix_page_is_unauthorized(monkeypatch, tmp_path):
@@ -73,9 +131,9 @@ def test_admin_bitrix_page_shows_status_without_webhook_secret(monkeypatch, tmp_
     assert "Enabled" in response.text
     assert "Sync now" in response.text
     assert "Never run" in response.text
+    assert "Fetch Bitrix Premiums" in response.text
     assert WEBHOOK_SECRET not in response.text
     assert "secret-token-abc" not in response.text
-    assert "Preview, CSV export" in response.text
 
 
 def test_sync_now_rejects_missing_csrf(monkeypatch, tmp_path):
@@ -196,3 +254,252 @@ def test_sync_now_blocks_active_run(monkeypatch, tmp_path):
     assert "already running" in response.text
     assert "Sync running" in response.text
     assert called["value"] is False
+
+
+def test_operator_preview_export_apply_forbidden(monkeypatch, tmp_path):
+    db_path = tmp_path / "bitrix-op-preview.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("BITRIX_WEBHOOK_URL", WEBHOOK_SECRET)
+    session = _session(init_db(str(db_path)), role="user", email="operator@example.com")
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        preview = client.post(
+            "/admin/bitrix-premiums/preview",
+            data={"_csrf": session.csrf_token, "max_records": "200"},
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        export = client.get("/admin/bitrix-premiums/export.csv")
+        apply = client.post(
+            "/admin/bitrix-premiums/apply",
+            data={"_csrf": session.csrf_token, "confirm": "1", "preview_token": "x"},
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+
+    assert preview.status_code == 403
+    assert export.status_code == 403
+    assert apply.status_code == 403
+
+
+def test_fetch_preview_shows_results_without_webhook_secret(monkeypatch, tmp_path):
+    db_path = tmp_path / "bitrix-fetch.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("BITRIX_WEBHOOK_URL", WEBHOOK_SECRET)
+    session = _session(init_db(str(db_path)), role="admin", email="admin@example.com")
+    matches = _sample_matches()
+
+    client_mock = MagicMock()
+    client_mock.sold_stage_ids.return_value = ["C1:WON"]
+    import_mock = MagicMock()
+    import_mock.fetch_preview.return_value = matches
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        runtime = client.app.state.runtime
+        monkeypatch.setattr(runtime, "bitrix_client", lambda: client_mock)
+        monkeypatch.setattr(
+            runtime,
+            "bitrix_premium_import",
+            lambda session, actor=None: import_mock,
+        )
+        client.cookies.set("coi_session", session.raw_token)
+        response = client.post(
+            "/admin/bitrix-premiums/preview",
+            data={
+                "_csrf": session.csrf_token,
+                "max_records": "200",
+                "status": "All",
+                "stage_mode": "sold",
+                "premium_mode": "with_premium",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+
+    assert response.status_code == 200
+    assert "Loaded 3 Bitrix premium matches." in response.text
+    assert "POL-1" in response.text
+    assert "Ready to Import" in response.text
+    assert "1" in response.text
+    assert WEBHOOK_SECRET not in response.text
+    import_mock.fetch_preview.assert_called_once()
+
+
+def test_filter_query_changes_visible_rows(monkeypatch, tmp_path):
+    db_path = tmp_path / "bitrix-filter.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("BITRIX_WEBHOOK_URL", WEBHOOK_SECRET)
+    session = _session(init_db(str(db_path)), role="admin", email="admin@example.com")
+    matches = _sample_matches()
+
+    client_mock = MagicMock()
+    client_mock.sold_stage_ids.return_value = ["C1:WON"]
+    import_mock = MagicMock()
+    import_mock.fetch_preview.return_value = matches
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        runtime = client.app.state.runtime
+        monkeypatch.setattr(runtime, "bitrix_client", lambda: client_mock)
+        monkeypatch.setattr(
+            runtime,
+            "bitrix_premium_import",
+            lambda session, actor=None: import_mock,
+        )
+        client.cookies.set("coi_session", session.raw_token)
+        client.post(
+            "/admin/bitrix-premiums/preview",
+            data={
+                "_csrf": session.csrf_token,
+                "max_records": "200",
+                "status": "All",
+                "stage_mode": "sold",
+                "premium_mode": "with_premium",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        filtered = client.get(
+            "/admin/bitrix-premiums?status=auto_match&changed_only=1",
+            headers={"HX-Request": "true"},
+        )
+
+    assert filtered.status_code == 200
+    assert "POL-1" in filtered.text
+    assert "POL-2" not in filtered.text
+    assert "POL-3" not in filtered.text
+    assert import_mock.fetch_preview.call_count == 1
+
+
+def test_export_csv_uses_filtered_view(monkeypatch, tmp_path):
+    db_path = tmp_path / "bitrix-export.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("BITRIX_WEBHOOK_URL", WEBHOOK_SECRET)
+    session = _session(init_db(str(db_path)), role="admin", email="admin@example.com")
+    matches = _sample_matches()
+
+    client_mock = MagicMock()
+    client_mock.sold_stage_ids.return_value = ["C1:WON"]
+    import_mock = MagicMock()
+    import_mock.fetch_preview.return_value = matches
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        runtime = client.app.state.runtime
+        monkeypatch.setattr(runtime, "bitrix_client", lambda: client_mock)
+        monkeypatch.setattr(
+            runtime,
+            "bitrix_premium_import",
+            lambda session, actor=None: import_mock,
+        )
+        client.cookies.set("coi_session", session.raw_token)
+        client.post(
+            "/admin/bitrix-premiums/preview",
+            data={
+                "_csrf": session.csrf_token,
+                "max_records": "200",
+                "stage_mode": "sold",
+                "premium_mode": "with_premium",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        response = client.get("/admin/bitrix-premiums/export.csv?status=auto_match&changed_only=1")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/csv")
+    assert "bitrix_premium_preview.csv" in response.headers["content-disposition"]
+    assert "POL-1" in response.text
+    assert "POL-2" not in response.text
+    assert WEBHOOK_SECRET not in response.text
+
+
+def test_apply_requires_confirm_and_valid_token(monkeypatch, tmp_path):
+    db_path = tmp_path / "bitrix-apply.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("BITRIX_WEBHOOK_URL", WEBHOOK_SECRET)
+    session = _session(init_db(str(db_path)), role="admin", email="admin@example.com")
+    matches = _sample_matches()
+    apply_result = BitrixPremiumApplyResult(
+        updated_count=1,
+        unchanged_count=0,
+        skipped_count=2,
+        skipped_protected_count=0,
+        protected_mismatch_count=0,
+        metadata_updated_count=0,
+        failed_count=0,
+        messages=[],
+    )
+
+    client_mock = MagicMock()
+    client_mock.sold_stage_ids.return_value = ["C1:WON"]
+    import_mock = MagicMock()
+    import_mock.fetch_preview.return_value = matches
+    import_mock.apply_auto_matches.return_value = apply_result
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        runtime = client.app.state.runtime
+        monkeypatch.setattr(runtime, "bitrix_client", lambda: client_mock)
+        monkeypatch.setattr(
+            runtime,
+            "bitrix_premium_import",
+            lambda session, actor=None: import_mock,
+        )
+        client.cookies.set("coi_session", session.raw_token)
+        preview = client.post(
+            "/admin/bitrix-premiums/preview",
+            data={
+                "_csrf": session.csrf_token,
+                "max_records": "200",
+                "stage_mode": "sold",
+                "premium_mode": "with_premium",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        assert preview.status_code == 200
+        stored = client.app.state.bitrix_preview_store.get(session.id)
+        assert stored is not None
+
+        no_confirm = client.post(
+            "/admin/bitrix-premiums/apply",
+            data={
+                "_csrf": session.csrf_token,
+                "preview_token": stored.preview_token,
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        assert no_confirm.status_code == 422
+        assert "Confirm the import" in no_confirm.text
+        import_mock.apply_auto_matches.assert_not_called()
+
+        stale = client.post(
+            "/admin/bitrix-premiums/apply",
+            data={
+                "_csrf": session.csrf_token,
+                "preview_token": "not-the-token",
+                "confirm": "1",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        assert stale.status_code == 409
+        assert "Fetch Bitrix premiums again" in stale.text
+
+        ok = client.post(
+            "/admin/bitrix-premiums/apply",
+            data={
+                "_csrf": session.csrf_token,
+                "preview_token": stored.preview_token,
+                "confirm": "1",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        assert ok.status_code == 200
+        assert "Imported 1 premiums." in ok.text
+        assert client.app.state.bitrix_preview_store.get(session.id) is None
+        import_mock.apply_auto_matches.assert_called_once()
+
+
+def test_export_without_preview_is_gone(monkeypatch, tmp_path):
+    db_path = tmp_path / "bitrix-export-gone.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    session = _session(init_db(str(db_path)), role="admin", email="admin@example.com")
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        response = client.get("/admin/bitrix-premiums/export.csv")
+
+    assert response.status_code == 410
