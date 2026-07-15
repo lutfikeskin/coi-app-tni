@@ -310,19 +310,19 @@ Rebuild presentation on stable backend contracts and shared services, one approv
 - [x] Create `feat/htmx-jinja-migration` from production `main`; keep production deployment tracking `main`
 - [x] Preserve and approve `docs/page-contracts/` as the behavioral baseline
 - [x] Add the FastAPI application under `web/`, wired through `AppRuntime` / `core/application/*`
-- [ ] Add secure PostgreSQL-backed sessions, CSRF, capability authorization, rate limiting, security headers, and typed request/error contracts
-- [ ] Add workers, Redis dispatch, PostgreSQL job/outbox records, object-backed artifacts, secure uploads, and scheduled reconciliation
+- [x] Add secure PostgreSQL-backed sessions, CSRF, capability authorization, rate limiting, security headers, and typed request/error contracts — **2026-07-13** (on `feat/htmx-jinja-migration`)
+- [~] Add workers, Redis dispatch, PostgreSQL job/outbox records, object-backed artifacts, secure uploads, and scheduled reconciliation — **generic Job/JobOutbox/Artifact schema and development-only inline adapters landed 2026-07-14**; production Celery/Redis/S3 adapters remain open
 - [ ] Keep Streamlit on `main` as production for CCM teams until workflow parity exists
-- [ ] Implement Wave 0 authentication, shell, navigation, Gmail boundary, and shared feedback
-- [ ] Implement Wave 1 read-only pages:
-  - [ ] dashboard
-  - [ ] customer/policy database
-  - [ ] policy detail and coverage tables
-  - [ ] audit and telemetry
-- [ ] Implement Wave 2 controlled writes:
-  - [ ] edit policy fields and collections
-  - [ ] edit coverages
-  - [ ] history, conflicts, deletion impact, and confirmation
+- [x] Implement Wave 0 authentication, shell, navigation, Gmail boundary, and shared feedback — **2026-07-13–14** (Google OIDC, local password, app shell, navigation, Gmail OAuth boundary)
+- [x] Implement Wave 1 read-only pages — **2026-07-14**:
+  - [x] dashboard
+  - [x] customer/policy database
+  - [x] policy detail and coverage tables
+  - [x] audit and telemetry
+- [x] Implement Wave 2 controlled writes (policies) — **2026-07-14**:
+  - [x] edit policy fields and collections
+  - [x] edit coverages
+  - [x] history, conflicts, deletion impact, and confirmation
   - [ ] Bitrix preview, apply, and sync
 - [ ] Implement Wave 3 extraction upload, durable jobs, review drafts, duplicate/relationship decisions, and save
 - [ ] Implement Wave 4 COI single/bulk composition, PDF/ZIP artifacts, and Gmail preparation/reconciliation

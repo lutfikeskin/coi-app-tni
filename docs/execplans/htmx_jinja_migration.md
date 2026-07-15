@@ -147,7 +147,7 @@ Streamlit retirement is a final owner decision after every relevant page/flow co
 
 ## Concrete Steps
 
-Work from `C:\Users\Lutfy\Projects\coi-app-tni` on `feat/htmx-jinja-migration`.
+Work from the repository root on `feat/htmx-jinja-migration`.
 
 Before each milestone, inspect this plan and update `Progress`. Read the applicable page and flow contracts, `AGENTS.md` change matrix, and active domain ExecPlans. After discoveries or deviations, update `Surprises & Discoveries` and `Decision Log` before continuing.
 
@@ -159,7 +159,7 @@ For the FastAPI application, run:
 
     ./.venv/Scripts/python.exe -m uvicorn web.app:create_app --factory --host 127.0.0.1 --port 8080
 
-Use an isolated database and development local password for runtime verification. The project browser recipe is documented in `.claude/skills/verify/SKILL.md`; if its browser handle is unavailable, record the blocker rather than substituting HTTP evidence for pixel/accessibility evidence.
+Use an isolated database and development local password for runtime verification. If a browser handle is unavailable, record the blocker rather than substituting HTTP evidence for pixel/accessibility evidence.
 
 For Reports development, begin with focused application and HTTP tests for the expiring-policy estimate and download routes. Run existing `tests/test_database_reports.py`, `tests/test_web_database.py`, audit tests, authorization tests, architecture tests, and the full deterministic gate. PostgreSQL-specific coverage must be added before report or write cutover when the query/transaction behavior differs from SQLite.
 

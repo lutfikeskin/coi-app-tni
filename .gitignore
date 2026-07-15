@@ -11,6 +11,8 @@ __pycache__/
 backups/
 logs/
 .cursor/
+.claude/
+cc-transcript*.txt
 education-site/
 test_filled_coi.pdf
 *_filled_coi.pdf

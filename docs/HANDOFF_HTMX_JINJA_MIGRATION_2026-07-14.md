@@ -9,10 +9,9 @@ Continue the FastAPI/Jinja/HTMX migration from the active living ExecPlan, first
 - Branch: `feat/htmx-jinja-migration`
 - Production branch: `main`
 - Production Streamlit deployment remains unchanged.
-- The working tree is intentionally large and uncommitted. It includes the earlier policy/customer Database workspace, bounded reports, and the new durable-operations increment.
+- All migration work is committed on this branch (22 commits ahead of `origin/main`). The branch has no remote tracking — push before resuming.
 - Do not merge or push this migration work to `main` or repoint production deployment.
 - Active execution record: `docs/execplans/htmx_jinja_migration.md`
-- Approved implementation plan for the durable-operations slice: `C:\Users\Lutfy\.claude\plans\we-were-working-on-dynamic-pumpkin.md`
 
 ## Completed before this session resumed
 
@@ -87,7 +86,7 @@ Extended:
 - `core/application/dto/operations.py`
   - Additional safe lifecycle fields.
   - Artifact purpose.
-  - Outbox envelope, job claim, creation result, and report-job detail DTOs.
+  - Outbox envelope, job claim, `CreatedJob`, and report-job detail DTOs.
 - `core/platform/runtime.py`
   - Shared artifact store and factories for job operations, report jobs, executor, and inline drainer.
 
@@ -257,7 +256,7 @@ After durable delivery/storage infrastructure is verified:
 ## Resume checklist
 
 ```powershell
-cd C:\Users\Lutfy\Projects\coi-app-tni
+cd <repo-root>
 git branch --show-current
 git status --short
 .\.venv\Scripts\python.exe -m pytest tests/test_report_jobs.py tests/test_job_artifact_migration.py tests/test_web_database.py -q
@@ -276,3 +275,58 @@ Then read, in order:
 9. `tests/test_report_jobs.py`
 
 Keep `Progress`, `Surprises & Discoveries`, `Decision Log`, and verification evidence in the living ExecPlan current at every stopping point.
+
+---
+
+## 2026-07-14 — daily sync (heavy)
+
+**Branch:** `feat/htmx-jinja-migration` — 22 commits ahead of `origin/main`, no remote tracking branch (all unpushed)
+**Mode:** heavy — triggered by: 13 commits today (gate ≥ 8), 80+ distinct files changed (gate ≥ 25), 5+ blast-radius domains (gate ≥ 3)
+
+**Grouped changes:**
+
+- **Schema** — Added `Job`, `JobOutbox`, `Artifact` tables and `ix_policies_expiration_date` index in `core/database.py`; two new Alembic migrations (`i5d6e7f8g9h0`, `j6e7f8g9h0i1`). Legacy SQLite bootstrap conditionally creates the expiration-date index.
+- **Application services** — New `job_operations.py`, `report_jobs.py`, `artifact_storage.py` for durable operations; new DTOs in `dto/customers.py`, `dto/operations.py`, `dto/reports.py`; extended `policy_query.py` (+255 lines for customer/history queries), `portfolio.py`, `database_reports.py`, `telemetry_queries.py`, `policy_persistence.py`, `runtime.py`.
+- **Web routes/presenters/templates** — Gmail OAuth, database CRUD, audit log, telemetry, dashboard, customer directory, report estimates/downloads, report-job lifecycle. Vendored HTMX 2.0.9. All routes support full-page and HTMX fragment responses.
+- **Tests** — 12+ new test files covering web routes, customer queries, report jobs, migrations, optimistic concurrency, dashboard, audit, telemetry, Gmail. Extended `test_web_database.py` substantially.
+- **Documentation** — New ExecPlan (`htmx_jinja_migration.md`), this handoff doc, `DATABASE.md` jobs section, `RUNBOOK_WEB.md` additions, `.env.example` update.
+
+**Blast-radius coverage:**
+
+| Domain | Docs updated | Docs deferred |
+|--------|-------------|---------------|
+| Schema (database.py, alembic) | `DATABASE.md` ✓, `AGENTS.md`/`CLAUDE.md` blast-radius ✓ | — |
+| Application services | `AGENTS.md`/`CLAUDE.md` module entry points + blast-radius ✓ | — |
+| Web presentation | `AGENTS.md`/`CLAUDE.md` module entry points + blast-radius ✓ | `FRONTEND_STRATEGY.md` status date (minor) |
+| TODO phase tracking | `TODO.md` §8 Wave 0–2 items marked ✓ | — |
+| ExecPlan | `htmx_jinja_migration.md` current ✓ | — |
+| Handoff | This doc current ✓ | — |
+
+**Risk flags:**
+
+- Two Alembic migrations added — neither touches production data; both are additive schema only.
+- `web/routes/database.py` is very large; splitting into sub-modules is recommended before more Database behavior.
+- Durable operations use development-only `InMemoryArtifactStore` and inline outbox drainer. Production Celery/Redis/S3 adapters not yet implemented.
+- Branch has no remote tracking — all 22 commits are local only.
+
+**Docs updated (pass 1):** `AGENTS.md` (doc index, module entry points, blast-radius), `CLAUDE.md` (same), `docs/TODO.md` §8 (Wave 0–2 items), `docs/HANDOFF_HTMX_JINJA_MIGRATION_2026-07-14.md` (removed local plan path, added daily sync section).
+
+**Docs updated (pass 2 — subagent-driven):** `.gitignore` (added `.claude/`, `cc-transcript*.txt`), `DATABASE.md` (documented `policies.version`, `web_sessions`, `web_auth_attempts`, 4 additional Alembic revisions, stamp script `ENTERPRISE_TABLES` note), `AGENTS.md`/`CLAUDE.md` (added Wave 0 auth module entry points + 4 new blast-radius rows for auth/session/middleware/DTO modules, added `auth`/`health` routes and `dto/common.py`/`dto/errors.py`), ExecPlan (removed hardcoded Windows paths and local `.claude/` reference), handoff (fixed stale working tree description, `CreatedJob` DTO name, resume checklist path).
+
+**Verification:** `.\.venv\Scripts\python.exe -m pytest tests/ -q --ignore=tests/test_accuracy.py` — exit 0 — 699 passed, 3 skipped.
+
+**In progress (uncommitted):** `.claude/settings.local.json` (local settings), `.claude/skills/` (local harness), `cc-transcript-1784061480482.txt` (transcript — do not commit).
+
+---
+
+## Open next steps
+
+1. **Push branch** — `git push -u origin feat/htmx-jinja-migration` to back up all 22 commits.
+1b. **Pre-merge: bump stamp script** — update `ALEMBIC_HEAD_REVISION` in `scripts/stamp_alembic_head_if_current.py` from `d0e1f2a3b4c5` to `j6e7f8g9h0i1` before merging to `main`.
+2. **Split `web/routes/database.py`** — route file is very large; separate report-job routes into a dedicated module before adding more behavior.
+3. **Complete Milestone 3 distributed delivery** — PostgreSQL concurrency tests, Celery/Kombu task adapter, S3-compatible `ArtifactStore`, worker services, health checks, reconciliation.
+4. **Wave 2 remaining** — Bitrix web preview/apply/sync surfaces (deferred until identity aggregate versioning is designed).
+5. **Browser/accessibility verification** — blocked by unavailable Playwright Chrome; revisit when harness is available.
+6. **Wave 3** — Process Policies extraction upload/review/save (after durable infrastructure and extraction hardening ExecPlans allow).
+7. **Wave 4** — COI compose/preview/delivery and Gmail draft workflows.
+8. **Wave 5** — Administration, backup/restore, retention, production cutover.

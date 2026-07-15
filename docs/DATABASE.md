@@ -86,7 +86,18 @@ Do not deploy code that expects dropped columns before step 4 completes on produ
 
 **Alembic note (2026-07-02):** Six additive revisions landed after Phase 1 (`d2e3f4a5b6c7` party/account through `b6c7d8e9f0a1` external premium snapshots). SQLite deployments that already match head via `init_db()` column patches should run `scripts/stamp_alembic_head_if_current.py` before `alembic upgrade head` to avoid duplicate DDL. See [`docs/POSTGRES.md`](POSTGRES.md) and [`docs/execplans/enterprise_database_evolution.md`](execplans/enterprise_database_evolution.md).
 
-**Alembic note (2026-07-09):** Two additive revisions: `c9f0a1b2d3e4` (`extraction_runs`, `extracted_fields.extraction_run_id`) and `d0e1f2a3b4c5` (`api_usage` token breakdown columns; current Alembic head). The extraction-run migration detects a pre-created compatible table from `init_db()` and completes indexes/FKs safely — still run `scripts/stamp_alembic_head_if_current.py` on SQLite before `alembic upgrade head`. The stamp helper expects head `d0e1f2a3b4c5` and includes `extraction_runs` in its schema check. See [`docs/execplans/extraction_enterprise_hardening.md`](execplans/extraction_enterprise_hardening.md).
+**Alembic note (2026-07-09):** Two additive revisions: `c9f0a1b2d3e4` (`extraction_runs`, `extracted_fields.extraction_run_id`) and `d0e1f2a3b4c5` (`api_usage` token breakdown columns; production Alembic head on `main`). The extraction-run migration detects a pre-created compatible table from `init_db()` and completes indexes/FKs safely — still run `scripts/stamp_alembic_head_if_current.py` on SQLite before `alembic upgrade head`. The stamp helper expects head `d0e1f2a3b4c5` and includes `extraction_runs` in its schema check. See [`docs/execplans/extraction_enterprise_hardening.md`](execplans/extraction_enterprise_hardening.md).
+
+**Alembic note (2026-07-14, migration branch only):** Six additive revisions on `feat/htmx-jinja-migration`:
+
+1. `e1f2a3b4c5d6` — `policies.version` optimistic concurrency column (`Integer NOT NULL DEFAULT 1`)
+2. `f2a3b4c5d6e7` — `web_sessions` table (opaque server sessions with token hash, CSRF, idle/absolute expiry, rotation, revocation)
+3. `g3b4c5d6e7f8` — `web_auth_attempts` table (one-time PKCE/nonce auth state with binding hash and expiry)
+4. `h4c5d6e7f8g9` — `oauth_states.app_user_id` and `oauth_states.web_session_id` FK columns (bind Gmail OAuth to authenticated session)
+5. `i5d6e7f8g9h0` — index on `policies.expiration_date`
+6. `j6e7f8g9h0i1` — `jobs`, `job_outbox`, `artifacts` tables
+
+All are safe additive DDL. Before merging to `main`, update `scripts/stamp_alembic_head_if_current.py` to expect `j6e7f8g9h0i1` as the new head and add the 5 new tables (`web_sessions`, `web_auth_attempts`, `jobs`, `job_outbox`, `artifacts`) to `ENTERPRISE_TABLES`.
 
 The migration script imports only `core/coverage_persistence` and `core/coverage_normalization` — it does not require Gemini or extraction dependencies. String limits such as `$1M`, `500K`, and **Included** coerce to integer columns or `limit_descriptor` via `coerce_limit_int`.
 
@@ -206,6 +217,23 @@ Production Streamlit remains on SQLite until cutover. Local/staging Postgres use
 8. Keep SQLite file for one week before decommissioning.
 
 Unset `DATABASE_URL` to roll back to SQLite.
+
+## Web sessions and authentication (migration branch)
+
+The HTMX migration adds server-side session and authentication state tables:
+
+| Table | Role |
+|-------|------|
+| `web_sessions` | Opaque server sessions with hashed token, per-session CSRF, idle/absolute expiry, rotation chain (`rotated_from_id`), and revocation |
+| `web_auth_attempts` | One-time PKCE/nonce authentication state with binding hash, code verifier, return URL, and expiry; consumed after successful callback |
+
+`WebSessionService` (`core/application/web_sessions.py`) manages creation, validation, rotation, and revocation. `WebAuthAttemptsService` (`core/application/web_auth_attempts.py`) manages OIDC state creation and consumption.
+
+`oauth_states` gained `app_user_id` and `web_session_id` FK columns to bind Gmail OAuth flows to an authenticated session.
+
+## Policy optimistic concurrency (migration branch)
+
+`policies.version` (`Integer NOT NULL DEFAULT 1`) enables optimistic concurrency on all web policy mutations. The web routes send the expected version in form data; the application layer increments it on commit and raises `StaleVersionError` on conflict. Streamlit views do not use this column.
 
 ## Durable jobs, outbox, and artifact metadata
 
