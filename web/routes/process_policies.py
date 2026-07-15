@@ -33,6 +33,35 @@ router = APIRouter(tags=["process-policies"])
 templates = Jinja2Templates(directory="web/templates")
 
 
+def _review_page(
+    request: Request,
+    context: RequestContext,
+    job_uuid: str,
+    *,
+    notice: str = "",
+):
+    with request.app.state.runtime.unit_of_work() as uow:
+        review = request.app.state.runtime.extraction_jobs(
+            uow.session, actor=context.actor
+        ).get_review_for_job(job_uuid)
+    if review is None:
+        raise ResourceNotFoundError("Extraction job was not found.")
+    view = present_process_policies_review(review, notice=notice)
+    if request.headers.get("HX-Request", "").lower() == "true":
+        return templates.TemplateResponse(
+            request=request,
+            name="fragments/process_policies_review.html",
+            context={"review": view, "csrf_token": request.state.web_session.csrf_token},
+        )
+    shell = build_shell_context(request, context)
+    shell.update({"page_title": "Extraction review", "review": view})
+    return templates.TemplateResponse(
+        request=request,
+        name="pages/process_policies_review.html",
+        context=shell,
+    )
+
+
 def _load_list(request: Request, *, page: int):
     with request.app.state.runtime.unit_of_work() as uow:
         return request.app.state.runtime.extraction_runs(uow.session).list_runs(
@@ -217,26 +246,50 @@ def process_policies_job_review(
     request: Request,
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
+    notice = ""
+    if request.query_params.get("saved") == "1":
+        notice = "Confirm & Save completed."
+    elif request.query_params.get("noop") == "1":
+        notice = "Exact match acknowledged with no policy mutation."
+    return _review_page(request, context, job_uuid, notice=notice)
+
+
+@router.post("/policies/process/jobs/{job_uuid}/save")
+def process_policies_job_save(
+    job_uuid: str,
+    request: Request,
+    idempotency_key: str = Form(...),
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+):
     with request.app.state.runtime.unit_of_work() as uow:
-        review = request.app.state.runtime.extraction_jobs(
+        result = request.app.state.runtime.extraction_jobs(
             uow.session, actor=context.actor
-        ).get_review_for_job(job_uuid)
-    if review is None:
-        raise ResourceNotFoundError("Extraction job was not found.")
-    view = present_process_policies_review(review)
-    if request.headers.get("HX-Request", "").lower() == "true":
-        return templates.TemplateResponse(
-            request=request,
-            name="fragments/process_policies_review.html",
-            context={"review": view},
+        ).save_review_for_job(job_uuid, idempotency_key=idempotency_key)
+        uow.commit()
+    if result.disposition == "noop_acknowledged":
+        return RedirectResponse(
+            f"/policies/process/jobs/{job_uuid}/review?noop=1",
+            status_code=303,
         )
-    shell = build_shell_context(request, context)
-    shell.update({"page_title": "Extraction review", "review": view})
-    return templates.TemplateResponse(
-        request=request,
-        name="pages/process_policies_review.html",
-        context=shell,
+    return RedirectResponse(
+        f"/policies/process/jobs/{job_uuid}/review?saved=1",
+        status_code=303,
     )
+
+
+@router.post("/policies/process/jobs/{job_uuid}/skip")
+def process_policies_job_skip(
+    job_uuid: str,
+    request: Request,
+    idempotency_key: str = Form(...),
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+):
+    with request.app.state.runtime.unit_of_work() as uow:
+        request.app.state.runtime.extraction_jobs(
+            uow.session, actor=context.actor
+        ).skip_review_for_job(job_uuid, idempotency_key=idempotency_key)
+        uow.commit()
+    return RedirectResponse("/policies/process?discarded=1", status_code=303)
 
 
 @router.get("/policies/process/runs/{run_id}", response_class=HTMLResponse)

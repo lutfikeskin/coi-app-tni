@@ -53,3 +53,22 @@ class ExtractionReviewRead:
     vehicle_truncated: bool = False
     driver_truncated: bool = False
     interest_truncated: bool = False
+    review_disposition: str | None = None
+    review_policy_id: int | None = None
+    can_save: bool = False
+    can_skip: bool = False
+    save_idempotency_key: str = ""
+    skip_idempotency_key: str = ""
+
+
+TERMINAL_REVIEW_DISPOSITIONS = frozenset({"saved", "noop_acknowledged", "discarded"})
+
+
+@dataclass(frozen=True)
+class ReviewDispositionResult:
+    job_uuid: str
+    disposition: str
+    message: str
+    policy_id: int | None = None
+    created: bool = True
+    success: bool = True

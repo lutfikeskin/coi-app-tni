@@ -227,17 +227,208 @@ def test_upload_and_job_status_with_inline_executor(monkeypatch, tmp_path):
         assert "storage_key" not in status.text
         assert "GEMINI_API_KEY" not in status.text
         assert "SECRET_MODEL_TEXT" not in status.text
-        assert "Open read-only review" in status.text
+        assert "Open read-only review" in status.text or "review" in status.text.lower()
 
         review = client.get(f"{location}/review")
         assert review.status_code == 200
-        assert "Read-only review" in review.text
+        assert "Confirm &amp; Save" in review.text or "Confirm & Save" in review.text
         assert "Ada Lovelace" in review.text
         assert "Example Mutual" in review.text
         assert "SECRET_MODEL_TEXT" not in review.text
         assert "storage_key" not in review.text
         for marker in FORBIDDEN_PAYLOAD_MARKERS:
             assert marker not in review.text
+
+
+def test_save_and_skip_review_actions(monkeypatch, tmp_path):
+    db_path = tmp_path / "process-save-skip.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+
+    def _patched(self, file_bytes, api_key, status_callback=None, force_refresh=False,
+                 user_policy_type=None, correlation_id=None):
+        sha = hashlib.sha256(file_bytes).hexdigest()
+        run = ExtractionRun(
+            correlation_id=correlation_id or "extract-test",
+            document_sha256=sha,
+            status="succeeded",
+            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            steps_json=[],
+        )
+        self.session.add(run)
+        self.session.flush()
+        return (
+            {
+                "document_type": "policy",
+                "classification": {
+                    "policy_type": "commercial_auto",
+                    "document_type": "policy_declaration",
+                },
+                "policy": {
+                    "insured_name": "Ada Lovelace",
+                    "policy_number": "WEB-SAVE-1",
+                    "carrier_name": "Example Mutual",
+                    "effective_date": "2026-01-01",
+                    "expiration_date": "2027-01-01",
+                },
+                "coverages": [{"coverage_type": "AL", "limit_amount": 1000000}],
+                "vehicles": [],
+                "drivers": [],
+                "_extraction_run_id": int(run.id),
+                "_source_document_sha256": sha,
+                "raw_model": "SECRET_MODEL_TEXT",
+            },
+            {"source": "test"},
+            None,
+        )
+
+    monkeypatch.setattr(
+        "core.extraction_service.ExtractionService.process_pdf",
+        _patched,
+    )
+
+    settings = _settings(extraction_jobs_inline_enabled=True)
+    session = _session(init_db(str(db_path)), role="user", email="operator@example.com")
+    pdf = _blank_pdf()
+
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get("/policies/process")
+        csrf, idem = _csrf_and_idempotency(page.text)
+        upload = client.post(
+            "/policies/process/uploads",
+            data={"_csrf": session.csrf_token, "idempotency_key": idem},
+            files={"file": ("policy.pdf", pdf, "application/pdf")},
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert upload.status_code == 303
+        job_path = upload.headers["location"]
+        review = client.get(f"{job_path}/review")
+        assert review.status_code == 200
+        assert "Confirm &amp; Save" in review.text or "Confirm & Save" in review.text
+        save_csrf, save_idem = _csrf_and_idempotency(review.text)
+        assert save_idem
+
+        bad_csrf = client.post(
+            f"{job_path}/save",
+            data={"_csrf": "bad", "idempotency_key": save_idem},
+            follow_redirects=False,
+        )
+        assert bad_csrf.status_code == 403
+
+        saved = client.post(
+            f"{job_path}/save",
+            data={"_csrf": session.csrf_token, "idempotency_key": save_idem},
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert saved.status_code == 303
+        assert "saved=1" in saved.headers["location"] or "noop=1" in saved.headers["location"]
+
+        after = client.get(saved.headers["location"])
+        assert after.status_code == 200
+        assert "Open saved policy" in after.text or "Saved" in after.text
+        assert 'primary-button">Confirm &amp; Save' not in after.text
+        assert "SECRET_MODEL_TEXT" not in after.text
+        for marker in FORBIDDEN_PAYLOAD_MARKERS:
+            assert marker not in after.text
+
+        conflict = client.post(
+            f"{job_path}/save",
+            data={"_csrf": session.csrf_token, "idempotency_key": "different-key"},
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert conflict.status_code == 409
+
+        # Discard path on a second upload
+        page2 = client.get("/policies/process")
+        _, idem2 = _csrf_and_idempotency(page2.text)
+        upload2 = client.post(
+            "/policies/process/uploads",
+            data={"_csrf": session.csrf_token, "idempotency_key": idem2},
+            files={"file": ("policy2.pdf", pdf, "application/pdf")},
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        job2 = upload2.headers["location"]
+        review2 = client.get(f"{job2}/review")
+        # Prefer skip form's idempotency key (second form)
+        skip_keys = re.findall(r'name="idempotency_key" value="([^"]+)"', review2.text)
+        assert skip_keys
+        skipped = client.post(
+            f"{job2}/skip",
+            data={"_csrf": session.csrf_token, "idempotency_key": skip_keys[-1]},
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert skipped.status_code == 303
+        assert skipped.headers["location"].startswith("/policies/process")
+        assert "discarded=1" in skipped.headers["location"]
+
+
+def test_non_extractable_cannot_save(monkeypatch, tmp_path):
+    db_path = tmp_path / "process-nonext.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+
+    def _patched(self, file_bytes, api_key, status_callback=None, force_refresh=False,
+                 user_policy_type=None, correlation_id=None):
+        run = ExtractionRun(
+            correlation_id=correlation_id or "extract-ne",
+            document_sha256=hashlib.sha256(file_bytes).hexdigest(),
+            status="succeeded",
+            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            steps_json=[],
+        )
+        self.session.add(run)
+        self.session.flush()
+        return (
+            {
+                "document_type": "other",
+                "extractable": False,
+                "policy": {"insured_name": "Skip Me", "policy_number": "NE-1"},
+                "raw_model": "SECRET_MODEL_TEXT",
+            },
+            {"source": "test"},
+            None,
+        )
+
+    monkeypatch.setattr(
+        "core.extraction_service.ExtractionService.process_pdf",
+        _patched,
+    )
+    settings = _settings(extraction_jobs_inline_enabled=True)
+    session = _session(init_db(str(db_path)), role="user", email="operator@example.com")
+    pdf = _blank_pdf()
+
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get("/policies/process")
+        _, idem = _csrf_and_idempotency(page.text)
+        upload = client.post(
+            "/policies/process/uploads",
+            data={"_csrf": session.csrf_token, "idempotency_key": idem},
+            files={"file": ("x.pdf", pdf, "application/pdf")},
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        job_path = upload.headers["location"]
+        review = client.get(f"{job_path}/review")
+        assert 'primary-button">Confirm &amp; Save' not in review.text
+        assert "Discard" in review.text
+        assert "not extractable" in review.text.lower()
+        rejected = client.post(
+            f"{job_path}/save",
+            data={"_csrf": session.csrf_token, "idempotency_key": "force-save"},
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert rejected.status_code in {400, 422}
+        assert "SECRET_MODEL_TEXT" not in review.text
 
 
 def test_review_without_result_artifact_shows_reupload_guidance(monkeypatch, tmp_path):

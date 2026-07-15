@@ -22,7 +22,7 @@
   {% elif job.review_href or job.run_href %}
   <p role="status">Extraction finished.</p>
   {% if job.review_href %}
-  <p><a href="{{ job.review_href }}">Open read-only review</a></p>
+  <p><a href="{{ job.review_href }}">Open extraction review</a></p>
   {% endif %}
   {% if job.run_href %}
   <p><a href="{{ job.run_href }}">Open ExtractionRun detail</a></p>

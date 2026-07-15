@@ -9,6 +9,9 @@
 </header>
 
 <p class="section-empty" role="note">{{ runs.migration_note }}</p>
+{% if request.query_params.get('discarded') == '1' %}
+<p class="form-notice" role="status">Review discarded without saving.</p>
+{% endif %}
 
 {% include "fragments/process_policies_upload.html" %}
 {% include "fragments/process_policies_run_list.html" %}

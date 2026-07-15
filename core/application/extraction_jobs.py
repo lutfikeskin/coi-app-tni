@@ -10,14 +10,22 @@ from typing import Callable
 from uuid import uuid4
 
 from core.application.artifact_storage import ArtifactStore
-from core.application.dto.extraction_review import ExtractionReviewRead
+from core.application.dto.extraction_review import (
+    TERMINAL_REVIEW_DISPOSITIONS,
+    ExtractionReviewRead,
+    ReviewDispositionResult,
+)
 from core.application.dto.operations import (
     ArtifactPurpose,
     ArtifactStatus,
     CreatedJob,
     ExtractionJobDetail,
+    JobStatus,
 )
 from core.application.errors import (
+    ApplicationValidationError,
+    FieldError,
+    IdempotencyConflictError,
     ResourceNotFoundError,
     UnsupportedMediaError,
 )
@@ -239,8 +247,20 @@ class ExtractionJobService:
         summary = dict(job.result_summary_json or {})
         run_id_raw = summary.get("extraction_run_id")
         extraction_run_id = int(run_id_raw) if run_id_raw is not None else None
-        result = self.operations.result_artifact_for_job(job)
-        if result is None or result.status != ArtifactStatus.READY.value:
+        disposition = summary.get("review_disposition")
+        disposition_str = str(disposition) if disposition else None
+        review_policy_id = summary.get("policy_id")
+        try:
+            review_policy_id_int = (
+                int(review_policy_id) if review_policy_id is not None else None
+            )
+        except (TypeError, ValueError):
+            review_policy_id_int = None
+        save_key = str(uuid4())
+        skip_key = str(uuid4())
+
+        loaded = self._load_result_payload(job)
+        if loaded is None:
             return build_extraction_review_read(
                 job_uuid=str(job.job_uuid),
                 display_filename=display_filename,
@@ -252,11 +272,13 @@ class ExtractionJobService:
                     "This job has no durable review snapshot. Re-upload the PDF to "
                     "generate a reviewable extraction result."
                 ),
+                review_disposition=disposition_str,
+                review_policy_id=review_policy_id_int,
+                save_idempotency_key=save_key,
+                skip_idempotency_key=skip_key,
             )
-        try:
-            raw = self.artifact_store.get(str(result.storage_key))
-            payload = json.loads(raw.decode("utf-8"))
-        except Exception:
+        payload, load_error = loaded
+        if payload is None:
             return build_extraction_review_read(
                 job_uuid=str(job.job_uuid),
                 display_filename=display_filename,
@@ -264,19 +286,12 @@ class ExtractionJobService:
                 data=None,
                 preview=None,
                 available=False,
-                unavailable_reason=(
-                    "The review snapshot could not be loaded. Re-upload the PDF to retry."
-                ),
-            )
-        if not isinstance(payload, dict):
-            return build_extraction_review_read(
-                job_uuid=str(job.job_uuid),
-                display_filename=display_filename,
-                extraction_run_id=extraction_run_id,
-                data=None,
-                preview=None,
-                available=False,
-                unavailable_reason="The review snapshot is invalid. Re-upload the PDF.",
+                unavailable_reason=load_error
+                or "The review snapshot could not be loaded. Re-upload the PDF to retry.",
+                review_disposition=disposition_str,
+                review_policy_id=review_policy_id_int,
+                save_idempotency_key=save_key,
+                skip_idempotency_key=skip_key,
             )
         preview = PolicyReviewService(self.session, actor=self.actor).preview(payload)
         return build_extraction_review_read(
@@ -286,7 +301,253 @@ class ExtractionJobService:
             data=payload,
             preview=preview,
             available=True,
+            review_disposition=disposition_str,
+            review_policy_id=review_policy_id_int,
+            save_idempotency_key=save_key,
+            skip_idempotency_key=skip_key,
         )
+
+    def save_review_for_job(
+        self,
+        job_uuid: str,
+        *,
+        idempotency_key: str,
+    ) -> ReviewDispositionResult:
+        key = self._require_idempotency_key(idempotency_key)
+        job = self._require_succeeded_job(job_uuid)
+        existing = self._replay_or_conflict_disposition(job, key, expected_actions=("saved", "noop_acknowledged"))
+        if existing is not None:
+            return existing
+
+        loaded = self._load_result_payload(job)
+        if loaded is None or loaded[0] is None:
+            raise ApplicationValidationError(
+                loaded[1] if loaded else "This job has no durable review snapshot.",
+            )
+        payload = dict(loaded[0])
+        if payload.get("extractable") is False:
+            raise ApplicationValidationError(
+                "This document is not extractable. Discard it instead of saving.",
+                field_errors=(FieldError("extractable", "Save is not available."),),
+            )
+        payload = self._inject_run_identity(job, payload)
+        review = PolicyReviewService(self.session, actor=self.actor)
+        preview = review.preview(payload)
+        result = review.save_reviewed(
+            payload,
+            original_extraction_result=payload,
+            has_existing_policy=preview.has_existing_policy,
+        )
+        if not result.success:
+            raise ApplicationValidationError(
+                result.message or "The extraction could not be saved.",
+            )
+
+        disposition = "saved"
+        if (
+            preview.has_existing_policy
+            and preview.duplicate_info.get("status") == "exact_policy_match"
+            and preview.diff_preview is not None
+            and not preview.diff_preview.get("is_changed")
+        ):
+            disposition = "noop_acknowledged"
+
+        policy_id = self._resolve_policy_id_after_save(
+            job,
+            payload,
+            preview=preview,
+            disposition=disposition,
+        )
+        message = result.message or (
+            "No changes detected — the extracted document matches the current policy."
+            if disposition == "noop_acknowledged"
+            else "Saved successfully."
+        )
+        self._stamp_review_disposition(
+            job,
+            disposition=disposition,
+            idempotency_key=key,
+            policy_id=policy_id,
+            message=message,
+        )
+        return ReviewDispositionResult(
+            job_uuid=str(job.job_uuid),
+            disposition=disposition,
+            message=message,
+            policy_id=policy_id,
+            created=True,
+            success=True,
+        )
+
+    def skip_review_for_job(
+        self,
+        job_uuid: str,
+        *,
+        idempotency_key: str,
+    ) -> ReviewDispositionResult:
+        key = self._require_idempotency_key(idempotency_key)
+        job = self._require_succeeded_job(job_uuid)
+        existing = self._replay_or_conflict_disposition(job, key, expected_actions=("discarded",))
+        if existing is not None:
+            return existing
+
+        loaded = self._load_result_payload(job)
+        if loaded is None or loaded[0] is None:
+            raise ApplicationValidationError(
+                loaded[1] if loaded else "This job has no durable review snapshot.",
+            )
+
+        message = "Review discarded without saving."
+        self._stamp_review_disposition(
+            job,
+            disposition="discarded",
+            idempotency_key=key,
+            policy_id=None,
+            message=message,
+        )
+        return ReviewDispositionResult(
+            job_uuid=str(job.job_uuid),
+            disposition="discarded",
+            message=message,
+            policy_id=None,
+            created=True,
+            success=True,
+        )
+
+    def _require_idempotency_key(self, idempotency_key: str) -> str:
+        key = (idempotency_key or "").strip()
+        if not key or len(key) > 128:
+            raise ApplicationValidationError(
+                "A valid idempotency key is required.",
+                field_errors=(FieldError("idempotency_key", "Required."),),
+            )
+        return key
+
+    def _require_succeeded_job(self, job_uuid: str) -> Job:
+        job = self._visible_extraction_job(job_uuid)
+        if job is None:
+            raise ResourceNotFoundError("Extraction job was not found.")
+        if job.status != JobStatus.SUCCEEDED.value:
+            raise ApplicationValidationError(
+                "Review actions are only available after extraction succeeds.",
+            )
+        return job
+
+    def _replay_or_conflict_disposition(
+        self,
+        job: Job,
+        idempotency_key: str,
+        *,
+        expected_actions: tuple[str, ...],
+    ) -> ReviewDispositionResult | None:
+        summary = dict(job.result_summary_json or {})
+        disposition = summary.get("review_disposition")
+        if not disposition:
+            return None
+        disposition_str = str(disposition)
+        if disposition_str not in TERMINAL_REVIEW_DISPOSITIONS:
+            return None
+        prior_key = str(summary.get("review_idempotency_key") or "")
+        if prior_key == idempotency_key and disposition_str in expected_actions:
+            policy_id = summary.get("policy_id")
+            try:
+                policy_id_int = int(policy_id) if policy_id is not None else None
+            except (TypeError, ValueError):
+                policy_id_int = None
+            return ReviewDispositionResult(
+                job_uuid=str(job.job_uuid),
+                disposition=disposition_str,
+                message=str(summary.get("review_message") or "Already completed."),
+                policy_id=policy_id_int,
+                created=False,
+                success=True,
+            )
+        raise IdempotencyConflictError(
+            "This extraction review was already completed with a different action or key.",
+        )
+
+    def _load_result_payload(
+        self, job: Job
+    ) -> tuple[dict | None, str | None] | None:
+        result = self.operations.result_artifact_for_job(job)
+        if result is None or result.status != ArtifactStatus.READY.value:
+            return None
+        try:
+            raw = self.artifact_store.get(str(result.storage_key))
+            payload = json.loads(raw.decode("utf-8"))
+        except Exception:
+            return (
+                None,
+                "The review snapshot could not be loaded. Re-upload the PDF to retry.",
+            )
+        if not isinstance(payload, dict):
+            return (None, "The review snapshot is invalid. Re-upload the PDF.")
+        return (payload, None)
+
+    def _inject_run_identity(self, job: Job, payload: dict) -> dict:
+        enriched = dict(payload)
+        summary = dict(job.result_summary_json or {})
+        run_id = enriched.get("_extraction_run_id") or summary.get("extraction_run_id")
+        if run_id is not None and "_extraction_run_id" not in enriched:
+            try:
+                enriched["_extraction_run_id"] = int(run_id)
+            except (TypeError, ValueError):
+                pass
+        source_sha = enriched.get("_source_document_sha256") or (
+            (job.request_json or {}).get("document_sha256")
+        )
+        if source_sha and "_source_document_sha256" not in enriched:
+            enriched["_source_document_sha256"] = str(source_sha)
+        source = self.operations.source_artifact_for_job(job)
+        if source is not None and "_source_document_sha256" not in enriched:
+            enriched["_source_document_sha256"] = str(source.sha256)
+        return enriched
+
+    def _resolve_policy_id_after_save(
+        self,
+        job: Job,
+        payload: dict,
+        *,
+        preview,
+        disposition: str,
+    ) -> int | None:
+        if disposition == "noop_acknowledged":
+            existing = preview.duplicate_info.get("existing_policy_id")
+            try:
+                return int(existing) if existing is not None else None
+            except (TypeError, ValueError):
+                return None
+        run_id = payload.get("_extraction_run_id") or (job.result_summary_json or {}).get(
+            "extraction_run_id"
+        )
+        if run_id is not None:
+            run = self.session.get(ExtractionRun, int(run_id))
+            if run is not None and run.policy_id is not None:
+                return int(run.policy_id)
+        existing = preview.duplicate_info.get("existing_policy_id")
+        try:
+            return int(existing) if existing is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    def _stamp_review_disposition(
+        self,
+        job: Job,
+        *,
+        disposition: str,
+        idempotency_key: str,
+        policy_id: int | None,
+        message: str,
+    ) -> None:
+        summary = dict(job.result_summary_json or {})
+        summary["review_disposition"] = disposition
+        summary["review_idempotency_key"] = idempotency_key
+        summary["review_message"] = message[:500]
+        summary["saved_at"] = datetime.utcnow().isoformat(timespec="seconds") + "Z"
+        if policy_id is not None:
+            summary["policy_id"] = int(policy_id)
+        job.result_summary_json = summary
+        self.session.flush()
 
 
 class ExtractionJobExecutor:

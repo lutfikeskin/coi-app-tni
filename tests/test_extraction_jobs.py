@@ -9,6 +9,7 @@ from pypdf import PdfWriter
 
 from core.application.artifact_storage import InMemoryArtifactStore
 from core.application.dto.operations import ArtifactStatus, JobStatus
+from core.application.errors import ApplicationValidationError, IdempotencyConflictError
 from core.application.extraction_jobs import (
     EXTRACTION_PROCESS_PDF_JOB_TYPE,
     ExtractionJobExecutor,
@@ -24,7 +25,15 @@ from core.application.malware_scan import (
 )
 from core.application.pdf_upload import validate_pdf_structure
 from core.audit import AuditActor
-from core.database import AppUser, ExtractionRun, init_db
+from core.database import (
+    AppUser,
+    Document,
+    ExtractedField,
+    ExtractionRun,
+    Policy,
+    PolicyHistory,
+    init_db,
+)
 from core.platform.unit_of_work import UnitOfWork
 
 
@@ -38,6 +47,78 @@ def _minimal_pdf() -> bytes:
 
 def _actor() -> AuditActor:
     return AuditActor(user_id=1, email="op@example.com", role="user")
+
+
+def _saveable_payload(*, policy_number: str = "POL-SAVE-1", extractable: bool | None = None) -> dict:
+    payload: dict = {
+        "document_type": "policy",
+        "classification": {"policy_type": "commercial_auto", "document_type": "policy_declaration"},
+        "policy": {
+            "insured_name": "Ada Lovelace",
+            "policy_number": policy_number,
+            "carrier_name": "Example Mutual",
+            "effective_date": "2026-01-01",
+            "expiration_date": "2027-01-01",
+        },
+        "coverages": [{"coverage_type": "AL", "limit_amount": 1000000}],
+        "vehicles": [],
+        "drivers": [],
+    }
+    if extractable is not None:
+        payload["extractable"] = extractable
+    return payload
+
+
+def _seed_user_and_job(engine, store, *, idempotency_key: str):
+    pdf = _minimal_pdf()
+    sha = hashlib.sha256(pdf).hexdigest()
+    with UnitOfWork(engine) as uow:
+        user = uow.session.query(AppUser).filter_by(email="op@example.com").one_or_none()
+        if user is None:
+            user = AppUser(email="op@example.com", role="user", status="approved")
+            uow.session.add(user)
+            uow.session.flush()
+        actor = AuditActor(user_id=int(user.id), email=user.email, role=user.role)
+        created = ExtractionJobService(uow.session, store, actor=actor).create_process_pdf_job(
+            content=pdf,
+            filename="policy.pdf",
+            content_type="application/pdf",
+            sha256=sha,
+            idempotency_key=idempotency_key,
+        )
+        uow.commit()
+        return str(created.snapshot.job_id), sha
+
+
+def _execute_with_payload(engine, store, job_uuid: str, payload: dict) -> None:
+    sha = hashlib.sha256(_minimal_pdf()).hexdigest()
+
+    def fake_process_pdf(content, api_key, **kwargs):
+        session = kwargs["session"]
+        correlation_id = kwargs["correlation_id"]
+        run = ExtractionRun(
+            correlation_id=correlation_id,
+            document_sha256=sha,
+            status="succeeded",
+            started_at=datetime.utcnow(),
+            completed_at=datetime.utcnow(),
+            steps_json=[],
+        )
+        session.add(run)
+        session.flush()
+        data = dict(payload)
+        data["_extraction_run_id"] = int(run.id)
+        data["_source_document_sha256"] = sha
+        return (data, {"source": "test", "correlation_id": correlation_id}, None)
+
+    executor = ExtractionJobExecutor(
+        engine,
+        store,
+        malware_scanner=AllowAllMalwareScanner(),
+        api_key="test-key",
+        process_pdf=fake_process_pdf,
+    )
+    assert executor.execute(job_uuid) is True
 
 
 def test_build_malware_scanner_allow_all_outside_production():
@@ -310,3 +391,148 @@ def test_validate_pdf_structure_rejects_non_pdf():
 def test_fail_closed_scanner_raises():
     with pytest.raises(MalwareScannerUnavailableError):
         FailClosedMalwareScanner().scan(storage_key="x", content=b"%PDF", sha256="a" * 64)
+
+
+def test_save_review_for_job_creates_policy(tmp_path):
+    engine = init_db(str(tmp_path / "extract-save.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="save-create")
+    _execute_with_payload(engine, store, job_uuid, _saveable_payload(policy_number="POL-SAVE-1"))
+
+    with UnitOfWork(engine) as uow:
+        result = ExtractionJobService(uow.session, store, actor=_actor()).save_review_for_job(
+            job_uuid, idempotency_key="save-key-1"
+        )
+        uow.commit()
+
+    assert result.success is True
+    assert result.created is True
+    assert result.disposition == "saved"
+    assert result.policy_id is not None
+
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.get(Policy, int(result.policy_id))
+        assert policy is not None
+        assert policy.policy_number == "POL-SAVE-1"
+        job = JobOperationsService(uow.session).get(job_uuid)
+        assert job.result_summary_json["review_disposition"] == "saved"
+        assert job.result_summary_json["review_idempotency_key"] == "save-key-1"
+        assert job.result_summary_json["policy_id"] == result.policy_id
+
+
+def test_save_review_exact_noop_leaves_no_prohibited_rows(tmp_path):
+    engine = init_db(str(tmp_path / "extract-noop.db"))
+    store = InMemoryArtifactStore()
+    payload = _saveable_payload(policy_number="POL-NOOP-1")
+
+    job1, _ = _seed_user_and_job(engine, store, idempotency_key="noop-1")
+    _execute_with_payload(engine, store, job1, payload)
+    with UnitOfWork(engine) as uow:
+        first = ExtractionJobService(uow.session, store, actor=_actor()).save_review_for_job(
+            job1, idempotency_key="noop-save-1"
+        )
+        uow.commit()
+    assert first.disposition == "saved"
+    policy_id = int(first.policy_id)
+
+    with UnitOfWork(engine) as uow:
+        docs_before = uow.session.query(Document).filter_by(policy_id=policy_id).count()
+        history_before = uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count()
+
+    job2, _ = _seed_user_and_job(engine, store, idempotency_key="noop-2")
+    _execute_with_payload(engine, store, job2, payload)
+    with UnitOfWork(engine) as uow:
+        job = JobOperationsService(uow.session).get(job2)
+        run_id = int(job.result_summary_json["extraction_run_id"])
+        second = ExtractionJobService(uow.session, store, actor=_actor()).save_review_for_job(
+            job2, idempotency_key="noop-save-2"
+        )
+        uow.commit()
+
+    assert second.success is True
+    assert second.disposition == "noop_acknowledged"
+    assert second.policy_id == policy_id
+
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == history_before
+        assert uow.session.query(Document).filter_by(policy_id=policy_id).count() == docs_before
+        assert uow.session.query(ExtractedField).filter_by(extraction_run_id=run_id).count() == 0
+        job = JobOperationsService(uow.session).get(job2)
+        assert job.result_summary_json["review_disposition"] == "noop_acknowledged"
+
+
+def test_skip_review_for_job_stamps_discarded(tmp_path):
+    engine = init_db(str(tmp_path / "extract-skip.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="skip-1")
+    _execute_with_payload(engine, store, job_uuid, _saveable_payload())
+
+    with UnitOfWork(engine) as uow:
+        result = ExtractionJobService(uow.session, store, actor=_actor()).skip_review_for_job(
+            job_uuid, idempotency_key="skip-key-1"
+        )
+        uow.commit()
+
+    assert result.disposition == "discarded"
+    assert result.policy_id is None
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(Policy).count() == 0
+        job = JobOperationsService(uow.session).get(job_uuid)
+        assert job.result_summary_json["review_disposition"] == "discarded"
+        assert job.result_summary_json["review_idempotency_key"] == "skip-key-1"
+
+
+def test_save_review_idempotent_replay_and_conflict(tmp_path):
+    engine = init_db(str(tmp_path / "extract-save-idem.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="idem-save")
+    _execute_with_payload(engine, store, job_uuid, _saveable_payload(policy_number="POL-IDEM-1"))
+
+    with UnitOfWork(engine) as uow:
+        service = ExtractionJobService(uow.session, store, actor=_actor())
+        first = service.save_review_for_job(job_uuid, idempotency_key="same-key")
+        replay = service.save_review_for_job(job_uuid, idempotency_key="same-key")
+        with pytest.raises(IdempotencyConflictError):
+            service.save_review_for_job(job_uuid, idempotency_key="other-key")
+        uow.commit()
+
+    assert first.created is True
+    assert replay.created is False
+    assert replay.disposition == first.disposition
+    assert replay.policy_id == first.policy_id
+
+
+def test_skip_after_save_conflicts(tmp_path):
+    engine = init_db(str(tmp_path / "extract-skip-conflict.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="skip-conflict")
+    _execute_with_payload(engine, store, job_uuid, _saveable_payload(policy_number="POL-SC-1"))
+
+    with UnitOfWork(engine) as uow:
+        service = ExtractionJobService(uow.session, store, actor=_actor())
+        service.save_review_for_job(job_uuid, idempotency_key="save-first")
+        with pytest.raises(IdempotencyConflictError):
+            service.skip_review_for_job(job_uuid, idempotency_key="skip-later")
+        uow.commit()
+
+
+def test_save_rejects_non_extractable(tmp_path):
+    engine = init_db(str(tmp_path / "extract-nonext.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="nonext")
+    _execute_with_payload(
+        engine,
+        store,
+        job_uuid,
+        _saveable_payload(policy_number="POL-NE-1", extractable=False),
+    )
+
+    with UnitOfWork(engine) as uow:
+        service = ExtractionJobService(uow.session, store, actor=_actor())
+        with pytest.raises(ApplicationValidationError, match="not extractable"):
+            service.save_review_for_job(job_uuid, idempotency_key="save-ne")
+        skipped = service.skip_review_for_job(job_uuid, idempotency_key="skip-ne")
+        uow.commit()
+
+    assert skipped.disposition == "discarded"
+

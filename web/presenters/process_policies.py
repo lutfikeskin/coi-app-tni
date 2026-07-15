@@ -148,6 +148,16 @@ class ProcessPoliciesReviewView:
     job_href: str
     back_href: str
     note: str
+    can_save: bool
+    can_skip: bool
+    save_action: str
+    skip_action: str
+    save_idempotency_key: str
+    skip_idempotency_key: str
+    disposition_label: str
+    disposition_message: str
+    policy_href: str | None
+    notice: str
 
 
 def _fmt_dt(value) -> str:
@@ -187,8 +197,8 @@ def present_process_policies_upload(
 ) -> ProcessPoliciesUploadView:
     if enabled:
         note = (
-            "Upload one PDF to enqueue a durable extraction job. Review and save "
-            "remain in Streamlit until a later migration increment."
+            "Upload one PDF to enqueue a durable extraction job. After extraction, "
+            "Confirm & Save the as-extracted snapshot from the job review page."
         )
     else:
         note = (
@@ -241,8 +251,8 @@ def present_process_policies_list(
         ),
         empty=result.total_items == 0,
         migration_note=(
-            "Review, duplicate decisions, and policy save still run in the Streamlit "
-            "Process Policies workspace. This page shows upload jobs and ExtractionRun history."
+            "As-extracted Confirm & Save and Discard are available on the job review page. "
+            "Field-level edits, relationships, and PDF preview remain in Streamlit."
         ),
         upload=upload,
     )
@@ -315,8 +325,8 @@ def present_process_policies_job(detail: ExtractionJobDetail) -> ProcessPolicies
         poll=status
         in {JobStatus.QUEUED, JobStatus.RUNNING, JobStatus.CANCELLING},
         note=(
-            "Extraction runs on a durable worker. Editable save remains in Streamlit; "
-            "read-only review is available when a result snapshot exists."
+            "Extraction runs on a durable worker. Open review to Confirm & Save the "
+            "as-extracted snapshot or Discard it. Field edits remain in Streamlit."
         ),
     )
 
@@ -347,6 +357,8 @@ def _table_from_rows(
 
 def present_process_policies_review(
     review: ExtractionReviewRead,
+    *,
+    notice: str = "",
 ) -> ProcessPoliciesReviewView:
     extractable_label = "—"
     if review.extractable is True:
@@ -360,6 +372,25 @@ def present_process_policies_review(
     run_href = (
         f"/policies/process/runs/{review.extraction_run_id}"
         if review.extraction_run_id is not None
+        else None
+    )
+    disposition = review.review_disposition
+    disposition_label = ""
+    disposition_message = ""
+    if disposition == "saved":
+        disposition_label = "Saved"
+        disposition_message = "As-extracted policy save completed."
+    elif disposition == "noop_acknowledged":
+        disposition_label = "No-op match"
+        disposition_message = (
+            "Exact match acknowledged — no policy history or field rows were created."
+        )
+    elif disposition == "discarded":
+        disposition_label = "Discarded"
+        disposition_message = "Review discarded without saving."
+    policy_href = (
+        f"/database/policies/{review.review_policy_id}"
+        if review.review_policy_id is not None
         else None
     )
     return ProcessPoliciesReviewView(
@@ -426,7 +457,17 @@ def present_process_policies_review(
         job_href=f"/policies/process/jobs/{review.job_uuid}",
         back_href="/policies/process",
         note=(
-            "Read-only review of the durable extraction snapshot. Editing, duplicate "
-            "decisions, and policy save remain in Streamlit."
+            "Confirm & Save persists the durable extraction snapshot as-is. "
+            "Field-level edits remain in Streamlit until a later increment."
         ),
+        can_save=review.can_save,
+        can_skip=review.can_skip,
+        save_action=f"/policies/process/jobs/{review.job_uuid}/save",
+        skip_action=f"/policies/process/jobs/{review.job_uuid}/skip",
+        save_idempotency_key=review.save_idempotency_key or str(uuid4()),
+        skip_idempotency_key=review.skip_idempotency_key or str(uuid4()),
+        disposition_label=disposition_label,
+        disposition_message=disposition_message,
+        policy_href=policy_href,
+        notice=notice,
     )

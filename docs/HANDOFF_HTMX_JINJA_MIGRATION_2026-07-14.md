@@ -795,3 +795,28 @@ Docs-only; no code behavior change. Deterministic suite not re-run for this incr
 
 1. Wave 3 Increment 4: save/skip via `PolicyReviewService` (or cancel/retry for extraction jobs if save is too large).
 2. Compose soak when Docker is available.
+
+## 2026-07-15 — Wave 3 Increment 4 (as-extracted save / skip)
+
+**Branch:** `feat/htmx-jinja-migration`
+
+### Completed
+
+1. `ExtractionJobService.save_review_for_job` / `skip_review_for_job`: load durable result artifact, call `PolicyReviewService.save_reviewed(payload, original_extraction_result=payload)` for as-extracted save (noop short-circuit intact), or stamp `review_disposition=discarded` for Discard without PolicyReview.
+2. Inject `_extraction_run_id` / `_source_document_sha256` from job summary/source when missing; persist disposition + idempotency key + `policy_id` + `saved_at` on `result_summary_json`.
+3. `POST /policies/process/jobs/{uuid}/save` and `/skip` (`POLICY_WRITE`, CSRF, required `idempotency_key`); 303 to review notice or list; non-extractable save rejected; replay same key OK, conflicting disposition/key → 409.
+4. Review UI sticky Confirm & Save + Discard; success notice + policy detail link when known.
+
+### Verification
+
+`pytest tests/test_extraction_jobs.py tests/test_web_process_policies.py tests/test_report_jobs.py -q` — 43 passed.
+
+### Still deferred
+
+- Editable dirty drafts / field edits, relationship / endorsement / manual entry, PDF.js, multi-file batch, cancel/retry
+- PC-03 / FC-03 remain Approved (as-extracted save/skip progressed; full editable review not Implemented)
+
+### Resume next
+
+1. Wave 3 Increment 5: editable review draft fields + dirty-leave (still no PDF.js by default).
+2. Compose soak when Docker is available.

@@ -255,7 +255,12 @@ def build_extraction_review_read(
     preview: PolicyReviewPreview | None,
     available: bool = True,
     unavailable_reason: str | None = None,
+    review_disposition: str | None = None,
+    review_policy_id: int | None = None,
+    save_idempotency_key: str = "",
+    skip_idempotency_key: str = "",
 ) -> ExtractionReviewRead:
+    disposed = bool(review_disposition)
     if not available:
         return ExtractionReviewRead(
             job_uuid=job_uuid,
@@ -268,6 +273,12 @@ def build_extraction_review_read(
             policy_type="—",
             extractable=None,
             classification_summary="—",
+            review_disposition=review_disposition,
+            review_policy_id=review_policy_id,
+            can_save=False,
+            can_skip=False,
+            save_idempotency_key=save_idempotency_key,
+            skip_idempotency_key=skip_idempotency_key,
         )
 
     cleaned = sanitize_extraction_payload(data)
@@ -325,6 +336,9 @@ def build_extraction_review_read(
     if extractable is not None:
         extractable = bool(extractable)
 
+    can_skip = not disposed
+    can_save = not disposed and extractable is not False
+
     return ExtractionReviewRead(
         job_uuid=job_uuid,
         available=True,
@@ -347,4 +361,10 @@ def build_extraction_review_read(
         vehicle_truncated=vehicle_truncated,
         driver_truncated=driver_truncated,
         interest_truncated=interest_truncated,
+        review_disposition=review_disposition,
+        review_policy_id=review_policy_id,
+        can_save=can_save,
+        can_skip=can_skip,
+        save_idempotency_key=save_idempotency_key,
+        skip_idempotency_key=skip_idempotency_key,
     )
