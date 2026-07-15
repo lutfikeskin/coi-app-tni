@@ -144,3 +144,29 @@ class CreatedJob:
 class ReportJobDetail:
     snapshot: JobSnapshot
     artifact: ArtifactDescriptor | None = None
+
+
+@dataclass(frozen=True)
+class MaintenanceCounters:
+    """Bounded operational counters from reconcile/cleanup sweeps."""
+
+    outbox_published: int = 0
+    outbox_publish_skipped: int = 0
+    outbox_reset_for_republish: int = 0
+    jobs_requeued: int = 0
+    jobs_failed_exhausted: int = 0
+    artifacts_expired: int = 0
+    artifacts_deleted: int = 0
+    artifact_errors: int = 0
+
+    def merged(self, other: "MaintenanceCounters") -> "MaintenanceCounters":
+        return MaintenanceCounters(
+            outbox_published=self.outbox_published + other.outbox_published,
+            outbox_publish_skipped=self.outbox_publish_skipped + other.outbox_publish_skipped,
+            outbox_reset_for_republish=self.outbox_reset_for_republish + other.outbox_reset_for_republish,
+            jobs_requeued=self.jobs_requeued + other.jobs_requeued,
+            jobs_failed_exhausted=self.jobs_failed_exhausted + other.jobs_failed_exhausted,
+            artifacts_expired=self.artifacts_expired + other.artifacts_expired,
+            artifacts_deleted=self.artifacts_deleted + other.artifacts_deleted,
+            artifact_errors=self.artifact_errors + other.artifact_errors,
+        )

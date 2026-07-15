@@ -25,7 +25,8 @@ After the migration, an approved operator can use the web application for the sa
 - [x] (2026-07-15) Added `FileSystemArtifactStore` with atomic rename writes, nested safe keys, SHA-256 metadata, `WEB_ARTIFACT_DIR` settings/runtime wiring, and restart-survival tests. In-memory remains the default when the directory is unset.
 - [x] (2026-07-15) Hardened `JobOperationsService.complete_with_artifact` to lease-fence with an atomic UPDATE before inserting artifact metadata, and added SQLite contention coverage for claim races, idempotent creation, lease expiry, and duplicate completion under `pytest.mark.concurrency`.
 - [x] (2026-07-15) Added opt-in PostgreSQL contention tests mirroring the SQLite scenarios, atomic outbox claim/dispatch fencing, `S3ArtifactStore` with MinIO compose profile, and a Celery UUID-only worker/dispatcher path (`WEB_REPORT_JOBS_CELERY`). Reconciliation/cleanup schedulers and production async enablement remain deferred.
-- [ ] Complete the remaining Milestone 3 production adapters: outbox publisher daemon, reconciliation/cleanup schedulers, MinIO/S3 live recovery exercises, and PostgreSQL soak before enabling asynchronous reports outside development mode.
+- [x] (2026-07-15) Added `JobMaintenanceService` with outbox republish, stale-lease reclaim/exhaustion, and artifact expiry cleanup; wired Celery beat tasks (`jobs.reconcile`, `jobs.cleanup_artifacts`) with env-tunable intervals; bumped stamp script head to `j6e7f8g9h0i1`. Live MinIO/Postgres soak and production async enablement remain deferred.
+- [ ] Complete the remaining Milestone 3 production gates: live MinIO/S3 recovery exercises and PostgreSQL soak before enabling asynchronous reports outside development mode.
 - [ ] Complete the remaining Wave 2 customer identity mutation design and Bitrix web surfaces after customer aggregate concurrency and identity ownership rules are explicit.
 - [ ] Complete Wave 3 Process Policies extraction/upload/review/save without weakening the active extraction hardening ExecPlans or protected accuracy gates.
 - [ ] Complete Wave 4 Create COI compose/preview/delivery and Gmail draft workflows using durable operations and authorized artifact access.
@@ -59,6 +60,9 @@ After the migration, an approved operator can use the web application for the sa
 
 - Observation: Existing report job storage keys already use nested paths such as `jobs/{uuid}/result/{uuid}`, so a filesystem adapter cannot remain flat-key-only without changing the executor contract.
   Evidence: `ReportJobExecutor.execute` builds nested keys; `FileSystemArtifactStore` therefore accepts slash-separated safe segments while rejecting traversal and absolute paths.
+
+- Observation: The expired-lease concurrency helper created jobs with wall-clock `utcnow` while claiming with a fixed noon clock, so the first claim failed whenever UTC was past 12:00.
+  Evidence: `test_expired_lease_can_be_reassigned_and_old_token_cannot_complete` asserted `first is not None` and failed; `create_job` now accepts an injected `now`.
 
 ## Decision Log
 
@@ -122,11 +126,19 @@ After the migration, an approved operator can use the web application for the sa
   Rationale: Object storage and UUID-only worker execution are independently testable; production async remains off until reconciliation and recovery exercises exist.
   Date/Author: 2026-07-15 / Cursor agent.
 
+- Decision: Implement the outbox publisher daemon as Celery beat reconcile tasks that reset stuck dispatched rows, reclaim stale leases, and call `JobDispatcher`, rather than a separate long-lived process.
+  Rationale: Beat already exists in the target topology; UUID-only dispatch plus lease fencing keep recovery idempotent without a second delivery path.
+  Date/Author: 2026-07-15 / Cursor agent.
+
+- Decision: Artifact cleanup marks metadata expired, deletes store bytes idempotently (missing object counts as success), then marks deleted; store failures stay expired with `delete_error_code`.
+  Rationale: Operators can see cleanup backlog without losing the metadata row or pretending a failed delete succeeded.
+  Date/Author: 2026-07-15 / Cursor agent.
+
 ## Outcomes & Retrospective
 
 The migration now has a truthful execution record. The implemented web line demonstrates the intended dependency direction: routes parse and authorize HTTP concerns, `AppRuntime` creates UoWs and application services, application queries return detached DTOs, presenters format display data, and Jinja fragments support both canonical HTML and HTMX enhancement.
 
-The Database workspace is substantially implemented for policies, read-only customers, and the bounded synchronous Expiring Policies report. Milestone 3 now also has a durable local filesystem artifact adapter and SQLite contention coverage for claim/create/lease/completion races. PC-04 remains `Approved`, not `Implemented`: unbounded reports still require production job/outbox/worker/object-storage adapters, customer identity writes are intentionally deferred, browser/accessibility evidence is incomplete, feature-flag and rollback evidence is not recorded, and production mutation cutover is blocked until Streamlit and web share managed PostgreSQL and complete the required soak/recovery gates.
+The Database workspace is substantially implemented for policies, read-only customers, and the bounded synchronous Expiring Policies report. Milestone 3 now includes filesystem and S3 artifact adapters, Celery UUID dispatch, beat reconcile/cleanup tasks, and SQLite plus opt-in Postgres contention tests. PC-04 remains `Approved`, not `Implemented`: unbounded reports still require live soak/recovery evidence before production async enablement, customer identity writes are intentionally deferred, browser/accessibility evidence is incomplete, feature-flag and rollback evidence is not recorded, and production mutation cutover is blocked until Streamlit and web share managed PostgreSQL and complete the required soak/recovery gates.
 
 ## Context and Orientation
 

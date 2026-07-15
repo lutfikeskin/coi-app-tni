@@ -24,9 +24,14 @@ ENTERPRISE_TABLES = (
     "policy_links",
     "external_premium_snapshots",
     "integration_sync_runs",
+    "web_sessions",
+    "web_auth_attempts",
+    "jobs",
+    "job_outbox",
+    "artifacts",
 )
 
-ALEMBIC_HEAD_REVISION = "d0e1f2a3b4c5"
+ALEMBIC_HEAD_REVISION = "j6e7f8g9h0i1"
 
 
 def schema_matches_head(engine) -> bool:

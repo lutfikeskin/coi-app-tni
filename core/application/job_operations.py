@@ -420,6 +420,241 @@ class JobOperationsService:
             .one_or_none()
         )
 
+    def list_claimable_outbox_job_uuids(
+        self,
+        *,
+        limit: int = 50,
+        topic: str = "job.execute",
+    ) -> list[str]:
+        """Return job UUIDs whose outbox rows are pending or have an expired dispatch lease."""
+
+        if limit < 1:
+            return []
+        now = self._now()
+        rows = (
+            self.session.query(Job.job_uuid)
+            .join(JobOutbox, JobOutbox.job_id == Job.id)
+            .filter(
+                JobOutbox.topic == topic,
+                JobOutbox.available_at <= now,
+                or_(
+                    JobOutbox.status == "pending",
+                    (
+                        (JobOutbox.status == "dispatching")
+                        & (JobOutbox.lease_expires_at.isnot(None))
+                        & (JobOutbox.lease_expires_at <= now)
+                    ),
+                ),
+            )
+            .order_by(JobOutbox.available_at.asc(), JobOutbox.id.asc())
+            .limit(limit)
+            .all()
+        )
+        return [str(job_uuid) for (job_uuid,) in rows]
+
+    def reset_dispatched_outbox_for_stale_queued_jobs(
+        self,
+        *,
+        older_than_seconds: int = 300,
+        limit: int = 50,
+        topic: str = "job.execute",
+    ) -> int:
+        """Reset dispatched outbox rows when the job never left queued after publish."""
+
+        if limit < 1 or older_than_seconds < 1:
+            return 0
+        now = self._now()
+        cutoff = now - timedelta(seconds=older_than_seconds)
+        candidates = (
+            self.session.query(JobOutbox.id)
+            .join(Job, Job.id == JobOutbox.job_id)
+            .filter(
+                JobOutbox.topic == topic,
+                JobOutbox.status == "dispatched",
+                Job.status == JobStatus.QUEUED.value,
+                JobOutbox.dispatched_at.isnot(None),
+                JobOutbox.dispatched_at <= cutoff,
+            )
+            .order_by(JobOutbox.dispatched_at.asc(), JobOutbox.id.asc())
+            .limit(limit)
+            .all()
+        )
+        if not candidates:
+            return 0
+        ids = [int(row_id) for (row_id,) in candidates]
+        changed = (
+            self.session.query(JobOutbox)
+            .filter(JobOutbox.id.in_(ids), JobOutbox.status == "dispatched")
+            .update(
+                {
+                    JobOutbox.status: "pending",
+                    JobOutbox.dispatched_at: None,
+                    JobOutbox.lease_owner: None,
+                    JobOutbox.lease_token: None,
+                    JobOutbox.lease_expires_at: None,
+                    JobOutbox.updated_at: now,
+                    JobOutbox.last_error_code: "republish_queued_job",
+                },
+                synchronize_session=False,
+            )
+        )
+        self.session.flush()
+        return int(changed)
+
+    def requeue_stale_running_jobs(self) -> int:
+        """Clear expired running leases that still have attempts remaining."""
+
+        now = self._now()
+        changed = (
+            self.session.query(Job)
+            .filter(
+                Job.status == JobStatus.RUNNING.value,
+                Job.lease_expires_at.isnot(None),
+                Job.lease_expires_at <= now,
+                Job.attempt_count < Job.max_attempts,
+            )
+            .update(
+                {
+                    Job.status: JobStatus.QUEUED.value,
+                    Job.available_at: now,
+                    Job.updated_at: now,
+                    Job.lease_owner: None,
+                    Job.lease_token: None,
+                    Job.lease_expires_at: None,
+                    Job.heartbeat_at: None,
+                },
+                synchronize_session=False,
+            )
+        )
+        self.session.flush()
+        return int(changed)
+
+    def fail_exhausted_stale_leases(self) -> int:
+        """Terminal-fail running jobs whose lease expired after max attempts."""
+
+        now = self._now()
+        changed = (
+            self.session.query(Job)
+            .filter(
+                Job.status == JobStatus.RUNNING.value,
+                Job.lease_expires_at.isnot(None),
+                Job.lease_expires_at <= now,
+                Job.attempt_count >= Job.max_attempts,
+            )
+            .update(
+                {
+                    Job.status: JobStatus.FAILED.value,
+                    Job.error_code: "lease_exhausted",
+                    Job.error_detail: "Job exceeded max attempts after lease expiry.",
+                    Job.finished_at: now,
+                    Job.updated_at: now,
+                    Job.lease_owner: None,
+                    Job.lease_token: None,
+                    Job.lease_expires_at: None,
+                    Job.heartbeat_at: None,
+                },
+                synchronize_session=False,
+            )
+        )
+        self.session.flush()
+        return int(changed)
+
+    def list_expired_artifacts(self, *, limit: int = 100) -> list[Artifact]:
+        """Return ready/expired artifacts whose retention window has elapsed."""
+
+        if limit < 1:
+            return []
+        now = self._now()
+        return (
+            self.session.query(Artifact)
+            .filter(
+                Artifact.expires_at.isnot(None),
+                Artifact.expires_at <= now,
+                Artifact.status.in_(
+                    (
+                        ArtifactStatus.READY.value,
+                        ArtifactStatus.EXPIRED.value,
+                        ArtifactStatus.QUARANTINED.value,
+                    )
+                ),
+            )
+            .order_by(Artifact.expires_at.asc(), Artifact.id.asc())
+            .limit(limit)
+            .all()
+        )
+
+    def mark_artifact_expired(self, artifact_id: int) -> bool:
+        now = self._now()
+        changed = (
+            self.session.query(Artifact)
+            .filter(
+                Artifact.id == artifact_id,
+                Artifact.status.in_(
+                    (
+                        ArtifactStatus.READY.value,
+                        ArtifactStatus.QUARANTINED.value,
+                    )
+                ),
+            )
+            .update(
+                {
+                    Artifact.status: ArtifactStatus.EXPIRED.value,
+                    Artifact.delete_error_code: None,
+                },
+                synchronize_session=False,
+            )
+        )
+        if changed == 1:
+            self.session.flush()
+            return True
+        return False
+
+    def mark_artifact_deleted(
+        self,
+        artifact_id: int,
+        *,
+        delete_error_code: str | None = None,
+    ) -> bool:
+        now = self._now()
+        changed = (
+            self.session.query(Artifact)
+            .filter(
+                Artifact.id == artifact_id,
+                Artifact.status != ArtifactStatus.DELETED.value,
+            )
+            .update(
+                {
+                    Artifact.status: ArtifactStatus.DELETED.value,
+                    Artifact.deleted_at: now,
+                    Artifact.delete_error_code: (
+                        None if delete_error_code is None else delete_error_code[:100]
+                    ),
+                },
+                synchronize_session=False,
+            )
+        )
+        if changed == 1:
+            self.session.flush()
+            return True
+        return False
+
+    def record_artifact_delete_error(self, artifact_id: int, *, error_code: str) -> bool:
+        changed = (
+            self.session.query(Artifact)
+            .filter(
+                Artifact.id == artifact_id,
+                Artifact.status == ArtifactStatus.EXPIRED.value,
+            )
+            .update(
+                {Artifact.delete_error_code: error_code[:100]},
+                synchronize_session=False,
+            )
+        )
+        if changed == 1:
+            self.session.flush()
+            return True
+        return False
+
     @staticmethod
     def snapshot(job: Job) -> JobSnapshot:
         return JobSnapshot(

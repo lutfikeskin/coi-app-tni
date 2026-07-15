@@ -88,6 +88,16 @@ $env:WEB_REPORT_JOBS_INLINE = "true"
 
 This mode uses `InMemoryArtifactStore`. It is nondurable, loses bytes on restart, cannot serve multiple processes, and is forced off when `APP_ENV=production`. It is only for local verification and tests; it is not a substitute for the worker and private object-storage services below.
 
+When Celery beat is running, maintenance tasks execute on a schedule (defaults: reconcile every 30s, artifact cleanup every 5m):
+
+| Env | Default | Role |
+|-----|---------|------|
+| `WEB_JOB_RECONCILE_INTERVAL_SECONDS` | `30` | Reset stuck dispatched outbox for still-queued jobs, requeue or fail exhausted stale leases, publish claimable outbox via `JobDispatcher` |
+| `WEB_JOB_CLEANUP_INTERVAL_SECONDS` | `300` | Expire overdue artifact metadata and delete store bytes idempotently |
+| `WEB_JOB_REPUBLISH_AFTER_SECONDS` | `300` | Age before a dispatched-but-still-queued outbox row is reset to pending |
+
+Do not enable unflagged production async reports until Postgres contention soak and MinIO restart/orphan cleanup drills pass.
+
 Apply migrations:
 
 ```powershell

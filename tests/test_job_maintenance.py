@@ -1,0 +1,318 @@
+"""Unit tests for durable job reconcile and artifact cleanup maintenance."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from uuid import uuid4
+
+from core.application.artifact_storage import InMemoryArtifactStore
+from core.application.dto.operations import ArtifactStatus, JobStatus
+from core.application.job_maintenance import JobMaintenanceService
+from core.application.job_operations import JobOperationsService
+from core.audit import AuditActor
+from core.database import Artifact, AppUser, Job, JobOutbox, init_db
+from core.platform.unit_of_work import UnitOfWork
+from worker.celery_app import celery_app
+from worker.tasks import cleanup_expired_artifacts, reconcile_durable_jobs
+
+
+class RecordingDispatcher:
+    def __init__(self, *, succeed: bool = True) -> None:
+        self.calls: list[str] = []
+        self.succeed = succeed
+
+    def dispatch(self, job_uuid: str) -> bool:
+        self.calls.append(job_uuid)
+        return self.succeed
+
+
+def _seed_actor(engine) -> AuditActor:
+    with UnitOfWork(engine) as uow:
+        user = AppUser(email="maintain@example.com", role="user", status="approved")
+        uow.session.add(user)
+        uow.commit()
+        return AuditActor(user_id=int(user.id), email=user.email, role=user.role)
+
+
+def test_publish_pending_outbox_dispatches_claimable_jobs(tmp_path):
+    engine = init_db(str(tmp_path / "maintain-outbox.db"))
+    actor = _seed_actor(engine)
+    dispatcher = RecordingDispatcher()
+    with UnitOfWork(engine) as uow:
+        job, _ = JobOperationsService(uow.session, actor=actor).create_with_outbox(
+            job_type="database.expiring_policies",
+            request_json={"days": 30},
+            request_fingerprint="fp-maintain-1",
+            idempotency_key="maintain-1",
+        )
+        job_uuid = job.job_uuid
+        uow.commit()
+
+    counters = JobMaintenanceService(
+        engine,
+        InMemoryArtifactStore(),
+        job_dispatcher=dispatcher,
+    ).reconcile()
+
+    assert counters.outbox_published == 1
+    assert dispatcher.calls == [job_uuid]
+
+
+def test_reset_dispatched_outbox_for_stale_queued_job(tmp_path):
+    engine = init_db(str(tmp_path / "maintain-republish.db"))
+    actor = _seed_actor(engine)
+    now = datetime(2026, 7, 15, 12, 0, 0)
+    with UnitOfWork(engine) as uow:
+        job, _ = JobOperationsService(uow.session, actor=actor, now=lambda: now).create_with_outbox(
+            job_type="database.expiring_policies",
+            request_json={"days": 30},
+            request_fingerprint="fp-maintain-2",
+            idempotency_key="maintain-2",
+        )
+        message = uow.session.query(JobOutbox).one()
+        message.status = "dispatched"
+        message.dispatched_at = now - timedelta(seconds=600)
+        uow.commit()
+        job_uuid = job.job_uuid
+
+    dispatcher = RecordingDispatcher()
+    counters = JobMaintenanceService(
+        engine,
+        InMemoryArtifactStore(),
+        job_dispatcher=dispatcher,
+        now=lambda: now,
+        republish_after_seconds=300,
+    ).reconcile()
+
+    assert counters.outbox_reset_for_republish == 1
+    assert counters.outbox_published == 1
+    assert dispatcher.calls == [job_uuid]
+    with UnitOfWork(engine) as uow:
+        # Dispatcher only recorded; outbox still pending until real claim.
+        message = uow.session.query(JobOutbox).one()
+        assert message.status == "pending"
+
+
+def test_requeue_and_fail_exhausted_stale_leases(tmp_path):
+    engine = init_db(str(tmp_path / "maintain-leases.db"))
+    actor = _seed_actor(engine)
+    now = datetime(2026, 7, 15, 12, 0, 0)
+    with UnitOfWork(engine) as uow:
+        ops = JobOperationsService(uow.session, actor=actor, now=lambda: now - timedelta(hours=1))
+        retryable, _ = ops.create_with_outbox(
+            job_type="database.expiring_policies",
+            request_json={"days": 30},
+            request_fingerprint="fp-retry",
+            idempotency_key="lease-retry",
+        )
+        exhausted, _ = ops.create_with_outbox(
+            job_type="database.expiring_policies",
+            request_json={"days": 30},
+            request_fingerprint="fp-fail",
+            idempotency_key="lease-fail",
+        )
+        retryable.status = JobStatus.RUNNING.value
+        retryable.attempt_count = 1
+        retryable.max_attempts = 3
+        retryable.lease_owner = "worker-a"
+        retryable.lease_token = str(uuid4())
+        retryable.lease_expires_at = now - timedelta(seconds=10)
+        exhausted.status = JobStatus.RUNNING.value
+        exhausted.attempt_count = 3
+        exhausted.max_attempts = 3
+        exhausted.lease_owner = "worker-b"
+        exhausted.lease_token = str(uuid4())
+        exhausted.lease_expires_at = now - timedelta(seconds=10)
+        uow.commit()
+        retry_uuid = retryable.job_uuid
+        fail_uuid = exhausted.job_uuid
+
+    counters = JobMaintenanceService(
+        engine,
+        InMemoryArtifactStore(),
+        job_dispatcher=RecordingDispatcher(),
+        now=lambda: now,
+    ).reconcile()
+
+    assert counters.jobs_requeued == 1
+    assert counters.jobs_failed_exhausted == 1
+    with UnitOfWork(engine) as uow:
+        retry_job = uow.session.query(Job).filter(Job.job_uuid == retry_uuid).one()
+        fail_job = uow.session.query(Job).filter(Job.job_uuid == fail_uuid).one()
+        assert retry_job.status == JobStatus.QUEUED.value
+        assert retry_job.lease_token is None
+        assert fail_job.status == JobStatus.FAILED.value
+        assert fail_job.error_code == "lease_exhausted"
+
+
+def test_cleanup_expired_artifacts_deletes_store_bytes(tmp_path):
+    engine = init_db(str(tmp_path / "maintain-artifacts.db"))
+    actor = _seed_actor(engine)
+    store = InMemoryArtifactStore()
+    now = datetime(2026, 7, 15, 12, 0, 0)
+    key = "reports/expired-1.csv"
+    store.put(key, b"policy,expiry\n", content_type="text/csv")
+    with UnitOfWork(engine) as uow:
+        job, _ = JobOperationsService(uow.session, actor=actor, now=lambda: now).create_with_outbox(
+            job_type="database.expiring_policies",
+            request_json={"days": 30},
+            request_fingerprint="fp-art",
+            idempotency_key="artifact-1",
+        )
+        job.status = JobStatus.SUCCEEDED.value
+        uow.session.add(
+            Artifact(
+                artifact_uuid=str(uuid4()),
+                job_id=job.id,
+                result_slot="result",
+                kind="database_report",
+                purpose="download",
+                status=ArtifactStatus.READY.value,
+                storage_backend="memory",
+                storage_key=key,
+                filename="report.csv",
+                content_type="text/csv",
+                byte_count=14,
+                sha256="a" * 64,
+                created_at=now - timedelta(hours=2),
+                ready_at=now - timedelta(hours=2),
+                expires_at=now - timedelta(minutes=1),
+            )
+        )
+        uow.commit()
+
+    counters = JobMaintenanceService(
+        engine,
+        store,
+        job_dispatcher=RecordingDispatcher(),
+        now=lambda: now,
+    ).cleanup_expired_artifacts()
+
+    assert counters.artifacts_expired == 1
+    assert counters.artifacts_deleted == 1
+    assert counters.artifact_errors == 0
+    with UnitOfWork(engine) as uow:
+        artifact = uow.session.query(Artifact).one()
+        assert artifact.status == ArtifactStatus.DELETED.value
+        assert artifact.deleted_at is not None
+    try:
+        store.get(key)
+        assert False, "expected artifact bytes to be deleted"
+    except Exception as exc:
+        assert "not found" in str(exc).lower()
+
+
+def test_cleanup_tolerates_missing_store_object(tmp_path):
+    engine = init_db(str(tmp_path / "maintain-orphan.db"))
+    actor = _seed_actor(engine)
+    store = InMemoryArtifactStore()
+    now = datetime(2026, 7, 15, 12, 0, 0)
+    key = "reports/missing.csv"
+    with UnitOfWork(engine) as uow:
+        job, _ = JobOperationsService(uow.session, actor=actor, now=lambda: now).create_with_outbox(
+            job_type="database.expiring_policies",
+            request_json={"days": 30},
+            request_fingerprint="fp-orphan",
+            idempotency_key="artifact-orphan",
+        )
+        job.status = JobStatus.SUCCEEDED.value
+        uow.session.add(
+            Artifact(
+                artifact_uuid=str(uuid4()),
+                job_id=job.id,
+                result_slot="result",
+                kind="database_report",
+                purpose="download",
+                status=ArtifactStatus.READY.value,
+                storage_backend="memory",
+                storage_key=key,
+                filename="missing.csv",
+                content_type="text/csv",
+                byte_count=0,
+                sha256="b" * 64,
+                created_at=now - timedelta(hours=1),
+                ready_at=now - timedelta(hours=1),
+                expires_at=now - timedelta(seconds=1),
+            )
+        )
+        uow.commit()
+
+    counters = JobMaintenanceService(
+        engine,
+        store,
+        job_dispatcher=RecordingDispatcher(),
+        now=lambda: now,
+    ).cleanup_expired_artifacts()
+
+    assert counters.artifacts_deleted == 1
+    assert counters.artifact_errors == 0
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(Artifact).one().status == ArtifactStatus.DELETED.value
+
+
+def test_cleanup_records_store_delete_failure(tmp_path):
+    engine = init_db(str(tmp_path / "maintain-store-fail.db"))
+    actor = _seed_actor(engine)
+    store = InMemoryArtifactStore()
+    now = datetime(2026, 7, 15, 12, 0, 0)
+    key = "reports/fail.csv"
+    store.put(key, b"x", content_type="text/csv")
+    store.inject_failure("delete", count=1)
+    with UnitOfWork(engine) as uow:
+        job, _ = JobOperationsService(uow.session, actor=actor, now=lambda: now).create_with_outbox(
+            job_type="database.expiring_policies",
+            request_json={"days": 30},
+            request_fingerprint="fp-fail-del",
+            idempotency_key="artifact-fail-del",
+        )
+        job.status = JobStatus.SUCCEEDED.value
+        uow.session.add(
+            Artifact(
+                artifact_uuid=str(uuid4()),
+                job_id=job.id,
+                result_slot="result",
+                kind="database_report",
+                purpose="download",
+                status=ArtifactStatus.READY.value,
+                storage_backend="memory",
+                storage_key=key,
+                filename="fail.csv",
+                content_type="text/csv",
+                byte_count=1,
+                sha256="c" * 64,
+                created_at=now - timedelta(hours=1),
+                ready_at=now - timedelta(hours=1),
+                expires_at=now - timedelta(seconds=1),
+            )
+        )
+        uow.commit()
+
+    counters = JobMaintenanceService(
+        engine,
+        store,
+        job_dispatcher=RecordingDispatcher(),
+        now=lambda: now,
+    ).cleanup_expired_artifacts()
+
+    assert counters.artifact_errors == 1
+    assert counters.artifacts_deleted == 0
+    with UnitOfWork(engine) as uow:
+        artifact = uow.session.query(Artifact).one()
+        assert artifact.status == ArtifactStatus.EXPIRED.value
+        assert artifact.delete_error_code == "store_delete_failed"
+
+
+def test_celery_maintenance_tasks_run_eagerly(tmp_path, monkeypatch):
+    engine = init_db(str(tmp_path / "maintain-celery.db"))
+    store = InMemoryArtifactStore()
+    dispatcher = RecordingDispatcher()
+    from core.platform.runtime import AppRuntime
+
+    runtime = AppRuntime(engine=engine, artifact_store=store, job_dispatcher=dispatcher)
+    monkeypatch.setattr("core.platform.runtime.AppRuntime", lambda: runtime)
+    celery_app.conf.task_always_eager = True
+
+    assert reconcile_durable_jobs()["outbox_published"] == 0
+    assert cleanup_expired_artifacts()["artifacts_deleted"] == 0
+    assert "reconcile-durable-jobs" in celery_app.conf.beat_schedule
+    assert "cleanup-expired-artifacts" in celery_app.conf.beat_schedule

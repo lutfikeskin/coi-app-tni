@@ -26,6 +26,7 @@ from core.application.policy_services import PolicyPersistenceService, PolicyQue
 from core.application.policy_review import PolicyReviewService
 from core.application.database_reports import DatabaseReportService
 from core.application.portfolio import PortfolioService
+from core.application.job_maintenance import JobMaintenanceService
 from core.application.job_operations import JobOperationsService
 from core.application.report_jobs import InlineOutboxDrainer, ReportJobExecutor, ReportJobService
 from core.application.telemetry_queries import TelemetryQueryService
@@ -211,6 +212,25 @@ class AppRuntime:
 
     def dispatch_job(self, job_uuid: str) -> bool:
         return bool(self.job_dispatcher().dispatch(job_uuid))
+
+    def job_maintenance(
+        self,
+        *,
+        republish_after_seconds: int | None = None,
+    ) -> JobMaintenanceService:
+        seconds = republish_after_seconds
+        if seconds is None:
+            raw = (os.environ.get("WEB_JOB_REPUBLISH_AFTER_SECONDS") or "300").strip()
+            try:
+                seconds = int(raw)
+            except ValueError:
+                seconds = 300
+        return JobMaintenanceService(
+            self.engine,
+            self._artifact_store,
+            job_dispatcher=self.job_dispatcher(),
+            republish_after_seconds=seconds,
+        )
 
     def coi_workflow(
         self,

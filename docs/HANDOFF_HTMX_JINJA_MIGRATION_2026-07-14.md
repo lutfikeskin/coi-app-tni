@@ -322,9 +322,9 @@ Keep `Progress`, `Surprises & Discoveries`, `Decision Log`, and verification evi
 ## Open next steps
 
 1. ~~**Push branch**~~ — done 2026-07-15; branch tracks `origin/feat/htmx-jinja-migration`.
-1b. **Pre-merge: bump stamp script** — update `ALEMBIC_HEAD_REVISION` in `scripts/stamp_alembic_head_if_current.py` from `d0e1f2a3b4c5` to `j6e7f8g9h0i1` before merging to `main`.
+1b. ~~**Pre-merge: bump stamp script**~~ — done 2026-07-15 (`ALEMBIC_HEAD_REVISION` → `j6e7f8g9h0i1`; enterprise tables include jobs/outbox/artifacts/web sessions).
 2. ~~**Split `web/routes/database.py`**~~ — done 2026-07-15 (`database.py`, `database_customers.py`, `database_reports.py`).
-3. **Complete Milestone 3 distributed delivery** — ~~Postgres contention tests / S3 store / Celery UUID dispatch scaffolded 2026-07-15~~; remaining: reconciliation/cleanup beat tasks, live MinIO/Postgres soak, production async enablement.
+3. **Complete Milestone 3 distributed delivery** — ~~Postgres contention tests / S3 store / Celery UUID dispatch / beat reconcile+cleanup scaffolded 2026-07-15~~; remaining: live MinIO/Postgres soak, production async enablement.
 4. **Wave 2 remaining** — Bitrix web preview/apply/sync surfaces (deferred until identity aggregate versioning is designed).
 5. **Browser/accessibility verification** — blocked by unavailable Playwright Chrome; revisit when harness is available.
 6. **Wave 3** — Process Policies extraction upload/review/save (after durable infrastructure and extraction hardening ExecPlans allow).
@@ -391,3 +391,38 @@ Full deterministic gate: **707 passed, 3 skipped**.
 1. Run Postgres contention suite against local compose (`pytest -m "postgres and concurrency"`).
 2. Add reconciliation/cleanup Celery beat tasks and operational metrics.
 3. Exercise MinIO restart/orphan cleanup before production async enablement.
+
+---
+
+## 2026-07-15 — Milestone 3 increment 4
+
+**Branch:** `feat/htmx-jinja-migration`
+
+### Completed
+
+1. Extended `JobOperationsService` with claimable-outbox listing, stuck dispatched-outbox reset, stale-lease requeue/exhaustion failure, and artifact expire/delete helpers.
+2. Added `core/application/job_maintenance.py` (`JobMaintenanceService.reconcile` / `cleanup_expired_artifacts`) returning `MaintenanceCounters`; wired `AppRuntime.job_maintenance()`.
+3. Celery beat schedule in `worker/celery_app.py` with `jobs.reconcile` and `jobs.cleanup_artifacts` tasks; intervals via `WEB_JOB_RECONCILE_INTERVAL_SECONDS` / `WEB_JOB_CLEANUP_INTERVAL_SECONDS` / `WEB_JOB_REPUBLISH_AFTER_SECONDS`.
+4. Unit coverage in `tests/test_job_maintenance.py` (pending publish, republish, lease reclaim/fail, store delete, orphan missing-object, store failure, eager beat tasks).
+5. Stamp script head bumped to `j6e7f8g9h0i1` with `web_sessions`, `web_auth_attempts`, `jobs`, `job_outbox`, `artifacts` in `ENTERPRISE_TABLES`.
+6. Fixed clock skew in `tests/job_concurrency_support.py` expired-lease scenario (`create_job` now accepts injected `now`).
+
+### Verification
+
+Full deterministic gate: **721 passed, 8 skipped**.
+
+### Ops soak
+
+- Docker CLI unavailable in this environment (`docker` not on PATH). Postgres contention suite and live MinIO restart/orphan drill were **not** executed against compose; unit orphan-delete tolerance is covered in `test_cleanup_tolerates_missing_store_object`.
+
+### Still deferred
+
+- Live MinIO/Postgres recovery soak when Docker/compose is available
+- Enabling async reports outside explicit development flags
+- Cancel/retry HTTP APIs
+
+### Resume next
+
+1. Bring up `deploy/docker-compose.yml` and run `pytest -m "postgres and concurrency"` with `DATABASE_URL`.
+2. Exercise MinIO restart + orphan cleanup against real S3 endpoints.
+3. Only then consider production-async enablement gates (still flag-gated).

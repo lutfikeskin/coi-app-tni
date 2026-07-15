@@ -1,4 +1,4 @@
-"""Celery application for UUID-only durable job dispatch."""
+"""Celery application for UUID-only durable job dispatch and maintenance."""
 
 from __future__ import annotations
 
@@ -11,6 +11,32 @@ def _broker_url() -> str:
     return (os.environ.get("REDIS_URL") or "redis://127.0.0.1:6379/0").strip()
 
 
+def _positive_int(name: str, default: int) -> int:
+    raw = (os.environ.get(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
+def _beat_schedule() -> dict[str, dict[str, object]]:
+    reconcile_seconds = _positive_int("WEB_JOB_RECONCILE_INTERVAL_SECONDS", 30)
+    cleanup_seconds = _positive_int("WEB_JOB_CLEANUP_INTERVAL_SECONDS", 300)
+    return {
+        "reconcile-durable-jobs": {
+            "task": "jobs.reconcile",
+            "schedule": float(reconcile_seconds),
+        },
+        "cleanup-expired-artifacts": {
+            "task": "jobs.cleanup_artifacts",
+            "schedule": float(cleanup_seconds),
+        },
+    }
+
+
 celery_app = Celery("coi_jobs", broker=_broker_url(), backend=_broker_url())
 celery_app.conf.update(
     task_serializer="json",
@@ -20,5 +46,6 @@ celery_app.conf.update(
     task_acks_late=True,
     worker_prefetch_multiplier=1,
     broker_connection_retry_on_startup=True,
+    beat_schedule=_beat_schedule(),
 )
 celery_app.autodiscover_tasks(["worker"])

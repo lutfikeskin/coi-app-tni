@@ -40,9 +40,13 @@ def create_job(
     *,
     idempotency_key: str,
     fingerprint: str = "fp-1",
+    now=None,
 ):
     with UnitOfWork(engine) as uow:
-        job, created = JobOperationsService(uow.session, actor=actor).create_with_outbox(
+        kwargs = {}
+        if now is not None:
+            kwargs["now"] = now
+        job, created = JobOperationsService(uow.session, actor=actor, **kwargs).create_with_outbox(
             job_type="database.expiring_policies",
             request_json={"days": 30, "report_format": "csv"},
             request_fingerprint=fingerprint,
@@ -115,7 +119,7 @@ def assert_expired_lease_reassignment(engine: Engine, actor: AuditActor, *, key:
     def now():
         return clock["now"]
 
-    job_uuid, _ = create_job(engine, actor, idempotency_key=key)
+    job_uuid, _ = create_job(engine, actor, idempotency_key=key, now=now)
     with UnitOfWork(engine) as uow:
         first = JobOperationsService(uow.session, actor=actor, now=now).claim(
             job_uuid, lease_owner="worker-old", lease_seconds=30
