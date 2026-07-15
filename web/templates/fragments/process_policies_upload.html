@@ -1,0 +1,35 @@
+<section id="process-policies-upload" class="record-section" aria-labelledby="process-upload-heading">
+  <div class="section-heading">
+    <div>
+      <p class="page-kicker">Secure upload</p>
+      <h2 id="process-upload-heading">Extract PDF</h2>
+    </div>
+    <span>{{ runs.upload.max_bytes_label }} max</span>
+  </div>
+  <p class="section-empty">{{ runs.upload.note }}</p>
+  {% if runs.upload.enabled %}
+  <form
+    class="interest-editor"
+    method="post"
+    action="/policies/process/uploads"
+    enctype="multipart/form-data"
+    data-csrf-multipart
+  >
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="idempotency_key" value="{{ runs.upload.idempotency_key }}">
+    <label>
+      PDF document
+      <input type="file" name="file" accept="application/pdf,.pdf" required>
+    </label>
+    <label>
+      Policy type hint (optional)
+      <input type="text" name="requested_policy_type" maxlength="32" autocomplete="off">
+    </label>
+    <label>
+      <input type="checkbox" name="force_refresh" value="1">
+      Force refresh (bypass extraction cache)
+    </label>
+    <button type="submit">Upload and extract</button>
+  </form>
+  {% endif %}
+</section>

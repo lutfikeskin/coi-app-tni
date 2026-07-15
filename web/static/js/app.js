@@ -5,6 +5,29 @@
     if (csrfToken) event.detail.headers['X-CSRF-Token'] = csrfToken;
   });
 
+  document.body.addEventListener('submit', (event) => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement)) return;
+    if (!form.hasAttribute('data-csrf-multipart') || !csrfToken) return;
+    event.preventDefault();
+    const action = form.getAttribute('action') || window.location.href;
+    const method = (form.getAttribute('method') || 'post').toUpperCase();
+    fetch(action, {
+      method,
+      headers: { 'X-CSRF-Token': csrfToken },
+      body: new FormData(form),
+      credentials: 'same-origin',
+      redirect: 'follow',
+    }).then((response) => {
+      window.location.assign(response.url || action);
+    }).catch(() => {
+      const announcement = document.querySelector('.global-status');
+      if (announcement) {
+        announcement.textContent = 'The upload could not be submitted. Check your connection and try again.';
+      }
+    });
+  });
+
   document.body.addEventListener('htmx:beforeRequest', (event) => {
     const target = event.detail.target;
     if (target) target.setAttribute('aria-busy', 'true');

@@ -55,6 +55,8 @@ class JobOperationsService:
         request_json: dict[str, object],
         request_fingerprint: str,
         idempotency_key: str,
+        audit_action: str = "database.report_job_requested",
+        audit_category: str = "database",
     ) -> tuple[Job, bool]:
         actor_user_id = self.actor.user_id if self.actor else None
         existing = (
@@ -68,7 +70,7 @@ class JobOperationsService:
         if existing is not None:
             if existing.request_fingerprint != request_fingerprint or existing.job_type != job_type:
                 raise JobIdempotencyConflictError(
-                    "The idempotency key was already used for different report options."
+                    "The idempotency key was already used for different job options."
                 )
             return existing, False
 
@@ -103,7 +105,7 @@ class JobOperationsService:
                 raise
             if existing.request_fingerprint != request_fingerprint or existing.job_type != job_type:
                 raise JobIdempotencyConflictError(
-                    "The idempotency key was already used for different report options."
+                    "The idempotency key was already used for different job options."
                 )
             return existing, False
 
@@ -121,8 +123,8 @@ class JobOperationsService:
             )
         )
         AuditService(self.session).record(
-            "database.report_job_requested",
-            category="database",
+            audit_action,
+            category=audit_category,
             outcome="accepted",
             actor=self.actor,
             object_type="job",
@@ -468,6 +470,57 @@ class JobOperationsService:
             commit=False,
         )
 
+    def mark_succeeded(
+        self,
+        claim: JobClaim,
+        *,
+        result_summary: dict[str, object],
+        audit_action: str = "extraction.job_succeeded",
+        audit_category: str = "extraction",
+    ) -> None:
+        """Lease-fence a running job into succeeded without creating a new artifact."""
+
+        now = self._now()
+        changed = (
+            self.session.query(Job)
+            .filter(
+                Job.job_uuid == str(claim.job_id),
+                Job.status == JobStatus.RUNNING.value,
+                Job.lease_token == str(claim.lease_token),
+            )
+            .update(
+                {
+                    Job.status: JobStatus.SUCCEEDED.value,
+                    Job.result_summary_json: dict(result_summary),
+                    Job.progress_current: 1,
+                    Job.progress_total: 1,
+                    Job.finished_at: now,
+                    Job.updated_at: now,
+                    Job.lease_owner: None,
+                    Job.lease_token: None,
+                    Job.lease_expires_at: None,
+                    Job.error_code: None,
+                    Job.error_detail: None,
+                },
+                synchronize_session=False,
+            )
+        )
+        if changed != 1:
+            raise JobLeaseLostError("The job lease is no longer owned by this worker.")
+        AuditService(self.session).record(
+            audit_action,
+            category=audit_category,
+            outcome="success",
+            actor=self.actor,
+            object_type="job",
+            object_id=str(claim.job_id),
+            metadata={
+                "attempt_count": claim.attempt_count,
+                "extraction_run_id": result_summary.get("extraction_run_id"),
+            },
+            commit=False,
+        )
+
     def complete_with_artifact(
         self,
         claim: JobClaim,
@@ -559,6 +612,13 @@ class JobOperationsService:
         return (
             self.session.query(Artifact)
             .filter(Artifact.job_id == job.id, Artifact.result_slot == "result")
+            .one_or_none()
+        )
+
+    def source_artifact_for_job(self, job: Job) -> Artifact | None:
+        return (
+            self.session.query(Artifact)
+            .filter(Artifact.job_id == job.id, Artifact.result_slot == "source")
             .one_or_none()
         )
 

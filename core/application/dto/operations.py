@@ -147,6 +147,14 @@ class ReportJobDetail:
 
 
 @dataclass(frozen=True)
+class ExtractionJobDetail:
+    snapshot: JobSnapshot
+    source_artifact: ArtifactDescriptor | None = None
+    extraction_run_id: int | None = None
+    display_filename: str = ""
+
+
+@dataclass(frozen=True)
 class MaintenanceCounters:
     """Bounded operational counters from reconcile/cleanup sweeps."""
 

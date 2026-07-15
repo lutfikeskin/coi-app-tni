@@ -722,3 +722,52 @@ Docs-only; no code behavior change. Deterministic suite not re-run for this incr
 
 1. Wave 3 Process Policies extraction/upload/review/save.
 2. `docker compose -f deploy/docker-compose.yml up -d` then `python scripts/soak_job_infra.py --all` when Docker is available.
+
+## 2026-07-15 — Wave 3 Increment 1 (ExtractionRun history)
+
+**Branch:** `feat/htmx-jinja-migration`
+
+### Completed
+
+1. Detached `ExtractionRunSummary` / `ExtractionRunDetail` DTOs plus `ExtractionRunService.list_runs` / `get_run`.
+2. `/policies/process` list and `/policies/process/runs/{id}` detail (`POLICY_WRITE`), replacing the shell placeholder; Streamlit remains upload/review/save.
+3. Presenter + page/fragment templates; no PDF bytes, raw model text, or quality-flag payloads in HTML.
+
+### Verification
+
+`pytest tests/test_web_process_policies.py tests/test_web_shell.py -q` — 11 passed.
+
+### Still deferred
+
+- Multipart upload, quarantine, durable extraction jobs, review/save, PDF.js
+- PC-03 remains Approved (history progressed; full contract not Implemented)
+
+### Resume next
+
+1. Wave 3 Increment 2: secure upload / durable extraction job.
+2. Compose soak when Docker is available.
+
+## 2026-07-15 — Wave 3 Increment 2 (secure upload + durable extraction job)
+
+**Branch:** `feat/htmx-jinja-migration`
+
+### Completed
+
+1. `pdf_upload` quarantine helpers, `malware_scan` port (AllowAll in development/test; fail-closed in production), and `ExtractionJobService` / `ExtractionJobExecutor` for job type `extraction.process_pdf`.
+2. `POST /policies/process/uploads` (one PDF, `POLICY_WRITE`, CSRF via `X-CSRF-Token`, idempotency) and `GET /policies/process/jobs/{job_uuid}` (+ HTMX status); success links to existing ExtractionRun detail. No Gemini on the HTTP path.
+3. Independent flags `WEB_EXTRACTION_JOBS_INLINE` / `WEB_EXTRACTION_JOBS_CELERY`; worker routes via `RoutedJobExecutor`. Review/save and PDF.js stay Streamlit.
+
+### Verification
+
+`pytest tests/test_extraction_jobs.py tests/test_web_process_policies.py tests/test_report_jobs.py -q` — 33 passed.
+
+### Still deferred
+
+- Review workspace / draft persistence, duplicate/relationship, save/skip/manual entry, PDF.js, multi-file batch
+- Real ClamAV/cloud malware product; production async enablement / Docker soak
+- PC-03 / FC-03 remain Approved (upload+job progressed; full contract not Implemented)
+
+### Resume next
+
+1. Wave 3 Increment 3: review workspace / draft persistence (read path without save), or cancel/retry for extraction jobs if review is too large.
+2. Compose soak when Docker is available.

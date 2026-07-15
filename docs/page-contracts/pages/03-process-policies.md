@@ -8,7 +8,9 @@
 | Roles | Operator, admin; configured extraction API required for upload |
 | Migration wave | 3 |
 | Status | Approved |
-| Backend sources | `views/process_policies*.py`, `views/process_policy_limit_fields.py`, `core/application/policy_review.py`, `core/application/extraction_runs.py` |
+| Backend sources | `views/process_policies*.py`, `views/process_policy_limit_fields.py`, `core/application/policy_review.py`, `core/application/extraction_runs.py`, `web/routes/process_policies.py` |
+
+> **Progress note (2026-07-15):** Wave 3 Increments 1–2 landed ExtractionRun history plus secure one-PDF upload and durable `extraction.process_pdf` job status on `/policies/process`. Review, save, PDF.js, and multi-file batch are not migrated; status remains Approved (not Implemented).
 
 ## Goal and boundaries
 

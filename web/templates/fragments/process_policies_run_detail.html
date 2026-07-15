@@ -1,0 +1,41 @@
+<section id="process-policies-run-detail" class="record-section" aria-live="polite">
+  <div class="section-heading">
+    <div>
+      <p class="page-kicker">Run summary</p>
+      <h2>Status {{ run.status }}</h2>
+    </div>
+    <span>{{ run.duration_label }}</span>
+  </div>
+
+  <dl class="record-grid">
+    <div><dt>Correlation id</dt><dd>{{ run.correlation_id }}</dd></div>
+    <div><dt>Document SHA-256</dt><dd><code title="{{ run.document_sha256 }}">{{ run.document_sha256_short }}</code></dd></div>
+    <div><dt>Started</dt><dd>{{ run.started_at }}</dd></div>
+    <div><dt>Completed</dt><dd>{{ run.completed_at }}</dd></div>
+    <div><dt>Requested policy type</dt><dd>{{ run.requested_policy_type }}</dd></div>
+    <div><dt>Resolved policy type</dt><dd>{{ run.resolved_policy_type }}</dd></div>
+    <div><dt>Document type</dt><dd>{{ run.document_type }}</dd></div>
+    <div><dt>Extraction goal</dt><dd>{{ run.extraction_goal }}</dd></div>
+    <div><dt>Routing source</dt><dd>{{ run.routing_source }}</dd></div>
+    <div><dt>Source</dt><dd>{{ run.source }}</dd></div>
+    <div><dt>Contract version</dt><dd>{{ run.contract_version }}</dd></div>
+    <div><dt>Routing model</dt><dd>{{ run.routing_model }}</dd></div>
+    <div><dt>Extraction model</dt><dd>{{ run.extraction_model }}</dd></div>
+    <div><dt>Config fingerprint</dt><dd><code>{{ run.config_fingerprint }}</code></dd></div>
+    <div><dt>Input tokens</dt><dd>{{ run.input_tokens }}</dd></div>
+    <div><dt>Cached input tokens</dt><dd>{{ run.cached_input_tokens }}</dd></div>
+    <div><dt>Output tokens</dt><dd>{{ run.output_tokens }}</dd></div>
+    <div><dt>Total tokens</dt><dd>{{ run.total_tokens }}</dd></div>
+    <div><dt>Cost</dt><dd>{{ run.cost_label }}</dd></div>
+    <div><dt>Retry count</dt><dd>{{ run.retry_count }}</dd></div>
+    <div><dt>Error class</dt><dd>{{ run.error_class }}</dd></div>
+    <div><dt>Policy id</dt><dd>{% if run.policy_href %}<a href="{{ run.policy_href }}">{{ run.policy_id_label }}</a>{% else %}{{ run.policy_id_label }}{% endif %}</dd></div>
+    <div><dt>Document id</dt><dd>{{ run.document_id_label }}</dd></div>
+    <div><dt>Pipeline steps</dt><dd>{{ run.step_count }}</dd></div>
+    <div><dt>Quality flags</dt><dd>{{ run.quality_flag_count }}</dd></div>
+  </dl>
+
+  <p class="section-empty">
+    Raw model output, PDF bytes, and full quality-flag payloads are intentionally omitted from this history view.
+  </p>
+</section>

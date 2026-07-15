@@ -9,6 +9,8 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from core.application.audit_telemetry_support import record_audit, record_telemetry_with_log
+from core.application.dto.common import PageResult
+from core.application.dto.extraction_runs import ExtractionRunDetail, ExtractionRunSummary
 from core.audit import AuditActor
 from core.telemetry import new_correlation_id
 from core.database import ApiUsage, AppEvent, AuditEvent, ExtractionRun
@@ -20,12 +22,113 @@ from core.extraction_contract import (
 )
 
 
+def _sha256_short(value: str | None) -> str:
+    text = (value or "").strip()
+    if not text:
+        return "—"
+    if len(text) <= 12:
+        return text
+    return f"{text[:12]}…"
+
+
+def _summary_from_row(run: ExtractionRun) -> ExtractionRunSummary:
+    return ExtractionRunSummary(
+        id=int(run.id),
+        status=str(run.status or ""),
+        correlation_id=str(run.correlation_id or ""),
+        document_sha256_short=_sha256_short(run.document_sha256),
+        started_at=run.started_at,
+        completed_at=run.completed_at,
+        duration_ms=run.duration_ms,
+        document_type=run.document_type,
+        resolved_policy_type=run.resolved_policy_type,
+        extraction_model=run.extraction_model,
+        contract_version=run.contract_version,
+        policy_id=run.policy_id,
+        document_id=run.document_id,
+        total_tokens=run.total_tokens,
+        cost=float(run.cost) if run.cost is not None else None,
+        error_class=run.error_class,
+    )
+
+
+def _detail_from_row(run: ExtractionRun) -> ExtractionRunDetail:
+    steps = run.steps_json if isinstance(run.steps_json, list) else []
+    flags = run.quality_flags_json
+    if isinstance(flags, list):
+        flag_count = len(flags)
+    elif isinstance(flags, dict):
+        flag_count = len(flags)
+    else:
+        flag_count = 0
+    sha = str(run.document_sha256 or "")
+    return ExtractionRunDetail(
+        id=int(run.id),
+        status=str(run.status or ""),
+        correlation_id=str(run.correlation_id or ""),
+        document_sha256=sha,
+        document_sha256_short=_sha256_short(sha),
+        started_at=run.started_at,
+        completed_at=run.completed_at,
+        duration_ms=run.duration_ms,
+        requested_policy_type=run.requested_policy_type,
+        resolved_policy_type=run.resolved_policy_type,
+        document_type=run.document_type,
+        extraction_goal=run.extraction_goal,
+        routing_source=run.routing_source,
+        source=run.source,
+        contract_version=run.contract_version,
+        routing_model=run.routing_model,
+        extraction_model=run.extraction_model,
+        config_fingerprint=run.config_fingerprint,
+        input_tokens=run.input_tokens,
+        cached_input_tokens=run.cached_input_tokens,
+        output_tokens=run.output_tokens,
+        total_tokens=run.total_tokens,
+        cost=float(run.cost) if run.cost is not None else None,
+        retry_count=int(run.retry_count or 0),
+        error_class=run.error_class,
+        policy_id=run.policy_id,
+        document_id=run.document_id,
+        step_count=len(steps),
+        quality_flag_count=flag_count,
+    )
+
+
 class ExtractionRunService:
     """Application service for extraction lifecycle audit and telemetry."""
 
     def __init__(self, session: Session, actor: AuditActor | None = None):
         self.session = session
         self.actor = actor
+
+    def list_runs(self, *, page: int = 1, page_size: int = 25) -> PageResult[ExtractionRunSummary]:
+        """Return recent extraction runs as detached summaries (newest first)."""
+        if page < 1:
+            raise ValueError("page must be at least 1")
+        if page_size < 1 or page_size > 100:
+            raise ValueError("page_size must be between 1 and 100")
+        total_items = int(self.session.query(func.count(ExtractionRun.id)).scalar() or 0)
+        rows = (
+            self.session.query(ExtractionRun)
+            .order_by(ExtractionRun.started_at.desc(), ExtractionRun.id.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+            .all()
+        )
+        return PageResult(
+            items=tuple(_summary_from_row(row) for row in rows),
+            page=page,
+            page_size=page_size,
+            total_items=total_items,
+        )
+
+    def get_run(self, run_id: int) -> ExtractionRunDetail | None:
+        """Return one extraction run detail DTO, or None when missing."""
+        run = self.session.get(ExtractionRun, int(run_id))
+        if run is None:
+            return None
+        return _detail_from_row(run)
 
     def start_pipeline_run(
         self,

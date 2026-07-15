@@ -25,6 +25,9 @@ class WebSettings:
     report_sync_byte_limit: int = 5_000_000
     report_jobs_inline_enabled: bool = False
     report_jobs_celery_enabled: bool = False
+    extraction_jobs_inline_enabled: bool = False
+    extraction_jobs_celery_enabled: bool = False
+    extraction_upload_max_bytes: int = 25 * 1024 * 1024
     artifact_dir: str = ""
     s3_bucket: str = ""
     s3_endpoint_url: str = ""
@@ -45,6 +48,11 @@ class WebSettings:
             raise ValueError("report_sync_row_limit must be between 1 and 100000.")
         if self.report_sync_byte_limit < 1 or self.report_sync_byte_limit > 100_000_000:
             raise ValueError("report_sync_byte_limit must be between 1 and 100000000.")
+        if (
+            self.extraction_upload_max_bytes < 1
+            or self.extraction_upload_max_bytes > 100 * 1024 * 1024
+        ):
+            raise ValueError("extraction_upload_max_bytes must be between 1 and 104857600.")
 
     @property
     def gmail_oauth_config(self) -> GmailOAuthConfig | None:
@@ -76,6 +84,14 @@ class WebSettings:
     @property
     def report_jobs_enabled(self) -> bool:
         return self.report_jobs_inline_enabled or self.report_jobs_celery_enabled
+
+    @property
+    def extraction_jobs_enabled(self) -> bool:
+        return self.extraction_jobs_inline_enabled or self.extraction_jobs_celery_enabled
+
+    @property
+    def durable_jobs_dispatch_enabled(self) -> bool:
+        return self.report_jobs_enabled or self.extraction_jobs_enabled
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "WebSettings":
@@ -135,6 +151,21 @@ class WebSettings:
             report_jobs_celery_enabled=(
                 (source.get("WEB_REPORT_JOBS_CELERY") or "").strip().lower()
                 in {"1", "true", "yes", "on"}
+            ),
+            extraction_jobs_inline_enabled=(
+                environment != "production"
+                and (source.get("WEB_EXTRACTION_JOBS_INLINE") or "").strip().lower()
+                in {"1", "true", "yes", "on"}
+            ),
+            extraction_jobs_celery_enabled=(
+                (source.get("WEB_EXTRACTION_JOBS_CELERY") or "").strip().lower()
+                in {"1", "true", "yes", "on"}
+            ),
+            extraction_upload_max_bytes=_bounded_setting(
+                source.get("WEB_EXTRACTION_UPLOAD_MAX_BYTES"),
+                25 * 1024 * 1024,
+                maximum=100 * 1024 * 1024,
+                name="WEB_EXTRACTION_UPLOAD_MAX_BYTES",
             ),
             artifact_dir=(source.get("WEB_ARTIFACT_DIR") or "").strip(),
             s3_bucket=(source.get("WEB_S3_BUCKET") or "").strip(),

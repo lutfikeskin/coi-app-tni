@@ -142,14 +142,6 @@ def dashboard(
     )
 
 
-@router.get("/policies/process", response_class=HTMLResponse)
-def process_policies(
-    request: Request,
-    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
-):
-    return _render(request, context, template_name="pages/migration_placeholder.html")
-
-
 @router.get("/coi/create", response_class=HTMLResponse)
 def create_coi(
     request: Request,

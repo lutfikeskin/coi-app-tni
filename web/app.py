@@ -13,6 +13,7 @@ from core.application.artifact_storage_fs import FileSystemArtifactStore
 from core.application.artifact_storage_s3 import S3ArtifactStore
 from core.application.bitrix_preview_store import BitrixPreviewStore
 from core.application.job_dispatch import CeleryJobDispatcher, InlineJobDispatcher
+from core.application.malware_scan import build_malware_scanner
 from core.platform.runtime import AppRuntime
 from web.errors import install_error_handlers
 from web.middleware.security import install_security_middleware
@@ -24,6 +25,7 @@ from web.routes.database_customers import router as database_customers_router
 from web.routes.database_reports import router as database_reports_router
 from web.routes.gmail import router as gmail_router
 from web.routes.health import router as health_router
+from web.routes.process_policies import router as process_policies_router
 from web.routes.shell import router as shell_router
 from web.routes.telemetry import router as telemetry_router
 from web.security.rate_limit import RateLimiter, build_rate_limiter
@@ -53,19 +55,24 @@ def _build_artifact_store(settings: WebSettings):
 
 def _build_runtime(settings: WebSettings) -> AppRuntime:
     artifact_store = _build_artifact_store(settings)
-    runtime = AppRuntime(artifact_store=artifact_store)
-    if settings.report_jobs_celery_enabled:
+    scanner = build_malware_scanner(environment=settings.environment)
+    runtime = AppRuntime(artifact_store=artifact_store, malware_scanner=scanner)
+    use_celery = settings.report_jobs_celery_enabled or settings.extraction_jobs_celery_enabled
+    use_inline = settings.report_jobs_inline_enabled or settings.extraction_jobs_inline_enabled
+    if use_celery:
         os.environ["WEB_REPORT_JOBS_DISPATCH"] = "celery"
         return AppRuntime(
             engine=runtime.engine,
             artifact_store=artifact_store,
+            malware_scanner=scanner,
             job_dispatcher=CeleryJobDispatcher(runtime.engine),
         )
-    if settings.report_jobs_inline_enabled:
+    if use_inline:
         os.environ["WEB_REPORT_JOBS_DISPATCH"] = "inline"
         return AppRuntime(
             engine=runtime.engine,
             artifact_store=artifact_store,
+            malware_scanner=scanner,
             job_dispatcher=InlineJobDispatcher(runtime.inline_outbox_drainer()),
         )
     return runtime
@@ -110,6 +117,7 @@ def create_app(
     app.include_router(database_customers_router)
     app.include_router(database_reports_router)
     app.include_router(gmail_router)
+    app.include_router(process_policies_router)
     app.include_router(shell_router)
     app.include_router(telemetry_router)
     app.include_router(health_router)

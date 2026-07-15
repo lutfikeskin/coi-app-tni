@@ -29,6 +29,12 @@ from core.application.portfolio import PortfolioService
 from core.application.job_maintenance import JobMaintenanceService
 from core.application.job_operations import JobOperationsService
 from core.application.report_jobs import InlineOutboxDrainer, ReportJobExecutor, ReportJobService
+from core.application.extraction_jobs import (
+    ExtractionJobExecutor,
+    ExtractionJobService,
+    RoutedJobExecutor,
+)
+from core.application.malware_scan import MalwareScanner, build_malware_scanner
 from core.application.telemetry_queries import TelemetryQueryService
 from core.audit import AuditActor, AuditService
 from core.coi_draft_operations import COIDraftOperationService
@@ -83,6 +89,7 @@ class AppRuntime:
         *,
         artifact_store: ArtifactStore | None = None,
         job_dispatcher: JobDispatcher | None = None,
+        malware_scanner: MalwareScanner | None = None,
     ) -> None:
         self.engine: Engine = cast(
             Engine,
@@ -91,6 +98,9 @@ class AppRuntime:
         self.settings = settings if settings is not None else RuntimeSettings.from_env()
         self._artifact_store = artifact_store or build_default_artifact_store()
         self._job_dispatcher = job_dispatcher
+        self._malware_scanner = malware_scanner or build_malware_scanner(
+            environment=os.environ.get("APP_ENV") or "development"
+        )
 
     def web_auth_attempts(self, session) -> WebAuthAttemptService:
         return WebAuthAttemptService(session)
@@ -197,14 +207,39 @@ class AppRuntime:
     ) -> ReportJobService:
         return ReportJobService(session, actor=actor)
 
+    def extraction_jobs(
+        self,
+        session,
+        actor: AuditActor | None = None,
+    ) -> ExtractionJobService:
+        return ExtractionJobService(session, self._artifact_store, actor=actor)
+
     def artifact_store(self) -> ArtifactStore:
         return self._artifact_store
+
+    def malware_scanner(self) -> MalwareScanner:
+        return self._malware_scanner
 
     def report_job_executor(self) -> ReportJobExecutor:
         return ReportJobExecutor(self.engine, self._artifact_store)
 
+    def extraction_job_executor(self) -> ExtractionJobExecutor:
+        return ExtractionJobExecutor(
+            self.engine,
+            self._artifact_store,
+            malware_scanner=self._malware_scanner,
+            api_key=self.settings.gemini_api_key,
+        )
+
+    def routed_job_executor(self) -> RoutedJobExecutor:
+        return RoutedJobExecutor(
+            self.report_job_executor(),
+            self.extraction_job_executor(),
+            self.engine,
+        )
+
     def inline_outbox_drainer(self) -> InlineOutboxDrainer:
-        return InlineOutboxDrainer(self.engine, self.report_job_executor())
+        return InlineOutboxDrainer(self.engine, self.routed_job_executor())
 
     def job_dispatcher(self) -> JobDispatcher:
         if self._job_dispatcher is not None:

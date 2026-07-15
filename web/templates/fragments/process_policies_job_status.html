@@ -1,0 +1,29 @@
+<section
+  id="process-policies-job-status"
+  class="record-section"
+  aria-live="polite"
+  {% if job.poll %}hx-get="/policies/process/jobs/{{ job.job_uuid }}/status" hx-trigger="load delay:2s" hx-swap="outerHTML"{% endif %}
+>
+  <div class="section-heading">
+    <div>
+      <p class="page-kicker">Tracked extraction</p>
+      <h2>Job status</h2>
+    </div>
+    <span class="status-badge">{{ job.status_label }}</span>
+  </div>
+  <dl class="record-grid">
+    <div><dt>Job id</dt><dd><code>{{ job.job_uuid }}</code></dd></div>
+    <div><dt>Filename</dt><dd>{{ job.filename }}</dd></div>
+    <div><dt>Attempts</dt><dd>{{ job.attempt_count }}</dd></div>
+    <div><dt>Status</dt><dd>{{ job.status_label }}</dd></div>
+  </dl>
+  {% if job.poll %}
+  <p role="status">Extraction is in progress. This status survives page refreshes.</p>
+  {% elif job.run_href %}
+  <p role="status">Extraction finished.</p>
+  <p><a href="{{ job.run_href }}">Open ExtractionRun detail</a></p>
+  {% elif job.error_message %}
+  <p class="form-notice notice-error" role="alert">{{ job.error_message }}</p>
+  {% endif %}
+  <p class="section-empty">{{ job.note }}</p>
+</section>

@@ -19,7 +19,7 @@ def execute_job(self, job_uuid: str) -> bool:
         raise ValueError("job_uuid is required.")
     runtime = AppRuntime()
     try:
-        return bool(runtime.report_job_executor().execute(job_uuid.strip()))
+        return bool(runtime.routed_job_executor().execute(job_uuid.strip()))
     finally:
         runtime.engine.dispose()
 

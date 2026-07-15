@@ -36,6 +36,8 @@ After the migration, an approved operator can use the web application for the sa
 - [x] (2026-07-15) Milestone 4 Increment 3: conflict-safe customer identity web forms on customer detail (`POLICY_WRITE`, CSRF, expected_version, 409/422, HTMX/full-page). Bitrix web remains open.
 - [x] (2026-07-15) Bitrix Increment 1: `/admin/bitrix-premiums` sync status + Sync now (`BITRIX_MANAGE`, CSRF, HTMX/full-page, active-run 409). Webhook secrets never rendered. Preview/export/confirm-apply remain Streamlit until the next Bitrix increment.
 - [x] (2026-07-15) Bitrix Increment 2: preview fetch, filtered results, CSV export, and confirm-gated apply on `/admin/bitrix-premiums` (`BITRIX_MANAGE`, CSRF, session-scoped preview store, HTMX/full-page). Pagination and durable preview ids remain deferred.
+- [x] (2026-07-15) Wave 3 Increment 1: read-only Process Policies ExtractionRun history on `/policies/process` and `/policies/process/runs/{id}` (`POLICY_WRITE`, detached DTOs, HTMX/full-page). Upload, durable extraction jobs, review, and save remain Streamlit / later increments.
+- [x] (2026-07-15) Wave 3 Increment 2: secure one-PDF upload → quarantined artifact → durable `extraction.process_pdf` job (`POLICY_WRITE`, CSRF, idempotency); Gemini only on worker/inline executor; job status poll links to ExtractionRun detail. Review/save, PDF.js, and multi-file batch remain Streamlit / later increments.
 - [ ] Complete the remaining Milestone 3 production gates: live MinIO/S3 recovery exercises and PostgreSQL soak before enabling asynchronous reports outside development mode.
 - [ ] Complete Wave 3 Process Policies extraction/upload/review/save without weakening the active extraction hardening ExecPlans or protected accuracy gates.
 - [ ] Complete Wave 4 Create COI compose/preview/delivery and Gmail draft workflows using durable operations and authorized artifact access.
@@ -179,11 +181,19 @@ After the migration, an approved operator can use the web application for the sa
   Rationale: Matches Streamlit session preview for admin single-worker use without inventing PC-06 durable snapshot infrastructure in the same slice; stale/mismatched tokens force re-fetch.
   Date/Author: 2026-07-15 / Cursor agent.
 
+- Decision: Start Wave 3 with a read-only ExtractionRun history shell before upload/review/save.
+  Rationale: Full PC-03/FC-03 in one PR would risk extraction integrity; history list/detail reuses durable `ExtractionRun` rows without touching Gemini, goldens, or noop semantics. Streamlit stays the mutation path until Increment 2+.
+  Date/Author: 2026-07-15 / Cursor agent.
+
+- Decision: Wave 3 Increment 2 uses a dedicated `ExtractionJobService` / `ExtractionJobExecutor` (not overloaded report jobs), one PDF per POST, malware fail-closed in production with AllowAll only in development/test, and independent `WEB_EXTRACTION_JOBS_*` flags sharing the UUID outbox/Celery envelope.
+  Rationale: Keeps Gemini off the HTTP path, reuses durable job infrastructure without coupling extraction to report artifact downloads, and matches SECURITY/WEB_ARCHITECTURE upload limits (25 MiB, `%PDF`, ≤500 pages, reject encrypted).
+  Date/Author: 2026-07-15 / Cursor agent.
+
 ## Outcomes & Retrospective
 
 The migration now has a truthful execution record. The implemented web line demonstrates the intended dependency direction: routes parse and authorize HTTP concerns, `AppRuntime` creates UoWs and application services, application queries return detached DTOs, presenters format display data, and Jinja fragments support both canonical HTML and HTMX enhancement.
 
-The Database workspace is substantially implemented for policies, customers (including conflict-safe identity writes), the bounded synchronous Expiring Policies report, and flag-gated tracked jobs for Expiring Policies, Customer directory, Full policy database, and All matching search results. Milestone 3 now includes filesystem and S3 artifact adapters, Celery UUID dispatch, beat reconcile/cleanup tasks, and SQLite plus opt-in Postgres contention tests. Milestone 4 identity commands and web forms are live; Bitrix Increments 1–2 deliver `/admin/bitrix-premiums` sync status, Sync now, preview/export, and confirm-apply without webhook secrets in HTML. Durable Bitrix preview ids, large-preview pagination, and PC-04 soak/recovery evidence remain open. Browser/accessibility evidence is incomplete, feature-flag and rollback evidence is not recorded, and production mutation cutover is blocked until Streamlit and web share managed PostgreSQL and complete the required soak/recovery gates.
+The Database workspace is substantially implemented for policies, customers (including conflict-safe identity writes), the bounded synchronous Expiring Policies report, and flag-gated tracked jobs for Expiring Policies, Customer directory, Full policy database, and All matching search results. Milestone 3 now includes filesystem and S3 artifact adapters, Celery UUID dispatch, beat reconcile/cleanup tasks, and SQLite plus opt-in Postgres contention tests. Milestone 4 identity commands and web forms are live; Bitrix Increments 1–2 deliver `/admin/bitrix-premiums` sync status, Sync now, preview/export, and confirm-apply without webhook secrets in HTML. Wave 3 Increments 1–2 add ExtractionRun history plus secure upload and durable `extraction.process_pdf` jobs on `/policies/process`; review/save and PDF.js remain Streamlit. Durable Bitrix preview ids, large-preview pagination, and PC-04 soak/recovery evidence remain open. Browser/accessibility evidence is incomplete, feature-flag and rollback evidence is not recorded, and production mutation cutover is blocked until Streamlit and web share managed PostgreSQL and complete the required soak/recovery gates.
 
 ## Context and Orientation
 

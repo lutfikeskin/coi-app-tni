@@ -1,0 +1,15 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<header class="telemetry-heading">
+  <div>
+    <p class="page-kicker">Policies</p>
+    <h1>Process Policies</h1>
+    <p>Review durable ExtractionRun history from the shared extraction lifecycle.</p>
+  </div>
+</header>
+
+<p class="section-empty" role="note">{{ runs.migration_note }}</p>
+
+{% include "fragments/process_policies_upload.html" %}
+{% include "fragments/process_policies_run_list.html" %}
+{% endblock %}

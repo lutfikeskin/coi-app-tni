@@ -1,0 +1,12 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<header class="telemetry-heading">
+  <div>
+    <p class="page-kicker">Extraction run</p>
+    <h1>Run #{{ run.id }}</h1>
+    <p><a href="{{ run.back_href }}">Back to run history</a></p>
+  </div>
+</header>
+
+{% include "fragments/process_policies_run_detail.html" %}
+{% endblock %}

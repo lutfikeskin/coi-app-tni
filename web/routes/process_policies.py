@@ -1,0 +1,237 @@
+"""Process Policies extraction-run history and secure upload jobs."""
+
+from __future__ import annotations
+
+import hashlib
+
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+
+from core.application.authorization import Capability
+from core.application.context import RequestContext
+from core.application.errors import (
+    ApplicationValidationError,
+    FieldError,
+    PayloadTooLargeError,
+    ResourceNotFoundError,
+    UnsupportedMediaError,
+)
+from core.application.job_operations import JobIdempotencyConflictError
+from core.application.pdf_upload import validate_pdf_magic_and_type
+from web.presenters.process_policies import (
+    present_process_policies_detail,
+    present_process_policies_job,
+    present_process_policies_list,
+    present_process_policies_upload,
+)
+from web.routes.shell import build_shell_context
+from web.security.authorization import require_http_capability
+
+router = APIRouter(tags=["process-policies"])
+templates = Jinja2Templates(directory="web/templates")
+
+
+def _load_list(request: Request, *, page: int):
+    with request.app.state.runtime.unit_of_work() as uow:
+        return request.app.state.runtime.extraction_runs(uow.session).list_runs(
+            page=page,
+            page_size=25,
+        )
+
+
+def _load_detail(request: Request, run_id: int):
+    with request.app.state.runtime.unit_of_work() as uow:
+        return request.app.state.runtime.extraction_runs(uow.session).get_run(run_id)
+
+
+def _upload_view(request: Request):
+    settings = request.app.state.web_settings
+    return present_process_policies_upload(
+        enabled=settings.extraction_jobs_enabled,
+        max_bytes=settings.extraction_upload_max_bytes,
+    )
+
+
+async def _read_upload_limited(
+    upload: UploadFile,
+    *,
+    max_bytes: int,
+) -> tuple[bytes, str]:
+    digest = hashlib.sha256()
+    parts: list[bytes] = []
+    total = 0
+    magic_checked = False
+    while True:
+        chunk = await upload.read(64 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise PayloadTooLargeError(f"PDFs are limited to {max_bytes} bytes.")
+        if not magic_checked:
+            head = b"".join(parts) + chunk
+            if len(head) >= 4:
+                validate_pdf_magic_and_type(head=head[:8], content_type=upload.content_type)
+                magic_checked = True
+        parts.append(chunk)
+        digest.update(chunk)
+    if total == 0:
+        raise UnsupportedMediaError("Only PDF documents are accepted.")
+    if not magic_checked:
+        validate_pdf_magic_and_type(
+            head=b"".join(parts)[:8], content_type=upload.content_type
+        )
+    return b"".join(parts), digest.hexdigest()
+
+
+@router.get("/policies/process", response_class=HTMLResponse)
+def process_policies_page(
+    request: Request,
+    page: int = 1,
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+):
+    try:
+        result = _load_list(request, page=page)
+    except ValueError as exc:
+        raise ApplicationValidationError(
+            "The extraction run list options are invalid.",
+            field_errors=(FieldError("page", str(exc)),),
+        ) from exc
+    view = present_process_policies_list(result, upload=_upload_view(request))
+    if request.headers.get("HX-Request", "").lower() == "true":
+        return templates.TemplateResponse(
+            request=request,
+            name="fragments/process_policies_run_list.html",
+            context={"runs": view},
+        )
+    shell = build_shell_context(request, context)
+    shell.update({"page_title": "Process Policies", "runs": view})
+    return templates.TemplateResponse(
+        request=request,
+        name="pages/process_policies.html",
+        context=shell,
+    )
+
+
+@router.post("/policies/process/uploads")
+async def process_policies_upload(
+    request: Request,
+    file: UploadFile = File(...),
+    idempotency_key: str = Form(...),
+    requested_policy_type: str = Form(""),
+    force_refresh: str = Form(""),
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+):
+    settings = request.app.state.web_settings
+    if not settings.extraction_jobs_enabled:
+        raise ResourceNotFoundError("Durable extraction upload is not enabled.")
+
+    content, sha256 = await _read_upload_limited(
+        file, max_bytes=settings.extraction_upload_max_bytes
+    )
+
+    try:
+        with request.app.state.runtime.unit_of_work() as uow:
+            created = request.app.state.runtime.extraction_jobs(
+                uow.session, actor=context.actor
+            ).create_process_pdf_job(
+                content=content,
+                filename=file.filename,
+                content_type=file.content_type,
+                sha256=sha256,
+                idempotency_key=idempotency_key,
+                requested_policy_type=requested_policy_type or None,
+                force_refresh=force_refresh.strip().lower() in {"1", "true", "yes", "on"},
+                max_bytes=settings.extraction_upload_max_bytes,
+            )
+            uow.commit()
+    except JobIdempotencyConflictError as exc:
+        raise ApplicationValidationError(
+            "The idempotency key was already used for different upload options.",
+            field_errors=(FieldError("idempotency_key", str(exc)),),
+        ) from exc
+    except ValueError as exc:
+        raise ApplicationValidationError(
+            "The upload options are invalid.",
+            field_errors=(FieldError("idempotency_key", str(exc)),),
+        ) from exc
+
+    job_uuid = str(created.snapshot.job_id)
+    request.app.state.runtime.dispatch_job(job_uuid)
+    return RedirectResponse(f"/policies/process/jobs/{job_uuid}", status_code=303)
+
+
+@router.get("/policies/process/jobs/{job_uuid}", response_class=HTMLResponse)
+def process_policies_job_page(
+    job_uuid: str,
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+):
+    with request.app.state.runtime.unit_of_work() as uow:
+        detail = request.app.state.runtime.extraction_jobs(
+            uow.session, actor=context.actor
+        ).detail(job_uuid)
+    if detail is None:
+        raise ResourceNotFoundError("Extraction job was not found.")
+    view = present_process_policies_job(detail)
+    if request.headers.get("HX-Request", "").lower() == "true":
+        return templates.TemplateResponse(
+            request=request,
+            name="fragments/process_policies_job_status.html",
+            context={"job": view},
+        )
+    shell = build_shell_context(request, context)
+    shell.update({"page_title": "Extraction job", "job": view})
+    return templates.TemplateResponse(
+        request=request,
+        name="pages/process_policies_job.html",
+        context=shell,
+    )
+
+
+@router.get("/policies/process/jobs/{job_uuid}/status", response_class=HTMLResponse)
+def process_policies_job_status(
+    job_uuid: str,
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+):
+    with request.app.state.runtime.unit_of_work() as uow:
+        detail = request.app.state.runtime.extraction_jobs(
+            uow.session, actor=context.actor
+        ).detail(job_uuid)
+    if detail is None:
+        raise ResourceNotFoundError("Extraction job was not found.")
+    view = present_process_policies_job(detail)
+    return templates.TemplateResponse(
+        request=request,
+        name="fragments/process_policies_job_status.html",
+        context={"job": view},
+    )
+
+
+@router.get("/policies/process/runs/{run_id}", response_class=HTMLResponse)
+def process_policies_run_detail(
+    run_id: int,
+    request: Request,
+    page: int = 1,
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+):
+    detail = _load_detail(request, run_id)
+    if detail is None:
+        raise ResourceNotFoundError("Extraction run not found.")
+    back = f"/policies/process?page={max(1, page)}"
+    view = present_process_policies_detail(detail, back_href=back)
+    if request.headers.get("HX-Request", "").lower() == "true":
+        return templates.TemplateResponse(
+            request=request,
+            name="fragments/process_policies_run_detail.html",
+            context={"run": view},
+        )
+    shell = build_shell_context(request, context)
+    shell.update({"page_title": f"Extraction run {run_id}", "run": view})
+    return templates.TemplateResponse(
+        request=request,
+        name="pages/process_policies_run_detail.html",
+        context=shell,
+    )
