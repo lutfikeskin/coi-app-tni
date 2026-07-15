@@ -247,8 +247,8 @@ Recommended order:
 
 After durable delivery/storage infrastructure is verified:
 
-1. Move unbounded full-database, all-search-results, and customer-directory reports to tracked jobs.
-2. Implement remaining Wave 2 customer identity mutations only after aggregate versioning and canonical Customer/Party/Account ownership are designed.
+1. Tracked report job types for unbounded exports are in place when report jobs are enabled (customer-directory, full policy database, all-search-results).
+2. Implement remaining Wave 2 customer identity mutations per [`docs/execplans/customer_identity_web_writes.md`](execplans/customer_identity_web_writes.md) (design locked 2026-07-15; schema/commands/forms still open). Bitrix web stays blocked until those commands exist.
 3. Implement Wave 3 extraction upload/review/save using durable uploads/jobs/artifacts without weakening extraction integrity plans or accuracy gates.
 4. Implement Wave 4 COI preview/download and Gmail delivery using private artifacts, durable operations, idempotency, and ambiguity reconciliation.
 5. Implement Wave 5 backup/restore, administration, retention, integration operations, cutover evidence, and eventual Streamlit retirement.
@@ -324,7 +324,7 @@ Keep `Progress`, `Surprises & Discoveries`, `Decision Log`, and verification evi
 1. ~~**Push branch**~~ — done 2026-07-15; branch tracks `origin/feat/htmx-jinja-migration`.
 1b. ~~**Pre-merge: bump stamp script**~~ — done 2026-07-15 (`ALEMBIC_HEAD_REVISION` → `j6e7f8g9h0i1`; enterprise tables include jobs/outbox/artifacts/web sessions).
 2. ~~**Split `web/routes/database.py`**~~ — done 2026-07-15 (`database.py`, `database_customers.py`, `database_reports.py`).
-3. **Complete Milestone 3 distributed delivery** — ~~Postgres contention tests / S3 store / Celery UUID dispatch / beat reconcile+cleanup scaffolded 2026-07-15~~; remaining: live MinIO/Postgres soak, production async enablement.
+3. **Complete Milestone 3 distributed delivery** — ~~Postgres contention tests / S3 store / Celery UUID dispatch / beat reconcile+cleanup / cancel+retry scaffolded 2026-07-15~~; remaining: live MinIO/Postgres soak via `scripts/soak_job_infra.py`, production async enablement.
 4. **Wave 2 remaining** — Bitrix web preview/apply/sync surfaces (deferred until identity aggregate versioning is designed).
 5. **Browser/accessibility verification** — blocked by unavailable Playwright Chrome; revisit when harness is available.
 6. **Wave 3** — Process Policies extraction upload/review/save (after durable infrastructure and extraction hardening ExecPlans allow).
@@ -419,10 +419,162 @@ Full deterministic gate: **721 passed, 8 skipped**.
 
 - Live MinIO/Postgres recovery soak when Docker/compose is available
 - Enabling async reports outside explicit development flags
-- Cancel/retry HTTP APIs
+- ~~Cancel/retry HTTP APIs~~ — done in Increment 5
 
 ### Resume next
 
 1. Bring up `deploy/docker-compose.yml` and run `pytest -m "postgres and concurrency"` with `DATABASE_URL`.
 2. Exercise MinIO restart + orphan cleanup against real S3 endpoints.
 3. Only then consider production-async enablement gates (still flag-gated).
+
+---
+
+## 2026-07-15 — Milestone 3 increment 5
+
+**Branch:** `feat/htmx-jinja-migration`
+
+### Completed
+
+1. Cooperative cancel: queued → `cancelled`; running → `cancelling` + `cancellation_requested`; `ReportJobExecutor` honors the flag and lease-fences `cancelled` without writing artifacts.
+2. Authorized retry: `ReportJobService.retry_failed_job` creates a new job (fresh idempotency key) from `failed`/`cancelled`; refuses `ambiguous`.
+3. HTTP: `POST /database/report-jobs/{uuid}/cancel` and `/retry` with CSRF + `DATABASE_EXPORT`; status fragment Cancel/Retry buttons and cancelling/cancelled copy.
+4. Maintenance finalizes stale `cancelling` rows after lease expiry.
+5. Soak harness: `scripts/soak_job_infra.py` (`--check`, `--postgres-tests`, `--minio-orphan`, `--all`).
+
+### Ops soak
+
+- `scripts/soak_job_infra.py --check` confirmed Docker still not on PATH; live Postgres contention and MinIO orphan drill against compose were **not** executed.
+
+### Verification
+
+Full deterministic gate: **728 passed, 8 skipped**.
+
+### Still deferred
+
+- Live MinIO/Postgres recovery soak when Docker/compose is available
+- Enabling async reports outside explicit development flags
+- Unbounded report job types
+
+### Resume next
+
+1. `docker compose -f deploy/docker-compose.yml up -d` then `python scripts/soak_job_infra.py --all` with Postgres `DATABASE_URL` and MinIO `WEB_S3_*` env.
+2. Only then consider production-async enablement gates (still flag-gated).
+3. Unbounded reports → tracked jobs, or Wave 2 identity design.
+
+---
+
+## 2026-07-15 — Milestone 3 increment 6
+
+**Branch:** `feat/htmx-jinja-migration`
+
+### Completed
+
+1. Application: `estimate_customer_directory_report` / `prepare_customer_directory_report` / `render_customer_directory_file`; job type `database.customer_directory`; `create_customer_directory_job`; executor branch; shared detail/cancel/retry visibility with Expiring Policies.
+2. HTTP: estimate on reports page; `POST /database/reports/customer-directory/{csv|xlsx}/jobs`; status page uses `JOB_TYPE_LABELS`.
+3. UI: Customer directory promoted off the deferred grid into actionable background generate; Full policy database and All matching search results remain deferred.
+4. Tests: unit + web coverage for create/execute/artifact, cancel/retry, and wrong-actor isolation.
+
+### Verification
+
+Full deterministic gate: **733 passed, 8 skipped**.
+
+### Still deferred
+
+- Live MinIO/Postgres recovery soak when Docker/compose is available
+- Enabling async reports outside explicit development flags
+- Full policy database and all-search-results job types
+- Wave 2 customer identity writes / Bitrix
+
+### Resume next
+
+1. `docker compose -f deploy/docker-compose.yml up -d` then `python scripts/soak_job_infra.py --all` with Postgres `DATABASE_URL` and MinIO `WEB_S3_*` env.
+2. Only then consider production-async enablement gates (still flag-gated).
+3. Remaining deferred report types, or Wave 2 identity design.
+
+---
+
+## 2026-07-15 — Milestone 3 increment 7
+
+**Branch:** `feat/htmx-jinja-migration`
+
+### Completed
+
+1. Application: `estimate_full_policy_database_report` / `prepare_full_policy_database_report` / `render_full_policy_database_file` (xlsx + CSV zip); job type `database.full_policy_database`; `create_full_policy_database_job`; executor/retry branches.
+2. HTTP: estimate on reports page; `POST /database/reports/full-policy-database/{csv|xlsx}/jobs`.
+3. UI: Full policy database promoted off the deferred grid; All matching search results remain deferred.
+4. Tests: unit + web coverage for create/execute/artifact (xlsx + zip), cancel/retry, and wrong-actor isolation.
+
+### Verification
+
+Full deterministic gate: **738 passed, 8 skipped**.
+
+### Still deferred
+
+- Live MinIO/Postgres recovery soak when Docker/compose is available
+- Enabling async reports outside explicit development flags
+- All matching search-results job type
+- Wave 2 customer identity writes / Bitrix
+
+### Resume next
+
+1. `docker compose -f deploy/docker-compose.yml up -d` then `python scripts/soak_job_infra.py --all` with Postgres `DATABASE_URL` and MinIO `WEB_S3_*` env.
+2. Only then consider production-async enablement gates (still flag-gated).
+3. All-search-results jobs, or Wave 2 identity design.
+
+---
+
+## 2026-07-15 — Milestone 3 increment 8
+
+**Branch:** `feat/htmx-jinja-migration`
+
+### Completed
+
+1. Application: `estimate_search_results_report` / `prepare_search_results_report` / `render_search_results_file` (xlsx + CSV zip); job type `database.search_results_all`; `create_search_results_job` with required `search_term`; executor/retry branches; blank term rejected.
+2. HTTP: `GET /database/reports?q=` estimate; `POST /database/reports/search-results/{csv|xlsx}/jobs`.
+3. UI: All matching search results promoted; deferred grid removed.
+4. Tests: unit + web coverage for create/execute/artifact, cancel/retry preserving term, blank-term guard, wrong-actor isolation.
+
+### Verification
+
+Full deterministic gate: **743 passed, 8 skipped**.
+
+### Still deferred
+
+- Live MinIO/Postgres recovery soak when Docker/compose is available
+- Enabling async reports outside explicit development flags
+- Wave 2 customer identity writes / Bitrix
+
+### Resume next
+
+1. `docker compose -f deploy/docker-compose.yml up -d` then `python scripts/soak_job_infra.py --all` with Postgres `DATABASE_URL` and MinIO `WEB_S3_*` env.
+2. Only then consider production-async enablement gates (still flag-gated).
+3. Wave 2 identity design.
+
+---
+
+## 2026-07-15 — Milestone 4 increment 1 (identity design)
+
+**Branch:** `feat/htmx-jinja-migration`
+
+### Completed
+
+1. Living ExecPlan [`docs/execplans/customer_identity_web_writes.md`](execplans/customer_identity_web_writes.md): Streamlit mutation inventory, sync rules, locked Decision Log (`Customer` aggregate root, `customers.version` like Policy, IdentityService-only Party/Account, audited commands `repair_customer_personal_name` / `add_customer_alternate_entity`).
+2. Cross-doc pointers: HTMX migration Progress/Milestone 4, FRONTEND_STRATEGY Wave 2, PC-04 note, AGENTS/CLAUDE index.
+
+### Explicitly not shipped
+
+- Alembic / ORM `customers.version`
+- Application command implementation or web POST forms
+- Bitrix web UI
+- Docker soak / production-async enablement
+- Committing Milestone 3 Increments 5–8 (ask separately)
+
+### Verification
+
+Docs-only; no code behavior change. Deterministic suite not re-run for this increment.
+
+### Resume next
+
+1. Implement `customers.version` + application commands + unit/contention tests per the identity ExecPlan.
+2. Wire read-only customer detail → conflict-safe edit forms (CSRF, expected_version, 409/422).
+3. Bitrix web only after identity commands exist; Docker soak when available for Milestone 3 production-async gates.

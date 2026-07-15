@@ -26,8 +26,13 @@ After the migration, an approved operator can use the web application for the sa
 - [x] (2026-07-15) Hardened `JobOperationsService.complete_with_artifact` to lease-fence with an atomic UPDATE before inserting artifact metadata, and added SQLite contention coverage for claim races, idempotent creation, lease expiry, and duplicate completion under `pytest.mark.concurrency`.
 - [x] (2026-07-15) Added opt-in PostgreSQL contention tests mirroring the SQLite scenarios, atomic outbox claim/dispatch fencing, `S3ArtifactStore` with MinIO compose profile, and a Celery UUID-only worker/dispatcher path (`WEB_REPORT_JOBS_CELERY`). Reconciliation/cleanup schedulers and production async enablement remain deferred.
 - [x] (2026-07-15) Added `JobMaintenanceService` with outbox republish, stale-lease reclaim/exhaustion, and artifact expiry cleanup; wired Celery beat tasks (`jobs.reconcile`, `jobs.cleanup_artifacts`) with env-tunable intervals; bumped stamp script head to `j6e7f8g9h0i1`. Live MinIO/Postgres soak and production async enablement remain deferred.
+- [x] (2026-07-15) Added cooperative cancel and authorized retry for expiring-policies report jobs (application + CSRF/HTMX routes + status UI), `scripts/soak_job_infra.py` for compose Postgres/MinIO drills, and stale-cancelling finalization in maintenance. Live compose soak still blocked without Docker; production async remains flag-gated.
+- [x] (2026-07-15) Migrated Customer directory exports onto the flag-gated durable report-job path (`database.customer_directory`): estimate/prepare/render, create-job route, shared cancel/retry/status/download UX with Expiring Policies. Full policy database and all-search-results remain deferred; no unbounded sync customer-directory download on web.
+- [x] (2026-07-15) Migrated Full policy database exports onto the flag-gated durable report-job path (`database.full_policy_database`): estimate/prepare/render (xlsx + CSV zip), create-job route, shared cancel/retry/status/download. All matching search results remain deferred; no unbounded sync full-DB download on web.
+- [x] (2026-07-15) Migrated All matching search results exports onto the flag-gated durable report-job path (`database.search_results_all`): search term in job payload, estimate/prepare/render (xlsx + CSV zip), create-job route, shared cancel/retry/status/download. Blank terms rejected; no unbounded sync search-results download on web.
+- [x] (2026-07-15) Started Milestone 4 with living ExecPlan [`customer_identity_web_writes.md`](customer_identity_web_writes.md): locked Customer aggregate root, `customers.version` pattern matching Policy, IdentityService-only Party/Account sync, and audited command shapes. Schema, commands, and web forms remain unchecked.
 - [ ] Complete the remaining Milestone 3 production gates: live MinIO/S3 recovery exercises and PostgreSQL soak before enabling asynchronous reports outside development mode.
-- [ ] Complete the remaining Wave 2 customer identity mutation design and Bitrix web surfaces after customer aggregate concurrency and identity ownership rules are explicit.
+- [ ] Implement Wave 2 customer identity writes per [`customer_identity_web_writes.md`](customer_identity_web_writes.md) (`customers.version`, application commands, conflict-safe web forms), then Bitrix web surfaces.
 - [ ] Complete Wave 3 Process Policies extraction/upload/review/save without weakening the active extraction hardening ExecPlans or protected accuracy gates.
 - [ ] Complete Wave 4 Create COI compose/preview/delivery and Gmail draft workflows using durable operations and authorized artifact access.
 - [ ] Complete Wave 5 administration, backup/restore, retention, job/artifact operations, production cutover evidence, and eventual Streamlit retirement.
@@ -134,17 +139,37 @@ After the migration, an approved operator can use the web application for the sa
   Rationale: Operators can see cleanup backlog without losing the metadata row or pretending a failed delete succeeded.
   Date/Author: 2026-07-15 / Cursor agent.
 
+- Decision: Implement cooperative cancel (queued → cancelled; running → cancelling + flag) and retry as a new job with a fresh idempotency key; refuse ambiguous retries.
+  Rationale: Matches WEB_ARCHITECTURE cancel/retry requirements without mutating failed rows or duplicating ambiguous provider outcomes.
+  Date/Author: 2026-07-15 / Cursor agent.
+
+- Decision: Promote Customer directory to a job-only web export (`database.customer_directory`) when `WEB_REPORT_JOBS_*` is enabled; keep full-database and all-search-results deferred; do not add a synchronous customer-directory download route.
+  Rationale: Directory size is unbounded relative to sync guards, but the Increment 3–5 job/outbox/artifact/cancel/retry stack is now shared enough to reuse without inventing a second UX. Remaining deferred reports still depend on search-state or larger portfolio semantics.
+  Date/Author: 2026-07-15 / Cursor agent.
+
+- Decision: Promote Full policy database to a job-only web export (`database.full_policy_database`) when report jobs are enabled; CSV artifacts are the multi-file zip bundle (`insurance_database_full.zip`); keep all-search-results deferred; do not add a synchronous full-DB download route.
+  Rationale: Portfolio export already exists in `DatabaseReportService`; reusing prepare/render plus the shared job stack completes the next deferred card without inventing search-state serialization yet.
+  Date/Author: 2026-07-15 / Cursor agent.
+
+- Decision: Promote All matching search results to a job-only web export (`database.search_results_all`) with a required non-empty search term stored in the job payload; CSV artifacts use `insurance_search_results.zip`; do not add a synchronous search-results download route.
+  Rationale: Matches Streamlit’s term-gated `search_results_all` behavior and keeps export scope server-owned rather than tied to the visible page.
+  Date/Author: 2026-07-15 / Cursor agent.
+
+- Decision: Start Milestone 4 with a dedicated living ExecPlan for customer identity writes before any schema or HTTP mutation work; Bitrix web remains blocked until those commands exist.
+  Rationale: Streamlit identity edits lack aggregate versioning; locking Customer-as-root, `customers.version`, and IdentityService sync rules prevents copying ORM-in-view commits into FastAPI routes.
+  Date/Author: 2026-07-15 / Cursor agent.
+
 ## Outcomes & Retrospective
 
 The migration now has a truthful execution record. The implemented web line demonstrates the intended dependency direction: routes parse and authorize HTTP concerns, `AppRuntime` creates UoWs and application services, application queries return detached DTOs, presenters format display data, and Jinja fragments support both canonical HTML and HTMX enhancement.
 
-The Database workspace is substantially implemented for policies, read-only customers, and the bounded synchronous Expiring Policies report. Milestone 3 now includes filesystem and S3 artifact adapters, Celery UUID dispatch, beat reconcile/cleanup tasks, and SQLite plus opt-in Postgres contention tests. PC-04 remains `Approved`, not `Implemented`: unbounded reports still require live soak/recovery evidence before production async enablement, customer identity writes are intentionally deferred, browser/accessibility evidence is incomplete, feature-flag and rollback evidence is not recorded, and production mutation cutover is blocked until Streamlit and web share managed PostgreSQL and complete the required soak/recovery gates.
+The Database workspace is substantially implemented for policies, read-only customers, the bounded synchronous Expiring Policies report, and flag-gated tracked jobs for Expiring Policies, Customer directory, Full policy database, and All matching search results. Milestone 3 now includes filesystem and S3 artifact adapters, Celery UUID dispatch, beat reconcile/cleanup tasks, and SQLite plus opt-in Postgres contention tests. Milestone 4 identity design is locked in [`customer_identity_web_writes.md`](customer_identity_web_writes.md); schema and HTTP identity mutations are not shipped yet. PC-04 remains `Approved`, not `Implemented`: live soak/recovery evidence is still required before production async enablement, customer identity writes wait on that ExecPlan's implementation milestones, browser/accessibility evidence is incomplete, feature-flag and rollback evidence is not recorded, and production mutation cutover is blocked until Streamlit and web share managed PostgreSQL and complete the required soak/recovery gates.
 
 ## Context and Orientation
 
 `app.py` and `views/` are the production Streamlit presentation. `web/` is the migration presentation. Both depend on `core/platform/runtime.py`, whose `AppRuntime` creates application services and units of work. `core/application/` owns transport-neutral use cases, authorization, DTOs, queries, persistence, audit, telemetry, reporting, extraction, and integration behavior. `core/database.py` owns SQLAlchemy models and SQLite compatibility initialization. Alembic revisions own schema evolution.
 
-The authoritative migration strategy is `docs/FRONTEND_STRATEGY.md`. The target request, transaction, job, artifact, security, and cutover architecture is `docs/WEB_ARCHITECTURE.md`. Page and flow behavior is under `docs/page-contracts/`. `AGENTS.md` is the blast-radius guide. Active domain plans under `docs/execplans/` continue to constrain this work, especially `enterprise_database_evolution.md`, `extraction_enterprise_hardening.md`, `re_extraction_diff_integrity.md`, and the memo/extraction integrity plans.
+The authoritative migration strategy is `docs/FRONTEND_STRATEGY.md`. The target request, transaction, job, artifact, security, and cutover architecture is `docs/WEB_ARCHITECTURE.md`. Page and flow behavior is under `docs/page-contracts/`. `AGENTS.md` is the blast-radius guide. Active domain plans under `docs/execplans/` continue to constrain this work, especially `customer_identity_web_writes.md`, `enterprise_database_evolution.md`, `extraction_enterprise_hardening.md`, `re_extraction_diff_integrity.md`, and the memo/extraction integrity plans.
 
 The Database report service is `core/application/database_reports.py`. It already builds policy, portfolio, expiring-policy, search-result, and customer-directory reports for Streamlit. `views/database_reports_ui.py` is the parity reference for selection, estimates, warnings, generation, and downloads, but its use of Streamlit session state for report bytes must not be copied into the web application. `web/routes/audit.py` is the closest HTTP reference for an authorized audited download response.
 
@@ -172,11 +197,11 @@ Follow the full-page/fragment pattern already used by Database policies and cust
 
 Implement the architecture’s durable Job record, outbox/dispatch boundary, worker execution, artifact repository, private object-storage adapter, authorized artifact metadata/content routes, expiry, cleanup, retry, and cancellation semantics. This milestone must follow the deployment and infrastructure sequencing in `docs/RUNBOOK_WEB.md` and must have Redis/object-storage integration tests before report workflows depend on it.
 
-Once durable infrastructure exists, migrate full policy database, all matching search results, and customer-directory reports to tracked background operations when their estimates exceed synchronous limits. The UI may then expose preparing, ready, expired, failed, retry, and cancel states truthfully. Downloads must be authorization- and purpose-checked and audited exactly once according to the finalized download semantics.
+Once durable infrastructure exists and report job types are complete, the UI exposes preparing, ready, expired, failed, retry, and cancel states truthfully for tracked exports. Customer directory, full policy database, and all matching search results are job-backed on the web when report jobs are enabled. Downloads must be authorization- and purpose-checked and audited exactly once according to the finalized download semantics.
 
 ### Milestone 4: Complete remaining Wave 2 workflows
 
-Design and implement customer identity writes only after adding an aggregate version and resolving canonical synchronization across Customer, CustomerEntity, Party, PartyAlias, and Account. Add audited application commands, expected-version forms, 422 validation, recoverable 409 conflicts, and PostgreSQL concurrency coverage.
+Customer identity write design is locked in [`customer_identity_web_writes.md`](customer_identity_web_writes.md): `Customer` is the optimistic-concurrency root; add integer `customers.version` matching Policy; Party/Account stay synchronized only through `IdentityService`; first commands are `repair_customer_personal_name` and `add_customer_alternate_entity` with `expected_version`. Implement that ExecPlan's schema/commands/tests before web forms. Bitrix web remains blocked until those commands exist.
 
 Implement Bitrix web controls against the existing application service and scheduled-sync invariants. Do not place provider tokens or synchronization truth in browser storage. Preserve premium-source priority and canonical transaction/audit behavior from the active Bitrix/database plans.
 
@@ -242,6 +267,9 @@ Verification evidence recorded on 2026-07-15:
     Filesystem artifact, report-job, and concurrency focused set: 10 passed after lease-fenced completion fix.
     Full deterministic suite after Milestone 3 increment 2: 707 passed, 3 skipped.
     Full deterministic suite after Milestone 3 increment 3: 714 passed, 8 skipped (5 Postgres contention tests skipped without DATABASE_URL).
+    Full deterministic suite after Milestone 3 increment 6 (customer-directory jobs): 733 passed, 8 skipped.
+    Full deterministic suite after Milestone 3 increment 7 (full-policy-database jobs): 738 passed, 8 skipped.
+    Full deterministic suite after Milestone 3 increment 8 (search-results jobs): 743 passed, 8 skipped.
 
 Revision note (2026-07-15 increment 3): Added Postgres contention profile, atomic outbox claim, S3ArtifactStore + MinIO compose, and Celery UUID-only dispatch behind explicit flags.
 

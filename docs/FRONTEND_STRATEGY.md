@@ -94,7 +94,7 @@ The page-contract waves remain the implementation and cutover order:
 
 1. **Wave 0 — foundation:** authentication, pending/denied access, secure sessions, shell, navigation, permissions, Gmail connection, shared errors, and accessible design-system primitives.
 2. **Wave 1 — read-only:** Dashboard, policy search/detail, Database policy/customer/report views, Telemetry, and Audit Log.
-3. **Wave 2 — controlled writes:** policy edit/history/deletion, customer identity actions, and Bitrix preview/apply/sync.
+3. **Wave 2 — controlled writes:** policy edit/history/deletion, customer identity actions, and Bitrix preview/apply/sync. Customer identity HTTP mutations wait on [`docs/execplans/customer_identity_web_writes.md`](execplans/customer_identity_web_writes.md) (design locked; implement `customers.version` and application commands before web forms or Bitrix web).
 4. **Wave 3 — extraction:** secure upload, durable jobs, review drafts, duplicate and relationship decisions, save, skip, retry, and recovery.
 5. **Wave 4 — COI:** single/bulk composition, PDF/ZIP jobs, authorized preview/download, Gmail preparation, confirmation, reconciliation, and results.
 6. **Wave 5 — administration:** users, write-only secret controls, usage, retention, portable application export/import, and restore safeguards.

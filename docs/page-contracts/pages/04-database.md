@@ -20,6 +20,7 @@ Search, inspect, export, and maintain policy/customer records. Entry is navigati
 - Policy search/filter, column selection, paginated table, selected-policy summary, related policies, endorsements, edit action, Create COI handoff, and confirmed deletion danger zone.
 - Customer search/filter (active/all/orphans), paging, customer identity updates, alternate entity management, and clear empty states.
 - Report selection, expiring-window choice, matching-policy export, size warning, generation, CSV/XLSX download, and export audit.
+- When report jobs are enabled: Expiring Policies (sync when within limits, or tracked job), Customer directory, Full policy database, and All matching search results background generation via tracked jobs (estimate → create job → status/cancel/retry → private artifact download). Search-results jobs require a non-empty server-owned search term in the job payload.
 - Edit details, coverages, vehicles, drivers, additional interests, and history timeline through one controlled flow.
 
 ## Server-rendered UX improvements
@@ -48,7 +49,7 @@ Primary: search policies → inspect detail → edit or open COI. Alternatives: 
 
 ## State model
 
-Each subroute defines initial/loading/empty/error/stale states. Filters and pagination remain in URL. Detail has not-selected, loading, missing/deleted, and stale-version states. Mutations have dirty, validating, saving, conflict, success, and retry states. Report generation has estimate, warning, preparing, ready, expired, and failed states.
+Each subroute defines initial/loading/empty/error/stale states. Filters and pagination remain in URL. Detail has not-selected, loading, missing/deleted, and stale-version states. Mutations have dirty, validating, saving, conflict, success, and retry states. Report generation has estimate, warning, preparing, ready, expired, failed, cancelling, cancelled, and retryable-failed states. Background report jobs expose authorized cancel (queued/running) and retry (failed/cancelled only; never ambiguous) on the job status page.
 
 ## Data and validation
 
@@ -79,4 +80,4 @@ Tables require headers, captions/accessible names, sort state, row/action keyboa
 
 ## Dependencies, sources, and decisions
 
-Uses FC-01, FC-02, and PC-05. Exact route nesting, detail drawer versus page, and report job threshold await implementation planning and visual concept approval.
+Uses FC-01, FC-02, and PC-05. Exact route nesting, detail drawer versus page, and report job threshold await implementation planning and visual concept approval. Customer identity mutations (personal-name repair, alternate entity add) remain read-only on the web until [`docs/execplans/customer_identity_web_writes.md`](../../execplans/customer_identity_web_writes.md) schema and commands land; Bitrix web is out of scope for this contract until those commands exist.
