@@ -33,8 +33,9 @@ After the migration, an approved operator can use the web application for the sa
 - [x] (2026-07-15) Started Milestone 4 with living ExecPlan [`customer_identity_web_writes.md`](customer_identity_web_writes.md): locked Customer aggregate root, `customers.version` pattern matching Policy, IdentityService-only Party/Account sync, and audited command shapes. Schema, commands, and web forms remain unchecked.
 - [x] (2026-07-15) Milestone 4 Increment 2: `customers.version` (Alembic `k7f8g9h0i1j2`), IdentityService `repair_customer_personal_name` / `add_customer_alternate_entity` with audit and stale-version checks, `CustomerDetail.version`, unit tests. Web forms and Bitrix remain open; Streamlit identity edits still ORM-in-view.
 - [x] (2026-07-15) Milestone 4 Increment 3: conflict-safe customer identity web forms on customer detail (`POLICY_WRITE`, CSRF, expected_version, 409/422, HTMX/full-page). Bitrix web remains open.
+- [x] (2026-07-15) Bitrix Increment 1: `/admin/bitrix-premiums` sync status + Sync now (`BITRIX_MANAGE`, CSRF, HTMX/full-page, active-run 409). Webhook secrets never rendered. Preview/export/confirm-apply remain Streamlit until the next Bitrix increment.
 - [ ] Complete the remaining Milestone 3 production gates: live MinIO/S3 recovery exercises and PostgreSQL soak before enabling asynchronous reports outside development mode.
-- [ ] Implement Bitrix web preview/apply/sync surfaces (identity write commands and forms now exist).
+- [ ] Implement Bitrix web preview/export/confirm-apply surfaces (sync status + Sync now now exist).
 - [ ] Complete Wave 3 Process Policies extraction/upload/review/save without weakening the active extraction hardening ExecPlans or protected accuracy gates.
 - [ ] Complete Wave 4 Create COI compose/preview/delivery and Gmail draft workflows using durable operations and authorized artifact access.
 - [ ] Complete Wave 5 administration, backup/restore, retention, job/artifact operations, production cutover evidence, and eventual Streamlit retirement.
@@ -169,11 +170,15 @@ After the migration, an approved operator can use the web application for the sa
   Rationale: Keeps Wave 2 controlled writes under one operator capability already granted to approved operators/admins.
   Date/Author: 2026-07-15 / Cursor agent.
 
+- Decision: Ship Bitrix Increment 1 as sync status + Sync now only; omit Streamlit-style session webhook paste on web and require `BITRIX_WEBHOOK_URL` from secrets/env.
+  Rationale: PC-06 forbids returning provider secrets; a paste-override UI increases leak risk without improving production ops. Preview/export/apply stay Streamlit until the next increment.
+  Date/Author: 2026-07-15 / Cursor agent.
+
 ## Outcomes & Retrospective
 
 The migration now has a truthful execution record. The implemented web line demonstrates the intended dependency direction: routes parse and authorize HTTP concerns, `AppRuntime` creates UoWs and application services, application queries return detached DTOs, presenters format display data, and Jinja fragments support both canonical HTML and HTMX enhancement.
 
-The Database workspace is substantially implemented for policies, read-only customers, the bounded synchronous Expiring Policies report, and flag-gated tracked jobs for Expiring Policies, Customer directory, Full policy database, and All matching search results. Milestone 3 now includes filesystem and S3 artifact adapters, Celery UUID dispatch, beat reconcile/cleanup tasks, and SQLite plus opt-in Postgres contention tests. Milestone 4 identity design is locked in [`customer_identity_web_writes.md`](customer_identity_web_writes.md); schema and HTTP identity mutations are not shipped yet. PC-04 remains `Approved`, not `Implemented`: live soak/recovery evidence is still required before production async enablement, customer identity writes wait on that ExecPlan's implementation milestones, browser/accessibility evidence is incomplete, feature-flag and rollback evidence is not recorded, and production mutation cutover is blocked until Streamlit and web share managed PostgreSQL and complete the required soak/recovery gates.
+The Database workspace is substantially implemented for policies, customers (including conflict-safe identity writes), the bounded synchronous Expiring Policies report, and flag-gated tracked jobs for Expiring Policies, Customer directory, Full policy database, and All matching search results. Milestone 3 now includes filesystem and S3 artifact adapters, Celery UUID dispatch, beat reconcile/cleanup tasks, and SQLite plus opt-in Postgres contention tests. Milestone 4 identity commands and web forms are live; Bitrix Increment 1 delivers `/admin/bitrix-premiums` sync status and Sync now without webhook secrets in HTML. Bitrix preview/export/confirm-apply and PC-04 soak/recovery evidence remain open. Browser/accessibility evidence is incomplete, feature-flag and rollback evidence is not recorded, and production mutation cutover is blocked until Streamlit and web share managed PostgreSQL and complete the required soak/recovery gates.
 
 ## Context and Orientation
 
@@ -211,9 +216,9 @@ Once durable infrastructure exists and report job types are complete, the UI exp
 
 ### Milestone 4: Complete remaining Wave 2 workflows
 
-Customer identity write design is locked in [`customer_identity_web_writes.md`](customer_identity_web_writes.md): `Customer` is the optimistic-concurrency root; add integer `customers.version` matching Policy; Party/Account stay synchronized only through `IdentityService`; first commands are `repair_customer_personal_name` and `add_customer_alternate_entity` with `expected_version`. Schema, commands, and conflict-safe web forms are implemented. Bitrix web remains next.
+Customer identity write design is locked in [`customer_identity_web_writes.md`](customer_identity_web_writes.md): `Customer` is the optimistic-concurrency root; add integer `customers.version` matching Policy; Party/Account stay synchronized only through `IdentityService`; first commands are `repair_customer_personal_name` and `add_customer_alternate_entity` with `expected_version`. Schema, commands, and conflict-safe web forms are implemented.
 
-Implement Bitrix web controls against the existing application service and scheduled-sync invariants. Do not place provider tokens or synchronization truth in browser storage. Preserve premium-source priority and canonical transaction/audit behavior from the active Bitrix/database plans.
+Bitrix Increment 1 lands sync status and Sync now on `/admin/bitrix-premiums` against `AppRuntime.bitrix_sync()` / `run_bitrix_sync_once`. Preview, export, and confirm-apply remain Streamlit. Do not place provider tokens or synchronization truth in browser storage. Preserve premium-source priority and canonical transaction/audit behavior from the active Bitrix/database plans.
 
 ### Milestone 5: Complete extraction, COI, administration, and cutover
 

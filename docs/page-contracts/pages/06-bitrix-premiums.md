@@ -65,12 +65,13 @@ Table status is text plus color; filters and confirmations are labeled; progress
 ## Acceptance criteria and parity checklist
 
 - [ ] Configuration, preview modes, filters, export, apply confirmation, and sync are covered.
+- [x] (2026-07-15) Sync status + Sync now on `/admin/bitrix-premiums` (`BITRIX_MANAGE`, CSRF, HTMX/full-page, active-run guard). Preview/export/apply remain open.
 - [ ] Protected premiums and backend matching rules cannot be bypassed client-side.
 - [ ] Stale preview and partial result behavior is explicit.
-- [ ] Provider secrets never enter rendered output or logs.
+- [x] (2026-07-15) Provider webhook secrets never enter rendered Bitrix sync HTML (configured boolean only).
 - [ ] Large previews paginate and retain match rationale.
 - [ ] Import/sync actions are auditable and idempotent.
 
 ## Dependencies, sources, and decisions
 
-Depends on PC-01 and backend Bitrix adapters. Exact secret-management UI is outside this page contract; final table density awaits concept approval.
+Depends on PC-01 and backend Bitrix adapters. Exact secret-management UI is outside this page contract; final table density awaits concept approval. Web Increment 1 omits session webhook paste and requires `BITRIX_WEBHOOK_URL` from secrets/env.

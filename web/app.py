@@ -17,6 +17,7 @@ from web.errors import install_error_handlers
 from web.middleware.security import install_security_middleware
 from web.routes.audit import router as audit_router
 from web.routes.auth import router as auth_router
+from web.routes.bitrix import router as bitrix_router
 from web.routes.database import router as database_router
 from web.routes.database_customers import router as database_customers_router
 from web.routes.database_reports import router as database_reports_router
@@ -102,6 +103,7 @@ def create_app(
     app.mount("/static", StaticFiles(directory="web/static"), name="static")
     app.include_router(audit_router)
     app.include_router(auth_router)
+    app.include_router(bitrix_router)
     app.include_router(database_router)
     app.include_router(database_customers_router)
     app.include_router(database_reports_router)

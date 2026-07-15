@@ -1,0 +1,16 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<header class="telemetry-heading">
+  <div>
+    <p class="page-kicker">Administration</p>
+    <h1>Bitrix Premiums</h1>
+    <p>Inspect auto-sync status and run an authorized Sync now against configured Bitrix credentials.</p>
+  </div>
+</header>
+
+{% include "fragments/bitrix_sync_status.html" %}
+
+<p class="section-empty">
+  Preview, CSV export, and confirm-apply remain on the Streamlit Bitrix workspace until the next migration increment.
+</p>
+{% endblock %}

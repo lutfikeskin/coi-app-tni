@@ -635,3 +635,31 @@ Docs-only; no code behavior change. Deterministic suite not re-run for this incr
 
 1. Bitrix web preview/apply/sync surfaces.
 2. Docker soak when available for Milestone 3 production-async gates; commit M3 Inc 5–8 when asked.
+
+---
+
+## 2026-07-15 — Bitrix Increment 1 (sync status + Sync now)
+
+**Branch:** `feat/htmx-jinja-migration`
+
+### Completed
+
+1. Presenter `web/presenters/bitrix.py`: `BitrixSyncStatusView` from settings + `SyncRunSummary` (webhook configured boolean only).
+2. Routes `web/routes/bitrix.py`: `GET /admin/bitrix-premiums`, `POST /admin/bitrix-premiums/sync` (`BITRIX_MANAGE`, CSRF, HTMX/full-page, active-run 409).
+3. Templates: `pages/bitrix_premiums.html`, `fragments/bitrix_sync_status.html`; shell placeholder removed.
+4. Tests: `tests/test_web_bitrix.py` (auth, CSRF, secret leak, missing webhook, HTMX success, active-run guard).
+
+### Explicitly not shipped
+
+- Bitrix preview fetch, CSV export, confirm-apply
+- Session webhook paste on web
+- Milestone 3 Inc 5–8 commit / Docker soak
+
+### Verification
+
+`pytest tests/test_web_bitrix.py tests/test_web_shell.py -q` — 13 passed.
+
+### Resume next
+
+1. Bitrix web preview/export/confirm-apply.
+2. Docker soak when available for Milestone 3 production-async gates; commit M3 Inc 5–8 when asked.

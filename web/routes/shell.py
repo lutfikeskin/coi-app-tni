@@ -158,14 +158,6 @@ def create_coi(
     return _render(request, context, template_name="pages/migration_placeholder.html")
 
 
-@router.get("/admin/bitrix-premiums", response_class=HTMLResponse)
-def bitrix_premiums(
-    request: Request,
-    context: RequestContext = Depends(require_http_capability(Capability.BITRIX_MANAGE)),
-):
-    return _render(request, context, template_name="pages/migration_placeholder.html")
-
-
 @router.get("/admin/settings", response_class=HTMLResponse)
 def settings_page(
     request: Request,
