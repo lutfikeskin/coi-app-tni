@@ -714,6 +714,10 @@ Docs-only; no code behavior change. Deterministic suite not re-run for this incr
 - Live MinIO/Postgres recovery soak when Docker/compose is available
 - Enabling async reports outside explicit development flags
 
+### Soak probe (2026-07-15)
+
+`python scripts/soak_job_infra.py --check` exited 1: Docker not on PATH; no postgres `DATABASE_URL`; `WEB_S3_*` unset. Compose soak remains blocked on this machine.
+
 ### Resume next
 
 1. Wave 3 Process Policies extraction/upload/review/save.
