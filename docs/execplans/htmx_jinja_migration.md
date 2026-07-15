@@ -24,7 +24,8 @@ After the migration, an approved operator can use the web application for the sa
 - [x] (2026-07-15) Split the oversized Database HTTP adapter into `web/routes/database.py` (policies), `web/routes/database_customers.py`, and `web/routes/database_reports.py` while preserving canonical URLs and registering all three routers in `web/app.py`.
 - [x] (2026-07-15) Added `FileSystemArtifactStore` with atomic rename writes, nested safe keys, SHA-256 metadata, `WEB_ARTIFACT_DIR` settings/runtime wiring, and restart-survival tests. In-memory remains the default when the directory is unset.
 - [x] (2026-07-15) Hardened `JobOperationsService.complete_with_artifact` to lease-fence with an atomic UPDATE before inserting artifact metadata, and added SQLite contention coverage for claim races, idempotent creation, lease expiry, and duplicate completion under `pytest.mark.concurrency`.
-- [ ] Complete the remaining Milestone 3 production adapters: S3-compatible object storage, Celery/Redis UUID-only dispatch, outbox publisher, reconciliation, and cleanup before enabling asynchronous reports outside development mode.
+- [x] (2026-07-15) Added opt-in PostgreSQL contention tests mirroring the SQLite scenarios, atomic outbox claim/dispatch fencing, `S3ArtifactStore` with MinIO compose profile, and a Celery UUID-only worker/dispatcher path (`WEB_REPORT_JOBS_CELERY`). Reconciliation/cleanup schedulers and production async enablement remain deferred.
+- [ ] Complete the remaining Milestone 3 production adapters: outbox publisher daemon, reconciliation/cleanup schedulers, MinIO/S3 live recovery exercises, and PostgreSQL soak before enabling asynchronous reports outside development mode.
 - [ ] Complete the remaining Wave 2 customer identity mutation design and Bitrix web surfaces after customer aggregate concurrency and identity ownership rules are explicit.
 - [ ] Complete Wave 3 Process Policies extraction/upload/review/save without weakening the active extraction hardening ExecPlans or protected accuracy gates.
 - [ ] Complete Wave 4 Create COI compose/preview/delivery and Gmail draft workflows using durable operations and authorized artifact access.
@@ -111,6 +112,14 @@ After the migration, an approved operator can use the web application for the sa
 
 - Decision: Make job completion lease-fenced with an atomic UPDATE before artifact insert.
   Rationale: Duplicate workers must fail with `JobLeaseLostError` rather than racing into artifact uniqueness errors; SQLite contention tests now encode that acceptance criterion.
+  Date/Author: 2026-07-15 / Cursor agent.
+
+- Decision: Add opt-in PostgreSQL contention tests that share scenario helpers with the SQLite suite, and skip automatically when `DATABASE_URL` is unset.
+  Rationale: Postgres locking is the production gate; keeping the scenarios identical avoids drift while remaining CI-safe without a live database.
+  Date/Author: 2026-07-15 / Cursor agent.
+
+- Decision: Implement `S3ArtifactStore` plus MinIO compose before a full outbox publisher daemon, and gate Celery dispatch behind `WEB_REPORT_JOBS_CELERY`.
+  Rationale: Object storage and UUID-only worker execution are independently testable; production async remains off until reconciliation and recovery exercises exist.
   Date/Author: 2026-07-15 / Cursor agent.
 
 ## Outcomes & Retrospective
@@ -220,8 +229,9 @@ Verification evidence recorded on 2026-07-15:
     Route-split focused set (`test_web_database`, `test_report_jobs`, `test_customer_query`, `test_web_app`): 47 passed.
     Filesystem artifact, report-job, and concurrency focused set: 10 passed after lease-fenced completion fix.
     Full deterministic suite after Milestone 3 increment 2: 707 passed, 3 skipped.
+    Full deterministic suite after Milestone 3 increment 3: 714 passed, 8 skipped (5 Postgres contention tests skipped without DATABASE_URL).
 
-Revision note (2026-07-15): Continued Milestone 3 by splitting Database routes, adding a filesystem ArtifactStore adapter, hardening lease-fenced job completion, and adding SQLite contention tests. Production Celery/Redis/S3 work remains deferred.
+Revision note (2026-07-15 increment 3): Added Postgres contention profile, atomic outbox claim, S3ArtifactStore + MinIO compose, and Celery UUID-only dispatch behind explicit flags.
 
 ## Interfaces and Dependencies
 

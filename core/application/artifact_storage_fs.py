@@ -157,7 +157,10 @@ class FileSystemArtifactStore:
         if not isinstance(key, str) or not key or key.startswith("/") or "\\" in key:
             raise ValueError("Artifact key must be a relative path of safe segments.")
         segments = key.split("/")
-        if any(not _SAFE_SEGMENT.fullmatch(segment) for segment in segments):
+        if any(
+            segment in {".", ".."} or not _SAFE_SEGMENT.fullmatch(segment)
+            for segment in segments
+        ):
             raise ValueError("Artifact key must be a relative path of safe segments.")
         return "/".join(segments)
 

@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
+from core.application.artifact_storage import InMemoryArtifactStore
 from core.application.artifact_storage_fs import FileSystemArtifactStore
+from core.application.artifact_storage_s3 import S3ArtifactStore
+from core.application.job_dispatch import CeleryJobDispatcher, InlineJobDispatcher
 from core.platform.runtime import AppRuntime
 from web.errors import install_error_handlers
 from web.middleware.security import install_security_middleware
@@ -24,16 +28,55 @@ from web.security.rate_limit import RateLimiter, build_rate_limiter
 from web.settings import WebSettings
 
 
+def _build_artifact_store(settings: WebSettings):
+    if settings.s3_bucket:
+        import boto3
+
+        client = boto3.client(
+            "s3",
+            endpoint_url=settings.s3_endpoint_url or None,
+            aws_access_key_id=settings.s3_access_key or None,
+            aws_secret_access_key=settings.s3_secret_key or None,
+            region_name=settings.s3_region,
+        )
+        return S3ArtifactStore(
+            bucket=settings.s3_bucket,
+            client=client,
+            prefix=settings.s3_prefix,
+        )
+    if settings.artifact_dir:
+        return FileSystemArtifactStore(settings.artifact_dir)
+    return InMemoryArtifactStore()
+
+
+def _build_runtime(settings: WebSettings) -> AppRuntime:
+    artifact_store = _build_artifact_store(settings)
+    runtime = AppRuntime(artifact_store=artifact_store)
+    if settings.report_jobs_celery_enabled:
+        os.environ["WEB_REPORT_JOBS_DISPATCH"] = "celery"
+        return AppRuntime(
+            engine=runtime.engine,
+            artifact_store=artifact_store,
+            job_dispatcher=CeleryJobDispatcher(runtime.engine),
+        )
+    if settings.report_jobs_inline_enabled:
+        os.environ["WEB_REPORT_JOBS_DISPATCH"] = "inline"
+        return AppRuntime(
+            engine=runtime.engine,
+            artifact_store=artifact_store,
+            job_dispatcher=InlineJobDispatcher(runtime.inline_outbox_drainer()),
+        )
+    return runtime
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    artifact_store = None
-    if app.state.web_settings.artifact_dir:
-        artifact_store = FileSystemArtifactStore(app.state.web_settings.artifact_dir)
-    app.state.runtime = AppRuntime(artifact_store=artifact_store)
+    settings: WebSettings = app.state.web_settings
+    app.state.runtime = _build_runtime(settings)
     app.state.rate_limiter = (
         app.state.rate_limiter_override
         if app.state.rate_limiter_override is not None
-        else build_rate_limiter(app.state.web_settings)
+        else build_rate_limiter(settings)
     )
     yield
     await app.state.rate_limiter.close()

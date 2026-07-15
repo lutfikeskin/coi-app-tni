@@ -173,45 +173,45 @@ class ReportJobExecutor:
 class InlineOutboxDrainer:
     """Development/test dispatcher that consumes committed UUID-only outbox rows."""
 
-    def __init__(self, engine, executor: ReportJobExecutor) -> None:
+    def __init__(
+        self,
+        engine,
+        executor: ReportJobExecutor,
+        *,
+        lease_owner: str = "inline-outbox-drainer",
+    ) -> None:
         self.engine = engine
         self.executor = executor
+        self.lease_owner = lease_owner
 
     def drain_job(self, job_uuid: str) -> bool:
         with UnitOfWork(self.engine) as uow:
-            job = uow.session.query(Job).filter(Job.job_uuid == job_uuid).one_or_none()
-            if job is None:
-                return False
-            message = (
-                uow.session.query(JobOutbox)
-                .filter(JobOutbox.job_id == job.id, JobOutbox.topic == "job.execute")
-                .one_or_none()
-            )
-            if message is None or message.status == "dispatched":
+            operations = JobOperationsService(uow.session)
+            message = operations.claim_outbox(job_uuid, lease_owner=self.lease_owner)
+            if message is None:
                 return False
             payload = dict(message.payload_json or {})
+            lease_token = str(message.lease_token)
+            message_id = int(message.id)
             if payload != {"version": 1, "job_id": job_uuid}:
-                message.status = "failed"
-                message.last_error_code = "invalid_envelope"
-                message.updated_at = datetime.utcnow()
+                operations.mark_outbox_dispatched(
+                    message_id=message_id,
+                    lease_token=lease_token,
+                    accepted=False,
+                    error_code="invalid_envelope",
+                )
                 uow.commit()
                 return False
-            message.status = "dispatching"
-            message.attempt_count += 1
-            message.updated_at = datetime.utcnow()
             uow.commit()
 
         accepted = self.executor.execute(job_uuid)
         with UnitOfWork(self.engine) as uow:
-            message = (
-                uow.session.query(JobOutbox)
-                .join(Job, Job.id == JobOutbox.job_id)
-                .filter(Job.job_uuid == job_uuid, JobOutbox.topic == "job.execute")
-                .one()
+            operations = JobOperationsService(uow.session)
+            operations.mark_outbox_dispatched(
+                message_id=message_id,
+                lease_token=lease_token,
+                accepted=accepted,
+                error_code=None if accepted else "inline_execution_failed",
             )
-            message.status = "dispatched" if accepted else "failed"
-            message.last_error_code = None if accepted else "inline_execution_failed"
-            message.dispatched_at = datetime.utcnow() if accepted else None
-            message.updated_at = datetime.utcnow()
             uow.commit()
         return accepted

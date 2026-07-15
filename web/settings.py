@@ -24,7 +24,14 @@ class WebSettings:
     report_sync_row_limit: int = 500
     report_sync_byte_limit: int = 5_000_000
     report_jobs_inline_enabled: bool = False
+    report_jobs_celery_enabled: bool = False
     artifact_dir: str = ""
+    s3_bucket: str = ""
+    s3_endpoint_url: str = ""
+    s3_access_key: str = ""
+    s3_secret_key: str = ""
+    s3_region: str = "us-east-1"
+    s3_prefix: str = "artifacts"
     local_password: str = ""
     local_admin_email: str = "local-admin@localhost"
     google_client_id: str = ""
@@ -65,6 +72,10 @@ class WebSettings:
     @property
     def is_production(self) -> bool:
         return self.environment == "production"
+
+    @property
+    def report_jobs_enabled(self) -> bool:
+        return self.report_jobs_inline_enabled or self.report_jobs_celery_enabled
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "WebSettings":
@@ -121,7 +132,17 @@ class WebSettings:
                 and (source.get("WEB_REPORT_JOBS_INLINE") or "").strip().lower()
                 in {"1", "true", "yes", "on"}
             ),
+            report_jobs_celery_enabled=(
+                (source.get("WEB_REPORT_JOBS_CELERY") or "").strip().lower()
+                in {"1", "true", "yes", "on"}
+            ),
             artifact_dir=(source.get("WEB_ARTIFACT_DIR") or "").strip(),
+            s3_bucket=(source.get("WEB_S3_BUCKET") or "").strip(),
+            s3_endpoint_url=(source.get("WEB_S3_ENDPOINT_URL") or "").strip(),
+            s3_access_key=(source.get("WEB_S3_ACCESS_KEY") or "").strip(),
+            s3_secret_key=(source.get("WEB_S3_SECRET_KEY") or "").strip(),
+            s3_region=(source.get("WEB_S3_REGION") or "us-east-1").strip() or "us-east-1",
+            s3_prefix=(source.get("WEB_S3_PREFIX") or "artifacts").strip() or "artifacts",
             local_password=local_password,
             local_admin_email=(
                 source.get("WEB_LOCAL_ADMIN_EMAIL") or "local-admin@localhost"

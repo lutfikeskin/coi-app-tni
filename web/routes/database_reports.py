@@ -57,7 +57,7 @@ def database_reports(
                 "report": view,
                 "report_error": report_error,
                 "csrf_token": request.state.web_session.csrf_token,
-                "report_jobs_enabled": request.app.state.web_settings.report_jobs_inline_enabled,
+                "report_jobs_enabled": request.app.state.web_settings.report_jobs_enabled,
                 "report_job_idempotency_key": str(uuid4()),
             },
             status_code=status_code,
@@ -71,7 +71,7 @@ def database_reports(
             "report": view,
             "report_error": report_error,
             "report_window_options": (30, 60, 90),
-            "report_jobs_enabled": request.app.state.web_settings.report_jobs_inline_enabled,
+            "report_jobs_enabled": request.app.state.web_settings.report_jobs_enabled,
             "report_job_idempotency_key": str(uuid4()),
         }
     )
@@ -169,7 +169,7 @@ def create_expiring_policies_report_job(
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
 ):
     require_capability(context, Capability.DATABASE_EXPORT)
-    if not request.app.state.web_settings.report_jobs_inline_enabled:
+    if not request.app.state.web_settings.report_jobs_enabled:
         raise ResourceNotFoundError("Background report generation is not enabled.")
     with request.app.state.runtime.unit_of_work() as uow:
         created = request.app.state.runtime.report_jobs(
@@ -181,7 +181,7 @@ def create_expiring_policies_report_job(
         )
         uow.commit()
     job_uuid = str(created.snapshot.job_id)
-    request.app.state.runtime.inline_outbox_drainer().drain_job(job_uuid)
+    request.app.state.runtime.dispatch_job(job_uuid)
     return RedirectResponse(f"/database/report-jobs/{job_uuid}", status_code=303)
 
 

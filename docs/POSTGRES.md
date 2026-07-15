@@ -44,9 +44,10 @@ When `DATABASE_URL` is unset, the app uses `SQLITE_DB_PATH` or `insurance_data.d
    .\.venv\Scripts\python.exe scripts\reconcile_sqlite_postgres.py --sqlite insurance_data.db --json
    ```
 
-7. Restart the app and run verification:
+7. Run verification:
    - `pytest tests/ -v --ignore=tests/test_accuracy.py`
    - `pytest tests/test_postgres_integration.py -m postgres` (requires `DATABASE_URL`; asserts `documents` and `policy_transactions` rows after extraction save)
+   - `pytest tests/test_job_concurrency_postgres.py -m "postgres and concurrency"` (requires `DATABASE_URL`; claim/create/lease/outbox contention)
    - Backup export from Settings
    - Create COI smoke test
 

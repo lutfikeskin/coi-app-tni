@@ -1,0 +1,85 @@
+from __future__ import annotations
+
+from datetime import date, timedelta
+
+from core.application.job_dispatch import CeleryJobDispatcher, InlineJobDispatcher
+from core.application.job_operations import JobOperationsService
+from core.application.report_jobs import ReportJobService
+from core.audit import AuditActor
+from core.database import AppUser, Job, JobOutbox, Policy, init_db
+from core.platform.runtime import AppRuntime
+from core.platform.unit_of_work import UnitOfWork
+from worker.celery_app import celery_app
+from worker.tasks import execute_job
+
+
+def _seed(engine):
+    with UnitOfWork(engine) as uow:
+        user = AppUser(email="celery@example.com", role="user", status="approved")
+        uow.session.add(user)
+        uow.session.add(
+            Policy(
+                policy_number="CELERY-1",
+                insured_name="Celery Insured",
+                carrier_name="Carrier",
+                expiration_date=date.today() + timedelta(days=10),
+            )
+        )
+        uow.commit()
+        return int(user.id)
+
+
+def test_celery_execute_job_task_runs_eagerly(tmp_path, monkeypatch):
+    engine = init_db(str(tmp_path / "celery-jobs.db"))
+    user_id = _seed(engine)
+    actor = AuditActor(user_id=user_id, email="celery@example.com", role="user")
+    runtime = AppRuntime(engine=engine)
+    monkeypatch.setattr("core.platform.runtime.AppRuntime", lambda: runtime)
+    celery_app.conf.task_always_eager = True
+
+    with UnitOfWork(engine) as uow:
+        created = ReportJobService(uow.session, actor=actor).create_expiring_policies_job(
+            days=30,
+            report_format="csv",
+            idempotency_key="celery-eager-1",
+        )
+        uow.commit()
+
+    assert execute_job(str(created.snapshot.job_id)) is True
+    with UnitOfWork(engine) as uow:
+        job = uow.session.query(Job).filter(Job.idempotency_key == "celery-eager-1").one()
+        assert job.status == "succeeded"
+
+
+def test_celery_dispatcher_claims_outbox_then_publishes(tmp_path, monkeypatch):
+    engine = init_db(str(tmp_path / "celery-dispatch.db"))
+    user_id = _seed(engine)
+    actor = AuditActor(user_id=user_id, email="celery@example.com", role="user")
+    published: list[str] = []
+
+    class FakeTask:
+        def delay(self, job_uuid: str):
+            published.append(job_uuid)
+
+    monkeypatch.setattr("worker.tasks.execute_job", FakeTask())
+    with UnitOfWork(engine) as uow:
+        created = ReportJobService(uow.session, actor=actor).create_expiring_policies_job(
+            days=30,
+            report_format="csv",
+            idempotency_key="celery-dispatch-1",
+        )
+        uow.commit()
+
+    assert CeleryJobDispatcher(engine).dispatch(str(created.snapshot.job_id)) is True
+    assert published == [str(created.snapshot.job_id)]
+    with UnitOfWork(engine) as uow:
+        message = uow.session.query(JobOutbox).one()
+        assert message.status == "dispatched"
+        assert message.lease_token is None
+
+
+def test_inline_dispatcher_wraps_outbox_drainer(tmp_path):
+    engine = init_db(str(tmp_path / "inline-dispatch.db"))
+    runtime = AppRuntime(engine=engine)
+    dispatcher = InlineJobDispatcher(runtime.inline_outbox_drainer())
+    assert isinstance(dispatcher, InlineJobDispatcher)

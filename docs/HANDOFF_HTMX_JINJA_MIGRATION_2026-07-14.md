@@ -324,7 +324,7 @@ Keep `Progress`, `Surprises & Discoveries`, `Decision Log`, and verification evi
 1. ~~**Push branch**~~ — done 2026-07-15; branch tracks `origin/feat/htmx-jinja-migration`.
 1b. **Pre-merge: bump stamp script** — update `ALEMBIC_HEAD_REVISION` in `scripts/stamp_alembic_head_if_current.py` from `d0e1f2a3b4c5` to `j6e7f8g9h0i1` before merging to `main`.
 2. ~~**Split `web/routes/database.py`**~~ — done 2026-07-15 (`database.py`, `database_customers.py`, `database_reports.py`).
-3. **Complete Milestone 3 distributed delivery** — PostgreSQL concurrency profile, Celery/Kombu task adapter, S3-compatible `ArtifactStore`, worker services, health checks, reconciliation. Filesystem adapter and SQLite contention tests are in place as intermediate proof.
+3. **Complete Milestone 3 distributed delivery** — ~~Postgres contention tests / S3 store / Celery UUID dispatch scaffolded 2026-07-15~~; remaining: reconciliation/cleanup beat tasks, live MinIO/Postgres soak, production async enablement.
 4. **Wave 2 remaining** — Bitrix web preview/apply/sync surfaces (deferred until identity aggregate versioning is designed).
 5. **Browser/accessibility verification** — blocked by unavailable Playwright Chrome; revisit when harness is available.
 6. **Wave 3** — Process Policies extraction upload/review/save (after durable infrastructure and extraction hardening ExecPlans allow).
@@ -365,3 +365,29 @@ Full deterministic gate: **707 passed, 3 skipped**.
 1. Add opt-in PostgreSQL concurrency profile tests against the same scenarios in `tests/test_job_concurrency.py`.
 2. Implement S3-compatible `ArtifactStore` + MinIO compose profile.
 3. Add Celery/Kombu UUID-only worker adapter and reconciliation/cleanup tasks.
+
+---
+
+## 2026-07-15 — Milestone 3 increment 3
+
+**Branch:** `feat/htmx-jinja-migration`
+
+### Completed
+
+1. Shared job-contention helpers plus opt-in `tests/test_job_concurrency_postgres.py` (auto-skip without `DATABASE_URL`).
+2. Atomic `claim_outbox` / `mark_outbox_dispatched` with lease fencing; inline and Celery dispatchers use it.
+3. `S3ArtifactStore` (`core/application/artifact_storage_s3.py`) with fake-client unit tests; MinIO + bucket init added to `deploy/docker-compose.yml`.
+4. Celery worker package (`worker/celery_app.py`, `worker/tasks.py`) and `CeleryJobDispatcher` publishing UUID-only tasks; gated by `WEB_REPORT_JOBS_CELERY`.
+5. Dependencies: `celery`, `boto3` in `requirements.txt`.
+
+### Still deferred
+
+- Live MinIO/Postgres recovery soak in CI
+- Outbox publisher daemon / beat reconciliation / artifact expiry cleanup
+- Enabling async reports outside explicit development flags
+
+### Resume next
+
+1. Run Postgres contention suite against local compose (`pytest -m "postgres and concurrency"`).
+2. Add reconciliation/cleanup Celery beat tasks and operational metrics.
+3. Exercise MinIO restart/orphan cleanup before production async enablement.

@@ -12,6 +12,7 @@ from sqlalchemy.engine import Engine
 from core.application.admin_service import AdminService
 from core.application.artifact_storage import ArtifactStore, InMemoryArtifactStore
 from core.application.artifact_storage_fs import FileSystemArtifactStore
+from core.application.artifact_storage_s3 import S3ArtifactStore
 from core.application.auth_workflow import AuthWorkflowService
 from core.application.backup_service import BackupService
 from core.application.coi_delivery import COIDeliveryService
@@ -20,6 +21,7 @@ from core.application.context import RequestContext
 from core.application.extraction_runs import ExtractionRunService
 from core.application.extraction_quality import ExtractionQualityService
 from core.application.identity_service import IdentityService
+from core.application.job_dispatch import CeleryJobDispatcher, InlineJobDispatcher, JobDispatcher
 from core.application.policy_services import PolicyPersistenceService, PolicyQueryService
 from core.application.policy_review import PolicyReviewService
 from core.application.database_reports import DatabaseReportService
@@ -43,6 +45,33 @@ from core.telemetry import TelemetryService
 from integrations.bitrix import BitrixClient, BitrixPremiumImportService
 
 
+def build_default_artifact_store() -> ArtifactStore:
+    """Select memory, filesystem, or S3 artifact storage from environment."""
+
+    bucket = (os.environ.get("WEB_S3_BUCKET") or "").strip()
+    if bucket:
+        try:
+            import boto3
+        except ImportError as exc:  # pragma: no cover - dependency guard
+            raise RuntimeError("boto3 is required when WEB_S3_BUCKET is set.") from exc
+        client = boto3.client(
+            "s3",
+            endpoint_url=(os.environ.get("WEB_S3_ENDPOINT_URL") or "").strip() or None,
+            aws_access_key_id=(os.environ.get("WEB_S3_ACCESS_KEY") or "").strip() or None,
+            aws_secret_access_key=(os.environ.get("WEB_S3_SECRET_KEY") or "").strip() or None,
+            region_name=(os.environ.get("WEB_S3_REGION") or "us-east-1").strip(),
+        )
+        return S3ArtifactStore(
+            bucket=bucket,
+            client=client,
+            prefix=(os.environ.get("WEB_S3_PREFIX") or "artifacts").strip() or "artifacts",
+        )
+    artifact_dir = (os.environ.get("WEB_ARTIFACT_DIR") or "").strip()
+    if artifact_dir:
+        return FileSystemArtifactStore(artifact_dir)
+    return InMemoryArtifactStore()
+
+
 class AppRuntime:
     """Backend service factory shared by Streamlit and future frontends."""
 
@@ -52,23 +81,15 @@ class AppRuntime:
         settings: RuntimeSettings | None = None,
         *,
         artifact_store: ArtifactStore | None = None,
+        job_dispatcher: JobDispatcher | None = None,
     ) -> None:
         self.engine: Engine = cast(
             Engine,
             engine if engine is not None else get_db_engine(),
         )
         self.settings = settings if settings is not None else RuntimeSettings.from_env()
-        if artifact_store is not None:
-            self._artifact_store = artifact_store
-        else:
-            artifact_dir = (getattr(self.settings, "artifact_dir", None) or "").strip()
-            if not artifact_dir:
-                artifact_dir = (os.environ.get("WEB_ARTIFACT_DIR") or "").strip()
-            self._artifact_store = (
-                FileSystemArtifactStore(artifact_dir)
-                if artifact_dir
-                else InMemoryArtifactStore()
-            )
+        self._artifact_store = artifact_store or build_default_artifact_store()
+        self._job_dispatcher = job_dispatcher
 
     def web_auth_attempts(self, session) -> WebAuthAttemptService:
         return WebAuthAttemptService(session)
@@ -179,6 +200,17 @@ class AppRuntime:
 
     def inline_outbox_drainer(self) -> InlineOutboxDrainer:
         return InlineOutboxDrainer(self.engine, self.report_job_executor())
+
+    def job_dispatcher(self) -> JobDispatcher:
+        if self._job_dispatcher is not None:
+            return self._job_dispatcher
+        mode = (os.environ.get("WEB_REPORT_JOBS_DISPATCH") or "").strip().lower()
+        if mode == "celery":
+            return CeleryJobDispatcher(self.engine)
+        return InlineJobDispatcher(self.inline_outbox_drainer())
+
+    def dispatch_job(self, job_uuid: str) -> bool:
+        return bool(self.job_dispatcher().dispatch(job_uuid))
 
     def coi_workflow(
         self,

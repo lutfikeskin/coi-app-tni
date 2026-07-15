@@ -192,6 +192,98 @@ class JobOperationsService:
             attempt_count=int(job.attempt_count),
         )
 
+    def claim_outbox(
+        self,
+        job_uuid: str,
+        *,
+        lease_owner: str,
+        lease_seconds: int = 300,
+        topic: str = "job.execute",
+    ) -> JobOutbox | None:
+        """Atomically claim a pending (or stale-dispatching) outbox row for one job."""
+
+        now = self._now()
+        token = uuid4()
+        expires_at = now + timedelta(seconds=lease_seconds)
+        message = (
+            self.session.query(JobOutbox)
+            .join(Job, Job.id == JobOutbox.job_id)
+            .filter(Job.job_uuid == job_uuid, JobOutbox.topic == topic)
+            .one_or_none()
+        )
+        if message is None:
+            return None
+        changed = (
+            self.session.query(JobOutbox)
+            .filter(
+                JobOutbox.id == message.id,
+                JobOutbox.available_at <= now,
+                or_(
+                    JobOutbox.status == "pending",
+                    (
+                        (JobOutbox.status == "dispatching")
+                        & (JobOutbox.lease_expires_at.isnot(None))
+                        & (JobOutbox.lease_expires_at <= now)
+                    ),
+                ),
+            )
+            .update(
+                {
+                    JobOutbox.status: "dispatching",
+                    JobOutbox.lease_owner: lease_owner,
+                    JobOutbox.lease_token: str(token),
+                    JobOutbox.lease_expires_at: expires_at,
+                    JobOutbox.attempt_count: JobOutbox.attempt_count + 1,
+                    JobOutbox.last_error_code: None,
+                    JobOutbox.updated_at: now,
+                },
+                synchronize_session=False,
+            )
+        )
+        if changed != 1:
+            return None
+        self.session.flush()
+        return (
+            self.session.query(JobOutbox)
+            .execution_options(populate_existing=True)
+            .filter(JobOutbox.id == message.id)
+            .one_or_none()
+        )
+
+    def mark_outbox_dispatched(
+        self,
+        *,
+        message_id: int,
+        lease_token: str,
+        accepted: bool,
+        error_code: str | None = None,
+    ) -> None:
+        """Lease-fence an outbox row into a terminal dispatched or failed state."""
+
+        now = self._now()
+        changed = (
+            self.session.query(JobOutbox)
+            .filter(
+                JobOutbox.id == message_id,
+                JobOutbox.status == "dispatching",
+                JobOutbox.lease_token == lease_token,
+            )
+            .update(
+                {
+                    JobOutbox.status: "dispatched" if accepted else "failed",
+                    JobOutbox.last_error_code: None if accepted else (error_code or "dispatch_failed")[:100],
+                    JobOutbox.dispatched_at: now if accepted else None,
+                    JobOutbox.updated_at: now,
+                    JobOutbox.lease_owner: None,
+                    JobOutbox.lease_token: None,
+                    JobOutbox.lease_expires_at: None,
+                },
+                synchronize_session=False,
+            )
+        )
+        if changed != 1:
+            raise JobLeaseLostError("The outbox lease is no longer owned by this publisher.")
+
     def mark_failed(
         self,
         claim: JobClaim,
