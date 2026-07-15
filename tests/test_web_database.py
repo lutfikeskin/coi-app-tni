@@ -223,7 +223,7 @@ def test_customer_directory_is_url_backed_paginated_and_htmx_addressable(monkeyp
     assert active_id not in orphan_ids
 
 
-def test_customer_detail_is_detached_preserves_list_state_and_is_read_only(monkeypatch, tmp_path):
+def test_customer_detail_is_detached_preserves_list_state_and_shows_identity_forms(monkeypatch, tmp_path):
     db_path = tmp_path / "web-customer-detail.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     engine = init_db(str(db_path))
@@ -246,8 +246,9 @@ def test_customer_detail_is_detached_preserves_list_state_and_is_read_only(monke
     assert "Customer Party Alias" in detail.text
     assert "TNI-0002" in detail.text
     assert 'href="/database/customers?query=Active&amp;filter=all&amp;page=2"' in detail.text
-    assert "Edit customer" not in detail.text
-    assert "Add alternate" not in detail.text
+    assert "Add alternate entity" in detail.text
+    assert 'name="version"' in detail.text
+    assert "Read-only customer migration slice" not in detail.text
     assert orphan.status_code == 200
     assert "Orphan profile · No linked policies" in orphan.text
     assert "No account linked" in orphan.text
@@ -255,6 +256,157 @@ def test_customer_detail_is_detached_preserves_list_state_and_is_read_only(monke
     assert "No policies are associated" in orphan.text
     assert missing.status_code == 404
     assert "requested customer no longer exists" in missing.text
+
+
+def _seed_identity_customer(engine, *, needs_real_name: bool = True) -> int:
+    with UnitOfWork(engine) as uow:
+        customer = Customer(
+            full_name="TEMP PLACEHOLDER",
+            needs_real_name_entry=needs_real_name,
+            version=1,
+        )
+        uow.session.add(customer)
+        uow.commit()
+        return int(customer.id)
+
+
+def test_customer_personal_name_repair_full_page_and_htmx(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-customer-name-repair.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=1)
+    customer_id = _seed_identity_customer(engine)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get(f"/database/customers/{customer_id}")
+        assert page.status_code == 200
+        assert "Update personal name" in page.text
+        assert 'value="1"' in page.text
+
+        full = client.post(
+            f"/database/customers/{customer_id}/personal-name",
+            data={
+                "_csrf": session.csrf_token,
+                "version": "1",
+                "full_name": "  Jane Operator  ",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        fragment = client.post(
+            f"/database/customers/{customer_id}/entities",
+            data={
+                "_csrf": session.csrf_token,
+                "version": "2",
+                "entity_name": "Jane Logistics",
+                "entity_type": "business",
+            },
+            headers={"X-CSRF-Token": session.csrf_token, "HX-Request": "true"},
+        )
+
+    assert full.status_code == 200
+    assert "<html" in full.text
+    assert "Jane Operator" in full.text
+    assert "Personal name updated." in full.text
+    assert "Name review needed" not in full.text
+    assert fragment.status_code == 200
+    assert "<html" not in fragment.text
+    assert "Jane Logistics" in fragment.text
+    assert "Alternate entity added." in fragment.text
+    assert 'id="customer-identity"' in fragment.text
+
+    with UnitOfWork(engine) as uow:
+        customer = uow.session.query(Customer).filter_by(id=customer_id).one()
+        assert customer.full_name == "Jane Operator"
+        assert customer.needs_real_name_entry is False
+        assert customer.version == 3
+        names = {
+            entity.entity_name
+            for entity in uow.session.query(CustomerEntity).filter_by(customer_id=customer_id)
+        }
+        assert "Jane Operator" in names
+        assert "Jane Logistics" in names
+        assert (
+            uow.session.query(AuditEvent)
+            .filter_by(action="customer.personal_name_repaired")
+            .count()
+            == 1
+        )
+        assert (
+            uow.session.query(AuditEvent)
+            .filter_by(action="customer.alternate_entity_added")
+            .count()
+            == 1
+        )
+
+
+def test_customer_identity_stale_validation_missing_and_forbidden(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-customer-identity-errors.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=1)
+    customer_id = _seed_identity_customer(engine)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        anonymous = client.post(
+            f"/database/customers/{customer_id}/entities",
+            data={
+                "_csrf": "missing",
+                "version": "1",
+                "entity_name": "No Access",
+                "entity_type": "dba",
+            },
+        )
+        client.cookies.set("coi_session", session.raw_token)
+        stale = client.post(
+            f"/database/customers/{customer_id}/personal-name",
+            data={
+                "_csrf": session.csrf_token,
+                "version": "99",
+                "full_name": "Stale Name",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        blank = client.post(
+            f"/database/customers/{customer_id}/personal-name",
+            data={
+                "_csrf": session.csrf_token,
+                "version": "1",
+                "full_name": "   ",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        bad_type = client.post(
+            f"/database/customers/{customer_id}/entities",
+            data={
+                "_csrf": session.csrf_token,
+                "version": "1",
+                "entity_name": "Bad Type Co",
+                "entity_type": "franchise",
+            },
+            headers={"X-CSRF-Token": session.csrf_token, "HX-Request": "true"},
+        )
+        missing = client.post(
+            "/database/customers/999999/entities",
+            data={
+                "_csrf": session.csrf_token,
+                "version": "1",
+                "entity_name": "Missing",
+                "entity_type": "dba",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+
+    assert anonymous.status_code == 401
+    assert stale.status_code == 409
+    assert "changed after you opened" in stale.text
+    assert 'value="1"' in stale.text
+    assert blank.status_code == 422
+    assert "Personal name is required" in blank.text
+    assert bad_type.status_code == 422
+    assert "Unsupported entity type" in bad_type.text
+    assert "<html" not in bad_type.text
+    assert missing.status_code == 404
 
 
 def test_customer_directory_empty_states_and_invalid_filter(monkeypatch, tmp_path):

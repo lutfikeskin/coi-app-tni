@@ -21,8 +21,8 @@ After this design plan is complete, a later implementation increment can add a v
 - [x] (2026-07-15) Implemented application commands `repair_customer_personal_name` and `add_customer_alternate_entity` with expected-version checks, validation, and audit events (`customer.personal_name_repaired`, `customer.alternate_entity_added`). Streamlit Database Customers still uses ORM-in-view commits; web forms will call these commands.
 - [x] (2026-07-15) Exposed `version` on `CustomerDetail` DTOs for future expected-version forms.
 - [x] (2026-07-15) Added unit coverage for happy path, blank/invalid input, stale version, and missing customer. Opt-in Postgres contention coverage remains a follow-up; SQLite stale-version unit tests are the current gate.
-- [ ] Expose conflict-safe web forms on customer detail (CSRF, capability, expected_version, 409/422) with HTMX and full-page parity.
-- [ ] Add web tests for repair and alternate-entity flows; optionally add Postgres contention coverage under the existing concurrency mark.
+- [x] (2026-07-15) Exposed conflict-safe web forms on customer detail (CSRF, `POLICY_WRITE`, expected_version, 409/422) with HTMX fragment and full-page parity via `POST /database/customers/{id}/personal-name` and `/entities`.
+- [x] (2026-07-15) Added web tests for repair/entity happy paths, stale version, validation, missing customer, and anonymous denial. Postgres contention coverage remains a follow-up.
 - [ ] Only after commands exist: Bitrix web preview/apply/sync surfaces (separate work; not this ExecPlan's product scope).
 
 ## Surprises & Discoveries
@@ -77,7 +77,7 @@ After this design plan is complete, a later implementation increment can add a v
 
 ## Outcomes & Retrospective
 
-As of 2026-07-15 Increment 2, `customers.version` and audited IdentityService write commands exist with unit coverage. Streamlit still commits identity edits in-view; web forms remain the next increment. Milestone 3 report-job work on the HTMX migration line remains separately verifiable and may still be uncommitted. Bitrix web stays blocked until web forms consume these commands successfully. Lessons: mirroring Policy's version column kept conflict handling familiar; keeping `add_customer_entity` as the sync path avoided inventing a second Party write.
+As of 2026-07-15 Increment 3, operators can repair personal names and add alternate entities on the web customer detail page with the same conflict pattern as policy edits. Streamlit still commits identity edits in-view. Bitrix web remains the next Wave 2 surface. Milestone 3 report-job code may still be uncommitted separately.
 
 ## Context and Orientation
 

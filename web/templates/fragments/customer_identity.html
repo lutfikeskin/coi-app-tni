@@ -1,0 +1,99 @@
+<section id="customer-identity" class="record-section" aria-labelledby="customer-entities-heading" aria-live="polite">
+  <div class="section-heading">
+    <div>
+      <p class="page-kicker">Legacy identity</p>
+      <h2 id="customer-entities-heading">Known entities</h2>
+    </div>
+    <span>{{ customer.entities | length }}</span>
+  </div>
+
+  {% if customer.identity_message %}
+  <p class="form-notice notice-{{ customer.identity_message_tone }}" role="alert">{{ customer.identity_message }}</p>
+  {% endif %}
+  {% if customer.identity_errors.version %}
+  <p class="field-error" role="alert">{{ customer.identity_errors.version }}</p>
+  {% endif %}
+
+  {% if customer.entities %}
+  <ul class="record-list">
+    {% for entity in customer.entities %}
+    <li><strong>{{ entity.name }}</strong><span>{{ entity.type_label }} · {{ entity.metadata }}</span></li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="section-empty">No alternate entities recorded.</p>
+  {% endif %}
+
+  {% if customer.show_personal_name_repair %}
+  <form
+    class="identity-editor"
+    method="post"
+    action="{{ customer.personal_name_action }}"
+    hx-post="{{ customer.personal_name_action }}"
+    hx-target="#customer-identity"
+    hx-swap="outerHTML"
+    hx-disabled-elt="find button[type='submit']"
+  >
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="version" value="{{ customer.version }}">
+    <p class="page-kicker">Personal name repair</p>
+    <p>This profile needs a real personal name. Update it here to clear the review flag.</p>
+    <label class="{% if customer.identity_errors.full_name %}has-error{% endif %}">
+      Person's real name
+      <input
+        type="text"
+        name="full_name"
+        value="{{ customer.personal_name_value }}"
+        required
+        aria-describedby="{% if customer.identity_errors.full_name %}error-full-name{% endif %}"
+      >
+      {% if customer.identity_errors.full_name %}
+      <span class="field-error" id="error-full-name">{{ customer.identity_errors.full_name }}</span>
+      {% endif %}
+    </label>
+    <div class="editor-actions"><button type="submit">Update personal name</button></div>
+  </form>
+  {% endif %}
+
+  <form
+    class="identity-editor"
+    method="post"
+    action="{{ customer.entities_action }}"
+    hx-post="{{ customer.entities_action }}"
+    hx-target="#customer-identity"
+    hx-swap="outerHTML"
+    hx-disabled-elt="find button[type='submit']"
+  >
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="version" value="{{ customer.version }}">
+    <p class="page-kicker">Add alternate entity</p>
+    <label class="{% if customer.identity_errors.entity_name %}has-error{% endif %}">
+      Entity name
+      <input
+        type="text"
+        name="entity_name"
+        value="{{ customer.entity_name_value }}"
+        required
+        aria-describedby="{% if customer.identity_errors.entity_name %}error-entity-name{% endif %}"
+      >
+      {% if customer.identity_errors.entity_name %}
+      <span class="field-error" id="error-entity-name">{{ customer.identity_errors.entity_name }}</span>
+      {% endif %}
+    </label>
+    <label class="{% if customer.identity_errors.entity_type %}has-error{% endif %}">
+      Type
+      <select
+        name="entity_type"
+        aria-describedby="{% if customer.identity_errors.entity_type %}error-entity-type{% endif %}"
+      >
+        {% for value, label in customer.entity_type_options %}
+        <option value="{{ value }}" {% if customer.entity_type_value == value %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      {% if customer.identity_errors.entity_type %}
+      <span class="field-error" id="error-entity-type">{{ customer.identity_errors.entity_type }}</span>
+      {% endif %}
+    </label>
+    <div class="editor-actions"><button type="submit">Add alternate entity</button></div>
+  </form>
+</section>

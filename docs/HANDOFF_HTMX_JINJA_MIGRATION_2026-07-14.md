@@ -607,3 +607,31 @@ Docs-only; no code behavior change. Deterministic suite not re-run for this incr
 1. Wire customer detail → conflict-safe edit forms (CSRF, capability, expected_version, 409/422).
 2. Bitrix web only after forms use these commands.
 3. Docker soak when available for Milestone 3 production-async gates; commit M3 Inc 5–8 when asked.
+
+---
+
+## 2026-07-15 — Milestone 4 increment 3 (identity web forms)
+
+**Branch:** `feat/htmx-jinja-migration`
+
+### Completed
+
+1. Presenter: `CustomerDetailView.version`, repair visibility, identity notices/errors, form action URLs.
+2. Fragment `customer_identity.html` + customer detail page (read-only note removed).
+3. Routes: `POST /database/customers/{id}/personal-name` and `/entities` with `POLICY_WRITE`, CSRF, HTMX/full-page, 409/422.
+4. Web tests for happy paths, stale version, validation, missing customer, anonymous 401.
+
+### Explicitly not shipped
+
+- Bitrix web UI
+- Streamlit refactor off ORM-in-view commits
+- Docker soak / M3 Inc 5–8 commit
+
+### Verification
+
+`pytest tests/test_web_database.py tests/test_identity_service.py -q` — 42 passed.
+
+### Resume next
+
+1. Bitrix web preview/apply/sync surfaces.
+2. Docker soak when available for Milestone 3 production-async gates; commit M3 Inc 5–8 when asked.

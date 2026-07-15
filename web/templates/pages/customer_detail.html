@@ -20,10 +20,7 @@
 </section>
 
 <div class="collection-columns">
-  <section class="record-section" aria-labelledby="customer-entities-heading">
-    <div class="section-heading"><div><p class="page-kicker">Legacy identity</p><h2 id="customer-entities-heading">Known entities</h2></div><span>{{ customer.entities | length }}</span></div>
-    {% if customer.entities %}<ul class="record-list">{% for entity in customer.entities %}<li><strong>{{ entity.name }}</strong><span>{{ entity.type_label }} · {{ entity.metadata }}</span></li>{% endfor %}</ul>{% else %}<p class="section-empty">No alternate entities recorded.</p>{% endif %}
-  </section>
+  {% include "fragments/customer_identity.html" %}
 
   <section class="record-section" aria-labelledby="customer-aliases-heading">
     <div class="section-heading"><div><p class="page-kicker">Normalized identity</p><h2 id="customer-aliases-heading">Party aliases</h2></div><span>{{ customer.aliases | length }}</span></div>
@@ -43,6 +40,4 @@
   </div>
   {% else %}<p class="section-empty">No policies are associated with this customer profile.</p>{% endif %}
 </section>
-
-<div class="read-only-note"><strong>Read-only customer migration slice.</strong> Identity repair and alternate-entity writes remain in the existing production workflow until customer concurrency and audit controls are implemented.</div>
 {% endblock %}

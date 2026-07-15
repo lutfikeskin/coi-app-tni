@@ -80,4 +80,4 @@ Tables require headers, captions/accessible names, sort state, row/action keyboa
 
 ## Dependencies, sources, and decisions
 
-Uses FC-01, FC-02, and PC-05. Exact route nesting, detail drawer versus page, and report job threshold await implementation planning and visual concept approval. Customer identity mutations (personal-name repair, alternate entity add) remain read-only on the web until [`docs/execplans/customer_identity_web_writes.md`](../../execplans/customer_identity_web_writes.md) schema and commands land; Bitrix web is out of scope for this contract until those commands exist.
+Uses FC-01, FC-02, and PC-05. Exact route nesting, detail drawer versus page, and report job threshold await implementation planning and visual concept approval. Customer identity mutations (personal-name repair, alternate entity add) are available on the web customer detail page via conflict-safe forms (`customers.version`, CSRF, `POLICY_WRITE`); see [`docs/execplans/customer_identity_web_writes.md`](../../execplans/customer_identity_web_writes.md). Bitrix web remains out of scope for this contract until preview/apply/sync surfaces land.

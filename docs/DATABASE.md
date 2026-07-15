@@ -240,7 +240,7 @@ The HTMX migration adds server-side session and authentication state tables:
 
 ## Customer identity optimistic concurrency (migration branch)
 
-`customers.version` (`Integer NOT NULL DEFAULT 1`, Alembic `k7f8g9h0i1j2`) enables optimistic concurrency for identity write commands on `IdentityService` (`repair_customer_personal_name`, `add_customer_alternate_entity`). Audited actions are `customer.personal_name_repaired` and `customer.alternate_entity_added`. Web forms are not shipped yet; Streamlit Database Customers still mutates ORM rows directly without expected-version checks.
+`customers.version` (`Integer NOT NULL DEFAULT 1`, Alembic `k7f8g9h0i1j2`) enables optimistic concurrency for identity write commands on `IdentityService` (`repair_customer_personal_name`, `add_customer_alternate_entity`). Audited actions are `customer.personal_name_repaired` and `customer.alternate_entity_added`. Web customer detail exposes conflict-safe forms (`POST /database/customers/{id}/personal-name` and `/entities`) with CSRF, `POLICY_WRITE`, and 409/422 handling. Streamlit Database Customers still mutates ORM rows directly without expected-version checks.
 
 ## Durable jobs, outbox, and artifact metadata
 

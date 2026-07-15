@@ -32,8 +32,9 @@ After the migration, an approved operator can use the web application for the sa
 - [x] (2026-07-15) Migrated All matching search results exports onto the flag-gated durable report-job path (`database.search_results_all`): search term in job payload, estimate/prepare/render (xlsx + CSV zip), create-job route, shared cancel/retry/status/download. Blank terms rejected; no unbounded sync search-results download on web.
 - [x] (2026-07-15) Started Milestone 4 with living ExecPlan [`customer_identity_web_writes.md`](customer_identity_web_writes.md): locked Customer aggregate root, `customers.version` pattern matching Policy, IdentityService-only Party/Account sync, and audited command shapes. Schema, commands, and web forms remain unchecked.
 - [x] (2026-07-15) Milestone 4 Increment 2: `customers.version` (Alembic `k7f8g9h0i1j2`), IdentityService `repair_customer_personal_name` / `add_customer_alternate_entity` with audit and stale-version checks, `CustomerDetail.version`, unit tests. Web forms and Bitrix remain open; Streamlit identity edits still ORM-in-view.
+- [x] (2026-07-15) Milestone 4 Increment 3: conflict-safe customer identity web forms on customer detail (`POLICY_WRITE`, CSRF, expected_version, 409/422, HTMX/full-page). Bitrix web remains open.
 - [ ] Complete the remaining Milestone 3 production gates: live MinIO/S3 recovery exercises and PostgreSQL soak before enabling asynchronous reports outside development mode.
-- [ ] Expose conflict-safe customer identity web forms per [`customer_identity_web_writes.md`](customer_identity_web_writes.md), then Bitrix web surfaces.
+- [ ] Implement Bitrix web preview/apply/sync surfaces (identity write commands and forms now exist).
 - [ ] Complete Wave 3 Process Policies extraction/upload/review/save without weakening the active extraction hardening ExecPlans or protected accuracy gates.
 - [ ] Complete Wave 4 Create COI compose/preview/delivery and Gmail draft workflows using durable operations and authorized artifact access.
 - [ ] Complete Wave 5 administration, backup/restore, retention, job/artifact operations, production cutover evidence, and eventual Streamlit retirement.
@@ -164,6 +165,10 @@ After the migration, an approved operator can use the web application for the sa
   Rationale: Proves concurrency and audit before HTTP adapters; avoids a risky Streamlit refactor in the same slice as Alembic.
   Date/Author: 2026-07-15 / Cursor agent.
 
+- Decision: Authorize customer identity POSTs with `POLICY_WRITE` (same Database write capability as policy edits); do not invent a separate customer-write capability.
+  Rationale: Keeps Wave 2 controlled writes under one operator capability already granted to approved operators/admins.
+  Date/Author: 2026-07-15 / Cursor agent.
+
 ## Outcomes & Retrospective
 
 The migration now has a truthful execution record. The implemented web line demonstrates the intended dependency direction: routes parse and authorize HTTP concerns, `AppRuntime` creates UoWs and application services, application queries return detached DTOs, presenters format display data, and Jinja fragments support both canonical HTML and HTMX enhancement.
@@ -206,7 +211,7 @@ Once durable infrastructure exists and report job types are complete, the UI exp
 
 ### Milestone 4: Complete remaining Wave 2 workflows
 
-Customer identity write design is locked in [`customer_identity_web_writes.md`](customer_identity_web_writes.md): `Customer` is the optimistic-concurrency root; add integer `customers.version` matching Policy; Party/Account stay synchronized only through `IdentityService`; first commands are `repair_customer_personal_name` and `add_customer_alternate_entity` with `expected_version`. Implement that ExecPlan's schema/commands/tests before web forms. Bitrix web remains blocked until those commands exist.
+Customer identity write design is locked in [`customer_identity_web_writes.md`](customer_identity_web_writes.md): `Customer` is the optimistic-concurrency root; add integer `customers.version` matching Policy; Party/Account stay synchronized only through `IdentityService`; first commands are `repair_customer_personal_name` and `add_customer_alternate_entity` with `expected_version`. Schema, commands, and conflict-safe web forms are implemented. Bitrix web remains next.
 
 Implement Bitrix web controls against the existing application service and scheduled-sync invariants. Do not place provider tokens or synchronization truth in browser storage. Preserve premium-source priority and canonical transaction/audit behavior from the active Bitrix/database plans.
 

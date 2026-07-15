@@ -19,6 +19,7 @@ from core.application.dto.policies import (
     PolicySearchQuery,
     PolicySummary,
 )
+from core.insured_entity import is_organization_name
 
 
 @dataclass(frozen=True)
@@ -116,6 +117,8 @@ class CustomerDetailView:
     phone: str
     created_label: str
     needs_real_name_entry: bool
+    version: int
+    show_personal_name_repair: bool
     account_name: str
     account_detail: str
     party_name: str
@@ -125,6 +128,15 @@ class CustomerDetailView:
     policies: tuple[CustomerPolicyView, ...]
     is_orphan: bool
     back_href: str
+    personal_name_action: str
+    entities_action: str
+    entity_type_options: tuple[tuple[str, str], ...]
+    identity_message: str | None = None
+    identity_message_tone: str = "neutral"
+    identity_errors: dict[str, str] | None = None
+    personal_name_value: str = ""
+    entity_name_value: str = ""
+    entity_type_value: str = "business"
 
 
 @dataclass(frozen=True)
@@ -421,6 +433,13 @@ def present_customer_detail(
     customer: CustomerDetail,
     *,
     back_href: str,
+    list_query: str = "",
+    identity_message: str | None = None,
+    identity_message_tone: str = "neutral",
+    identity_errors: dict[str, str] | None = None,
+    personal_name_value: str = "",
+    entity_name_value: str = "",
+    entity_type_value: str = "business",
 ) -> CustomerDetailView:
     entities = tuple(
         CustomerEntityView(
@@ -478,6 +497,10 @@ def present_customer_detail(
             )
             if value
         ) or "Party linked"
+    is_organization = (customer.party_type or "").lower() == "organization" or is_organization_name(
+        customer.full_name
+    )
+    query_suffix = f"?{list_query}" if list_query else ""
     return CustomerDetailView(
         id=customer.id,
         full_name=customer.full_name,
@@ -485,6 +508,8 @@ def present_customer_detail(
         phone=customer.primary_phone or "Not recorded",
         created_label=_datetime_label(customer.created_at) if customer.created_at else "Not recorded",
         needs_real_name_entry=customer.needs_real_name_entry,
+        version=int(customer.version or 1),
+        show_personal_name_repair=bool(customer.needs_real_name_entry) and not is_organization,
         account_name=customer.account_name or "No account linked",
         account_detail=account_detail,
         party_name=customer.party_name or "No party linked",
@@ -494,6 +519,20 @@ def present_customer_detail(
         policies=policies,
         is_orphan=customer.is_orphan,
         back_href=back_href,
+        personal_name_action=f"/database/customers/{customer.id}/personal-name{query_suffix}",
+        entities_action=f"/database/customers/{customer.id}/entities{query_suffix}",
+        entity_type_options=(
+            ("business", "Business"),
+            ("dba", "DBA"),
+            ("maiden_name", "Maiden name"),
+            ("personal", "Personal"),
+        ),
+        identity_message=identity_message,
+        identity_message_tone=identity_message_tone,
+        identity_errors=identity_errors or {},
+        personal_name_value=personal_name_value,
+        entity_name_value=entity_name_value,
+        entity_type_value=entity_type_value or "business",
     )
 
 
