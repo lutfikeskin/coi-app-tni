@@ -129,7 +129,7 @@ class ReportJobExecutor:
                 operations.complete_with_artifact(
                     claim,
                     artifact_uuid=str(uuid4()),
-                    storage_backend="memory",
+                    storage_backend=getattr(self.artifact_store, "backend_name", "memory"),
                     storage_key=storage_key,
                     filename=report_file.filename,
                     content_type=report_file.media_type,

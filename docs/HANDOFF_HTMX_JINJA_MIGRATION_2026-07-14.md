@@ -321,12 +321,47 @@ Keep `Progress`, `Surprises & Discoveries`, `Decision Log`, and verification evi
 
 ## Open next steps
 
-1. **Push branch** — `git push -u origin feat/htmx-jinja-migration` to back up all 22 commits.
+1. ~~**Push branch**~~ — done 2026-07-15; branch tracks `origin/feat/htmx-jinja-migration`.
 1b. **Pre-merge: bump stamp script** — update `ALEMBIC_HEAD_REVISION` in `scripts/stamp_alembic_head_if_current.py` from `d0e1f2a3b4c5` to `j6e7f8g9h0i1` before merging to `main`.
-2. **Split `web/routes/database.py`** — route file is very large; separate report-job routes into a dedicated module before adding more behavior.
-3. **Complete Milestone 3 distributed delivery** — PostgreSQL concurrency tests, Celery/Kombu task adapter, S3-compatible `ArtifactStore`, worker services, health checks, reconciliation.
+2. ~~**Split `web/routes/database.py`**~~ — done 2026-07-15 (`database.py`, `database_customers.py`, `database_reports.py`).
+3. **Complete Milestone 3 distributed delivery** — PostgreSQL concurrency profile, Celery/Kombu task adapter, S3-compatible `ArtifactStore`, worker services, health checks, reconciliation. Filesystem adapter and SQLite contention tests are in place as intermediate proof.
 4. **Wave 2 remaining** — Bitrix web preview/apply/sync surfaces (deferred until identity aggregate versioning is designed).
 5. **Browser/accessibility verification** — blocked by unavailable Playwright Chrome; revisit when harness is available.
 6. **Wave 3** — Process Policies extraction upload/review/save (after durable infrastructure and extraction hardening ExecPlans allow).
 7. **Wave 4** — COI compose/preview/delivery and Gmail draft workflows.
 8. **Wave 5** — Administration, backup/restore, retention, production cutover.
+
+---
+
+## 2026-07-15 — Milestone 3 increment 2
+
+**Branch:** `feat/htmx-jinja-migration` (tracks `origin/feat/htmx-jinja-migration`)
+
+### Completed
+
+1. Pushed the previously local branch and confirmed the deterministic baseline (699 passed, 3 skipped).
+2. Split Database HTTP adapters:
+   - `web/routes/database.py` — policies only
+   - `web/routes/database_customers.py` — customer directory/detail
+   - `web/routes/database_reports.py` — sync reports + report jobs
+   - `web/app.py` registers all three routers; canonical URLs unchanged.
+3. Added `core/application/artifact_storage_fs.py` (`FileSystemArtifactStore`) with atomic rename writes, nested safe keys, SHA-256 sidecar metadata, `WEB_ARTIFACT_DIR` settings/runtime wiring, and restart-survival tests.
+4. Hardened `JobOperationsService.complete_with_artifact` to clear the lease with an atomic UPDATE before inserting artifact metadata.
+5. Added `tests/test_job_concurrency.py` (claim race, idempotent create, lease reassignment, duplicate completion) and registered `pytest.mark.concurrency`.
+
+### Verification
+
+Full deterministic gate: **707 passed, 3 skipped**.
+
+### Still deferred
+
+- S3/MinIO adapter and integration profile
+- Celery/Redis UUID-only dispatch and outbox publisher daemon
+- PostgreSQL-specific concurrency proof (SQLite contention tests exist; they are not distributed locking proof)
+- Enabling asynchronous reports outside development mode
+
+### Resume next
+
+1. Add opt-in PostgreSQL concurrency profile tests against the same scenarios in `tests/test_job_concurrency.py`.
+2. Implement S3-compatible `ArtifactStore` + MinIO compose profile.
+3. Add Celery/Kombu UUID-only worker adapter and reconciliation/cleanup tasks.

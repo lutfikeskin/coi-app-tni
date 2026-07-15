@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import cast
@@ -10,6 +11,7 @@ from sqlalchemy.engine import Engine
 
 from core.application.admin_service import AdminService
 from core.application.artifact_storage import ArtifactStore, InMemoryArtifactStore
+from core.application.artifact_storage_fs import FileSystemArtifactStore
 from core.application.auth_workflow import AuthWorkflowService
 from core.application.backup_service import BackupService
 from core.application.coi_delivery import COIDeliveryService
@@ -56,7 +58,17 @@ class AppRuntime:
             engine if engine is not None else get_db_engine(),
         )
         self.settings = settings if settings is not None else RuntimeSettings.from_env()
-        self._artifact_store = artifact_store or InMemoryArtifactStore()
+        if artifact_store is not None:
+            self._artifact_store = artifact_store
+        else:
+            artifact_dir = (getattr(self.settings, "artifact_dir", None) or "").strip()
+            if not artifact_dir:
+                artifact_dir = (os.environ.get("WEB_ARTIFACT_DIR") or "").strip()
+            self._artifact_store = (
+                FileSystemArtifactStore(artifact_dir)
+                if artifact_dir
+                else InMemoryArtifactStore()
+            )
 
     def web_auth_attempts(self, session) -> WebAuthAttemptService:
         return WebAuthAttemptService(session)

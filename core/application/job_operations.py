@@ -260,6 +260,31 @@ class JobOperationsService:
         )
         if job is None:
             raise JobLeaseLostError("The job lease is no longer owned by this worker.")
+        changed = (
+            self.session.query(Job)
+            .filter(
+                Job.id == job.id,
+                Job.status == JobStatus.RUNNING.value,
+                Job.lease_token == str(claim.lease_token),
+            )
+            .update(
+                {
+                    Job.status: JobStatus.SUCCEEDED.value,
+                    Job.progress_current: int(result_summary.get("policy_count") or 0),
+                    Job.progress_total: int(result_summary.get("policy_count") or 0),
+                    Job.result_summary_json: dict(result_summary),
+                    Job.finished_at: now,
+                    Job.updated_at: now,
+                    Job.lease_owner: None,
+                    Job.lease_token: None,
+                    Job.lease_expires_at: None,
+                },
+                synchronize_session=False,
+            )
+        )
+        if changed != 1:
+            raise JobLeaseLostError("The job lease is no longer owned by this worker.")
+        self.session.refresh(job)
         artifact = Artifact(
             artifact_uuid=artifact_uuid,
             job_id=job.id,
@@ -278,15 +303,6 @@ class JobOperationsService:
             expires_at=expires_at,
         )
         self.session.add(artifact)
-        job.status = JobStatus.SUCCEEDED.value
-        job.progress_current = int(result_summary.get("policy_count") or 0)
-        job.progress_total = job.progress_current
-        job.result_summary_json = dict(result_summary)
-        job.finished_at = now
-        job.updated_at = now
-        job.lease_owner = None
-        job.lease_token = None
-        job.lease_expires_at = None
         AuditService(self.session).record(
             "database.report_job_succeeded",
             category="database",

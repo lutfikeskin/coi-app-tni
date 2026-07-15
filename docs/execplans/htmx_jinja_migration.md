@@ -21,6 +21,10 @@ After the migration, an approved operator can use the web application for the sa
 - [x] (2026-07-14) Implemented and verified the bounded synchronous Expiring Policies report with 30/60/90-day estimates, CSV/XLSX downloads, row/source/generated-byte guards, explicit export capability, formula neutralization, no-store responses, and success-only audit persistence.
 - [x] (2026-07-14) Added injected renderer-failure coverage proving report-generation failures return a safe error and do not create a successful export audit event. Final deterministic result: 695 passed and 3 skipped.
 - [x] (2026-07-14) Began Milestone 3 with a generic persisted Job/JobOutbox/Artifact schema, UUID-only transactional delivery envelope, lease-fenced report executor, explicit HTMX report-job status/download flow, and development/test-only inline plus in-memory adapters. Production asynchronous reports remain disabled pending Celery/Redis and private S3-compatible adapters.
+- [x] (2026-07-15) Split the oversized Database HTTP adapter into `web/routes/database.py` (policies), `web/routes/database_customers.py`, and `web/routes/database_reports.py` while preserving canonical URLs and registering all three routers in `web/app.py`.
+- [x] (2026-07-15) Added `FileSystemArtifactStore` with atomic rename writes, nested safe keys, SHA-256 metadata, `WEB_ARTIFACT_DIR` settings/runtime wiring, and restart-survival tests. In-memory remains the default when the directory is unset.
+- [x] (2026-07-15) Hardened `JobOperationsService.complete_with_artifact` to lease-fence with an atomic UPDATE before inserting artifact metadata, and added SQLite contention coverage for claim races, idempotent creation, lease expiry, and duplicate completion under `pytest.mark.concurrency`.
+- [ ] Complete the remaining Milestone 3 production adapters: S3-compatible object storage, Celery/Redis UUID-only dispatch, outbox publisher, reconciliation, and cleanup before enabling asynchronous reports outside development mode.
 - [ ] Complete the remaining Wave 2 customer identity mutation design and Bitrix web surfaces after customer aggregate concurrency and identity ownership rules are explicit.
 - [ ] Complete Wave 3 Process Policies extraction/upload/review/save without weakening the active extraction hardening ExecPlans or protected accuracy gates.
 - [ ] Complete Wave 4 Create COI compose/preview/delivery and Gmail draft workflows using durable operations and authorized artifact access.
@@ -48,6 +52,12 @@ After the migration, an approved operator can use the web application for the sa
 
 - Observation: Adding the SQLite compatibility index unconditionally broke bootstrap of a deliberately minimal legacy `policies` table that has no `expiration_date` column.
   Evidence: the full deterministic suite failed in `tests/test_policy_recency_schema.py` with `no such column: expiration_date`. Compatibility bootstrap now creates the index only when that legacy column exists; Alembic remains authoritative for normal schema evolution.
+
+- Observation: Concurrent duplicate `complete_with_artifact` callers could both pass the lease-token SELECT and race into a unique `(job_id, result_slot)` IntegrityError instead of a clean lease-loss failure.
+  Evidence: `tests/test_job_concurrency.py::test_duplicate_completion_produces_one_artifact` failed with `UNIQUE constraint failed: artifacts.job_id, artifacts.result_slot` until completion used an atomic UPDATE that clears the lease before inserting artifact metadata.
+
+- Observation: Existing report job storage keys already use nested paths such as `jobs/{uuid}/result/{uuid}`, so a filesystem adapter cannot remain flat-key-only without changing the executor contract.
+  Evidence: `ReportJobExecutor.execute` builds nested keys; `FileSystemArtifactStore` therefore accepts slash-separated safe segments while rejecting traversal and absolute paths.
 
 ## Decision Log
 
@@ -91,11 +101,23 @@ After the migration, an approved operator can use the web application for the sa
   Rationale: Durable work must reflect explicit operator intent, and production asynchronous submission remains unavailable until broker and object-storage integrations pass their recovery gates.
   Date/Author: 2026-07-14 / Claude.
 
+- Decision: Split Database HTTP adapters by workflow into policy, customer, and report modules before adding more Milestone 3 transport code.
+  Rationale: `web/routes/database.py` had grown past 1,600 lines; isolating reports and customers reduces merge risk while preserving identical canonical URLs.
+  Date/Author: 2026-07-15 / Cursor agent.
+
+- Decision: Add a filesystem ArtifactStore adapter before S3/MinIO, selected only when `WEB_ARTIFACT_DIR` is set.
+  Rationale: Local durable bytes prove the storage port, restart survival, and nested-key contract without requiring a broker or object-storage profile yet. Memory remains the safe default for tests and unset environments.
+  Date/Author: 2026-07-15 / Cursor agent.
+
+- Decision: Make job completion lease-fenced with an atomic UPDATE before artifact insert.
+  Rationale: Duplicate workers must fail with `JobLeaseLostError` rather than racing into artifact uniqueness errors; SQLite contention tests now encode that acceptance criterion.
+  Date/Author: 2026-07-15 / Cursor agent.
+
 ## Outcomes & Retrospective
 
 The migration now has a truthful execution record. The implemented web line demonstrates the intended dependency direction: routes parse and authorize HTTP concerns, `AppRuntime` creates UoWs and application services, application queries return detached DTOs, presenters format display data, and Jinja fragments support both canonical HTML and HTMX enhancement.
 
-The Database workspace is substantially implemented for policies, read-only customers, and the bounded synchronous Expiring Policies report. PC-04 remains `Approved`, not `Implemented`: unbounded reports still require durable jobs/artifacts, customer identity writes are intentionally deferred, browser/accessibility evidence is incomplete, feature-flag and rollback evidence is not recorded, and production mutation cutover is blocked until Streamlit and web share managed PostgreSQL and complete the required soak/recovery gates.
+The Database workspace is substantially implemented for policies, read-only customers, and the bounded synchronous Expiring Policies report. Milestone 3 now also has a durable local filesystem artifact adapter and SQLite contention coverage for claim/create/lease/completion races. PC-04 remains `Approved`, not `Implemented`: unbounded reports still require production job/outbox/worker/object-storage adapters, customer identity writes are intentionally deferred, browser/accessibility evidence is incomplete, feature-flag and rollback evidence is not recorded, and production mutation cutover is blocked until Streamlit and web share managed PostgreSQL and complete the required soak/recovery gates.
 
 ## Context and Orientation
 
@@ -192,6 +214,14 @@ Current verification evidence recorded on 2026-07-14:
     Full deterministic suite after the first Milestone 3 increment: 699 passed, 3 skipped.
     Authenticated HTTP runtime walkthrough: customer tabs, filters, identity search, pagination, detail/back state, literal wildcard behavior, missing and invalid states passed.
     Browser pixel/accessibility walkthrough: blocked by unavailable permitted browser handle.
+
+Verification evidence recorded on 2026-07-15:
+
+    Route-split focused set (`test_web_database`, `test_report_jobs`, `test_customer_query`, `test_web_app`): 47 passed.
+    Filesystem artifact, report-job, and concurrency focused set: 10 passed after lease-fenced completion fix.
+    Full deterministic suite after Milestone 3 increment 2: 707 passed, 3 skipped.
+
+Revision note (2026-07-15): Continued Milestone 3 by splitting Database routes, adding a filesystem ArtifactStore adapter, hardening lease-fenced job completion, and adding SQLite contention tests. Production Celery/Redis/S3 work remains deferred.
 
 ## Interfaces and Dependencies
 

@@ -7,12 +7,15 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
+from core.application.artifact_storage_fs import FileSystemArtifactStore
 from core.platform.runtime import AppRuntime
 from web.errors import install_error_handlers
 from web.middleware.security import install_security_middleware
 from web.routes.audit import router as audit_router
 from web.routes.auth import router as auth_router
 from web.routes.database import router as database_router
+from web.routes.database_customers import router as database_customers_router
+from web.routes.database_reports import router as database_reports_router
 from web.routes.gmail import router as gmail_router
 from web.routes.health import router as health_router
 from web.routes.shell import router as shell_router
@@ -23,7 +26,10 @@ from web.settings import WebSettings
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    app.state.runtime = AppRuntime()
+    artifact_store = None
+    if app.state.web_settings.artifact_dir:
+        artifact_store = FileSystemArtifactStore(app.state.web_settings.artifact_dir)
+    app.state.runtime = AppRuntime(artifact_store=artifact_store)
     app.state.rate_limiter = (
         app.state.rate_limiter_override
         if app.state.rate_limiter_override is not None
@@ -54,6 +60,8 @@ def create_app(
     app.include_router(audit_router)
     app.include_router(auth_router)
     app.include_router(database_router)
+    app.include_router(database_customers_router)
+    app.include_router(database_reports_router)
     app.include_router(gmail_router)
     app.include_router(shell_router)
     app.include_router(telemetry_router)

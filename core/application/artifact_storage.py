@@ -62,6 +62,7 @@ class InMemoryArtifactStore:
     also be scheduled later with :meth:`inject_failure`.
     """
 
+    backend_name = "memory"
     _OPERATIONS = frozenset({"put", "get", "delete", "stat"})
 
     def __init__(

@@ -24,6 +24,7 @@ class WebSettings:
     report_sync_row_limit: int = 500
     report_sync_byte_limit: int = 5_000_000
     report_jobs_inline_enabled: bool = False
+    artifact_dir: str = ""
     local_password: str = ""
     local_admin_email: str = "local-admin@localhost"
     google_client_id: str = ""
@@ -120,6 +121,7 @@ class WebSettings:
                 and (source.get("WEB_REPORT_JOBS_INLINE") or "").strip().lower()
                 in {"1", "true", "yes", "on"}
             ),
+            artifact_dir=(source.get("WEB_ARTIFACT_DIR") or "").strip(),
             local_password=local_password,
             local_admin_email=(
                 source.get("WEB_LOCAL_ADMIN_EMAIL") or "local-admin@localhost"
