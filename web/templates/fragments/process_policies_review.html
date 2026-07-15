@@ -1,0 +1,95 @@
+<section id="process-policies-review" class="record-section" aria-labelledby="process-policies-review-heading">
+  <div class="section-heading">
+    <div>
+      <p class="page-kicker">Process Policies</p>
+      <h2 id="process-policies-review-heading">Read-only review</h2>
+    </div>
+  </div>
+  <p class="section-empty">{{ review.note }}</p>
+  <p>
+    <a href="{{ review.job_href }}">Back to job status</a>
+    ·
+    <a href="{{ review.back_href }}">Back to run history</a>
+    {% if review.run_href %}
+    ·
+    <a href="{{ review.run_href }}">ExtractionRun detail</a>
+    {% endif %}
+  </p>
+
+  {% if not review.available %}
+  <p class="form-notice notice-warning" role="status">{{ review.unavailable_reason }}</p>
+  {% else %}
+  <dl class="record-grid">
+    <div><dt>Filename</dt><dd>{{ review.filename }}</dd></div>
+    <div><dt>Extraction run</dt><dd>{{ review.extraction_run_id_label }}</dd></div>
+    <div><dt>Document type</dt><dd>{{ review.document_type }}</dd></div>
+    <div><dt>Policy type</dt><dd>{{ review.policy_type }}</dd></div>
+    <div><dt>Extractable</dt><dd>{{ review.extractable_label }}</dd></div>
+    <div><dt>Classification</dt><dd>{{ review.classification_summary }}</dd></div>
+  </dl>
+
+  <section class="record-section">
+    <div class="section-heading"><h3>Duplicate preview</h3></div>
+    <dl class="record-grid">
+      <div><dt>Status</dt><dd>{{ review.duplicate_status }}</dd></div>
+      <div><dt>Suggested action</dt><dd>{{ review.duplicate_action }}</dd></div>
+      <div><dt>Change count</dt><dd>{{ review.duplicate_change_count }}</dd></div>
+      <div><dt>Message</dt><dd>{{ review.duplicate_message }}</dd></div>
+    </dl>
+    {% if review.duplicate_policy_href %}
+    <p><a href="{{ review.duplicate_policy_href }}">Open matched policy</a></p>
+    {% endif %}
+  </section>
+
+  <section class="record-section">
+    <div class="section-heading"><h3>Policy fields</h3></div>
+    {% if review.policy_fields %}
+    <dl class="record-grid">
+      {% for field in review.policy_fields %}
+      <div>
+        <dt>{{ field.label }}{% if field.confidence != "—" %} <span class="muted">({{ field.confidence }})</span>{% endif %}</dt>
+        <dd>{{ field.value }}</dd>
+      </div>
+      {% endfor %}
+    </dl>
+    {% else %}
+    <p class="section-empty">No policy scalars in this snapshot.</p>
+    {% endif %}
+  </section>
+
+  {% set table = review.coverage_table %}
+  {% include "fragments/process_policies_review_table.html" %}
+  {% set table = review.vehicle_table %}
+  {% include "fragments/process_policies_review_table.html" %}
+  {% set table = review.driver_table %}
+  {% include "fragments/process_policies_review_table.html" %}
+  {% set table = review.interest_table %}
+  {% include "fragments/process_policies_review_table.html" %}
+
+  <section class="record-section">
+    <div class="section-heading"><h3>Evidence summaries</h3></div>
+    {% if review.evidence_fields %}
+    <dl class="record-grid">
+      {% for field in review.evidence_fields %}
+      <div><dt>{{ field.label }}</dt><dd>{{ field.value }}</dd></div>
+      {% endfor %}
+    </dl>
+    {% else %}
+    <p class="section-empty">No field evidence summaries in this snapshot.</p>
+    {% endif %}
+  </section>
+
+  <section class="record-section">
+    <div class="section-heading"><h3>Repair notes</h3></div>
+    {% if review.repair_notes %}
+    <ul>
+      {% for note in review.repair_notes %}
+      <li>{{ note }}</li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="section-empty">No repair notes in this snapshot.</p>
+    {% endif %}
+  </section>
+  {% endif %}
+</section>

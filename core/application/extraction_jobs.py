@@ -10,17 +10,18 @@ from typing import Callable
 from uuid import uuid4
 
 from core.application.artifact_storage import ArtifactStore
+from core.application.dto.extraction_review import ExtractionReviewRead
 from core.application.dto.operations import (
     ArtifactPurpose,
     ArtifactStatus,
     CreatedJob,
     ExtractionJobDetail,
-    JobStatus,
 )
 from core.application.errors import (
     ResourceNotFoundError,
     UnsupportedMediaError,
 )
+from core.application.extraction_review import build_extraction_review_read
 from core.application.job_operations import JobIdempotencyConflictError, JobOperationsService
 from core.application.malware_scan import (
     MalwareScanner,
@@ -33,6 +34,7 @@ from core.application.pdf_upload import (
     store_quarantine_pdf,
     validate_pdf_structure,
 )
+from core.application.policy_review import PolicyReviewService
 from core.audit import AuditActor
 from core.database import AppUser, Artifact, ExtractionRun, Job
 from core.extraction_service import ExtractionService
@@ -44,6 +46,7 @@ SUPPORTED_EXTRACTION_JOB_TYPES = frozenset({EXTRACTION_PROCESS_PDF_JOB_TYPE})
 JOB_TYPE_LABELS = {
     EXTRACTION_PROCESS_PDF_JOB_TYPE: "PDF extraction",
 }
+DEFAULT_RESULT_ARTIFACT_TTL = timedelta(hours=1)
 
 
 def extraction_request_fingerprint(payload: dict[str, object]) -> str:
@@ -200,6 +203,7 @@ class ExtractionJobService:
         if job is None:
             return None
         source = self.operations.source_artifact_for_job(job)
+        result = self.operations.result_artifact_for_job(job)
         summary = dict(job.result_summary_json or {})
         run_id = summary.get("extraction_run_id")
         return ExtractionJobDetail(
@@ -209,11 +213,79 @@ class ExtractionJobService:
                 if source is not None
                 else None
             ),
+            result_artifact=(
+                self.operations.artifact_descriptor(result, job_uuid=job.job_uuid)
+                if result is not None
+                else None
+            ),
             extraction_run_id=int(run_id) if run_id is not None else None,
             display_filename=str(
                 (job.request_json or {}).get("display_filename")
                 or (source.filename if source is not None else "")
             ),
+            has_review_payload=result is not None
+            and result.status == ArtifactStatus.READY.value,
+        )
+
+    def get_review_for_job(self, job_uuid: str) -> ExtractionReviewRead | None:
+        job = self._visible_extraction_job(job_uuid)
+        if job is None:
+            return None
+        source = self.operations.source_artifact_for_job(job)
+        display_filename = str(
+            (job.request_json or {}).get("display_filename")
+            or (source.filename if source is not None else "document.pdf")
+        )
+        summary = dict(job.result_summary_json or {})
+        run_id_raw = summary.get("extraction_run_id")
+        extraction_run_id = int(run_id_raw) if run_id_raw is not None else None
+        result = self.operations.result_artifact_for_job(job)
+        if result is None or result.status != ArtifactStatus.READY.value:
+            return build_extraction_review_read(
+                job_uuid=str(job.job_uuid),
+                display_filename=display_filename,
+                extraction_run_id=extraction_run_id,
+                data=None,
+                preview=None,
+                available=False,
+                unavailable_reason=(
+                    "This job has no durable review snapshot. Re-upload the PDF to "
+                    "generate a reviewable extraction result."
+                ),
+            )
+        try:
+            raw = self.artifact_store.get(str(result.storage_key))
+            payload = json.loads(raw.decode("utf-8"))
+        except Exception:
+            return build_extraction_review_read(
+                job_uuid=str(job.job_uuid),
+                display_filename=display_filename,
+                extraction_run_id=extraction_run_id,
+                data=None,
+                preview=None,
+                available=False,
+                unavailable_reason=(
+                    "The review snapshot could not be loaded. Re-upload the PDF to retry."
+                ),
+            )
+        if not isinstance(payload, dict):
+            return build_extraction_review_read(
+                job_uuid=str(job.job_uuid),
+                display_filename=display_filename,
+                extraction_run_id=extraction_run_id,
+                data=None,
+                preview=None,
+                available=False,
+                unavailable_reason="The review snapshot is invalid. Re-upload the PDF.",
+            )
+        preview = PolicyReviewService(self.session, actor=self.actor).preview(payload)
+        return build_extraction_review_read(
+            job_uuid=str(job.job_uuid),
+            display_filename=display_filename,
+            extraction_run_id=extraction_run_id,
+            data=payload,
+            preview=preview,
+            available=True,
         )
 
 
@@ -231,17 +303,21 @@ class ExtractionJobExecutor:
         now: Callable[[], datetime] = datetime.utcnow,
         max_pages: int = DEFAULT_MAX_PDF_PAGES,
         process_pdf: Callable | None = None,
+        artifact_ttl: timedelta = DEFAULT_RESULT_ARTIFACT_TTL,
     ) -> None:
         self.engine = engine
         self.artifact_store = artifact_store
         self.malware_scanner = malware_scanner or build_malware_scanner(
             environment=os.environ.get("APP_ENV") or "development"
         )
-        self.api_key = (api_key if api_key is not None else os.environ.get("GEMINI_API_KEY") or "").strip()
+        self.api_key = (
+            api_key if api_key is not None else os.environ.get("GEMINI_API_KEY") or ""
+        ).strip()
         self.worker_id = worker_id
         self._now = now
         self.max_pages = max_pages
         self._process_pdf = process_pdf
+        self.artifact_ttl = artifact_ttl
 
     def execute(self, job_uuid: str) -> bool:
         with UnitOfWork(self.engine) as uow:
@@ -278,6 +354,7 @@ class ExtractionJobExecutor:
                 return True
             uow.commit()
 
+        result_storage_key: str | None = None
         try:
             content = self.artifact_store.get(storage_key)
             self._promote_or_reject(
@@ -324,15 +401,43 @@ class ExtractionJobExecutor:
                             }
                     uow.commit()
                     return False
+
+                payload = data if isinstance(data, dict) else {}
+                result_bytes = json.dumps(payload, ensure_ascii=True, default=str).encode(
+                    "utf-8"
+                )
+                result_storage_key = f"extractions/{job_uuid}/result.json"
+                stored = self.artifact_store.put(
+                    result_storage_key,
+                    result_bytes,
+                    content_type="application/json",
+                )
+                job_row = operations.get(job_uuid)
+                if job_row is None:
+                    raise ResourceNotFoundError("Extraction job was not found.")
+                result_artifact_uuid = str(uuid4())
+                operations.attach_ready_artifact(
+                    job_row,
+                    artifact_uuid=result_artifact_uuid,
+                    storage_backend=getattr(self.artifact_store, "backend_name", "memory"),
+                    storage_key=result_storage_key,
+                    filename="extraction_result.json",
+                    content_type="application/json",
+                    byte_count=stored.size_bytes,
+                    sha256=stored.checksum_sha256,
+                    expires_at=self._now() + self.artifact_ttl,
+                    kind="extraction_result",
+                    purpose=ArtifactPurpose.PROCESSING,
+                    result_slot="result",
+                )
                 summary = {
                     "extraction_run_id": int(run.id) if run is not None else None,
                     "outcome": "succeeded",
-                    "document_type": (
-                        (data or {}).get("document_type")
-                        if isinstance(data, dict)
-                        else None
+                    "document_type": payload.get("document_type"),
+                    "source": (
+                        (usage or {}).get("source") if isinstance(usage, dict) else None
                     ),
-                    "source": (usage or {}).get("source") if isinstance(usage, dict) else None,
+                    "result_artifact_uuid": result_artifact_uuid,
                 }
                 operations.mark_succeeded(claim, result_summary=summary)
                 uow.commit()
@@ -360,6 +465,11 @@ class ExtractionJobExecutor:
                 uow.commit()
             return False
         except Exception:
+            if result_storage_key is not None:
+                try:
+                    self.artifact_store.delete(result_storage_key)
+                except Exception:
+                    pass
             with UnitOfWork(self.engine) as uow:
                 operations = JobOperationsService(uow.session, actor=actor, now=self._now)
                 if operations.is_cancellation_requested(job_uuid):

@@ -324,7 +324,7 @@ Rebuild presentation on stable backend contracts and shared services, one approv
   - [x] edit coverages
   - [x] history, conflicts, deletion impact, and confirmation
   - [x] Bitrix preview, apply, and sync (Increments 1–2 on `/admin/bitrix-premiums`; durable preview ids deferred)
-- [ ] Implement Wave 3 extraction review drafts, duplicate/relationship decisions, and save (history + secure upload/durable `extraction.process_pdf` jobs landed in Increments 1–2)
+- [ ] Implement Wave 3 extraction editable save/skip, duplicate/relationship decisions (history + upload/job + read-only review landed in Increments 1–3)
 - [ ] Implement Wave 4 COI single/bulk composition, PDF/ZIP artifacts, and Gmail preparation/reconciliation
 - [ ] Implement Wave 5 users, write-only secrets, usage, retention, portable export, and restore
 - [ ] Add per-workflow feature flags, browser/accessibility/security tests, operator parity evidence, and rollback before cutover

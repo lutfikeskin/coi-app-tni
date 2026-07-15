@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import re
 from datetime import datetime, timezone
 from io import BytesIO
@@ -7,7 +8,10 @@ from io import BytesIO
 from fastapi.testclient import TestClient
 from pypdf import PdfWriter
 
+from core.application.artifact_storage import InMemoryArtifactStore
+from core.application.extraction_jobs import ExtractionJobService
 from core.application.web_sessions import WebSessionService
+from core.audit import AuditActor
 from core.database import AppUser, ExtractionRun, init_db
 from core.platform.unit_of_work import UnitOfWork
 from web.app import create_app
@@ -177,7 +181,20 @@ def test_upload_and_job_status_with_inline_executor(monkeypatch, tmp_path):
         )
         self.session.add(run)
         self.session.flush()
-        return {"document_type": "policy"}, {"source": "test"}, None
+        return (
+            {
+                "document_type": "policy",
+                "policy": {
+                    "insured_name": "Ada Lovelace",
+                    "policy_number": "WEB-1",
+                    "carrier_name": "Example Mutual",
+                },
+                "coverages": [{"coverage_type": "AL", "limit_amount": 1000000}],
+                "raw_model": "SECRET_MODEL_TEXT",
+            },
+            {"source": "test"},
+            None,
+        )
 
     monkeypatch.setattr(
         "core.extraction_service.ExtractionService.process_pdf",
@@ -209,11 +226,51 @@ def test_upload_and_job_status_with_inline_executor(monkeypatch, tmp_path):
         assert "Job status" in status.text
         assert "storage_key" not in status.text
         assert "GEMINI_API_KEY" not in status.text
-        assert (
-            "Open ExtractionRun detail" in status.text
-            or "Succeeded" in status.text
-            or "in progress" in status.text.lower()
+        assert "SECRET_MODEL_TEXT" not in status.text
+        assert "Open read-only review" in status.text
+
+        review = client.get(f"{location}/review")
+        assert review.status_code == 200
+        assert "Read-only review" in review.text
+        assert "Ada Lovelace" in review.text
+        assert "Example Mutual" in review.text
+        assert "SECRET_MODEL_TEXT" not in review.text
+        assert "storage_key" not in review.text
+        for marker in FORBIDDEN_PAYLOAD_MARKERS:
+            assert marker not in review.text
+
+
+def test_review_without_result_artifact_shows_reupload_guidance(monkeypatch, tmp_path):
+    db_path = tmp_path / "process-review-miss.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _session(engine, role="user", email="operator@example.com")
+    store = InMemoryArtifactStore()
+    pdf = _blank_pdf()
+    sha = hashlib.sha256(pdf).hexdigest()
+    with UnitOfWork(engine) as uow:
+        user = uow.session.query(AppUser).filter_by(email="operator@example.com").one()
+        created = ExtractionJobService(
+            uow.session,
+            store,
+            actor=AuditActor(user_id=int(user.id), email=user.email, role=user.role),
+        ).create_process_pdf_job(
+            content=pdf,
+            filename="policy.pdf",
+            content_type="application/pdf",
+            sha256=sha,
+            idempotency_key="miss-1",
         )
+        uow.commit()
+        job_uuid = str(created.snapshot.job_id)
+
+    settings = _settings(extraction_jobs_inline_enabled=True)
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        response = client.get(f"/policies/process/jobs/{job_uuid}/review")
+    assert response.status_code == 200
+    assert "Re-upload" in response.text
+    assert "SECRET_MODEL_TEXT" not in response.text
 
 
 def test_operator_seeded_run_list_and_detail(monkeypatch, tmp_path):

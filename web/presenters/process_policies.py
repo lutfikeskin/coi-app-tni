@@ -7,6 +7,7 @@ from urllib.parse import urlencode
 from uuid import uuid4
 
 from core.application.dto.common import PageResult
+from core.application.dto.extraction_review import ExtractionReviewRead
 from core.application.dto.extraction_runs import ExtractionRunDetail, ExtractionRunSummary
 from core.application.dto.operations import ExtractionJobDetail, JobStatus
 
@@ -98,8 +99,54 @@ class ProcessPoliciesJobView:
     filename: str
     error_message: str
     run_href: str | None
+    review_href: str | None
     back_href: str
     poll: bool
+    note: str
+
+
+@dataclass(frozen=True)
+class ProcessPoliciesReviewFieldView:
+    label: str
+    value: str
+    confidence: str
+
+
+@dataclass(frozen=True)
+class ProcessPoliciesReviewTableView:
+    title: str
+    headers: tuple[str, ...]
+    rows: tuple[tuple[str, ...], ...]
+    truncated: bool
+    empty_label: str
+
+
+@dataclass(frozen=True)
+class ProcessPoliciesReviewView:
+    job_uuid: str
+    available: bool
+    unavailable_reason: str
+    filename: str
+    extraction_run_id_label: str
+    document_type: str
+    policy_type: str
+    extractable_label: str
+    classification_summary: str
+    policy_fields: tuple[ProcessPoliciesReviewFieldView, ...]
+    coverage_table: ProcessPoliciesReviewTableView
+    vehicle_table: ProcessPoliciesReviewTableView
+    driver_table: ProcessPoliciesReviewTableView
+    interest_table: ProcessPoliciesReviewTableView
+    evidence_fields: tuple[ProcessPoliciesReviewFieldView, ...]
+    repair_notes: tuple[str, ...]
+    duplicate_status: str
+    duplicate_action: str
+    duplicate_message: str
+    duplicate_policy_href: str | None
+    duplicate_change_count: str
+    run_href: str | None
+    job_href: str
+    back_href: str
     note: str
 
 
@@ -250,6 +297,11 @@ def present_process_policies_job(detail: ExtractionJobDetail) -> ProcessPolicies
         if detail.extraction_run_id is not None
         else None
     )
+    review_href = (
+        f"/policies/process/jobs/{snapshot.job_id}/review"
+        if detail.has_review_payload and status == JobStatus.SUCCEEDED
+        else None
+    )
     return ProcessPoliciesJobView(
         job_uuid=str(snapshot.job_id),
         status=status.value,
@@ -258,10 +310,123 @@ def present_process_policies_job(detail: ExtractionJobDetail) -> ProcessPolicies
         filename=detail.display_filename or "document.pdf",
         error_message=snapshot.safe_error_message or "",
         run_href=run_href,
+        review_href=review_href,
         back_href="/policies/process",
         poll=status
         in {JobStatus.QUEUED, JobStatus.RUNNING, JobStatus.CANCELLING},
         note=(
-            "Extraction runs on a durable worker. Review and save remain in Streamlit."
+            "Extraction runs on a durable worker. Editable save remains in Streamlit; "
+            "read-only review is available when a result snapshot exists."
+        ),
+    )
+
+
+def _table_from_rows(
+    *,
+    title: str,
+    rows,
+    truncated: bool,
+    empty_label: str,
+) -> ProcessPoliciesReviewTableView:
+    headers: list[str] = []
+    body: list[tuple[str, ...]] = []
+    for row in rows:
+        for key in row.cells:
+            if key not in headers:
+                headers.append(key)
+    for row in rows:
+        body.append(tuple(row.cells.get(header, "—") for header in headers))
+    return ProcessPoliciesReviewTableView(
+        title=title,
+        headers=tuple(headers),
+        rows=tuple(body),
+        truncated=truncated,
+        empty_label=empty_label,
+    )
+
+
+def present_process_policies_review(
+    review: ExtractionReviewRead,
+) -> ProcessPoliciesReviewView:
+    extractable_label = "—"
+    if review.extractable is True:
+        extractable_label = "Yes"
+    elif review.extractable is False:
+        extractable_label = "No"
+    duplicate = review.duplicate
+    duplicate_policy_href = None
+    if duplicate is not None and duplicate.existing_policy_id is not None:
+        duplicate_policy_href = f"/database/policies/{duplicate.existing_policy_id}"
+    run_href = (
+        f"/policies/process/runs/{review.extraction_run_id}"
+        if review.extraction_run_id is not None
+        else None
+    )
+    return ProcessPoliciesReviewView(
+        job_uuid=review.job_uuid,
+        available=review.available,
+        unavailable_reason=review.unavailable_reason or "",
+        filename=review.display_filename or "document.pdf",
+        extraction_run_id_label=_fmt_optional(review.extraction_run_id),
+        document_type=review.document_type,
+        policy_type=review.policy_type,
+        extractable_label=extractable_label,
+        classification_summary=review.classification_summary,
+        policy_fields=tuple(
+            ProcessPoliciesReviewFieldView(
+                label=field.label,
+                value=field.value,
+                confidence=field.confidence or "—",
+            )
+            for field in review.policy_fields
+        ),
+        coverage_table=_table_from_rows(
+            title="Coverages",
+            rows=review.coverages,
+            truncated=review.coverage_truncated,
+            empty_label="No coverages in this snapshot.",
+        ),
+        vehicle_table=_table_from_rows(
+            title="Vehicles",
+            rows=review.vehicles,
+            truncated=review.vehicle_truncated,
+            empty_label="No vehicles in this snapshot.",
+        ),
+        driver_table=_table_from_rows(
+            title="Drivers",
+            rows=review.drivers,
+            truncated=review.driver_truncated,
+            empty_label="No drivers in this snapshot.",
+        ),
+        interest_table=_table_from_rows(
+            title="Additional interests",
+            rows=review.interests,
+            truncated=review.interest_truncated,
+            empty_label="No additional interests in this snapshot.",
+        ),
+        evidence_fields=tuple(
+            ProcessPoliciesReviewFieldView(
+                label=field.label,
+                value=field.value,
+                confidence="—",
+            )
+            for field in review.evidence_fields
+        ),
+        repair_notes=review.repair_notes,
+        duplicate_status=duplicate.status if duplicate else "—",
+        duplicate_action=duplicate.action if duplicate else "—",
+        duplicate_message=duplicate.message if duplicate else "—",
+        duplicate_policy_href=duplicate_policy_href,
+        duplicate_change_count=(
+            str(duplicate.change_count)
+            if duplicate is not None and duplicate.change_count is not None
+            else "—"
+        ),
+        run_href=run_href,
+        job_href=f"/policies/process/jobs/{review.job_uuid}",
+        back_href="/policies/process",
+        note=(
+            "Read-only review of the durable extraction snapshot. Editing, duplicate "
+            "decisions, and policy save remain in Streamlit."
         ),
     )

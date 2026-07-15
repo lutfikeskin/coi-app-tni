@@ -23,6 +23,7 @@ from web.presenters.process_policies import (
     present_process_policies_detail,
     present_process_policies_job,
     present_process_policies_list,
+    present_process_policies_review,
     present_process_policies_upload,
 )
 from web.routes.shell import build_shell_context
@@ -207,6 +208,34 @@ def process_policies_job_status(
         request=request,
         name="fragments/process_policies_job_status.html",
         context={"job": view},
+    )
+
+
+@router.get("/policies/process/jobs/{job_uuid}/review", response_class=HTMLResponse)
+def process_policies_job_review(
+    job_uuid: str,
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+):
+    with request.app.state.runtime.unit_of_work() as uow:
+        review = request.app.state.runtime.extraction_jobs(
+            uow.session, actor=context.actor
+        ).get_review_for_job(job_uuid)
+    if review is None:
+        raise ResourceNotFoundError("Extraction job was not found.")
+    view = present_process_policies_review(review)
+    if request.headers.get("HX-Request", "").lower() == "true":
+        return templates.TemplateResponse(
+            request=request,
+            name="fragments/process_policies_review.html",
+            context={"review": view},
+        )
+    shell = build_shell_context(request, context)
+    shell.update({"page_title": "Extraction review", "review": view})
+    return templates.TemplateResponse(
+        request=request,
+        name="pages/process_policies_review.html",
+        context=shell,
     )
 
 

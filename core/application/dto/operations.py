@@ -150,8 +150,10 @@ class ReportJobDetail:
 class ExtractionJobDetail:
     snapshot: JobSnapshot
     source_artifact: ArtifactDescriptor | None = None
+    result_artifact: ArtifactDescriptor | None = None
     extraction_run_id: int | None = None
     display_filename: str = ""
+    has_review_payload: bool = False
 
 
 @dataclass(frozen=True)

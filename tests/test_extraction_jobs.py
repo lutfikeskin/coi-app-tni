@@ -127,7 +127,21 @@ def test_executor_promotes_quarantine_and_records_run(tmp_path):
         )
         session.add(run)
         session.flush()
-        return {"document_type": "policy"}, {"source": "test", "correlation_id": correlation_id}, None
+        return (
+            {
+                "document_type": "policy",
+                "policy": {
+                    "insured_name": "Ada Lovelace",
+                    "policy_number": "POL-100",
+                    "carrier_name": "Example Mutual",
+                },
+                "coverages": [{"coverage_type": "AL", "limit_amount": 1000000}],
+                "vehicles": [{"year": 2020, "make": "Freightliner", "vin": "1" * 17}],
+                "raw_model": "SECRET_MODEL_TEXT",
+            },
+            {"source": "test", "correlation_id": correlation_id},
+            None,
+        )
 
     with UnitOfWork(engine) as uow:
         uow.session.add(AppUser(email="op@example.com", role="user", status="approved"))
@@ -162,9 +176,61 @@ def test_executor_promotes_quarantine_and_records_run(tmp_path):
         assert job is not None
         assert job.status == JobStatus.SUCCEEDED.value
         assert job.result_summary_json.get("extraction_run_id")
+        assert job.result_summary_json.get("result_artifact_uuid")
         source = JobOperationsService(uow.session).source_artifact_for_job(job)
         assert source is not None
         assert source.status == ArtifactStatus.READY.value
+        result = JobOperationsService(uow.session).result_artifact_for_job(job)
+        assert result is not None
+        assert result.kind == "extraction_result"
+        assert result.status == ArtifactStatus.READY.value
+        payload = store.get(result.storage_key)
+        assert b"Ada Lovelace" in payload
+        assert b"SECRET_MODEL_TEXT" in payload  # stored privately; not rendered by web
+
+        service = ExtractionJobService(uow.session, store, actor=AuditActor(
+            user_id=1, email="op@example.com", role="user"
+        ))
+        detail = service.detail(job_uuid)
+        assert detail is not None
+        assert detail.has_review_payload is True
+        review = service.get_review_for_job(job_uuid)
+        assert review is not None
+        assert review.available is True
+        assert review.document_type == "policy"
+        assert any(field.value == "Ada Lovelace" for field in review.policy_fields)
+        assert review.coverages
+        assert review.vehicles
+
+
+def test_get_review_without_result_artifact_is_unavailable(tmp_path):
+    engine = init_db(str(tmp_path / "extract-review-miss.db"))
+    store = InMemoryArtifactStore()
+    pdf = _minimal_pdf()
+    sha = hashlib.sha256(pdf).hexdigest()
+    with UnitOfWork(engine) as uow:
+        uow.session.add(AppUser(email="op@example.com", role="user", status="approved"))
+        uow.session.flush()
+        actor = AuditActor(user_id=1, email="op@example.com", role="user")
+        created = ExtractionJobService(uow.session, store, actor=actor).create_process_pdf_job(
+            content=pdf,
+            filename="policy.pdf",
+            content_type="application/pdf",
+            sha256=sha,
+            idempotency_key="upload-miss",
+        )
+        uow.commit()
+        job_uuid = str(created.snapshot.job_id)
+
+    with UnitOfWork(engine) as uow:
+        review = ExtractionJobService(
+            uow.session,
+            store,
+            actor=AuditActor(user_id=1, email="op@example.com", role="user"),
+        ).get_review_for_job(job_uuid)
+        assert review is not None
+        assert review.available is False
+        assert "Re-upload" in (review.unavailable_reason or "")
 
 
 def test_executor_fail_closed_malware_scan(tmp_path):

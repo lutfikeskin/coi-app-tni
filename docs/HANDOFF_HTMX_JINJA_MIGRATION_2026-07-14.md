@@ -771,3 +771,27 @@ Docs-only; no code behavior change. Deterministic suite not re-run for this incr
 
 1. Wave 3 Increment 3: review workspace / draft persistence (read path without save), or cancel/retry for extraction jobs if review is too large.
 2. Compose soak when Docker is available.
+
+## 2026-07-15 — Wave 3 Increment 3 (review read path)
+
+**Branch:** `feat/htmx-jinja-migration`
+
+### Completed
+
+1. On `extraction.process_pdf` success, persist assembled extraction `data` as private `extraction_result` JSON artifact (`result_slot=result`, purpose=processing); summary includes `result_artifact_uuid`.
+2. `GET /policies/process/jobs/{job_uuid}/review` read-only workspace (`POLICY_WRITE`, actor-scoped): classification, policy scalars, coverages/vehicles/drivers/interests, evidence summaries, `PolicyReviewService.preview` duplicate/diff summary. No save/skip mutations; no PDF.js.
+3. Job status links to review when a result snapshot exists; pre-Inc-3 jobs show re-upload guidance.
+
+### Verification
+
+`pytest tests/test_extraction_jobs.py tests/test_web_process_policies.py tests/test_report_jobs.py -q` — 35 passed.
+
+### Still deferred
+
+- Editable dirty drafts, save/skip/manual entry, duplicate/relationship mutations, PDF.js, multi-file batch, cancel/retry
+- PC-03 / FC-03 remain Approved (review read progressed; full contract not Implemented)
+
+### Resume next
+
+1. Wave 3 Increment 4: save/skip via `PolicyReviewService` (or cancel/retry for extraction jobs if save is too large).
+2. Compose soak when Docker is available.

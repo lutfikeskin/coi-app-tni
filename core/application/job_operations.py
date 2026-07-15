@@ -608,12 +608,55 @@ class JobOperationsService:
         self.session.flush()
         return artifact
 
+    def attach_ready_artifact(
+        self,
+        job: Job,
+        *,
+        artifact_uuid: str,
+        storage_backend: str,
+        storage_key: str,
+        filename: str,
+        content_type: str,
+        byte_count: int,
+        sha256: str,
+        expires_at: datetime,
+        kind: str,
+        purpose: ArtifactPurpose = ArtifactPurpose.PROCESSING,
+        result_slot: str = "result",
+    ) -> Artifact:
+        """Attach a READY artifact to a job without changing job status."""
+
+        now = self._now()
+        artifact = Artifact(
+            artifact_uuid=artifact_uuid,
+            job_id=job.id,
+            result_slot=result_slot,
+            kind=kind,
+            purpose=purpose.value if isinstance(purpose, ArtifactPurpose) else str(purpose),
+            status=ArtifactStatus.READY.value,
+            storage_backend=storage_backend,
+            storage_key=storage_key,
+            filename=filename,
+            content_type=content_type,
+            byte_count=byte_count,
+            sha256=sha256,
+            created_at=now,
+            ready_at=now,
+            expires_at=expires_at,
+        )
+        self.session.add(artifact)
+        self.session.flush()
+        return artifact
+
     def artifact_for_job(self, job: Job) -> Artifact | None:
         return (
             self.session.query(Artifact)
             .filter(Artifact.job_id == job.id, Artifact.result_slot == "result")
             .one_or_none()
         )
+
+    def result_artifact_for_job(self, job: Job) -> Artifact | None:
+        return self.artifact_for_job(job)
 
     def source_artifact_for_job(self, job: Job) -> Artifact | None:
         return (

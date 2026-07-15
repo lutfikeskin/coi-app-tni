@@ -1,0 +1,37 @@
+{% if table.rows %}
+<section class="record-section">
+  <div class="section-heading">
+    <h3>{{ table.title }}</h3>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          {% for header in table.headers %}
+          <th scope="col">{{ header }}</th>
+          {% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in table.rows %}
+        <tr>
+          {% for cell in row %}
+          <td>{{ cell }}</td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if table.truncated %}
+  <p class="section-empty">Showing the first rows only.</p>
+  {% endif %}
+</section>
+{% else %}
+<section class="record-section">
+  <div class="section-heading">
+    <h3>{{ table.title }}</h3>
+  </div>
+  <p class="section-empty">{{ table.empty_label }}</p>
+</section>
+{% endif %}

@@ -19,9 +19,14 @@
   </dl>
   {% if job.poll %}
   <p role="status">Extraction is in progress. This status survives page refreshes.</p>
-  {% elif job.run_href %}
+  {% elif job.review_href or job.run_href %}
   <p role="status">Extraction finished.</p>
+  {% if job.review_href %}
+  <p><a href="{{ job.review_href }}">Open read-only review</a></p>
+  {% endif %}
+  {% if job.run_href %}
   <p><a href="{{ job.run_href }}">Open ExtractionRun detail</a></p>
+  {% endif %}
   {% elif job.error_message %}
   <p class="form-notice notice-error" role="alert">{{ job.error_message }}</p>
   {% endif %}

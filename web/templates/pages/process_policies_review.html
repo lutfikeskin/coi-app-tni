@@ -1,0 +1,11 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<header class="telemetry-heading">
+  <div>
+    <p class="page-kicker">Extraction review</p>
+    <h1>{{ review.filename }}</h1>
+    <p><a href="{{ review.job_href }}">Back to job status</a></p>
+  </div>
+</header>
+{% include "fragments/process_policies_review.html" %}
+{% endblock %}
