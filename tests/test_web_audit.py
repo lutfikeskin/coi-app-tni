@@ -128,6 +128,7 @@ def test_audit_export_is_sanitized_and_recorded_once(monkeypatch, tmp_path):
 
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/csv")
+    assert response.headers["cache-control"] == "private, no-store"
     assert "attachment; filename=" in response.headers["content-disposition"]
     assert b"policy.saved" in response.content
     assert b"must-not-render" not in response.content

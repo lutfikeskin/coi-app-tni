@@ -12,14 +12,20 @@ from fastapi.templating import Jinja2Templates
 from core.application.authorization import Capability
 from core.application.context import RequestContext
 from core.application.dto.policies import PolicySearchQuery
-from core.coverage_normalization import coerce_limit_int, is_slash_limit_value
-from core.coverage_ontology import COVERAGE_REGISTRY, validate_coverage
-
 from core.application.errors import (
     ApplicationValidationError,
     FieldError,
     ResourceNotFoundError,
     StaleVersionError,
+)
+from core.application.policy_collection_edits import (
+    coverage_edit_blocker,
+    eligible_coverage_vins,
+    form_items,
+    parse_coverage_rows,
+    parse_driver_rows,
+    parse_interest_rows,
+    parse_vehicle_rows,
 )
 from web.presenters.database import (
     present_coverage_editor,
@@ -35,7 +41,6 @@ from web.presenters.database import (
 )
 from web.routes.shell import build_shell_context
 from web.security.authorization import require_http_capability
-from utils.vehicle_utils import normalize_vin, parse_gvw_pounds, parse_vehicle_year
 
 router = APIRouter(tags=["policy-database"])
 templates = Jinja2Templates(directory="web/templates")
@@ -201,67 +206,6 @@ def policy_history(
     )
 
 
-_VEHICLE_FIELDS = frozenset({"year", "make", "model", "vin", "gvw", "type", "chassis", "body"})
-
-
-def _parse_vehicle_rows(form) -> tuple[list[dict[str, str]], list[dict], dict[int, dict[str, str]], str | None]:
-    grouped: dict[int, dict[str, str]] = {}
-    collection_error = None
-    for key, value in form.multi_items():
-        if not key.startswith("vehicles."):
-            continue
-        parts = key.split(".")
-        if len(parts) != 3 or not parts[1].isdigit() or parts[2] not in _VEHICLE_FIELDS:
-            collection_error = "The vehicle form structure is invalid."
-            continue
-        index = int(parts[1])
-        if index > 9999:
-            collection_error = "The vehicle row index is invalid."
-            continue
-        row = grouped.setdefault(index, {})
-        if parts[2] in row:
-            collection_error = "A vehicle field was submitted more than once."
-            continue
-        row[parts[2]] = str(value)
-    if len(grouped) > 50:
-        collection_error = "A policy can contain at most 50 vehicles in this editor."
-    drafts: list[dict[str, str]] = []
-    normalized: list[dict] = []
-    errors: dict[int, dict[str, str]] = {}
-    for output_index, source_index in enumerate(sorted(grouped)):
-        raw = {field: grouped[source_index].get(field, "").strip() for field in _VEHICLE_FIELDS}
-        if not any(raw.values()):
-            continue
-        drafts.append(raw)
-        row_errors: dict[str, str] = {}
-        year = parse_vehicle_year(raw["year"])
-        if raw["year"] and year is None:
-            row_errors["year"] = "Enter a valid model year."
-        gvw = parse_gvw_pounds(raw["gvw"])
-        if raw["gvw"] and gvw is None:
-            row_errors["gvw"] = "Enter a GVW between 500 and 100,000 pounds."
-        for field in ("make", "model", "vin", "type", "chassis", "body"):
-            if len(raw[field]) > 255:
-                row_errors[field] = "Must be 255 characters or fewer."
-        vin_text = raw["vin"].upper()
-        vin = normalize_vin(vin_text) or (vin_text or None)
-        normalized.append(
-            {
-                "year": year,
-                "make": raw["make"] or None,
-                "model": raw["model"] or None,
-                "vin": vin,
-                "gvw": gvw,
-                "type": raw["type"] or None,
-                "chassis": raw["chassis"] or None,
-                "body": raw["body"] or None,
-            }
-        )
-        if row_errors:
-            errors[output_index] = row_errors
-    return drafts, normalized, errors, collection_error
-
-
 def _render_vehicle_editor(
     request: Request,
     context: RequestContext,
@@ -329,7 +273,13 @@ async def policy_vehicles_update(
 ):
     form = await request.form()
     detail = _load_policy_detail(request, policy_id)
-    drafts, vehicles, errors, collection_error = _parse_vehicle_rows(form)
+    parsed = parse_vehicle_rows(form_items(form))
+    drafts, vehicles, errors, collection_error = (
+        parsed.drafts,
+        parsed.normalized,
+        parsed.errors,
+        parsed.collection_error,
+    )
     if str(form.get("vehicles_present") or "") != "1":
         collection_error = "The vehicle collection marker is missing."
     try:
@@ -386,62 +336,6 @@ async def policy_vehicles_update(
             context={"detail": present_policy_detail(refreshed), "vehicle_notice": message},
         )
     return RedirectResponse(f"/database/policies/{policy_id}?saved=1", status_code=303)
-
-
-_DRIVER_FIELDS = frozenset({"full_name", "license_number", "is_excluded"})
-
-
-def _parse_driver_rows(form) -> tuple[list[dict[str, str]], list[dict], dict[int, dict[str, str]], str | None]:
-    grouped: dict[int, dict[str, str]] = {}
-    collection_error = None
-    for key, value in form.multi_items():
-        if not key.startswith("drivers."):
-            continue
-        parts = key.split(".")
-        if len(parts) != 3 or not parts[1].isdigit() or parts[2] not in _DRIVER_FIELDS:
-            collection_error = "The driver form structure is invalid."
-            continue
-        index = int(parts[1])
-        if index > 9999:
-            collection_error = "The driver row index is invalid."
-            continue
-        row = grouped.setdefault(index, {})
-        if parts[2] in row:
-            collection_error = "A driver field was submitted more than once."
-            continue
-        row[parts[2]] = str(value)
-    if len(grouped) > 50:
-        collection_error = "A policy can contain at most 50 drivers in this editor."
-    drafts: list[dict[str, str]] = []
-    normalized: list[dict] = []
-    errors: dict[int, dict[str, str]] = {}
-    for output_index, source_index in enumerate(sorted(grouped)):
-        source = grouped[source_index]
-        raw = {
-            "full_name": source.get("full_name", "").strip(),
-            "license_number": source.get("license_number", "").strip(),
-            "is_excluded": "1" if source.get("is_excluded") in {"1", "true", "on", "yes"} else "",
-        }
-        if not any(raw.values()):
-            continue
-        drafts.append(raw)
-        row_errors: dict[str, str] = {}
-        if not raw["full_name"]:
-            row_errors["full_name"] = "Full name is required for a populated driver row."
-        if len(raw["full_name"]) > 255:
-            row_errors["full_name"] = "Must be 255 characters or fewer."
-        if len(raw["license_number"]) > 100:
-            row_errors["license_number"] = "Must be 100 characters or fewer."
-        normalized.append(
-            {
-                "full_name": raw["full_name"] or None,
-                "license_number": raw["license_number"] or None,
-                "is_excluded": bool(raw["is_excluded"]),
-            }
-        )
-        if row_errors:
-            errors[output_index] = row_errors
-    return drafts, normalized, errors, collection_error
 
 
 def _render_driver_editor(
@@ -509,7 +403,13 @@ async def policy_drivers_update(
 ):
     form = await request.form()
     detail = _load_policy_detail(request, policy_id)
-    drafts, drivers, errors, collection_error = _parse_driver_rows(form)
+    parsed = parse_driver_rows(form_items(form))
+    drafts, drivers, errors, collection_error = (
+        parsed.drafts,
+        parsed.normalized,
+        parsed.errors,
+        parsed.collection_error,
+    )
     if str(form.get("drivers_present") or "") != "1":
         collection_error = "The driver collection marker is missing."
     try:
@@ -556,109 +456,6 @@ async def policy_drivers_update(
     return RedirectResponse(f"/database/policies/{policy_id}?saved=1", status_code=303)
 
 
-_COVERAGE_FIELDS = frozenset({
-    "coverage_code", "vehicle_vin", "per_person", "per_accident", "per_occurrence",
-    "combined_single_limit", "aggregate", "deductible", "limit_descriptor",
-})
-_COVERAGE_LIMIT_FIELDS = (
-    "per_person", "per_accident", "per_occurrence", "combined_single_limit", "aggregate"
-)
-
-
-def _eligible_coverage_vins(detail) -> set[str]:
-    counts: dict[str, int] = {}
-    for vehicle in detail.vehicles:
-        vin = normalize_vin(vehicle.vin)
-        if vin:
-            counts[vin] = counts.get(vin, 0) + 1
-    return {vin for vin, count in counts.items() if count == 1}
-
-
-def _coverage_edit_blocker(detail) -> str | None:
-    eligible = _eligible_coverage_vins(detail)
-    for coverage in detail.coverages:
-        if coverage.code not in COVERAGE_REGISTRY:
-            return "A legacy coverage uses an unknown ontology code. Normalize it before editing coverages here."
-        if coverage.vehicle_vin and normalize_vin(coverage.vehicle_vin) not in eligible:
-            return "A vehicle-specific coverage cannot be matched to one canonical VIN. Correct vehicle VINs first."
-    return None
-
-
-def _parse_coverage_rows(form, *, eligible_vins: set[str]):
-    grouped: dict[int, dict[str, str]] = {}
-    collection_error = None
-    for key, value in form.multi_items():
-        if not key.startswith("coverages."):
-            continue
-        parts = key.split(".")
-        if len(parts) != 3 or not parts[1].isdigit() or parts[2] not in _COVERAGE_FIELDS:
-            collection_error = "The coverage form structure is invalid."
-            continue
-        index = int(parts[1])
-        if index > 9999:
-            collection_error = "The coverage row index is invalid."
-            continue
-        row = grouped.setdefault(index, {})
-        if parts[2] in row:
-            collection_error = "A coverage field was submitted more than once."
-            continue
-        row[parts[2]] = str(value)
-    if len(grouped) > 50:
-        collection_error = "A policy can contain at most 50 coverages in this editor."
-    drafts, normalized = [], []
-    errors: dict[int, dict[str, str]] = {}
-    identities: set[tuple[str, str]] = set()
-    for output_index, source_index in enumerate(sorted(grouped)):
-        raw = {field: grouped[source_index].get(field, "").strip() for field in _COVERAGE_FIELDS}
-        if not any(raw.values()):
-            continue
-        drafts.append(raw)
-        row_errors: dict[str, str] = {}
-        code = raw["coverage_code"]
-        registry = COVERAGE_REGISTRY.get(code)
-        if registry is None:
-            row_errors["coverage_code"] = "Select a canonical coverage."
-        vehicle_vin = normalize_vin(raw["vehicle_vin"]) if raw["vehicle_vin"] else None
-        if raw["vehicle_vin"] and vehicle_vin not in eligible_vins:
-            row_errors["vehicle_vin"] = "Select one of this policy's uniquely identified vehicles."
-        parsed: dict[str, int | None] = {}
-        for field in (*_COVERAGE_LIMIT_FIELDS, "deductible"):
-            text = raw[field]
-            value = coerce_limit_int(text) if text else None
-            if text and (is_slash_limit_value(text) or text.lstrip().startswith("-") or value is None):
-                row_errors[field] = "Enter one non-negative monetary amount."
-            elif value is not None and value > 2_147_483_647:
-                row_errors[field] = "Amount exceeds the supported maximum."
-            parsed[field] = value
-        if len(raw["limit_descriptor"]) > 255:
-            row_errors["limit_descriptor"] = "Must be 255 characters or fewer."
-        if registry is not None:
-            coverage = {
-                "coverage_code": code,
-                "type": registry["display_name"],
-                "display_name": registry["display_name"],
-                "family": registry["family"],
-                "limit_structure": registry["limit_structure"],
-                "limits": {field: parsed[field] for field in _COVERAGE_LIMIT_FIELDS},
-                "deductible": parsed["deductible"],
-                "limit_descriptor": raw["limit_descriptor"] or None,
-                "vehicle_vin": vehicle_vin,
-            }
-            valid, validation_message = validate_coverage(coverage)
-            if not valid and not row_errors:
-                row_errors["coverage_code"] = str(validation_message)
-            normalized.append(coverage)
-            identity = (code, vehicle_vin or "")
-            if identity in identities:
-                row_errors["coverage_code"] = "Duplicate coverage for the same vehicle association."
-            identities.add(identity)
-        else:
-            normalized.append({})
-        if row_errors:
-            errors[output_index] = row_errors
-    return drafts, normalized, errors, collection_error
-
-
 def _render_coverage_editor(
     request: Request, context: RequestContext, detail, *, rows=None, errors=None,
     message=None, collection_error=None, status_code: int = 200,
@@ -696,7 +493,13 @@ def policy_coverages_edit(
 ):
     detail = _load_policy_detail(request, policy_id)
     return _render_coverage_editor(
-        request, context, detail, collection_error=_coverage_edit_blocker(detail)
+        request,
+        context,
+        detail,
+        collection_error=coverage_edit_blocker(
+            coverages=detail.coverages,
+            vehicle_vins=(vehicle.vin for vehicle in detail.vehicles),
+        ),
     )
 
 
@@ -707,9 +510,19 @@ async def policy_coverages_update(
 ):
     form = await request.form()
     detail = _load_policy_detail(request, policy_id)
-    blocker = _coverage_edit_blocker(detail)
-    drafts, coverages, errors, collection_error = _parse_coverage_rows(
-        form, eligible_vins=_eligible_coverage_vins(detail)
+    blocker = coverage_edit_blocker(
+        coverages=detail.coverages,
+        vehicle_vins=(vehicle.vin for vehicle in detail.vehicles),
+    )
+    parsed = parse_coverage_rows(
+        form_items(form),
+        eligible_vins=eligible_coverage_vins(vehicle.vin for vehicle in detail.vehicles),
+    )
+    drafts, coverages, errors, collection_error = (
+        parsed.drafts,
+        parsed.normalized,
+        parsed.errors,
+        parsed.collection_error,
     )
     collection_error = blocker or collection_error
     if str(form.get("coverages_present") or "") != "1":
@@ -757,62 +570,6 @@ async def policy_coverages_update(
     return RedirectResponse(f"/database/policies/{policy_id}?saved=1", status_code=303)
 
 
-_INTEREST_FIELDS = frozenset({"name", "address", "interest_type"})
-_INTEREST_TYPES = frozenset({"Certificate Holder", "Additional Insured", "Loss Payee", "Lienholder", "Other"})
-
-
-def _parse_interest_rows(form):
-    grouped: dict[int, dict[str, str]] = {}
-    collection_error = None
-    for key, value in form.multi_items():
-        if not key.startswith("interests."):
-            continue
-        parts = key.split(".")
-        if len(parts) != 3 or not parts[1].isdigit() or parts[2] not in _INTEREST_FIELDS:
-            collection_error = "The additional-interest form structure is invalid."
-            continue
-        index = int(parts[1])
-        if index > 9999:
-            collection_error = "The additional-interest row index is invalid."
-            continue
-        row = grouped.setdefault(index, {})
-        if parts[2] in row:
-            collection_error = "An additional-interest field was submitted more than once."
-            continue
-        row[parts[2]] = str(value)
-    if len(grouped) > 50:
-        collection_error = "A policy can contain at most 50 additional interests in this editor."
-    drafts, normalized = [], []
-    errors: dict[int, dict[str, str]] = {}
-    identities: set[tuple[str, str, str]] = set()
-    for output_index, source_index in enumerate(sorted(grouped)):
-        raw = {field: grouped[source_index].get(field, "").strip() for field in _INTEREST_FIELDS}
-        if not any(raw.values()):
-            continue
-        drafts.append(raw)
-        row_errors: dict[str, str] = {}
-        if not raw["name"]:
-            row_errors["name"] = "Name is required for a populated interest row."
-        if len(raw["name"]) > 255:
-            row_errors["name"] = "Must be 255 characters or fewer."
-        if len(raw["address"]) > 500:
-            row_errors["address"] = "Must be 500 characters or fewer."
-        if raw["interest_type"] and raw["interest_type"] not in _INTEREST_TYPES:
-            row_errors["interest_type"] = "Select a supported interest type."
-        identity = (raw["name"].casefold(), raw["interest_type"].casefold(), raw["address"].casefold())
-        if identity in identities:
-            row_errors["name"] = "Duplicate additional-interest row."
-        identities.add(identity)
-        normalized.append({
-            "name": raw["name"] or None,
-            "address": raw["address"] or None,
-            "interest_type": raw["interest_type"] or None,
-        })
-        if row_errors:
-            errors[output_index] = row_errors
-    return drafts, normalized, errors, collection_error
-
-
 def _render_interest_editor(
     request: Request, context: RequestContext, detail, *, rows=None, errors=None,
     message=None, collection_error=None, status_code: int = 200,
@@ -858,7 +615,12 @@ async def policy_interests_update(
 ):
     form = await request.form()
     detail = _load_policy_detail(request, policy_id)
-    drafts, interests, errors, collection_error = _parse_interest_rows(form)
+    drafts, interests, errors, collection_error = (
+        (parsed := parse_interest_rows(form_items(form))).drafts,
+        parsed.normalized,
+        parsed.errors,
+        parsed.collection_error,
+    )
     if str(form.get("interests_present") or "") != "1":
         collection_error = "The additional-interest collection marker is missing."
     try:

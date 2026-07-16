@@ -12,6 +12,9 @@
   {% if review.notice %}
   <p class="form-notice notice-success" role="status">{{ review.notice }}</p>
   {% endif %}
+  {% if review.draft_notice %}
+  <p class="form-notice {% if review.draft_notice_tone == 'error' %}notice-warning{% elif review.draft_notice_tone == 'success' %}notice-success{% endif %}" role="status">{{ review.draft_notice }}</p>
+  {% endif %}
   {% if review.disposition_message %}
   <p class="form-notice" role="status">{{ review.disposition_message }}</p>
   {% endif %}
@@ -58,11 +61,19 @@
     method="post"
     action="{{ review.save_action }}"
     class="review-save-form"
+    id="process-policies-review-form"
     data-dirty-leave
     data-dirty-leave-message="You have unsaved review edits. Leave without saving?"
+    data-review-draft-autosave
+    data-review-draft-action="{{ review.draft_action }}"
   >
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="idempotency_key" value="{{ review.save_idempotency_key }}">
+    <input type="hidden" name="expected_draft_version" value="{{ review.draft_version }}">
+
+    {% if review.has_draft %}
+    <p class="section-empty" role="status">Server draft v{{ review.draft_version }} is loaded. Confirm &amp; Save applies draft and form edits.</p>
+    {% endif %}
 
     <section class="record-section" aria-labelledby="review-policy-fields-heading">
       <div class="section-heading"><h3 id="review-policy-fields-heading">Policy fields</h3></div>
@@ -87,10 +98,24 @@
       {% endif %}
     </section>
 
+    {% from "fragments/process_policies_review_editors.html" import review_vehicle_editor, review_driver_editor, review_coverage_editor, review_interest_editor %}
+    {% if review.vehicle_editor %}{{ review_vehicle_editor(review.vehicle_editor) }}{% endif %}
+    {% if review.driver_editor %}{{ review_driver_editor(review.driver_editor) }}{% endif %}
+    {% if review.coverage_editor %}{{ review_coverage_editor(review.coverage_editor) }}{% endif %}
+    {% if review.interest_editor %}{{ review_interest_editor(review.interest_editor) }}{% endif %}
+
     <section class="record-section sticky-actions" aria-label="Review actions">
       <div class="section-heading"><h3>Actions</h3></div>
       <div class="button-row">
         <button type="submit" class="primary-button">Confirm &amp; Save</button>
+        {% if review.has_draft %}
+        <button
+          type="button"
+          class="secondary-button"
+          data-review-draft-discard
+          data-review-draft-discard-action="{{ review.draft_discard_action }}"
+        >Discard draft</button>
+        {% endif %}
       </div>
     </section>
   </form>
@@ -129,14 +154,18 @@
   <p class="section-empty">No review actions are available for this job.</p>
   {% endif %}
 
+  {% if not review.can_save or (review.coverage_editor and review.coverage_editor.blocked_reason) %}
   {% set table = review.coverage_table %}
   {% include "fragments/process_policies_review_table.html" %}
+  {% endif %}
+  {% if not review.can_save %}
   {% set table = review.vehicle_table %}
   {% include "fragments/process_policies_review_table.html" %}
   {% set table = review.driver_table %}
   {% include "fragments/process_policies_review_table.html" %}
   {% set table = review.interest_table %}
   {% include "fragments/process_policies_review_table.html" %}
+  {% endif %}
 
   <section class="record-section">
     <div class="section-heading"><h3>Evidence summaries</h3></div>

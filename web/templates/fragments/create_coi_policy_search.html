@@ -1,0 +1,31 @@
+<section class="record-section" aria-labelledby="create-coi-search-heading">
+  <div class="section-heading"><h3 id="create-coi-search-heading">Find a policy</h3></div>
+  <form
+    method="get"
+    action="{{ coi.search_action }}"
+    class="dashboard-lookup"
+    hx-get="/coi/create/search"
+    hx-target="#create-coi-search-results"
+    hx-swap="innerHTML"
+    hx-trigger="submit, keyup changed delay:400ms from:input[name='query']"
+  >
+    {% if coi.selected_policy_id %}
+    <input type="hidden" name="policy_id" value="{{ coi.selected_policy_id }}">
+    {% endif %}
+    {% if coi.selected_holder_name %}
+    <input type="hidden" name="holder" value="{{ coi.selected_holder_name }}">
+    {% endif %}
+    {% if coi.mode != 'single' %}
+    <input type="hidden" name="mode" value="{{ coi.mode }}">
+    {% endif %}
+    <label for="create-coi-query">Policy, insured, carrier, or customer</label>
+    <div>
+      <input id="create-coi-query" name="query" type="search" value="{{ coi.search_query }}" autocomplete="off">
+      <button type="submit">Search</button>
+    </div>
+  </form>
+
+  <div id="create-coi-search-results">
+    {% include "fragments/create_coi_policy_search_results.html" %}
+  </div>
+</section>

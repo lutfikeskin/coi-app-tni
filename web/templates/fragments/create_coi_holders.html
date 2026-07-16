@@ -1,0 +1,30 @@
+<section class="record-section" aria-labelledby="create-coi-holders-heading">
+  <div class="section-heading"><h3 id="create-coi-holders-heading">Certificate holders</h3></div>
+  {% if coi.holders %}
+  <ul class="lookup-results" aria-label="Holder library">
+    {% for holder in coi.holders %}
+    <li class="{% if holder.selected %}is-selected{% endif %}">
+      <div>
+        <strong>{{ holder.name }}</strong>
+        <span>{{ holder.address_summary }}</span>
+        {% if holder.email %}<small>{{ holder.email }}</small>{% endif %}
+        {% if holder.selected %}<span class="status-badge">Selected</span>{% endif %}
+      </div>
+      <form method="post" action="{{ holder.select_action }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="hidden" name="holder" value="{{ holder.name }}">
+        {% if coi.selected_policy_id %}
+        <input type="hidden" name="policy_id" value="{{ coi.selected_policy_id }}">
+        {% endif %}
+        <input type="hidden" name="mode" value="{{ coi.mode }}">
+        <button type="submit" class="{% if holder.selected %}primary-button{% else %}secondary-button{% endif %}">
+          {% if holder.selected %}Selected{% else %}Select{% endif %}
+        </button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="section-empty">No holders are in the library yet. Add holders in the production Streamlit app.</p>
+  {% endif %}
+</section>

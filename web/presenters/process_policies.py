@@ -10,6 +10,10 @@ from core.application.dto.common import PageResult
 from core.application.dto.extraction_review import ExtractionReviewRead
 from core.application.dto.extraction_runs import ExtractionRunDetail, ExtractionRunSummary
 from core.application.dto.operations import ExtractionJobDetail, JobStatus
+from core.application.policy_collection_edits import (
+    coverage_code_options,
+    interest_type_options,
+)
 
 
 @dataclass(frozen=True)
@@ -131,6 +135,25 @@ class ProcessPoliciesReviewTableView:
 
 
 @dataclass(frozen=True)
+class ProcessPoliciesReviewEditableRowView:
+    index: int
+    values: dict[str, str]
+    errors: dict[str, str]
+
+
+@dataclass(frozen=True)
+class ProcessPoliciesReviewCollectionEditorView:
+    kind: str
+    rows: tuple[ProcessPoliciesReviewEditableRowView, ...]
+    collection_error: str
+    blocked_reason: str
+    enabled: bool
+    code_options: tuple[tuple[str, str], ...] = ()
+    type_options: tuple[str, ...] = ()
+    vehicle_options: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True)
 class ProcessPoliciesReviewView:
     job_uuid: str
     available: bool
@@ -168,6 +191,16 @@ class ProcessPoliciesReviewView:
     disposition_message: str
     policy_href: str | None
     notice: str
+    vehicle_editor: ProcessPoliciesReviewCollectionEditorView | None = None
+    driver_editor: ProcessPoliciesReviewCollectionEditorView | None = None
+    coverage_editor: ProcessPoliciesReviewCollectionEditorView | None = None
+    interest_editor: ProcessPoliciesReviewCollectionEditorView | None = None
+    draft_version: int = 0
+    has_draft: bool = False
+    draft_action: str = ""
+    draft_discard_action: str = ""
+    draft_notice: str = ""
+    draft_notice_tone: str = ""
 
 
 def _fmt_dt(value) -> str:
@@ -365,10 +398,33 @@ def _table_from_rows(
     )
 
 
+def _collection_editor_view(editor) -> ProcessPoliciesReviewCollectionEditorView | None:
+    if editor is None:
+        return None
+    return ProcessPoliciesReviewCollectionEditorView(
+        kind=editor.kind,
+        rows=tuple(
+            ProcessPoliciesReviewEditableRowView(
+                index=row.index,
+                values=dict(row.values),
+                errors=dict(row.errors),
+            )
+            for row in editor.rows
+        ),
+        collection_error=editor.collection_error,
+        blocked_reason=editor.blocked_reason,
+        enabled=editor.enabled,
+        code_options=coverage_code_options() if editor.kind == "coverages" else (),
+        type_options=interest_type_options() if editor.kind == "interests" else (),
+    )
+
+
 def present_process_policies_review(
     review: ExtractionReviewRead,
     *,
     notice: str = "",
+    draft_notice: str = "",
+    draft_notice_tone: str = "",
 ) -> ProcessPoliciesReviewView:
     extractable_label = "—"
     if review.extractable is True:
@@ -402,6 +458,15 @@ def present_process_policies_review(
         f"/database/policies/{review.review_policy_id}"
         if review.review_policy_id is not None
         else None
+    )
+    draft_note = (
+        "Edits autosave to a server draft so refresh keeps your work. "
+        "Dirty-leave warns only when the form differs from the last saved draft. "
+        "Relationships, endorsement, and PDF.js remain deferred."
+        if review.can_save
+        else (
+            "Relationships, endorsement, and PDF.js remain deferred."
+        )
     )
     return ProcessPoliciesReviewView(
         job_uuid=review.job_uuid,
@@ -476,11 +541,7 @@ def present_process_policies_review(
         run_href=run_href,
         job_href=f"/policies/process/jobs/{review.job_uuid}",
         back_href="/policies/process",
-        note=(
-            "Edit overview scalars below, then Confirm & Save. "
-            "Unsaved edits warn on leave; refresh discards them. "
-            "Inventory collections and relationships remain in Streamlit."
-        ),
+        note=draft_note,
         can_save=review.can_save,
         can_skip=review.can_skip,
         save_action=f"/policies/process/jobs/{review.job_uuid}/save",
@@ -491,4 +552,14 @@ def present_process_policies_review(
         disposition_message=disposition_message,
         policy_href=policy_href,
         notice=notice,
+        vehicle_editor=_collection_editor_view(review.vehicle_editor),
+        driver_editor=_collection_editor_view(review.driver_editor),
+        coverage_editor=_collection_editor_view(review.coverage_editor),
+        interest_editor=_collection_editor_view(review.interest_editor),
+        draft_version=int(review.draft_version or 0),
+        has_draft=bool(review.has_draft),
+        draft_action=f"/policies/process/jobs/{review.job_uuid}/review/draft",
+        draft_discard_action=f"/policies/process/jobs/{review.job_uuid}/review/draft/discard",
+        draft_notice=draft_notice,
+        draft_notice_tone=draft_notice_tone,
     )

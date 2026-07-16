@@ -651,3 +651,268 @@ def test_save_with_edited_scalars_persists_overrides(monkeypatch, tmp_path):
         policy = uow.session.query(Policy).filter_by(policy_number="WEB-EDIT-1").one()
         assert policy.insured_name == "Edited Web Name"
         assert policy.carrier_name == "Edited Web Carrier"
+
+
+def test_review_shows_inventory_editors_and_saves_vehicle(monkeypatch, tmp_path):
+    db_path = tmp_path / "process-coll-edit.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+
+    def _patched(self, file_bytes, api_key, status_callback=None, force_refresh=False,
+                 user_policy_type=None, correlation_id=None):
+        sha = hashlib.sha256(file_bytes).hexdigest()
+        run = ExtractionRun(
+            correlation_id=correlation_id or "extract-coll",
+            document_sha256=sha,
+            status="succeeded",
+            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            steps_json=[],
+        )
+        self.session.add(run)
+        self.session.flush()
+        return (
+            {
+                "document_type": "policy",
+                "classification": {
+                    "policy_type": "commercial_auto",
+                    "document_type": "policy_declaration",
+                },
+                "policy": {
+                    "insured_name": "Coll Insured",
+                    "policy_number": "WEB-COLL-1",
+                    "carrier_name": "Coll Carrier",
+                    "effective_date": "2026-01-01",
+                    "expiration_date": "2027-01-01",
+                },
+                "coverages": [{"coverage_type": "AL", "limit_amount": 1000000}],
+                "vehicles": [],
+                "drivers": [],
+                "_extraction_run_id": int(run.id),
+                "_source_document_sha256": sha,
+            },
+            {"source": "test"},
+            None,
+        )
+
+    monkeypatch.setattr(
+        "core.extraction_service.ExtractionService.process_pdf",
+        _patched,
+    )
+    settings = _settings(extraction_jobs_inline_enabled=True)
+    engine = init_db(str(db_path))
+    session = _session(engine, role="user", email="operator@example.com")
+    pdf = _blank_pdf()
+
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get("/policies/process")
+        _, idem = _csrf_and_idempotency(page.text)
+        upload = client.post(
+            "/policies/process/uploads",
+            data={"_csrf": session.csrf_token, "idempotency_key": idem},
+            files={"file": ("policy.pdf", pdf, "application/pdf")},
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        job_path = upload.headers["location"]
+        review = client.get(f"{job_path}/review")
+        assert 'name="vehicles_present"' in review.text
+        assert 'name="drivers_present"' in review.text
+        assert "canonical ontology codes" in review.text or "coverages_present" not in review.text
+        assert "Inventory collections and relationships remain in Streamlit" not in review.text
+        _, save_idem = _csrf_and_idempotency(review.text)
+        saved = client.post(
+            f"{job_path}/save",
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": save_idem,
+                "insured_name": "Coll Insured",
+                "business_name": "",
+                "policy_number": "WEB-COLL-1",
+                "carrier_name": "Coll Carrier",
+                "underwriter_name": "",
+                "naic_number": "",
+                "effective_date": "2026-01-01",
+                "expiration_date": "2027-01-01",
+                "premium": "",
+                "insured_address": "",
+                "insured_city": "",
+                "insured_state_code": "",
+                "insured_zip": "",
+                "vehicles_present": "1",
+                "vehicles.0.year": "2021",
+                "vehicles.0.make": "Freightliner",
+                "vehicles.0.model": "Cascadia",
+                "vehicles.0.vin": "1FTFW1ET5DFC10312",
+                "vehicles.0.gvw": "33000",
+                "vehicles.0.type": "Truck",
+                "vehicles.0.chassis": "",
+                "vehicles.0.body": "",
+                "drivers_present": "1",
+                "interests_present": "1",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert saved.status_code == 303
+        assert "saved=1" in saved.headers["location"]
+
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.query(Policy).filter_by(policy_number="WEB-COLL-1").one()
+        assert len(policy.vehicles) == 1
+        assert policy.vehicles[0].vin == "1FTFW1ET5DFC10312"
+
+
+def test_review_draft_refresh_survival_and_csrf(monkeypatch, tmp_path):
+    db_path = tmp_path / "process-draft.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+
+    def _patched(self, file_bytes, api_key, status_callback=None, force_refresh=False,
+                 user_policy_type=None, correlation_id=None):
+        sha = hashlib.sha256(file_bytes).hexdigest()
+        run = ExtractionRun(
+            correlation_id=correlation_id or "extract-draft",
+            document_sha256=sha,
+            status="succeeded",
+            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            steps_json=[],
+        )
+        self.session.add(run)
+        self.session.flush()
+        return (
+            {
+                "document_type": "policy",
+                "classification": {
+                    "policy_type": "commercial_auto",
+                    "document_type": "policy_declaration",
+                },
+                "policy": {
+                    "insured_name": "Ada Lovelace",
+                    "policy_number": "WEB-DRAFT-1",
+                    "carrier_name": "Example Mutual",
+                    "effective_date": "2026-01-01",
+                    "expiration_date": "2027-01-01",
+                },
+                "coverages": [{"coverage_type": "AL", "limit_amount": 1000000}],
+                "vehicles": [],
+                "drivers": [],
+                "_extraction_run_id": int(run.id),
+                "_source_document_sha256": sha,
+                "raw_model": "SECRET_MODEL_TEXT",
+            },
+            {"source": "test"},
+            None,
+        )
+
+    monkeypatch.setattr(
+        "core.extraction_service.ExtractionService.process_pdf",
+        _patched,
+    )
+    settings = _settings(extraction_jobs_inline_enabled=True)
+    session = _session(init_db(str(db_path)), role="user", email="operator@example.com")
+    pdf = _blank_pdf()
+
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get("/policies/process")
+        _, idem = _csrf_and_idempotency(page.text)
+        upload = client.post(
+            "/policies/process/uploads",
+            data={"_csrf": session.csrf_token, "idempotency_key": idem},
+            files={"file": ("policy.pdf", pdf, "application/pdf")},
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        job_path = upload.headers["location"]
+        review = client.get(f"{job_path}/review")
+        assert review.status_code == 200
+        assert 'data-review-draft-autosave' in review.text
+        assert 'name="expected_draft_version" value="0"' in review.text
+
+        bad_csrf = client.post(
+            f"{job_path}/review/draft",
+            data={
+                "_csrf": "bad",
+                "expected_draft_version": "0",
+                "insured_name": "Draft Ada",
+                "policy_number": "WEB-DRAFT-1",
+            },
+            follow_redirects=False,
+        )
+        assert bad_csrf.status_code == 403
+
+        draft = client.post(
+            f"{job_path}/review/draft",
+            data={
+                "_csrf": session.csrf_token,
+                "expected_draft_version": "0",
+                "insured_name": "Draft Ada",
+                "business_name": "",
+                "policy_number": "WEB-DRAFT-1",
+                "carrier_name": "Example Mutual",
+                "underwriter_name": "",
+                "naic_number": "",
+                "effective_date": "2026-01-01",
+                "expiration_date": "2027-01-01",
+                "premium": "",
+                "insured_address": "",
+                "insured_city": "",
+                "insured_state_code": "",
+                "insured_zip": "",
+            },
+            headers={
+                "X-CSRF-Token": session.csrf_token,
+                "HX-Request": "true",
+            },
+        )
+        assert draft.status_code == 200
+        assert "Draft saved." in draft.text
+        assert 'name="expected_draft_version" value="1"' in draft.text
+        assert 'value="Draft Ada"' in draft.text
+
+        stale = client.post(
+            f"{job_path}/review/draft",
+            data={
+                "_csrf": session.csrf_token,
+                "expected_draft_version": "0",
+                "insured_name": "Stale Ada",
+                "policy_number": "WEB-DRAFT-1",
+            },
+            headers={
+                "X-CSRF-Token": session.csrf_token,
+                "HX-Request": "true",
+            },
+        )
+        assert stale.status_code == 409
+        assert "changed after you opened" in stale.text
+        assert 'value="Stale Ada"' in stale.text
+
+        refreshed = client.get(f"{job_path}/review")
+        assert refreshed.status_code == 200
+        assert 'value="Draft Ada"' in refreshed.text
+        assert 'name="expected_draft_version" value="1"' in refreshed.text
+        assert "SECRET_MODEL_TEXT" not in refreshed.text
+
+        _, save_idem = _csrf_and_idempotency(refreshed.text)
+        saved = client.post(
+            f"{job_path}/save",
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": save_idem,
+                "insured_name": "Draft Ada",
+                "policy_number": "WEB-DRAFT-1",
+                "carrier_name": "Example Mutual",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert saved.status_code == 303
+
+        after = client.get(saved.headers["location"])
+        assert after.status_code == 200
+        assert "Draft Ada" in after.text or "Saved" in after.text
+        assert 'data-review-draft-autosave' not in after.text
+

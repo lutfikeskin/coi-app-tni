@@ -161,6 +161,12 @@ def install_security_middleware(app, settings: WebSettings) -> None:
                 if not supplied_token and content_type == "application/x-www-form-urlencoded":
                     form = parse_qs((await request.body()).decode("utf-8", errors="replace"))
                     supplied_token = (form.get("_csrf") or [None])[0]
+                elif not supplied_token and content_type == "multipart/form-data":
+                    form = await request.form()
+                    raw_token_value = form.get("_csrf")
+                    supplied_token = (
+                        None if raw_token_value is None else str(raw_token_value)
+                    )
                 with request.app.state.runtime.unit_of_work() as uow:
                     service = request.app.state.runtime.web_sessions(uow.session)
                     valid_csrf = service.validate_csrf(web_session, supplied_token)

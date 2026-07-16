@@ -15,8 +15,11 @@ from core.application.dto.reports import (
     ReportEstimate,
     SearchResultsReportEstimate,
 )
-from core.coverage_ontology import COVERAGE_REGISTRY
-from utils.vehicle_utils import normalize_vin
+from core.application.policy_collection_edits import (
+    coverage_code_options,
+    eligible_vehicle_options,
+    interest_type_options,
+)
 
 from core.application.dto.policies import (
     PolicyDetail,
@@ -910,21 +913,6 @@ def present_coverage_editor(
             }
             for coverage in policy.coverages
         ]
-    vin_counts: dict[str, int] = {}
-    vehicles_by_vin: dict[str, str] = {}
-    for vehicle in policy.vehicles:
-        vin = normalize_vin(vehicle.vin)
-        if not vin:
-            continue
-        vin_counts[vin] = vin_counts.get(vin, 0) + 1
-        vehicles_by_vin[vin] = " ".join(
-            part for part in (str(vehicle.year or ""), vehicle.make or "", vehicle.model or "", vin) if part
-        )
-    vehicle_options = tuple(
-        (vin, label)
-        for vin, label in sorted(vehicles_by_vin.items())
-        if vin_counts[vin] == 1
-    )
     return CoverageEditorView(
         policy_id=policy.id,
         version=policy.version,
@@ -932,11 +920,8 @@ def present_coverage_editor(
             CoverageEditorRowView(index=index, values=row, errors=(errors or {}).get(index, {}))
             for index, row in enumerate(rows)
         ),
-        code_options=tuple(
-            (code, str(meta["display_name"]))
-            for code, meta in sorted(COVERAGE_REGISTRY.items())
-        ),
-        vehicle_options=vehicle_options,
+        code_options=coverage_code_options(),
+        vehicle_options=eligible_vehicle_options(policy.vehicles),
         message=message,
         collection_error=collection_error,
         cancel_href=f"/database/policies/{policy.id}",
@@ -967,9 +952,7 @@ def present_interest_editor(
             InterestEditorRowView(index=index, values=row, errors=(errors or {}).get(index, {}))
             for index, row in enumerate(rows)
         ),
-        type_options=(
-            "Certificate Holder", "Additional Insured", "Loss Payee", "Lienholder", "Other"
-        ),
+        type_options=interest_type_options(),
         message=message,
         collection_error=collection_error,
         cancel_href=f"/database/policies/{policy.id}",

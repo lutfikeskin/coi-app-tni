@@ -19,7 +19,15 @@
       credentials: 'same-origin',
       redirect: 'follow',
     }).then((response) => {
-      window.location.assign(response.url || action);
+      if (response.ok || (response.status >= 300 && response.status < 400)) {
+        window.location.assign(response.url || action);
+        return;
+      }
+      const announcement = document.querySelector('.global-status');
+      if (announcement) {
+        announcement.textContent =
+          'The upload was rejected (' + response.status + '). Refresh the page and try again.';
+      }
     }).catch(() => {
       const announcement = document.querySelector('.global-status');
       if (announcement) {
@@ -211,6 +219,67 @@
     if (!anyDirtyLeave()) return;
     event.preventDefault();
     event.returnValue = '';
+  });
+
+  let draftAutosaveTimer = null;
+  const scheduleReviewDraftAutosave = (form) => {
+    if (!(form instanceof HTMLFormElement) || !form.hasAttribute('data-review-draft-autosave')) {
+      return;
+    }
+    if (typeof htmx === 'undefined') return;
+    const action = form.dataset.reviewDraftAction;
+    if (!action) return;
+    if (draftAutosaveTimer) window.clearTimeout(draftAutosaveTimer);
+    draftAutosaveTimer = window.setTimeout(() => {
+      if (!isDirtyLeaveForm(form)) return;
+      htmx.ajax('POST', action, {
+        source: form,
+        target: '#process-policies-review',
+        swap: 'outerHTML',
+        values: form,
+      });
+    }, 700);
+  };
+
+  document.body.addEventListener('input', (event) => {
+    const form = event.target?.closest?.('form[data-review-draft-autosave]');
+    if (form) scheduleReviewDraftAutosave(form);
+  });
+  document.body.addEventListener('change', (event) => {
+    const form = event.target?.closest?.('form[data-review-draft-autosave]');
+    if (form) scheduleReviewDraftAutosave(form);
+  });
+  document.body.addEventListener('focusout', (event) => {
+    const form = event.target?.closest?.('form[data-review-draft-autosave]');
+    if (!(form instanceof HTMLFormElement)) return;
+    if (!isDirtyLeaveForm(form)) return;
+    if (draftAutosaveTimer) window.clearTimeout(draftAutosaveTimer);
+    draftAutosaveTimer = null;
+    if (typeof htmx === 'undefined') return;
+    const action = form.dataset.reviewDraftAction;
+    if (!action) return;
+    htmx.ajax('POST', action, {
+      source: form,
+      target: '#process-policies-review',
+      swap: 'outerHTML',
+      values: form,
+    });
+  }, true);
+
+  document.body.addEventListener('click', (event) => {
+    const discard = event.target?.closest?.('[data-review-draft-discard]');
+    if (!discard) return;
+    event.preventDefault();
+    if (typeof htmx === 'undefined') return;
+    const action = discard.dataset.reviewDraftDiscardAction;
+    if (!action) return;
+    const form = discard.closest('form[data-review-draft-autosave]');
+    htmx.ajax('POST', action, {
+      source: form || discard,
+      target: '#process-policies-review',
+      swap: 'outerHTML',
+      values: form || undefined,
+    });
   });
 
   document.body.addEventListener('submit', (event) => {

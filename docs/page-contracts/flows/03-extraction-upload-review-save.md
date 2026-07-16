@@ -10,7 +10,7 @@
 | Status | Approved |
 | Backend sources | `views/process_policies_extraction.py`, `views/process_policies_review*.py`, `views/process_policies_endorsement.py`, `core/application/extraction_jobs.py`, `core/application/extraction_review.py`, `web/routes/process_policies.py`, extraction/application services |
 
-> **Progress note (2026-07-15):** Wave 3 Increment 3 progressed a durable result artifact and read-only review workspace (`PolicyReviewService.preview` only). Editable draft persistence, duplicate/relationship mutations, and save remain Streamlit; status remains Approved (not Implemented).
+> **Progress note (2026-07-15):** Wave 3 Increments 1–7 progressed upload/job, review with scalar/collection editors, Confirm & Save / Discard, and owner-scoped durable review drafts (`result_slot=review_draft`, versioned upsert, hydrate on refresh). Relationships/endorsement mutations and PDF.js remain Streamlit; status remains Approved (not Implemented).
 
 ## Goal and boundaries
 

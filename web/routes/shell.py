@@ -142,14 +142,6 @@ def dashboard(
     )
 
 
-@router.get("/coi/create", response_class=HTMLResponse)
-def create_coi(
-    request: Request,
-    context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
-):
-    return _render(request, context, template_name="pages/migration_placeholder.html")
-
-
 @router.get("/admin/settings", response_class=HTMLResponse)
 def settings_page(
     request: Request,

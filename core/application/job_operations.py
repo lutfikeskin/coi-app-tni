@@ -665,6 +665,13 @@ class JobOperationsService:
             .one_or_none()
         )
 
+    def draft_artifact_for_job(self, job: Job) -> Artifact | None:
+        return (
+            self.session.query(Artifact)
+            .filter(Artifact.job_id == job.id, Artifact.result_slot == "review_draft")
+            .one_or_none()
+        )
+
     def list_claimable_outbox_job_uuids(
         self,
         *,

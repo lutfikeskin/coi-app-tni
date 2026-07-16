@@ -16,6 +16,7 @@ from core.application.artifact_storage_s3 import S3ArtifactStore
 from core.application.auth_workflow import AuthWorkflowService
 from core.application.backup_service import BackupService
 from core.application.coi_delivery import COIDeliveryService
+from core.application.coi_query import CoiQueryService
 from core.application.coi_workflow import COIWorkflowService
 from core.application.context import RequestContext
 from core.application.extraction_runs import ExtractionRunService
@@ -277,6 +278,13 @@ class AppRuntime:
         actor: AuditActor | None = None,
     ) -> COIWorkflowService:
         return COIWorkflowService(session=session, actor=actor)
+
+    def coi_query(
+        self,
+        session,
+        actor: AuditActor | None = None,
+    ) -> CoiQueryService:
+        return CoiQueryService(session, actor=actor)
 
     def gmail_credentials(
         self,

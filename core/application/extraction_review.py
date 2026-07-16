@@ -7,14 +7,29 @@ import json
 from typing import Any, Mapping
 
 from core.application.dto.extraction_review import (
+    ExtractionReviewCollectionEditor,
     ExtractionReviewDuplicateSummary,
     ExtractionReviewEditableField,
+    ExtractionReviewEditableRow,
     ExtractionReviewField,
     ExtractionReviewRead,
     ExtractionReviewRow,
+    ReviewCollectionOverrides,
 )
 from core.application.errors import ApplicationValidationError, FieldError
+from core.application.policy_collection_edits import (
+    COVERAGE_FIELDS,
+    COVERAGE_LIMIT_FIELDS,
+    INTEREST_FIELDS,
+    VEHICLE_FIELDS,
+    eligible_coverage_vins,
+    parse_coverage_rows,
+    parse_driver_rows,
+    parse_interest_rows,
+    parse_vehicle_rows,
+)
 from core.application.policy_review import PolicyReviewPreview
+from core.coverage_ontology import COVERAGE_REGISTRY
 
 _STRIP_PAYLOAD_KEYS = frozenset(
     {
@@ -142,6 +157,231 @@ def apply_policy_overrides(
     return merged
 
 
+def _str_cell(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "1" if value else ""
+    return str(value).strip()
+
+
+def vehicle_drafts_from_payload(items: Any) -> list[dict[str, str]]:
+    if not isinstance(items, list):
+        return []
+    drafts: list[dict[str, str]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        drafts.append({field: _str_cell(item.get(field)) for field in VEHICLE_FIELDS})
+    return drafts
+
+
+def driver_drafts_from_payload(items: Any) -> list[dict[str, str]]:
+    if not isinstance(items, list):
+        return []
+    drafts: list[dict[str, str]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        full_name = item.get("full_name") or item.get("name") or ""
+        excluded = item.get("is_excluded")
+        drafts.append(
+            {
+                "full_name": _str_cell(full_name),
+                "license_number": _str_cell(item.get("license_number")),
+                "is_excluded": "1" if excluded in {True, "1", "true", "on", "yes"} else "",
+            }
+        )
+    return drafts
+
+
+def coverage_drafts_from_payload(items: Any) -> list[dict[str, str]]:
+    if not isinstance(items, list):
+        return []
+    drafts: list[dict[str, str]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        limits = item.get("limits") if isinstance(item.get("limits"), dict) else {}
+        row = {field: "" for field in COVERAGE_FIELDS}
+        row["coverage_code"] = _str_cell(item.get("coverage_code"))
+        row["vehicle_vin"] = _str_cell(item.get("vehicle_vin"))
+        row["limit_descriptor"] = _str_cell(item.get("limit_descriptor"))
+        row["deductible"] = _str_cell(item.get("deductible"))
+        for field in COVERAGE_LIMIT_FIELDS:
+            row[field] = _str_cell(limits.get(field, item.get(field)))
+        drafts.append(row)
+    return drafts
+
+
+def interest_drafts_from_payload(items: Any) -> list[dict[str, str]]:
+    if not isinstance(items, list):
+        return []
+    drafts: list[dict[str, str]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        drafts.append({field: _str_cell(item.get(field)) for field in INTEREST_FIELDS})
+    return drafts
+
+
+def review_coverage_editor_blocker(coverages: Any) -> str | None:
+    if not isinstance(coverages, list) or not coverages:
+        return None
+    for item in coverages:
+        if not isinstance(item, dict):
+            return (
+                "Coverages in this snapshot are not ontology-editable. "
+                "Save as-extracted, then edit coverages in Database."
+            )
+        code = str(item.get("coverage_code") or "").strip()
+        if not code or code not in COVERAGE_REGISTRY:
+            return (
+                "Some coverages lack canonical ontology codes. "
+                "Save as-extracted, then edit coverages in Database."
+            )
+    return None
+
+
+def _editor_from_drafts(
+    *,
+    kind: str,
+    drafts: list[dict[str, str]],
+    errors: Mapping[int, Mapping[str, str]] | None = None,
+    collection_error: str = "",
+    blocked_reason: str = "",
+    enabled: bool = True,
+) -> ExtractionReviewCollectionEditor:
+    rows = tuple(
+        ExtractionReviewEditableRow(
+            index=index,
+            values=dict(row),
+            errors=dict((errors or {}).get(index, {})),
+        )
+        for index, row in enumerate(drafts)
+    )
+    return ExtractionReviewCollectionEditor(
+        kind=kind,
+        rows=rows,
+        collection_error=collection_error or "",
+        blocked_reason=blocked_reason or "",
+        enabled=enabled and not blocked_reason,
+    )
+
+
+def parse_review_collection_overrides(
+    items: list[tuple[str, str]],
+    *,
+    flags: Mapping[str, bool],
+) -> ReviewCollectionOverrides:
+    """Parse collection form fields using shared policy_collection_edits validators."""
+    collection_error: str | None = None
+    vehicles = None
+    drivers = None
+    coverages = None
+    interests = None
+    vehicle_drafts: list[dict[str, str]] = []
+    driver_drafts: list[dict[str, str]] = []
+    coverage_drafts: list[dict[str, str]] = []
+    interest_drafts: list[dict[str, str]] = []
+    vehicle_errors: dict[int, dict[str, str]] = {}
+    driver_errors: dict[int, dict[str, str]] = {}
+    coverage_errors: dict[int, dict[str, str]] = {}
+    interest_errors: dict[int, dict[str, str]] = {}
+
+    if flags.get("vehicles"):
+        parsed = parse_vehicle_rows(items)
+        vehicle_drafts = parsed.drafts
+        vehicles = parsed.normalized
+        vehicle_errors = parsed.errors
+        collection_error = collection_error or parsed.collection_error
+    if flags.get("drivers"):
+        parsed = parse_driver_rows(items)
+        driver_drafts = parsed.drafts
+        drivers = parsed.normalized
+        driver_errors = parsed.errors
+        collection_error = collection_error or parsed.collection_error
+    if flags.get("coverages"):
+        if vehicles is not None:
+            eligible = eligible_coverage_vins(row.get("vin") for row in vehicles)
+        else:
+            raw_vins = [
+                value
+                for key, value in items
+                if key.startswith("vehicles.") and key.endswith(".vin")
+            ]
+            eligible = eligible_coverage_vins(raw_vins)
+        parsed = parse_coverage_rows(items, eligible_vins=eligible)
+        coverage_drafts = parsed.drafts
+        coverages = parsed.normalized
+        coverage_errors = parsed.errors
+        collection_error = collection_error or parsed.collection_error
+    if flags.get("interests"):
+        parsed = parse_interest_rows(items)
+        interest_drafts = parsed.drafts
+        interests = parsed.normalized
+        interest_errors = parsed.errors
+        collection_error = collection_error or parsed.collection_error
+
+    return ReviewCollectionOverrides(
+        vehicles=vehicles,
+        drivers=drivers,
+        coverages=coverages,
+        interests=interests,
+        vehicle_drafts=vehicle_drafts,
+        driver_drafts=driver_drafts,
+        coverage_drafts=coverage_drafts,
+        interest_drafts=interest_drafts,
+        vehicle_errors=vehicle_errors,
+        driver_errors=driver_errors,
+        coverage_errors=coverage_errors,
+        interest_errors=interest_errors,
+        collection_error=collection_error,
+    )
+
+
+def apply_collection_overrides(
+    payload: Mapping[str, Any],
+    overrides: ReviewCollectionOverrides,
+) -> dict[str, Any]:
+    """Merge validated collection replacements into a deep-copied extraction payload."""
+    merged = copy.deepcopy(dict(payload))
+    if overrides.vehicles is not None:
+        merged["vehicles"] = overrides.vehicles
+    if overrides.drivers is not None:
+        merged["drivers"] = overrides.drivers
+    if overrides.coverages is not None:
+        merged["coverages"] = overrides.coverages
+    if overrides.interests is not None:
+        merged["additional_interests"] = overrides.interests
+        merged["interests"] = overrides.interests
+    return merged
+
+
+def raise_collection_validation_error(overrides: ReviewCollectionOverrides) -> None:
+    if not overrides.has_errors:
+        return
+    field_errors: list[FieldError] = []
+    if overrides.collection_error:
+        field_errors.append(FieldError("collections", overrides.collection_error))
+    for index, row_errors in overrides.vehicle_errors.items():
+        for field, message in row_errors.items():
+            field_errors.append(FieldError(f"vehicles.{index}.{field}", message))
+    for index, row_errors in overrides.driver_errors.items():
+        for field, message in row_errors.items():
+            field_errors.append(FieldError(f"drivers.{index}.{field}", message))
+    for index, row_errors in overrides.coverage_errors.items():
+        for field, message in row_errors.items():
+            field_errors.append(FieldError(f"coverages.{index}.{field}", message))
+    for index, row_errors in overrides.interest_errors.items():
+        for field, message in row_errors.items():
+            field_errors.append(FieldError(f"interests.{index}.{field}", message))
+    raise ApplicationValidationError(
+        "Correct the inventory fields before saving.",
+        field_errors=tuple(field_errors),
+    )
+
+
 def _fmt_value(value: Any) -> str:
     if value is None or value == "":
         return "—"
@@ -178,10 +418,12 @@ def _editable_policy_fields(
     data: Mapping[str, Any],
     *,
     can_edit: bool,
+    field_errors: Mapping[str, str] | None = None,
 ) -> tuple[ExtractionReviewEditableField, ...]:
     if not can_edit:
         return ()
     policy = data.get("policy") if isinstance(data.get("policy"), dict) else {}
+    errors = field_errors or {}
     rows: list[ExtractionReviewEditableField] = []
     for key, label, input_type in REVIEW_POLICY_OVERRIDE_FIELDS:
         rows.append(
@@ -190,9 +432,127 @@ def _editable_policy_fields(
                 label=label,
                 input_type=input_type,
                 value=_raw_policy_value(policy, key),
+                error=str(errors.get(key) or ""),
             )
         )
     return tuple(rows)
+
+
+def form_items_from_collection_drafts(
+    *,
+    vehicle_drafts: list[dict[str, str]] | None = None,
+    driver_drafts: list[dict[str, str]] | None = None,
+    coverage_drafts: list[dict[str, str]] | None = None,
+    interest_drafts: list[dict[str, str]] | None = None,
+) -> list[tuple[str, str]]:
+    """Rebuild form-style items from stored review-draft row maps."""
+    items: list[tuple[str, str]] = []
+    for index, row in enumerate(vehicle_drafts or []):
+        for field, value in row.items():
+            items.append((f"vehicles.{index}.{field}", str(value)))
+    for index, row in enumerate(driver_drafts or []):
+        for field, value in row.items():
+            items.append((f"drivers.{index}.{field}", str(value)))
+    for index, row in enumerate(coverage_drafts or []):
+        for field, value in row.items():
+            items.append((f"coverages.{index}.{field}", str(value)))
+    for index, row in enumerate(interest_drafts or []):
+        for field, value in row.items():
+            items.append((f"interests.{index}.{field}", str(value)))
+    return items
+
+
+def collection_overrides_from_draft_payload(
+    payload: Mapping[str, Any],
+) -> ReviewCollectionOverrides | None:
+    """Parse a stored review_draft JSON blob into collection overrides."""
+    flags_raw = payload.get("collection_flags") if isinstance(payload, Mapping) else None
+    if not isinstance(flags_raw, dict):
+        return None
+    flags = {
+        "vehicles": bool(flags_raw.get("vehicles")),
+        "drivers": bool(flags_raw.get("drivers")),
+        "coverages": bool(flags_raw.get("coverages")),
+        "interests": bool(flags_raw.get("interests")),
+    }
+    if not any(flags.values()):
+        return None
+
+    def _draft_rows(key: str) -> list[dict[str, str]]:
+        raw = payload.get(key)
+        if not isinstance(raw, list):
+            return []
+        rows: list[dict[str, str]] = []
+        for item in raw:
+            if isinstance(item, dict):
+                rows.append({str(k): "" if v is None else str(v) for k, v in item.items()})
+        return rows
+
+    items = form_items_from_collection_drafts(
+        vehicle_drafts=_draft_rows("vehicle_drafts"),
+        driver_drafts=_draft_rows("driver_drafts"),
+        coverage_drafts=_draft_rows("coverage_drafts"),
+        interest_drafts=_draft_rows("interest_drafts"),
+    )
+    return parse_review_collection_overrides(items, flags=flags)
+
+
+def merge_collection_overrides_for_save(
+    draft: ReviewCollectionOverrides | None,
+    form: ReviewCollectionOverrides | None,
+) -> ReviewCollectionOverrides | None:
+    """Merge server draft ∪ form collections; form wins when a collection is present."""
+    if form is None and draft is None:
+        return None
+    if form is None:
+        return draft
+    if draft is None:
+        return form
+    return ReviewCollectionOverrides(
+        vehicles=(
+            form.vehicles if form.vehicles is not None else draft.vehicles
+        ),
+        drivers=form.drivers if form.drivers is not None else draft.drivers,
+        coverages=(
+            form.coverages if form.coverages is not None else draft.coverages
+        ),
+        interests=(
+            form.interests if form.interests is not None else draft.interests
+        ),
+        vehicle_drafts=(
+            form.vehicle_drafts if form.vehicles is not None else draft.vehicle_drafts
+        ),
+        driver_drafts=(
+            form.driver_drafts if form.drivers is not None else draft.driver_drafts
+        ),
+        coverage_drafts=(
+            form.coverage_drafts
+            if form.coverages is not None
+            else draft.coverage_drafts
+        ),
+        interest_drafts=(
+            form.interest_drafts
+            if form.interests is not None
+            else draft.interest_drafts
+        ),
+        vehicle_errors=(
+            form.vehicle_errors if form.vehicles is not None else draft.vehicle_errors
+        ),
+        driver_errors=(
+            form.driver_errors if form.drivers is not None else draft.driver_errors
+        ),
+        coverage_errors=(
+            form.coverage_errors
+            if form.coverages is not None
+            else draft.coverage_errors
+        ),
+        interest_errors=(
+            form.interest_errors
+            if form.interests is not None
+            else draft.interest_errors
+        ),
+        collection_error=form.collection_error or draft.collection_error,
+    )
 
 
 def _confidence_map(data: dict[str, Any], policy: dict[str, Any]) -> dict[str, Any]:
@@ -368,6 +728,18 @@ def build_extraction_review_read(
     review_policy_id: int | None = None,
     save_idempotency_key: str = "",
     skip_idempotency_key: str = "",
+    draft_version: int = 0,
+    has_draft: bool = False,
+    policy_field_errors: Mapping[str, str] | None = None,
+    override_vehicle_drafts: list[dict[str, str]] | None = None,
+    override_driver_drafts: list[dict[str, str]] | None = None,
+    override_coverage_drafts: list[dict[str, str]] | None = None,
+    override_interest_drafts: list[dict[str, str]] | None = None,
+    vehicle_editor_errors: Mapping[int, Mapping[str, str]] | None = None,
+    driver_editor_errors: Mapping[int, Mapping[str, str]] | None = None,
+    coverage_editor_errors: Mapping[int, Mapping[str, str]] | None = None,
+    interest_editor_errors: Mapping[int, Mapping[str, str]] | None = None,
+    collection_editor_error: str = "",
 ) -> ExtractionReviewRead:
     disposed = bool(review_disposition)
     if not available:
@@ -388,6 +760,8 @@ def build_extraction_review_read(
             can_skip=False,
             save_idempotency_key=save_idempotency_key,
             skip_idempotency_key=skip_idempotency_key,
+            draft_version=0,
+            has_draft=False,
         )
 
     cleaned = sanitize_extraction_payload(data)
@@ -448,6 +822,72 @@ def build_extraction_review_read(
     can_skip = not disposed
     can_save = not disposed and extractable is not False
 
+    coverage_blocker = review_coverage_editor_blocker(cleaned.get("coverages")) if can_save else None
+    vehicle_drafts = (
+        override_vehicle_drafts
+        if override_vehicle_drafts is not None
+        else vehicle_drafts_from_payload(cleaned.get("vehicles"))
+    )
+    driver_drafts = (
+        override_driver_drafts
+        if override_driver_drafts is not None
+        else driver_drafts_from_payload(cleaned.get("drivers"))
+    )
+    coverage_drafts = (
+        override_coverage_drafts
+        if override_coverage_drafts is not None
+        else coverage_drafts_from_payload(cleaned.get("coverages"))
+    )
+    interest_drafts = (
+        override_interest_drafts
+        if override_interest_drafts is not None
+        else interest_drafts_from_payload(
+            cleaned.get("additional_interests") or cleaned.get("interests")
+        )
+    )
+    vehicle_editor = (
+        _editor_from_drafts(
+            kind="vehicles",
+            drafts=vehicle_drafts,
+            errors=vehicle_editor_errors,
+            collection_error=collection_editor_error,
+        )
+        if can_save
+        else None
+    )
+    driver_editor = (
+        _editor_from_drafts(
+            kind="drivers",
+            drafts=driver_drafts,
+            errors=driver_editor_errors,
+            collection_error=collection_editor_error,
+        )
+        if can_save
+        else None
+    )
+    coverage_editor = (
+        _editor_from_drafts(
+            kind="coverages",
+            drafts=coverage_drafts,
+            errors=coverage_editor_errors,
+            collection_error=collection_editor_error,
+            blocked_reason=coverage_blocker or "",
+            enabled=not bool(coverage_blocker),
+        )
+        if can_save
+        else None
+    )
+    interest_editor = (
+        _editor_from_drafts(
+            kind="interests",
+            drafts=interest_drafts,
+            errors=interest_editor_errors,
+            collection_error=collection_editor_error,
+        )
+        if can_save
+        else None
+    )
+
     return ExtractionReviewRead(
         job_uuid=job_uuid,
         available=True,
@@ -459,7 +899,11 @@ def build_extraction_review_read(
         extractable=extractable,
         classification_summary=_classification_summary(cleaned),
         policy_fields=_policy_fields(cleaned),
-        editable_policy_fields=_editable_policy_fields(cleaned, can_edit=can_save),
+        editable_policy_fields=_editable_policy_fields(
+            cleaned,
+            can_edit=can_save,
+            field_errors=policy_field_errors,
+        ),
         coverages=coverages,
         vehicles=vehicles,
         drivers=drivers,
@@ -477,4 +921,10 @@ def build_extraction_review_read(
         can_skip=can_skip,
         save_idempotency_key=save_idempotency_key,
         skip_idempotency_key=skip_idempotency_key,
+        vehicle_editor=vehicle_editor,
+        driver_editor=driver_editor,
+        coverage_editor=coverage_editor,
+        interest_editor=interest_editor,
+        draft_version=int(draft_version or 0),
+        has_draft=bool(has_draft),
     )

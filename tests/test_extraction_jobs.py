@@ -9,7 +9,7 @@ from pypdf import PdfWriter
 
 from core.application.artifact_storage import InMemoryArtifactStore
 from core.application.dto.operations import ArtifactStatus, JobStatus
-from core.application.errors import ApplicationValidationError, IdempotencyConflictError
+from core.application.errors import ApplicationValidationError, IdempotencyConflictError, StaleVersionError
 from core.application.extraction_jobs import (
     EXTRACTION_PROCESS_PDF_JOB_TYPE,
     ExtractionJobExecutor,
@@ -615,4 +615,195 @@ def test_save_review_identical_overrides_still_noop(tmp_path):
     with UnitOfWork(engine) as uow:
         assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == history_before
         assert uow.session.query(ExtractedField).filter_by(extraction_run_id=run_id).count() == 0
+
+
+def test_save_review_applies_vehicle_collection_overrides(tmp_path):
+    from core.application.dto.extraction_review import ReviewCollectionOverrides
+
+    engine = init_db(str(tmp_path / "extract-coll-ov.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="coll-ov-1")
+    _execute_with_payload(engine, store, job_uuid, _saveable_payload(policy_number="POL-COLL-1"))
+
+    collections = ReviewCollectionOverrides(
+        vehicles=[
+            {
+                "year": 2021,
+                "make": "Freightliner",
+                "model": "Cascadia",
+                "vin": "1FTFW1ET5DFC10312",
+                "gvw": 33000,
+                "type": "Truck",
+                "chassis": None,
+                "body": None,
+            }
+        ],
+        drivers=[],
+        interests=[],
+    )
+    with UnitOfWork(engine) as uow:
+        result = ExtractionJobService(uow.session, store, actor=_actor()).save_review_for_job(
+            job_uuid,
+            idempotency_key="coll-ov-save",
+            collection_overrides=collections,
+        )
+        uow.commit()
+
+    assert result.success is True
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.get(Policy, int(result.policy_id))
+        assert len(policy.vehicles) == 1
+        assert policy.vehicles[0].vin == "1FTFW1ET5DFC10312"
+        assert policy.vehicles[0].year == 2021
+
+
+def test_save_review_rejects_invalid_collection_overrides(tmp_path):
+    from core.application.dto.extraction_review import ReviewCollectionOverrides
+
+    engine = init_db(str(tmp_path / "extract-coll-bad.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="coll-bad-1")
+    _execute_with_payload(engine, store, job_uuid, _saveable_payload(policy_number="POL-COLL-BAD"))
+
+    bad = ReviewCollectionOverrides(
+        vehicles=[],
+        vehicle_errors={0: {"year": "Enter a valid model year."}},
+    )
+    with UnitOfWork(engine) as uow:
+        with pytest.raises(ApplicationValidationError, match="inventory"):
+            ExtractionJobService(uow.session, store, actor=_actor()).save_review_for_job(
+                job_uuid,
+                idempotency_key="coll-bad-save",
+                collection_overrides=bad,
+            )
+
+
+def test_review_draft_upsert_survives_reload_and_stale_version(tmp_path):
+    engine = init_db(str(tmp_path / "extract-draft.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="draft-1")
+    payload = _saveable_payload(policy_number="POL-DRAFT-1")
+    payload["vehicles"] = [{"year": 2020, "make": "Freightliner", "vin": "1" * 17}]
+    _execute_with_payload(engine, store, job_uuid, payload)
+
+    with UnitOfWork(engine) as uow:
+        service = ExtractionJobService(uow.session, store, actor=_actor())
+        first = service.upsert_review_draft(
+            job_uuid,
+            expected_draft_version=0,
+            policy_overrides={"insured_name": "Draft Name", "policy_number": "POL-DRAFT-1"},
+        )
+        assert first.draft_version == 1
+        assert first.has_draft is True
+        assert any(
+            field.name == "insured_name" and field.value == "Draft Name"
+            for field in first.editable_policy_fields
+        )
+        uow.commit()
+
+    with UnitOfWork(engine) as uow:
+        service = ExtractionJobService(uow.session, store, actor=_actor())
+        reloaded = service.get_review_for_job(job_uuid)
+        assert reloaded is not None
+        assert reloaded.draft_version == 1
+        assert any(
+            field.name == "insured_name" and field.value == "Draft Name"
+            for field in reloaded.editable_policy_fields
+        )
+        result_art = JobOperationsService(uow.session).result_artifact_for_job(
+            JobOperationsService(uow.session).get(job_uuid)
+        )
+        assert result_art is not None
+        original = store.get(result_art.storage_key)
+        assert b"Ada Lovelace" in original
+        assert b"Draft Name" not in original
+
+        with pytest.raises(StaleVersionError):
+            service.upsert_review_draft(
+                job_uuid,
+                expected_draft_version=0,
+                policy_overrides={"insured_name": "Stale"},
+            )
+
+        second = service.upsert_review_draft(
+            job_uuid,
+            expected_draft_version=1,
+            policy_overrides={"insured_name": "Draft Name Two", "policy_number": "POL-DRAFT-1"},
+        )
+        assert second.draft_version == 2
+        uow.commit()
+
+    with UnitOfWork(engine) as uow:
+        service = ExtractionJobService(uow.session, store, actor=_actor())
+        discarded = service.discard_review_draft(job_uuid)
+        assert discarded.draft_version == 0
+        assert discarded.has_draft is False
+        assert any(
+            field.name == "insured_name" and field.value == "Ada Lovelace"
+            for field in discarded.editable_policy_fields
+        )
+        uow.commit()
+
+
+def test_save_review_applies_server_draft_then_clears(tmp_path):
+    engine = init_db(str(tmp_path / "extract-draft-save.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="draft-save-1")
+    _execute_with_payload(
+        engine, store, job_uuid, _saveable_payload(policy_number="POL-DRAFT-SAVE")
+    )
+
+    with UnitOfWork(engine) as uow:
+        service = ExtractionJobService(uow.session, store, actor=_actor())
+        service.upsert_review_draft(
+            job_uuid,
+            expected_draft_version=0,
+            policy_overrides={
+                "insured_name": "From Draft",
+                "policy_number": "POL-DRAFT-SAVE",
+                "carrier_name": "Example Mutual",
+            },
+        )
+        result = service.save_review_for_job(
+            job_uuid,
+            idempotency_key="draft-save-key",
+            policy_overrides=None,
+        )
+        uow.commit()
+
+    assert result.success is True
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.get(Policy, int(result.policy_id))
+        assert policy is not None
+        assert policy.insured_name == "From Draft"
+        job = JobOperationsService(uow.session).get(job_uuid)
+        assert "review_draft_version" not in (job.result_summary_json or {})
+        assert JobOperationsService(uow.session).draft_artifact_for_job(job) is None
+        result_art = JobOperationsService(uow.session).result_artifact_for_job(job)
+        assert b"Ada Lovelace" in store.get(result_art.storage_key)
+
+
+def test_skip_review_clears_draft(tmp_path):
+    engine = init_db(str(tmp_path / "extract-draft-skip.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="draft-skip-1")
+    _execute_with_payload(
+        engine, store, job_uuid, _saveable_payload(policy_number="POL-DRAFT-SKIP")
+    )
+
+    with UnitOfWork(engine) as uow:
+        service = ExtractionJobService(uow.session, store, actor=_actor())
+        service.upsert_review_draft(
+            job_uuid,
+            expected_draft_version=0,
+            policy_overrides={"insured_name": "Will Discard"},
+        )
+        service.skip_review_for_job(job_uuid, idempotency_key="skip-draft")
+        uow.commit()
+
+    with UnitOfWork(engine) as uow:
+        job = JobOperationsService(uow.session).get(job_uuid)
+        assert job.result_summary_json["review_disposition"] == "discarded"
+        assert "review_draft_version" not in (job.result_summary_json or {})
+        assert JobOperationsService(uow.session).draft_artifact_for_job(job) is None
 

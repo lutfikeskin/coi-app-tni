@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, Form, Request
@@ -35,6 +36,7 @@ from web.security.authorization import require_http_capability
 
 router = APIRouter(tags=["bitrix"])
 templates = Jinja2Templates(directory="web/templates")
+logger = logging.getLogger(__name__)
 
 
 def _actor(context: RequestContext) -> AuditActor | None:
@@ -217,11 +219,12 @@ def bitrix_sync_now(
 
     try:
         result = run_bitrix_sync_once(runtime, runtime.engine)
-    except Exception as exc:
+    except Exception:
+        logger.exception("Bitrix sync failed")
         page = _load_page(
             request,
             context,
-            sync_notice=f"Bitrix sync failed: {exc}",
+            sync_notice="Bitrix sync failed. Try again or check server logs.",
             sync_notice_tone="error",
         )
         return _render_page(
@@ -310,12 +313,13 @@ def bitrix_fetch_preview(
                 stage_ids=stage_ids,
                 require_premium=criteria.premium_mode == "with_premium",
             )
-    except Exception as exc:
+    except Exception:
+        logger.exception("Bitrix premium preview failed")
         page = _load_page(
             request,
             context,
             criteria=criteria,
-            preview_notice=f"Bitrix premium preview failed: {exc}",
+            preview_notice="Bitrix premium preview failed. Try again or check server logs.",
             preview_notice_tone="error",
         )
         return _render_page(request, context, page, status_code=500)
@@ -437,14 +441,15 @@ def bitrix_apply_preview(
                 actor=_actor(context),
             ).apply_auto_matches(importable)
             uow.commit()
-    except Exception as exc:
+    except Exception:
+        logger.exception("Bitrix premium import failed")
         page = _load_page(
             request,
             context,
             criteria=criteria,
             status=criteria.status,
             changed_only=criteria.changed_only,
-            preview_notice=f"Bitrix premium import failed: {exc}",
+            preview_notice="Bitrix premium import failed. Try again or check server logs.",
             preview_notice_tone="error",
         )
         return _render_page(request, context, page, status_code=500)

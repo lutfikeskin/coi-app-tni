@@ -113,7 +113,7 @@ def test_shell_contains_accessible_navigation_and_logout(monkeypatch, tmp_path):
     assert "Usage" in response.text
 
 
-def test_placeholder_destination_is_guarded_and_not_a_404(monkeypatch, tmp_path):
+def test_create_coi_destination_is_migrated_shell(monkeypatch, tmp_path):
     db_path = tmp_path / "shell-placeholder.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     session = _session(init_db(str(db_path)), role="user", email="operator@example.com")
@@ -121,6 +121,21 @@ def test_placeholder_destination_is_guarded_and_not_a_404(monkeypatch, tmp_path)
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
         response = client.get("/coi/create")
+
+    assert response.status_code == 200
+    assert "Not yet migrated" not in response.text
+    assert "Certificate composition" in response.text
+    assert "Find a policy" in response.text
+
+
+def test_settings_placeholder_destination_is_guarded_and_not_a_404(monkeypatch, tmp_path):
+    db_path = tmp_path / "shell-settings-placeholder.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    session = _session(init_db(str(db_path)), role="admin", email="admin@example.com")
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        response = client.get("/admin/settings")
 
     assert response.status_code == 200
     assert "Not yet migrated" in response.text

@@ -1,0 +1,24 @@
+<section id="create-coi-workspace" class="record-section" aria-labelledby="create-coi-heading">
+  <div class="section-heading">
+    <div>
+      <p class="page-kicker">Wave 4 shell</p>
+      <h2 id="create-coi-heading">Policy and holder</h2>
+    </div>
+    <div class="button-row" role="group" aria-label="Certificate mode">
+      <a class="{% if coi.mode == 'single' %}primary-button{% else %}secondary-button{% endif %}" href="{{ coi.mode_single_href }}">Single</a>
+      <a class="{% if coi.mode == 'bulk' %}primary-button{% else %}secondary-button{% endif %}" href="{{ coi.mode_bulk_href }}">Bulk</a>
+    </div>
+  </div>
+
+  {% if coi.notice %}
+  <p class="form-notice notice-warning" role="status">{{ coi.notice }}</p>
+  {% endif %}
+
+  {% include "fragments/create_coi_policy_search.html" %}
+  {% include "fragments/create_coi_context.html" %}
+  {% include "fragments/create_coi_holders.html" %}
+
+  <p class="section-empty">
+    Generate PDF, coverage/vehicle editors, and Gmail drafts remain in Streamlit until later Wave 4 increments.
+  </p>
+</section>

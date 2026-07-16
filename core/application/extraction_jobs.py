@@ -14,6 +14,7 @@ from core.application.artifact_storage import ArtifactStore
 from core.application.dto.extraction_review import (
     TERMINAL_REVIEW_DISPOSITIONS,
     ExtractionReviewRead,
+    ReviewCollectionOverrides,
     ReviewDispositionResult,
 )
 from core.application.dto.operations import (
@@ -28,12 +29,18 @@ from core.application.errors import (
     FieldError,
     IdempotencyConflictError,
     ResourceNotFoundError,
+    StaleVersionError,
     UnsupportedMediaError,
 )
 from core.application.extraction_review import (
+    ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS,
+    apply_collection_overrides,
     apply_policy_overrides,
     build_extraction_review_read,
+    collection_overrides_from_draft_payload,
+    merge_collection_overrides_for_save,
     normalize_policy_overrides,
+    raise_collection_validation_error,
 )
 from core.application.job_operations import JobIdempotencyConflictError, JobOperationsService
 from core.application.malware_scan import (
@@ -59,7 +66,8 @@ SUPPORTED_EXTRACTION_JOB_TYPES = frozenset({EXTRACTION_PROCESS_PDF_JOB_TYPE})
 JOB_TYPE_LABELS = {
     EXTRACTION_PROCESS_PDF_JOB_TYPE: "PDF extraction",
 }
-DEFAULT_RESULT_ARTIFACT_TTL = timedelta(hours=1)
+DEFAULT_SOURCE_ARTIFACT_TTL = timedelta(hours=24)
+DEFAULT_RESULT_ARTIFACT_TTL = timedelta(hours=24)
 
 
 def extraction_request_fingerprint(payload: dict[str, object]) -> str:
@@ -195,7 +203,7 @@ class ExtractionJobService:
             byte_count=upload.byte_count,
             sha256=upload.sha256,
             created_at=now,
-            expires_at=now + timedelta(hours=24),
+            expires_at=now + DEFAULT_SOURCE_ARTIFACT_TTL,
         )
         self.session.add(artifact)
         self.session.flush()
@@ -298,19 +306,122 @@ class ExtractionJobService:
                 save_idempotency_key=save_key,
                 skip_idempotency_key=skip_key,
             )
-        preview = PolicyReviewService(self.session, actor=self.actor).preview(payload)
-        return build_extraction_review_read(
-            job_uuid=str(job.job_uuid),
+        return self._build_hydrated_review(
+            job,
+            payload=payload,
             display_filename=display_filename,
             extraction_run_id=extraction_run_id,
-            data=payload,
-            preview=preview,
-            available=True,
-            review_disposition=disposition_str,
-            review_policy_id=review_policy_id_int,
-            save_idempotency_key=save_key,
-            skip_idempotency_key=skip_key,
+            disposition_str=disposition_str,
+            review_policy_id_int=review_policy_id_int,
+            save_key=save_key,
+            skip_key=skip_key,
         )
+
+    def upsert_review_draft(
+        self,
+        job_uuid: str,
+        *,
+        expected_draft_version: int,
+        policy_overrides: Mapping[str, object] | None = None,
+        collection_overrides: ReviewCollectionOverrides | None = None,
+    ) -> ExtractionReviewRead:
+        job = self._require_succeeded_job(job_uuid)
+        summary = dict(job.result_summary_json or {})
+        if summary.get("review_disposition"):
+            raise ApplicationValidationError(
+                "Review drafts cannot be updated after the review is completed.",
+            )
+        loaded = self._load_result_payload(job)
+        if loaded is None or loaded[0] is None:
+            raise ApplicationValidationError(
+                loaded[1] if loaded else "This job has no durable review snapshot.",
+            )
+
+        current_version = int(summary.get("review_draft_version") or 0)
+        try:
+            expected = int(expected_draft_version)
+        except (TypeError, ValueError):
+            expected = -1
+        if expected != current_version:
+            raise StaleVersionError(
+                "This review draft changed after you opened it. Reload and try again.",
+            )
+
+        overrides = normalize_policy_overrides(policy_overrides)
+        prior_draft = self._load_review_draft_payload(job) or {}
+        if policy_overrides is None and isinstance(prior_draft.get("policy_overrides"), dict):
+            overrides = normalize_policy_overrides(prior_draft.get("policy_overrides") or {})
+
+        flags = {
+            "vehicles": False,
+            "drivers": False,
+            "coverages": False,
+            "interests": False,
+        }
+        vehicle_drafts: list[dict[str, str]] = []
+        driver_drafts: list[dict[str, str]] = []
+        coverage_drafts: list[dict[str, str]] = []
+        interest_drafts: list[dict[str, str]] = []
+        has_collection_update = False
+        if collection_overrides is not None:
+            if collection_overrides.vehicles is not None:
+                has_collection_update = True
+                flags["vehicles"] = True
+                vehicle_drafts = list(collection_overrides.vehicle_drafts)
+            if collection_overrides.drivers is not None:
+                has_collection_update = True
+                flags["drivers"] = True
+                driver_drafts = list(collection_overrides.driver_drafts)
+            if collection_overrides.coverages is not None:
+                has_collection_update = True
+                flags["coverages"] = True
+                coverage_drafts = list(collection_overrides.coverage_drafts)
+            if collection_overrides.interests is not None:
+                has_collection_update = True
+                flags["interests"] = True
+                interest_drafts = list(collection_overrides.interest_drafts)
+
+        if not has_collection_update and prior_draft:
+            prior_flags = prior_draft.get("collection_flags")
+            if isinstance(prior_flags, dict):
+                flags = {
+                    "vehicles": bool(prior_flags.get("vehicles")),
+                    "drivers": bool(prior_flags.get("drivers")),
+                    "coverages": bool(prior_flags.get("coverages")),
+                    "interests": bool(prior_flags.get("interests")),
+                }
+            vehicle_drafts = list(prior_draft.get("vehicle_drafts") or [])
+            driver_drafts = list(prior_draft.get("driver_drafts") or [])
+            coverage_drafts = list(prior_draft.get("coverage_drafts") or [])
+            interest_drafts = list(prior_draft.get("interest_drafts") or [])
+
+        draft_payload = {
+            "policy_overrides": overrides,
+            "collection_flags": flags,
+            "vehicle_drafts": vehicle_drafts,
+            "driver_drafts": driver_drafts,
+            "coverage_drafts": coverage_drafts,
+            "interest_drafts": interest_drafts,
+        }
+        new_version = current_version + 1
+        self._write_review_draft_artifact(job, draft_payload, version=new_version)
+        review = self.get_review_for_job(job_uuid)
+        if review is None:
+            raise ResourceNotFoundError("Extraction job was not found.")
+        return review
+
+    def discard_review_draft(self, job_uuid: str) -> ExtractionReviewRead:
+        job = self._require_succeeded_job(job_uuid)
+        summary = dict(job.result_summary_json or {})
+        if summary.get("review_disposition"):
+            raise ApplicationValidationError(
+                "Review drafts cannot be discarded after the review is completed.",
+            )
+        self._clear_review_draft(job)
+        review = self.get_review_for_job(job_uuid)
+        if review is None:
+            raise ResourceNotFoundError("Extraction job was not found.")
+        return review
 
     def save_review_for_job(
         self,
@@ -318,6 +429,7 @@ class ExtractionJobService:
         *,
         idempotency_key: str,
         policy_overrides: Mapping[str, object] | None = None,
+        collection_overrides: ReviewCollectionOverrides | None = None,
     ) -> ReviewDispositionResult:
         key = self._require_idempotency_key(idempotency_key)
         job = self._require_succeeded_job(job_uuid)
@@ -338,8 +450,37 @@ class ExtractionJobService:
             )
         artifact = self._inject_run_identity(job, artifact)
         original = copy.deepcopy(artifact)
-        overrides = normalize_policy_overrides(policy_overrides)
-        reviewed = apply_policy_overrides(artifact, overrides) if overrides else copy.deepcopy(artifact)
+
+        draft = self._load_review_draft_payload(job)
+        merged_policy: dict[str, str] = {}
+        if draft is not None:
+            draft_policy = draft.get("policy_overrides")
+            if isinstance(draft_policy, dict):
+                merged_policy.update(
+                    normalize_policy_overrides(
+                        {str(k): v for k, v in draft_policy.items()}
+                    )
+                )
+        form_policy = normalize_policy_overrides(policy_overrides)
+        merged_policy.update(form_policy)
+
+        draft_collections = (
+            collection_overrides_from_draft_payload(draft) if draft is not None else None
+        )
+        merged_collections = merge_collection_overrides_for_save(
+            draft_collections,
+            collection_overrides,
+        )
+
+        reviewed = (
+            apply_policy_overrides(artifact, merged_policy)
+            if merged_policy
+            else copy.deepcopy(artifact)
+        )
+        if merged_collections is not None:
+            if merged_collections.has_errors:
+                raise_collection_validation_error(merged_collections)
+            reviewed = apply_collection_overrides(reviewed, merged_collections)
         review = PolicyReviewService(self.session, actor=self.actor)
         preview = review.preview(reviewed)
         result = review.save_reviewed(
@@ -475,6 +616,167 @@ class ExtractionJobService:
             "This extraction review was already completed with a different action or key.",
         )
 
+    def _build_hydrated_review(
+        self,
+        job: Job,
+        *,
+        payload: dict,
+        display_filename: str,
+        extraction_run_id: int | None,
+        disposition_str: str | None,
+        review_policy_id_int: int | None,
+        save_key: str,
+        skip_key: str,
+        policy_field_errors: Mapping[str, str] | None = None,
+        submitted_collections: ReviewCollectionOverrides | None = None,
+        skip_server_draft: bool = False,
+    ) -> ExtractionReviewRead:
+        summary = dict(job.result_summary_json or {})
+        draft = (
+            None
+            if disposition_str or skip_server_draft
+            else self._load_review_draft_payload(job)
+        )
+        draft_version = 0
+        has_draft = False
+        try:
+            draft_version = int(summary.get("review_draft_version") or 0)
+        except (TypeError, ValueError):
+            draft_version = 0
+        if skip_server_draft:
+            has_draft = draft_version > 0
+        hydrated = payload
+        override_vehicle_drafts = None
+        override_driver_drafts = None
+        override_coverage_drafts = None
+        override_interest_drafts = None
+        vehicle_editor_errors = None
+        driver_editor_errors = None
+        coverage_editor_errors = None
+        interest_editor_errors = None
+        collection_editor_error = ""
+
+        if draft is not None:
+            has_draft = draft_version > 0
+            draft_policy = draft.get("policy_overrides")
+            if isinstance(draft_policy, dict) and draft_policy:
+                hydrated = apply_policy_overrides(
+                    payload,
+                    normalize_policy_overrides(
+                        {str(k): v for k, v in draft_policy.items()}
+                    ),
+                )
+            flags = draft.get("collection_flags") if isinstance(draft.get("collection_flags"), dict) else {}
+            if flags.get("vehicles"):
+                override_vehicle_drafts = list(draft.get("vehicle_drafts") or [])
+            if flags.get("drivers"):
+                override_driver_drafts = list(draft.get("driver_drafts") or [])
+            if flags.get("coverages"):
+                override_coverage_drafts = list(draft.get("coverage_drafts") or [])
+            if flags.get("interests"):
+                override_interest_drafts = list(draft.get("interest_drafts") or [])
+        elif not skip_server_draft:
+            draft_version = 0
+            has_draft = False
+
+        if submitted_collections is not None:
+            if submitted_collections.vehicles is not None:
+                override_vehicle_drafts = list(submitted_collections.vehicle_drafts)
+                vehicle_editor_errors = submitted_collections.vehicle_errors
+            if submitted_collections.drivers is not None:
+                override_driver_drafts = list(submitted_collections.driver_drafts)
+                driver_editor_errors = submitted_collections.driver_errors
+            if submitted_collections.coverages is not None:
+                override_coverage_drafts = list(submitted_collections.coverage_drafts)
+                coverage_editor_errors = submitted_collections.coverage_errors
+            if submitted_collections.interests is not None:
+                override_interest_drafts = list(submitted_collections.interest_drafts)
+                interest_editor_errors = submitted_collections.interest_errors
+            collection_editor_error = submitted_collections.collection_error or ""
+
+        preview = PolicyReviewService(self.session, actor=self.actor).preview(hydrated)
+        return build_extraction_review_read(
+            job_uuid=str(job.job_uuid),
+            display_filename=display_filename,
+            extraction_run_id=extraction_run_id,
+            data=hydrated,
+            preview=preview,
+            available=True,
+            review_disposition=disposition_str,
+            review_policy_id=review_policy_id_int,
+            save_idempotency_key=save_key,
+            skip_idempotency_key=skip_key,
+            draft_version=draft_version,
+            has_draft=has_draft,
+            policy_field_errors=policy_field_errors,
+            override_vehicle_drafts=override_vehicle_drafts,
+            override_driver_drafts=override_driver_drafts,
+            override_coverage_drafts=override_coverage_drafts,
+            override_interest_drafts=override_interest_drafts,
+            vehicle_editor_errors=vehicle_editor_errors,
+            driver_editor_errors=driver_editor_errors,
+            coverage_editor_errors=coverage_editor_errors,
+            interest_editor_errors=interest_editor_errors,
+            collection_editor_error=collection_editor_error,
+        )
+
+    def build_review_with_submitted_values(
+        self,
+        job_uuid: str,
+        *,
+        policy_overrides: Mapping[str, object] | None = None,
+        collection_overrides: ReviewCollectionOverrides | None = None,
+        policy_field_errors: Mapping[str, str] | None = None,
+    ) -> ExtractionReviewRead | None:
+        """Rebuild review UI preserving submitted values (409/422 paths)."""
+        job = self._visible_extraction_job(job_uuid)
+        if job is None:
+            return None
+        source = self.operations.source_artifact_for_job(job)
+        display_filename = str(
+            (job.request_json or {}).get("display_filename")
+            or (source.filename if source is not None else "document.pdf")
+        )
+        summary = dict(job.result_summary_json or {})
+        run_id_raw = summary.get("extraction_run_id")
+        extraction_run_id = int(run_id_raw) if run_id_raw is not None else None
+        disposition = summary.get("review_disposition")
+        disposition_str = str(disposition) if disposition else None
+        review_policy_id = summary.get("policy_id")
+        try:
+            review_policy_id_int = (
+                int(review_policy_id) if review_policy_id is not None else None
+            )
+        except (TypeError, ValueError):
+            review_policy_id_int = None
+        loaded = self._load_result_payload(job)
+        if loaded is None or loaded[0] is None:
+            return self.get_review_for_job(job_uuid)
+        payload = dict(loaded[0])
+        try:
+            form_policy = normalize_policy_overrides(policy_overrides)
+        except ApplicationValidationError:
+            form_policy = {
+                str(k): "" if v is None else str(v)
+                for k, v in (policy_overrides or {}).items()
+                if str(k) in ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS
+            }
+        if form_policy:
+            payload = apply_policy_overrides(payload, form_policy)
+        return self._build_hydrated_review(
+            job,
+            payload=payload,
+            display_filename=display_filename,
+            extraction_run_id=extraction_run_id,
+            disposition_str=disposition_str,
+            review_policy_id_int=review_policy_id_int,
+            save_key=str(uuid4()),
+            skip_key=str(uuid4()),
+            policy_field_errors=policy_field_errors,
+            submitted_collections=collection_overrides,
+            skip_server_draft=True,
+        )
+
     def _load_result_payload(
         self, job: Job
     ) -> tuple[dict | None, str | None] | None:
@@ -492,6 +794,103 @@ class ExtractionJobService:
         if not isinstance(payload, dict):
             return (None, "The review snapshot is invalid. Re-upload the PDF.")
         return (payload, None)
+
+    def _load_review_draft_payload(self, job: Job) -> dict | None:
+        artifact = self.operations.draft_artifact_for_job(job)
+        if artifact is None or artifact.status != ArtifactStatus.READY.value:
+            return None
+        if artifact.expires_at is not None and artifact.expires_at <= datetime.utcnow():
+            return None
+        try:
+            raw = self.artifact_store.get(str(artifact.storage_key))
+            payload = json.loads(raw.decode("utf-8"))
+        except Exception:
+            return None
+        if not isinstance(payload, dict):
+            return None
+        return payload
+
+    def _write_review_draft_artifact(
+        self,
+        job: Job,
+        draft_payload: dict,
+        *,
+        version: int,
+    ) -> None:
+        now = datetime.utcnow()
+        body = json.dumps(draft_payload, ensure_ascii=True, default=str).encode("utf-8")
+        storage_key = f"extractions/{job.job_uuid}/review_draft_v{int(version)}.json"
+        stored = self.artifact_store.put(
+            storage_key,
+            body,
+            content_type="application/json",
+        )
+        expires_at = now + DEFAULT_RESULT_ARTIFACT_TTL
+        existing = self.operations.draft_artifact_for_job(job)
+        previous_key = str(existing.storage_key) if existing is not None else None
+        if existing is None:
+            artifact_uuid = str(uuid4())
+            self.operations.attach_ready_artifact(
+                job,
+                artifact_uuid=artifact_uuid,
+                storage_backend=getattr(self.artifact_store, "backend_name", "memory"),
+                storage_key=storage_key,
+                filename="extraction_review_draft.json",
+                content_type="application/json",
+                byte_count=stored.size_bytes,
+                sha256=stored.checksum_sha256,
+                expires_at=expires_at,
+                kind="extraction_review_draft",
+                purpose=ArtifactPurpose.PROCESSING,
+                result_slot="review_draft",
+            )
+            summary_artifact_uuid = artifact_uuid
+        else:
+            existing.status = ArtifactStatus.READY.value
+            existing.storage_backend = getattr(
+                self.artifact_store, "backend_name", existing.storage_backend
+            )
+            existing.storage_key = storage_key
+            existing.filename = "extraction_review_draft.json"
+            existing.content_type = "application/json"
+            existing.byte_count = stored.size_bytes
+            existing.sha256 = stored.checksum_sha256
+            existing.ready_at = now
+            existing.expires_at = expires_at
+            existing.deleted_at = None
+            existing.delete_error_code = None
+            existing.kind = "extraction_review_draft"
+            self.session.flush()
+            summary_artifact_uuid = str(existing.artifact_uuid)
+
+        if previous_key and previous_key != storage_key:
+            try:
+                self.artifact_store.delete(previous_key)
+            except Exception:
+                pass
+
+        summary = dict(job.result_summary_json or {})
+        summary["review_draft_version"] = int(version)
+        summary["review_draft_updated_at"] = now.isoformat(timespec="seconds") + "Z"
+        summary["review_draft_artifact_uuid"] = summary_artifact_uuid
+        job.result_summary_json = summary
+        self.session.flush()
+
+    def _clear_review_draft(self, job: Job) -> None:
+        artifact = self.operations.draft_artifact_for_job(job)
+        if artifact is not None:
+            try:
+                self.artifact_store.delete(str(artifact.storage_key))
+            except Exception:
+                pass
+            self.session.delete(artifact)
+            self.session.flush()
+        summary = dict(job.result_summary_json or {})
+        summary.pop("review_draft_version", None)
+        summary.pop("review_draft_updated_at", None)
+        summary.pop("review_draft_artifact_uuid", None)
+        job.result_summary_json = summary
+        self.session.flush()
 
     def _inject_run_identity(self, job: Job, payload: dict) -> dict:
         enriched = dict(payload)
@@ -548,6 +947,7 @@ class ExtractionJobService:
         policy_id: int | None,
         message: str,
     ) -> None:
+        self._clear_review_draft(job)
         summary = dict(job.result_summary_json or {})
         summary["review_disposition"] = disposition
         summary["review_idempotency_key"] = idempotency_key

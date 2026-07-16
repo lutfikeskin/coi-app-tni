@@ -1,0 +1,25 @@
+{% if coi.search_query %}
+  {% if coi.search_results %}
+  <ul class="lookup-results" aria-live="polite">
+    {% for policy in coi.search_results %}
+    <li>
+      <div>
+        <strong>{{ policy.policy_number }}</strong>
+        <span>{{ policy.insured_name }} · {{ policy.carrier }} · {{ policy.status }}</span>
+      </div>
+      <form method="post" action="{{ policy.select_action }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="hidden" name="policy_id" value="{{ policy.policy_id }}">
+        {% if coi.selected_holder_name %}
+        <input type="hidden" name="holder" value="{{ coi.selected_holder_name }}">
+        {% endif %}
+        <input type="hidden" name="mode" value="{{ coi.mode }}">
+        <button type="submit" class="secondary-button">Select</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="section-empty" aria-live="polite">No policies match “{{ coi.search_query }}”.</p>
+  {% endif %}
+{% endif %}

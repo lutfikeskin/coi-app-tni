@@ -845,3 +845,70 @@ Docs-only; no code behavior change. Deterministic suite not re-run for this incr
 
 1. Wave 3 Increment 6: collection editors (vehicles/drivers/coverages/interests) **or** durable server draft if refresh survival is prioritized first.
 2. Compose soak when Docker is available.
+
+## 2026-07-15 — Wave 3 Increment 6 (harden boundaries + collection editors)
+
+**Branch:** `feat/htmx-jinja-migration`
+
+### Completed
+
+1. Extracted vehicle/driver/coverage/interest parse+validate from `web/routes/database.py` into `core/application/policy_collection_edits.py`; Database routes/presenters call application helpers only.
+2. Audit hardening: Bitrix POST handlers no longer embed `{exc}` in HTML; review `extraction_result` TTL aligned to 24h with source PDF; audit CSV export sets `Cache-Control: private, no-store`; middleware reads `_csrf` from multipart bodies.
+3. Minimal-JS allowlist amended (add/remove row cloning + multipart upload error handling without navigating to POST-only URLs).
+4. Job review inventory editors (vehicles/drivers/interests always when `can_save`; coverages when ontology codes present) merge through `save_review_for_job(..., collection_overrides=)`; durable artifact stays original for provenance.
+
+### Verification
+
+`pytest tests/test_policy_collection_edits.py tests/test_extraction_jobs.py tests/test_web_process_policies.py tests/test_web_bitrix.py tests/test_web_audit.py tests/test_web_database.py -q` — 93 passed.
+
+### Still deferred
+
+- Durable owner-scoped review drafts, relationships/endorsement/manual entry, PDF.js, multi-file, cancel/retry
+- Security follow-up: login throttle, OIDC fail-closed, HTTP IDOR route test, disposition race fencing
+- Cutover gates: Docker/MinIO soak, shared Postgres dual-stack soak, Playwright/a11y evidence, feature-flag rollback pack
+- PC-03 / FC-03 remain Approved (collection edit progressed; full FC-03 not Implemented)
+
+### Resume next
+
+1. Durable review drafts **or** Wave 4 Create COI (customer-identity write pattern — do not put insurance rules in routes).
+
+## 2026-07-15 — Wave 3 Increment 7 (durable review drafts)
+
+### Done
+- Owner-scoped review drafts stored as job Artifact `result_slot=review_draft` (`kind=extraction_review_draft`); pointers on `result_summary_json` (`review_draft_version`, `review_draft_updated_at`, `review_draft_artifact_uuid`)
+- `upsert_review_draft` / `discard_review_draft` / GET hydrate; optimistic `expected_draft_version` → **409** with preserved values; TTL matches 24h result artifacts
+- Confirm & Save / Discard clear draft; save merges **server draft ∪ form** (form wins); `extraction_result` artifact remains original for provenance
+- Routes `POST .../review/draft` and `.../review/draft/discard`; HTMX autosave + dirty-leave baseline after draft swap in `app.js`
+- Focused tests: `tests/test_extraction_jobs.py`, `tests/test_web_process_policies.py` (36 passed)
+
+### Still deferred
+- Relationships / endorsement / manual entry, PDF.js, multi-file, cancel/retry
+- Login throttle / OIDC fail-closed / HTTP IDOR / disposition race (security follow-up)
+- Docker/MinIO/Postgres soak
+
+### Contract status
+- PC-03 / FC-03 remain Approved (durable drafts progressed; relationships/PDF.js keep full FC-03 not Implemented)
+
+### Next
+1. Wave 4 Create COI (customer-identity write pattern — do not put insurance rules in routes), **or** security follow-up pack, **or** remaining Wave 3 polish (PDF.js / relationships).
+2. Compose soak when Docker is available.
+3. Security follow-up items above before multi-worker cutover.
+
+## 2026-07-15 — Wave 4 Increment 1 (Create COI policy + holder shell)
+
+### Done
+- `/coi/create` moved off migration placeholder into `web/routes/coi.py` (`Capability.COI_COMPOSE`)
+- `CoiQueryService` + DTOs: policy search, `policy_id` deep-link context via `build_generation_payload`, holder library list/select, single/bulk mode as URL state
+- Presenter/templates: search HTMX fragment, policy context, holders; CSRF on select POSTs
+- Tests: `tests/test_web_coi.py`; shell placeholder expectation updated (settings remains placeholder)
+
+### Still deferred
+- PDF generate/preview/download/ZIP, coverage/vehicle/operations editors, Gmail drafts, durable composition drafts/jobs
+- Wave 3 relationships/PDF.js; security follow-up pack; Docker/Postgres soak
+
+### Contract status
+- PC-05 / FC-04 remain Approved (selection shell progressed; generate/delivery not Implemented)
+
+### Next
+1. Wave 4 Increment 2: validate + generate PDF preview/download (authorized artifacts), **or** security follow-up pack.
+2. Compose soak when Docker is available.

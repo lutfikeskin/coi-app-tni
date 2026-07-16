@@ -8,7 +8,9 @@
 | Roles | Operator, admin |
 | Migration wave | 4 |
 | Status | Approved |
-| Backend sources | `views/create_coi.py`, `views/coi/*`, `core/application/coi_workflow.py`, `core/application/coi_delivery.py` |
+| Backend sources | `views/create_coi.py`, `views/coi/*`, `core/application/coi_workflow.py`, `core/application/coi_delivery.py`, `core/application/coi_query.py`, `web/routes/coi.py` |
+
+> **Progress note (2026-07-15):** Wave 4 Increment 1 replaced the `/coi/create` placeholder with policy search, `policy_id` deep-link context, and holder library selection (`Capability.COI_COMPOSE`). PDF generation, coverage editors, and Gmail drafts remain Streamlit; status remains Approved (not Implemented).
 
 ## Goal and boundaries
 
