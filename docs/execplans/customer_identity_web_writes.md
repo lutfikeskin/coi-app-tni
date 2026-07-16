@@ -2,7 +2,7 @@
 
 This ExecPlan is a living document. The sections `Progress`, `Surprises & Discoveries`, `Decision Log`, and `Outcomes & Retrospective` must be kept current as work proceeds. Maintain this document in accordance with [`.agent/PLANS.md`](.agent/PLANS.md).
 
-Related migration context lives in [`docs/execplans/htmx_jinja_migration.md`](htmx_jinja_migration.md) Milestone 4. Do not implement Bitrix web surfaces in this plan; Bitrix remains blocked until identity write commands exist and pass their tests.
+Related migration context lives in [`docs/execplans/htmx_jinja_migration.md`](htmx_jinja_migration.md) Milestone 4. Bitrix web surfaces are out of scope for this plan (they landed separately after identity commands existed).
 
 ## Purpose / Big Picture
 
@@ -10,7 +10,7 @@ Today an operator can repair a customer's personal name and add alternate busine
 
 The FastAPI, Jinja, and HTMX migration already shows customers as read-only pages. Before the web app accepts the same edits, this repository must define how two operators editing the same customer at once are handled, which table is the source of truth for those edits, and which application commands perform them. Without that design, copying Streamlit's pattern (mutate the ORM object in a view and commit) would create lost updates and skip audit rules that the migration already requires for policy edits.
 
-After this design plan is complete, a later implementation increment can add a version column on customers, application commands with expected-version checks, audited outcomes, and finally HTMX forms on customer detail. Operators will then repair names and add alternate entities on the web with the same conflict behavior they already see when editing policies (a clear conflict when someone else saved first).
+**Status (2026-07-15):** Design, `customers.version`, IdentityService commands, and conflict-safe web forms are implemented. Streamlit still mutates ORM without expected-version checks. See Outcomes.
 
 ## Progress
 
@@ -18,17 +18,17 @@ After this design plan is complete, a later implementation increment can add a v
 - [x] (2026-07-15) Locked aggregate-root, versioning, Party/Account sync, command shapes, HTTP/audit/test expectations in this Decision Log.
 - [x] (2026-07-15) Documented post-command ownership and orphan / missing Party bridge rules for implementers.
 - [x] (2026-07-15) Added `customers.version` via Alembic `k7f8g9h0i1j2`, SQLAlchemy `version_id_col` on `Customer`, and SQLite `init_db` compatibility matching Policy.
-- [x] (2026-07-15) Implemented application commands `repair_customer_personal_name` and `add_customer_alternate_entity` with expected-version checks, validation, and audit events (`customer.personal_name_repaired`, `customer.alternate_entity_added`). Streamlit Database Customers still uses ORM-in-view commits; web forms will call these commands.
-- [x] (2026-07-15) Exposed `version` on `CustomerDetail` DTOs for future expected-version forms.
+- [x] (2026-07-15) Implemented application commands `repair_customer_personal_name` and `add_customer_alternate_entity` with expected-version checks, validation, and audit events (`customer.personal_name_repaired`, `customer.alternate_entity_added`). Streamlit Database Customers still uses ORM-in-view commits; web forms call these commands.
+- [x] (2026-07-15) Exposed `version` on `CustomerDetail` DTOs for expected-version forms.
 - [x] (2026-07-15) Added unit coverage for happy path, blank/invalid input, stale version, and missing customer. Opt-in Postgres contention coverage remains a follow-up; SQLite stale-version unit tests are the current gate.
 - [x] (2026-07-15) Exposed conflict-safe web forms on customer detail (CSRF, `POLICY_WRITE`, expected_version, 409/422) with HTMX fragment and full-page parity via `POST /database/customers/{id}/personal-name` and `/entities`.
 - [x] (2026-07-15) Added web tests for repair/entity happy paths, stale version, validation, missing customer, and anonymous denial. Postgres contention coverage remains a follow-up.
-- [ ] Only after commands exist: Bitrix web preview/apply/sync surfaces (separate work; not this ExecPlan's product scope).
+- [x] (2026-07-15) Bitrix web preview/apply/sync landed outside this ExecPlan after identity commands existed (see `htmx_jinja_migration.md`).
 
 ## Surprises & Discoveries
 
-- Observation: `Customer` has no integer version column, while `Policy` already uses SQLAlchemy optimistic concurrency via `version` and `__mapper_args__` with `version_id_col`.
-  Evidence: `core/database.py` `Customer` versus `Policy` mapper args.
+- Observation: At plan start, `Customer` had no integer version column, while `Policy` already used SQLAlchemy optimistic concurrency via `version` and `__mapper_args__` with `version_id_col`.
+  Evidence: `core/database.py` `Customer` versus `Policy` mapper args. **Resolved 2026-07-15:** Alembic `k7f8g9h0i1j2` added `customers.version`.
 
 - Observation: Streamlit customer identity writes commit inside the view after mutating `Customer` fields or calling `IdentityService.add_customer_entity`, with no expected-version form field and no identity-change audit event comparable to policy edit audits.
   Evidence: `views/database_page.py` real-name Update button and Add entity button paths.
@@ -77,7 +77,7 @@ After this design plan is complete, a later implementation increment can add a v
 
 ## Outcomes & Retrospective
 
-As of 2026-07-15 Increment 3, operators can repair personal names and add alternate entities on the web customer detail page with the same conflict pattern as policy edits. Streamlit still commits identity edits in-view. Bitrix web remains the next Wave 2 surface. Milestone 3 report-job code may still be uncommitted separately.
+As of 2026-07-15 Increment 3, operators can repair personal names and add alternate entities on the web customer detail page with the same conflict pattern as policy edits. Streamlit still commits identity edits in-view without `expected_version`. Bitrix web Increments 1–2 and Milestone 3 report-job scaffolding landed separately on the same branch; this ExecPlan’s product scope is complete aside from optional Postgres contention follow-up.
 
 ## Context and Orientation
 
@@ -91,17 +91,17 @@ Policy optimistic concurrency reference: `Policy.version` and mapper `version_id
 
 ## Plan of Work
 
-### Milestone A: Schema and application commands (next coding increment)
+### Milestone A: Schema and application commands — done 2026-07-15
 
-Add a new Alembic revision only (existing migration files are immutable). Add `Customer.version` with default 1, SQLite bootstrap guard in `init_db` analogous to policies, and update stamp/enterprise table notes if required by existing scripts. Implement the two commands on an application service owned by `AppRuntime` (extend `IdentityService` or a thin `CustomerIdentityWriteService` that uses IdentityService helpers—prefer extending IdentityService to avoid a second facade). Each command loads the customer, compares `expected_version`, applies the Streamlit-equivalent field changes, bumps version via SQLAlchemy versioning, records audit, and leaves commit to the caller's unit of work. Prove with unit tests before any HTTP work.
+Alembic `k7f8g9h0i1j2` added `customers.version`; IdentityService commands `repair_customer_personal_name` / `add_customer_alternate_entity` enforce `expected_version`, audit, and UoW-owned commit. Unit tests cover happy path, validation, stale version, and missing customer.
 
-### Milestone B: Web forms
+### Milestone B: Web forms — done 2026-07-15
 
-Add POST routes on the customer detail surface with CSRF and an appropriate capability (reuse the capability already used for customer reads unless a dedicated write capability already exists; do not invent route-local role checks). Present expected_version from the read DTO. On 409, re-render the detail with a conflict message and fresh version. Do not put insurance or identity rules in Jinja or first-party JavaScript beyond existing HTMX CSRF headers.
+Customer detail POST routes (`/personal-name`, `/entities`) with CSRF, `POLICY_WRITE`, expected_version, and 409/422 HTMX/full-page parity. No identity rules in Jinja or first-party JavaScript beyond HTMX CSRF headers.
 
-### Milestone C: Bitrix (explicitly later)
+### Milestone C: Bitrix (out of scope; landed separately)
 
-Bitrix web preview/apply/sync is not part of this ExecPlan's deliverable. It may start only after Milestone A commands exist and the HTMX migration ExecPlan's Wave 2 Bitrix bullet is unblocked.
+Bitrix web preview/apply/sync was never this ExecPlan’s deliverable. It landed on the HTMX migration ExecPlan after Milestone A commands existed (Increments 1–2 on `/admin/bitrix-premiums`).
 
 ## Sync rules after a successful command
 

@@ -46,8 +46,8 @@ After the migration, an approved operator can use the web application for the sa
 - [x] (2026-07-15) Wave 4 Increment 1: Create COI shell on `/coi/create` — policy search/`policy_id` deep link, policy COI context via `CoiQueryService` + `build_generation_payload`, holder library select, single/bulk mode URL state; PDF/Gmail/coverage editors remain Streamlit / later increments.
 - [x] (2026-07-15) Wave 4 Increment 2: validate + single-PDF generate on `/coi/create` into short-lived `coi.generate_pdf` Job + private artifact; job page with inline preview + authorized download (`Capability.COI_COMPOSE`, CSRF, idempotency); bulk ZIP / coverage editors / Gmail / PDF.js remain Streamlit / later increments.
 - [ ] Complete the remaining Milestone 3 production gates: live MinIO/S3 recovery exercises and PostgreSQL soak before enabling asynchronous reports outside development mode.
-- [ ] Complete Wave 3 Process Policies extraction/upload/review/save without weakening the active extraction hardening ExecPlans or protected accuracy gates.
-- [ ] Complete Wave 4 Create COI compose/preview/delivery and Gmail draft workflows using durable operations and authorized artifact access.
+- [ ] Finish remaining Wave 3 Process Policies work (relationships/endorsement/manual entry, PDF.js, multi-file batch, extraction job cancel/retry) without weakening extraction hardening ExecPlans or protected accuracy gates. Increments 1–7 already cover history, upload/job, review editors, save/skip, and durable drafts.
+- [ ] Finish remaining Wave 4 Create COI work (coverage/vehicle/operations editors, bulk ZIP, Gmail prepare/confirm/reconcile) using durable operations and authorized artifact access. Increments 1–2 already cover policy/holder shell and single-PDF Job artifacts.
 - [ ] Complete Wave 5 administration, backup/restore, retention, job/artifact operations, production cutover evidence, and eventual Streamlit retirement.
 
 ## Surprises & Discoveries
@@ -56,10 +56,10 @@ After the migration, an approved operator can use the web application for the sa
   Evidence: `docs/execplans/README.md` reserves the directory for active plans; the active files govern database, extraction, Bitrix, and hardening work rather than the HTMX migration.
 
 - Observation: The existing Streamlit customer identity writes directly mutate ORM state and commit without aggregate versioning or identity-change audit events.
-  Evidence: `views/database_page.py` performs real-name repair and alternate-entity insertion directly; `Customer` has no integer version column. The web customer milestone was therefore kept read-only.
+  Evidence: `views/database_page.py` performs real-name repair and alternate-entity insertion directly. **Resolved 2026-07-15 for web:** `customers.version` (Alembic `k7f8g9h0i1j2`) + IdentityService commands + conflict-safe customer detail forms; Streamlit still ORM-in-view without version checks.
 
-- Observation: The complete Reports page contract assumes durable jobs and private expiring artifacts, but the repository currently has only job/artifact DTO contracts, not the production job/outbox/worker/storage implementation.
-  Evidence: `core/application/dto/operations.py` defines snapshots/descriptors; `docs/WEB_ARCHITECTURE.md` describes future durable job and artifact infrastructure. No active Job repository, report worker, object-store adapter, or authorized artifact-content route exists.
+- Observation: The complete Reports page contract assumes durable jobs and private expiring artifacts, but early migration work had only DTO contracts.
+  Evidence: **Resolved 2026-07-14–15 for development path:** `Job`/`JobOutbox`/`Artifact`, FS/S3 stores, Celery UUID dispatch, beat reconcile/cleanup, and flag-gated report jobs. Live MinIO/Postgres soak and production async enablement remain open.
 
 - Observation: Policy deletion previously hid transaction, concurrency, progressive-enhancement, and operational-record edge cases.
   Evidence: Review found raw `StaleDataError`, bare fragments for non-HTMX failures, discarded cleanup results, inaccurate operational-record wording, and partial Streamlit bulk deletion. The corrected focused and full suites pass.

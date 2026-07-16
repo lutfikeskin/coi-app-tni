@@ -143,7 +143,7 @@ Commercial and personal insureds are bridged from the legacy `customers` table i
 
 Legacy `customers.party_id` and `customers.account_id` bridge to the new model. `policies.account_id` links policies to accounts. `IdentityService` (`core/application/identity_service.py`) dual-writes on extraction save via `policy_persistence._sync_identity_bridge()`.
 
-`customers.version` provides optimistic concurrency for web identity writes (personal-name repair and alternate-entity add), matching the `policies.version` pattern. Application commands are `IdentityService.repair_customer_personal_name` and `IdentityService.add_customer_alternate_entity`; Streamlit Database Customers still mutate ORM directly until web forms land.
+`customers.version` provides optimistic concurrency for web identity writes (personal-name repair and alternate-entity add), matching the `policies.version` pattern. Application commands are `IdentityService.repair_customer_personal_name` and `IdentityService.add_customer_alternate_entity`; web customer detail forms call these commands with `expected_version`. Streamlit Database Customers still mutates ORM rows directly without version checks.
 
 Backfill existing rows:
 

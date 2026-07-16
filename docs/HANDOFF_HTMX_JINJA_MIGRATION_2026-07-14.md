@@ -6,11 +6,10 @@ Continue the FastAPI/Jinja/HTMX migration from the active living ExecPlan, first
 
 ## Repository state
 
-- Branch: `feat/htmx-jinja-migration`
+- Branch: `feat/htmx-jinja-migration` (tracks `origin/feat/htmx-jinja-migration`; up to date with origin as of 2026-07-15 daily sync)
 - Production branch: `main`
 - Production Streamlit deployment remains unchanged.
-- All migration work is committed on this branch (22 commits ahead of `origin/main`). The branch has no remote tracking — push before resuming.
-- Do not merge or push this migration work to `main` or repoint production deployment.
+- Migration branch is ~39 commits ahead of `origin/main`. Do not merge or push this migration work to `main` or repoint production deployment.
 - Active execution record: `docs/execplans/htmx_jinja_migration.md`
 
 ## Completed before this session resumed
@@ -247,10 +246,10 @@ Recommended order:
 
 After durable delivery/storage infrastructure is verified:
 
-1. Tracked report job types for unbounded exports are in place when report jobs are enabled (customer-directory, full policy database, all-search-results).
-2. Implement remaining Wave 2 customer identity mutations per [`docs/execplans/customer_identity_web_writes.md`](execplans/customer_identity_web_writes.md) (design locked 2026-07-15; schema/commands/forms still open). Bitrix web stays blocked until those commands exist.
-3. Implement Wave 3 extraction upload/review/save using durable uploads/jobs/artifacts without weakening extraction integrity plans or accuracy gates.
-4. Implement Wave 4 COI preview/download and Gmail delivery using private artifacts, durable operations, idempotency, and ambiguity reconciliation.
+1. ~~Tracked report job types for unbounded exports~~ — done 2026-07-15 when report jobs are enabled (customer-directory, full policy database, all-search-results). Live MinIO/Postgres soak and production async enablement remain open.
+2. ~~Wave 2 customer identity + Bitrix web~~ — done 2026-07-15 (`customers.version` + IdentityService forms; Bitrix Inc 1–2 sync/preview/export/apply). Durable Bitrix preview ids / large-preview pagination remain deferred; Streamlit identity still ORM-in-view.
+3. **Wave 3 remaining** — relationships/endorsement/manual entry, PDF.js, multi-file batch, extraction job cancel/retry (Inc 1–7 already landed upload/job/review/save/drafts).
+4. **Wave 4 remaining** — coverage/vehicle/operations editors, bulk ZIP, Gmail prepare/confirm (Inc 1–2 already landed policy/holder shell + single-PDF Job artifacts).
 5. Implement Wave 5 backup/restore, administration, retention, integration operations, cutover evidence, and eventual Streamlit retirement.
 
 ## Resume checklist
@@ -321,15 +320,16 @@ Keep `Progress`, `Surprises & Discoveries`, `Decision Log`, and verification evi
 
 ## Open next steps
 
-1. ~~**Push branch**~~ — done 2026-07-15; branch tracks `origin/feat/htmx-jinja-migration`.
-1b. ~~**Pre-merge: bump stamp script**~~ — done 2026-07-15 (`ALEMBIC_HEAD_REVISION` → `j6e7f8g9h0i1`; enterprise tables include jobs/outbox/artifacts/web sessions).
+1. ~~**Push branch**~~ — done 2026-07-15; branch tracks `origin/feat/htmx-jinja-migration` (up to date with origin).
+1b. ~~**Pre-merge: bump stamp script**~~ — done 2026-07-15; head now `k7f8g9h0i1j2` (jobs/outbox/artifacts/web sessions + `customers.version`).
 2. ~~**Split `web/routes/database.py`**~~ — done 2026-07-15 (`database.py`, `database_customers.py`, `database_reports.py`).
-3. **Complete Milestone 3 distributed delivery** — ~~Postgres contention tests / S3 store / Celery UUID dispatch / beat reconcile+cleanup / cancel+retry scaffolded 2026-07-15~~; remaining: live MinIO/Postgres soak via `scripts/soak_job_infra.py`, production async enablement.
-4. **Wave 2 remaining** — Bitrix web preview/apply/sync surfaces (deferred until identity aggregate versioning is designed).
-5. **Browser/accessibility verification** — blocked by unavailable Playwright Chrome; revisit when harness is available.
-6. **Wave 3** — Process Policies extraction upload/review/save (after durable infrastructure and extraction hardening ExecPlans allow).
-7. **Wave 4** — COI compose/preview/delivery and Gmail draft workflows.
-8. **Wave 5** — Administration, backup/restore, retention, production cutover.
+3. **Milestone 3 production gates** — live MinIO/Postgres soak via `scripts/soak_job_infra.py` (blocked without Docker); production async enablement remains flag-gated.
+4. ~~**Milestone 4 customer identity**~~ — design + `customers.version` + IdentityService commands + conflict-safe web forms done 2026-07-15; Streamlit still ORM-in-view.
+5. ~~**Bitrix web**~~ — Increments 1–2 (sync, preview, export, confirm-apply) done 2026-07-15; durable preview ids / large-preview pagination deferred.
+6. **Wave 3 remaining** — relationships/endorsement/manual entry, PDF.js, multi-file batch, extraction job cancel/retry; security follow-up (login throttle, OIDC fail-closed, HTTP IDOR, disposition race).
+7. **Wave 4 remaining** — coverage/vehicle/operations editors, bulk ZIP, Gmail prepare/confirm; pick by staff priority.
+8. **Browser/accessibility verification** — blocked by unavailable Playwright Chrome; revisit when harness is available.
+9. **Wave 5** — Administration, backup/restore, retention, production cutover.
 
 ---
 
@@ -931,3 +931,51 @@ Docs-only; no code behavior change. Deterministic suite not re-run for this incr
 ### Next
 1. Wave 4 Increment 3: coverage/vehicle editors **or** bulk ZIP **or** Gmail prepare/confirm — pick by staff priority; **or** security follow-up pack.
 2. Compose soak when Docker is available.
+
+---
+
+## 2026-07-15 — daily sync (heavy)
+
+**Branch:** `feat/htmx-jinja-migration` — up to date with `origin/feat/htmx-jinja-migration` (~39 commits ahead of `origin/main`)
+**Mode:** heavy — triggered by: 16 commits today (gate ≥ 8), 127 distinct files (gate ≥ 25), 6+ blast-radius domains (gate ≥ 3)
+
+**Grouped changes:**
+
+- **Jobs / artifacts / workers (M3)** — Route split; FS + S3 artifact stores; Celery UUID dispatch; beat reconcile/cleanup; cancel/retry; unbounded report job types (`customer_directory`, `full_policy_database`, `search_results_all`); soak harness (Docker still blocked).
+- **Customer identity (M4)** — Alembic `k7f8g9h0i1j2` (`customers.version`); IdentityService audited commands; conflict-safe web forms.
+- **Bitrix web** — Sync status + Sync now; preview/export/confirm-apply (session-scoped preview store).
+- **Process Policies Wave 3** — History, secure upload, durable extraction jobs, review editors, Confirm & Save / Discard, durable `review_draft` artifacts (Inc 1–7).
+- **Create COI Wave 4** — Policy/holder shell; validate + single-PDF Job artifacts with preview/download (Inc 1–2).
+- **Tests / agent docs** — Broad web + job coverage; AGENTS/CLAUDE blast-radius kept current in-session.
+
+**Blast-radius coverage:**
+
+| Domain | Docs updated | Docs deferred |
+|--------|-------------|---------------|
+| Jobs/artifacts/workers | ExecPlan Progress, RUNBOOK (prior), handoff Open next steps ✓ | WEB_ARCHITECTURE topology prose (still target-state; accurate enough) |
+| Customer identity + Alembic | `DATABASE.md`, identity ExecPlan, TODO §8, handoff ✓ | Postgres contention soak note remains open |
+| Bitrix web | FRONTEND_STRATEGY / page contracts (prior), TODO §8, handoff ✓ | Bitrix scheduled-sync ExecPlan (Streamlit scheduler; no change required) |
+| Process Policies / Create COI | ExecPlan Progress, page contracts (prior), TODO §8, FRONTEND_STRATEGY (prior), handoff ✓ | EXTRACTION.md (no pipeline/cache change) |
+| Agent index | AGENTS/CLAUDE already updated in commits ✓ | — |
+
+**Risk flags:**
+
+- Alembic `k7f8g9h0i1j2` additive only; stamp head is `k7f8g9h0i1j2`.
+- No `modules/extraction/*` / cache_version / golden obligation today.
+- Live MinIO/Postgres soak still blocked without Docker; production async remains flag-gated.
+- Wave 3/4 page contracts remain **Approved** (not Implemented) — relationships/PDF.js/bulk/Gmail still Streamlit.
+- Streamlit customer identity still ORM-in-view (no expected_version).
+
+**Docs updated this sync:** handoff Repository state + Open next steps + this section; `docs/DATABASE.md` (web forms landed wording); `docs/TODO.md` §8 Wave 2–4 progress; `docs/execplans/customer_identity_web_writes.md` Progress/Surprises; `docs/execplans/htmx_jinja_migration.md` Surprises resolved notes.
+
+**Verification:** `.\.venv\Scripts\python.exe -m pytest tests/ -q --ignore=tests/test_accuracy.py` — exit 0 — 810 passed, 8 skipped. Targeted domain suite: 131 passed.
+
+**In progress (uncommitted):** `.claude/settings.local.json` only (local; do not commit).
+
+### Confirmation pass (second)
+
+Two read-only explore subagents re-checked docs vs code and handoff freshness after the first sync.
+
+- **Code spot-checks:** Wave 3 `review_draft`, Wave 4 `coi.generate_pdf`, identity forms, Bitrix routes — all OK; no Wave-complete overclaims.
+- **Fixes applied from confirmation:** handoff Later migration sequence; page-contracts README Wave 2 + PC-04 Bitrix wording; identity ExecPlan Outcomes / Plan milestones / Purpose status; HTMX ExecPlan unchecked Wave 3/4 “remaining” wording.
+- **Deferred:** historical Progress chronology noise inside already-checked bullets; 2026-07-14 archive “no remote tracking” section.

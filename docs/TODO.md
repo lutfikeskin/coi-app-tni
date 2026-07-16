@@ -311,7 +311,7 @@ Rebuild presentation on stable backend contracts and shared services, one approv
 - [x] Preserve and approve `docs/page-contracts/` as the behavioral baseline
 - [x] Add the FastAPI application under `web/`, wired through `AppRuntime` / `core/application/*`
 - [x] Add secure PostgreSQL-backed sessions, CSRF, capability authorization, rate limiting, security headers, and typed request/error contracts — **2026-07-13** (on `feat/htmx-jinja-migration`)
-- [~] Add workers, Redis dispatch, PostgreSQL job/outbox records, object-backed artifacts, secure uploads, and scheduled reconciliation — **generic Job/JobOutbox/Artifact schema and development-only inline adapters landed 2026-07-14**; production Celery/Redis/S3 adapters remain open
+- [~] Add workers, Redis dispatch, PostgreSQL job/outbox records, object-backed artifacts, secure uploads, and scheduled reconciliation — **Job/JobOutbox/Artifact + FS/S3 stores + Celery UUID dispatch + beat reconcile/cleanup + cancel/retry scaffolded 2026-07-15**; live MinIO/Postgres soak and production async enablement remain open
 - [ ] Keep Streamlit on `main` as production for CCM teams until workflow parity exists
 - [x] Implement Wave 0 authentication, shell, navigation, Gmail boundary, and shared feedback — **2026-07-13–14** (Google OIDC, local password, app shell, navigation, Gmail OAuth boundary)
 - [x] Implement Wave 1 read-only pages — **2026-07-14**:
@@ -323,9 +323,10 @@ Rebuild presentation on stable backend contracts and shared services, one approv
   - [x] edit policy fields and collections
   - [x] edit coverages
   - [x] history, conflicts, deletion impact, and confirmation
+  - [x] customer identity repair/add-entity web forms (`customers.version` + IdentityService) — **2026-07-15**
   - [x] Bitrix preview, apply, and sync (Increments 1–2 on `/admin/bitrix-premiums`; durable preview ids deferred)
-- [ ] Implement Wave 3 extraction editable save/skip, duplicate/relationship decisions (history + upload/job + read-only review landed in Increments 1–3)
-- [ ] Implement Wave 4 COI single/bulk composition, PDF/ZIP artifacts, and Gmail preparation/reconciliation
+- [~] Implement Wave 3 extraction editable save/skip, duplicate/relationship decisions — **Increments 1–7 (2026-07-15):** history, upload/`extraction.process_pdf` jobs, review editors, Confirm & Save / Discard, durable `review_draft` artifacts; relationships/endorsement, PDF.js, multi-file remain open
+- [~] Implement Wave 4 COI single/bulk composition, PDF/ZIP artifacts, and Gmail preparation/reconciliation — **Increments 1–2 (2026-07-15):** policy/holder shell + single-PDF validate/generate/download Job artifacts; bulk ZIP, coverage editors, Gmail remain open
 - [ ] Implement Wave 5 users, write-only secrets, usage, retention, portable export, and restore
 - [ ] Add per-workflow feature flags, browser/accessibility/security tests, operator parity evidence, and rollback before cutover
 - [ ] Keep large lists paginated and filtered on the server instead of rendering thousands of rows at once
