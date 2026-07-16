@@ -8,9 +8,9 @@
 | Roles | Operator, admin |
 | Migration wave | 4 |
 | Status | Approved |
-| Backend sources | `views/create_coi.py`, `views/coi/bulk_ui.py`, `views/coi/holder_ui.py`, `views/coi/preview_ui.py`, `views/coi/coi_draft_flow.py`, `core/application/coi_query.py`, `web/routes/coi.py` |
+| Backend sources | `views/create_coi.py`, `views/coi/bulk_ui.py`, `views/coi/holder_ui.py`, `views/coi/preview_ui.py`, `views/coi/coi_draft_flow.py`, `core/application/coi_query.py`, `core/application/coi_composition.py`, `web/routes/coi.py` |
 
-> **Progress note (2026-07-15):** Wave 4 Increment 1 progressed policy/holder selection on `/coi/create` without PDF or Gmail mutations. Validate/generate/download/delivery remain Streamlit; status remains Approved (not Implemented).
+> **Progress note (2026-07-15):** Wave 4 Increment 2 progressed single-certificate validate → generate → preview/download via private Job artifacts. Bulk ZIP, coverage editors, and Gmail delivery remain Streamlit; status remains Approved (not Implemented).
 
 ## Goal and boundaries
 

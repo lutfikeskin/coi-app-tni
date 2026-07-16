@@ -1,0 +1,25 @@
+<section class="record-section" aria-labelledby="create-coi-generate-heading">
+  <div class="section-heading"><h3 id="create-coi-generate-heading">Generate certificate</h3></div>
+  {% if coi.can_generate %}
+  <form method="post" action="{{ coi.generate_action }}" class="stacked-form">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="idempotency_key" value="{{ coi.generate_idempotency_key }}">
+    <input type="hidden" name="policy_id" value="{{ coi.selected_policy_id }}">
+    <input type="hidden" name="holder" value="{{ coi.selected_holder_name }}">
+    <input type="hidden" name="mode" value="{{ coi.mode }}">
+    <label for="coi-type">Certificate type
+      <select id="coi-type" name="coi_type">
+        <option value="Certificate Holder" selected>Certificate Holder</option>
+        <option value="Additional Insured">Additional Insured</option>
+        <option value="Lienholder">Lienholder</option>
+      </select>
+    </label>
+    <button type="submit" class="primary-button">Generate PDF</button>
+  </form>
+  <p class="section-empty">Uses default policy coverage presentation. Coverage and vehicle editors remain in Streamlit.</p>
+  {% elif coi.mode == 'bulk' %}
+  <p class="section-empty">Bulk ZIP generation remains in Streamlit until a later Wave 4 increment. Switch to Single to generate one PDF.</p>
+  {% else %}
+  <p class="section-empty">Select an eligible policy and a certificate holder to generate a PDF.</p>
+  {% endif %}
+</section>

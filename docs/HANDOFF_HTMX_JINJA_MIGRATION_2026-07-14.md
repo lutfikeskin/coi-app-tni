@@ -912,3 +912,22 @@ Docs-only; no code behavior change. Deterministic suite not re-run for this incr
 ### Next
 1. Wave 4 Increment 2: validate + generate PDF preview/download (authorized artifacts), **or** security follow-up pack.
 2. Compose soak when Docker is available.
+
+## 2026-07-15 — Wave 4 Increment 2 (Create COI validate + single PDF artifacts)
+
+### Done
+- `CoiCompositionService` validates via `validate_generation`, generates with `generate_pdf_from_payload`, stores short-lived private Job artifacts (`job_type=coi.generate_pdf`)
+- Routes: `POST /coi/create/generate` (CSRF + idempotency), `GET /coi/create/jobs/{uuid}` preview page, `/artifact` download + `/preview` inline; owner-scoped
+- Audit: `coi.generated` / `coi.downloaded` through `COIDeliveryService`; no storage keys or PDF bytes in HTML
+- Tests: `tests/test_web_coi.py` generate/preview/download, validation errors, IDOR 404 (12 passed with shell)
+
+### Still deferred
+- Bulk ZIP / multi-holder generate, coverage/vehicle/operations editors, Gmail drafts, PDF.js viewer polish, durable composition form drafts
+- Wave 3 relationships/PDF.js; security follow-up pack; Docker/Postgres soak
+
+### Contract status
+- PC-05 / FC-04 remain Approved (single validate→generate→download progressed; full parity / Gmail / bulk not Implemented)
+
+### Next
+1. Wave 4 Increment 3: coverage/vehicle editors **or** bulk ZIP **or** Gmail prepare/confirm — pick by staff priority; **or** security follow-up pack.
+2. Compose soak when Docker is available.

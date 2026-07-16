@@ -15,6 +15,7 @@ from core.application.artifact_storage_fs import FileSystemArtifactStore
 from core.application.artifact_storage_s3 import S3ArtifactStore
 from core.application.auth_workflow import AuthWorkflowService
 from core.application.backup_service import BackupService
+from core.application.coi_composition import CoiCompositionService
 from core.application.coi_delivery import COIDeliveryService
 from core.application.coi_query import CoiQueryService
 from core.application.coi_workflow import COIWorkflowService
@@ -285,6 +286,17 @@ class AppRuntime:
         actor: AuditActor | None = None,
     ) -> CoiQueryService:
         return CoiQueryService(session, actor=actor)
+
+    def coi_composition(
+        self,
+        session,
+        actor: AuditActor | None = None,
+    ) -> CoiCompositionService:
+        return CoiCompositionService(
+            session,
+            self._artifact_store,
+            actor=actor,
+        )
 
     def gmail_credentials(
         self,

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 
 from core.application.dto.common import PageResult
 from core.application.dto.policies import PolicySummary
 
 
 COI_MODES = frozenset({"single", "bulk"})
+COI_TYPES = frozenset({"Certificate Holder", "Additional Insured", "Lienholder"})
 
 
 @dataclass(frozen=True)
@@ -56,3 +57,35 @@ class CoiPageRead:
     search_results: PageResult[PolicySummary] | None = None
     notice: str = ""
     missing_policy: bool = False
+    validation_errors: tuple[str, ...] = ()
+    validation_warnings: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class CoiValidationResult:
+    errors: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
+
+    @property
+    def ok(self) -> bool:
+        return not self.errors
+
+
+@dataclass(frozen=True)
+class CoiCompositionJobRead:
+    """Metadata for a generated COI PDF job; never includes PDF bytes or storage keys."""
+
+    job_uuid: str
+    status: str
+    policy_id: int | None
+    policy_number: str
+    insured_name: str
+    holder_name: str
+    coi_type: str
+    filename: str
+    warnings: tuple[str, ...] = ()
+    byte_count: int | None = None
+    expires_at: datetime | None = None
+    correlation_id: str | None = None
+    created: bool = False
+    artifact_ready: bool = False

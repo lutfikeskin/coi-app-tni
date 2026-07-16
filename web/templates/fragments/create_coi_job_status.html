@@ -1,0 +1,40 @@
+<section class="record-section" aria-labelledby="create-coi-job-heading">
+  <div class="section-heading">
+    <h2 id="create-coi-job-heading">Certificate PDF</h2>
+    {% if coi_job.artifact_ready %}
+    <a class="primary-button" href="{{ coi_job.download_href }}">Download PDF</a>
+    {% endif %}
+  </div>
+
+  <dl class="record-grid">
+    <div><dt>Status</dt><dd>{{ coi_job.status }}</dd></div>
+    <div><dt>Policy</dt><dd>{{ coi_job.policy_number }}</dd></div>
+    <div><dt>Insured</dt><dd>{{ coi_job.insured_name }}</dd></div>
+    <div><dt>Holder</dt><dd>{{ coi_job.holder_name }}</dd></div>
+    <div><dt>Type</dt><dd>{{ coi_job.coi_type }}</dd></div>
+    <div><dt>Filename</dt><dd>{{ coi_job.filename }}</dd></div>
+    <div><dt>Size (bytes)</dt><dd>{{ coi_job.byte_count }}</dd></div>
+    <div><dt>Expires</dt><dd>{{ coi_job.expires_at }}</dd></div>
+  </dl>
+
+  {% if coi_job.warnings %}
+  <div class="form-notice notice-warning" role="status">
+    <h3>Warnings</h3>
+    <ul>
+      {% for warning in coi_job.warnings %}
+      <li>{{ warning }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  {% if coi_job.artifact_ready %}
+  <div class="pdf-preview-frame" aria-label="Certificate preview">
+    <object data="{{ coi_job.preview_href }}" type="application/pdf" width="100%" height="640">
+      <p>Preview is unavailable in this browser. <a href="{{ coi_job.download_href }}">Download the PDF</a>.</p>
+    </object>
+  </div>
+  {% else %}
+  <p class="section-empty" role="status">The certificate artifact is not ready. Return to Create COI and generate again.</p>
+  {% endif %}
+</section>

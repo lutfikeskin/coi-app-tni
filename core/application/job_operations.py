@@ -190,6 +190,7 @@ class JobOperationsService:
         job = self.get(job_uuid)
         if job is None:
             return None
+        self.session.refresh(job)
         return JobClaim(
             job_id=UUID(job.job_uuid),
             lease_token=token,

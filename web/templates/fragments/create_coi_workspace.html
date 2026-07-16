@@ -1,7 +1,7 @@
 <section id="create-coi-workspace" class="record-section" aria-labelledby="create-coi-heading">
   <div class="section-heading">
     <div>
-      <p class="page-kicker">Wave 4 shell</p>
+      <p class="page-kicker">Wave 4</p>
       <h2 id="create-coi-heading">Policy and holder</h2>
     </div>
     <div class="button-row" role="group" aria-label="Certificate mode">
@@ -14,11 +14,30 @@
   <p class="form-notice notice-warning" role="status">{{ coi.notice }}</p>
   {% endif %}
 
+  {% if coi.validation_errors %}
+  <div class="form-notice notice-error" role="alert" aria-labelledby="create-coi-validation-heading">
+    <h3 id="create-coi-validation-heading">Validation errors</h3>
+    <ul>
+      {% for error in coi.validation_errors %}
+      <li>{{ error }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  {% if coi.validation_warnings %}
+  <div class="form-notice notice-warning" role="status">
+    <h3>Warnings</h3>
+    <ul>
+      {% for warning in coi.validation_warnings %}
+      <li>{{ warning }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
   {% include "fragments/create_coi_policy_search.html" %}
   {% include "fragments/create_coi_context.html" %}
   {% include "fragments/create_coi_holders.html" %}
-
-  <p class="section-empty">
-    Generate PDF, coverage/vehicle editors, and Gmail drafts remain in Streamlit until later Wave 4 increments.
-  </p>
+  {% include "fragments/create_coi_generate.html" %}
 </section>

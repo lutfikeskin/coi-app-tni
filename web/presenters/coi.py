@@ -1,11 +1,12 @@
-"""Display models for the Create COI policy + holder shell."""
+"""Display models for the Create COI policy + holder shell and composition jobs."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from uuid import uuid4
 from urllib.parse import urlencode
 
-from core.application.dto.coi import CoiPageRead, CoiPolicyContext
+from core.application.dto.coi import CoiCompositionJobRead, CoiPageRead, CoiPolicyContext
 from core.application.dto.policies import PolicySummary
 
 
@@ -64,9 +65,34 @@ class CreateCoiView:
     search_action: str
     select_policy_action: str
     select_holder_action: str
+    generate_action: str
+    can_generate: bool
+    generate_idempotency_key: str
+    validation_errors: tuple[str, ...]
+    validation_warnings: tuple[str, ...]
     mode_single_href: str
     mode_bulk_href: str
     clear_policy_href: str
+
+
+@dataclass(frozen=True)
+class CreateCoiJobView:
+    job_uuid: str
+    status: str
+    policy_id: int | None
+    policy_number: str
+    insured_name: str
+    holder_name: str
+    coi_type: str
+    filename: str
+    warnings: tuple[str, ...]
+    byte_count: str
+    expires_at: str
+    artifact_ready: bool
+    download_href: str
+    preview_href: str
+    back_href: str
+    page_note: str
 
 
 def _fmt_date(value) -> str:
@@ -169,6 +195,12 @@ def present_create_coi(page: CoiPageRead, *, notice: str = "") -> CreateCoiView:
     base_policy_id = page.selected_policy_id
     base_holder = page.selected_holder_name
     mode = page.mode or "single"
+    can_generate = bool(
+        policy_view is not None
+        and policy_view.eligible
+        and base_holder
+        and mode == "single"
+    )
     return CreateCoiView(
         mode=mode,
         search_query=page.search_query or "",
@@ -180,13 +212,18 @@ def present_create_coi(page: CoiPageRead, *, notice: str = "") -> CreateCoiView:
         missing_policy=page.missing_policy,
         notice=notice or page.notice or "",
         page_note=(
-            "Select a policy and certificate holder to prepare a COI. "
-            "PDF generation, coverage editors, and Gmail drafts remain in Streamlit "
+            "Select a policy and certificate holder, then generate a single PDF. "
+            "Coverage editors, bulk ZIP, and Gmail drafts remain in Streamlit "
             "until later Wave 4 increments."
         ),
         search_action="/coi/create",
         select_policy_action="/coi/create/select-policy",
         select_holder_action="/coi/create/select-holder",
+        generate_action="/coi/create/generate",
+        can_generate=can_generate,
+        generate_idempotency_key=str(uuid4()),
+        validation_errors=page.validation_errors,
+        validation_warnings=page.validation_warnings,
         mode_single_href="/coi/create?"
         + _page_query(
             policy_id=base_policy_id,
@@ -207,6 +244,35 @@ def present_create_coi(page: CoiPageRead, *, notice: str = "") -> CreateCoiView:
             holder=base_holder,
             mode=mode,
             query="",
+        ),
+    )
+
+
+def present_create_coi_job(detail: CoiCompositionJobRead) -> CreateCoiJobView:
+    back_params = _page_query(
+        policy_id=detail.policy_id,
+        holder=detail.holder_name or None,
+        mode="single",
+    )
+    return CreateCoiJobView(
+        job_uuid=detail.job_uuid,
+        status=detail.status,
+        policy_id=detail.policy_id,
+        policy_number=_fmt_optional(detail.policy_number),
+        insured_name=_fmt_optional(detail.insured_name),
+        holder_name=_fmt_optional(detail.holder_name),
+        coi_type=_fmt_optional(detail.coi_type),
+        filename=_fmt_optional(detail.filename),
+        warnings=detail.warnings,
+        byte_count=str(detail.byte_count) if detail.byte_count is not None else "—",
+        expires_at=_fmt_date(detail.expires_at.date()) if detail.expires_at else "—",
+        artifact_ready=detail.artifact_ready,
+        download_href=f"/coi/create/jobs/{detail.job_uuid}/artifact",
+        preview_href=f"/coi/create/jobs/{detail.job_uuid}/preview",
+        back_href=f"/coi/create?{back_params}" if back_params else "/coi/create",
+        page_note=(
+            "This certificate PDF is a short-lived private artifact. "
+            "Gmail delivery and bulk ZIP remain in Streamlit / later increments."
         ),
     )
 
