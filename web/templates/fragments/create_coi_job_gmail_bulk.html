@@ -1,0 +1,81 @@
+<section class="record-section" aria-labelledby="create-coi-job-gmail-heading">
+  <div class="section-heading">
+    <h2 id="create-coi-job-gmail-heading">Gmail drafts</h2>
+  </div>
+
+  {% if coi_job_gmail.error %}
+  <div class="form-notice notice-error" role="alert">
+    <p>{{ coi_job_gmail.error }}</p>
+  </div>
+  {% endif %}
+
+  {% if not coi_job_gmail.connected %}
+  <p class="section-empty" role="status">{{ coi_job_gmail.status_label }}. Connect Gmail to create drafts for this holder package.</p>
+  <form method="post" action="/gmail/connect?return_to={{ '/coi/create' | urlencode }}">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <button type="submit" class="primary-button">Connect Gmail</button>
+  </form>
+  {% elif coi_job_gmail.bulk %}
+  {% set bulk = coi_job_gmail.bulk %}
+
+  {% if not bulk.prepared %}
+  <p class="section-empty">Prepare one Gmail draft per holder with a saved recipient email. You'll confirm before anything is sent to Gmail.</p>
+  <form method="post" action="/coi/create/jobs/{{ coi_job_gmail.job_uuid }}/gmail-drafts/prepare">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <button type="submit" class="primary-button">Prepare Gmail drafts</button>
+  </form>
+  {% else %}
+  <dl class="record-grid">
+    <div><dt>Succeeded</dt><dd>{{ bulk.succeeded_count }}</dd></div>
+    <div><dt>Failed</dt><dd>{{ bulk.failed_count }}</dd></div>
+    <div><dt>Needs review</dt><dd>{{ bulk.ambiguous_count }}</dd></div>
+    <div><dt>Outstanding</dt><dd>{{ bulk.outstanding_count }}</dd></div>
+  </dl>
+
+  {% if bulk.skipped_holders %}
+  <div class="form-notice notice-warning" role="status">
+    <h3>Skipped (no valid saved recipient)</h3>
+    <ul>
+      {% for name in bulk.skipped_holders %}
+      <li>{{ name }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  {% if bulk.rows %}
+  <table class="record-table">
+    <thead><tr><th>Holder</th><th>Recipient</th><th>Status</th></tr></thead>
+    <tbody>
+      {% for row in bulk.rows %}
+      <tr>
+        <td>{{ row.holder_name }}</td>
+        <td>{{ row.recipient_display or "—" }}</td>
+        <td>{{ row.status_label }}{% if row.error_message %} — {{ row.error_message }}{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+
+  {% if not bulk.all_done %}
+  <form method="post" action="/coi/create/jobs/{{ coi_job_gmail.job_uuid }}/gmail-drafts/confirm">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="batch_uuid" value="{{ bulk.batch_uuid }}">
+    <button type="submit" class="primary-button">
+      {% if bulk.succeeded_count or bulk.failed_count %}Resume creating drafts{% else %}Create Gmail drafts{% endif %}
+    </button>
+  </form>
+  <form method="post" action="/coi/create/jobs/{{ coi_job_gmail.job_uuid }}/gmail-drafts/discard">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="batch_uuid" value="{{ bulk.batch_uuid }}">
+    <button type="submit">Discard unconfirmed batch</button>
+  </form>
+  {% else %}
+  <p class="form-notice" role="status">All prepared drafts have been processed. Open Gmail to review and send them.</p>
+  {% endif %}
+  {% endif %}
+  {% else %}
+  <p class="section-empty" role="status">Gmail drafts are available once this certificate package has finished generating.</p>
+  {% endif %}
+</section>

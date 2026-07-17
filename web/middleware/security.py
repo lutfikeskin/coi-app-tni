@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
 from fastapi import Request, Response
@@ -22,7 +22,9 @@ _SECURITY_HEADERS = {
         "frame-ancestors 'none'; form-action 'self'"
     ),
     "X-Content-Type-Options": "nosniff",
-    "Referrer-Policy": "no-referrer",
+    # same-origin (not no-referrer): Chromium sends Origin: null on navigational
+    # form POSTs under no-referrer, which breaks CSRF origin checks for Select/etc.
+    "Referrer-Policy": "same-origin",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
     "Cross-Origin-Opener-Policy": "same-origin",
     "Cross-Origin-Resource-Policy": "same-origin",
@@ -38,6 +40,61 @@ def _safe_identifier(value: str | None) -> str:
         except (ValueError, TypeError, AttributeError):
             pass
     return str(uuid4())
+
+
+def _normalize_origin(origin: str) -> str:
+    return origin.rstrip("/")
+
+
+def _origin_from_url_parts(scheme: str, hostname: str | None, port: int | None) -> str:
+    if not hostname:
+        return ""
+    if port and not (
+        (scheme == "http" and port == 80) or (scheme == "https" and port == 443)
+    ):
+        return _normalize_origin(f"{scheme}://{hostname}:{port}")
+    return _normalize_origin(f"{scheme}://{hostname}")
+
+
+def _request_base_origin(request: Request) -> str:
+    return _origin_from_url_parts(
+        request.url.scheme,
+        request.url.hostname,
+        request.url.port,
+    )
+
+
+def _dev_origin_aliases(origin: str) -> set[str]:
+    parsed = urlsplit(origin)
+    if not parsed.scheme or not parsed.hostname:
+        return set()
+    port_suffix = f":{parsed.port}" if parsed.port else ""
+    aliases = {_normalize_origin(origin)}
+    if parsed.hostname == "localhost":
+        aliases.add(_normalize_origin(f"{parsed.scheme}://127.0.0.1{port_suffix}"))
+    elif parsed.hostname == "127.0.0.1":
+        aliases.add(_normalize_origin(f"{parsed.scheme}://localhost{port_suffix}"))
+    return aliases
+
+
+def _allowed_csrf_origins(request: Request, settings: WebSettings) -> set[str | None]:
+    allowed: set[str | None] = {None, _normalize_origin(settings.public_origin)}
+    if settings.is_production:
+        return allowed
+    for origin in (
+        _request_base_origin(request),
+        _normalize_origin(settings.public_origin),
+    ):
+        if origin:
+            allowed.update(_dev_origin_aliases(origin))
+    return allowed
+
+
+def _csrf_origin_allowed(request: Request, settings: WebSettings) -> bool:
+    origin = request.headers.get("Origin")
+    if origin is None:
+        return True
+    return _normalize_origin(origin) in _allowed_csrf_origins(request, settings)
 
 
 def _safe_error(status_code: int, message: str, error_code: str, correlation_id: str) -> JSONResponse:
@@ -141,7 +198,7 @@ def install_security_middleware(app, settings: WebSettings) -> None:
                     "auth.unauthorized",
                     correlation_id,
                 )
-            elif request.headers.get("Origin") not in {None, settings.public_origin}:
+            elif not _csrf_origin_allowed(request, settings):
                 response = _safe_error(
                     403,
                     "The request origin is not allowed.",

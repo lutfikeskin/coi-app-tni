@@ -124,8 +124,9 @@ def test_create_coi_destination_is_migrated_shell(monkeypatch, tmp_path):
 
     assert response.status_code == 200
     assert "Not yet migrated" not in response.text
-    assert "Certificate composition" in response.text
-    assert "Find a policy" in response.text
+    assert "Create COI" in response.text
+    assert "Search by Policy # or Insured Name" in response.text
+    assert "COI History" not in response.text
 
 
 def test_settings_placeholder_destination_is_guarded_and_not_a_404(monkeypatch, tmp_path):

@@ -326,7 +326,7 @@ Rebuild presentation on stable backend contracts and shared services, one approv
   - [x] customer identity repair/add-entity web forms (`customers.version` + IdentityService) — **2026-07-15**
   - [x] Bitrix preview, apply, and sync (Increments 1–2 on `/admin/bitrix-premiums`; durable preview ids deferred)
 - [~] Implement Wave 3 extraction editable save/skip, duplicate/relationship decisions — **Increments 1–7 (2026-07-15):** history, upload/`extraction.process_pdf` jobs, review editors, Confirm & Save / Discard, durable `review_draft` artifacts; relationships/endorsement, PDF.js, multi-file remain open
-- [~] Implement Wave 4 COI single/bulk composition, PDF/ZIP artifacts, and Gmail preparation/reconciliation — **Increments 1–2 (2026-07-15):** policy/holder shell + single-PDF validate/generate/download Job artifacts; bulk ZIP, coverage editors, Gmail remain open
+- [~] Implement Wave 4 COI single/bulk composition, PDF/ZIP artifacts, and Gmail preparation/reconciliation — **Increments 1–6 (2026-07-16):** policy/holder shell + single-PDF + bulk ZIP + coverage/ops + Lienholder vehicles + Custom GL; Gmail remains open
 - [ ] Implement Wave 5 users, write-only secrets, usage, retention, portable export, and restore
 - [ ] Add per-workflow feature flags, browser/accessibility/security tests, operator parity evidence, and rollback before cutover
 - [ ] Keep large lists paginated and filtered on the server instead of rendering thousands of rows at once

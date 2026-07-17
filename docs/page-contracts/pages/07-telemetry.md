@@ -72,4 +72,4 @@ Charts require equivalent tables/text summaries and non-color cues. Metric label
 
 ## Dependencies, sources, and decisions
 
-Depends on PC-01 and PC-09 for retention actions. Exact chart types and layout await visual concept approval.
+Depends on PC-01 and PC-09 for retention actions. Telemetry uses the approved compact document-surface layout, text-backed status states, and sequential policy-blue magnitude styling. It continues to avoid new client-rendered chart types.

@@ -22,12 +22,14 @@ from core.application.dto.operations import (
     ArtifactStatus,
     CreatedJob,
     ExtractionJobDetail,
+    JobSnapshot,
     JobStatus,
 )
 from core.application.errors import (
     ApplicationValidationError,
     FieldError,
     IdempotencyConflictError,
+    OperationNotRetryableError,
     ResourceNotFoundError,
     StaleVersionError,
     UnsupportedMediaError,
@@ -36,12 +38,15 @@ from core.application.extraction_review import (
     ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS,
     apply_collection_overrides,
     apply_policy_overrides,
+    build_customer_match_summary,
     build_extraction_review_read,
+    build_related_policy_summaries,
     collection_overrides_from_draft_payload,
     merge_collection_overrides_for_save,
     normalize_policy_overrides,
     raise_collection_validation_error,
 )
+from core.customer_resolver import CustomerResolver
 from core.application.job_operations import JobIdempotencyConflictError, JobOperationsService
 from core.application.malware_scan import (
     MalwareScanner,
@@ -55,7 +60,7 @@ from core.application.pdf_upload import (
     validate_pdf_structure,
 )
 from core.application.policy_review import PolicyReviewService
-from core.audit import AuditActor
+from core.audit import AuditActor, AuditService
 from core.database import AppUser, Artifact, ExtractionRun, Job
 from core.extraction_service import ExtractionService
 from core.platform.unit_of_work import UnitOfWork
@@ -223,6 +228,120 @@ class ExtractionJobService:
         job = self._visible_extraction_job(job_uuid)
         if job is None:
             return None
+        return self._job_detail(job)
+
+    def list_recent_jobs(self, *, limit: int = 25) -> list[ExtractionJobDetail]:
+        """Return the actor's extraction jobs newest-first for the upload queue."""
+
+        jobs = self.operations.list_for_actor(
+            job_types=SUPPORTED_EXTRACTION_JOB_TYPES, limit=limit
+        )
+        return [self._job_detail(job) for job in jobs]
+
+    def cancel_job(self, job_uuid: str) -> JobSnapshot:
+        job = self._visible_extraction_job(job_uuid)
+        if job is None:
+            raise ResourceNotFoundError("Extraction job was not found.")
+        return self.operations.request_cancel(job_uuid)
+
+    def retry_failed_job(self, job_uuid: str) -> CreatedJob:
+        """Create a fresh attempt from a failed/cancelled job's promoted source PDF.
+
+        No re-upload is required: the original PDF bytes are copied to a new
+        artifact under the new job so the pipeline contract (one PDF per
+        ``process_pdf`` call, one source artifact per job) stays intact.
+        """
+
+        job = self._visible_extraction_job(job_uuid)
+        if job is None:
+            raise ResourceNotFoundError("Extraction job was not found.")
+        status = JobStatus(job.status)
+        if status not in {JobStatus.FAILED, JobStatus.CANCELLED}:
+            raise OperationNotRetryableError(
+                "Only failed or cancelled extraction jobs can be retried."
+            )
+        source = self.operations.source_artifact_for_job(job)
+        if source is None or source.status == ArtifactStatus.REJECTED.value:
+            raise OperationNotRetryableError(
+                "The original PDF is no longer available for retry. Upload it again."
+            )
+        if source.expires_at is not None and source.expires_at <= datetime.utcnow():
+            raise OperationNotRetryableError(
+                "The original PDF has expired. Upload it again."
+            )
+        try:
+            content = self.artifact_store.get(str(source.storage_key))
+        except Exception:
+            raise OperationNotRetryableError(
+                "The original PDF could not be read for retry. Upload it again."
+            ) from None
+
+        payload = dict(job.request_json or {})
+        retry_key = f"retry:{job.job_uuid}:{uuid4()}"[:128]
+        fingerprint = extraction_request_fingerprint(
+            {
+                "document_sha256": str(source.sha256).lower(),
+                "requested_policy_type": str(payload.get("requested_policy_type") or ""),
+                "force_refresh": bool(payload.get("force_refresh")),
+                "retry_of": job.job_uuid,
+            }
+        )
+        new_job, _ = self.operations.create_with_outbox(
+            job_type=EXTRACTION_PROCESS_PDF_JOB_TYPE,
+            request_json={
+                "artifact_uuid": "",
+                "document_sha256": str(source.sha256),
+                "requested_policy_type": payload.get("requested_policy_type", ""),
+                "force_refresh": payload.get("force_refresh", False),
+                "display_filename": payload.get("display_filename", ""),
+            },
+            request_fingerprint=fingerprint,
+            idempotency_key=retry_key,
+            audit_action="extraction.job_requested",
+            audit_category="extraction",
+        )
+        now = datetime.utcnow()
+        new_storage_key = f"extractions/{new_job.job_uuid}/retry_source.pdf"
+        stored = self.artifact_store.put(
+            new_storage_key, content, content_type=str(source.content_type)
+        )
+        artifact_uuid = str(uuid4())
+        new_artifact = Artifact(
+            artifact_uuid=artifact_uuid,
+            job_id=new_job.id,
+            result_slot="source",
+            kind="pdf_upload",
+            purpose=ArtifactPurpose.PROCESSING.value,
+            status=ArtifactStatus.READY.value,
+            storage_backend=getattr(self.artifact_store, "backend_name", "memory"),
+            storage_key=new_storage_key,
+            content_type=str(source.content_type),
+            filename=str(source.filename),
+            byte_count=stored.size_bytes,
+            sha256=stored.checksum_sha256,
+            created_at=now,
+            ready_at=now,
+            expires_at=now + DEFAULT_SOURCE_ARTIFACT_TTL,
+        )
+        self.session.add(new_artifact)
+        self.session.flush()
+        request_json = dict(new_job.request_json or {})
+        request_json["artifact_uuid"] = artifact_uuid
+        new_job.request_json = request_json
+        self.session.flush()
+        AuditService(self.session).record(
+            "extraction.job_retry_requested",
+            category="extraction",
+            outcome="accepted",
+            actor=self.actor,
+            object_type="job",
+            object_id=str(new_job.job_uuid),
+            metadata={"source_job_uuid": job.job_uuid, "source_status": status.value},
+            commit=False,
+        )
+        return CreatedJob(snapshot=self.operations.snapshot(new_job), created=True)
+
+    def _job_detail(self, job: Job) -> ExtractionJobDetail:
         source = self.operations.source_artifact_for_job(job)
         result = self.operations.result_artifact_for_job(job)
         summary = dict(job.result_summary_json or {})
@@ -248,7 +367,9 @@ class ExtractionJobService:
             and result.status == ArtifactStatus.READY.value,
         )
 
-    def get_review_for_job(self, job_uuid: str) -> ExtractionReviewRead | None:
+    def get_review_for_job(
+        self, job_uuid: str, *, confidence_filter: str = ""
+    ) -> ExtractionReviewRead | None:
         job = self._visible_extraction_job(job_uuid)
         if job is None:
             return None
@@ -256,6 +377,12 @@ class ExtractionJobService:
         display_filename = str(
             (job.request_json or {}).get("display_filename")
             or (source.filename if source is not None else "document.pdf")
+        )
+        has_source_document = (
+            source is not None and source.status == ArtifactStatus.READY.value
+        )
+        document_href = (
+            f"/policies/process/jobs/{job.job_uuid}/document" if has_source_document else None
         )
         summary = dict(job.result_summary_json or {})
         run_id_raw = summary.get("extraction_run_id")
@@ -315,7 +442,54 @@ class ExtractionJobService:
             review_policy_id_int=review_policy_id_int,
             save_key=save_key,
             skip_key=skip_key,
+            confidence_filter=confidence_filter,
+            has_source_document=has_source_document,
+            document_href=document_href,
         )
+
+    def get_source_document(self, job_uuid: str) -> tuple[bytes, str, str] | None:
+        """Return (content, filename, content_type) for the owner-scoped promoted source PDF."""
+        job = self._visible_extraction_job(job_uuid)
+        if job is None:
+            return None
+        source = self.operations.source_artifact_for_job(job)
+        if source is None or source.status != ArtifactStatus.READY.value:
+            return None
+        try:
+            content = self.artifact_store.get(str(source.storage_key))
+        except Exception:
+            return None
+        filename = str(source.filename or "document.pdf")
+        content_type = str(source.content_type or "application/pdf")
+        return content, filename, content_type
+
+    def oldest_pending_review_job_uuid(
+        self, *, exclude_job_uuid: str | None = None
+    ) -> str | None:
+        """Return the oldest still-outstanding review job for Save & Next, if any."""
+        actor_user_id = self.actor.user_id if self.actor else None
+        candidates = (
+            self.session.query(Job)
+            .filter(
+                Job.job_type.in_(tuple(SUPPORTED_EXTRACTION_JOB_TYPES)),
+                Job.actor_user_id == actor_user_id,
+                Job.status == JobStatus.SUCCEEDED.value,
+            )
+            .order_by(Job.created_at.asc(), Job.id.asc())
+            .limit(50)
+            .all()
+        )
+        for job in candidates:
+            if exclude_job_uuid and str(job.job_uuid) == exclude_job_uuid:
+                continue
+            summary = dict(job.result_summary_json or {})
+            if summary.get("review_disposition"):
+                continue
+            result = self.operations.result_artifact_for_job(job)
+            if result is None or result.status != ArtifactStatus.READY.value:
+                continue
+            return str(job.job_uuid)
+        return None
 
     def upsert_review_draft(
         self,
@@ -324,6 +498,7 @@ class ExtractionJobService:
         expected_draft_version: int,
         policy_overrides: Mapping[str, object] | None = None,
         collection_overrides: ReviewCollectionOverrides | None = None,
+        match_meta: Mapping[str, object] | None = None,
     ) -> ExtractionReviewRead:
         job = self._require_succeeded_job(job_uuid)
         summary = dict(job.result_summary_json or {})
@@ -395,6 +570,15 @@ class ExtractionJobService:
             coverage_drafts = list(prior_draft.get("coverage_drafts") or [])
             interest_drafts = list(prior_draft.get("interest_drafts") or [])
 
+        prior_match = (
+            prior_draft.get("match_meta")
+            if isinstance(prior_draft.get("match_meta"), dict)
+            else {}
+        )
+        next_match = dict(prior_match)
+        if match_meta is not None:
+            next_match.update({str(k): v for k, v in match_meta.items()})
+
         draft_payload = {
             "policy_overrides": overrides,
             "collection_flags": flags,
@@ -402,6 +586,7 @@ class ExtractionJobService:
             "driver_drafts": driver_drafts,
             "coverage_drafts": coverage_drafts,
             "interest_drafts": interest_drafts,
+            "match_meta": next_match,
         }
         new_version = current_version + 1
         self._write_review_draft_artifact(job, draft_payload, version=new_version)
@@ -430,6 +615,12 @@ class ExtractionJobService:
         idempotency_key: str,
         policy_overrides: Mapping[str, object] | None = None,
         collection_overrides: ReviewCollectionOverrides | None = None,
+        duplicate_action: str | None = None,
+        confirm_customer_id: int | None = None,
+        deny_customer_match: bool = False,
+        commercial_owner_name: str = "",
+        related_policy_id: int | None = None,
+        relationship_type: str | None = None,
     ) -> ReviewDispositionResult:
         key = self._require_idempotency_key(idempotency_key)
         job = self._require_succeeded_job(job_uuid)
@@ -481,12 +672,82 @@ class ExtractionJobService:
             if merged_collections.has_errors:
                 raise_collection_validation_error(merged_collections)
             reviewed = apply_collection_overrides(reviewed, merged_collections)
+
+        match_meta = draft.get("match_meta") if isinstance(draft, dict) else None
+        if not isinstance(match_meta, dict):
+            match_meta = {}
+        action = (duplicate_action or match_meta.get("duplicate_action") or "").strip() or None
+        confirm_id = confirm_customer_id
+        if confirm_id is None and match_meta.get("confirm_customer_id") is not None:
+            try:
+                confirm_id = int(match_meta["confirm_customer_id"])
+            except (TypeError, ValueError):
+                confirm_id = None
+        deny = deny_customer_match or bool(match_meta.get("deny_customer_match"))
+        owner = (commercial_owner_name or str(match_meta.get("commercial_owner_name") or "")).strip()
+        if confirm_id is not None:
+            reviewed["_review_confirm_customer_id"] = int(confirm_id)
+        if deny:
+            reviewed["_review_confirm_customer_id"] = None
+            reviewed["_review_deny_customer_match"] = True
+        if owner:
+            reviewed["_review_commercial_owner_name"] = owner
+
         review = PolicyReviewService(self.session, actor=self.actor)
         preview = review.preview(reviewed)
+
+        if related_policy_id and relationship_type:
+            success, message = review.save_with_relationship(
+                reviewed,
+                int(related_policy_id),
+                str(relationship_type),
+            )
+            if not success:
+                raise ApplicationValidationError(message or "Related policy save failed.")
+            policy_id = self._resolve_policy_id_after_save(
+                job,
+                reviewed,
+                preview=preview,
+                disposition="saved",
+            )
+            self._stamp_review_disposition(
+                job,
+                disposition="saved",
+                idempotency_key=key,
+                policy_id=policy_id,
+                message=message or "Saved with relationship.",
+            )
+            return ReviewDispositionResult(
+                job_uuid=str(job.job_uuid),
+                disposition="saved",
+                message=message or "Saved with relationship.",
+                policy_id=policy_id,
+                created=True,
+                success=True,
+            )
+
+        if (
+            action == "create_new"
+            and preview.has_existing_policy
+            and preview.duplicate_info.get("status")
+            in {"exact_policy_match", "exact_number_carrier_conflict"}
+        ):
+            raise ApplicationValidationError(
+                "Cannot create a new policy with the same policy number. "
+                "Edit the policy number or update the existing policy.",
+                field_errors=(
+                    FieldError(
+                        "duplicate_action",
+                        "Create as new is blocked while the policy number matches an existing record.",
+                    ),
+                ),
+            )
+
         result = review.save_reviewed(
             reviewed,
             original_extraction_result=original,
             has_existing_policy=preview.has_existing_policy,
+            duplicate_action=action,
         )
         if not result.success:
             raise ApplicationValidationError(
@@ -499,6 +760,7 @@ class ExtractionJobService:
             and preview.duplicate_info.get("status") == "exact_policy_match"
             and preview.diff_preview is not None
             and not preview.diff_preview.get("is_changed")
+            and (action or "update_existing") == "update_existing"
         ):
             disposition = "noop_acknowledged"
 
@@ -630,6 +892,14 @@ class ExtractionJobService:
         policy_field_errors: Mapping[str, str] | None = None,
         submitted_collections: ReviewCollectionOverrides | None = None,
         skip_server_draft: bool = False,
+        confidence_filter: str = "",
+        has_source_document: bool = False,
+        document_href: str | None = None,
+        original_data: Mapping | None = None,
+        selected_duplicate_action: str = "",
+        confirm_customer_id: int | None = None,
+        deny_customer_match: bool = False,
+        commercial_owner_name: str = "",
     ) -> ExtractionReviewRead:
         summary = dict(job.result_summary_json or {})
         draft = (
@@ -655,6 +925,10 @@ class ExtractionJobService:
         coverage_editor_errors = None
         interest_editor_errors = None
         collection_editor_error = ""
+        draft_confirm_customer_id = confirm_customer_id
+        draft_deny = deny_customer_match
+        draft_owner = commercial_owner_name
+        draft_duplicate_action = selected_duplicate_action
 
         if draft is not None:
             has_draft = draft_version > 0
@@ -675,6 +949,18 @@ class ExtractionJobService:
                 override_coverage_drafts = list(draft.get("coverage_drafts") or [])
             if flags.get("interests"):
                 override_interest_drafts = list(draft.get("interest_drafts") or [])
+            match_meta = draft.get("match_meta") if isinstance(draft.get("match_meta"), dict) else {}
+            if draft_confirm_customer_id is None and match_meta.get("confirm_customer_id") is not None:
+                try:
+                    draft_confirm_customer_id = int(match_meta["confirm_customer_id"])
+                except (TypeError, ValueError):
+                    draft_confirm_customer_id = None
+            if not draft_deny:
+                draft_deny = bool(match_meta.get("deny_customer_match"))
+            if not draft_owner:
+                draft_owner = str(match_meta.get("commercial_owner_name") or "")
+            if not draft_duplicate_action:
+                draft_duplicate_action = str(match_meta.get("duplicate_action") or "")
         elif not skip_server_draft:
             draft_version = 0
             has_draft = False
@@ -694,7 +980,24 @@ class ExtractionJobService:
                 interest_editor_errors = submitted_collections.interest_errors
             collection_editor_error = submitted_collections.collection_error or ""
 
-        preview = PolicyReviewService(self.session, actor=self.actor).preview(hydrated)
+        review_svc = PolicyReviewService(self.session, actor=self.actor)
+        preview = review_svc.preview(hydrated)
+        resolved = CustomerResolver(self.session).resolve(hydrated)
+        customer_match = build_customer_match_summary(
+            resolved,
+            confirmed_customer_id=draft_confirm_customer_id,
+            denied=draft_deny,
+            commercial_owner_name=draft_owner,
+        )
+        related = ()
+        if preview.duplicate_info.get("status") in {
+            "possible_related_policy",
+            "no_match",
+            "missing_policy_number",
+        }:
+            related = build_related_policy_summaries(
+                review_svc.queries.find_related_policies(hydrated)
+            )
         return build_extraction_review_read(
             job_uuid=str(job.job_uuid),
             display_filename=display_filename,
@@ -718,6 +1021,13 @@ class ExtractionJobService:
             coverage_editor_errors=coverage_editor_errors,
             interest_editor_errors=interest_editor_errors,
             collection_editor_error=collection_editor_error,
+            original_data=original_data if original_data is not None else payload,
+            confidence_filter=confidence_filter,
+            has_source_document=has_source_document,
+            document_href=document_href,
+            customer_match=customer_match,
+            related_policies=related,
+            selected_duplicate_action=draft_duplicate_action,
         )
 
     def build_review_with_submitted_values(
@@ -737,6 +1047,12 @@ class ExtractionJobService:
             (job.request_json or {}).get("display_filename")
             or (source.filename if source is not None else "document.pdf")
         )
+        has_source_document = (
+            source is not None and source.status == ArtifactStatus.READY.value
+        )
+        document_href = (
+            f"/policies/process/jobs/{job.job_uuid}/document" if has_source_document else None
+        )
         summary = dict(job.result_summary_json or {})
         run_id_raw = summary.get("extraction_run_id")
         extraction_run_id = int(run_id_raw) if run_id_raw is not None else None
@@ -752,6 +1068,7 @@ class ExtractionJobService:
         loaded = self._load_result_payload(job)
         if loaded is None or loaded[0] is None:
             return self.get_review_for_job(job_uuid)
+        original_payload = dict(loaded[0])
         payload = dict(loaded[0])
         try:
             form_policy = normalize_policy_overrides(policy_overrides)
@@ -775,6 +1092,9 @@ class ExtractionJobService:
             policy_field_errors=policy_field_errors,
             submitted_collections=collection_overrides,
             skip_server_draft=True,
+            has_source_document=has_source_document,
+            document_href=document_href,
+            original_data=original_payload,
         )
 
     def _load_result_payload(

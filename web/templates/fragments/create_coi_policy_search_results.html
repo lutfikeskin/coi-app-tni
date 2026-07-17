@@ -1,25 +1,22 @@
-{% if coi.search_query %}
-  {% if coi.search_results %}
-  <ul class="lookup-results" aria-live="polite">
-    {% for policy in coi.search_results %}
-    <li>
-      <div>
+{% if coi.search_results %}
+<ul class="coi-combobox-options" role="listbox" aria-label="Matching policies">
+  {% for policy in coi.search_results %}
+  <li role="presentation">
+    <form method="post" action="{{ policy.select_action }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="policy_id" value="{{ policy.policy_id }}">
+      {% for selected in coi.selected_holder_names %}
+      <input type="hidden" name="holder" value="{{ selected }}">
+      {% endfor %}
+      <input type="hidden" name="mode" value="{{ coi.mode }}">
+      <button type="submit" role="option" class="coi-combobox-option{% if coi.selected_policy_id == policy.policy_id %} is-selected{% endif %}" aria-selected="{{ 'true' if coi.selected_policy_id == policy.policy_id else 'false' }}">
         <strong>{{ policy.policy_number }}</strong>
         <span>{{ policy.insured_name }} · {{ policy.carrier }} · {{ policy.status }}</span>
-      </div>
-      <form method="post" action="{{ policy.select_action }}">
-        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-        <input type="hidden" name="policy_id" value="{{ policy.policy_id }}">
-        {% if coi.selected_holder_name %}
-        <input type="hidden" name="holder" value="{{ coi.selected_holder_name }}">
-        {% endif %}
-        <input type="hidden" name="mode" value="{{ coi.mode }}">
-        <button type="submit" class="secondary-button">Select</button>
-      </form>
-    </li>
-    {% endfor %}
-  </ul>
-  {% else %}
-  <p class="section-empty" aria-live="polite">No policies match “{{ coi.search_query }}”.</p>
-  {% endif %}
+      </button>
+    </form>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="coi-combobox-empty" aria-live="polite">No policies match{% if coi.search_query %} “{{ coi.search_query }}”{% endif %}.</p>
 {% endif %}

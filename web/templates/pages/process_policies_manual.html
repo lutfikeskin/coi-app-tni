@@ -1,0 +1,63 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<header class="telemetry-heading">
+  <div>
+    <p class="page-kicker">Process Policies</p>
+    <h1>Manual policy entry</h1>
+    <p>Manually enter policy details when a PDF cannot be uploaded. Mirrors Streamlit's Manual Entry tab.</p>
+  </div>
+</header>
+<p><a href="{{ manual_entry.back_href }}">Back to Process Policies</a></p>
+
+{% if manual_entry.error %}
+<p class="form-notice notice-warning" role="status">{{ manual_entry.error }}</p>
+{% endif %}
+
+<form method="post" action="{{ manual_entry.action }}" class="review-save-form" data-dirty-leave-guard>
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+
+  <section class="record-section" aria-labelledby="manual-entry-fields-heading">
+    <div class="section-heading"><h3 id="manual-entry-fields-heading">Policy details</h3></div>
+    <div class="policy-editor">
+      {% for field in manual_entry.fields %}
+      <label class="{% if field.error %}has-error{% endif %}">
+        {{ field.label }}{% if field.name in ('policy_number', 'insured_name') %} *{% endif %}
+        <input
+          type="{{ field.input_type }}"
+          name="{{ field.name }}"
+          value="{{ field.value }}"
+          {% if field.name in ('policy_number', 'insured_name') %}required{% endif %}
+          {% if field.error %}aria-describedby="error-{{ field.name }}"{% endif %}
+        >
+        {% if field.error %}<span class="field-error" id="error-{{ field.name }}" role="alert">{{ field.error }}</span>{% endif %}
+      </label>
+      {% endfor %}
+
+      <label>
+        Policy type
+        <select name="policy_type">
+          {% for option in manual_entry.policy_type_options %}
+          <option value="{{ option }}" {% if option == manual_entry.policy_type %}selected{% endif %}>{{ option.replace('_', ' ') }}</option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <label>
+        Confidence
+        <select name="classification_confidence">
+          {% for option in manual_entry.confidence_options %}
+          <option value="{{ option }}" {% if option == manual_entry.classification_confidence %}selected{% endif %}>{{ option }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </div>
+    <p class="section-empty">*Required fields</p>
+  </section>
+
+  <section class="record-section sticky-actions" aria-label="Manual entry actions">
+    <div class="button-row">
+      <button type="submit" class="primary-button">Save manual policy</button>
+    </div>
+  </section>
+</form>
+{% endblock %}

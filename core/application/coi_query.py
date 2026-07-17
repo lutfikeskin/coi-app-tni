@@ -6,17 +6,121 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
+from core.application.audit_telemetry_support import record_audit
+from core.application.coi_coverage_overrides import (
+    GL_LIMITS_DEFAULT,
+    WEB_GL_LIMITS_OPTIONS,
+    CoiCoverageFormInput,
+    coverage_include_default,
+    default_gl_custom_values,
+    default_gl_limits_choice,
+    has_meaningful_limit,
+)
 from core.application.dto.coi import (
+    COI_DESC_FONT_DEFAULT,
+    COI_DESC_FONT_SIZES,
     COI_MODES,
+    COI_TYPES,
+    CoiComposeDefaults,
+    CoiGlCustomField,
     CoiHolderOption,
     CoiPageRead,
     CoiPolicyContext,
+    CoiVehicleOption,
 )
 from core.application.dto.policies import PolicySearchQuery
 from core.application.coi_workflow import COIWorkflowService
+from core.application.errors import ApplicationValidationError, FieldError
 from core.application.portfolio import PortfolioService
 from core.audit import AuditActor
-from modules.coi.holders import DEFAULT_HOLDERS_PATH, build_full_address, load_coi_holders
+from core.display_format import format_limit_for_pdf
+from modules.coi.constants import GL_CUSTOM_FIELD_SPECS, REEFER_DED_DEFAULT, REEFER_LIMIT_DEFAULT
+from modules.coi.holders import (
+    COIHolderError,
+    DEFAULT_HOLDERS_PATH,
+    append_coi_holder,
+    build_full_address,
+    load_coi_holders,
+)
+from utils.naic_utils import resolve_naic_number
+from utils.vehicle_utils import get_vehicle_model_for_display
+
+
+DEFAULT_COI_TYPE = "Additional Insured"
+
+
+def normalize_holder_names(*raw_names: str | None) -> tuple[str, ...]:
+    """Deduplicate holder names case-insensitively while preserving first-seen casing."""
+
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for raw in raw_names:
+        name = (raw or "").strip()
+        if not name:
+            continue
+        key = name.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        ordered.append(name)
+    return tuple(ordered)
+
+
+def format_coi_vehicle_option_label(vehicle) -> str:
+    """Streamlit-parity Lienholder multiselect label: 'Year Make Model - VIN'."""
+    model = get_vehicle_model_for_display(vehicle)
+    parts = [
+        str(getattr(vehicle, "year", "") or "").strip(),
+        str(getattr(vehicle, "make", "") or "").strip(),
+        str(model or "").strip(),
+    ]
+    head = " ".join(p for p in parts if p) or "Vehicle"
+    vin = str(getattr(vehicle, "vin", None) or "").strip() or "no VIN"
+    return f"{head} - {vin}"
+
+
+def list_coi_vehicle_options(
+    policy,
+    *,
+    selected_ids: tuple[int, ...] | list[int] | None = None,
+) -> tuple[CoiVehicleOption, ...]:
+    selected = {int(v) for v in (selected_ids or ()) if v is not None}
+    options: list[CoiVehicleOption] = []
+    for vehicle in getattr(policy, "vehicles", None) or []:
+        vehicle_id = getattr(vehicle, "id", None)
+        if vehicle_id is None:
+            continue
+        vid = int(vehicle_id)
+        options.append(
+            CoiVehicleOption(
+                id=vid,
+                label=format_coi_vehicle_option_label(vehicle),
+                selected=vid in selected,
+            )
+        )
+    return tuple(options)
+
+
+def _resolve_selected_vehicle_objs(policy, selected_ids) -> list:
+    if not selected_ids:
+        return []
+    by_id = {
+        int(v.id): v
+        for v in (getattr(policy, "vehicles", None) or [])
+        if getattr(v, "id", None) is not None
+    }
+    resolved: list = []
+    for raw_id in selected_ids:
+        vehicle = by_id.get(int(raw_id))
+        if vehicle is not None:
+            resolved.append(vehicle)
+    return resolved
+
+
+def _money_display(value, default: str = "") -> str:
+    formatted = format_limit_for_pdf(value) if value not in (None, "") else ""
+    text = str(formatted or "").strip()
+    return text if text else default
 
 
 class CoiQueryService:
@@ -39,48 +143,279 @@ class CoiQueryService:
         *,
         policy_id: int | None = None,
         holder_name: str | None = None,
+        holder_names: tuple[str, ...] | list[str] | None = None,
         mode: str = "single",
         search_query: str = "",
         search_page_size: int = 10,
+        coi_type: str = DEFAULT_COI_TYPE,
     ) -> CoiPageRead:
         cleaned_mode = (mode or "single").strip().lower()
         if cleaned_mode not in COI_MODES:
             cleaned_mode = "single"
         query = (search_query or "").strip()
-        selected_holder = (holder_name or "").strip() or None
+        cleaned_type = (coi_type or DEFAULT_COI_TYPE).strip() or DEFAULT_COI_TYPE
+        if cleaned_type not in COI_TYPES:
+            cleaned_type = DEFAULT_COI_TYPE
 
-        search_results = None
-        if query:
-            search_results = self.portfolio.list_policy_summaries(
-                PolicySearchQuery(query=query, page=1, page_size=search_page_size)
-            )
+        requested = list(holder_names or ())
+        if holder_name:
+            requested.append(holder_name)
+        selected_names = normalize_holder_names(*requested)
+        if cleaned_mode == "single":
+            selected_names = selected_names[:1]
+
+        resolved_policy_id = policy_id
+        # Always populate results so the searchable dropdown can show recent
+        # policies before the operator types anything.
+        search_results = self.portfolio.list_policy_summaries(
+            PolicySearchQuery(query=query, page=1, page_size=search_page_size)
+        )
+
+        if resolved_policy_id is None and not query:
+            recent = self.portfolio.search_policies(None, limit=1)
+            if recent:
+                resolved_policy_id = int(recent[0].id)
 
         policy_ctx = None
         missing_policy = False
-        if policy_id is not None:
-            policy_ctx = self.policy_context(int(policy_id))
-            if policy_ctx is None:
+        policy_orm = None
+        if resolved_policy_id is not None:
+            policy_orm = self.portfolio.get_policy_by_id(int(resolved_policy_id))
+            if policy_orm is None:
                 missing_policy = True
+            else:
+                policy_ctx = self._policy_context_from_orm(policy_orm)
 
-        holders = self.list_holders(selected_name=selected_holder)
-        if selected_holder and not any(item.selected for item in holders):
-            selected_holder = None
+        holders = self.list_holders(selected_names=selected_names)
+        resolved_names = tuple(item.name for item in holders if item.selected)
+        selected_holder = resolved_names[0] if resolved_names else None
+
+        compose = None
+        if policy_orm is not None and policy_ctx is not None:
+            holder_record = self._holder_record(selected_holder) if selected_holder else None
+            compose = self.compose_defaults(
+                policy_orm,
+                coi_type=cleaned_type,
+                holder_name=selected_holder or "",
+                holder_record=holder_record,
+            )
 
         return CoiPageRead(
             mode=cleaned_mode,
             search_query=query,
             selected_policy_id=policy_ctx.policy_id if policy_ctx is not None else None,
             selected_holder_name=selected_holder,
+            selected_holder_names=resolved_names,
             policy=policy_ctx,
             holders=holders,
             search_results=search_results,
+            compose=compose,
             missing_policy=missing_policy,
+        )
+
+    def compose_defaults(
+        self,
+        policy,
+        *,
+        coi_type: str = DEFAULT_COI_TYPE,
+        holder_name: str = "",
+        holder_record: dict | None = None,
+        selected_vehicle_ids: tuple[int, ...] | list[int] | None = None,
+    ) -> CoiComposeDefaults:
+        workflow = COIWorkflowService(session=self.session, actor=self.actor)
+        payload = workflow.build_generation_payload(policy)
+        cleaned_type = (coi_type or DEFAULT_COI_TYPE).strip() or DEFAULT_COI_TYPE
+        if cleaned_type not in COI_TYPES:
+            cleaned_type = DEFAULT_COI_TYPE
+        cargo_disabled = cleaned_type == "Lienholder"
+        vehicles = list_coi_vehicle_options(policy, selected_ids=selected_vehicle_ids)
+        selected_objs = _resolve_selected_vehicle_objs(policy, selected_vehicle_ids)
+        has_gl = coverage_include_default(
+            getattr(policy, "has_general_liability", None),
+            payload.get("general_liability_limit"),
+        )
+        has_auto = coverage_include_default(
+            getattr(policy, "has_auto_liability", None),
+            payload.get("liability_limit"),
+        )
+        extracted_has_cargo = has_meaningful_limit(payload.get("cargo_limit"))
+        has_cargo = extracted_has_cargo and not cargo_disabled
+        extracted_has_reefer = bool(
+            payload.get("has_reefer") or has_meaningful_limit(payload.get("reefer_limit"))
+        )
+        has_reefer = extracted_has_reefer and has_cargo
+        gl_preset = default_gl_limits_choice(policy)
+        if gl_preset not in WEB_GL_LIMITS_OPTIONS:
+            gl_preset = GL_LIMITS_DEFAULT
+        custom_defaults = default_gl_custom_values(payload)
+        gl_custom_fields = tuple(
+            CoiGlCustomField(
+                name=payload_key,
+                label=label,
+                value=custom_defaults.get(payload_key, fallback),
+            )
+            for _key, payload_key, label, fallback in GL_CUSTOM_FIELD_SPECS
+        )
+        description = ""
+        if holder_name:
+            description = workflow.default_description(
+                policy,
+                cleaned_type,
+                selected_objs,
+                holder_name,
+            )
+        cargo_ded = _money_display(payload.get("cargo_deductible"), default="1000")
+        reefer_limit = (
+            _money_display(payload.get("reefer_limit"))
+            if has_meaningful_limit(payload.get("reefer_limit"))
+            else REEFER_LIMIT_DEFAULT
+        )
+        reefer_ded = (
+            _money_display(payload.get("reefer_deductible"), default="2500")
+            if has_meaningful_limit(payload.get("reefer_deductible"))
+            else REEFER_DED_DEFAULT
+        )
+        comp_ded = _money_display(payload.get("comp_deductible"))
+        coll_ded = _money_display(payload.get("coll_deductible"))
+        naic_number = resolve_naic_number(
+            explicit_naic=getattr(policy, "naic_number", None),
+            carrier_name=getattr(policy, "carrier_name", None),
+            underwriter_name=getattr(policy, "underwriter_name", None),
+        ) or ""
+        holder_record = holder_record or {}
+        return CoiComposeDefaults(
+            has_general_liability=has_gl,
+            gl_limits_preset=gl_preset,
+            has_auto_liability=has_auto,
+            liability_limit=str(payload.get("liability_limit") or ""),
+            has_cargo=has_cargo,
+            cargo_limit=_money_display(payload.get("cargo_limit")),
+            cargo_deductible=cargo_ded,
+            has_reefer=has_reefer,
+            reefer_limit=reefer_limit,
+            reefer_deductible=reefer_ded,
+            comp_deductible=comp_ded,
+            coll_deductible=coll_ded,
+            description=description,
+            description_dirty=False,
+            desc_font_size=COI_DESC_FONT_DEFAULT,
+            cargo_disabled=cargo_disabled,
+            vehicles=vehicles,
+            gl_custom_fields=gl_custom_fields,
+            extracted_has_general_liability=has_gl,
+            extracted_has_auto_liability=has_auto,
+            extracted_has_cargo=extracted_has_cargo,
+            extracted_has_reefer=extracted_has_reefer,
+            insured_name=str(payload.get("insured_name") or ""),
+            insured_address=str(payload.get("insured_address") or ""),
+            insured_city=str(payload.get("insured_city") or ""),
+            insured_state_code=str(payload.get("insured_state_code") or ""),
+            insured_zip=str(payload.get("insured_zip") or ""),
+            carrier_name=str(payload.get("carrier_name") or ""),
+            naic_number=naic_number,
+            holder_name=str(holder_record.get("name") or holder_name or ""),
+            holder_address=str(holder_record.get("address") or ""),
+            holder_city=str(holder_record.get("city") or ""),
+            holder_state=str(holder_record.get("state") or ""),
+            holder_zip=str(holder_record.get("zip") or ""),
+            holder_email=str(holder_record.get("email") or ""),
+        )
+
+    def build_reactive_compose(
+        self,
+        policy,
+        *,
+        coi_type: str,
+        holder_name: str,
+        selected_vehicle_ids: tuple[int, ...] | list[int] | None,
+        coverage: CoiCoverageFormInput,
+        description: str,
+        description_dirty: bool,
+        desc_font_size: int = COI_DESC_FONT_DEFAULT,
+        reset_description: bool = False,
+    ) -> CoiComposeDefaults:
+        """Recompute the coverage/description panel in response to a coi_type or
+        coverage-toggle change, preserving whatever the operator already typed."""
+
+        workflow = COIWorkflowService(session=self.session, actor=self.actor)
+        payload = workflow.build_generation_payload(policy)
+        cleaned_type = (coi_type or DEFAULT_COI_TYPE).strip() or DEFAULT_COI_TYPE
+        if cleaned_type not in COI_TYPES:
+            cleaned_type = DEFAULT_COI_TYPE
+        cargo_disabled = cleaned_type == "Lienholder"
+        vehicles = list_coi_vehicle_options(policy, selected_ids=selected_vehicle_ids)
+        selected_objs = _resolve_selected_vehicle_objs(policy, selected_vehicle_ids)
+
+        cargo_enabled = bool(coverage.has_cargo) and not cargo_disabled
+        reefer_enabled = bool(coverage.has_reefer) and cargo_enabled
+
+        extracted_has_gl = coverage_include_default(
+            getattr(policy, "has_general_liability", None),
+            payload.get("general_liability_limit"),
+        )
+        extracted_has_auto = coverage_include_default(
+            getattr(policy, "has_auto_liability", None),
+            payload.get("liability_limit"),
+        )
+        extracted_has_cargo = has_meaningful_limit(payload.get("cargo_limit"))
+        extracted_has_reefer = bool(
+            payload.get("has_reefer") or has_meaningful_limit(payload.get("reefer_limit"))
+        )
+
+        custom_values = coverage.gl_custom_values or {}
+        gl_custom_fields = tuple(
+            CoiGlCustomField(
+                name=payload_key,
+                label=label,
+                value=custom_values.get(payload_key) or fallback,
+            )
+            for _key, payload_key, label, fallback in GL_CUSTOM_FIELD_SPECS
+        )
+
+        font_size = desc_font_size if desc_font_size in COI_DESC_FONT_SIZES else COI_DESC_FONT_DEFAULT
+        if reset_description or not description_dirty:
+            desc = (
+                workflow.default_description(policy, cleaned_type, selected_objs, holder_name)
+                if holder_name
+                else ""
+            )
+            dirty_out = False
+        else:
+            desc = description
+            dirty_out = True
+
+        return CoiComposeDefaults(
+            has_general_liability=bool(coverage.has_general_liability),
+            gl_limits_preset=(coverage.gl_limits_preset or GL_LIMITS_DEFAULT),
+            has_auto_liability=bool(coverage.has_auto_liability),
+            liability_limit=coverage.liability_limit,
+            has_cargo=cargo_enabled,
+            cargo_limit=coverage.cargo_limit,
+            cargo_deductible=coverage.cargo_deductible,
+            has_reefer=reefer_enabled,
+            reefer_limit=coverage.reefer_limit,
+            reefer_deductible=coverage.reefer_deductible,
+            comp_deductible=coverage.comp_deductible,
+            coll_deductible=coverage.coll_deductible,
+            description=desc,
+            description_dirty=dirty_out,
+            desc_font_size=font_size,
+            cargo_disabled=cargo_disabled,
+            vehicles=vehicles,
+            gl_custom_fields=gl_custom_fields,
+            extracted_has_general_liability=extracted_has_gl,
+            extracted_has_auto_liability=extracted_has_auto,
+            extracted_has_cargo=extracted_has_cargo,
+            extracted_has_reefer=extracted_has_reefer,
         )
 
     def policy_context(self, policy_id: int) -> CoiPolicyContext | None:
         policy = self.portfolio.get_policy_by_id(int(policy_id))
         if policy is None:
             return None
+        return self._policy_context_from_orm(policy)
+
+    def _policy_context_from_orm(self, policy) -> CoiPolicyContext:
         payload = COIWorkflowService(
             session=self.session,
             actor=self.actor,
@@ -129,16 +464,20 @@ class CoiQueryService:
             ineligible_reason=ineligible_reason,
         )
 
-    def list_holders(self, *, selected_name: str | None = None) -> tuple[CoiHolderOption, ...]:
-        selected = (selected_name or "").strip()
-        selected_key = selected.casefold() if selected else ""
+    def list_holders(
+        self,
+        *,
+        selected_name: str | None = None,
+        selected_names: tuple[str, ...] | list[str] | None = None,
+    ) -> tuple[CoiHolderOption, ...]:
+        selected = normalize_holder_names(
+            *(selected_names or ()),
+            selected_name,
+        )
+        selected_keys = {name.casefold() for name in selected}
         options: list[CoiHolderOption] = []
-        try:
-            companies = load_coi_holders(self.holders_path)
-        except Exception:
-            companies = {}
-        for name in sorted(companies.keys(), key=lambda value: value.casefold()):
-            record = companies[name]
+        for name in sorted(self._load_companies().keys(), key=lambda value: value.casefold()):
+            record = self._load_companies()[name]
             summary = build_full_address(
                 record.get("address", ""),
                 record.get("city", ""),
@@ -150,7 +489,69 @@ class CoiQueryService:
                     name=name,
                     address_summary=summary or "No address on file",
                     email=str(record.get("email") or "").strip(),
-                    selected=bool(selected_key) and name.casefold() == selected_key,
+                    selected=name.casefold() in selected_keys,
                 )
             )
         return tuple(options)
+
+    def _load_companies(self) -> dict[str, dict[str, str]]:
+        try:
+            return load_coi_holders(self.holders_path)
+        except Exception:
+            return {}
+
+    def _holder_record(self, name: str | None) -> dict | None:
+        if not name:
+            return None
+        needle = name.casefold()
+        for key, record in self._load_companies().items():
+            if key.casefold() == needle:
+                return record
+        return None
+
+    def add_holder(
+        self,
+        *,
+        name: str,
+        address: str = "",
+        city: str = "",
+        state: str = "",
+        zip_code: str = "",
+        email: str = "",
+    ) -> CoiHolderOption:
+        try:
+            saved = append_coi_holder(
+                self.holders_path,
+                name=name,
+                address=address,
+                city=city,
+                state=state,
+                zip_code=zip_code,
+                email=email,
+            )
+        except COIHolderError as exc:
+            raise ApplicationValidationError(
+                str(exc),
+                field_errors=(FieldError("name", str(exc)),),
+            ) from exc
+        record_audit(
+            self.session,
+            "coi.holder_added",
+            category="coi",
+            outcome="success",
+            actor=self.actor,
+            object_type="holder",
+            object_id=saved["name"],
+        )
+        summary = build_full_address(
+            saved.get("address", ""),
+            saved.get("city", ""),
+            saved.get("state", ""),
+            saved.get("zip", ""),
+        ).replace("\n", ", ")
+        return CoiHolderOption(
+            name=saved["name"],
+            address_summary=summary or "No address on file",
+            email=str(saved.get("email") or "").strip(),
+            selected=True,
+        )

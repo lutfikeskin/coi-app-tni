@@ -1,0 +1,64 @@
+<section
+  id="process-policies-queue"
+  class="record-section"
+  aria-live="polite"
+  {% if queue.poll %}hx-get="{{ queue.status_href }}" hx-trigger="load delay:2s" hx-swap="outerHTML"{% endif %}
+>
+  <div class="section-heading">
+    <div>
+      <p class="page-kicker">Durable uploads</p>
+      <h2>Recent uploads</h2>
+    </div>
+  </div>
+  {% if queue.rows %}
+  <div class="audit-table-wrap">
+    <table class="audit-table">
+      <thead>
+        <tr>
+          <th scope="col">Filename</th>
+          <th scope="col">Status</th>
+          <th scope="col">Attempts</th>
+          <th scope="col">Queued</th>
+          <th scope="col">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for row in queue.rows %}
+        <tr>
+          <td data-label="Filename">
+            <a href="{{ row.job_href }}">{{ row.filename }}</a>
+            {% if row.error_message %}<small class="inline-error">{{ row.error_message }}</small>{% endif %}
+          </td>
+          <td data-label="Status"><span class="status-badge">{{ row.status_label }}</span></td>
+          <td data-label="Attempts">{{ row.attempt_count }}</td>
+          <td data-label="Queued">{{ row.created_at }}</td>
+          <td data-label="Actions">
+            {% if row.review_href %}
+            <a class="row-action" href="{{ row.review_href }}">Review</a>
+            {% endif %}
+            {% if row.can_cancel %}
+            <form method="post" action="{{ row.cancel_href }}" hx-post="{{ row.cancel_href }}" hx-target="#process-policies-queue" hx-swap="outerHTML">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <button type="submit" class="row-action">Cancel</button>
+            </form>
+            {% endif %}
+            {% if row.can_retry %}
+            <form method="post" action="{{ row.retry_href }}">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <button type="submit" class="row-action">Retry</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="section-empty">Cancelling a running extraction is cooperative: the worker checks between steps and cannot interrupt an in-flight Gemini call.</p>
+  {% else %}
+  <div class="audit-empty">
+    <h2>No uploads yet</h2>
+    <p>PDFs uploaded above appear here with live status while they extract.</p>
+  </div>
+  {% endif %}
+</section>

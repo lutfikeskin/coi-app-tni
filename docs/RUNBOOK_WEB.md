@@ -110,6 +110,36 @@ Start the web application:
 .\.venv\Scripts\python.exe -m uvicorn web.app:create_app --factory --host 127.0.0.1 --port 8080
 ```
 
+### Local browser E2E (Playwright)
+
+Install dev extras and a browser once:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m playwright install msedge
+```
+
+On machines without Edge, use bundled Chromium:
+
+```powershell
+.\.venv\Scripts\python.exe -m playwright install chromium
+$env:PLAYWRIGHT_BROWSER_CHANNEL = "none"
+```
+
+Run the suite (starts its own ephemeral uvicorn server; do not point at a manual server). On Windows the default channel is system Edge:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest tests/e2e -m e2e -v --browser chromium --browser-channel msedge
+```
+
+Keep the fast HTTP gate separate from browser tests:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest tests/ -v --ignore=tests/test_accuracy.py --ignore=tests/e2e
+```
+
+E2E uses `WEB_EXTRACTION_JOBS_INLINE=1` and a filesystem artifact dir; it does not call Gemini. Local password login grants the configured local admin; operator-capability cases inject a session cookie for a seeded non-admin user.
+
 Start a worker and scheduler in separate terminals:
 
 ```powershell

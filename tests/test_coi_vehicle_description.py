@@ -39,3 +39,23 @@ def test_coi_vehicle_label_does_not_decode_invalid_vin(monkeypatch):
     )
 
     assert format_coi_vehicle_label(vehicle) == "2020 MERCEDES-BENZ VIN123"
+
+
+def test_format_coi_vehicle_option_label_streamlit_parity():
+    from core.application.coi_query import (
+        format_coi_vehicle_option_label,
+        list_coi_vehicle_options,
+    )
+
+    vehicle = SimpleNamespace(id=7, year=2024, make="Volvo", model="VNL", vin="1" * 17)
+    label = format_coi_vehicle_option_label(vehicle)
+    assert label.startswith("2024 Volvo")
+    assert label.endswith(f" - {'1' * 17}")
+    assert "VNL" in label.upper() or "Vnl" in label
+
+    policy = SimpleNamespace(vehicles=[vehicle])
+    options = list_coi_vehicle_options(policy, selected_ids=(7,))
+    assert len(options) == 1
+    assert options[0].id == 7
+    assert options[0].selected is True
+    assert options[0].label == label

@@ -7,12 +7,17 @@ import json
 from typing import Any, Mapping
 
 from core.application.dto.extraction_review import (
+    DUPLICATE_OUTCOME_LABELS,
+    RELATIONSHIP_TYPE_LABELS,
     ExtractionReviewCollectionEditor,
+    ExtractionReviewCustomerMatch,
+    ExtractionReviewDiffRow,
     ExtractionReviewDuplicateSummary,
     ExtractionReviewEditableField,
     ExtractionReviewEditableRow,
     ExtractionReviewField,
     ExtractionReviewRead,
+    ExtractionReviewRelatedPolicy,
     ExtractionReviewRow,
     ReviewCollectionOverrides,
 )
@@ -60,6 +65,9 @@ _POLICY_FIELD_KEYS = (
 )
 
 # Wave 3 Inc 5: overview scalars editable on web review (collections stay Streamlit).
+# Phase E: extended with the flat limit fields Streamlit's review Limits tab exposes
+# (core/policy_limits.py FLAT_LIMIT_POLICY_KEYS / GL_FLAT_REPAIR_FIELDS) so limits parity
+# does not require the Streamlit Limits tab.
 REVIEW_POLICY_OVERRIDE_FIELDS: tuple[tuple[str, str, str], ...] = (
     ("insured_name", "Insured name", "text"),
     ("business_name", "Business name", "text"),
@@ -74,11 +82,31 @@ REVIEW_POLICY_OVERRIDE_FIELDS: tuple[tuple[str, str, str], ...] = (
     ("insured_city", "City", "text"),
     ("insured_state_code", "State code", "text"),
     ("insured_zip", "ZIP code", "text"),
+    ("liability_limit", "Liability limit", "text"),
+    ("general_liability_limit", "General liability limit", "text"),
+    ("gl_occurrence_limit", "GL occurrence limit", "text"),
+    ("gl_general_aggregate", "GL general aggregate", "text"),
+    (
+        "gl_products_completed_operations_aggregate",
+        "GL products/completed ops aggregate",
+        "text",
+    ),
+    ("cargo_limit", "Cargo limit", "text"),
+    ("cargo_deductible", "Cargo deductible", "text"),
+    ("reefer_limit", "Reefer limit", "text"),
+    ("reefer_deductible", "Reefer deductible", "text"),
+    ("um_uim_limit", "UM/UIM limit", "text"),
+    ("med_pay_limit", "Med Pay limit", "text"),
+    ("pip_limit", "PIP limit", "text"),
+    ("comp_deductible", "Comp deductible", "text"),
+    ("coll_deductible", "Coll deductible", "text"),
 )
 
 ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS = frozenset(
     key for key, _label, _input_type in REVIEW_POLICY_OVERRIDE_FIELDS
 )
+
+_CONFIDENCE_LEVELS = frozenset({"high", "medium", "low"})
 
 _MAX_COLLECTION_ROWS = 40
 _MAX_EVIDENCE_FIELDS = 40
@@ -414,27 +442,163 @@ def _raw_policy_value(policy: Mapping[str, Any], key: str) -> str:
     return str(value).strip()
 
 
+def _field_confidence_level(key: str, data: Mapping[str, Any], policy: Mapping[str, Any]) -> str | None:
+    """Return "high"/"medium"/"low", or None ("not scored")."""
+    for source in (
+        data.get("field_confidences") if isinstance(data, Mapping) else None,
+        policy.get("field_confidences") if isinstance(policy, Mapping) else None,
+    ):
+        if isinstance(source, Mapping):
+            raw = source.get(key)
+            if raw in _CONFIDENCE_LEVELS:
+                return str(raw)
+    for source in (policy, data):
+        if isinstance(source, Mapping):
+            raw = source.get(f"{key}_confidence")
+            if raw in _CONFIDENCE_LEVELS:
+                return str(raw)
+    return None
+
+
+def _field_evidence_entry(key: str, data: Mapping[str, Any]) -> tuple[int | None, str]:
+    """Return (page_number, snippet) for a tracked field, from field_evidence."""
+    evidence = data.get("field_evidence") if isinstance(data, Mapping) else None
+    if not isinstance(evidence, Mapping):
+        return (None, "")
+    entries = evidence.get(key)
+    if not isinstance(entries, list) or not entries:
+        return (None, "")
+    first = entries[0]
+    if not isinstance(first, Mapping):
+        return (None, "")
+    page = first.get("page_number")
+    try:
+        page_number = int(page) if page is not None else None
+    except (TypeError, ValueError):
+        page_number = None
+    snippet = str(first.get("matched_text") or "").strip()
+    if len(snippet) > _MAX_EVIDENCE_CHARS:
+        snippet = snippet[: _MAX_EVIDENCE_CHARS - 1] + "…"
+    return (page_number, snippet)
+
+
 def _editable_policy_fields(
     data: Mapping[str, Any],
     *,
     can_edit: bool,
     field_errors: Mapping[str, str] | None = None,
+    original_data: Mapping[str, Any] | None = None,
+    confidence_filter: str = "",
 ) -> tuple[ExtractionReviewEditableField, ...]:
     if not can_edit:
         return ()
     policy = data.get("policy") if isinstance(data.get("policy"), dict) else {}
+    original_policy = (
+        original_data.get("policy")
+        if isinstance(original_data, Mapping) and isinstance(original_data.get("policy"), dict)
+        else policy
+    )
     errors = field_errors or {}
+    only_low = confidence_filter.strip().lower() == "low"
     rows: list[ExtractionReviewEditableField] = []
     for key, label, input_type in REVIEW_POLICY_OVERRIDE_FIELDS:
+        confidence = _field_confidence_level(key, data, policy)
+        if only_low and confidence != "low":
+            continue
+        page, snippet = _field_evidence_entry(key, data)
+        extracted_value = _raw_policy_value(original_policy, key)
+        current_value = _raw_policy_value(policy, key)
         rows.append(
             ExtractionReviewEditableField(
                 name=key,
                 label=label,
                 input_type=input_type,
-                value=_raw_policy_value(policy, key),
+                value=current_value,
                 error=str(errors.get(key) or ""),
+                confidence=confidence,
+                evidence_page=page,
+                evidence_snippet=snippet,
+                edited=current_value != extracted_value,
+                extracted_value=extracted_value,
             )
         )
+    return tuple(rows)
+
+
+def _confidence_counts(fields: tuple[ExtractionReviewEditableField, ...]) -> tuple[int, int]:
+    low = sum(1 for field in fields if field.confidence == "low")
+    medium = sum(1 for field in fields if field.confidence == "medium")
+    return (low, medium)
+
+
+_KNOWN_TOP_LEVEL_KEYS = frozenset(
+    {
+        "policy",
+        "coverages",
+        "vehicles",
+        "drivers",
+        "additional_interests",
+        "interests",
+        "document_type",
+        "classification",
+        "extractable",
+        "field_evidence",
+        "field_confidences",
+        "repair_notes",
+        "extraction_notes",
+        "warnings",
+        "extraction_audit",
+        "policy_type",
+        "endorsement",
+        "policy_data_source",
+        "coi_summary",
+        "message",
+        "_extraction_run_id",
+        "_source_document_sha256",
+        "_related_policy_candidates",
+        "_duplicate_action",
+        "_original_extraction_result",
+    }
+)
+
+
+def _unknown_fields(data: Mapping[str, Any]) -> tuple[ExtractionReviewField, ...]:
+    """Top-level result keys the adapter does not otherwise render."""
+    if not isinstance(data, Mapping):
+        return ()
+    rows: list[ExtractionReviewField] = []
+    for key, value in data.items():
+        if key in _KNOWN_TOP_LEVEL_KEYS or key in _STRIP_PAYLOAD_KEYS:
+            continue
+        if value is None or value == "" or value == []:
+            continue
+        rows.append(ExtractionReviewField(label=str(key), value=_fmt_value(value)))
+    return tuple(rows[:_MAX_EVIDENCE_FIELDS])
+
+
+_ENDORSEMENT_FIELD_KEYS = (
+    ("parent_policy_number", "Parent policy number"),
+    ("endorsement_type", "Endorsement type"),
+    ("endorsement_form_number", "Endorsement form number"),
+    ("effective_date", "Effective date"),
+    ("changes_summary", "Changes summary"),
+)
+
+
+def is_endorsement_payload(data: Mapping[str, Any]) -> bool:
+    return bool(isinstance(data, Mapping) and data.get("policy_data_source") == "endorsement_summary")
+
+
+def _endorsement_fields(data: Mapping[str, Any]) -> tuple[ExtractionReviewField, ...]:
+    endorsement = data.get("endorsement") if isinstance(data, Mapping) else None
+    if not isinstance(endorsement, Mapping):
+        return ()
+    rows: list[ExtractionReviewField] = []
+    for key, label in _ENDORSEMENT_FIELD_KEYS:
+        value = endorsement.get(key)
+        if value is None or value == "":
+            continue
+        rows.append(ExtractionReviewField(label=label, value=_fmt_value(value)))
     return tuple(rows)
 
 
@@ -698,21 +862,166 @@ def _duplicate_summary(preview: PolicyReviewPreview | None) -> ExtractionReviewD
     except (TypeError, ValueError):
         existing_policy_id = None
     change_count = None
+    is_changed = False
     if isinstance(preview.diff_preview, dict):
         changes = preview.diff_preview.get("changes") or preview.diff_preview.get("field_changes")
         if isinstance(changes, list):
             change_count = len(changes)
         elif isinstance(preview.diff_preview.get("change_count"), int):
             change_count = int(preview.diff_preview["change_count"])
+        is_changed = bool(preview.diff_preview.get("is_changed"))
+    status = str(info.get("status") or "unknown")
     message = str(info.get("message") or info.get("reason") or info.get("status") or "").strip()
+    existing_policy = info.get("existing_policy") if isinstance(info.get("existing_policy"), dict) else {}
+    existing_number = str(
+        (existing_policy or {}).get("policy_number") or info.get("existing_policy_number") or ""
+    ).strip()
+    create_new_allowed = status not in {
+        "exact_policy_match",
+        "exact_number_carrier_conflict",
+    }
+    outcome = DUPLICATE_OUTCOME_LABELS.get(status, status.replace("_", " ").title())
+    if status == "exact_policy_match" and is_changed:
+        outcome = "Existing policy found with differences"
+    is_noop = (
+        status == "exact_policy_match"
+        and not is_changed
+        and bool(preview.has_existing_policy)
+    )
     return ExtractionReviewDuplicateSummary(
-        status=str(info.get("status") or "unknown"),
+        status=status,
         action=str(preview.duplicate_action or ""),
         existing_policy_id=existing_policy_id,
         message=message[:400] if message else "No duplicate message.",
         change_count=change_count,
         has_existing_policy=bool(preview.has_existing_policy),
+        outcome_label=outcome,
+        create_new_allowed=create_new_allowed,
+        is_noop=is_noop,
+        existing_policy_number=existing_number,
     )
+
+
+def build_diff_rows(
+    preview: PolicyReviewPreview | None,
+    *,
+    edited_policy: Mapping[str, Any] | None = None,
+) -> tuple[ExtractionReviewDiffRow, ...]:
+    if preview is None or not isinstance(preview.diff_preview, dict):
+        return ()
+    changes = preview.diff_preview.get("changes") or []
+    if not isinstance(changes, list):
+        return ()
+    edited = edited_policy if isinstance(edited_policy, Mapping) else {}
+    rows: list[ExtractionReviewDiffRow] = []
+    for change in changes[:80]:
+        if not isinstance(change, dict):
+            continue
+        field = str(change.get("field") or "").strip()
+        if not field:
+            continue
+        old_value = change.get("old_value")
+        new_value = change.get("new_value")
+        old_text = "—" if old_value in (None, "") else str(old_value)
+        new_text = "—" if new_value in (None, "") else str(new_value)
+        edited_raw = edited.get(field) if field in edited else new_value
+        edited_text = "—" if edited_raw in (None, "") else str(edited_raw)
+        if old_value in (None, "") and new_value not in (None, ""):
+            kind = "added"
+        elif new_value in (None, "") and old_value not in (None, ""):
+            kind = "removed"
+        elif old_text == new_text:
+            kind = "unchanged"
+        else:
+            kind = "changed"
+        if edited_text != new_text and edited_text != "—":
+            kind = "changed"
+        rows.append(
+            ExtractionReviewDiffRow(
+                field=field,
+                label=field.replace("_", " ").title(),
+                database_value=old_text[:200],
+                extracted_value=new_text[:200],
+                edited_value=edited_text[:200],
+                change_kind=kind,
+            )
+        )
+    return tuple(rows)
+
+
+def build_customer_match_summary(
+    resolved: Mapping[str, Any] | None,
+    *,
+    confirmed_customer_id: int | None = None,
+    denied: bool = False,
+    commercial_owner_name: str = "",
+) -> ExtractionReviewCustomerMatch | None:
+    if not isinstance(resolved, Mapping):
+        return None
+    confidence = str(resolved.get("confidence") or "none").strip().lower() or "none"
+    customer = resolved.get("customer")
+    customer_id = None
+    customer_name = ""
+    if customer is not None:
+        raw_id = getattr(customer, "id", None)
+        if raw_id is None and isinstance(customer, Mapping):
+            raw_id = customer.get("id")
+            customer_name = str(customer.get("full_name") or "").strip()
+        else:
+            customer_name = str(getattr(customer, "full_name", "") or "").strip()
+        try:
+            customer_id = int(raw_id) if raw_id is not None else None
+        except (TypeError, ValueError):
+            customer_id = None
+    reason = str(resolved.get("reason") or "").strip()
+    needs_confirm = confidence == "suggested" and not denied and confirmed_customer_id is None
+    return ExtractionReviewCustomerMatch(
+        confidence=confidence,
+        customer_id=customer_id,
+        customer_name=customer_name or "—",
+        reason=reason[:400] if reason else "",
+        needs_confirm=needs_confirm,
+        confirmed_customer_id=confirmed_customer_id,
+        denied=denied,
+        commercial_owner_name=commercial_owner_name,
+    )
+
+
+def build_related_policy_summaries(
+    candidates: list | tuple | None,
+) -> tuple[ExtractionReviewRelatedPolicy, ...]:
+    if not candidates:
+        return ()
+    rows: list[ExtractionReviewRelatedPolicy] = []
+    for match in list(candidates)[:10]:
+        if not isinstance(match, Mapping):
+            continue
+        policy = match.get("policy") if isinstance(match.get("policy"), Mapping) else {}
+        try:
+            policy_id = int(policy.get("id") or match.get("policy_id") or 0)
+        except (TypeError, ValueError):
+            continue
+        if policy_id < 1:
+            continue
+        rel_type = str(match.get("relationship_type") or "related").strip()
+        try:
+            score = float(match.get("score") or 0.0)
+        except (TypeError, ValueError):
+            score = 0.0
+        rows.append(
+            ExtractionReviewRelatedPolicy(
+                policy_id=policy_id,
+                policy_number=str(policy.get("policy_number") or "—"),
+                insured_name=str(policy.get("insured_name") or "—"),
+                carrier_name=str(policy.get("carrier_name") or "—"),
+                relationship_type=rel_type,
+                relationship_label=RELATIONSHIP_TYPE_LABELS.get(
+                    rel_type, rel_type.replace("_", " ").title()
+                ),
+                score_percent=f"{int(round(score * 100))}%",
+            )
+        )
+    return tuple(rows)
 
 
 def build_extraction_review_read(
@@ -740,6 +1049,13 @@ def build_extraction_review_read(
     coverage_editor_errors: Mapping[int, Mapping[str, str]] | None = None,
     interest_editor_errors: Mapping[int, Mapping[str, str]] | None = None,
     collection_editor_error: str = "",
+    original_data: Mapping[str, Any] | None = None,
+    confidence_filter: str = "",
+    has_source_document: bool = False,
+    document_href: str | None = None,
+    customer_match: ExtractionReviewCustomerMatch | None = None,
+    related_policies: tuple[ExtractionReviewRelatedPolicy, ...] = (),
+    selected_duplicate_action: str = "",
 ) -> ExtractionReviewRead:
     disposed = bool(review_disposition)
     if not available:
@@ -765,6 +1081,7 @@ def build_extraction_review_read(
         )
 
     cleaned = sanitize_extraction_payload(data)
+    original_cleaned = sanitize_extraction_payload(original_data) if original_data is not None else cleaned
     policy = cleaned.get("policy") if isinstance(cleaned.get("policy"), dict) else {}
     coverages, coverage_truncated = _collection_rows(
         cleaned.get("coverages"),
@@ -821,8 +1138,12 @@ def build_extraction_review_read(
 
     can_skip = not disposed
     can_save = not disposed and extractable is not False
+    is_endorsement = is_endorsement_payload(cleaned)
+    can_edit_scalars = can_save and not is_endorsement
 
-    coverage_blocker = review_coverage_editor_blocker(cleaned.get("coverages")) if can_save else None
+    coverage_blocker = (
+        review_coverage_editor_blocker(cleaned.get("coverages")) if can_edit_scalars else None
+    )
     vehicle_drafts = (
         override_vehicle_drafts
         if override_vehicle_drafts is not None
@@ -852,7 +1173,7 @@ def build_extraction_review_read(
             errors=vehicle_editor_errors,
             collection_error=collection_editor_error,
         )
-        if can_save
+        if can_edit_scalars
         else None
     )
     driver_editor = (
@@ -862,7 +1183,7 @@ def build_extraction_review_read(
             errors=driver_editor_errors,
             collection_error=collection_editor_error,
         )
-        if can_save
+        if can_edit_scalars
         else None
     )
     coverage_editor = (
@@ -874,7 +1195,7 @@ def build_extraction_review_read(
             blocked_reason=coverage_blocker or "",
             enabled=not bool(coverage_blocker),
         )
-        if can_save
+        if can_edit_scalars
         else None
     )
     interest_editor = (
@@ -884,9 +1205,30 @@ def build_extraction_review_read(
             errors=interest_editor_errors,
             collection_error=collection_editor_error,
         )
-        if can_save
+        if can_edit_scalars
         else None
     )
+
+    editable_policy_fields = _editable_policy_fields(
+        cleaned,
+        can_edit=can_edit_scalars,
+        field_errors=policy_field_errors,
+        original_data=original_cleaned,
+        confidence_filter=confidence_filter,
+    )
+    low_confidence_count, medium_confidence_count = _confidence_counts(
+        _editable_policy_fields(
+            cleaned,
+            can_edit=can_edit_scalars,
+            field_errors=policy_field_errors,
+            original_data=original_cleaned,
+        )
+    )
+    policy_map = cleaned.get("policy") if isinstance(cleaned.get("policy"), dict) else {}
+    diff_rows = build_diff_rows(preview, edited_policy=policy_map)
+    selected_action = (selected_duplicate_action or "").strip()
+    if not selected_action and preview is not None:
+        selected_action = str(preview.duplicate_action or "")
 
     return ExtractionReviewRead(
         job_uuid=job_uuid,
@@ -899,11 +1241,7 @@ def build_extraction_review_read(
         extractable=extractable,
         classification_summary=_classification_summary(cleaned),
         policy_fields=_policy_fields(cleaned),
-        editable_policy_fields=_editable_policy_fields(
-            cleaned,
-            can_edit=can_save,
-            field_errors=policy_field_errors,
-        ),
+        editable_policy_fields=editable_policy_fields,
         coverages=coverages,
         vehicles=vehicles,
         drivers=drivers,
@@ -927,4 +1265,103 @@ def build_extraction_review_read(
         interest_editor=interest_editor,
         draft_version=int(draft_version or 0),
         has_draft=bool(has_draft),
+        has_source_document=has_source_document,
+        document_href=document_href,
+        is_endorsement=is_endorsement,
+        endorsement_fields=_endorsement_fields(cleaned) if is_endorsement else (),
+        unknown_fields=_unknown_fields(cleaned),
+        low_confidence_count=low_confidence_count,
+        medium_confidence_count=medium_confidence_count,
+        confidence_filter=confidence_filter,
+        customer_match=customer_match,
+        diff_rows=diff_rows,
+        related_policies=related_policies,
+        selected_duplicate_action=selected_action,
     )
+
+
+# Phase E: Manual Entry mirrors Streamlit's Process Policies "Manual Entry" tab
+# (views/process_policies.py) so a user without a PDF can still create a policy.
+MANUAL_ENTRY_POLICY_TYPES: tuple[str, ...] = (
+    "personal_auto",
+    "commercial_auto",
+    "general_liability",
+    "bop",
+    "commercial_package",
+    "umbrella",
+    "motor_truck_cargo",
+    "unknown",
+)
+
+MANUAL_ENTRY_CONFIDENCE_LEVELS: tuple[str, ...] = ("high", "medium", "low")
+
+MANUAL_ENTRY_TEXT_FIELDS: tuple[tuple[str, str, str], ...] = (
+    ("carrier_name", "Carrier name", "text"),
+    ("underwriter_name", "Underwriter name (legal entity)", "text"),
+    ("policy_number", "Policy number", "text"),
+    ("naic_number", "NAIC code", "text"),
+    ("premium", "Premium", "text"),
+    ("effective_date", "Effective date", "date"),
+    ("expiration_date", "Expiration date", "date"),
+    ("insured_name", "Insured name", "text"),
+    ("insured_address", "Insured address", "text"),
+    ("insured_city", "City", "text"),
+    ("insured_state_code", "State", "text"),
+    ("insured_zip", "ZIP code", "text"),
+    ("liability_limit", "Liability limit", "text"),
+    ("general_liability_limit", "GL limit", "text"),
+    ("cargo_limit", "Cargo limit", "text"),
+    ("cargo_deductible", "Cargo deductible", "text"),
+    ("um_uim_limit", "UM/UIM", "text"),
+    ("med_pay_limit", "Med Pay", "text"),
+    ("pip_limit", "PIP", "text"),
+    ("comp_deductible", "Comp deductible", "text"),
+    ("coll_deductible", "Coll deductible", "text"),
+)
+
+_MANUAL_ENTRY_REQUIRED_FIELDS = ("policy_number", "insured_name")
+
+
+def parse_manual_entry_form(form: Mapping[str, object]) -> dict[str, str]:
+    """Validate and normalize the manual entry form; mirrors Streamlit's field set."""
+    values: dict[str, str] = {}
+    for key, _label, _input_type in MANUAL_ENTRY_TEXT_FIELDS:
+        raw = form.get(key)
+        text = "" if raw is None else str(raw).strip()
+        if len(text) > _MAX_OVERRIDE_CHARS:
+            raise ApplicationValidationError(
+                "A manual entry field is too long.",
+                field_errors=(FieldError(key, f"Limit is {_MAX_OVERRIDE_CHARS} characters."),),
+            )
+        values[key] = text
+
+    policy_type = str(form.get("policy_type") or "").strip()
+    if policy_type not in MANUAL_ENTRY_POLICY_TYPES:
+        policy_type = "commercial_auto"
+    values["policy_type"] = policy_type
+
+    confidence = str(form.get("classification_confidence") or "").strip()
+    if confidence not in MANUAL_ENTRY_CONFIDENCE_LEVELS:
+        confidence = "high"
+    values["classification_confidence"] = confidence
+
+    field_errors = [
+        FieldError(name, "Required.")
+        for name in _MANUAL_ENTRY_REQUIRED_FIELDS
+        if not values.get(name)
+    ]
+    if field_errors:
+        raise ApplicationValidationError(
+            "Policy number and insured name are required.",
+            field_errors=tuple(field_errors),
+        )
+    return values
+
+
+def build_manual_entry_policy_payload(values: Mapping[str, str]) -> dict[str, object]:
+    """Turn parsed manual-entry form values into the flat payload PolicyReviewService expects."""
+    payload = {key: values.get(key, "") for key, _label, _input_type in MANUAL_ENTRY_TEXT_FIELDS}
+    payload["policy_type"] = values.get("policy_type", "unknown")
+    payload["classification_confidence"] = values.get("classification_confidence", "high")
+    payload["classification_signals"] = ["Manual Entry"]
+    return payload

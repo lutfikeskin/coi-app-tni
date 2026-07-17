@@ -45,7 +45,7 @@ def test_security_headers_and_request_metadata_are_added(monkeypatch, tmp_path):
     assert response.headers["X-Request-ID"] == supplied_request_id
     assert response.headers["X-Correlation-ID"]
     assert response.headers["X-Content-Type-Options"] == "nosniff"
-    assert response.headers["Referrer-Policy"] == "no-referrer"
+    assert response.headers["Referrer-Policy"] == "same-origin"
     assert "default-src 'self'" in response.headers["Content-Security-Policy"]
     assert "Strict-Transport-Security" not in response.headers
 
@@ -128,6 +128,85 @@ def test_persistent_session_resolves_context_and_enforces_csrf(monkeypatch, tmp_
     assert cross_origin.json()["error_code"] == "csrf.invalid_origin"
     assert accepted.status_code == 200
     assert accepted.json() == {"user_id": user_id}
+
+
+def test_development_accepts_localhost_and_loopback_origin_aliases(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-dev-origin.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    with UnitOfWork(engine) as uow:
+        user = AppUser(email="operator@example.com", role="operator", status="approved")
+        uow.session.add(user)
+        uow.session.flush()
+        user_id = int(user.id)
+        created = WebSessionService(uow.session).create(user_id)
+        uow.commit()
+
+    settings = WebSettings(
+        environment="development",
+        public_origin="http://127.0.0.1:8081",
+        allowed_hosts=("testserver", "localhost", "127.0.0.1"),
+    )
+    app = create_app(settings, rate_limiter=MemoryRateLimiter())
+
+    @app.post("/test/mutation")
+    def mutation(request: Request):
+        return {"user_id": request.state.context.user_id}
+
+    with TestClient(app, base_url="http://localhost:8081") as client:
+        client.cookies.set("coi_session", created.raw_token)
+        loopback_origin = client.post(
+            "/test/mutation",
+            headers={
+                "X-CSRF-Token": created.csrf_token,
+                "Origin": "http://127.0.0.1:8081",
+            },
+        )
+        localhost_origin = client.post(
+            "/test/mutation",
+            headers={
+                "X-CSRF-Token": created.csrf_token,
+                "Origin": "http://localhost:8081",
+            },
+        )
+
+    assert loopback_origin.status_code == 200
+    assert loopback_origin.json() == {"user_id": user_id}
+    assert localhost_origin.status_code == 200
+    assert localhost_origin.json() == {"user_id": user_id}
+
+
+def test_literal_null_origin_header_is_rejected(monkeypatch, tmp_path):
+    """Browsers may send Origin: null; that must not bypass CSRF origin checks."""
+    db_path = tmp_path / "web-null-origin.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    with UnitOfWork(engine) as uow:
+        user = AppUser(email="operator@example.com", role="operator", status="approved")
+        uow.session.add(user)
+        uow.session.flush()
+        user_id = int(user.id)
+        created = WebSessionService(uow.session).create(user_id)
+        uow.commit()
+
+    app = create_app()
+
+    @app.post("/test/mutation")
+    def mutation(request: Request):
+        return {"user_id": request.state.context.user_id}
+
+    with TestClient(app) as client:
+        client.cookies.set("coi_session", created.raw_token)
+        response = client.post(
+            "/test/mutation",
+            headers={
+                "X-CSRF-Token": created.csrf_token,
+                "Origin": "null",
+            },
+        )
+
+    assert response.status_code == 403
+    assert response.json()["error_code"] == "csrf.invalid_origin"
 
 
 def test_invalid_session_cookie_is_cleared(monkeypatch, tmp_path):

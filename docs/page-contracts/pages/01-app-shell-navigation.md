@@ -79,4 +79,4 @@ Provide skip link, semantic `nav`/`main`, current-page indication, keyboard draw
 
 ## Dependencies, sources, and decisions
 
-Depends on PC-00 and FC-05; wraps PC-02 through PC-09. Exact shell visual design, breakpoint values, and usage popover treatment await visual concept approval.
+Depends on PC-00 and FC-05; wraps PC-02 through PC-09. The approved shell uses cool document surfaces, compact data-oriented navigation, a policy-blue folio edge for the active route, and the existing 820px drawer breakpoint. Usage remains a server-rendered disclosure rather than a new client popover.

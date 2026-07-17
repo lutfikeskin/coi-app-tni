@@ -1,0 +1,90 @@
+<section class="record-section" aria-labelledby="create-coi-job-gmail-heading">
+  <div class="section-heading">
+    <h2 id="create-coi-job-gmail-heading">Gmail draft</h2>
+  </div>
+
+  {% if coi_job_gmail.error %}
+  <div class="form-notice notice-error" role="alert">
+    <p>{{ coi_job_gmail.error }}</p>
+  </div>
+  {% endif %}
+
+  {% if not coi_job_gmail.connected %}
+  <p class="section-empty" role="status">{{ coi_job_gmail.status_label }}. Connect Gmail to create a draft for this certificate.</p>
+  <form method="post" action="/gmail/connect?return_to={{ '/coi/create' | urlencode }}">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <button type="submit" class="primary-button">Connect Gmail</button>
+  </form>
+  {% elif coi_job_gmail.single %}
+  {% set single = coi_job_gmail.single %}
+
+  {% if single.current %}
+  <dl class="record-grid">
+    <div><dt>Recipient</dt><dd>{{ single.current.recipient_display or "—" }}</dd></div>
+    <div><dt>Status</dt><dd>{{ single.current.status_label }}</dd></div>
+  </dl>
+
+  {% if single.current.status == 'succeeded' %}
+  <p class="form-notice" role="status">
+    Draft created.
+    {% if single.current.provider_url %}<a href="{{ single.current.provider_url }}" target="_blank" rel="noopener">Open in Gmail</a>{% endif %}
+  </p>
+  {% elif single.current.status == 'ambiguous' %}
+  <div class="form-notice notice-warning" role="status">
+    <p>{{ single.current.error_message or "Gmail's response was inconclusive, so nothing else was sent automatically." }}</p>
+  </div>
+  {% elif single.current.status == 'failed' %}
+  <div class="form-notice notice-error" role="alert">
+    <p>{{ single.current.error_message or "Gmail draft creation failed." }}</p>
+  </div>
+  {% elif single.current.status in ('queued', 'processing') %}
+  <p class="section-empty" role="status">Draft operation is {{ single.current.status }}.</p>
+  {% endif %}
+  {% endif %}
+
+  {% if single.show_reconcile_form %}
+  <form method="post" action="/coi/create/jobs/{{ coi_job_gmail.job_uuid }}/gmail-draft/reconcile">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="operation_uuid" value="{{ single.current.operation_uuid }}">
+    <button type="submit">Check draft status</button>
+  </form>
+  {% endif %}
+
+  {% if single.show_create_form %}
+  <form method="post" action="/coi/create/jobs/{{ coi_job_gmail.job_uuid }}/gmail-draft" class="stacked-form">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    {% if single.show_recipient_field %}
+    <label for="gmail-single-recipient">Recipient email
+      <input id="gmail-single-recipient" type="text" name="recipient" value="{{ single.default_recipient }}" placeholder="name@example.com">
+    </label>
+    <p class="section-empty">Subject: {{ single.default_subject }}</p>
+    {% endif %}
+    <button type="submit" class="primary-button">{{ single.create_button_label }}</button>
+  </form>
+  {% endif %}
+
+  {% if single.show_create_another_form %}
+  <form method="post" action="/coi/create/jobs/{{ coi_job_gmail.job_uuid }}/gmail-draft" class="stacked-form">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="ignored_uuid" value="{{ single.current.operation_uuid }}">
+    <label for="gmail-single-recipient-again">Recipient email
+      <input id="gmail-single-recipient-again" type="text" name="recipient" value="{{ single.default_recipient }}" placeholder="name@example.com">
+    </label>
+    <button type="submit">Create another draft</button>
+  </form>
+  {% endif %}
+
+  {% if single.history %}
+  <div class="form-notice" role="status">
+    <h3>Previous drafts for this holder</h3>
+    <ul>
+      {% for row in single.history %}
+      <li>{{ row.recipient_display or "—" }} — {{ row.status_label }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+  {% else %}
+  <p class="section-empty" role="status">Gmail drafts are available once this certificate has finished generating.</p>
+  {% endif %}
+</section>

@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import hashlib
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from core.application.authorization import Capability
 from core.application.context import RequestContext
 from core.application.errors import (
+    ApplicationError,
     ApplicationValidationError,
     FieldError,
     PayloadTooLargeError,
@@ -20,15 +22,20 @@ from core.application.errors import (
 )
 from core.application.extraction_review import (
     ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS,
+    build_manual_entry_policy_payload,
+    parse_manual_entry_form,
     parse_review_collection_overrides,
 )
 from core.application.job_operations import JobIdempotencyConflictError
 from core.application.pdf_upload import validate_pdf_magic_and_type
 from core.application.policy_collection_edits import form_items
+from web.pdfjs import pdfjs_available
 from web.presenters.process_policies import (
     present_process_policies_detail,
     present_process_policies_job,
     present_process_policies_list,
+    present_process_policies_manual_entry,
+    present_process_policies_queue,
     present_process_policies_review,
     present_process_policies_upload,
 )
@@ -37,6 +44,9 @@ from web.security.authorization import require_http_capability
 
 router = APIRouter(tags=["process-policies"])
 templates = Jinja2Templates(directory="web/templates")
+
+EXTRACTION_UPLOAD_MAX_FILES = 10
+EXTRACTION_QUEUE_LIMIT = 25
 
 _COLLECTION_MARKERS = frozenset(
     {
@@ -48,8 +58,60 @@ _COLLECTION_MARKERS = frozenset(
 )
 _COLLECTION_PREFIXES = ("vehicles.", "drivers.", "coverages.", "interests.")
 _FORM_RESERVED = frozenset(
-    {"_csrf", "idempotency_key", "expected_draft_version", *_COLLECTION_MARKERS}
+    {
+        "_csrf",
+        "idempotency_key",
+        "expected_draft_version",
+        "duplicate_action",
+        "confirm_customer_id",
+        "deny_customer_match",
+        "commercial_owner_name",
+        "related_policy_id",
+        "relationship_type",
+        "customer_match_action",
+        *_COLLECTION_MARKERS,
+    }
 )
+
+
+def _match_meta_from_form(form) -> dict[str, object]:
+    meta: dict[str, object] = {}
+    action = str(form.get("duplicate_action") or "").strip()
+    if action in {"update_existing", "create_new"}:
+        meta["duplicate_action"] = action
+    confirm_raw = str(form.get("confirm_customer_id") or "").strip()
+    if confirm_raw:
+        try:
+            meta["confirm_customer_id"] = int(confirm_raw)
+        except ValueError:
+            pass
+    customer_action = str(form.get("customer_match_action") or "").strip().lower()
+    if customer_action == "deny":
+        meta["deny_customer_match"] = True
+        meta["confirm_customer_id"] = None
+    elif customer_action == "confirm" and confirm_raw:
+        meta["deny_customer_match"] = False
+    elif str(form.get("deny_customer_match") or "").strip().lower() in {"1", "true", "on", "yes"}:
+        meta["deny_customer_match"] = True
+        meta["confirm_customer_id"] = None
+    owner = str(form.get("commercial_owner_name") or "").strip()
+    if owner:
+        meta["commercial_owner_name"] = owner
+    return meta
+
+
+def _relationship_from_form(form) -> tuple[int | None, str | None]:
+    related_raw = str(form.get("related_policy_id") or "").strip()
+    relationship_type = str(form.get("relationship_type") or "").strip()
+    if not related_raw or not relationship_type:
+        return None, None
+    try:
+        related_id = int(related_raw)
+    except ValueError:
+        return None, None
+    if related_id < 1:
+        return None, None
+    return related_id, relationship_type
 
 
 def _policy_overrides_from_form(form) -> dict[str, str]:
@@ -113,6 +175,7 @@ def _review_page(
     notice: str = "",
     draft_notice: str = "",
     draft_notice_tone: str = "",
+    confidence_filter: str = "",
     review=None,
     status_code: int = 200,
 ):
@@ -120,7 +183,7 @@ def _review_page(
         with request.app.state.runtime.unit_of_work() as uow:
             review = request.app.state.runtime.extraction_jobs(
                 uow.session, actor=context.actor
-            ).get_review_for_job(job_uuid)
+            ).get_review_for_job(job_uuid, confidence_filter=confidence_filter)
     if review is None:
         raise ResourceNotFoundError("Extraction job was not found.")
     view = present_process_policies_review(
@@ -137,7 +200,13 @@ def _review_page(
             status_code=status_code,
         )
     shell = build_shell_context(request, context)
-    shell.update({"page_title": "Extraction review", "review": view})
+    shell.update(
+        {
+            "page_title": "Extraction review",
+            "review": view,
+            "pdfjs_available": pdfjs_available(),
+        }
+    )
     return templates.TemplateResponse(
         request=request,
         name="pages/process_policies_review.html",
@@ -164,7 +233,28 @@ def _upload_view(request: Request):
     return present_process_policies_upload(
         enabled=settings.extraction_jobs_enabled,
         max_bytes=settings.extraction_upload_max_bytes,
+        max_files=EXTRACTION_UPLOAD_MAX_FILES,
     )
+
+
+def _queue_view(request: Request, context: RequestContext):
+    with request.app.state.runtime.unit_of_work() as uow:
+        details = request.app.state.runtime.extraction_jobs(
+            uow.session, actor=context.actor
+        ).list_recent_jobs(limit=EXTRACTION_QUEUE_LIMIT)
+    return present_process_policies_queue(details)
+
+
+def _queue_status_response(request: Request, context: RequestContext):
+    queue = _queue_view(request, context)
+    if request.headers.get("HX-Request", "").lower() == "true":
+        return templates.TemplateResponse(
+            request=request,
+            name="fragments/process_policies_queue.html",
+            context={"queue": queue, "csrf_token": request.state.web_session.csrf_token},
+            headers={"Vary": "HX-Request"},
+        )
+    return RedirectResponse("/policies/process", status_code=303)
 
 
 async def _read_upload_limited(
@@ -213,6 +303,7 @@ def process_policies_page(
             field_errors=(FieldError("page", str(exc)),),
         ) from exc
     view = present_process_policies_list(result, upload=_upload_view(request))
+    queue = _queue_view(request, context)
     if request.headers.get("HX-Request", "").lower() == "true":
         return templates.TemplateResponse(
             request=request,
@@ -220,7 +311,7 @@ def process_policies_page(
             context={"runs": view},
         )
     shell = build_shell_context(request, context)
-    shell.update({"page_title": "Process Policies", "runs": view})
+    shell.update({"page_title": "Process Policies", "runs": view, "queue": queue})
     return templates.TemplateResponse(
         request=request,
         name="pages/process_policies.html",
@@ -228,10 +319,25 @@ def process_policies_page(
     )
 
 
+@router.get("/policies/process/queue/status", response_class=HTMLResponse)
+def process_policies_queue_status(
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+):
+    return _queue_status_response(request, context)
+
+
+def _per_file_idempotency_key(request_key: str, file_sha256: str) -> str:
+    """Derive a deterministic per-file key so resubmitting the same batch is a no-op."""
+
+    combined = f"{request_key}:{file_sha256.lower()}".encode("utf-8")
+    return hashlib.sha256(combined).hexdigest()
+
+
 @router.post("/policies/process/uploads")
 async def process_policies_upload(
     request: Request,
-    file: UploadFile = File(...),
+    file: list[UploadFile] = File(...),
     idempotency_key: str = Form(...),
     requested_policy_type: str = Form(""),
     force_refresh: str = Form(""),
@@ -241,39 +347,67 @@ async def process_policies_upload(
     if not settings.extraction_jobs_enabled:
         raise ResourceNotFoundError("Durable extraction upload is not enabled.")
 
-    content, sha256 = await _read_upload_limited(
-        file, max_bytes=settings.extraction_upload_max_bytes
-    )
+    uploads = [item for item in file if item is not None and item.filename]
+    if not uploads:
+        raise ApplicationValidationError(
+            "At least one PDF file is required.",
+            field_errors=(FieldError("file", "Required."),),
+        )
+    if len(uploads) > EXTRACTION_UPLOAD_MAX_FILES:
+        raise ApplicationValidationError(
+            f"Upload up to {EXTRACTION_UPLOAD_MAX_FILES} PDFs at a time.",
+            field_errors=(FieldError("file", "Too many files in one upload."),),
+        )
 
-    try:
-        with request.app.state.runtime.unit_of_work() as uow:
-            created = request.app.state.runtime.extraction_jobs(
-                uow.session, actor=context.actor
-            ).create_process_pdf_job(
-                content=content,
-                filename=file.filename,
-                content_type=file.content_type,
-                sha256=sha256,
-                idempotency_key=idempotency_key,
-                requested_policy_type=requested_policy_type or None,
-                force_refresh=force_refresh.strip().lower() in {"1", "true", "yes", "on"},
-                max_bytes=settings.extraction_upload_max_bytes,
+    policy_type = requested_policy_type.strip() or None
+    force_refresh_flag = force_refresh.strip().lower() in {"1", "true", "yes", "on"}
+
+    succeeded_job_uuids: list[str] = []
+    error_messages: list[str] = []
+    for upload in uploads:
+        label = upload.filename or "document.pdf"
+        try:
+            content, sha256 = await _read_upload_limited(
+                upload, max_bytes=settings.extraction_upload_max_bytes
             )
-            uow.commit()
-    except JobIdempotencyConflictError as exc:
-        raise ApplicationValidationError(
-            "The idempotency key was already used for different upload options.",
-            field_errors=(FieldError("idempotency_key", str(exc)),),
-        ) from exc
-    except ValueError as exc:
-        raise ApplicationValidationError(
-            "The upload options are invalid.",
-            field_errors=(FieldError("idempotency_key", str(exc)),),
-        ) from exc
+        except ApplicationError as exc:
+            error_messages.append(f"{label}: {exc.detail}")
+            continue
 
-    job_uuid = str(created.snapshot.job_id)
-    request.app.state.runtime.dispatch_job(job_uuid)
-    return RedirectResponse(f"/policies/process/jobs/{job_uuid}", status_code=303)
+        per_file_key = _per_file_idempotency_key(idempotency_key, sha256)
+        try:
+            with request.app.state.runtime.unit_of_work() as uow:
+                created = request.app.state.runtime.extraction_jobs(
+                    uow.session, actor=context.actor
+                ).create_process_pdf_job(
+                    content=content,
+                    filename=upload.filename,
+                    content_type=upload.content_type,
+                    sha256=sha256,
+                    idempotency_key=per_file_key,
+                    requested_policy_type=policy_type,
+                    force_refresh=force_refresh_flag,
+                    max_bytes=settings.extraction_upload_max_bytes,
+                )
+                uow.commit()
+        except (ApplicationError, ValueError) as exc:
+            message = exc.detail if isinstance(exc, ApplicationError) else str(exc)
+            error_messages.append(f"{label}: {message}")
+            continue
+
+        job_uuid = str(created.snapshot.job_id)
+        request.app.state.runtime.dispatch_job(job_uuid)
+        succeeded_job_uuids.append(job_uuid)
+
+    if len(succeeded_job_uuids) == 1 and not error_messages:
+        return RedirectResponse(
+            f"/policies/process/jobs/{succeeded_job_uuids[0]}", status_code=303
+        )
+
+    query: dict[str, str] = {"uploaded": str(len(succeeded_job_uuids))}
+    if error_messages:
+        query["upload_errors"] = str(len(error_messages))
+    return RedirectResponse(f"/policies/process?{urlencode(query)}", status_code=303)
 
 
 @router.get("/policies/process/jobs/{job_uuid}", response_class=HTMLResponse)
@@ -324,10 +458,41 @@ def process_policies_job_status(
     )
 
 
+@router.post("/policies/process/jobs/{job_uuid}/cancel", response_class=HTMLResponse)
+def process_policies_job_cancel(
+    job_uuid: str,
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+):
+    with request.app.state.runtime.unit_of_work() as uow:
+        request.app.state.runtime.extraction_jobs(
+            uow.session, actor=context.actor
+        ).cancel_job(job_uuid)
+        uow.commit()
+    return _queue_status_response(request, context)
+
+
+@router.post("/policies/process/jobs/{job_uuid}/retry")
+def process_policies_job_retry(
+    job_uuid: str,
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+):
+    with request.app.state.runtime.unit_of_work() as uow:
+        created = request.app.state.runtime.extraction_jobs(
+            uow.session, actor=context.actor
+        ).retry_failed_job(job_uuid)
+        uow.commit()
+    new_job_uuid = str(created.snapshot.job_id)
+    request.app.state.runtime.dispatch_job(new_job_uuid)
+    return RedirectResponse(f"/policies/process/jobs/{new_job_uuid}", status_code=303)
+
+
 @router.get("/policies/process/jobs/{job_uuid}/review", response_class=HTMLResponse)
 def process_policies_job_review(
     job_uuid: str,
     request: Request,
+    confidence: str = "",
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
     notice = ""
@@ -335,7 +500,45 @@ def process_policies_job_review(
         notice = "Confirm & Save completed."
     elif request.query_params.get("noop") == "1":
         notice = "Exact match acknowledged with no policy mutation."
-    return _review_page(request, context, job_uuid, notice=notice)
+    elif request.query_params.get("prior_saved") == "1":
+        notice = "Previous item saved. Continuing to the next pending review."
+    elif request.query_params.get("prior_noop") == "1":
+        notice = (
+            "Previous item was an exact match with no policy mutation. "
+            "Continuing to the next pending review."
+        )
+    elif request.query_params.get("prior_discarded") == "1":
+        notice = "Previous item discarded. Continuing to the next pending review."
+    return _review_page(
+        request, context, job_uuid, notice=notice, confidence_filter=confidence.strip().lower()
+    )
+
+
+@router.get("/policies/process/jobs/{job_uuid}/document")
+def process_policies_job_document(
+    job_uuid: str,
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+):
+    """Stream the owner-scoped promoted source PDF for the review-page viewer."""
+    with request.app.state.runtime.unit_of_work() as uow:
+        document = request.app.state.runtime.extraction_jobs(
+            uow.session, actor=context.actor
+        ).get_source_document(job_uuid)
+    if document is None:
+        raise ResourceNotFoundError("The source document is not available.")
+    content, filename, content_type = document
+    safe_name = filename.replace('"', "")
+    return Response(
+        content=content,
+        media_type=content_type,
+        headers={
+            "Content-Disposition": f'inline; filename="{safe_name}"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Length": str(len(content)),
+        },
+    )
 
 
 @router.post("/policies/process/jobs/{job_uuid}/review/draft", response_class=HTMLResponse)
@@ -352,6 +555,7 @@ async def process_policies_job_review_draft(
         expected_version = _parse_expected_draft_version(form.get("expected_draft_version"))
         overrides = _policy_overrides_from_form(form)
         collections = _collection_overrides_from_form(form)
+        match_meta = _match_meta_from_form(form)
         with request.app.state.runtime.unit_of_work() as uow:
             review = request.app.state.runtime.extraction_jobs(
                 uow.session, actor=context.actor
@@ -360,6 +564,7 @@ async def process_policies_job_review_draft(
                 expected_draft_version=expected_version,
                 policy_overrides=overrides or None,
                 collection_overrides=collections,
+                match_meta=match_meta or None,
             )
             uow.commit()
     except StaleVersionError as exc:
@@ -437,6 +642,16 @@ def process_policies_job_review_draft_discard(
     )
 
 
+def _oldest_pending_review_job_uuid(
+    request: Request, context: RequestContext, *, exclude_job_uuid: str
+) -> str | None:
+    """Find the next Save & Next target: the oldest job still awaiting review."""
+    with request.app.state.runtime.unit_of_work() as uow:
+        return request.app.state.runtime.extraction_jobs(
+            uow.session, actor=context.actor
+        ).oldest_pending_review_job_uuid(exclude_job_uuid=exclude_job_uuid)
+
+
 @router.post("/policies/process/jobs/{job_uuid}/save")
 async def process_policies_job_save(
     job_uuid: str,
@@ -452,6 +667,12 @@ async def process_policies_job_save(
         )
     overrides = _policy_overrides_from_form(form)
     collections = _collection_overrides_from_form(form)
+    match_meta = _match_meta_from_form(form)
+    related_policy_id, relationship_type = _relationship_from_form(form)
+    confirm_customer_id = match_meta.get("confirm_customer_id")
+    deny_customer_match = bool(match_meta.get("deny_customer_match"))
+    commercial_owner_name = str(match_meta.get("commercial_owner_name") or "")
+    duplicate_action = str(match_meta.get("duplicate_action") or "") or None
     with request.app.state.runtime.unit_of_work() as uow:
         result = request.app.state.runtime.extraction_jobs(
             uow.session, actor=context.actor
@@ -460,11 +681,28 @@ async def process_policies_job_save(
             idempotency_key=idempotency_key,
             policy_overrides=overrides or None,
             collection_overrides=collections,
+            duplicate_action=duplicate_action,
+            confirm_customer_id=int(confirm_customer_id) if confirm_customer_id is not None else None,
+            deny_customer_match=deny_customer_match,
+            commercial_owner_name=commercial_owner_name,
+            related_policy_id=related_policy_id,
+            relationship_type=relationship_type,
         )
         uow.commit()
+    next_job_uuid = _oldest_pending_review_job_uuid(request, context, exclude_job_uuid=job_uuid)
     if result.disposition == "noop_acknowledged":
+        if next_job_uuid:
+            return RedirectResponse(
+                f"/policies/process/jobs/{next_job_uuid}/review?prior_noop=1",
+                status_code=303,
+            )
         return RedirectResponse(
             f"/policies/process/jobs/{job_uuid}/review?noop=1",
+            status_code=303,
+        )
+    if next_job_uuid:
+        return RedirectResponse(
+            f"/policies/process/jobs/{next_job_uuid}/review?prior_saved=1",
             status_code=303,
         )
     return RedirectResponse(
@@ -485,7 +723,71 @@ def process_policies_job_skip(
             uow.session, actor=context.actor
         ).skip_review_for_job(job_uuid, idempotency_key=idempotency_key)
         uow.commit()
+    next_job_uuid = _oldest_pending_review_job_uuid(request, context, exclude_job_uuid=job_uuid)
+    if next_job_uuid:
+        return RedirectResponse(
+            f"/policies/process/jobs/{next_job_uuid}/review?prior_discarded=1",
+            status_code=303,
+        )
     return RedirectResponse("/policies/process?discarded=1", status_code=303)
+
+
+@router.get("/policies/process/manual", response_class=HTMLResponse)
+def process_policies_manual_entry_page(
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+):
+    view = present_process_policies_manual_entry()
+    shell = build_shell_context(request, context)
+    shell.update({"page_title": "Manual policy entry", "manual_entry": view})
+    return templates.TemplateResponse(
+        request=request,
+        name="pages/process_policies_manual.html",
+        context=shell,
+    )
+
+
+@router.post("/policies/process/manual")
+async def process_policies_manual_entry_submit(
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+):
+    form = await request.form()
+    submitted = {str(key): str(form.get(key) or "") for key in form.keys()}
+    try:
+        values = parse_manual_entry_form(form)
+    except ApplicationValidationError as exc:
+        field_errors = {item.field: item.message for item in exc.field_errors}
+        view = present_process_policies_manual_entry(
+            values=submitted, field_errors=field_errors, error=exc.detail
+        )
+        shell = build_shell_context(request, context)
+        shell.update({"page_title": "Manual policy entry", "manual_entry": view})
+        return templates.TemplateResponse(
+            request=request,
+            name="pages/process_policies_manual.html",
+            context=shell,
+            status_code=422,
+        )
+
+    payload = build_manual_entry_policy_payload(values)
+    with request.app.state.runtime.unit_of_work() as uow:
+        service = request.app.state.runtime.policy_review(uow.session, actor=context.actor)
+        payload["account_type"] = service.account_type_for_policy_type(values["policy_type"])
+        success, message = service.save_manual_policy(payload)
+        if success:
+            uow.commit()
+    if success:
+        return RedirectResponse("/policies/process?manual_saved=1", status_code=303)
+    view = present_process_policies_manual_entry(values=submitted, error=message)
+    shell = build_shell_context(request, context)
+    shell.update({"page_title": "Manual policy entry", "manual_entry": view})
+    return templates.TemplateResponse(
+        request=request,
+        name="pages/process_policies_manual.html",
+        context=shell,
+        status_code=422,
+    )
 
 
 @router.get("/policies/process/runs/{run_id}", response_class=HTMLResponse)

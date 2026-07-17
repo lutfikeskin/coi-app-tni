@@ -1,31 +1,35 @@
-<section class="record-section" aria-labelledby="create-coi-search-heading">
-  <div class="section-heading"><h3 id="create-coi-search-heading">Find a policy</h3></div>
-  <form
-    method="get"
-    action="{{ coi.search_action }}"
-    class="dashboard-lookup"
-    hx-get="/coi/create/search"
-    hx-target="#create-coi-search-results"
-    hx-swap="innerHTML"
-    hx-trigger="submit, keyup changed delay:400ms from:input[name='query']"
-  >
+<div class="coi-policy-search">
+  <label for="create-coi-query">Search by Policy # or Insured Name</label>
+  <div class="coi-combobox" data-combobox>
+    <input
+      id="create-coi-query"
+      name="query"
+      type="text"
+      role="combobox"
+      aria-expanded="false"
+      aria-controls="create-coi-search-results"
+      aria-autocomplete="list"
+      value=""
+      autocomplete="off"
+      data-combobox-input
+      placeholder="{% if coi.policy %}{{ coi.policy.policy_number }} — {{ coi.policy.insured_name }} · {{ coi.policy.carrier_name }}{% else %}Type a policy number or insured name{% endif %}"
+      hx-get="/coi/create/search"
+      hx-target="#create-coi-search-results"
+      hx-swap="innerHTML"
+      hx-trigger="input changed delay:300ms"
+      hx-include="closest .coi-combobox"
+    >
     {% if coi.selected_policy_id %}
     <input type="hidden" name="policy_id" value="{{ coi.selected_policy_id }}">
     {% endif %}
-    {% if coi.selected_holder_name %}
-    <input type="hidden" name="holder" value="{{ coi.selected_holder_name }}">
-    {% endif %}
+    {% for selected in coi.selected_holder_names %}
+    <input type="hidden" name="holder" value="{{ selected }}">
+    {% endfor %}
     {% if coi.mode != 'single' %}
     <input type="hidden" name="mode" value="{{ coi.mode }}">
     {% endif %}
-    <label for="create-coi-query">Policy, insured, carrier, or customer</label>
-    <div>
-      <input id="create-coi-query" name="query" type="search" value="{{ coi.search_query }}" autocomplete="off">
-      <button type="submit">Search</button>
+    <div id="create-coi-search-results" class="coi-combobox-popup" data-combobox-list>
+      {% include "fragments/create_coi_policy_search_results.html" %}
     </div>
-  </form>
-
-  <div id="create-coi-search-results">
-    {% include "fragments/create_coi_policy_search_results.html" %}
   </div>
-</section>
+</div>

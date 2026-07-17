@@ -9,7 +9,13 @@ from pypdf import PdfWriter
 
 from core.application.artifact_storage import InMemoryArtifactStore
 from core.application.dto.operations import ArtifactStatus, JobStatus
-from core.application.errors import ApplicationValidationError, IdempotencyConflictError, StaleVersionError
+from core.application.errors import (
+    ApplicationValidationError,
+    IdempotencyConflictError,
+    OperationNotRetryableError,
+    ResourceNotFoundError,
+    StaleVersionError,
+)
 from core.application.extraction_jobs import (
     EXTRACTION_PROCESS_PDF_JOB_TYPE,
     ExtractionJobExecutor,
@@ -806,4 +812,110 @@ def test_skip_review_clears_draft(tmp_path):
         assert job.result_summary_json["review_disposition"] == "discarded"
         assert "review_draft_version" not in (job.result_summary_json or {})
         assert JobOperationsService(uow.session).draft_artifact_for_job(job) is None
+
+
+def test_list_recent_jobs_returns_actor_jobs_newest_first(tmp_path):
+    engine = init_db(str(tmp_path / "extract-list.db"))
+    store = InMemoryArtifactStore()
+    first_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="list-first")
+    second_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="list-second")
+
+    with UnitOfWork(engine) as uow:
+        jobs = ExtractionJobService(uow.session, store, actor=_actor()).list_recent_jobs(
+            limit=10
+        )
+
+    assert [str(job.snapshot.job_id) for job in jobs] == [second_uuid, first_uuid]
+    assert all(job.display_filename == "policy.pdf" for job in jobs)
+
+
+def test_list_recent_jobs_scopes_to_actor(tmp_path):
+    engine = init_db(str(tmp_path / "extract-list-scope.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="list-scope-1")
+
+    other_actor = AuditActor(user_id=999, email="other@example.com", role="user")
+    with UnitOfWork(engine) as uow:
+        uow.session.add(AppUser(email="other@example.com", role="user", status="approved"))
+        uow.session.flush()
+        jobs = ExtractionJobService(uow.session, store, actor=other_actor).list_recent_jobs()
+
+    assert jobs == []
+
+
+def test_cancel_job_marks_queued_job_cancelled(tmp_path):
+    engine = init_db(str(tmp_path / "extract-cancel.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="cancel-1")
+
+    with UnitOfWork(engine) as uow:
+        snapshot = ExtractionJobService(uow.session, store, actor=_actor()).cancel_job(job_uuid)
+        uow.commit()
+
+    assert snapshot.status == JobStatus.CANCELLED
+    with UnitOfWork(engine) as uow:
+        job = JobOperationsService(uow.session).get(job_uuid)
+        assert job.status == JobStatus.CANCELLED.value
+
+
+def test_cancel_job_rejects_unknown_or_foreign_job(tmp_path):
+    engine = init_db(str(tmp_path / "extract-cancel-missing.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="cancel-foreign")
+
+    other_actor = AuditActor(user_id=999, email="other@example.com", role="user")
+    with UnitOfWork(engine) as uow:
+        uow.session.add(AppUser(email="other@example.com", role="user", status="approved"))
+        uow.session.flush()
+        with pytest.raises(ResourceNotFoundError):
+            ExtractionJobService(uow.session, store, actor=other_actor).cancel_job(job_uuid)
+
+
+def test_retry_failed_job_creates_new_job_reusing_source_pdf(tmp_path):
+    engine = init_db(str(tmp_path / "extract-retry.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, sha = _seed_user_and_job(engine, store, idempotency_key="retry-1")
+
+    executor = ExtractionJobExecutor(
+        engine,
+        store,
+        malware_scanner=AllowAllMalwareScanner(),
+        api_key="test-key",
+        process_pdf=lambda content, api_key, **kwargs: ({}, {}, "boom"),
+    )
+    assert executor.execute(job_uuid) is False
+    with UnitOfWork(engine) as uow:
+        job = JobOperationsService(uow.session).get(job_uuid)
+        assert job.status == JobStatus.FAILED.value
+
+    with UnitOfWork(engine) as uow:
+        created = ExtractionJobService(uow.session, store, actor=_actor()).retry_failed_job(
+            job_uuid
+        )
+        uow.commit()
+        new_job_uuid = str(created.snapshot.job_id)
+
+    assert new_job_uuid != job_uuid
+    assert created.snapshot.status == JobStatus.QUEUED
+    with UnitOfWork(engine) as uow:
+        ops = JobOperationsService(uow.session)
+        new_job = ops.get(new_job_uuid)
+        source = ops.source_artifact_for_job(new_job)
+        assert source is not None
+        assert source.status == ArtifactStatus.READY.value
+        assert source.sha256 == sha
+        assert store.get(source.storage_key) == store.get(
+            ops.source_artifact_for_job(ops.get(job_uuid)).storage_key
+        )
+
+
+def test_retry_rejects_succeeded_or_running_job(tmp_path):
+    engine = init_db(str(tmp_path / "extract-retry-invalid.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="retry-invalid")
+    _execute_with_payload(engine, store, job_uuid, _saveable_payload(policy_number="POL-RETRY-1"))
+
+    with UnitOfWork(engine) as uow:
+        with pytest.raises(OperationNotRetryableError):
+            ExtractionJobService(uow.session, store, actor=_actor()).retry_failed_job(job_uuid)
 

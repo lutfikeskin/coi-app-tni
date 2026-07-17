@@ -10,7 +10,7 @@
 | Status | Approved |
 | Backend sources | `views/create_coi.py`, `views/coi/bulk_ui.py`, `views/coi/holder_ui.py`, `views/coi/preview_ui.py`, `views/coi/coi_draft_flow.py`, `core/application/coi_query.py`, `core/application/coi_composition.py`, `web/routes/coi.py` |
 
-> **Progress note (2026-07-15):** Wave 4 Increment 2 progressed single-certificate validate → generate → preview/download via private Job artifacts. Bulk ZIP, coverage editors, and Gmail delivery remain Streamlit; status remains Approved (not Implemented).
+> **Progress note (2026-07-16):** Wave 4 Increment 4 progressed coverage toggles, GL $1M/$2M presets, and operations description via shared `coi_coverage_overrides` before validate/generate. Lienholder vehicles and Gmail delivery remain Streamlit; status remains Approved (not Implemented).
 
 ## Goal and boundaries
 

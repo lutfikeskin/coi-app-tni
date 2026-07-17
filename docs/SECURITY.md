@@ -2,7 +2,7 @@
 
 ## Scope
 
-This document defines the minimum production security controls for the FastAPI, Jinja2, and HTMX frontend. It supplements the data-integrity and extraction rules in `AGENTS.md`; it does not weaken them.
+This document defines the minimum production security controls for the FastAPI, Jinja2, and HTMX frontend. It supplements the mandatory data-integrity and extraction rules in [`AGENTS.md`](../AGENTS.md); it does not weaken them. Use [`CHANGE_IMPACT.md`](CHANGE_IMPACT.md) and [`TESTING.md`](TESTING.md) for affected surfaces and verification.
 
 The new HTTP application is not production-ready until these controls are implemented and tested. Streamlit remains the production presentation until each workflow passes its security and page-contract gates.
 
@@ -161,7 +161,7 @@ Also set:
 
 - `Strict-Transport-Security` in production;
 - `X-Content-Type-Options: nosniff`;
-- `Referrer-Policy: no-referrer`;
+- `Referrer-Policy: same-origin` (avoids Chromium `Origin: null` on same-origin form POSTs under `no-referrer`);
 - a restrictive `Permissions-Policy`;
 - `frame-ancestors 'none'`;
 - `base-uri 'none'`;

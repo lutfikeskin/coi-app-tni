@@ -9,7 +9,8 @@ from fastapi.testclient import TestClient
 from pypdf import PdfWriter
 
 from core.application.artifact_storage import InMemoryArtifactStore
-from core.application.extraction_jobs import ExtractionJobService
+from core.application.extraction_jobs import ExtractionJobExecutor, ExtractionJobService
+from core.application.malware_scan import AllowAllMalwareScanner
 from core.application.web_sessions import WebSessionService
 from core.audit import AuditActor
 from core.database import AppUser, ExtractionRun, Policy, init_db
@@ -84,10 +85,10 @@ def _seed_run(engine, *, correlation_id: str = "corr-process-1") -> int:
         return run_id
 
 
-def _blank_pdf() -> bytes:
+def _blank_pdf(*, width: int = 72, height: int = 72) -> bytes:
     buffer = BytesIO()
     writer = PdfWriter()
-    writer.add_blank_page(width=72, height=72)
+    writer.add_blank_page(width=width, height=height)
     writer.write(buffer)
     return buffer.getvalue()
 
@@ -915,4 +916,353 @@ def test_review_draft_refresh_survival_and_csrf(monkeypatch, tmp_path):
         assert after.status_code == 200
         assert "Draft Ada" in after.text or "Saved" in after.text
         assert 'data-review-draft-autosave' not in after.text
+
+
+def test_multi_file_upload_creates_jobs_and_populates_queue(monkeypatch, tmp_path):
+    db_path = tmp_path / "process-multi.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+
+    def _patched(self, file_bytes, api_key, status_callback=None, force_refresh=False,
+                 user_policy_type=None, correlation_id=None):
+        sha = hashlib.sha256(file_bytes).hexdigest()
+        run = ExtractionRun(
+            correlation_id=correlation_id or "extract-multi",
+            document_sha256=sha,
+            status="succeeded",
+            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            steps_json=[],
+        )
+        self.session.add(run)
+        self.session.flush()
+        return (
+            {
+                "document_type": "policy",
+                "policy": {
+                    "insured_name": "Multi Insured",
+                    "policy_number": f"WEB-MULTI-{sha[:8]}",
+                    "carrier_name": "Multi Carrier",
+                },
+                "coverages": [{"coverage_type": "AL", "limit_amount": 1000000}],
+            },
+            {"source": "test"},
+            None,
+        )
+
+    monkeypatch.setattr("core.extraction_service.ExtractionService.process_pdf", _patched)
+
+    settings = _settings(extraction_jobs_inline_enabled=True)
+    session = _session(init_db(str(db_path)), role="user", email="operator@example.com")
+
+    pdf_one = _blank_pdf(width=72, height=72)
+    pdf_two = _blank_pdf(width=144, height=144)
+
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get("/policies/process")
+        assert "Drag and drop PDFs" in page.text
+        _, idem = _csrf_and_idempotency(page.text)
+        response = client.post(
+            "/policies/process/uploads",
+            data={"_csrf": session.csrf_token, "idempotency_key": idem},
+            files=[
+                ("file", ("first.pdf", pdf_one, "application/pdf")),
+                ("file", ("second.pdf", pdf_two, "application/pdf")),
+            ],
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+        location = response.headers["location"]
+        assert location.startswith("/policies/process?uploaded=2")
+
+        queue_page = client.get(location)
+        assert queue_page.status_code == 200
+        assert "Recent uploads" in queue_page.text
+        assert "first.pdf" in queue_page.text
+        assert "second.pdf" in queue_page.text
+        for marker in FORBIDDEN_PAYLOAD_MARKERS:
+            assert marker not in queue_page.text
+
+
+def test_multi_file_upload_skips_invalid_sibling_files(monkeypatch, tmp_path):
+    db_path = tmp_path / "process-multi-partial.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+
+    def _patched(self, file_bytes, api_key, status_callback=None, force_refresh=False,
+                 user_policy_type=None, correlation_id=None):
+        run = ExtractionRun(
+            correlation_id=correlation_id or "extract-multi-partial",
+            document_sha256=hashlib.sha256(file_bytes).hexdigest(),
+            status="succeeded",
+            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            steps_json=[],
+        )
+        self.session.add(run)
+        self.session.flush()
+        return (
+            {"document_type": "policy", "policy": {"insured_name": "Ok", "policy_number": "WEB-OK-1"}},
+            {"source": "test"},
+            None,
+        )
+
+    monkeypatch.setattr("core.extraction_service.ExtractionService.process_pdf", _patched)
+
+    settings = _settings(extraction_jobs_inline_enabled=True)
+    session = _session(init_db(str(db_path)), role="user", email="operator@example.com")
+    pdf = _blank_pdf()
+
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get("/policies/process")
+        _, idem = _csrf_and_idempotency(page.text)
+        response = client.post(
+            "/policies/process/uploads",
+            data={"_csrf": session.csrf_token, "idempotency_key": idem},
+            files=[
+                ("file", ("good.pdf", pdf, "application/pdf")),
+                ("file", ("bad.txt", b"not a pdf at all", "text/plain")),
+            ],
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+        location = response.headers["location"]
+        assert "uploaded=1" in location
+        assert "upload_errors=1" in location
+
+        queue_page = client.get(location)
+        assert queue_page.status_code == 200
+        assert "good.pdf" in queue_page.text
+        assert "were rejected" in queue_page.text
+
+
+def test_upload_batch_rejects_too_many_files(monkeypatch, tmp_path):
+    db_path = tmp_path / "process-too-many.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    settings = _settings(extraction_jobs_inline_enabled=True)
+    session = _session(init_db(str(db_path)), role="user", email="operator@example.com")
+    pdf = _blank_pdf()
+
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get("/policies/process")
+        _, idem = _csrf_and_idempotency(page.text)
+        response = client.post(
+            "/policies/process/uploads",
+            data={"_csrf": session.csrf_token, "idempotency_key": idem},
+            files=[("file", (f"doc-{i}.pdf", pdf, "application/pdf")) for i in range(11)],
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+
+    assert response.status_code == 400
+    assert response.json()["error_code"] == "validation.failed"
+
+
+def test_queue_cancel_marks_queued_job_cancelled(monkeypatch, tmp_path):
+    db_path = tmp_path / "process-queue-cancel.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _session(engine, role="user", email="operator@example.com")
+    store = InMemoryArtifactStore()
+    pdf = _blank_pdf()
+    sha = hashlib.sha256(pdf).hexdigest()
+    with UnitOfWork(engine) as uow:
+        user = uow.session.query(AppUser).filter_by(email="operator@example.com").one()
+        actor = AuditActor(user_id=int(user.id), email=user.email, role=user.role)
+        created = ExtractionJobService(uow.session, store, actor=actor).create_process_pdf_job(
+            content=pdf,
+            filename="cancel-me.pdf",
+            content_type="application/pdf",
+            sha256=sha,
+            idempotency_key="queue-cancel-1",
+        )
+        uow.commit()
+        job_uuid = str(created.snapshot.job_id)
+
+    settings = _settings(extraction_jobs_inline_enabled=True)
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get("/policies/process")
+        assert "cancel-me.pdf" in page.text
+        csrf, _ = _csrf_and_idempotency(page.text)
+
+        cancel = client.post(
+            f"/policies/process/jobs/{job_uuid}/cancel",
+            data={"_csrf": session.csrf_token},
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert cancel.status_code == 303
+
+        after = client.get("/policies/process")
+        assert "Cancelled" in after.text
+
+
+def test_queue_retry_creates_new_job_from_failed_upload(monkeypatch, tmp_path):
+    db_path = tmp_path / "process-queue-retry.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    session = _session(init_db(str(db_path)), role="user", email="operator@example.com")
+    pdf = _blank_pdf()
+    sha = hashlib.sha256(pdf).hexdigest()
+
+    settings = _settings(extraction_jobs_inline_enabled=True)
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        # Use the app's own runtime engine/artifact store so the queued job's
+        # PDF bytes are visible to the HTTP retry route under test.
+        runtime = client.app.state.runtime
+        with UnitOfWork(runtime.engine) as uow:
+            user = uow.session.query(AppUser).filter_by(email="operator@example.com").one()
+            actor = AuditActor(user_id=int(user.id), email=user.email, role=user.role)
+            created = ExtractionJobService(
+                uow.session, runtime.artifact_store(), actor=actor
+            ).create_process_pdf_job(
+                content=pdf,
+                filename="retry-me.pdf",
+                content_type="application/pdf",
+                sha256=sha,
+                idempotency_key="queue-retry-1",
+            )
+            uow.commit()
+            job_uuid = str(created.snapshot.job_id)
+
+        executor = ExtractionJobExecutor(
+            runtime.engine,
+            runtime.artifact_store(),
+            malware_scanner=AllowAllMalwareScanner(),
+            api_key="test-key",
+            process_pdf=lambda content, api_key, **kwargs: ({}, {}, "boom"),
+        )
+        assert executor.execute(job_uuid) is False
+
+        page = client.get("/policies/process")
+        assert "retry-me.pdf" in page.text
+        assert "Failed" in page.text
+
+        retry = client.post(
+            f"/policies/process/jobs/{job_uuid}/retry",
+            data={"_csrf": session.csrf_token},
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert retry.status_code == 303
+        new_location = retry.headers["location"]
+        assert new_location.startswith("/policies/process/jobs/")
+        assert new_location != f"/policies/process/jobs/{job_uuid}"
+
+        new_status = client.get(new_location)
+        assert new_status.status_code == 200
+
+
+def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
+    db_path = tmp_path / "process-match.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    engine = init_db(str(db_path))
+    with UnitOfWork(engine) as uow:
+        uow.session.add(
+            Policy(
+                policy_number="MATCH-EXACT-1",
+                insured_name="Ada Lovelace",
+                carrier_name="Example Mutual",
+                effective_date=datetime(2026, 1, 1).date(),
+                expiration_date=datetime(2027, 1, 1).date(),
+                status="active",
+            )
+        )
+        uow.commit()
+
+    def _patched(
+        self,
+        file_bytes,
+        api_key,
+        status_callback=None,
+        force_refresh=False,
+        user_policy_type=None,
+        correlation_id=None,
+    ):
+        sha = hashlib.sha256(file_bytes).hexdigest()
+        run = ExtractionRun(
+            correlation_id=correlation_id or "extract-match",
+            document_sha256=sha,
+            status="succeeded",
+            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            steps_json=[],
+        )
+        self.session.add(run)
+        self.session.flush()
+        return (
+            {
+                "document_type": "policy",
+                "classification": {
+                    "policy_type": "commercial_auto",
+                    "document_type": "policy_declaration",
+                },
+                "policy": {
+                    "insured_name": "Ada Lovelace",
+                    "policy_number": "MATCH-EXACT-1",
+                    "carrier_name": "Example Mutual",
+                    "effective_date": "2026-01-01",
+                    "expiration_date": "2027-01-01",
+                    "premium": "1200",
+                },
+                "coverages": [],
+                "vehicles": [],
+                "drivers": [],
+                "_extraction_run_id": int(run.id),
+                "_source_document_sha256": sha,
+            },
+            {"source": "test"},
+            None,
+        )
+
+    monkeypatch.setattr(
+        "core.extraction_service.ExtractionService.process_pdf",
+        _patched,
+    )
+    settings = _settings(extraction_jobs_inline_enabled=True)
+    session = _session(engine, role="user", email="match-op@example.com")
+    pdf = _blank_pdf()
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get("/policies/process")
+        _, idem = _csrf_and_idempotency(page.text)
+        upload = client.post(
+            "/policies/process/uploads",
+            data={"_csrf": session.csrf_token, "idempotency_key": idem},
+            files={"file": ("match.pdf", pdf, "application/pdf")},
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert upload.status_code == 303
+        job_path = upload.headers["location"]
+        review = client.get(f"{job_path}/review")
+        assert review.status_code == 200
+        assert "Matching and comparison" in review.text
+        assert "Exact match found" in review.text or "exact_policy_match" in review.text
+        assert "Update existing policy" in review.text
+        assert "Create as new policy" in review.text
+        assert "disabled" in review.text
+        assert "Customer match" in review.text
+
+        blocked = client.post(
+            f"{job_path}/save",
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": "match-create-new",
+                "duplicate_action": "create_new",
+                "insured_name": "Ada Lovelace",
+                "policy_number": "MATCH-EXACT-1",
+                "carrier_name": "Example Mutual",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert blocked.status_code in {400, 422}
 

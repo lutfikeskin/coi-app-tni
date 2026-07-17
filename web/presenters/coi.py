@@ -6,8 +6,22 @@ from dataclasses import dataclass
 from uuid import uuid4
 from urllib.parse import urlencode
 
-from core.application.dto.coi import CoiCompositionJobRead, CoiPageRead, CoiPolicyContext
+from core.application.coi_coverage_overrides import WEB_GL_LIMITS_OPTIONS
+from core.application.coi_gmail_drafts import CoiBulkDraftState, CoiSingleDraftState
+from core.application.dto.coi import (
+    COI_DESC_FONT_SIZES,
+    COI_TYPES,
+    CoiComposeDefaults,
+    CoiCompositionJobRead,
+    CoiPageRead,
+    CoiPolicyContext,
+    CoiPreviewRead,
+    CoiVehicleOption,
+)
 from core.application.dto.policies import PolicySummary
+from web.presenters.gmail import GmailStatusView
+
+DEFAULT_WEB_COI_TYPE = "Additional Insured"
 
 
 @dataclass(frozen=True)
@@ -27,6 +41,68 @@ class CoiHolderView:
     email: str
     selected: bool
     select_action: str
+    select_label: str
+
+
+@dataclass(frozen=True)
+class CoiVehicleOptionView:
+    id: int
+    label: str
+    selected: bool
+
+
+@dataclass(frozen=True)
+class CoiGlCustomFieldView:
+    name: str
+    label: str
+    value: str
+
+
+@dataclass(frozen=True)
+class CoiComposeView:
+    has_general_liability: bool
+    gl_limits_preset: str
+    gl_preset_options: tuple[str, ...]
+    has_auto_liability: bool
+    liability_limit: str
+    has_cargo: bool
+    cargo_limit: str
+    cargo_deductible: str
+    has_reefer: bool
+    reefer_limit: str
+    reefer_deductible: str
+    comp_deductible: str
+    coll_deductible: str
+    description: str
+    description_dirty: bool
+    desc_font_size: int
+    desc_font_size_options: tuple[int, ...]
+    cargo_disabled: bool
+    vehicles: tuple[CoiVehicleOptionView, ...]
+    show_vehicles: bool
+    gl_custom_fields: tuple[CoiGlCustomFieldView, ...]
+    show_editor: bool
+    warn_gl: bool
+    warn_auto: bool
+    warn_cargo: bool
+    warn_reefer: bool
+    hint_gl: bool
+    hint_auto: bool
+    hint_cargo: bool
+    hint_reefer: bool
+    insured_name: str
+    insured_address: str
+    insured_city: str
+    insured_state_code: str
+    insured_zip: str
+    carrier_name: str
+    naic_number: str
+    holder_name: str
+    holder_address: str
+    holder_city: str
+    holder_state: str
+    holder_zip: str
+    holder_email: str
 
 
 @dataclass(frozen=True)
@@ -56,9 +132,12 @@ class CreateCoiView:
     search_query: str
     selected_policy_id: int | None
     selected_holder_name: str
+    selected_holder_names: tuple[str, ...]
+    selected_holder_count: int
     policy: CoiPolicyContextView | None
     holders: tuple[CoiHolderView, ...]
     search_results: tuple[CoiSearchResultView, ...]
+    compose: CoiComposeView | None
     missing_policy: bool
     notice: str
     page_note: str
@@ -67,12 +146,29 @@ class CreateCoiView:
     select_holder_action: str
     generate_action: str
     can_generate: bool
+    generate_label: str
     generate_idempotency_key: str
     validation_errors: tuple[str, ...]
     validation_warnings: tuple[str, ...]
     mode_single_href: str
     mode_bulk_href: str
     clear_policy_href: str
+    reset_overlays_href: str
+    add_holder_action: str
+    compose_reactive_action: str
+    coi_type: str
+
+
+@dataclass(frozen=True)
+class CoiPreviewPanelView:
+    """Draft/live preview panel state; either a rendered preview or an error banner."""
+
+    ok: bool
+    preview_href: str = ""
+    filename: str = ""
+    errors: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
+    has_last_good: bool = False
 
 
 @dataclass(frozen=True)
@@ -83,16 +179,170 @@ class CreateCoiJobView:
     policy_number: str
     insured_name: str
     holder_name: str
+    holder_names: tuple[str, ...]
     coi_type: str
     filename: str
     warnings: tuple[str, ...]
     byte_count: str
     expires_at: str
     artifact_ready: bool
+    previewable: bool
+    is_bulk: bool
+    generated_count: str
+    failed_count: str
+    download_label: str
     download_href: str
     preview_href: str
     back_href: str
     page_note: str
+    heading: str
+
+
+@dataclass(frozen=True)
+class CoiGmailDraftRowView:
+    operation_uuid: str
+    holder_name: str
+    recipient_display: str
+    status: str
+    status_label: str
+    error_message: str
+    provider_url: str
+    can_retry: bool
+    can_reconcile: bool
+
+
+_GMAIL_STATUS_LABELS = {
+    "prepared": "Prepared",
+    "queued": "Queued",
+    "processing": "Creating draft…",
+    "succeeded": "Draft created",
+    "failed": "Failed",
+    "ambiguous": "Needs review",
+}
+
+
+def _present_gmail_row(result) -> CoiGmailDraftRowView:
+    return CoiGmailDraftRowView(
+        operation_uuid=result.operation_uuid,
+        holder_name=result.holder_name,
+        recipient_display=result.recipient_display,
+        status=result.status,
+        status_label=_GMAIL_STATUS_LABELS.get(result.status, result.status),
+        error_message=result.error_message,
+        provider_url=result.provider_url,
+        can_retry=result.status == "failed",
+        can_reconcile=result.status == "ambiguous",
+    )
+
+
+@dataclass(frozen=True)
+class CoiSingleGmailPanelView:
+    job_uuid: str
+    holder_name: str
+    default_recipient: str
+    default_subject: str
+    default_body: str
+    current: CoiGmailDraftRowView | None
+    history: tuple[CoiGmailDraftRowView, ...]
+    show_create_form: bool
+    show_recipient_field: bool
+    create_button_label: str
+    show_reconcile_form: bool
+    show_create_another_form: bool
+
+
+@dataclass(frozen=True)
+class CoiBulkGmailPanelView:
+    job_uuid: str
+    holder_names: tuple[str, ...]
+    batch_uuid: str
+    prepared: bool
+    rows: tuple[CoiGmailDraftRowView, ...]
+    skipped_holders: tuple[str, ...]
+    succeeded_count: int
+    failed_count: int
+    ambiguous_count: int
+    outstanding_count: int
+    all_done: bool
+
+
+@dataclass(frozen=True)
+class CoiJobGmailView:
+    job_uuid: str
+    is_bulk: bool
+    connected: bool
+    status_label: str
+    error: str
+    single: CoiSingleGmailPanelView | None
+    bulk: CoiBulkGmailPanelView | None
+    show_panel: bool
+
+
+def present_coi_job_gmail(
+    *,
+    job_uuid: str,
+    gmail_status: GmailStatusView,
+    is_bulk: bool,
+    single: CoiSingleDraftState | None,
+    bulk: CoiBulkDraftState | None,
+    error: str = "",
+) -> CoiJobGmailView:
+    single_view = None
+    if single is not None:
+        history = tuple(
+            _present_gmail_row(item)
+            for item in single.history
+            if single.current is None or item.operation_uuid != single.current.operation_uuid
+        )
+        current_status = single.current.status if single.current else None
+        single_view = CoiSingleGmailPanelView(
+            job_uuid=single.job_uuid,
+            holder_name=single.holder_name,
+            default_recipient=single.default_recipient,
+            default_subject=single.default_subject,
+            default_body=single.default_body,
+            current=_present_gmail_row(single.current) if single.current else None,
+            history=history,
+            show_create_form=current_status in {None, "failed", "queued", "processing"},
+            show_recipient_field=current_status is None,
+            create_button_label={
+                "failed": "Retry Gmail draft",
+                "queued": "Resume draft creation",
+                "processing": "Resume draft creation",
+            }.get(current_status, "Create Gmail draft"),
+            show_reconcile_form=current_status == "ambiguous",
+            show_create_another_form=current_status == "succeeded",
+        )
+    bulk_view = None
+    if bulk is not None:
+        rows = tuple(_present_gmail_row(item) for item in bulk.rows)
+        succeeded_count = sum(row.status == "succeeded" for row in rows)
+        failed_count = sum(row.status == "failed" for row in rows)
+        ambiguous_count = sum(row.status == "ambiguous" for row in rows)
+        outstanding_count = len(rows) - succeeded_count - failed_count - ambiguous_count
+        bulk_view = CoiBulkGmailPanelView(
+            job_uuid=bulk.job_uuid,
+            holder_names=bulk.holder_names,
+            batch_uuid=bulk.batch_uuid,
+            prepared=bulk.prepared,
+            rows=rows,
+            skipped_holders=bulk.skipped_holders,
+            succeeded_count=succeeded_count,
+            failed_count=failed_count,
+            ambiguous_count=ambiguous_count,
+            outstanding_count=max(0, outstanding_count),
+            all_done=bool(rows) and outstanding_count <= 0,
+        )
+    return CoiJobGmailView(
+        job_uuid=job_uuid,
+        is_bulk=is_bulk,
+        connected=gmail_status.state == "connected",
+        status_label=gmail_status.label,
+        error=error,
+        single=single_view,
+        bulk=bulk_view,
+        show_panel=single is not None or bulk is not None,
+    )
 
 
 def _fmt_date(value) -> str:
@@ -126,23 +376,35 @@ def _address_line(policy: CoiPolicyContext) -> str:
 def _page_query(
     *,
     policy_id: int | None,
-    holder: str | None,
+    holders: tuple[str, ...] | list[str] | None,
     mode: str,
     query: str = "",
 ) -> str:
-    params: dict[str, str] = {}
+    params: list[tuple[str, str]] = []
     if policy_id is not None:
-        params["policy_id"] = str(int(policy_id))
-    if holder:
-        params["holder"] = holder
+        params.append(("policy_id", str(int(policy_id))))
+    for name in holders or ():
+        cleaned = str(name or "").strip()
+        if cleaned:
+            params.append(("holder", cleaned))
     if mode and mode != "single":
-        params["mode"] = mode
+        params.append(("mode", mode))
     if query:
-        params["query"] = query
+        params.append(("query", query))
     return urlencode(params)
 
 
-def present_create_coi(page: CoiPageRead, *, notice: str = "") -> CreateCoiView:
+def _normalize_coi_type(raw: str | None) -> str:
+    cleaned = (raw or DEFAULT_WEB_COI_TYPE).strip()
+    return cleaned if cleaned in COI_TYPES else DEFAULT_WEB_COI_TYPE
+
+
+def present_create_coi(
+    page: CoiPageRead,
+    *,
+    notice: str = "",
+    coi_type: str | None = None,
+) -> CreateCoiView:
     policy_view = None
     if page.policy is not None:
         policy = page.policy
@@ -181,6 +443,11 @@ def present_create_coi(page: CoiPageRead, *, notice: str = "") -> CreateCoiView:
                 )
             )
 
+    mode = page.mode or "single"
+    selected_names = tuple(page.selected_holder_names or ())
+    if not selected_names and page.selected_holder_name:
+        selected_names = (page.selected_holder_name,)
+
     holders = tuple(
         CoiHolderView(
             name=holder.name,
@@ -188,71 +455,160 @@ def present_create_coi(page: CoiPageRead, *, notice: str = "") -> CreateCoiView:
             email=holder.email,
             selected=holder.selected,
             select_action="/coi/create/select-holder",
+            select_label=(
+                ("Remove" if holder.selected else "Add")
+                if mode == "bulk"
+                else ("Selected" if holder.selected else "Select")
+            ),
         )
         for holder in page.holders
     )
 
     base_policy_id = page.selected_policy_id
-    base_holder = page.selected_holder_name
-    mode = page.mode or "single"
+    selected_coi_type = _normalize_coi_type(coi_type)
     can_generate = bool(
         policy_view is not None
         and policy_view.eligible
-        and base_holder
-        and mode == "single"
+        and selected_names
+        and mode in {"single", "bulk"}
+    )
+    generate_label = "Generate ZIP" if mode == "bulk" else "Generate PDF"
+    compose_view = None
+    if page.compose is not None and policy_view is not None and policy_view.eligible:
+        compose_view = _present_compose(page.compose, coi_type=selected_coi_type)
+
+    page_query = _page_query(
+        policy_id=base_policy_id,
+        holders=selected_names,
+        mode=mode,
     )
     return CreateCoiView(
         mode=mode,
         search_query=page.search_query or "",
         selected_policy_id=base_policy_id,
-        selected_holder_name=base_holder or "",
+        selected_holder_name=selected_names[0] if selected_names else "",
+        selected_holder_names=selected_names,
+        selected_holder_count=len(selected_names),
         policy=policy_view,
         holders=holders,
         search_results=tuple(search_results),
+        compose=compose_view,
         missing_policy=page.missing_policy,
         notice=notice or page.notice or "",
         page_note=(
-            "Select a policy and certificate holder, then generate a single PDF. "
-            "Coverage editors, bulk ZIP, and Gmail drafts remain in Streamlit "
-            "until later Wave 4 increments."
+            "Generate a Certificate of Insurance using data from an existing policy."
         ),
         search_action="/coi/create",
         select_policy_action="/coi/create/select-policy",
         select_holder_action="/coi/create/select-holder",
         generate_action="/coi/create/generate",
         can_generate=can_generate,
+        generate_label=generate_label,
         generate_idempotency_key=str(uuid4()),
         validation_errors=page.validation_errors,
         validation_warnings=page.validation_warnings,
         mode_single_href="/coi/create?"
         + _page_query(
             policy_id=base_policy_id,
-            holder=base_holder,
+            holders=selected_names[:1],
             mode="single",
             query=page.search_query,
         ),
         mode_bulk_href="/coi/create?"
         + _page_query(
             policy_id=base_policy_id,
-            holder=base_holder,
+            holders=selected_names,
             mode="bulk",
             query=page.search_query,
         ),
         clear_policy_href="/coi/create?"
         + _page_query(
             policy_id=None,
-            holder=base_holder,
+            holders=selected_names,
             mode=mode,
             query="",
         ),
+        reset_overlays_href=f"/coi/create?{page_query}" if page_query else "/coi/create",
+        add_holder_action="/coi/create/holders",
+        compose_reactive_action="/coi/create/compose-defaults",
+        coi_type=selected_coi_type,
+    )
+
+
+def _present_vehicle_option(option: CoiVehicleOption) -> CoiVehicleOptionView:
+    return CoiVehicleOptionView(
+        id=int(option.id),
+        label=option.label or f"Vehicle {option.id}",
+        selected=bool(option.selected),
+    )
+
+
+def _present_compose(defaults: CoiComposeDefaults, *, coi_type: str = DEFAULT_WEB_COI_TYPE) -> CoiComposeView:
+    vehicles = tuple(_present_vehicle_option(item) for item in defaults.vehicles)
+    gl_custom_fields = tuple(
+        CoiGlCustomFieldView(name=item.name, label=item.label, value=item.value)
+        for item in defaults.gl_custom_fields
+    )
+    font_size = defaults.desc_font_size if defaults.desc_font_size in COI_DESC_FONT_SIZES else 8
+    cleaned_type = _normalize_coi_type(coi_type)
+    return CoiComposeView(
+        has_general_liability=defaults.has_general_liability,
+        gl_limits_preset=defaults.gl_limits_preset,
+        gl_preset_options=WEB_GL_LIMITS_OPTIONS,
+        has_auto_liability=defaults.has_auto_liability,
+        liability_limit=defaults.liability_limit,
+        has_cargo=defaults.has_cargo,
+        cargo_limit=defaults.cargo_limit,
+        cargo_deductible=defaults.cargo_deductible,
+        has_reefer=defaults.has_reefer,
+        reefer_limit=defaults.reefer_limit,
+        reefer_deductible=defaults.reefer_deductible,
+        comp_deductible=defaults.comp_deductible,
+        coll_deductible=defaults.coll_deductible,
+        description=defaults.description,
+        description_dirty=defaults.description_dirty,
+        desc_font_size=font_size,
+        desc_font_size_options=COI_DESC_FONT_SIZES,
+        cargo_disabled=defaults.cargo_disabled,
+        vehicles=vehicles,
+        show_vehicles=bool(vehicles) and cleaned_type == "Lienholder",
+        gl_custom_fields=gl_custom_fields,
+        show_editor=True,
+        warn_gl=defaults.has_general_liability and not defaults.extracted_has_general_liability,
+        warn_auto=defaults.has_auto_liability and not defaults.extracted_has_auto_liability,
+        warn_cargo=defaults.has_cargo and not defaults.extracted_has_cargo,
+        warn_reefer=defaults.has_reefer and not defaults.extracted_has_reefer,
+        hint_gl=not defaults.extracted_has_general_liability,
+        hint_auto=not defaults.extracted_has_auto_liability,
+        hint_cargo=not defaults.extracted_has_cargo and not defaults.cargo_disabled,
+        hint_reefer=not defaults.extracted_has_reefer and not defaults.cargo_disabled,
+        insured_name=defaults.insured_name,
+        insured_address=defaults.insured_address,
+        insured_city=defaults.insured_city,
+        insured_state_code=defaults.insured_state_code,
+        insured_zip=defaults.insured_zip,
+        carrier_name=defaults.carrier_name,
+        naic_number=defaults.naic_number,
+        holder_name=defaults.holder_name,
+        holder_address=defaults.holder_address,
+        holder_city=defaults.holder_city,
+        holder_state=defaults.holder_state,
+        holder_zip=defaults.holder_zip,
+        holder_email=defaults.holder_email,
     )
 
 
 def present_create_coi_job(detail: CoiCompositionJobRead) -> CreateCoiJobView:
+    is_bulk = detail.job_type == "coi.generate_bulk_zip" or (
+        detail.content_type or ""
+    ).startswith("application/zip")
+    back_holders = detail.holder_names or (
+        (detail.holder_name,) if detail.holder_name and " holders" not in detail.holder_name else ()
+    )
     back_params = _page_query(
         policy_id=detail.policy_id,
-        holder=detail.holder_name or None,
-        mode="single",
+        holders=back_holders,
+        mode="bulk" if is_bulk else "single",
     )
     return CreateCoiJobView(
         job_uuid=detail.job_uuid,
@@ -261,19 +617,52 @@ def present_create_coi_job(detail: CoiCompositionJobRead) -> CreateCoiJobView:
         policy_number=_fmt_optional(detail.policy_number),
         insured_name=_fmt_optional(detail.insured_name),
         holder_name=_fmt_optional(detail.holder_name),
+        holder_names=detail.holder_names,
         coi_type=_fmt_optional(detail.coi_type),
         filename=_fmt_optional(detail.filename),
         warnings=detail.warnings,
         byte_count=str(detail.byte_count) if detail.byte_count is not None else "—",
         expires_at=_fmt_date(detail.expires_at.date()) if detail.expires_at else "—",
         artifact_ready=detail.artifact_ready,
+        previewable=bool(detail.previewable),
+        is_bulk=is_bulk,
+        generated_count=(
+            str(detail.generated_count) if detail.generated_count is not None else "—"
+        ),
+        failed_count=str(detail.failed_count) if detail.failed_count is not None else "—",
+        download_label="Download ZIP" if is_bulk else "Download PDF",
         download_href=f"/coi/create/jobs/{detail.job_uuid}/artifact",
         preview_href=f"/coi/create/jobs/{detail.job_uuid}/preview",
         back_href=f"/coi/create?{back_params}" if back_params else "/coi/create",
         page_note=(
-            "This certificate PDF is a short-lived private artifact. "
-            "Gmail delivery and bulk ZIP remain in Streamlit / later increments."
+            "This certificate package is a short-lived private artifact."
+            if is_bulk
+            else "This certificate PDF is a short-lived private artifact."
         ),
+        heading="Generated certificate package" if is_bulk else "Certificate PDF",
+    )
+
+
+def present_coi_preview(
+    preview: CoiPreviewRead | None,
+    *,
+    errors: tuple[str, ...] = (),
+    warnings: tuple[str, ...] = (),
+) -> CoiPreviewPanelView:
+    if preview is None:
+        return CoiPreviewPanelView(
+            ok=not errors,
+            errors=errors,
+            warnings=warnings,
+            has_last_good=False,
+        )
+    return CoiPreviewPanelView(
+        ok=not errors,
+        preview_href=f"/coi/create/preview/{preview.job_uuid}/artifact",
+        filename=preview.filename,
+        errors=errors,
+        warnings=warnings,
+        has_last_good=True,
     )
 
 
@@ -281,7 +670,11 @@ def create_coi_redirect_url(
     *,
     policy_id: int | None = None,
     holder: str | None = None,
+    holders: tuple[str, ...] | list[str] | None = None,
     mode: str = "single",
 ) -> str:
-    query = _page_query(policy_id=policy_id, holder=holder, mode=mode)
+    names = list(holders or ())
+    if holder:
+        names.append(holder)
+    query = _page_query(policy_id=policy_id, holders=names, mode=mode)
     return f"/coi/create?{query}" if query else "/coi/create"

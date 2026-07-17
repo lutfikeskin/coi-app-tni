@@ -1,0 +1,4 @@
+# Development / browser E2E extras (install on top of requirements.txt).
+-r requirements.txt
+pytest-playwright>=0.6
+axe-playwright-python>=0.1

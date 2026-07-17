@@ -1,9 +1,11 @@
-"""Validate and generate single COI PDFs into short-lived authorized job artifacts."""
+"""Validate and generate single/bulk COI artifacts into short-lived authorized jobs."""
 
 from __future__ import annotations
 
 import hashlib
+import io
 import json
+import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -13,15 +15,23 @@ from uuid import uuid4
 from sqlalchemy.orm import Session
 
 from core.application.artifact_storage import ArtifactStore
+from core.application.coi_coverage_overrides import (
+    CoiCoverageFormInput,
+    apply_coi_coverage_overrides,
+    coverage_fingerprint_fields,
+)
 from core.application.coi_delivery import COIDeliveryService
+from core.application.coi_query import normalize_holder_names
 from core.application.coi_workflow import (
     COIGenerationOptions,
     COIWorkflowService,
+    safe_bulk_zip_filename,
     safe_coi_pdf_filename,
 )
 from core.application.dto.coi import (
     COI_TYPES,
     CoiCompositionJobRead,
+    CoiPreviewRead,
     CoiValidationResult,
 )
 from core.application.dto.operations import ArtifactPurpose, ArtifactStatus, JobStatus
@@ -33,15 +43,23 @@ from core.application.errors import (
 from core.application.job_operations import JobOperationsService
 from core.application.portfolio import PortfolioService
 from core.audit import AuditActor
-from core.database import Job
-from core.telemetry import TelemetryService
+from core.database import Artifact, Job
+from core.telemetry import TelemetryService, new_correlation_id
 from modules.coi import COIGenerator
 from modules.coi.holders import DEFAULT_HOLDERS_PATH, load_coi_holders
 
 
 COI_GENERATE_PDF_JOB_TYPE = "coi.generate_pdf"
-DEFAULT_COI_ARTIFACT_TTL = timedelta(hours=24)
-DEFAULT_COI_TYPE = "Certificate Holder"
+COI_GENERATE_BULK_ZIP_JOB_TYPE = "coi.generate_bulk_zip"
+COI_PREVIEW_JOB_TYPE = "coi.preview_pdf"
+COI_COMPOSITION_JOB_TYPES = frozenset(
+    {COI_GENERATE_PDF_JOB_TYPE, COI_GENERATE_BULK_ZIP_JOB_TYPE}
+)
+DEFAULT_COI_ARTIFACT_TTL = timedelta(minutes=10)
+DEFAULT_COI_PREVIEW_TTL = timedelta(minutes=10)
+DEFAULT_COI_TYPE = "Additional Insured"
+MAX_BULK_HOLDERS = 25
+_PREVIEW_RESULT_SLOT = "preview"
 
 
 def coi_generate_request_fingerprint(payload: dict[str, object]) -> str:
@@ -55,8 +73,14 @@ class CoiGenerateOutcome:
     job: CoiCompositionJobRead | None = None
 
 
+@dataclass(frozen=True)
+class CoiPreviewOutcome:
+    validation: CoiValidationResult
+    preview: CoiPreviewRead | None = None
+
+
 class CoiCompositionService:
-    """Actor-scoped COI validate + sync generate into Job + private PDF artifact."""
+    """Actor-scoped COI validate + sync generate into Job + private PDF/ZIP artifact."""
 
     def __init__(
         self,
@@ -65,7 +89,7 @@ class CoiCompositionService:
         *,
         actor: AuditActor | None = None,
         holders_path: str | Path | None = None,
-        generator_factory=COIGenerator,
+        generator_factory=None,
         now: Callable[[], datetime] = datetime.utcnow,
         artifact_ttl: timedelta = DEFAULT_COI_ARTIFACT_TTL,
         worker_id: str = "inline-coi-worker",
@@ -74,7 +98,9 @@ class CoiCompositionService:
         self.artifact_store = artifact_store
         self.actor = actor
         self.holders_path = Path(holders_path) if holders_path is not None else DEFAULT_HOLDERS_PATH
-        self.generator_factory = generator_factory
+        # Resolved at construction time (not as a signature default) so tests can
+        # monkeypatch the module-level COIGenerator before the service is built.
+        self.generator_factory = generator_factory if generator_factory is not None else COIGenerator
         self._now = now
         self.artifact_ttl = artifact_ttl
         self.worker_id = worker_id
@@ -83,7 +109,7 @@ class CoiCompositionService:
         self.workflow = COIWorkflowService(
             session=session,
             actor=actor,
-            generator_factory=generator_factory,
+            generator_factory=self.generator_factory,
         )
         self.delivery = COIDeliveryService(session, actor=actor)
 
@@ -95,24 +121,19 @@ class CoiCompositionService:
         coi_type: str = DEFAULT_COI_TYPE,
         idempotency_key: str,
         desc_font_size: int = 8,
+        coverage: CoiCoverageFormInput | None = None,
+        description: str | None = None,
+        vehicle_ids: list[int] | tuple[int, ...] | None = None,
+        insured_overrides: dict | None = None,
+        holder_overrides: dict | None = None,
     ) -> CoiGenerateOutcome:
-        key = (idempotency_key or "").strip()
-        if not key or len(key) > 128:
-            raise ApplicationValidationError(
-                "A valid idempotency key is required.",
-                field_errors=(FieldError("idempotency_key", "Required."),),
-            )
+        key = self._require_idempotency_key(idempotency_key)
+        cleaned_type = self._clean_coi_type(coi_type)
         holder_key = (holder_name or "").strip()
         if not holder_key:
             raise ApplicationValidationError(
                 "Select a certificate holder.",
                 field_errors=(FieldError("holder", "Required."),),
-            )
-        cleaned_type = (coi_type or DEFAULT_COI_TYPE).strip() or DEFAULT_COI_TYPE
-        if cleaned_type not in COI_TYPES:
-            raise ApplicationValidationError(
-                "Choose a valid certificate type.",
-                field_errors=(FieldError("coi_type", "Unsupported certificate type."),),
             )
 
         policy = self.portfolio.get_policy_by_id(int(policy_id))
@@ -125,11 +146,19 @@ class CoiCompositionService:
                 "That holder is not in the library.",
                 field_errors=(FieldError("holder", "Choose a holder from the library."),),
             )
+        holder = self._apply_holder_overrides(holder, holder_overrides)
 
-        payload = self.workflow.build_generation_payload(policy)
-        payload = dict(payload)
-        payload["coi_type"] = cleaned_type
-        selected_vehicles: list = []
+        selected_vehicles = self._resolve_policy_vehicles(policy, vehicle_ids)
+        coverage_input = coverage or CoiCoverageFormInput()
+        payload, holder = self._compose_payload_and_holder(
+            policy=policy,
+            holder=holder,
+            coi_type=cleaned_type,
+            coverage=coverage_input,
+            description=description,
+            selected_vehicles=selected_vehicles,
+            insured_overrides=insured_overrides,
+        )
         errors, warnings = self.workflow.validate_generation(
             payload,
             holder,
@@ -148,12 +177,662 @@ class CoiCompositionService:
             "holder_name": str(holder.get("name") or holder_key),
             "coi_type": cleaned_type,
             "desc_font_size": int(desc_font_size),
+            "mode": "single",
+            "description": str(holder.get("description") or ""),
+            "vehicle_ids": [int(getattr(v, "id")) for v in selected_vehicles],
+            **coverage_fingerprint_fields(coverage_input, coi_type=cleaned_type),
         }
-        job, created = self.operations.create_with_outbox(
+        return self._create_and_run_job(
             job_type=COI_GENERATE_PDF_JOB_TYPE,
             request_json=request_json,
-            request_fingerprint=coi_generate_request_fingerprint(request_json),
             idempotency_key=key,
+            validation=validation,
+            execute=lambda job: self._execute_generate_single(
+                job,
+                policy=policy,
+                payload=payload,
+                holder=holder,
+                coi_type=cleaned_type,
+                desc_font_size=int(desc_font_size),
+                warnings=validation.warnings,
+                selected_vehicle_count=len(selected_vehicles),
+            ),
+        )
+
+    def generate_bulk(
+        self,
+        *,
+        policy_id: int,
+        holder_names: list[str] | tuple[str, ...],
+        coi_type: str = DEFAULT_COI_TYPE,
+        idempotency_key: str,
+        desc_font_size: int = 8,
+        coverage: CoiCoverageFormInput | None = None,
+        description: str | None = None,
+        vehicle_ids: list[int] | tuple[int, ...] | None = None,
+        insured_overrides: dict | None = None,
+    ) -> CoiGenerateOutcome:
+        key = self._require_idempotency_key(idempotency_key)
+        cleaned_type = self._clean_coi_type(coi_type)
+        names = normalize_holder_names(*holder_names)
+        if not names:
+            raise ApplicationValidationError(
+                "Select at least one certificate holder.",
+                field_errors=(FieldError("holder", "Required."),),
+            )
+        if len(names) > MAX_BULK_HOLDERS:
+            raise ApplicationValidationError(
+                f"Bulk generation is limited to {MAX_BULK_HOLDERS} holders.",
+                field_errors=(
+                    FieldError(
+                        "holder",
+                        f"Select at most {MAX_BULK_HOLDERS} holders.",
+                    ),
+                ),
+            )
+
+        policy = self.portfolio.get_policy_by_id(int(policy_id))
+        if policy is None:
+            raise ResourceNotFoundError("That policy was not found.")
+
+        resolved: list[dict] = []
+        unknown: list[str] = []
+        for name in names:
+            holder = self._resolve_holder(name)
+            if holder is None:
+                unknown.append(name)
+            else:
+                resolved.append(holder)
+        if unknown:
+            raise ApplicationValidationError(
+                "One or more holders are not in the library.",
+                field_errors=(
+                    FieldError(
+                        "holder",
+                        "Choose holders from the library: " + ", ".join(unknown),
+                    ),
+                ),
+            )
+
+        selected_vehicles = self._resolve_policy_vehicles(policy, vehicle_ids)
+        coverage_input = coverage or CoiCoverageFormInput()
+        base_payload, _ = self._compose_payload_and_holder(
+            policy=policy,
+            holder=dict(resolved[0]),
+            coi_type=cleaned_type,
+            coverage=coverage_input,
+            description=description,
+            selected_vehicles=selected_vehicles,
+            insured_overrides=insured_overrides,
+        )
+
+        blocking_errors: list[str] = []
+        warnings: list[str] = []
+        eligible_holders: list[dict] = []
+        for holder in resolved:
+            holder_with_desc = self._holder_with_description(
+                policy=policy,
+                holder=holder,
+                coi_type=cleaned_type,
+                description=description,
+                selected_vehicles=selected_vehicles,
+            )
+            holder_label = str(holder_with_desc.get("name") or "")
+            errors, holder_warnings = self.workflow.validate_generation(
+                base_payload,
+                holder_with_desc,
+                cleaned_type,
+                selected_vehicles,
+            )
+            if errors:
+                blocking_errors.extend(f"{holder_label}: {err}" for err in errors)
+            else:
+                eligible_holders.append(holder_with_desc)
+            warnings.extend(f"{holder_label}: {warn}" for warn in holder_warnings)
+
+        if not eligible_holders:
+            validation = CoiValidationResult(
+                errors=tuple(blocking_errors),
+                warnings=tuple(warnings),
+            )
+            return CoiGenerateOutcome(validation=validation)
+
+        validation = CoiValidationResult(
+            errors=(),
+            warnings=tuple(list(warnings) + blocking_errors),
+        )
+
+        request_json: dict[str, object] = {
+            "policy_id": int(policy.id),
+            "holder_names": [str(h.get("name") or "") for h in eligible_holders],
+            "coi_type": cleaned_type,
+            "desc_font_size": int(desc_font_size),
+            "mode": "bulk",
+            "description": str(description or "").strip(),
+            "vehicle_ids": [int(getattr(v, "id")) for v in selected_vehicles],
+            **coverage_fingerprint_fields(coverage_input, coi_type=cleaned_type),
+        }
+        return self._create_and_run_job(
+            job_type=COI_GENERATE_BULK_ZIP_JOB_TYPE,
+            request_json=request_json,
+            idempotency_key=key,
+            validation=validation,
+            execute=lambda job: self._execute_generate_bulk(
+                job,
+                policy=policy,
+                payload=base_payload,
+                holders=eligible_holders,
+                coi_type=cleaned_type,
+                desc_font_size=int(desc_font_size),
+                warnings=validation.warnings,
+                selected_vehicles=selected_vehicles,
+            ),
+        )
+
+    def generate_preview(
+        self,
+        *,
+        policy_id: int,
+        holder_name: str,
+        coi_type: str = DEFAULT_COI_TYPE,
+        desc_font_size: int = 8,
+        coverage: CoiCoverageFormInput | None = None,
+        description: str | None = None,
+        vehicle_ids: list[int] | tuple[int, ...] | None = None,
+        insured_overrides: dict | None = None,
+        holder_overrides: dict | None = None,
+    ) -> CoiPreviewOutcome:
+        """Validate + render a debounced draft preview into a per-actor/policy artifact slot.
+
+        Unlike :meth:`generate_single`, this never creates a `PolicyHistory`-visible
+        deliverable: the artifact is replaced in place on every call and is excluded
+        from :meth:`list_history` by job type.
+        """
+        cleaned_type = self._clean_coi_type(coi_type)
+        holder_key = (holder_name or "").strip()
+        if not holder_key:
+            raise ApplicationValidationError(
+                "Select a certificate holder.",
+                field_errors=(FieldError("holder", "Required."),),
+            )
+
+        policy = self.portfolio.get_policy_by_id(int(policy_id))
+        if policy is None:
+            raise ResourceNotFoundError("That policy was not found.")
+
+        holder = self._resolve_holder(holder_key)
+        if holder is None:
+            raise ApplicationValidationError(
+                "That holder is not in the library.",
+                field_errors=(FieldError("holder", "Choose a holder from the library."),),
+            )
+        holder = self._apply_holder_overrides(holder, holder_overrides)
+
+        selected_vehicles = self._resolve_policy_vehicles(policy, vehicle_ids)
+        coverage_input = coverage or CoiCoverageFormInput()
+        payload, holder = self._compose_payload_and_holder(
+            policy=policy,
+            holder=holder,
+            coi_type=cleaned_type,
+            coverage=coverage_input,
+            description=description,
+            selected_vehicles=selected_vehicles,
+            insured_overrides=insured_overrides,
+        )
+        errors, warnings = self.workflow.validate_generation(
+            payload,
+            holder,
+            cleaned_type,
+            selected_vehicles,
+        )
+        validation = CoiValidationResult(errors=tuple(errors), warnings=tuple(warnings))
+        if errors:
+            return CoiPreviewOutcome(validation=validation)
+
+        result = self.workflow.generate_pdf_from_payload(
+            payload,
+            holder,
+            COIGenerationOptions(
+                desc_font_size=int(desc_font_size),
+                coi_type=cleaned_type,
+                selected_vehicle_count=len(selected_vehicles),
+            ),
+            policy_id=int(policy.id),
+        )
+        if not result.pdf:
+            raise ApplicationValidationError("The preview could not be generated.")
+
+        job = self._get_or_create_preview_job(int(policy.id))
+        filename = safe_coi_pdf_filename(
+            str(payload.get("insured_name") or policy.insured_name or ""),
+            str(holder.get("name") or ""),
+        )
+        storage_key = f"jobs/{job.job_uuid}/preview/{uuid4()}.pdf"
+        stored = None
+        try:
+            stored = self.artifact_store.put(
+                storage_key,
+                result.pdf,
+                content_type="application/pdf",
+            )
+            old_artifact = self._preview_artifact_for_job(job)
+            if old_artifact is not None:
+                old_key = str(old_artifact.storage_key)
+                self.session.delete(old_artifact)
+                self.session.flush()
+                try:
+                    self.artifact_store.delete(old_key)
+                except Exception:
+                    pass
+            artifact = self.operations.attach_ready_artifact(
+                job,
+                artifact_uuid=str(uuid4()),
+                storage_backend=getattr(self.artifact_store, "backend_name", "memory"),
+                storage_key=storage_key,
+                filename=filename,
+                content_type="application/pdf",
+                byte_count=stored.size_bytes,
+                sha256=stored.checksum_sha256,
+                expires_at=self._now() + DEFAULT_COI_PREVIEW_TTL,
+                kind="coi_preview_pdf",
+                purpose=ArtifactPurpose.PROCESSING,
+                result_slot=_PREVIEW_RESULT_SLOT,
+            )
+            job.updated_at = self._now()
+            self.session.flush()
+        except Exception:
+            if stored is not None:
+                try:
+                    self.artifact_store.delete(storage_key)
+                except Exception:
+                    pass
+            raise ApplicationValidationError("The preview could not be generated.") from None
+
+        preview = CoiPreviewRead(
+            job_uuid=str(job.job_uuid),
+            artifact_uuid=str(artifact.artifact_uuid),
+            filename=filename,
+            byte_count=int(artifact.byte_count),
+            content_type="application/pdf",
+            expires_at=artifact.expires_at,
+        )
+        return CoiPreviewOutcome(validation=validation, preview=preview)
+
+    def get_preview(self, policy_id: int) -> CoiPreviewRead | None:
+        """Return the operator's last-good preview for a policy without regenerating it."""
+
+        job = self._find_preview_job(int(policy_id))
+        if job is None:
+            return None
+        artifact = self._preview_artifact_for_job(job)
+        if artifact is None or artifact.status != ArtifactStatus.READY.value:
+            return None
+        if artifact.expires_at is not None and artifact.expires_at <= self._now():
+            return None
+        return CoiPreviewRead(
+            job_uuid=str(job.job_uuid),
+            artifact_uuid=str(artifact.artifact_uuid),
+            filename=str(artifact.filename),
+            byte_count=int(artifact.byte_count),
+            content_type=str(artifact.content_type),
+            expires_at=artifact.expires_at,
+        )
+
+    def load_preview_bytes(self, job_uuid: str) -> tuple[bytes, str, str]:
+        """Return (content, filename, content_type) for an owner-scoped draft preview."""
+
+        actor_user_id = self.actor.user_id if self.actor else None
+        query = self.session.query(Job).filter(
+            Job.job_uuid == job_uuid,
+            Job.job_type == COI_PREVIEW_JOB_TYPE,
+        )
+        if self.actor and self.actor.role not in {"admin", "system"}:
+            query = query.filter(Job.actor_user_id == actor_user_id)
+        job = query.one_or_none()
+        if job is None:
+            raise ResourceNotFoundError("COI preview was not found.")
+        artifact = self._preview_artifact_for_job(job)
+        if artifact is None or artifact.status != ArtifactStatus.READY.value:
+            raise ResourceNotFoundError("COI preview was not found.")
+        if artifact.expires_at is not None and artifact.expires_at <= self._now():
+            raise ResourceNotFoundError("COI preview was not found.")
+        content = self.artifact_store.get(str(artifact.storage_key))
+        return content, str(artifact.filename), str(artifact.content_type)
+
+    def list_history(self, *, limit: int = 50) -> list[CoiCompositionJobRead]:
+        """Return the operator's generated COI jobs (PDF/ZIP), newest first, TTL-bounded."""
+
+        jobs = self.operations.list_for_actor(
+            job_types=COI_COMPOSITION_JOB_TYPES,
+            limit=limit,
+        )
+        return [self._job_to_read(job) for job in jobs]
+
+    def _find_preview_job(self, policy_id: int) -> Job | None:
+        actor_user_id = self.actor.user_id if self.actor else None
+        key = self._preview_idempotency_key(policy_id)
+        return (
+            self.session.query(Job)
+            .filter(
+                Job.actor_user_id == actor_user_id,
+                Job.job_type == COI_PREVIEW_JOB_TYPE,
+                Job.idempotency_key == key,
+            )
+            .one_or_none()
+        )
+
+    def _get_or_create_preview_job(self, policy_id: int) -> Job:
+        existing = self._find_preview_job(policy_id)
+        if existing is not None:
+            return existing
+        now = self._now()
+        job = Job(
+            job_uuid=str(uuid4()),
+            job_type=COI_PREVIEW_JOB_TYPE,
+            status=JobStatus.SUCCEEDED.value,
+            request_json={"policy_id": int(policy_id)},
+            request_fingerprint="preview",
+            idempotency_key=self._preview_idempotency_key(policy_id),
+            actor_user_id=self.actor.user_id if self.actor else None,
+            available_at=now,
+            created_at=now,
+            updated_at=now,
+            started_at=now,
+            finished_at=now,
+            result_summary_json={},
+        )
+        self.session.add(job)
+        self.session.flush()
+        return job
+
+    @staticmethod
+    def _preview_idempotency_key(policy_id: int) -> str:
+        return f"coi-preview:{int(policy_id)}"
+
+    def _preview_artifact_for_job(self, job: Job) -> Artifact | None:
+        return (
+            self.session.query(Artifact)
+            .filter(Artifact.job_id == job.id, Artifact.result_slot == _PREVIEW_RESULT_SLOT)
+            .one_or_none()
+        )
+
+    def _resolve_policy_vehicles(
+        self,
+        policy,
+        vehicle_ids: list[int] | tuple[int, ...] | None,
+    ) -> list:
+        if not vehicle_ids:
+            return []
+        by_id = {
+            int(v.id): v
+            for v in (getattr(policy, "vehicles", None) or [])
+            if getattr(v, "id", None) is not None
+        }
+        resolved: list = []
+        seen: set[int] = set()
+        unknown: list[str] = []
+        for raw in vehicle_ids:
+            try:
+                vid = int(raw)
+            except (TypeError, ValueError):
+                unknown.append(str(raw))
+                continue
+            if vid in seen:
+                continue
+            vehicle = by_id.get(vid)
+            if vehicle is None:
+                unknown.append(str(vid))
+                continue
+            seen.add(vid)
+            resolved.append(vehicle)
+        if unknown:
+            raise ApplicationValidationError(
+                "One or more vehicles are not on this policy.",
+                field_errors=(
+                    FieldError(
+                        "vehicle_id",
+                        "Choose vehicles from this policy only.",
+                    ),
+                ),
+            )
+        return resolved
+
+    def _compose_payload_and_holder(
+        self,
+        *,
+        policy,
+        holder: dict,
+        coi_type: str,
+        coverage: CoiCoverageFormInput,
+        description: str | None,
+        selected_vehicles: list | None = None,
+        insured_overrides: dict | None = None,
+    ) -> tuple[dict, dict]:
+        overrides = apply_coi_coverage_overrides(
+            coi_type=coi_type,
+            coverage=coverage,
+            extra_overrides=self._clean_insured_overrides(insured_overrides),
+        )
+        payload = dict(self.workflow.build_generation_payload(policy, overrides=overrides))
+        payload["coi_type"] = coi_type
+        holder_out = self._holder_with_description(
+            policy=policy,
+            holder=holder,
+            coi_type=coi_type,
+            description=description,
+            selected_vehicles=selected_vehicles or [],
+        )
+        return payload, holder_out
+
+    _INSURED_OVERRIDE_FIELDS = (
+        "insured_name",
+        "insured_address",
+        "insured_city",
+        "insured_state_code",
+        "insured_zip",
+        "carrier_name",
+        "naic_number",
+    )
+    _HOLDER_OVERRIDE_FIELDS = ("name", "address", "city", "state", "zip", "email")
+
+    def _clean_insured_overrides(self, raw: dict | None) -> dict[str, str]:
+        """Certificate-only insured/carrier overlay; never persisted to the policy row."""
+        if not raw:
+            return {}
+        cleaned: dict[str, str] = {}
+        for field in self._INSURED_OVERRIDE_FIELDS:
+            if field in raw and str(raw[field] or "").strip():
+                cleaned[field] = str(raw[field]).strip()
+        return cleaned
+
+    def _apply_holder_overrides(self, holder: dict, raw: dict | None) -> dict:
+        """Merge ad-hoc holder field edits onto the resolved library record."""
+        if not raw:
+            return holder
+        merged = dict(holder)
+        for field in self._HOLDER_OVERRIDE_FIELDS:
+            if field in raw and str(raw[field] or "").strip():
+                merged[field] = str(raw[field]).strip()
+        return merged
+
+    def _holder_with_description(
+        self,
+        *,
+        policy,
+        holder: dict,
+        coi_type: str,
+        description: str | None,
+        selected_vehicles: list | None = None,
+    ) -> dict:
+        data = dict(holder or {})
+        text = (description or "").strip()
+        if not text:
+            text = self.workflow.default_description(
+                policy,
+                coi_type,
+                selected_vehicles or [],
+                str(data.get("name") or ""),
+            )
+        data["description"] = text
+        return data
+
+    def job_detail(self, job_uuid: str) -> CoiCompositionJobRead | None:
+        job = self._visible_coi_job(job_uuid)
+        if job is None:
+            return None
+        return self._job_to_read(job)
+
+    def _job_to_read(self, job: Job) -> CoiCompositionJobRead:
+        request = dict(job.request_json or {})
+        summary = dict(job.result_summary_json or {})
+        artifact = self.operations.artifact_for_job(job)
+        ready = bool(
+            artifact is not None
+            and artifact.status == ArtifactStatus.READY.value
+            and (artifact.expires_at is None or artifact.expires_at > self._now())
+        )
+        filename = ""
+        byte_count = None
+        expires_at = None
+        content_type = "application/pdf"
+        if artifact is not None:
+            filename = str(artifact.filename or "")
+            byte_count = int(artifact.byte_count) if artifact.byte_count is not None else None
+            expires_at = artifact.expires_at
+            content_type = str(artifact.content_type or content_type)
+        if not filename:
+            default_name = (
+                "certificates.zip"
+                if job.job_type == COI_GENERATE_BULK_ZIP_JOB_TYPE
+                else "certificate.pdf"
+            )
+            filename = str(summary.get("filename") or default_name)
+        warnings_raw = summary.get("warnings") or ()
+        if isinstance(warnings_raw, str):
+            warnings = (warnings_raw,)
+        else:
+            warnings = tuple(str(item) for item in warnings_raw)
+
+        holder_names_raw = summary.get("holder_names") or request.get("holder_names") or ()
+        if isinstance(holder_names_raw, str):
+            holder_names = (holder_names_raw,)
+        else:
+            holder_names = tuple(str(item) for item in holder_names_raw if str(item).strip())
+        if not holder_names and request.get("holder_name"):
+            holder_names = (str(request.get("holder_name")),)
+
+        holder_display = str(
+            summary.get("holder_name") or request.get("holder_name") or ""
+        )
+        if not holder_display and holder_names:
+            if len(holder_names) == 1:
+                holder_display = holder_names[0]
+            else:
+                holder_display = f"{len(holder_names)} holders"
+
+        generated_count = summary.get("generated_count")
+        failed_count = summary.get("failed_count")
+        previewable = ready and content_type.startswith("application/pdf")
+
+        return CoiCompositionJobRead(
+            job_uuid=str(job.job_uuid),
+            status=str(job.status),
+            policy_id=(
+                int(request["policy_id"])
+                if request.get("policy_id") is not None
+                else None
+            ),
+            policy_number=str(summary.get("policy_number") or ""),
+            insured_name=str(summary.get("insured_name") or ""),
+            holder_name=holder_display,
+            coi_type=str(summary.get("coi_type") or request.get("coi_type") or ""),
+            filename=filename,
+            warnings=warnings,
+            byte_count=byte_count,
+            expires_at=expires_at,
+            correlation_id=(
+                str(summary["correlation_id"])
+                if summary.get("correlation_id") is not None
+                else None
+            ),
+            created=False,
+            artifact_ready=ready,
+            job_type=str(job.job_type),
+            content_type=content_type,
+            holder_names=holder_names,
+            generated_count=int(generated_count) if generated_count is not None else None,
+            failed_count=int(failed_count) if failed_count is not None else None,
+            previewable=previewable,
+            created_at=job.created_at,
+        )
+
+    def load_ready_artifact_bytes(
+        self,
+        job_uuid: str,
+        *,
+        require_pdf: bool = False,
+    ) -> tuple[bytes, str, str, str]:
+        """Return (content, filename, content_type, artifact_uuid) for a ready artifact."""
+
+        job = self._visible_coi_job(job_uuid)
+        if job is None:
+            raise ResourceNotFoundError("COI artifact was not found.")
+        artifact = self.operations.artifact_for_job(job)
+        if artifact is None or artifact.status != ArtifactStatus.READY.value:
+            raise ResourceNotFoundError("COI artifact was not found.")
+        if artifact.expires_at is not None and artifact.expires_at <= self._now():
+            raise ResourceNotFoundError("COI artifact was not found.")
+        content_type = str(artifact.content_type or "application/octet-stream")
+        if require_pdf and not content_type.startswith("application/pdf"):
+            raise ResourceNotFoundError("COI artifact was not found.")
+        storage_key = str(artifact.storage_key)
+        content = self.artifact_store.get(storage_key)
+        expected_size = int(artifact.byte_count)
+        expected_sha = str(artifact.sha256)
+        if len(content) != expected_size or hashlib.sha256(content).hexdigest() != expected_sha:
+            raise ResourceNotFoundError("COI artifact was not found.")
+        return (
+            content,
+            str(artifact.filename),
+            content_type,
+            str(artifact.artifact_uuid),
+        )
+
+    def record_download(self, *, job_uuid: str, artifact_uuid: str, byte_count: int) -> None:
+        detail = self.job_detail(job_uuid)
+        policy_id = detail.policy_id if detail is not None else None
+        if policy_id is None:
+            request_job = self._visible_coi_job(job_uuid)
+            request = dict(request_job.request_json or {}) if request_job else {}
+            policy_id = int(request["policy_id"]) if request.get("policy_id") is not None else 0
+        self.delivery.record_coi_audit(
+            "coi.downloaded",
+            "success",
+            policy_id=int(policy_id or 0),
+            correlation_id=detail.correlation_id if detail else None,
+            metadata={
+                "source": "web",
+                "job_uuid": job_uuid,
+                "artifact_uuid": artifact_uuid,
+                "byte_count": byte_count,
+                "job_type": detail.job_type if detail else None,
+            },
+        )
+
+    def _create_and_run_job(
+        self,
+        *,
+        job_type: str,
+        request_json: dict[str, object],
+        idempotency_key: str,
+        validation: CoiValidationResult,
+        execute,
+    ) -> CoiGenerateOutcome:
+        job, created = self.operations.create_with_outbox(
+            job_type=job_type,
+            request_json=request_json,
+            request_fingerprint=coi_generate_request_fingerprint(request_json),
+            idempotency_key=idempotency_key,
             audit_action="coi.generate_job_requested",
             audit_category="coi",
         )
@@ -179,6 +858,12 @@ class CoiCompositionService:
                     correlation_id=detail.correlation_id,
                     created=False,
                     artifact_ready=detail.artifact_ready,
+                    job_type=detail.job_type,
+                    content_type=detail.content_type,
+                    holder_names=detail.holder_names,
+                    generated_count=detail.generated_count,
+                    failed_count=detail.failed_count,
+                    previewable=detail.previewable,
                 ),
             )
 
@@ -197,15 +882,7 @@ class CoiCompositionService:
                 ),
             )
 
-        self._execute_generate(
-            job,
-            policy=policy,
-            payload=payload,
-            holder=holder,
-            coi_type=cleaned_type,
-            desc_font_size=int(desc_font_size),
-            warnings=validation.warnings,
-        )
+        execute(job)
         detail = self.job_detail(job.job_uuid)
         if detail is None or not detail.artifact_ready:
             raise ApplicationValidationError(
@@ -228,114 +905,38 @@ class CoiCompositionService:
                 correlation_id=detail.correlation_id,
                 created=created,
                 artifact_ready=True,
+                job_type=detail.job_type,
+                content_type=detail.content_type,
+                holder_names=detail.holder_names,
+                generated_count=detail.generated_count,
+                failed_count=detail.failed_count,
+                previewable=detail.previewable,
             ),
-        )
-
-    def job_detail(self, job_uuid: str) -> CoiCompositionJobRead | None:
-        job = self._visible_coi_job(job_uuid)
-        if job is None:
-            return None
-        request = dict(job.request_json or {})
-        summary = dict(job.result_summary_json or {})
-        artifact = self.operations.artifact_for_job(job)
-        ready = bool(
-            artifact is not None
-            and artifact.status == ArtifactStatus.READY.value
-            and (artifact.expires_at is None or artifact.expires_at > self._now())
-        )
-        filename = ""
-        byte_count = None
-        expires_at = None
-        if artifact is not None:
-            filename = str(artifact.filename or "")
-            byte_count = int(artifact.byte_count) if artifact.byte_count is not None else None
-            expires_at = artifact.expires_at
-        if not filename:
-            filename = str(summary.get("filename") or "certificate.pdf")
-        warnings_raw = summary.get("warnings") or ()
-        if isinstance(warnings_raw, str):
-            warnings = (warnings_raw,)
-        else:
-            warnings = tuple(str(item) for item in warnings_raw)
-        return CoiCompositionJobRead(
-            job_uuid=str(job.job_uuid),
-            status=str(job.status),
-            policy_id=(
-                int(request["policy_id"])
-                if request.get("policy_id") is not None
-                else None
-            ),
-            policy_number=str(summary.get("policy_number") or ""),
-            insured_name=str(summary.get("insured_name") or ""),
-            holder_name=str(
-                summary.get("holder_name") or request.get("holder_name") or ""
-            ),
-            coi_type=str(summary.get("coi_type") or request.get("coi_type") or ""),
-            filename=filename,
-            warnings=warnings,
-            byte_count=byte_count,
-            expires_at=expires_at,
-            correlation_id=(
-                str(summary["correlation_id"])
-                if summary.get("correlation_id") is not None
-                else None
-            ),
-            created=False,
-            artifact_ready=ready,
-        )
-
-    def load_ready_artifact_bytes(
-        self,
-        job_uuid: str,
-    ) -> tuple[bytes, str, str, str]:
-        """Return (content, filename, content_type, artifact_uuid) for a ready artifact."""
-
-        job = self._visible_coi_job(job_uuid)
-        if job is None:
-            raise ResourceNotFoundError("COI artifact was not found.")
-        artifact = self.operations.artifact_for_job(job)
-        if artifact is None or artifact.status != ArtifactStatus.READY.value:
-            raise ResourceNotFoundError("COI artifact was not found.")
-        if artifact.expires_at is not None and artifact.expires_at <= self._now():
-            raise ResourceNotFoundError("COI artifact was not found.")
-        storage_key = str(artifact.storage_key)
-        content = self.artifact_store.get(storage_key)
-        expected_size = int(artifact.byte_count)
-        expected_sha = str(artifact.sha256)
-        if len(content) != expected_size or hashlib.sha256(content).hexdigest() != expected_sha:
-            raise ResourceNotFoundError("COI artifact was not found.")
-        return (
-            content,
-            str(artifact.filename),
-            str(artifact.content_type or "application/pdf"),
-            str(artifact.artifact_uuid),
-        )
-
-    def record_download(self, *, job_uuid: str, artifact_uuid: str, byte_count: int) -> None:
-        detail = self.job_detail(job_uuid)
-        policy_id = detail.policy_id if detail is not None else None
-        if policy_id is None:
-            request_job = self._visible_coi_job(job_uuid)
-            request = dict(request_job.request_json or {}) if request_job else {}
-            policy_id = int(request["policy_id"]) if request.get("policy_id") is not None else 0
-        self.delivery.record_coi_audit(
-            "coi.downloaded",
-            "success",
-            policy_id=int(policy_id or 0),
-            correlation_id=detail.correlation_id if detail else None,
-            metadata={
-                "source": "web",
-                "job_uuid": job_uuid,
-                "artifact_uuid": artifact_uuid,
-                "byte_count": byte_count,
-            },
         )
 
     def _visible_coi_job(self, job_uuid: str) -> Job | None:
         job = self.operations.get_visible(job_uuid)
-        if job is None or job.job_type != COI_GENERATE_PDF_JOB_TYPE:
+        if job is None or job.job_type not in COI_COMPOSITION_JOB_TYPES:
             return None
         return job
+
+    def _require_idempotency_key(self, idempotency_key: str) -> str:
+        key = (idempotency_key or "").strip()
+        if not key or len(key) > 128:
+            raise ApplicationValidationError(
+                "A valid idempotency key is required.",
+                field_errors=(FieldError("idempotency_key", "Required."),),
+            )
+        return key
+
+    def _clean_coi_type(self, coi_type: str) -> str:
+        cleaned_type = (coi_type or DEFAULT_COI_TYPE).strip() or DEFAULT_COI_TYPE
+        if cleaned_type not in COI_TYPES:
+            raise ApplicationValidationError(
+                "Choose a valid certificate type.",
+                field_errors=(FieldError("coi_type", "Unsupported certificate type."),),
+            )
+        return cleaned_type
 
     def _resolve_holder(self, holder_name: str) -> dict | None:
         try:
@@ -350,7 +951,7 @@ class CoiCompositionService:
                 return data
         return None
 
-    def _execute_generate(
+    def _execute_generate_single(
         self,
         job: Job,
         *,
@@ -360,6 +961,7 @@ class CoiCompositionService:
         coi_type: str,
         desc_font_size: int,
         warnings: tuple[str, ...],
+        selected_vehicle_count: int = 0,
     ) -> None:
         claim = self.operations.claim(job.job_uuid, lease_owner=self.worker_id)
         if claim is None:
@@ -380,7 +982,7 @@ class CoiCompositionService:
                 COIGenerationOptions(
                     desc_font_size=desc_font_size,
                     coi_type=coi_type,
-                    selected_vehicle_count=0,
+                    selected_vehicle_count=int(selected_vehicle_count),
                     telemetry=telemetry,
                 ),
                 policy_id=int(policy.id),
@@ -433,12 +1035,15 @@ class CoiCompositionService:
                     "policy_number": str(payload.get("policy_number") or policy.policy_number or ""),
                     "insured_name": str(payload.get("insured_name") or policy.insured_name or ""),
                     "holder_name": str(holder.get("name") or ""),
+                    "holder_names": [str(holder.get("name") or "")],
                     "coi_type": coi_type,
                     "filename": filename,
                     "warnings": list(warnings),
                     "correlation_id": result.correlation_id,
                     "duration_ms": result.duration_ms,
                     "byte_count": stored.size_bytes,
+                    "generated_count": 1,
+                    "failed_count": 0,
                 },
                 audit_action="coi.generate_job_succeeded",
                 audit_category="coi",
@@ -473,4 +1078,176 @@ class CoiCompositionService:
                 pass
             raise ApplicationValidationError(
                 "The certificate could not be generated.",
+            ) from None
+
+    def _execute_generate_bulk(
+        self,
+        job: Job,
+        *,
+        policy,
+        payload: dict,
+        holders: list[dict],
+        coi_type: str,
+        desc_font_size: int,
+        warnings: tuple[str, ...],
+        selected_vehicles: list | None = None,
+    ) -> None:
+        claim = self.operations.claim(job.job_uuid, lease_owner=self.worker_id)
+        if claim is None:
+            refreshed = self.operations.get(job.job_uuid)
+            if refreshed is not None and JobStatus(refreshed.status) == JobStatus.SUCCEEDED:
+                return
+            raise ApplicationValidationError(
+                "The certificate generation job could not be claimed.",
+            )
+
+        storage_key = f"jobs/{job.job_uuid}/result/{uuid4()}.zip"
+        stored = None
+        correlation_id = new_correlation_id("coi")
+        started = self._now()
+        vehicles = list(selected_vehicles or [])
+        try:
+            zip_buffer = io.BytesIO()
+            generated_count = 0
+            failed_count = 0
+            issues: list[str] = []
+            holder_names: list[str] = []
+            insured_name = str(payload.get("insured_name") or policy.insured_name or "")
+
+            with zipfile.ZipFile(zip_buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                for holder in holders:
+                    holder_name = str(holder.get("name") or "")
+                    holder_names.append(holder_name)
+                    prepared = self.workflow.prepare_bulk_pdf(
+                        policy_data=payload,
+                        holder_data=holder,
+                        insured_name=insured_name,
+                        holder_name=holder_name,
+                        recipient_email=str(holder.get("email") or ""),
+                        coi_type=coi_type,
+                        selected_vehicles=vehicles,
+                        desc_font_size=desc_font_size,
+                    )
+                    if prepared.errors:
+                        failed_count += 1
+                        issues.append(f"{holder_name}: " + "; ".join(prepared.errors))
+                        continue
+                    if prepared.warnings:
+                        issues.extend(f"{holder_name}: {warn}" for warn in prepared.warnings)
+                    pdf = prepared.pdf
+                    if not pdf:
+                        failed_count += 1
+                        issues.append(f"{holder_name}: The certificate could not be generated.")
+                        continue
+                    filename = prepared.filename or safe_coi_pdf_filename(
+                        insured_name,
+                        holder_name,
+                    )
+                    archive.writestr(filename, pdf)
+                    generated_count += 1
+
+            duration_ms = int((self._now() - started).total_seconds() * 1000)
+            zip_bytes = zip_buffer.getvalue()
+            if generated_count == 0:
+                self.operations.mark_failed(
+                    claim,
+                    error_code="coi_bulk_generation_failed",
+                    safe_error_message="No certificates were generated.",
+                )
+                self.delivery.record_bulk_generation_outcome(
+                    policy_id=int(policy.id),
+                    correlation_id=correlation_id,
+                    status="failure",
+                    duration_ms=duration_ms,
+                    metadata={
+                        "source": "web",
+                        "job_uuid": job.job_uuid,
+                        "generated_count": 0,
+                        "failed_count": failed_count,
+                        "output_bytes": 0,
+                    },
+                )
+                return
+
+            filename = safe_bulk_zip_filename(insured_name)
+            stored = self.artifact_store.put(
+                storage_key,
+                zip_bytes,
+                content_type="application/zip",
+            )
+            running = self.operations.get(job.job_uuid)
+            if running is None:
+                raise ApplicationValidationError("The certificate generation job was lost.")
+            self.operations.attach_ready_artifact(
+                running,
+                artifact_uuid=str(uuid4()),
+                storage_backend=getattr(self.artifact_store, "backend_name", "memory"),
+                storage_key=storage_key,
+                filename=filename,
+                content_type="application/zip",
+                byte_count=stored.size_bytes,
+                sha256=stored.checksum_sha256,
+                expires_at=self._now() + self.artifact_ttl,
+                kind="coi_bulk_zip",
+                purpose=ArtifactPurpose.DOWNLOAD,
+                result_slot="result",
+            )
+            status = "success" if failed_count == 0 else "partial_success"
+            merged_warnings = list(warnings) + issues
+            self.operations.mark_succeeded(
+                claim,
+                result_summary={
+                    "policy_id": int(policy.id),
+                    "policy_number": str(payload.get("policy_number") or policy.policy_number or ""),
+                    "insured_name": insured_name,
+                    "holder_name": (
+                        holder_names[0]
+                        if len(holder_names) == 1
+                        else f"{len(holder_names)} holders"
+                    ),
+                    "holder_names": holder_names,
+                    "coi_type": coi_type,
+                    "filename": filename,
+                    "warnings": merged_warnings,
+                    "correlation_id": correlation_id,
+                    "duration_ms": duration_ms,
+                    "byte_count": stored.size_bytes,
+                    "generated_count": generated_count,
+                    "failed_count": failed_count,
+                },
+                audit_action="coi.generate_job_succeeded",
+                audit_category="coi",
+            )
+            self.delivery.record_bulk_generation_outcome(
+                policy_id=int(policy.id),
+                correlation_id=correlation_id,
+                status=status,
+                duration_ms=duration_ms,
+                metadata={
+                    "source": "web",
+                    "job_uuid": job.job_uuid,
+                    "generated_count": generated_count,
+                    "failed_count": failed_count,
+                    "output_bytes": stored.size_bytes,
+                    "coi_type": coi_type,
+                },
+            )
+        except ApplicationValidationError:
+            raise
+        except Exception:
+            if stored is not None:
+                try:
+                    self.artifact_store.delete(storage_key)
+                except Exception:
+                    pass
+            try:
+                self.operations.mark_failed(
+                    claim,
+                    error_code="coi_bulk_generation_failed",
+                    safe_error_message="The bulk certificates could not be generated.",
+                )
+            except Exception:
+                pass
+            raise ApplicationValidationError(
+                "The bulk certificates could not be generated.",
             ) from None

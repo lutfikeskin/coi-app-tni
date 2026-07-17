@@ -17,6 +17,7 @@ from core.application.auth_workflow import AuthWorkflowService
 from core.application.backup_service import BackupService
 from core.application.coi_composition import CoiCompositionService
 from core.application.coi_delivery import COIDeliveryService
+from core.application.coi_gmail_drafts import CoiGmailDraftService
 from core.application.coi_query import CoiQueryService
 from core.application.coi_workflow import COIWorkflowService
 from core.application.context import RequestContext
@@ -323,6 +324,20 @@ class AppRuntime:
         actor: AuditActor | None = None,
     ) -> COIDeliveryService:
         return COIDeliveryService(session, actor=actor)
+
+    def coi_gmail_drafts(
+        self,
+        session,
+        *,
+        actor: AuditActor | None = None,
+        actor_user_id: int | None = None,
+    ) -> CoiGmailDraftService:
+        return CoiGmailDraftService(
+            composition=self.coi_composition(session, actor=actor),
+            draft_operations=self.coi_draft_operations(session),
+            delivery=self.coi_delivery(session, actor=actor),
+            actor_user_id=actor_user_id if actor_user_id is not None else (actor.user_id if actor else None),
+        )
 
     def admin(
         self,

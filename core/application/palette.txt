@@ -1,0 +1,15 @@
+background: #162634;
+background: #FFFFFF;
+background: #5DA8DC;
+background: #005AA9;
+background: #FFFFFF;
+background: #9747FF;
+background: #C8E8FF;
+background: #B8B8B8;
+background: #CACACA;
+background: #005AA9;
+background: #162634;
+background: #5294C5;
+background: #5DA8DCCC;
+background: #CAE8FF;
+background: #EDF1F3;

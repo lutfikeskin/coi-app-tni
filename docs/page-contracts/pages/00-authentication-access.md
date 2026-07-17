@@ -33,7 +33,7 @@ Entry is an unauthenticated request or OAuth return. Success exits to the authen
 
 A centered authentication surface contains brand identity, one primary Google sign-in action, concise access policy, and support guidance. Pending and denied variants replace the action with status, signed-in identity, and logout/retry controls. No product navigation or operational data renders before authorization.
 
-Reusable candidates: `AuthLayout`, `IdentityButton`, `AccessStatus`, `InlineAlert`, `SupportLink`. Mobile uses the same single-column hierarchy; final visual styling awaits concept approval.
+Reusable candidates: `AuthLayout`, `IdentityButton`, `AccessStatus`, `InlineAlert`, `SupportLink`. Authentication uses the approved same-origin PolicyParse visual system: cool document surfaces, a restrained policy-blue folio edge, system typography, explicit status surfaces, and visible focus. Mobile retains the same single-column hierarchy.
 
 ## Interactions and results
 

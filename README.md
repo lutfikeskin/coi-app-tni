@@ -10,7 +10,7 @@ Internal Streamlit app for Truckers National Insurance COI generation and policy
 
 Former experimental HTMX branches and `codex/google-oauth-gmail-drafts-latest` are historical references only and must not be merged into the current migration.
 
-For agent constraints, module map, and verification steps, see [`AGENTS.md`](AGENTS.md). The roadmap lives in [`docs/TODO.md`](docs/TODO.md). The current frontend strategy is [`docs/FRONTEND_STRATEGY.md`](docs/FRONTEND_STRATEGY.md); target boundaries and controls are documented in [`docs/WEB_ARCHITECTURE.md`](docs/WEB_ARCHITECTURE.md), [`docs/SECURITY.md`](docs/SECURITY.md), and [`docs/RUNBOOK_WEB.md`](docs/RUNBOOK_WEB.md).
+For mandatory agent constraints, see [`AGENTS.md`](AGENTS.md). Use [`docs/README.md`](docs/README.md) for repository navigation, [`docs/CHANGE_IMPACT.md`](docs/CHANGE_IMPACT.md) for cross-module checks, and [`docs/TESTING.md`](docs/TESTING.md) for verification. The roadmap lives in [`docs/TODO.md`](docs/TODO.md); the frontend strategy and controls are documented in [`docs/FRONTEND_STRATEGY.md`](docs/FRONTEND_STRATEGY.md), [`docs/WEB_ARCHITECTURE.md`](docs/WEB_ARCHITECTURE.md), [`docs/SECURITY.md`](docs/SECURITY.md), and [`docs/RUNBOOK_WEB.md`](docs/RUNBOOK_WEB.md).
 
 ## Scope
 
@@ -107,4 +107,4 @@ Do not add long carrier-specific wording lists directly to `modules/extraction/p
 
 Active development lives on `main`. Production fixes and new features land here first; `codex/google-oauth-gmail-drafts-latest` is archived reference only.
 
-The larger `InsuranceProject` repository may still feed ideas or shared patterns, but this repo is the working COI app — keep changes production-safe, test with `pytest tests/ -v --ignore=tests/test_accuracy.py`, and update linked docs when behavior changes (see [`AGENTS.md`](AGENTS.md) § Verification).
+The larger `InsuranceProject` repository may still feed ideas or shared patterns, but this repo is the working COI app—keep changes production-safe and update linked docs when behavior changes. Follow [`AGENTS.md`](AGENTS.md) for mandatory policy and [`docs/TESTING.md`](docs/TESTING.md) for verification.

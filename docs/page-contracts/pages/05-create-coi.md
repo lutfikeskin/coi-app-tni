@@ -10,7 +10,7 @@
 | Status | Approved |
 | Backend sources | `views/create_coi.py`, `views/coi/*`, `core/application/coi_workflow.py`, `core/application/coi_delivery.py`, `core/application/coi_query.py`, `core/application/coi_composition.py`, `web/routes/coi.py` |
 
-> **Progress note (2026-07-15):** Wave 4 Increment 2 adds validate + single-PDF generate into short-lived authorized Job artifacts with preview/download on `/coi/create` (`Capability.COI_COMPOSE`). Coverage editors, bulk ZIP, and Gmail drafts remain Streamlit; status remains Approved (not Implemented).
+> **Progress note (2026-07-16):** Wave 4 Increment 4 adds coverage toggles, GL $1M/$2M presets, and operations description on `/coi/create` via `coi_coverage_overrides` / `CoiCompositionService`. Lienholder vehicle multiselect, Custom GL, and Gmail drafts remain Streamlit; status remains Approved (not Implemented).
 
 ## Goal and boundaries
 

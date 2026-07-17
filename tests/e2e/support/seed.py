@@ -1,0 +1,228 @@
+"""Database and artifact seeding for browser E2E tests."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+from io import BytesIO
+from pathlib import Path
+
+from pypdf import PdfWriter
+
+from core.application.artifact_storage_fs import FileSystemArtifactStore
+from core.application.extraction_jobs import ExtractionJobExecutor, ExtractionJobService
+from core.application.malware_scan import AllowAllMalwareScanner
+from core.application.web_sessions import WebSessionService
+from core.audit import AuditActor
+from core.database import AppUser, Customer, ExtractionRun, Policy, Vehicle, init_db
+from core.platform.unit_of_work import UnitOfWork
+
+LOCAL_PASSWORD = "development-secret"
+LOCAL_ADMIN_EMAIL = "local-admin@localhost"
+OPERATOR_EMAIL = "operator@example.com"
+ADMIN_EMAIL = "admin@example.com"
+POLICY_NUMBER = "E2E-COI-1"
+
+
+@dataclass(frozen=True)
+class E2ESeed:
+    db_path: Path
+    artifact_dir: Path
+    policy_id: int
+    customer_id: int
+    operator_session_token: str
+    operator_csrf_token: str
+    admin_session_token: str
+    admin_csrf_token: str
+    review_job_uuid: str
+
+
+def blank_pdf(*, width: int = 72, height: int = 72) -> bytes:
+    buffer = BytesIO()
+    writer = PdfWriter()
+    writer.add_blank_page(width=width, height=height)
+    writer.write(buffer)
+    return buffer.getvalue()
+
+
+def _create_session(engine, *, email: str, role: str, name: str):
+    with UnitOfWork(engine) as uow:
+        user = uow.session.query(AppUser).filter_by(email=email).one_or_none()
+        now = datetime.utcnow()
+        if user is None:
+            user = AppUser(
+                email=email,
+                name=name,
+                domain=email.rsplit("@", 1)[-1],
+                role=role,
+                status="approved",
+                approved_by="E2E_SEED",
+                approved_at=now,
+                created_at=now,
+            )
+            uow.session.add(user)
+            uow.session.flush()
+        else:
+            user.role = role
+            user.status = "approved"
+        created = WebSessionService(uow.session).create(int(user.id), now=now)
+        uow.commit()
+        return created
+
+
+def seed_e2e_database(*, db_path: Path, artifact_dir: Path) -> E2ESeed:
+    """Create users, a sample policy/customer, and a succeeded extraction job."""
+    artifact_dir.mkdir(parents=True, exist_ok=True)
+    engine = init_db(str(db_path))
+    store = FileSystemArtifactStore(artifact_dir)
+
+    with UnitOfWork(engine) as uow:
+        customer = Customer(
+            full_name="Ada Lovelace",
+            primary_email="ada@example.com",
+            primary_phone="555-0100",
+        )
+        uow.session.add(customer)
+        uow.session.flush()
+        customer_id = int(customer.id)
+
+        today = date.today()
+        policy = Policy(
+            policy_number=POLICY_NUMBER,
+            insured_name="Ada Lovelace",
+            business_name="Analytical Engines LLC",
+            carrier_name="Example Mutual",
+            underwriter_name="Example UW",
+            naic_number="12345",
+            policy_type="commercial_auto",
+            status="active",
+            premium="$1,000.00",
+            insured_address="1 Analytical Way",
+            insured_city="London",
+            insured_state_code="EN",
+            insured_zip="EC1A",
+            effective_date=today - timedelta(days=30),
+            expiration_date=today + timedelta(days=335),
+            customer_id=customer_id,
+            updated_at=datetime(2026, 7, 15, 12, 0),
+        )
+        policy.vehicles.append(
+            Vehicle(year=2024, make="Volvo", model="VNL", vin="1" * 17)
+        )
+        uow.session.add(policy)
+        uow.session.flush()
+        policy_id = int(policy.id)
+        uow.commit()
+
+    operator = _create_session(
+        engine, email=OPERATOR_EMAIL, role="user", name="E2E Operator"
+    )
+    admin = _create_session(
+        engine, email=ADMIN_EMAIL, role="admin", name="E2E Administrator"
+    )
+    # Pre-create the local-admin user so password login reuses a known admin row.
+    _create_session(
+        engine,
+        email=LOCAL_ADMIN_EMAIL,
+        role="admin",
+        name="Local administrator",
+    )
+
+    pdf = blank_pdf()
+    sha = hashlib.sha256(pdf).hexdigest()
+    # Own the review job as the local-admin user so password login can open it.
+    with UnitOfWork(engine) as uow:
+        user = uow.session.query(AppUser).filter_by(email=LOCAL_ADMIN_EMAIL).one()
+        actor = AuditActor(user_id=int(user.id), email=user.email, role=user.role)
+        created = ExtractionJobService(
+            uow.session, store, actor=actor
+        ).create_process_pdf_job(
+            content=pdf,
+            filename="e2e-review.pdf",
+            content_type="application/pdf",
+            sha256=sha,
+            idempotency_key="e2e-review-seed-1",
+        )
+        uow.commit()
+        job_uuid = str(created.snapshot.job_id)
+
+    def fake_process_pdf(content, api_key, **kwargs):
+        session = kwargs["session"]
+        correlation_id = kwargs["correlation_id"]
+        run = ExtractionRun(
+            correlation_id=correlation_id,
+            document_sha256=sha,
+            status="succeeded",
+            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            steps_json=[],
+        )
+        session.add(run)
+        session.flush()
+        payload = {
+            "document_type": "policy",
+            "classification": {
+                "policy_type": "commercial_auto",
+                "document_type": "policy_declaration",
+            },
+            "policy": {
+                "insured_name": "Ada Lovelace",
+                "policy_number": "E2E-SAVE-1",
+                "carrier_name": "Example Mutual",
+                "effective_date": "2026-01-01",
+                "expiration_date": "2027-01-01",
+            },
+            "coverages": [{"coverage_type": "AL", "limit_amount": 1000000}],
+            "vehicles": [],
+            "drivers": [],
+            "_extraction_run_id": int(run.id),
+            "_source_document_sha256": sha,
+        }
+        return (payload, {"source": "e2e"}, None)
+
+    executor = ExtractionJobExecutor(
+        engine,
+        store,
+        malware_scanner=AllowAllMalwareScanner(),
+        api_key="e2e-test-key",
+        process_pdf=fake_process_pdf,
+    )
+    assert executor.execute(job_uuid) is True, "Failed to seed succeeded extraction job"
+
+    # Sanity: result artifact must exist on disk for the live server to load.
+    assert store.get(f"extractions/{job_uuid}/result.json")
+
+    # Release this process's SQLite handles so uvicorn is not blocked by locks.
+    with engine.begin() as connection:
+        connection.exec_driver_sql("PRAGMA journal_mode=WAL")
+        connection.exec_driver_sql("PRAGMA busy_timeout = 60000")
+    engine.dispose()
+
+    return E2ESeed(
+        db_path=db_path,
+        artifact_dir=artifact_dir,
+        policy_id=policy_id,
+        customer_id=customer_id,
+        operator_session_token=operator.raw_token,
+        operator_csrf_token=operator.csrf_token,
+        admin_session_token=admin.raw_token,
+        admin_csrf_token=admin.csrf_token,
+        review_job_uuid=job_uuid,
+    )
+
+
+def dump_seed_meta(seed: E2ESeed, path: Path) -> None:
+    path.write_text(
+        json.dumps(
+            {
+                "policy_id": seed.policy_id,
+                "customer_id": seed.customer_id,
+                "review_job_uuid": seed.review_job_uuid,
+                "policy_number": POLICY_NUMBER,
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )

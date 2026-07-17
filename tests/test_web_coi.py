@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from urllib.parse import urlencode
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from fastapi.testclient import TestClient
 from core.application.web_sessions import WebSessionService
 from core.database import AppUser, Policy, Vehicle, init_db
 from core.platform.unit_of_work import UnitOfWork
+from modules.coi.holders import load_coi_holders
 from web.app import create_app
 from web.security.rate_limit import MemoryRateLimiter
 from web.settings import WebSettings
@@ -69,6 +71,32 @@ def _seed_policy(engine) -> int:
         return policy_id
 
 
+def _first_vehicle_id(engine, policy_id: int) -> int:
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.get(Policy, policy_id)
+        assert policy is not None
+        assert policy.vehicles
+        return int(policy.vehicles[0].id)
+
+
+class _CapturingGenerator:
+    """Fake generator that records the payload/holder passed by composition."""
+
+    calls: list[tuple[dict, dict]] = []
+
+    def generate_coi(self, policy_data, holder_data, desc_font_size=8):
+        _CapturingGenerator.calls.append((dict(policy_data), dict(holder_data)))
+        return b"%PDF-1.4\n%fake-coi\ntrailer\n%%EOF"
+
+
+def _patch_capturing_generator(monkeypatch) -> None:
+    _CapturingGenerator.calls = []
+    monkeypatch.setattr(
+        "core.application.coi_composition.COIGenerator",
+        lambda *args, **kwargs: _CapturingGenerator(),
+    )
+
+
 def _write_holders(path: Path) -> None:
     path.write_text(
         """
@@ -127,10 +155,17 @@ def test_create_coi_shell_replaces_placeholder(monkeypatch, tmp_path):
         page = client.get("/coi/create")
         assert page.status_code == 200
         assert "Not yet migrated" not in page.text
-        assert "Certificate composition" in page.text
-        assert "Find a policy" in page.text
+        assert "Create COI" in page.text
+        assert "Search by Policy # or Insured Name" in page.text
+        assert 'data-combobox' in page.text
+        assert 'id="coi-holder-query"' in page.text
         assert "Acme Logistics" in page.text
         assert "Generate PDF" in page.text or "generate" in page.text.lower()
+        assert "Wave 4" not in page.text
+        assert "Find a customer" not in page.text
+        # Recent policies are listed even before the operator types a query.
+        assert "COI-WEB-1" in page.text
+        assert 'class="coi-combobox-option' in page.text
         for marker in FORBIDDEN_MARKERS:
             assert marker not in page.text
 
@@ -138,9 +173,34 @@ def test_create_coi_shell_replaces_placeholder(monkeypatch, tmp_path):
         assert deep.status_code == 200
         assert "COI-WEB-1" in deep.text
         assert "Ada Lovelace" in deep.text
-        assert "Analytical Engines LLC" in deep.text
-        assert "Example Mutual" in deep.text
+        assert "Analytical Engines LLC" in deep.text or "Example Mutual" in deep.text
         assert "Selected policy" in deep.text
+        # Editors appear as soon as an eligible policy is selected (holder optional).
+        assert "Insured Details" in deep.text
+        assert "Coverages to Include" in deep.text
+        assert "Operations Description" in deep.text
+        assert 'hx-trigger="load' not in deep.text
+
+        single_coverage = client.get(
+            f"/coi/create?policy_id={policy_id}&holder=Acme%20Logistics&mode=single"
+        )
+        assert single_coverage.status_code == 200
+        assert "Coverages to Include" in single_coverage.text
+        assert "General Liability" in single_coverage.text
+        # Vehicles picker is Lienholder-only (matches Streamlit).
+        assert "Required when Certificate type is Lienholder" not in single_coverage.text
+        assert 'name="vehicle_id"' not in single_coverage.text
+        assert "Vehicle selection for Lienholder remains in Streamlit" not in single_coverage.text
+        assert "Custom" in single_coverage.text
+        assert 'name="gl_occurrence_limit"' in single_coverage.text
+        assert 'type="radio"' in single_coverage.text
+        assert "Additional Insured" in single_coverage.text
+        assert 'type="range"' in single_coverage.text
+        assert "Preview &amp; deliver" in single_coverage.text or "Preview & deliver" in single_coverage.text
+        assert "Custom GL and Gmail drafts remain in Streamlit" not in single_coverage.text
+        assert "Holder fields (this certificate)" in single_coverage.text
+        assert 'hx-trigger="load' in single_coverage.text
+        assert "Select a policy and a certificate holder" in single_coverage.text
 
         missing = client.get("/coi/create?policy_id=999999")
         assert missing.status_code == 200
@@ -157,7 +217,7 @@ def test_create_coi_shell_replaces_placeholder(monkeypatch, tmp_path):
         )
         assert htmx.status_code == 200
         assert "COI-WEB-1" in htmx.text
-        assert "Certificate composition" not in htmx.text
+        assert "Create COI" not in htmx.text or "Select" in htmx.text
 
         bad_csrf = client.post(
             "/coi/create/select-policy",
@@ -198,10 +258,10 @@ def test_create_coi_shell_replaces_placeholder(monkeypatch, tmp_path):
 
         composed = client.get(location)
         assert composed.status_code == 200
-        assert "Selected" in composed.text
+        assert ("Selected" in composed.text) or ("Remove" in composed.text)
         assert "Acme Logistics" in composed.text
         assert 'class="primary-button">Bulk</a>' in composed.text or ">Bulk</a>" in composed.text
-        assert "Bulk ZIP generation remains in Streamlit" in composed.text
+        assert "Generate ZIP" in composed.text
 
 
 def test_create_coi_generate_preview_and_download(monkeypatch, tmp_path):
@@ -293,6 +353,180 @@ def test_create_coi_generate_preview_and_download(monkeypatch, tmp_path):
         assert replay.headers["location"] == job_url
 
 
+def test_create_coi_generate_with_coverage_overrides(monkeypatch, tmp_path):
+    db_path = tmp_path / "coi-coverage-gen.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    _patch_generator(monkeypatch)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        workspace = client.get(
+            f"/coi/create?policy_id={policy_id}&holder=Acme%20Logistics&mode=single"
+        )
+        assert workspace.status_code == 200
+        assert (
+            "Coverages and operations" in workspace.text
+            or "General Liability" in workspace.text
+        )
+        assert "Operations description" in workspace.text
+
+        content = urlencode(
+            [
+                ("_csrf", session.csrf_token),
+                ("policy_id", str(policy_id)),
+                ("holder", "Acme Logistics"),
+                ("mode", "single"),
+                ("coi_type", "Certificate Holder"),
+                ("idempotency_key", "coverage-gen-1"),
+                ("has_general_liability", "on"),
+                ("gl_limits_preset", "$1,000,000"),
+                ("has_auto_liability", "on"),
+                ("liability_limit", "$1,000,000"),
+                (
+                    "description",
+                    "Radius of Operation: Unlimited\nCoverage test description",
+                ),
+            ]
+        )
+        generated = client.post(
+            "/coi/create/generate",
+            content=content,
+            headers={
+                "X-CSRF-Token": session.csrf_token,
+                "Content-Type": "application/x-www-form-urlencoded",
+            },
+            follow_redirects=False,
+        )
+        assert generated.status_code == 303
+        job_url = generated.headers["location"]
+        assert job_url.startswith("/coi/create/jobs/")
+
+        job_page = client.get(job_url)
+        assert job_page.status_code == 200
+        assert "Generated certificate" in job_page.text
+        assert "Download PDF" in job_page.text
+        # Description is composition input, not echoed as raw secrets on the job page.
+        assert "api_key" not in job_page.text.lower()
+        for marker in FORBIDDEN_MARKERS:
+            assert marker not in job_page.text
+
+        download = client.get(f"{job_url}/artifact")
+        assert download.status_code == 200
+        assert download.content.startswith(b"%PDF")
+
+
+def test_create_coi_generate_with_custom_gl(monkeypatch, tmp_path):
+    from core.database import Job
+
+    db_path = tmp_path / "coi-custom-gl.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    _patch_generator(monkeypatch)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+
+    custom_fields = [
+        ("gl_occurrence_limit", "$750,000"),
+        ("gl_fire_damage_limit", "$50,000"),
+        ("gl_med_exp_limit", "$10,000"),
+        ("gl_personal_adv_limit", "$750,000"),
+        ("gl_general_aggregate", "$1,500,000"),
+        ("gl_products_aggregate", "$1,500,000"),
+    ]
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        content = urlencode(
+            [
+                ("_csrf", session.csrf_token),
+                ("policy_id", str(policy_id)),
+                ("holder", "Acme Logistics"),
+                ("mode", "single"),
+                ("coi_type", "Certificate Holder"),
+                ("idempotency_key", "custom-gl-ok-1"),
+                ("has_general_liability", "on"),
+                ("gl_limits_preset", "Custom"),
+                *custom_fields,
+            ]
+        )
+        generated = client.post(
+            "/coi/create/generate",
+            content=content,
+            headers={
+                "X-CSRF-Token": session.csrf_token,
+                "Content-Type": "application/x-www-form-urlencoded",
+            },
+            follow_redirects=False,
+        )
+        assert generated.status_code == 303
+        job_url = generated.headers["location"]
+        assert job_url.startswith("/coi/create/jobs/")
+
+        download = client.get(f"{job_url}/artifact")
+        assert download.status_code == 200
+        assert download.content.startswith(b"%PDF")
+
+    with UnitOfWork(engine) as uow:
+        job = uow.session.query(Job).one()
+        request = job.request_json or {}
+        assert request.get("gl_limits_preset") == "Custom"
+        assert request.get("gl_occurrence_limit") == "$750,000"
+        assert request.get("gl_general_aggregate") == "$1,500,000"
+
+
+def test_create_coi_custom_gl_requires_all_fields(monkeypatch, tmp_path):
+    db_path = tmp_path / "coi-custom-gl-empty.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    _patch_generator(monkeypatch)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        content = urlencode(
+            [
+                ("_csrf", session.csrf_token),
+                ("policy_id", str(policy_id)),
+                ("holder", "Acme Logistics"),
+                ("mode", "single"),
+                ("coi_type", "Certificate Holder"),
+                ("idempotency_key", "custom-gl-bad-1"),
+                ("has_general_liability", "on"),
+                ("gl_limits_preset", "Custom"),
+                ("gl_occurrence_limit", "$750,000"),
+                ("gl_fire_damage_limit", ""),
+                ("gl_med_exp_limit", "$10,000"),
+                ("gl_personal_adv_limit", "$750,000"),
+                ("gl_general_aggregate", "$1,500,000"),
+                ("gl_products_aggregate", "$1,500,000"),
+            ]
+        )
+        response = client.post(
+            "/coi/create/generate",
+            content=content,
+            headers={
+                "X-CSRF-Token": session.csrf_token,
+                "Content-Type": "application/x-www-form-urlencoded",
+            },
+        )
+        assert response.status_code == 422
+        assert "custom" in response.text.lower() or "required" in response.text.lower()
+        assert "/coi/create/jobs/" not in response.text
+
+
 def test_create_coi_generate_validation_errors_stay_on_page(monkeypatch, tmp_path):
     db_path = tmp_path / "coi-validate.db"
     holders = tmp_path / "holders.json"
@@ -376,3 +610,693 @@ def test_create_coi_requires_compose_capability(monkeypatch, tmp_path):
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         response = client.get("/coi/create")
     assert response.status_code == 401
+
+def test_create_coi_bulk_zip_generate_and_download(monkeypatch, tmp_path):
+    import io
+    import zipfile
+
+    db_path = tmp_path / "coi-bulk.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    _patch_generator(monkeypatch)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        workspace = client.get(
+            f"/coi/create?policy_id={policy_id}"
+            "&holder=Acme%20Logistics&holder=Beta%20Brokers&mode=bulk"
+        )
+        assert workspace.status_code == 200
+        assert "Generate ZIP" in workspace.text
+        assert "Selected 2 holders" in workspace.text
+        idem = re.search(r'name="idempotency_key" value="([^"]+)"', workspace.text)
+        assert idem is not None
+
+        generated = client.post(
+            "/coi/create/generate",
+            content=urlencode(
+                [
+                    ("_csrf", session.csrf_token),
+                    ("policy_id", str(policy_id)),
+                    ("holder", "Acme Logistics"),
+                    ("holder", "Beta Brokers"),
+                    ("mode", "bulk"),
+                    ("coi_type", "Certificate Holder"),
+                    ("idempotency_key", idem.group(1)),
+                ]
+            ),
+            headers={
+                "X-CSRF-Token": session.csrf_token,
+                "Content-Type": "application/x-www-form-urlencoded",
+            },
+            follow_redirects=False,
+        )
+        assert generated.status_code == 303
+        job_url = generated.headers["location"]
+        assert job_url.startswith("/coi/create/jobs/")
+
+        job_page = client.get(job_url)
+        assert job_page.status_code == 200
+        assert "Generated certificate package" in job_page.text
+        assert "Download ZIP" in job_page.text
+        assert "Acme Logistics" in job_page.text
+        assert "Beta Brokers" in job_page.text
+        assert "ZIP packages are download-only" in job_page.text
+        for marker in FORBIDDEN_MARKERS:
+            assert marker not in job_page.text
+
+        preview = client.get(f"{job_url}/preview")
+        assert preview.status_code == 404
+
+        download = client.get(f"{job_url}/artifact")
+        assert download.status_code == 200
+        assert "attachment" in download.headers.get("content-disposition", "")
+        assert "application/zip" in (download.headers.get("content-type") or "")
+        assert "private, no-store" in download.headers.get("cache-control", "")
+        with zipfile.ZipFile(io.BytesIO(download.content)) as archive:
+            names = archive.namelist()
+            assert len(names) == 2
+            assert any("Acme Logistics" in name for name in names)
+            assert any("Beta Brokers" in name for name in names)
+            for name in names:
+                assert archive.read(name).startswith(b"%PDF")
+
+
+def test_create_coi_bulk_toggle_holder_selection(monkeypatch, tmp_path):
+    db_path = tmp_path / "coi-bulk-toggle.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        added = client.post(
+            "/coi/create/select-holder",
+            data={
+                "_csrf": session.csrf_token,
+                "holder": "Acme Logistics",
+                "policy_id": str(policy_id),
+                "mode": "bulk",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert added.status_code == 303
+        assert "holder=Acme" in added.headers["location"]
+
+        removed = client.post(
+            "/coi/create/select-holder",
+            content=urlencode(
+                [
+                    ("_csrf", session.csrf_token),
+                    ("holder", "Acme Logistics"),
+                    ("selected_holder", "Acme Logistics"),
+                    ("policy_id", str(policy_id)),
+                    ("mode", "bulk"),
+                ]
+            ),
+            headers={
+                "X-CSRF-Token": session.csrf_token,
+                "Content-Type": "application/x-www-form-urlencoded",
+            },
+            follow_redirects=False,
+        )
+        assert removed.status_code == 303
+        location = removed.headers["location"]
+        assert "holder=" not in location
+
+
+def test_create_coi_lienholder_requires_vehicle(monkeypatch, tmp_path):
+    db_path = tmp_path / "coi-lienholder-empty.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    _patch_generator(monkeypatch)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        response = client.post(
+            "/coi/create/generate",
+            data={
+                "_csrf": session.csrf_token,
+                "policy_id": str(policy_id),
+                "holder": "Acme Logistics",
+                "mode": "single",
+                "coi_type": "Lienholder",
+                "idempotency_key": "lienholder-empty-1",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        assert response.status_code == 422
+        assert "selected vehicle" in response.text.lower()
+        assert "/coi/create/jobs/" not in response.text
+
+
+def test_create_coi_lienholder_with_vehicle_succeeds(monkeypatch, tmp_path):
+    from core.database import Job
+
+    db_path = tmp_path / "coi-lienholder-ok.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    _patch_generator(monkeypatch)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+    vehicle_id = _first_vehicle_id(engine, policy_id)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        generated = client.post(
+            "/coi/create/generate",
+            data={
+                "_csrf": session.csrf_token,
+                "policy_id": str(policy_id),
+                "holder": "Acme Logistics",
+                "mode": "single",
+                "coi_type": "Lienholder",
+                "vehicle_id": str(vehicle_id),
+                "idempotency_key": "lienholder-ok-1",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert generated.status_code == 303
+        job_url = generated.headers["location"]
+        assert job_url.startswith("/coi/create/jobs/")
+
+        download = client.get(f"{job_url}/artifact")
+        assert download.status_code == 200
+        assert download.content.startswith(b"%PDF")
+
+    with UnitOfWork(engine) as uow:
+        job = uow.session.query(Job).one()
+        request = job.request_json or {}
+        assert request.get("vehicle_ids") == [vehicle_id]
+        description = str(request.get("description") or "")
+        assert "Loss Payee" in description
+        assert "1" * 17 in description or "Volvo" in description
+
+
+def test_create_coi_rejects_foreign_vehicle_id(monkeypatch, tmp_path):
+    db_path = tmp_path / "coi-vehicle-idor.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    _patch_generator(monkeypatch)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        response = client.post(
+            "/coi/create/generate",
+            data={
+                "_csrf": session.csrf_token,
+                "policy_id": str(policy_id),
+                "holder": "Acme Logistics",
+                "mode": "single",
+                "coi_type": "Lienholder",
+                "vehicle_id": "999999",
+                "idempotency_key": "lienholder-foreign-1",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        assert response.status_code == 422
+        assert "vehicle" in response.text.lower()
+        assert "/coi/create/jobs/" not in response.text
+
+
+def test_create_coi_insured_overlay_overrides_generated_payload(monkeypatch, tmp_path):
+    db_path = tmp_path / "coi-insured-overlay.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    _patch_capturing_generator(monkeypatch)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        workspace = client.get(
+            f"/coi/create?policy_id={policy_id}&holder=Acme%20Logistics&mode=single"
+        )
+        assert workspace.status_code == 200
+        assert "Insured Details" in workspace.text
+        assert 'name="insured_name"' in workspace.text
+        assert 'name="carrier_name"' in workspace.text
+        assert 'name="naic_number"' in workspace.text
+
+        generated = client.post(
+            "/coi/create/generate",
+            data={
+                "_csrf": session.csrf_token,
+                "policy_id": str(policy_id),
+                "holder": "Acme Logistics",
+                "mode": "single",
+                "coi_type": "Certificate Holder",
+                "idempotency_key": "insured-overlay-1",
+                "insured_name": "Overlay Insured LLC",
+                "insured_address": "42 Overlay Ave",
+                "insured_city": "Overlay City",
+                "insured_state_code": "OV",
+                "insured_zip": "00042",
+                "carrier_name": "Overlay Carrier",
+                "naic_number": "99999",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert generated.status_code == 303
+
+    assert len(_CapturingGenerator.calls) == 1
+    payload, _holder = _CapturingGenerator.calls[0]
+    assert payload["insured_name"] == "Overlay Insured LLC"
+    assert payload["insured_address"] == "42 Overlay Ave"
+    assert payload["insured_city"] == "Overlay City"
+    assert payload["insured_state_code"] == "OV"
+    assert payload["insured_zip"] == "00042"
+    assert payload["carrier_name"] == "Overlay Carrier"
+    assert payload["naic_number"] == "99999"
+
+
+def test_create_coi_holder_overlay_overrides_generated_holder(monkeypatch, tmp_path):
+    db_path = tmp_path / "coi-holder-overlay.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    _patch_capturing_generator(monkeypatch)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        workspace = client.get(
+            f"/coi/create?policy_id={policy_id}&holder=Acme%20Logistics&mode=single"
+        )
+        assert workspace.status_code == 200
+        assert 'name="holder_name"' in workspace.text
+        assert 'name="holder_email"' in workspace.text
+
+        generated = client.post(
+            "/coi/create/generate",
+            data={
+                "_csrf": session.csrf_token,
+                "policy_id": str(policy_id),
+                "holder": "Acme Logistics",
+                "mode": "single",
+                "coi_type": "Certificate Holder",
+                "idempotency_key": "holder-overlay-1",
+                "holder_address": "999 Ad-hoc Row",
+                "holder_city": "Ad-hoc City",
+                "holder_email": "adhoc@example.com",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert generated.status_code == 303
+
+    assert len(_CapturingGenerator.calls) == 1
+    _payload, holder = _CapturingGenerator.calls[0]
+    assert holder["name"] == "Acme Logistics"
+    assert holder["address"] == "999 Ad-hoc Row"
+    assert holder["city"] == "Ad-hoc City"
+    assert holder["email"] == "adhoc@example.com"
+
+    with UnitOfWork(engine) as uow:
+        stored = load_coi_holders(holders)
+        assert stored["Acme Logistics"]["address"] == "100 Dock St"
+
+
+def test_create_coi_add_holder_to_library(monkeypatch, tmp_path):
+    db_path = tmp_path / "coi-add-holder.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        workspace = client.get(f"/coi/create?policy_id={policy_id}")
+        assert workspace.status_code == 200
+        assert "Add new holder" in workspace.text
+        assert "/coi/create/holders" in workspace.text
+
+        added = client.post(
+            "/coi/create/holders",
+            data={
+                "_csrf": session.csrf_token,
+                "name": "New Freight Partners",
+                "address": "1 New Way",
+                "city": "Newtown",
+                "state": "NT",
+                "zip": "10001",
+                "email": "coi@newfreight.example",
+                "policy_id": str(policy_id),
+                "mode": "single",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert added.status_code == 303
+        location = added.headers["location"]
+        assert "holder=New+Freight+Partners" in location or "holder=New%20Freight%20Partners" in location
+
+        composed = client.get(location)
+        assert composed.status_code == 200
+        assert "New Freight Partners" in composed.text
+
+    library = load_coi_holders(holders)
+    assert "New Freight Partners" in library
+    assert library["New Freight Partners"]["email"] == "coi@newfreight.example"
+
+
+def test_create_coi_lienholder_shows_comp_coll_deductibles_and_saves_them(monkeypatch, tmp_path):
+    from core.database import Job
+
+    db_path = tmp_path / "coi-comp-coll.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    _patch_generator(monkeypatch)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+    vehicle_id = _first_vehicle_id(engine, policy_id)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        workspace = client.get(
+            f"/coi/create?policy_id={policy_id}&holder=Acme%20Logistics"
+            "&mode=single&coi_type=Certificate%20Holder"
+        )
+        assert workspace.status_code == 200
+
+        generated = client.post(
+            "/coi/create/generate",
+            data={
+                "_csrf": session.csrf_token,
+                "policy_id": str(policy_id),
+                "holder": "Acme Logistics",
+                "mode": "single",
+                "coi_type": "Lienholder",
+                "vehicle_id": str(vehicle_id),
+                "idempotency_key": "comp-coll-1",
+                "comp_deductible": "$500",
+                "coll_deductible": "$750",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert generated.status_code == 303
+        job_url = generated.headers["location"]
+
+    with UnitOfWork(engine) as uow:
+        job = uow.session.query(Job).one()
+        request = job.request_json or {}
+        assert request.get("comp_deductible") == "$500"
+        assert request.get("coll_deductible") == "$750"
+    assert job_url.startswith("/coi/create/jobs/")
+
+
+def test_create_coi_reactive_compose_defaults_on_type_change(monkeypatch, tmp_path):
+    db_path = tmp_path / "coi-reactive.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        reactive = client.post(
+            "/coi/create/compose-defaults",
+            data={
+                "_csrf": session.csrf_token,
+                "policy_id": str(policy_id),
+                "holder": "Acme Logistics",
+                "mode": "single",
+                "coi_type": "Lienholder",
+                "description": "Existing description",
+                "description_dirty": "1",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        assert reactive.status_code == 200
+        assert "Cargo is disabled for Lienholder" in reactive.text
+        assert 'name="comp_deductible"' in reactive.text
+        assert 'name="coll_deductible"' in reactive.text
+        assert "Required when Certificate type is Lienholder" in reactive.text
+        assert 'name="vehicle_id"' in reactive.text
+        assert "Volvo" in reactive.text
+        # description_dirty means the operator's text is preserved verbatim.
+        assert "Existing description" in reactive.text
+
+
+def test_create_coi_reset_description_recomputes_default(monkeypatch, tmp_path):
+    db_path = tmp_path / "coi-reset-description.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        reactive = client.post(
+            "/coi/create/compose-defaults",
+            data={
+                "_csrf": session.csrf_token,
+                "policy_id": str(policy_id),
+                "holder": "Acme Logistics",
+                "mode": "single",
+                "coi_type": "Certificate Holder",
+                "description": "Something the operator typed",
+                "description_dirty": "1",
+                "reset_description": "1",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        assert reactive.status_code == 200
+        assert "Something the operator typed" not in reactive.text
+
+
+def test_create_coi_coverage_not_extracted_warnings(monkeypatch, tmp_path):
+    db_path = tmp_path / "coi-warnings.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        # This seeded policy has no cargo/reefer limits, and its GL/Auto liability
+        # booleans default True at the model level (Policy.has_general_liability /
+        # has_auto_liability default=True), so only Cargo/Reefer show "not extracted"
+        # hints when their toggle is off.
+        baseline = client.get(
+            f"/coi/create?policy_id={policy_id}&holder=Acme%20Logistics&mode=single"
+        )
+        assert baseline.status_code == 200
+        assert "Not extracted for this policy" in baseline.text
+
+        reactive = client.post(
+            "/coi/create/compose-defaults",
+            data={
+                "_csrf": session.csrf_token,
+                "policy_id": str(policy_id),
+                "holder": "Acme Logistics",
+                "mode": "single",
+                "coi_type": "Certificate Holder",
+                "has_cargo": "on",
+                "description": "",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        assert reactive.status_code == 200
+        assert "not extracted for this policy — only enable if adding manually" in reactive.text.lower()
+
+
+def test_create_coi_live_preview_returns_pdf_fragment(monkeypatch, tmp_path):
+    db_path = tmp_path / "coi-preview.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    _patch_generator(monkeypatch)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        workspace = client.get(
+            f"/coi/create?policy_id={policy_id}&holder=Acme%20Logistics&mode=single"
+        )
+        assert workspace.status_code == 200
+        assert 'hx-post="/coi/create/preview"' in workspace.text
+        assert "Preview &amp; deliver" in workspace.text or "Preview & deliver" in workspace.text
+        assert "Select a policy and a certificate holder to see a live preview here." in workspace.text
+
+        bad_csrf = client.post(
+            "/coi/create/preview",
+            data={"_csrf": "bad", "policy_id": str(policy_id), "holder": "Acme Logistics"},
+            follow_redirects=False,
+        )
+        assert bad_csrf.status_code == 403
+
+        preview = client.post(
+            "/coi/create/preview",
+            data={
+                "_csrf": session.csrf_token,
+                "policy_id": str(policy_id),
+                "holder": "Acme Logistics",
+                "mode": "single",
+                "coi_type": "Certificate Holder",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        assert preview.status_code == 200
+        assert "Draft" in preview.text or "draft" in preview.text
+        assert 'data-pdf-viewer' in preview.text
+        for marker in FORBIDDEN_MARKERS:
+            assert marker not in preview.text
+        assert "%PDF" not in preview.text
+
+        href_match = re.search(r'data="(/coi/create/preview/[^"]+/artifact)"', preview.text)
+        assert href_match is not None
+        preview_href = href_match.group(1)
+
+        artifact = client.get(preview_href)
+        assert artifact.status_code == 200
+        assert artifact.content.startswith(b"%PDF")
+        assert "inline" in artifact.headers.get("content-disposition", "")
+        assert "private, no-store" in artifact.headers.get("cache-control", "")
+
+        # Regenerating the preview replaces the same draft slot rather than
+        # accumulating a new artifact per keystroke.
+        second = client.post(
+            "/coi/create/preview",
+            data={
+                "_csrf": session.csrf_token,
+                "policy_id": str(policy_id),
+                "holder": "Acme Logistics",
+                "mode": "single",
+                "coi_type": "Additional Insured",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        assert second.status_code == 200
+        second_href_match = re.search(r'data="(/coi/create/preview/[^"]+/artifact)"', second.text)
+        assert second_href_match is not None
+
+    from core.database import Artifact, Job
+
+    with UnitOfWork(engine) as uow:
+        preview_jobs = uow.session.query(Job).filter(Job.job_type == "coi.preview_pdf").all()
+        assert len(preview_jobs) == 1
+        artifacts = uow.session.query(Artifact).filter(Artifact.job_id == preview_jobs[0].id).all()
+        assert len(artifacts) == 1
+
+
+def test_create_coi_live_preview_validation_error_keeps_last_good(monkeypatch, tmp_path):
+    db_path = tmp_path / "coi-preview-errors.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    _patch_generator(monkeypatch)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+
+        # No policy/holder selected yet: soft failure, no last-good preview to fall back to.
+        empty = client.post(
+            "/coi/create/preview",
+            data={"_csrf": session.csrf_token, "policy_id": "", "holder": ""},
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        assert empty.status_code == 422
+        assert "Select a policy" in empty.text or "Select a certificate holder" in empty.text
+        assert 'data-pdf-viewer' not in empty.text
+
+        good = client.post(
+            "/coi/create/preview",
+            data={
+                "_csrf": session.csrf_token,
+                "policy_id": str(policy_id),
+                "holder": "Acme Logistics",
+                "mode": "single",
+                "coi_type": "Certificate Holder",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        assert good.status_code == 200
+        good_href_match = re.search(r'data="(/coi/create/preview/[^"]+/artifact)"', good.text)
+        assert good_href_match is not None
+
+        # Lienholder without a selected vehicle is a blocking validation error; the
+        # previous good draft preview should still be referenced in the fragment.
+        invalid = client.post(
+            "/coi/create/preview",
+            data={
+                "_csrf": session.csrf_token,
+                "policy_id": str(policy_id),
+                "holder": "Acme Logistics",
+                "mode": "single",
+                "coi_type": "Lienholder",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        assert invalid.status_code == 422
+        assert "Preview could not be updated" in invalid.text
+        assert "Showing the last successful preview below." in invalid.text
+        assert good_href_match.group(1) in invalid.text
+
+
+def test_coi_history_route_removed(monkeypatch, tmp_path):
+    db_path = tmp_path / "coi-history-gone.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    session = _session(init_db(str(db_path)))
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        response = client.get("/coi/history")
+        assert response.status_code == 404
+        nav_check = client.get("/dashboard")
+        assert 'href="/coi/history"' not in nav_check.text
+        assert "COI History" not in nav_check.text

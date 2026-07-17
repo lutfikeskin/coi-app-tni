@@ -249,7 +249,7 @@ After durable delivery/storage infrastructure is verified:
 1. ~~Tracked report job types for unbounded exports~~ — done 2026-07-15 when report jobs are enabled (customer-directory, full policy database, all-search-results). Live MinIO/Postgres soak and production async enablement remain open.
 2. ~~Wave 2 customer identity + Bitrix web~~ — done 2026-07-15 (`customers.version` + IdentityService forms; Bitrix Inc 1–2 sync/preview/export/apply). Durable Bitrix preview ids / large-preview pagination remain deferred; Streamlit identity still ORM-in-view.
 3. **Wave 3 remaining** — relationships/endorsement/manual entry, PDF.js, multi-file batch, extraction job cancel/retry (Inc 1–7 already landed upload/job/review/save/drafts).
-4. **Wave 4 remaining** — coverage/vehicle/operations editors, bulk ZIP, Gmail prepare/confirm (Inc 1–2 already landed policy/holder shell + single-PDF Job artifacts).
+4. **Wave 4 remaining** — coverage/vehicle/operations editors, Gmail prepare/confirm (Inc 1–3 already landed policy/holder shell + single-PDF + bulk ZIP Job artifacts).
 5. Implement Wave 5 backup/restore, administration, retention, integration operations, cutover evidence, and eventual Streamlit retirement.
 
 ## Resume checklist
@@ -327,7 +327,7 @@ Keep `Progress`, `Surprises & Discoveries`, `Decision Log`, and verification evi
 4. ~~**Milestone 4 customer identity**~~ — design + `customers.version` + IdentityService commands + conflict-safe web forms done 2026-07-15; Streamlit still ORM-in-view.
 5. ~~**Bitrix web**~~ — Increments 1–2 (sync, preview, export, confirm-apply) done 2026-07-15; durable preview ids / large-preview pagination deferred.
 6. **Wave 3 remaining** — relationships/endorsement/manual entry, PDF.js, multi-file batch, extraction job cancel/retry; security follow-up (login throttle, OIDC fail-closed, HTTP IDOR, disposition race).
-7. **Wave 4 remaining** — coverage/vehicle/operations editors, bulk ZIP, Gmail prepare/confirm; pick by staff priority.
+7. **Wave 4 remaining** — coverage/vehicle/operations editors, Gmail prepare/confirm (Inc 1–3: shell + single PDF + bulk ZIP); pick by staff priority.
 8. **Browser/accessibility verification** — blocked by unavailable Playwright Chrome; revisit when harness is available.
 9. **Wave 5** — Administration, backup/restore, retention, production cutover.
 
@@ -945,7 +945,7 @@ Docs-only; no code behavior change. Deterministic suite not re-run for this incr
 - **Customer identity (M4)** — Alembic `k7f8g9h0i1j2` (`customers.version`); IdentityService audited commands; conflict-safe web forms.
 - **Bitrix web** — Sync status + Sync now; preview/export/confirm-apply (session-scoped preview store).
 - **Process Policies Wave 3** — History, secure upload, durable extraction jobs, review editors, Confirm & Save / Discard, durable `review_draft` artifacts (Inc 1–7).
-- **Create COI Wave 4** — Policy/holder shell; validate + single-PDF Job artifacts with preview/download (Inc 1–2).
+- **Create COI Wave 4** — Policy/holder shell; validate + single-PDF Job artifacts with preview/download; bulk ZIP Job artifacts (Inc 1–3).
 - **Tests / agent docs** — Broad web + job coverage; AGENTS/CLAUDE blast-radius kept current in-session.
 
 **Blast-radius coverage:**
@@ -979,3 +979,79 @@ Two read-only explore subagents re-checked docs vs code and handoff freshness af
 - **Code spot-checks:** Wave 3 `review_draft`, Wave 4 `coi.generate_pdf`, identity forms, Bitrix routes — all OK; no Wave-complete overclaims.
 - **Fixes applied from confirmation:** handoff Later migration sequence; page-contracts README Wave 2 + PC-04 Bitrix wording; identity ExecPlan Outcomes / Plan milestones / Purpose status; HTMX ExecPlan unchecked Wave 3/4 “remaining” wording.
 - **Deferred:** historical Progress chronology noise inside already-checked bullets; 2026-07-14 archive “no remote tracking” section.
+
+## 2026-07-16 — Wave 4 Increment 3 (Create COI bulk ZIP)
+
+### Done
+- Bulk mode: multi-holder Add/Remove toggle via URL `holder` params; generate uses `CoiCompositionService.generate_bulk`
+- Job type `coi.generate_bulk_zip` with private ZIP artifact; job page download-only (no ZIP preview); audits via `record_bulk_generation_outcome` / `coi.downloaded`
+- Bound `MAX_BULK_HOLDERS = 25`; partial holder validation failures become warnings when at least one PDF succeeds
+- Tests: `tests/test_web_coi.py` (7 passed with shell/dashboard: 16 passed)
+
+### Still deferred
+- Coverage/vehicle/operations editors, Gmail prepare/confirm/reconcile, PDF.js viewer polish
+- Wave 3 relationships/PDF.js; security follow-up pack; Docker/Postgres soak
+
+### Contract status
+- PC-05 / FC-04 remain Approved (single + bulk ZIP progressed; coverage editors / Gmail not Implemented)
+
+### Next
+1. Wave 4 Increment 4: coverage/vehicle editors **or** Gmail prepare/confirm — pick by staff priority; **or** security follow-up pack.
+2. Compose soak when Docker is available.
+
+## 2026-07-16 — Wave 4 Increment 4 (Create COI coverage + operations)
+
+### Done
+- Coverage toggles, GL $1M/$2M presets, and operations description on `/coi/create`
+- Shared `core/application/coi_coverage_overrides.py` applied via `CoiCompositionService` before validate/generate
+- Web limited to $1M/$2M presets (no Custom GL on web)
+- Tests: `tests/test_coi_coverage_overrides.py`, `tests/test_web_coi.py` coverage generate path
+
+### Still deferred
+- Lienholder vehicle multiselect, Custom GL, Gmail prepare/confirm/reconcile, PDF.js viewer polish
+- Wave 3 relationships/PDF.js; security follow-up pack; Docker/Postgres soak
+
+### Contract status
+- PC-05 / FC-04 remain Approved (coverage/ops editors progressed; Lienholder vehicles / Gmail not Implemented)
+
+### Next
+1. Wave 4 Increment 5: Lienholder vehicle multiselect **or** Gmail prepare/confirm — pick by staff priority; **or** security follow-up pack.
+2. Compose soak when Docker is available.
+
+## 2026-07-16 — Wave 4 Increment 5 (Create COI Lienholder vehicles)
+
+### Done
+- Policy-owned vehicle multiselect on `/coi/create` generate form (`vehicle_id` checkboxes when policy has vehicles)
+- `CoiCompositionService` resolves IDs against the selected policy, feeds validate + Loss Payee `default_description`, fingerprints `vehicle_ids` in job `request_json`
+- Lienholder with zero vehicles → 422; foreign `vehicle_id` rejected; ≥1 owned vehicle → PDF (and bulk path wired)
+- Tests: `tests/test_web_coi.py` Lienholder empty/success/foreign; `tests/test_coi_vehicle_description.py` option labels
+
+### Still deferred
+- Custom GL, Gmail prepare/confirm/reconcile, PDF.js viewer polish
+- Wave 3 relationships/PDF.js; security follow-up pack; Docker/Postgres soak
+
+### Contract status
+- PC-05 / FC-04 remain Approved (Lienholder vehicles progressed; Custom GL / Gmail not Implemented)
+
+### Next
+1. Wave 4 Increment 6: Custom GL **or** Gmail prepare/confirm — pick by staff priority; **or** security follow-up pack.
+2. Compose soak when Docker is available.
+
+## 2026-07-16 — Wave 4 Increment 6 (Create COI Custom GL)
+
+### Done
+- GL Limits select includes Custom; six ACORD fields always visible with caption “Used when GL Limits is Custom”
+- `WEB_GL_LIMITS_OPTIONS = GL_LIMITS_OPTIONS`; `default_gl_custom_values`; fingerprint all six GL keys
+- Route parses six fields into `gl_custom_values`; existing `resolve_gl_limits` / workflow validation apply
+- Tests: `tests/test_coi_coverage_overrides.py` Custom apply/fingerprint; `tests/test_web_coi.py` Custom success + incomplete validation
+
+### Still deferred
+- Gmail prepare/confirm/reconcile, PDF.js viewer polish
+- Wave 3 relationships/PDF.js; security follow-up pack; Docker/Postgres soak
+
+### Contract status
+- PC-05 / FC-04 remain Approved (Custom GL progressed; Gmail not Implemented)
+
+### Next
+1. Wave 4 Increment 7: Gmail prepare/confirm (single PDF first) — or security follow-up pack.
+2. Compose soak when Docker is available.

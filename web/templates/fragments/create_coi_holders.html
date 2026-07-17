@@ -1,30 +1,114 @@
-<section class="record-section" aria-labelledby="create-coi-holders-heading">
-  <div class="section-heading"><h3 id="create-coi-holders-heading">Certificate holders</h3></div>
+{% if coi.mode == 'bulk' %}
+<div class="coi-holder-library">
+  {% if coi.selected_holder_count %}
+  <p class="section-empty" role="status">Selected {{ coi.selected_holder_count }} holder{% if coi.selected_holder_count != 1 %}s{% endif %} for bulk generation.</p>
+  {% endif %}
   {% if coi.holders %}
-  <ul class="lookup-results" aria-label="Holder library">
+  <ul class="lookup-results coi-holder-list" aria-label="Holder library">
     {% for holder in coi.holders %}
     <li class="{% if holder.selected %}is-selected{% endif %}">
       <div>
         <strong>{{ holder.name }}</strong>
         <span>{{ holder.address_summary }}</span>
         {% if holder.email %}<small>{{ holder.email }}</small>{% endif %}
-        {% if holder.selected %}<span class="status-badge">Selected</span>{% endif %}
       </div>
       <form method="post" action="{{ holder.select_action }}">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <input type="hidden" name="holder" value="{{ holder.name }}">
+        {% for selected in coi.selected_holder_names %}
+        <input type="hidden" name="selected_holder" value="{{ selected }}">
+        {% endfor %}
         {% if coi.selected_policy_id %}
         <input type="hidden" name="policy_id" value="{{ coi.selected_policy_id }}">
         {% endif %}
         <input type="hidden" name="mode" value="{{ coi.mode }}">
         <button type="submit" class="{% if holder.selected %}primary-button{% else %}secondary-button{% endif %}">
-          {% if holder.selected %}Selected{% else %}Select{% endif %}
+          {{ holder.select_label }}
         </button>
       </form>
     </li>
     {% endfor %}
   </ul>
   {% else %}
-  <p class="section-empty">No holders are in the library yet. Add holders in the production Streamlit app.</p>
+  <p class="section-empty">No holders are in the library yet. Add one below.</p>
   {% endif %}
-</section>
+</div>
+{% else %}
+<div class="coi-holder-quickfill">
+  <label for="coi-holder-query">Quick fill from holder library</label>
+  <div class="coi-combobox" data-combobox data-combobox-filter>
+    <input
+      id="coi-holder-query"
+      type="text"
+      role="combobox"
+      aria-expanded="false"
+      aria-controls="coi-holder-options"
+      aria-autocomplete="list"
+      autocomplete="off"
+      data-combobox-input
+      value="{{ coi.selected_holder_name }}"
+      placeholder="{% if coi.holders %}Type to search holders…{% else %}No holders in the library yet{% endif %}"
+    >
+    <div id="coi-holder-options" class="coi-combobox-popup" data-combobox-list>
+      {% if coi.holders %}
+      <ul class="coi-combobox-options" role="listbox" aria-label="Holder library">
+        {% for holder in coi.holders %}
+        <li role="presentation" data-combobox-option-item>
+          <form method="post" action="{{ holder.select_action }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <input type="hidden" name="holder" value="{{ holder.name }}">
+            {% if coi.selected_policy_id %}
+            <input type="hidden" name="policy_id" value="{{ coi.selected_policy_id }}">
+            {% endif %}
+            <input type="hidden" name="mode" value="{{ coi.mode }}">
+            <button type="submit" role="option" class="coi-combobox-option{% if holder.selected %} is-selected{% endif %}" aria-selected="{{ 'true' if holder.selected else 'false' }}">
+              <strong>{{ holder.name }}</strong>
+              {% if holder.address_summary %}<span>{{ holder.address_summary }}</span>{% endif %}
+            </button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+      <p class="coi-combobox-empty" data-combobox-empty hidden>No holders match.</p>
+      {% else %}
+      <p class="coi-combobox-empty">No holders are in the library yet. Add one below.</p>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<details class="add-holder-details"{% if not coi.holders %} open{% endif %}>
+  <summary>Add new holder</summary>
+  <form method="post" action="{{ coi.add_holder_action }}" class="coi-add-holder-form">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    {% if coi.selected_policy_id %}
+    <input type="hidden" name="policy_id" value="{{ coi.selected_policy_id }}">
+    {% endif %}
+    {% for selected in coi.selected_holder_names %}
+    <input type="hidden" name="selected_holder" value="{{ selected }}">
+    {% endfor %}
+    <input type="hidden" name="mode" value="{{ coi.mode }}">
+    <div class="coi-field-grid">
+      <label for="new-holder-name">Holder name
+        <input id="new-holder-name" type="text" name="name" required>
+      </label>
+      <label for="new-holder-state">State
+        <input id="new-holder-state" type="text" name="state" maxlength="2">
+      </label>
+      <label for="new-holder-address">Address
+        <input id="new-holder-address" type="text" name="address">
+      </label>
+      <label for="new-holder-zip">Zip
+        <input id="new-holder-zip" type="text" name="zip">
+      </label>
+      <label for="new-holder-city">City
+        <input id="new-holder-city" type="text" name="city">
+      </label>
+      <label for="new-holder-email">Email
+        <input id="new-holder-email" type="email" name="email">
+      </label>
+    </div>
+    <button type="submit" class="secondary-button">Add holder to library</button>
+  </form>
+</details>

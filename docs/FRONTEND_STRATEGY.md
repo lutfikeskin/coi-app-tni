@@ -52,6 +52,19 @@ Create the web application in this repository:
 
 HTML is the primary product contract. Full-page and HTMX requests use the same stable route; `HX-Request` selects a full page or fragment response. Use `/api/v1` only for integrations, webhooks, or machine clients where HTML is inappropriate.
 
+### Visual-system implementation
+
+The authenticated interface uses a same-origin, no-build CSS layer that translates the approved PolicyParse reference into the production Jinja/HTMX application:
+
+1. `web/static/css/tokens.css` defines semantic colors, typography, density, spacing, elevation, focus, and compatibility aliases for legacy selectors.
+2. `web/static/css/shell.css` preserves the existing layout and feature CSS.
+3. `web/static/css/components.css` styles shared server-rendered primitives and interaction states.
+4. `web/static/css/pages.css` composes the shell, Dashboard, Database, Process Policies, Create COI, and administration surfaces.
+
+Load the layers in that order from the shared shell. Authentication loads `tokens.css` before `auth.css`. The palette uses cool document surfaces and a policy-blue selection spine; status colors remain reserved for status, and numeric identifiers/amounts use the existing system monospace stack with tabular numerals. Use only system fonts, local static files, and audited inline Jinja SVG when an icon is necessary. Do not add remote fonts, CDNs, React/Babel, a CSS framework, a bundler, a chart library, or a client-side state store for styling.
+
+Styling changes must retain semantic HTML, canonical full-page/HTMX responses, stable fragment IDs, native fallbacks, CSRF and authorization behavior, visible focus, `prefers-reduced-motion`, and the responsive shell drawer. Use existing server-rendered text alongside status color or icons; no status or data outcome may be color-only.
+
 ---
 
 ## Production security baseline
@@ -96,7 +109,7 @@ The page-contract waves remain the implementation and cutover order:
 2. **Wave 1 — read-only:** Dashboard, policy search/detail, Database policy/customer/report views, Telemetry, and Audit Log.
 3. **Wave 2 — controlled writes:** policy edit/history/deletion, customer identity actions, and Bitrix preview/apply/sync. Customer identity web forms are live per [`docs/execplans/customer_identity_web_writes.md`](execplans/customer_identity_web_writes.md); Bitrix Increments 1–2 (sync, preview, export, confirm-apply) are live on `/admin/bitrix-premiums`; durable preview ids and large-preview pagination remain deferred.
 4. **Wave 3 — extraction:** secure upload, durable jobs, review drafts, duplicate and relationship decisions, save, skip, retry, and recovery. ExtractionRun history, secure upload / durable `extraction.process_pdf` jobs, review with scalar/collection editors, Confirm & Save / Discard, and owner-scoped durable review drafts are live on `/policies/process` (Wave 3 Increments 1–7); relationships/endorsement and PDF.js remain Streamlit until later increments.
-5. **Wave 4 — COI:** single/bulk composition, PDF/ZIP jobs, authorized preview/download, Gmail preparation, confirmation, reconciliation, and results. Wave 4 Increments 1–2 deliver policy/holder selection plus validate → single-PDF Job artifacts with preview/download on `/coi/create`; bulk ZIP, coverage editors, and Gmail remain Streamlit until later increments.
+5. **Wave 4 — COI:** single/bulk composition, PDF/ZIP jobs, authorized preview/download, Gmail preparation, confirmation, reconciliation, and results. Wave 4 Increments 1–6 deliver policy/holder selection, validate → single-PDF Job artifacts with preview/download, bulk ZIP Job artifacts, coverage toggles / GL presets including Custom / operations description, and Lienholder vehicle multiselect on `/coi/create`; Gmail remains Streamlit until a later increment.
 6. **Wave 5 — administration:** users, write-only secret controls, usage, retention, portable application export/import, and restore safeguards.
 
 A workflow may move only when all of the following are true:

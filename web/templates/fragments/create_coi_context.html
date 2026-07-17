@@ -1,32 +1,16 @@
-<section class="record-section" aria-labelledby="create-coi-context-heading">
-  <div class="section-heading">
+{% if coi.policy %}
+<section class="coi-card coi-selected-policy" aria-labelledby="create-coi-context-heading">
+  <div class="coi-card-heading">
     <h3 id="create-coi-context-heading">Selected policy</h3>
-    {% if coi.policy %}
-    <a href="{{ coi.clear_policy_href }}">Clear selection</a>
-    {% endif %}
+    <a href="{{ coi.clear_policy_href }}">Clear</a>
   </div>
-
-  {% if coi.policy %}
   {% if not coi.policy.eligible and coi.policy.ineligible_reason %}
   <p class="form-notice notice-warning" role="status">{{ coi.policy.ineligible_reason }}</p>
   {% endif %}
-  <dl class="record-grid">
-    <div><dt>Policy number</dt><dd>{{ coi.policy.policy_number }}</dd></div>
-    <div><dt>Insured</dt><dd>{{ coi.policy.insured_name }}</dd></div>
-    <div><dt>Business name</dt><dd>{{ coi.policy.business_name }}</dd></div>
-    <div><dt>Carrier</dt><dd>{{ coi.policy.carrier_name }}</dd></div>
-    <div><dt>Underwriter</dt><dd>{{ coi.policy.underwriter_name }}</dd></div>
-    <div><dt>NAIC</dt><dd>{{ coi.policy.naic_number }}</dd></div>
-    <div><dt>Type</dt><dd>{{ coi.policy.policy_type }}</dd></div>
-    <div><dt>Status</dt><dd>{{ coi.policy.status }}</dd></div>
-    <div><dt>Effective</dt><dd>{{ coi.policy.effective_date }}</dd></div>
-    <div><dt>Expiration</dt><dd>{{ coi.policy.expiration_date }}</dd></div>
-    <div><dt>Insured address</dt><dd>{{ coi.policy.insured_address_line }}</dd></div>
-    <div><dt>Vehicles</dt><dd>{{ coi.policy.vehicle_count }}</dd></div>
-    <div><dt>Drivers</dt><dd>{{ coi.policy.driver_count }}</dd></div>
-  </dl>
-  <p><a href="{{ coi.policy.detail_href }}">Open policy detail</a></p>
-  {% else %}
-  <p class="section-empty">No policy selected. Search above or open Create COI from Dashboard.</p>
-  {% endif %}
+  <p class="coi-selected-policy-summary">
+    <strong>{{ coi.policy.policy_number }}</strong>
+    — {{ coi.policy.insured_name }} · {{ coi.policy.carrier_name }}
+    <span class="status-badge {% if coi.policy.eligible %}status-active{% else %}status-expired{% endif %}">{{ coi.policy.status }}</span>
+  </p>
 </section>
+{% endif %}

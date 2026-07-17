@@ -1,6 +1,6 @@
 # Extraction Pipeline Architecture
 
-Agent constraints and change blast radius: [`AGENTS.md`](../AGENTS.md).
+Mandatory agent constraints: [`AGENTS.md`](../AGENTS.md). Extraction change-impact guidance: [`CHANGE_IMPACT.md`](CHANGE_IMPACT.md). Verification commands: [`TESTING.md`](TESTING.md).
 
 This document describes the decomposed extraction pipeline under `modules/extraction/`. Behavior, prompts, and schemas are unchanged from the one-shot Gemini architecture; structure and service boundaries were refactored in 2026-06 with a polish pass that collapsed telemetry exits and centralized routing.
 

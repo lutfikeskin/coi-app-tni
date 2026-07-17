@@ -97,16 +97,22 @@ class PolicyReviewService:
         *,
         original_extraction_result: dict[str, Any] | None = None,
         has_existing_policy: bool | None = None,
+        duplicate_action: str | None = None,
     ) -> PolicyReviewSaveResult:
         preview = self.preview(extraction_result)
         if has_existing_policy is None:
             has_existing_policy = preview.has_existing_policy
-        duplicate_action = "update_existing" if has_existing_policy else "create_new"
+        action = (duplicate_action or "").strip() or (
+            "update_existing" if has_existing_policy else "create_new"
+        )
+        if action not in {"update_existing", "create_new"}:
+            action = "update_existing" if has_existing_policy else "create_new"
         if (
             has_existing_policy
             and preview.duplicate_info.get("status") == "exact_policy_match"
             and preview.diff_preview is not None
             and not preview.diff_preview.get("is_changed")
+            and action == "update_existing"
         ):
             policy_id = preview.duplicate_info.get("existing_policy_id")
             if policy_id:
@@ -114,19 +120,19 @@ class PolicyReviewService:
             return PolicyReviewSaveResult(
                 success=True,
                 message="No changes detected — the extracted document matches the current policy.",
-                duplicate_action=duplicate_action,
+                duplicate_action=action,
                 updated_existing=False,
             )
         payload = copy.deepcopy(extraction_result)
         if original_extraction_result is not None:
             payload["_original_extraction_result"] = copy.deepcopy(original_extraction_result)
-        payload["_duplicate_action"] = duplicate_action
+        payload["_duplicate_action"] = action
         success, message = self.persistence.save_policy_from_extraction(payload)
         return PolicyReviewSaveResult(
             success=bool(success),
             message=message or "",
-            duplicate_action=duplicate_action,
-            updated_existing=bool(has_existing_policy and success),
+            duplicate_action=action,
+            updated_existing=bool(has_existing_policy and success and action == "update_existing"),
         )
 
     def record_noop_match(self, extraction_result: dict[str, Any], policy_id: int) -> None:

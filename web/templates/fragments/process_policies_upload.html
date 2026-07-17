@@ -2,9 +2,9 @@
   <div class="section-heading">
     <div>
       <p class="page-kicker">Secure upload</p>
-      <h2 id="process-upload-heading">Extract PDF</h2>
+      <h2 id="process-upload-heading">Extract PDFs</h2>
     </div>
-    <span>{{ runs.upload.max_bytes_label }} max</span>
+    <span>{{ runs.upload.max_bytes_label }} max, up to {{ runs.upload.max_files }} files</span>
   </div>
   <p class="section-empty">{{ runs.upload.note }}</p>
   {% if runs.upload.enabled %}
@@ -14,12 +14,27 @@
     action="/policies/process/uploads"
     enctype="multipart/form-data"
     data-csrf-multipart
+    data-upload-form
+    data-upload-max-files="{{ runs.upload.max_files }}"
+    data-upload-max-bytes="{{ runs.upload.max_bytes }}"
   >
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="idempotency_key" value="{{ runs.upload.idempotency_key }}">
     <label>
-      PDF document
-      <input type="file" name="file" accept="application/pdf,.pdf" required>
+      PDF documents
+      <div class="upload-dropzone" data-upload-dropzone tabindex="0" role="button"
+        aria-label="Drag and drop PDFs here, or choose files">
+        <p>Drag and drop PDFs here, or choose files below.</p>
+        <input
+          type="file"
+          name="file"
+          accept="application/pdf,.pdf"
+          multiple
+          required
+          data-upload-input
+        >
+      </div>
+      <small data-upload-summary></small>
     </label>
     <label>
       Policy type hint (optional)

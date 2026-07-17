@@ -10,10 +10,16 @@ from core.application.dto.common import PageResult
 from core.application.dto.extraction_review import ExtractionReviewRead
 from core.application.dto.extraction_runs import ExtractionRunDetail, ExtractionRunSummary
 from core.application.dto.operations import ExtractionJobDetail, JobStatus
+from core.application.extraction_review import (
+    MANUAL_ENTRY_CONFIDENCE_LEVELS,
+    MANUAL_ENTRY_POLICY_TYPES,
+    MANUAL_ENTRY_TEXT_FIELDS,
+)
 from core.application.policy_collection_edits import (
     coverage_code_options,
     interest_type_options,
 )
+from web.pdfjs import pdfjs_available
 
 
 @dataclass(frozen=True)
@@ -45,7 +51,33 @@ class ProcessPoliciesUploadView:
     idempotency_key: str
     max_bytes: int
     max_bytes_label: str
+    max_files: int
     note: str
+
+
+@dataclass(frozen=True)
+class ProcessPoliciesQueueRowView:
+    job_uuid: str
+    filename: str
+    status: str
+    status_label: str
+    attempt_count: int
+    created_at: str
+    error_message: str
+    review_href: str | None
+    job_href: str
+    can_cancel: bool
+    can_retry: bool
+    cancel_href: str
+    retry_href: str
+
+
+@dataclass(frozen=True)
+class ProcessPoliciesQueueView:
+    rows: tuple[ProcessPoliciesQueueRowView, ...]
+    empty: bool
+    poll: bool
+    status_href: str
 
 
 @dataclass(frozen=True)
@@ -123,6 +155,11 @@ class ProcessPoliciesReviewEditableFieldView:
     input_type: str
     value: str
     error: str
+    confidence_label: str
+    evidence_page: int | None
+    evidence_snippet: str
+    edited: bool
+    extracted_value: str
 
 
 @dataclass(frozen=True)
@@ -151,6 +188,41 @@ class ProcessPoliciesReviewCollectionEditorView:
     code_options: tuple[tuple[str, str], ...] = ()
     type_options: tuple[str, ...] = ()
     vehicle_options: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True)
+class ProcessPoliciesReviewDiffRowView:
+    field: str
+    label: str
+    database_value: str
+    extracted_value: str
+    edited_value: str
+    change_kind: str
+
+
+@dataclass(frozen=True)
+class ProcessPoliciesReviewCustomerMatchView:
+    confidence: str
+    customer_id: int | None
+    customer_name: str
+    reason: str
+    needs_confirm: bool
+    confirmed_customer_id: int | None
+    denied: bool
+    commercial_owner_name: str
+    status_label: str
+
+
+@dataclass(frozen=True)
+class ProcessPoliciesReviewRelatedPolicyView:
+    policy_id: int
+    policy_number: str
+    insured_name: str
+    carrier_name: str
+    relationship_type: str
+    relationship_label: str
+    score_percent: str
+    detail_href: str
 
 
 @dataclass(frozen=True)
@@ -201,6 +273,26 @@ class ProcessPoliciesReviewView:
     draft_discard_action: str = ""
     draft_notice: str = ""
     draft_notice_tone: str = ""
+    has_source_document: bool = False
+    document_href: str | None = None
+    pdfjs_available: bool = False
+    is_endorsement: bool = False
+    endorsement_fields: tuple[ProcessPoliciesReviewFieldView, ...] = ()
+    unknown_fields: tuple[ProcessPoliciesReviewFieldView, ...] = ()
+    low_confidence_count: int = 0
+    medium_confidence_count: int = 0
+    confidence_filter: str = ""
+    confidence_filter_href: str = ""
+    confidence_filter_clear_href: str = ""
+    duplicate_outcome_label: str = ""
+    create_new_allowed: bool = True
+    is_noop_match: bool = False
+    existing_policy_number: str = ""
+    selected_duplicate_action: str = ""
+    customer_match: ProcessPoliciesReviewCustomerMatchView | None = None
+    diff_rows: tuple[ProcessPoliciesReviewDiffRowView, ...] = ()
+    related_policies: tuple[ProcessPoliciesReviewRelatedPolicyView, ...] = ()
+    has_existing_policy: bool = False
 
 
 def _fmt_dt(value) -> str:
@@ -237,11 +329,15 @@ def present_process_policies_upload(
     *,
     enabled: bool,
     max_bytes: int,
+    max_files: int,
 ) -> ProcessPoliciesUploadView:
+    max_bytes_label = f"{max_bytes // (1024 * 1024)} MiB"
     if enabled:
         note = (
-            "Upload one PDF to enqueue a durable extraction job. After extraction, "
-            "Confirm & Save the as-extracted snapshot from the job review page."
+            f"Upload up to {max_files} PDFs ({max_bytes_label} max each) to enqueue "
+            "durable extraction jobs — drag and drop or choose files. Track progress "
+            "in Recent uploads below, then Confirm & Save each as-extracted snapshot "
+            "from its review page."
         )
     else:
         note = (
@@ -253,8 +349,80 @@ def present_process_policies_upload(
         enabled=enabled,
         idempotency_key=str(uuid4()),
         max_bytes=max_bytes,
-        max_bytes_label=f"{max_bytes // (1024 * 1024)} MiB",
+        max_bytes_label=max_bytes_label,
+        max_files=max_files,
         note=note,
+    )
+
+
+_QUEUE_STATUS_LABELS = {
+    "saved": "Completed",
+    "noop_acknowledged": "Completed (no changes)",
+    "discarded": "Completed (skipped)",
+}
+
+
+def _queue_status(detail: ExtractionJobDetail) -> tuple[str, str]:
+    """Map a job's lifecycle + review disposition to the Streamlit-parity vocabulary."""
+
+    status = detail.snapshot.status
+    if status == JobStatus.QUEUED:
+        return "queued", "Queued"
+    if status == JobStatus.RUNNING:
+        return "processing", "Processing"
+    if status == JobStatus.CANCELLING:
+        return "processing", "Cancelling"
+    if status == JobStatus.SUCCEEDED:
+        disposition = str(detail.snapshot.result_summary.get("review_disposition") or "")
+        if disposition in _QUEUE_STATUS_LABELS:
+            return "completed", _QUEUE_STATUS_LABELS[disposition]
+        return "reviewing", "Reviewing"
+    if status == JobStatus.FAILED:
+        return "failed", "Failed"
+    if status == JobStatus.CANCELLED:
+        return "cancelled", "Cancelled"
+    return status.value, status.value.replace("_", " ").title()
+
+
+def present_process_policies_queue(
+    details,
+    *,
+    status_href: str = "/policies/process/queue/status",
+) -> ProcessPoliciesQueueView:
+    rows: list[ProcessPoliciesQueueRowView] = []
+    poll = False
+    for detail in details:
+        snapshot = detail.snapshot
+        status_key, status_label = _queue_status(detail)
+        if status_key in {"queued", "processing"}:
+            poll = True
+        review_href = (
+            f"/policies/process/jobs/{snapshot.job_id}/review"
+            if detail.has_review_payload and snapshot.status == JobStatus.SUCCEEDED
+            else None
+        )
+        rows.append(
+            ProcessPoliciesQueueRowView(
+                job_uuid=str(snapshot.job_id),
+                filename=detail.display_filename or "document.pdf",
+                status=status_key,
+                status_label=status_label,
+                attempt_count=snapshot.attempt_count,
+                created_at=_fmt_dt(snapshot.created_at),
+                error_message=snapshot.safe_error_message or "",
+                review_href=review_href,
+                job_href=f"/policies/process/jobs/{snapshot.job_id}",
+                can_cancel=snapshot.status in {JobStatus.QUEUED, JobStatus.RUNNING},
+                can_retry=snapshot.status in {JobStatus.FAILED, JobStatus.CANCELLED},
+                cancel_href=f"/policies/process/jobs/{snapshot.job_id}/cancel",
+                retry_href=f"/policies/process/jobs/{snapshot.job_id}/retry",
+            )
+        )
+    return ProcessPoliciesQueueView(
+        rows=tuple(rows),
+        empty=not rows,
+        poll=poll,
+        status_href=status_href,
     )
 
 
@@ -398,6 +566,15 @@ def _table_from_rows(
     )
 
 
+_CONFIDENCE_LABELS = {"high": "High", "medium": "Medium", "low": "Low"}
+
+
+def _confidence_label(confidence: str | None) -> str:
+    if confidence is None:
+        return "Not scored"
+    return _CONFIDENCE_LABELS.get(confidence, "Not scored")
+
+
 def _collection_editor_view(editor) -> ProcessPoliciesReviewCollectionEditorView | None:
     if editor is None:
         return None
@@ -461,12 +638,36 @@ def present_process_policies_review(
     )
     draft_note = (
         "Edits autosave to a server draft so refresh keeps your work. "
-        "Dirty-leave warns only when the form differs from the last saved draft. "
-        "Relationships, endorsement, and PDF.js remain deferred."
+        "Dirty-leave warns only when the form differs from the last saved draft."
         if review.can_save
-        else (
-            "Relationships, endorsement, and PDF.js remain deferred."
+        else ""
+    )
+    customer_view = None
+    if review.customer_match is not None:
+        match = review.customer_match
+        if match.denied:
+            status_label = "Create new customer"
+        elif match.confirmed_customer_id is not None:
+            status_label = f"Confirmed: {match.customer_name}"
+        elif match.confidence == "confirmed":
+            status_label = f"Auto-linked: {match.customer_name}"
+        elif match.confidence == "suggested":
+            status_label = f"Suggested: {match.customer_name}"
+        else:
+            status_label = "No match — a new customer will be created"
+        customer_view = ProcessPoliciesReviewCustomerMatchView(
+            confidence=match.confidence,
+            customer_id=match.customer_id,
+            customer_name=match.customer_name,
+            reason=match.reason,
+            needs_confirm=match.needs_confirm,
+            confirmed_customer_id=match.confirmed_customer_id,
+            denied=match.denied,
+            commercial_owner_name=match.commercial_owner_name,
+            status_label=status_label,
         )
+    selected_action = review.selected_duplicate_action or (
+        duplicate.action if duplicate else "create_new"
     )
     return ProcessPoliciesReviewView(
         job_uuid=review.job_uuid,
@@ -493,6 +694,11 @@ def present_process_policies_review(
                 input_type=field.input_type,
                 value=field.value,
                 error=field.error,
+                confidence_label=_confidence_label(field.confidence),
+                evidence_page=field.evidence_page,
+                evidence_snippet=field.evidence_snippet,
+                edited=field.edited,
+                extracted_value=field.extracted_value,
             )
             for field in review.editable_policy_fields
         ),
@@ -562,4 +768,113 @@ def present_process_policies_review(
         draft_discard_action=f"/policies/process/jobs/{review.job_uuid}/review/draft/discard",
         draft_notice=draft_notice,
         draft_notice_tone=draft_notice_tone,
+        has_source_document=review.has_source_document,
+        document_href=review.document_href,
+        pdfjs_available=pdfjs_available(),
+        is_endorsement=review.is_endorsement,
+        endorsement_fields=tuple(
+            ProcessPoliciesReviewFieldView(
+                label=field.label,
+                value=field.value,
+                confidence="—",
+            )
+            for field in review.endorsement_fields
+        ),
+        unknown_fields=tuple(
+            ProcessPoliciesReviewFieldView(
+                label=field.label,
+                value=field.value,
+                confidence="—",
+            )
+            for field in review.unknown_fields
+        ),
+        low_confidence_count=review.low_confidence_count,
+        medium_confidence_count=review.medium_confidence_count,
+        confidence_filter=review.confidence_filter,
+        confidence_filter_href=f"/policies/process/jobs/{review.job_uuid}/review?confidence=low",
+        confidence_filter_clear_href=f"/policies/process/jobs/{review.job_uuid}/review",
+        duplicate_outcome_label=(
+            duplicate.outcome_label if duplicate and duplicate.outcome_label else ""
+        ),
+        create_new_allowed=bool(duplicate.create_new_allowed) if duplicate else True,
+        is_noop_match=bool(duplicate.is_noop) if duplicate else False,
+        existing_policy_number=(
+            duplicate.existing_policy_number if duplicate else ""
+        ),
+        selected_duplicate_action=selected_action,
+        customer_match=customer_view,
+        diff_rows=tuple(
+            ProcessPoliciesReviewDiffRowView(
+                field=row.field,
+                label=row.label,
+                database_value=row.database_value,
+                extracted_value=row.extracted_value,
+                edited_value=row.edited_value,
+                change_kind=row.change_kind,
+            )
+            for row in review.diff_rows
+        ),
+        related_policies=tuple(
+            ProcessPoliciesReviewRelatedPolicyView(
+                policy_id=item.policy_id,
+                policy_number=item.policy_number,
+                insured_name=item.insured_name,
+                carrier_name=item.carrier_name,
+                relationship_type=item.relationship_type,
+                relationship_label=item.relationship_label,
+                score_percent=item.score_percent,
+                detail_href=f"/database/policies/{item.policy_id}",
+            )
+            for item in review.related_policies
+        ),
+        has_existing_policy=bool(duplicate.has_existing_policy) if duplicate else False,
+    )
+
+
+@dataclass(frozen=True)
+class ProcessPoliciesManualEntryFieldView:
+    name: str
+    label: str
+    input_type: str
+    value: str
+    error: str
+
+
+@dataclass(frozen=True)
+class ProcessPoliciesManualEntryView:
+    fields: tuple[ProcessPoliciesManualEntryFieldView, ...]
+    policy_type: str
+    policy_type_options: tuple[str, ...]
+    classification_confidence: str
+    confidence_options: tuple[str, ...]
+    action: str
+    error: str
+    back_href: str = "/policies/process"
+
+
+def present_process_policies_manual_entry(
+    *,
+    values: dict[str, str] | None = None,
+    field_errors: dict[str, str] | None = None,
+    error: str = "",
+) -> ProcessPoliciesManualEntryView:
+    submitted = values or {}
+    errors = field_errors or {}
+    return ProcessPoliciesManualEntryView(
+        fields=tuple(
+            ProcessPoliciesManualEntryFieldView(
+                name=name,
+                label=label,
+                input_type=input_type,
+                value=str(submitted.get(name) or ""),
+                error=str(errors.get(name) or ""),
+            )
+            for name, label, input_type in MANUAL_ENTRY_TEXT_FIELDS
+        ),
+        policy_type=str(submitted.get("policy_type") or "commercial_auto"),
+        policy_type_options=MANUAL_ENTRY_POLICY_TYPES,
+        classification_confidence=str(submitted.get("classification_confidence") or "high"),
+        confidence_options=MANUAL_ENTRY_CONFIDENCE_LEVELS,
+        action="/policies/process/manual",
+        error=error,
     )

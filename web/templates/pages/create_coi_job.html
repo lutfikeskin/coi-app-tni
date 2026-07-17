@@ -3,10 +3,17 @@
 <header class="telemetry-heading">
   <div>
     <p class="page-kicker">Create COI</p>
-    <h1>Generated certificate</h1>
+    <h1>{% if coi_job.is_bulk %}Generated certificate package{% else %}Generated certificate{% endif %}</h1>
     <p>{{ coi_job.page_note }}</p>
     <p><a href="{{ coi_job.back_href }}">Back to Create COI</a></p>
   </div>
 </header>
 {% include "fragments/create_coi_job_status.html" %}
+{% if coi_job.artifact_ready %}
+{% if coi_job.is_bulk %}
+{% include "fragments/create_coi_job_gmail_bulk.html" %}
+{% else %}
+{% include "fragments/create_coi_job_gmail_single.html" %}
+{% endif %}
+{% endif %}
 {% endblock %}

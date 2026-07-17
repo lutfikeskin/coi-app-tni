@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Callable
+from typing import Callable, Iterable
 from uuid import UUID, uuid4
 
 from sqlalchemy import or_
@@ -142,6 +142,28 @@ class JobOperationsService:
         if self.actor and self.actor.role not in {"admin", "system"}:
             query = query.filter(Job.actor_user_id == self.actor.user_id)
         return query.one_or_none()
+
+    def list_for_actor(
+        self,
+        *,
+        job_types: Iterable[str],
+        limit: int = 50,
+    ) -> list[Job]:
+        """Return the current actor's jobs of the given types, newest first."""
+
+        if limit < 1:
+            return []
+        actor_user_id = self.actor.user_id if self.actor else None
+        return (
+            self.session.query(Job)
+            .filter(
+                Job.job_type.in_(tuple(job_types)),
+                Job.actor_user_id == actor_user_id,
+            )
+            .order_by(Job.created_at.desc(), Job.id.desc())
+            .limit(limit)
+            .all()
+        )
 
     def claim(
         self,

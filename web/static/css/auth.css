@@ -1,22 +1,6 @@
 :root {
-  /* TNI brand palette (truckersnational.com) */
-  --ink: #162634;
-  --ink-muted: #5c6b78;
-  --brand: #005aa9;
-  --brand-dark: #004887;
-  --paper: #f7f8fa;
-  --hairline: #e4eaef;
-  --elevation: 0 2px 8px rgba(22, 38, 52, 0.06);
-  --surface: #ffffff;
-  --line: #bac4cc;
-  --signal: #b81919;
-  --signal-dark: #8f1414;
-  --focus: #005aa9;
-  --danger-bg: #fceceb;
-  --danger-line: #b81919;
-  --font-body: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
-  --font-display: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: Consolas, "Segoe UI Mono", ui-monospace, monospace;
+  --danger-bg: var(--signal-soft);
+  --danger-line: var(--signal);
 }
 
 * { box-sizing: border-box; }
@@ -92,3 +76,24 @@ input { min-width: 0; min-height: 48px; border: 2px solid var(--ink); padding: 1
 @media (prefers-reduced-motion: reduce) {
   .button { transition: none; }
 }
+
+/* Authentication shares the control-room visual language without requiring shell JavaScript. */
+body { background-color: var(--canvas); background-image: linear-gradient(90deg, var(--canvas-grid) 1px, transparent 1px), linear-gradient(var(--canvas-grid) 1px, transparent 1px); }
+.folio-edge { width: 68px; color: var(--brand-dark); background: linear-gradient(180deg, var(--brand-selected), var(--brand-soft)); border-right: 1px solid var(--border); }
+.auth-main { width: min(100%, 760px); }
+.brand-mark { border-radius: var(--radius-sm); background: var(--brand); box-shadow: 0 2px 6px rgba(23, 105, 170, .2); }
+.eyebrow { color: var(--brand-dark); }
+.product-name { color: var(--ink-secondary); }
+.auth-panel { border-color: var(--border-soft); border-radius: var(--radius-md); box-shadow: var(--shadow-quiet); }
+.panel-rule { width: 4px; background: var(--brand); }
+.section-label { color: var(--brand-dark); }
+.lede, .access-note { color: var(--ink-secondary); }
+.button { border-width: 1px; border-radius: var(--radius-sm); transition: background .12s ease, border-color .12s ease, box-shadow .12s ease; }
+.button:not(:disabled):hover { transform: none; box-shadow: 0 3px 10px rgba(24, 37, 51, .12); }
+.button-primary { border-color: var(--brand); background: var(--brand); }
+.button-primary:not(:disabled):hover { border-color: var(--brand-dark); background: var(--brand-dark); }
+.button-secondary { border-color: var(--border-strong); color: var(--ink-secondary); }
+input { border-color: var(--border-strong); border-radius: var(--radius-sm); }
+input:hover { border-color: var(--brand); }
+.local-divider::before, .local-divider::after, .access-note { border-color: var(--border-soft); }
+.alert { border-left-color: var(--signal); background: var(--signal-soft); color: var(--signal-dark); }

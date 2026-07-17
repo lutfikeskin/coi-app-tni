@@ -36,6 +36,58 @@
     });
   });
 
+  const describeUploadSelection = (form) => {
+    const input = form.querySelector('[data-upload-input]');
+    const summary = form.querySelector('[data-upload-summary]');
+    if (!input || !summary) return;
+    const files = input.files ? [...input.files] : [];
+    if (!files.length) {
+      summary.textContent = '';
+      return;
+    }
+    const maxFiles = Number(form.dataset.uploadMaxFiles || '10');
+    const maxBytes = Number(form.dataset.uploadMaxBytes || String(25 * 1024 * 1024));
+    const warnings = [];
+    if (files.length > maxFiles) warnings.push(`Only the first ${maxFiles} files will be accepted.`);
+    const oversized = files.filter((f) => f.size > maxBytes);
+    if (oversized.length) warnings.push(`${oversized.length} file(s) exceed the size limit.`);
+    const nonPdf = files.filter((f) => f.type && f.type !== 'application/pdf' && !f.name.toLowerCase().endsWith('.pdf'));
+    if (nonPdf.length) warnings.push(`${nonPdf.length} file(s) are not PDFs.`);
+    const base = `${files.length} file${files.length === 1 ? '' : 's'} selected.`;
+    summary.textContent = warnings.length ? `${base} ${warnings.join(' ')}` : base;
+  };
+
+  document.body.addEventListener('change', (event) => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || !input.hasAttribute('data-upload-input')) return;
+    const form = input.closest('form[data-upload-form]');
+    if (form) describeUploadSelection(form);
+  });
+
+  document.querySelectorAll('[data-upload-dropzone]').forEach((zone) => {
+    ['dragenter', 'dragover'].forEach((type) => {
+      zone.addEventListener(type, (event) => {
+        event.preventDefault();
+        zone.classList.add('is-dragover');
+      });
+    });
+    ['dragleave', 'dragend'].forEach((type) => {
+      zone.addEventListener(type, () => zone.classList.remove('is-dragover'));
+    });
+    zone.addEventListener('drop', (event) => {
+      event.preventDefault();
+      zone.classList.remove('is-dragover');
+      const input = zone.querySelector('[data-upload-input]');
+      const files = event.dataTransfer?.files;
+      if (!input || !files || !files.length) return;
+      input.files = files;
+      const form = input.closest('form[data-upload-form]');
+      if (!form) return;
+      describeUploadSelection(form);
+      form.requestSubmit ? form.requestSubmit() : form.submit();
+    });
+  });
+
   document.body.addEventListener('htmx:beforeRequest', (event) => {
     const target = event.detail.target;
     if (target) target.setAttribute('aria-busy', 'true');
@@ -160,9 +212,110 @@
     if (removeInterest) removeInterest.closest('[data-interest-row]')?.remove();
   });
 
+  // Searchable comboboxes (Create COI policy + holder pickers). The popup lists
+  // server-rendered option forms; this only toggles visibility, filters
+  // locally when data-combobox-filter is set, and adds keyboard navigation.
+  const comboboxFor = (element) => element?.closest?.('[data-combobox]') || null;
+
+  const setComboboxOpen = (combobox, open) => {
+    const input = combobox.querySelector('[data-combobox-input]');
+    combobox.classList.toggle('is-open', open);
+    if (input) input.setAttribute('aria-expanded', open ? 'true' : 'false');
+  };
+
+  const filterComboboxOptions = (combobox) => {
+    if (!combobox.hasAttribute('data-combobox-filter')) return;
+    const input = combobox.querySelector('[data-combobox-input]');
+    const needle = (input?.value || '').trim().toLowerCase();
+    let visible = 0;
+    combobox.querySelectorAll('[data-combobox-option-item]').forEach((item) => {
+      const match = !needle || item.textContent.toLowerCase().includes(needle);
+      item.hidden = !match;
+      if (match) visible += 1;
+    });
+    const empty = combobox.querySelector('[data-combobox-empty]');
+    if (empty) empty.hidden = visible > 0;
+  };
+
+  const comboboxOptionButtons = (combobox) =>
+    [...combobox.querySelectorAll('.coi-combobox-option')].filter(
+      (button) => !button.closest('[data-combobox-option-item]')?.hidden,
+    );
+
+  document.body.addEventListener('focusin', (event) => {
+    const combobox = comboboxFor(event.target);
+    document.querySelectorAll('[data-combobox].is-open').forEach((open) => {
+      if (open !== combobox) setComboboxOpen(open, false);
+    });
+    if (combobox && event.target.hasAttribute('data-combobox-input')) {
+      filterComboboxOptions(combobox);
+      setComboboxOpen(combobox, true);
+    }
+  });
+
+  document.body.addEventListener('click', (event) => {
+    const combobox = comboboxFor(event.target);
+    document.querySelectorAll('[data-combobox].is-open').forEach((open) => {
+      if (open !== combobox) setComboboxOpen(open, false);
+    });
+    if (combobox && event.target.closest('[data-combobox-input]')) {
+      setComboboxOpen(combobox, true);
+    }
+  });
+
+  document.body.addEventListener('input', (event) => {
+    const combobox = comboboxFor(event.target);
+    if (!combobox || !event.target.hasAttribute?.('data-combobox-input')) return;
+    filterComboboxOptions(combobox);
+    setComboboxOpen(combobox, true);
+  });
+
+  document.body.addEventListener('keydown', (event) => {
+    const combobox = comboboxFor(event.target);
+    if (!combobox) return;
+    if (event.key === 'Escape') {
+      setComboboxOpen(combobox, false);
+      return;
+    }
+    const options = comboboxOptionButtons(combobox);
+    if (!options.length) return;
+    const currentIndex = options.indexOf(document.activeElement);
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      setComboboxOpen(combobox, true);
+      options[Math.min(currentIndex + 1, options.length - 1)].focus();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (currentIndex <= 0) {
+        combobox.querySelector('[data-combobox-input]')?.focus();
+      } else {
+        options[currentIndex - 1].focus();
+      }
+    } else if (event.key === 'Enter' && event.target.hasAttribute?.('data-combobox-input')) {
+      event.preventDefault();
+      options[0].closest('form')?.requestSubmit();
+    }
+  });
+
+  // Range sliders that mirror their value into a sibling <output> (CSP forbids
+  // inline oninput handlers).
+  document.body.addEventListener('input', (event) => {
+    const slider = event.target;
+    if (!(slider instanceof HTMLInputElement) || !slider.hasAttribute('data-slider-output')) return;
+    const output = slider.parentElement?.querySelector('output');
+    if (output) output.value = slider.value;
+  });
+
   document.body.addEventListener('htmx:responseError', () => {
     const announcement = document.querySelector('.global-status');
     if (announcement) announcement.textContent = 'The page could not be refreshed. Your search options are unchanged.';
+  });
+
+  document.body.addEventListener('input', (event) => {
+    if (!event.target?.hasAttribute?.('data-coi-description-input')) return;
+    const form = event.target.closest('form');
+    const dirtyField = form?.querySelector('[data-coi-description-dirty]');
+    if (dirtyField) dirtyField.value = '1';
   });
 
   const serializeForm = (form) => {
@@ -266,6 +419,22 @@
     });
   }, true);
 
+  // Restore extracted: reset an editor field to its as-extracted value and let the
+  // existing draft-autosave / dirty-leave wiring above pick up the change.
+  document.body.addEventListener('click', (event) => {
+    const restore = event.target?.closest?.('[data-restore-field]');
+    if (!restore) return;
+    event.preventDefault();
+    const name = restore.getAttribute('data-restore-field');
+    const value = restore.getAttribute('data-restore-value') || '';
+    const form = restore.closest('form');
+    const input = form?.querySelector(`[name="${name}"]`);
+    if (!input) return;
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+
   document.body.addEventListener('click', (event) => {
     const discard = event.target?.closest?.('[data-review-draft-discard]');
     if (!discard) return;
@@ -300,5 +469,111 @@
     dirtyLeaveForms().forEach((dirtyForm) => {
       dirtyForm.dataset.dirty = '0';
     });
+  });
+
+  // Optional PDF.js progressive enhancement: zoom + page navigation for COI PDF
+  // previews when a build is manually vendored under /static/vendor/pdfjs (see
+  // web/static/vendor/pdfjs/README.md). The <object> fallback always stays in the
+  // DOM and works with JavaScript disabled or PDF.js absent.
+  const enhancePdfViewers = () => {
+    if (typeof pdfjsLib === 'undefined') return;
+    if (window.PDFJS_WORKER_SRC) pdfjsLib.GlobalWorkerOptions.workerSrc = window.PDFJS_WORKER_SRC;
+    document.querySelectorAll('[data-pdf-viewer]:not([data-pdf-enhanced])').forEach((frame) => {
+      const object = frame.querySelector('object[data]');
+      const url = object?.getAttribute('data');
+      if (!object || !url) return;
+      frame.dataset.pdfEnhanced = '1';
+
+      const canvas = document.createElement('canvas');
+      canvas.className = 'coi-pdf-canvas';
+      const toolbar = document.createElement('div');
+      toolbar.className = 'coi-pdf-toolbar';
+      toolbar.innerHTML =
+        '<button type="button" data-pdf-prev>‹ Prev</button>' +
+        '<span data-pdf-page-label>Page 1</span>' +
+        '<button type="button" data-pdf-next>Next ›</button>' +
+        '<button type="button" data-pdf-zoom-out>−</button>' +
+        '<button type="button" data-pdf-zoom-in>+</button>';
+
+      let pdfDoc = null;
+      let pageNum = 1;
+      let scale = 1.0;
+
+      const renderPage = () => {
+        if (!pdfDoc) return;
+        pdfDoc.getPage(pageNum).then((page) => {
+          const viewport = page.getViewport({ scale });
+          canvas.width = viewport.width;
+          canvas.height = viewport.height;
+          const context = canvas.getContext('2d');
+          page.render({ canvasContext: context, viewport });
+          const label = toolbar.querySelector('[data-pdf-page-label]');
+          if (label) label.textContent = `Page ${pageNum} / ${pdfDoc.numPages}`;
+        });
+      };
+
+      // Exposed for "Page N" evidence buttons (see wirePdfPageJumpButtons below).
+      frame.pdfGotoPage = (page) => {
+        const max = pdfDoc ? pdfDoc.numPages : page;
+        pageNum = Math.min(Math.max(1, page), max);
+        renderPage();
+      };
+
+      pdfjsLib.getDocument(url).promise.then((doc) => {
+        pdfDoc = doc;
+        object.style.display = 'none';
+        frame.insertBefore(toolbar, object);
+        frame.insertBefore(canvas, object);
+        renderPage();
+      }).catch(() => {
+        // Leave the <object> fallback visible on any PDF.js load failure.
+      });
+
+      toolbar.addEventListener('click', (event) => {
+        if (event.target.closest('[data-pdf-prev]') && pageNum > 1) {
+          pageNum -= 1;
+          renderPage();
+        } else if (event.target.closest('[data-pdf-next]') && pdfDoc && pageNum < pdfDoc.numPages) {
+          pageNum += 1;
+          renderPage();
+        } else if (event.target.closest('[data-pdf-zoom-in]')) {
+          scale = Math.min(scale + 0.2, 3);
+          renderPage();
+        } else if (event.target.closest('[data-pdf-zoom-out]')) {
+          scale = Math.max(scale - 0.2, 0.4);
+          renderPage();
+        }
+      });
+    });
+  };
+
+  // Evidence "Page N" buttons: jump an already-enhanced PDF.js viewer to a page, or
+  // fall back to the <object> viewer's #page= fragment when PDF.js is unavailable.
+  const wirePdfPageJumpButtons = () => {
+    document.querySelectorAll('[data-pdf-jump]:not([data-pdf-jump-wired])').forEach((button) => {
+      button.dataset.pdfJumpWired = '1';
+      button.addEventListener('click', () => {
+        const targetId = button.getAttribute('data-pdf-jump-target');
+        const page = parseInt(button.getAttribute('data-pdf-jump'), 10);
+        const frame = targetId ? document.getElementById(targetId) : null;
+        if (!frame || !page) return;
+        if (typeof frame.pdfGotoPage === 'function') {
+          frame.pdfGotoPage(page);
+          return;
+        }
+        const object = frame.querySelector('object[data]');
+        if (object) {
+          const base = (object.getAttribute('data') || '').split('#')[0];
+          object.setAttribute('data', `${base}#page=${page}`);
+        }
+      });
+    });
+  };
+
+  enhancePdfViewers();
+  wirePdfPageJumpButtons();
+  document.body.addEventListener('htmx:afterSwap', () => {
+    enhancePdfViewers();
+    wirePdfPageJumpButtons();
   });
 })();

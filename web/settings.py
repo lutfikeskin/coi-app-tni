@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+import tomllib
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Mapping
 from urllib.parse import urlsplit
 
@@ -106,6 +108,8 @@ class WebSettings:
         if environment == "production" and origin.scheme != "https":
             raise ValueError("WEB_PUBLIC_ORIGIN must use HTTPS in production.")
         local_password = (source.get("APP_PASSWORD") or "").strip()
+        if not local_password and environment != "production":
+            local_password = _local_password_from_secrets()
         if environment == "production" and local_password:
             raise ValueError("APP_PASSWORD local login is not allowed in production.")
 
@@ -186,6 +190,18 @@ class WebSettings:
                 source.get("GMAIL_TOKEN_ENCRYPTION_KEY") or ""
             ).strip(),
         )
+
+
+def _local_password_from_secrets() -> str:
+    path = Path(".streamlit/secrets.toml")
+    if not path.is_file():
+        return ""
+    try:
+        with path.open("rb") as handle:
+            data = tomllib.load(handle)
+    except (OSError, tomllib.TOMLDecodeError):
+        return ""
+    return str(data.get("APP_PASSWORD") or "").strip()
 
 
 def _bounded_setting(

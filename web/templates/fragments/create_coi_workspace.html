@@ -1,10 +1,9 @@
-<section id="create-coi-workspace" class="record-section" aria-labelledby="create-coi-heading">
-  <div class="section-heading">
-    <div>
-      <p class="page-kicker">Wave 4</p>
-      <h2 id="create-coi-heading">Policy and holder</h2>
+<section id="create-coi-workspace" class="coi-workspace" aria-labelledby="create-coi-heading">
+  <div class="coi-top-bar">
+    <div class="coi-top-search">
+      {% include "fragments/create_coi_policy_search.html" %}
     </div>
-    <div class="button-row" role="group" aria-label="Certificate mode">
+    <div class="coi-mode-toggle button-row" role="group" aria-label="Certificate mode">
       <a class="{% if coi.mode == 'single' %}primary-button{% else %}secondary-button{% endif %}" href="{{ coi.mode_single_href }}">Single</a>
       <a class="{% if coi.mode == 'bulk' %}primary-button{% else %}secondary-button{% endif %}" href="{{ coi.mode_bulk_href }}">Bulk</a>
     </div>
@@ -36,8 +35,15 @@
   </div>
   {% endif %}
 
-  {% include "fragments/create_coi_policy_search.html" %}
-  {% include "fragments/create_coi_context.html" %}
-  {% include "fragments/create_coi_holders.html" %}
-  {% include "fragments/create_coi_generate.html" %}
+  <h2 id="create-coi-heading" class="visually-hidden">Compose certificate</h2>
+
+  <div class="create-coi-split">
+    <div class="create-coi-split-form">
+      {% include "fragments/create_coi_context.html" %}
+      {% include "fragments/create_coi_generate.html" %}
+    </div>
+    <div class="create-coi-split-preview">
+      {% include "fragments/create_coi_preview.html" %}
+    </div>
+  </div>
 </section>

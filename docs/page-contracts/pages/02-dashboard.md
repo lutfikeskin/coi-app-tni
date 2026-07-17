@@ -72,4 +72,4 @@ Metrics use text labels, not color alone. Expiration lists retain table semantic
 
 ## Dependencies, sources, and decisions
 
-Uses FC-01 for lookup, FC-02 for edit, and PC-05 for COI navigation. Exact dashboard composition awaits visual concept approval.
+Uses FC-01 for lookup, FC-02 for edit, and PC-05 for COI navigation. The approved composition uses compact document-surface metrics, explicit urgency states, sequential policy-blue magnitude displays, and the existing responsive column collapse; it does not add decorative client-rendered charts.

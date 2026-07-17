@@ -11,6 +11,8 @@ from core.application.dto.policies import PolicySummary
 
 COI_MODES = frozenset({"single", "bulk"})
 COI_TYPES = frozenset({"Certificate Holder", "Additional Insured", "Lienholder"})
+COI_DESC_FONT_SIZES = (6, 7, 8, 9, 10)
+COI_DESC_FONT_DEFAULT = 8
 
 
 @dataclass(frozen=True)
@@ -45,6 +47,70 @@ class CoiPolicyContext:
 
 
 @dataclass(frozen=True)
+class CoiVehicleOption:
+    """Policy-owned vehicle option for Lienholder Loss Payee selection."""
+
+    id: int
+    label: str
+    selected: bool = False
+
+
+@dataclass(frozen=True)
+class CoiGlCustomField:
+    """One Custom GL ACORD limit field for the Create COI editor."""
+
+    name: str
+    label: str
+    value: str
+
+
+@dataclass(frozen=True)
+class CoiComposeDefaults:
+    """Server-derived coverage/operations defaults for the Create COI editor."""
+
+    has_general_liability: bool = False
+    gl_limits_preset: str = "$2,000,000"
+    has_auto_liability: bool = False
+    liability_limit: str = ""
+    has_cargo: bool = False
+    cargo_limit: str = ""
+    cargo_deductible: str = ""
+    has_reefer: bool = False
+    reefer_limit: str = ""
+    reefer_deductible: str = ""
+    comp_deductible: str = ""
+    coll_deductible: str = ""
+    description: str = ""
+    description_dirty: bool = False
+    desc_font_size: int = COI_DESC_FONT_DEFAULT
+    cargo_disabled: bool = False
+    vehicles: tuple[CoiVehicleOption, ...] = ()
+    gl_custom_fields: tuple[CoiGlCustomField, ...] = ()
+    # Extraction-derived defaults, captured before any operator override, used to
+    # render "not extracted for this policy" warnings when a toggle is manually on.
+    extracted_has_general_liability: bool = False
+    extracted_has_auto_liability: bool = False
+    extracted_has_cargo: bool = False
+    extracted_has_reefer: bool = False
+    # Editable insured overlay (affects the generated PDF only, never the policy record).
+    insured_name: str = ""
+    insured_address: str = ""
+    insured_city: str = ""
+    insured_state_code: str = ""
+    insured_zip: str = ""
+    carrier_name: str = ""
+    naic_number: str = ""
+    # Editable ad-hoc holder fields (single mode only), prefilled from the selected
+    # holder library record but overridable per-certificate without saving to the library.
+    holder_name: str = ""
+    holder_address: str = ""
+    holder_city: str = ""
+    holder_state: str = ""
+    holder_zip: str = ""
+    holder_email: str = ""
+
+
+@dataclass(frozen=True)
 class CoiPageRead:
     """Display-safe Create COI page snapshot; never includes PDF bytes or secrets."""
 
@@ -54,7 +120,9 @@ class CoiPageRead:
     selected_holder_name: str | None
     policy: CoiPolicyContext | None
     holders: tuple[CoiHolderOption, ...] = ()
+    selected_holder_names: tuple[str, ...] = ()
     search_results: PageResult[PolicySummary] | None = None
+    compose: CoiComposeDefaults | None = None
     notice: str = ""
     missing_policy: bool = False
     validation_errors: tuple[str, ...] = ()
@@ -72,8 +140,20 @@ class CoiValidationResult:
 
 
 @dataclass(frozen=True)
+class CoiPreviewRead:
+    """Metadata for a replaceable draft preview artifact; content lives behind a stream route."""
+
+    job_uuid: str
+    artifact_uuid: str
+    filename: str
+    byte_count: int
+    content_type: str = "application/pdf"
+    expires_at: datetime | None = None
+
+
+@dataclass(frozen=True)
 class CoiCompositionJobRead:
-    """Metadata for a generated COI PDF job; never includes PDF bytes or storage keys."""
+    """Metadata for a generated COI PDF/ZIP job; never includes bytes or storage keys."""
 
     job_uuid: str
     status: str
@@ -89,3 +169,10 @@ class CoiCompositionJobRead:
     correlation_id: str | None = None
     created: bool = False
     artifact_ready: bool = False
+    job_type: str = "coi.generate_pdf"
+    content_type: str = "application/pdf"
+    holder_names: tuple[str, ...] = ()
+    generated_count: int | None = None
+    failed_count: int | None = None
+    previewable: bool = True
+    created_at: datetime | None = None

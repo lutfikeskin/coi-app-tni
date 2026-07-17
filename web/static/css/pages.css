@@ -1,0 +1,116 @@
+/* Page compositions: these rules only restyle existing server-rendered regions. */
+
+.content { padding: var(--page-gutter); }
+
+/* Shell: a quiet control-room rail with a policy-folio selection edge. */
+.rail {
+  padding: 20px 14px 14px;
+  color: var(--ink);
+  background: linear-gradient(180deg, #f8fbfe 0%, #edf5fb 100%);
+  border-right: 1px solid var(--border-soft);
+}
+.rail-brand { padding: 4px 8px 20px; border-bottom-color: var(--border-soft); }
+.rail-mark, .mobile-brand { border-radius: var(--radius-sm); background: var(--brand); box-shadow: 0 2px 5px rgba(23, 105, 170, .2); }
+.rail-brand div span, .nav-label { color: var(--ink-muted); }
+.nav-label { margin: 0 10px 7px; font-size: .64rem; }
+.primary-nav { gap: 2px; padding: 20px 0; }
+.primary-nav a {
+  position: relative;
+  min-height: var(--compact-row);
+  display: flex;
+  align-items: center;
+  padding: 9px 12px;
+  border-left-width: 3px;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  color: var(--ink-secondary);
+  font-size: .88rem;
+  font-weight: 650;
+}
+.primary-nav a:hover { color: var(--ink-strong); background: var(--surface-hover); }
+.primary-nav a[aria-current="page"] { color: var(--ink-strong); border-left-color: var(--brand); background: var(--brand-selected); }
+.rail-utility { gap: 10px; }
+.service-status, .identity-card { border-color: var(--border); background: rgba(255,255,255,.74); border-radius: var(--radius-sm); }
+.service-status summary { color: var(--ink-secondary); }
+.service-status dt { color: var(--ink-muted); }
+.gmail-status { justify-items: end; }
+.gmail-status button, .identity-card button, .nav-close { color: var(--ink-secondary); border-color: var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); }
+.identity-card { color: var(--ink-secondary); }
+.identity-card a { color: var(--brand-dark); }
+.role-chip { border-radius: 999px; background: var(--brand-dark); }
+
+/* Dashboard: operational summaries, never marketing metrics. */
+.metric-grid { gap: 12px; }
+.metric-grid > div { position: relative; min-height: 132px; padding: 16px; overflow: hidden; }
+.metric-grid > div::after { position: absolute; inset: auto 0 0; height: 3px; background: var(--brand); opacity: .16; content: ""; }
+.metric-grid > div:hover { transform: translateY(-1px); box-shadow: 0 4px 15px rgba(24, 37, 51, .08); }
+.metric-grid dd { letter-spacing: -.035em; }
+.expiration-group h3 { color: var(--ink-strong); background: var(--surface-sunken); border-bottom: 1px solid var(--border); }
+.urgent-group h3 { color: #7d3900; background: var(--warning-soft); }
+.expiration-group li:hover { background: var(--brand-soft); }
+.carrier-bars progress, .timeline-bars progress { accent-color: var(--brand); }
+
+/* Database and reporting: compact document-led records. */
+.policy-filters, .customer-filters { padding: 16px; background: var(--surface-raised); }
+.policy-filters label, .customer-filters label { color: var(--ink-secondary); font-family: var(--font-mono); font-size: .68rem; letter-spacing: .04em; text-transform: uppercase; }
+.policy-table { font-size: .82rem; }
+.policy-table th { padding-block: 10px; }
+.policy-table td { padding-block: 12px; }
+.policy-table td:first-child { border-left: 3px solid transparent; }
+.policy-table tbody tr:hover td:first-child { border-left-color: var(--brand); }
+.result-summary { color: var(--ink-secondary); }
+.database-empty, .audit-empty { border-color: var(--border); border-radius: var(--radius-md); background: var(--surface-raised); }
+
+/* Process Policies: upload, queue, and review communicate durable work state. */
+.upload-dropzone {
+  min-height: 190px;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  background: linear-gradient(135deg, var(--surface-raised), var(--brand-soft));
+}
+.upload-dropzone:hover, .upload-dropzone:focus { border-color: var(--brand); background: var(--brand-soft); }
+.upload-dropzone p { max-width: 28rem; color: var(--ink-secondary); font-size: 1rem; text-align: center; }
+.audit-table-wrap { border: 1px solid var(--border-soft); border-radius: var(--radius-md); box-shadow: var(--shadow-quiet); overflow-x: auto; }
+.audit-table { background: var(--surface-raised); }
+.audit-table th { color: var(--ink-secondary); background: var(--surface-sunken); }
+.audit-table tr:hover { background: var(--brand-soft); }
+.audit-table td:first-child { border-left: 3px solid transparent; }
+.audit-table tr:hover td:first-child { border-left-color: var(--brand); }
+
+/* COI: a staged form and document preview, using the existing server-side workspace. */
+.coi-workspace { margin-top: 28px; }
+.coi-top-bar { padding: 12px; border: 1px solid var(--border-soft); border-radius: var(--radius-md); background: rgba(255,255,255,.76); box-shadow: var(--shadow-quiet); }
+.coi-card, .coi-preview, .coi-selected-policy { border-color: var(--border-soft); border-radius: var(--radius-md); box-shadow: var(--shadow-quiet); }
+.coi-card-heading, .coi-preview-heading { border-bottom-color: var(--border-soft); background: var(--surface-sunken); }
+.coi-selected-policy { border-left: 4px solid var(--brand); }
+.create-coi-split-form { min-width: 0; }
+.create-coi-split-preview { min-width: 0; }
+.coi-preview { overflow: hidden; background: var(--surface-raised); }
+.coi-preview iframe, .coi-preview object, .coi-preview embed { border: 0; background: #f6f8fa; }
+
+/* Administration follows the same tables, filters, and state surfaces. */
+.audit-filters, .telemetry-range, .bitrix-preview-criteria {
+  border-color: var(--border-soft);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-quiet);
+}
+.audit-filters label, .telemetry-range label, .bitrix-preview-criteria label { color: var(--ink-secondary); font-family: var(--font-mono); font-size: .68rem; letter-spacing: .04em; text-transform: uppercase; }
+.telemetry-metrics > div, .bitrix-metrics > div { border-color: var(--border-soft); background: var(--surface-raised); }
+
+@media (max-width: 820px) {
+  .mobile-bar { color: var(--ink); background: rgba(248,251,254,.96); border-bottom: 1px solid var(--border-soft); backdrop-filter: blur(10px); }
+  .nav-toggle { color: var(--ink-secondary); border-color: var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); }
+  .rail { box-shadow: var(--shadow-float); }
+  .content { padding: 32px 18px 56px; }
+  .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 560px) {
+  .metric-grid { grid-template-columns: 1fr; }
+  .coi-top-bar { align-items: stretch; flex-direction: column; }
+  .coi-mode-toggle { width: 100%; }
+  .coi-mode-toggle > * { flex: 1; text-align: center; }
+}

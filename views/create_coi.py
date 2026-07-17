@@ -5,6 +5,13 @@ from typing import Any
 import streamlit as st
 from streamlit_pdf_viewer import pdf_viewer
 
+from core.application.coi_coverage_overrides import (
+    CoiCoverageFormInput,
+    apply_coi_coverage_overrides,
+    default_gl_limits_choice as _shared_default_gl_limits_choice,
+    has_meaningful_limit as _shared_has_meaningful_limit,
+    resolve_gl_limits as _shared_resolve_gl_limits,
+)
 from core.application.coi_workflow import (
     COIWorkflowService,
     build_gmail_compose_url as workflow_build_gmail_compose_url,
@@ -14,17 +21,10 @@ from core.application.coi_workflow import (
 from core.audit import current_audit_actor
 from core.database import get_session
 from core.display_format import format_limit_for_pdf
-from core.policy_limits import format_policy_limits, resolve_policy_limits
 from modules.coi.constants import (
     GL_CUSTOM_FIELD_SPECS,
-    GL_FIRE_DEFAULT,
     GL_LIMITS_DEFAULT,
-    GL_LIMITS_OPTION_1M,
-    GL_LIMITS_OPTION_2M,
     GL_LIMITS_OPTIONS,
-    GL_MED_DEFAULT,
-    GL_OCCURRENCE_PRESET,
-    GL_PRESET_AGGREGATE,
     REEFER_DED_DEFAULT,
     REEFER_LIMIT_DEFAULT,
 )
@@ -98,37 +98,12 @@ def _build_default_desc(coi_workflow: COIWorkflowService, p, coi_type, selected_
 
 def _default_gl_limits_choice(policy) -> str:
     """Pick default Limits preset from resolved coverage limits."""
-    limits = format_policy_limits(resolve_policy_limits(policy))
-    parts = [
-        limits.get("general_liability_limit") or "",
-        limits.get("liability_limit") or "",
-    ]
-    blob = " ".join(parts).lower()
-    compact = re.sub(r"[\s,$]", "", blob)
-    if "2000000" in compact or re.search(r"\b2m\b", blob):
-        return GL_LIMITS_OPTION_2M
-    if "1000000" in compact or re.search(r"\b1m\b", blob):
-        return GL_LIMITS_OPTION_1M
-    return GL_LIMITS_DEFAULT
+    return _shared_default_gl_limits_choice(policy)
 
 
 def _resolve_gl_limits(choice: str, custom_values: dict | None = None) -> dict:
     """Map Limits preset or Custom widget values to generator payload keys."""
-    if choice == "Custom":
-        resolved = {"gl_limits_preset": "Custom"}
-        for _key, payload_key, _label, _default in GL_CUSTOM_FIELD_SPECS:
-            resolved[payload_key] = (custom_values or {}).get(payload_key, "")
-        return resolved
-    agg = GL_PRESET_AGGREGATE[choice]
-    return {
-        "gl_limits_preset": choice,
-        "gl_occurrence_limit": GL_OCCURRENCE_PRESET,
-        "gl_fire_damage_limit": GL_FIRE_DEFAULT,
-        "gl_med_exp_limit": GL_MED_DEFAULT,
-        "gl_personal_adv_limit": GL_OCCURRENCE_PRESET,
-        "gl_general_aggregate": agg,
-        "gl_products_aggregate": agg,
-    }
+    return _shared_resolve_gl_limits(choice, custom_values)
 
 
 def _gl_custom_default(base_p_data: dict, payload_key: str, fallback: str) -> str:
@@ -143,8 +118,7 @@ def _clean_coi_text(value) -> str:
 
 
 def _has_meaningful_limit(value) -> bool:
-    text = _clean_coi_text(value)
-    return bool(text and re.search(r"\d", text))
+    return _shared_has_meaningful_limit(value)
 
 
 def _money_display(value, default: str = "") -> str:
@@ -595,35 +569,33 @@ def _build_p_data(
     coverage: CoverageFormState,
     coi_type: str,
 ) -> dict:
-    gl_limits = (
-        _resolve_gl_limits(coverage.gl_limits_choice, coverage.gl_custom_values)
-        if coverage.ui_has_gl
-        else {}
+    overrides = apply_coi_coverage_overrides(
+        coi_type=coi_type,
+        coverage=CoiCoverageFormInput(
+            has_general_liability=coverage.ui_has_gl,
+            gl_limits_preset=coverage.gl_limits_choice,
+            gl_custom_values=coverage.gl_custom_values or None,
+            has_auto_liability=coverage.ui_has_auto,
+            liability_limit=coverage.auto_limit,
+            has_cargo=coverage.ui_has_cargo,
+            cargo_limit=coverage.cargo_limit,
+            cargo_deductible=coverage.cargo_deductible,
+            has_reefer=coverage.ui_has_reefer,
+            reefer_limit=coverage.reefer_limit,
+            reefer_deductible=coverage.reefer_deductible,
+            comp_deductible=coverage.comp_deductible,
+            coll_deductible=coverage.coll_deductible,
+        ),
+        extra_overrides={
+            "carrier_name": insured.i_insurer_name,
+            "naic_number": insured.i_naic,
+            "insured_name": insured.i_name,
+            "insured_address": insured.i_addr,
+            "insured_city": insured.i_city,
+            "insured_state_code": insured.i_state,
+            "insured_zip": insured.i_zip,
+        },
     )
-    cargo_enabled = coverage.ui_has_cargo and coi_type != "Lienholder"
-    reefer_enabled = coverage.ui_has_reefer and cargo_enabled
-    overrides = {
-        "carrier_name": insured.i_insurer_name,
-        "naic_number": insured.i_naic,
-        "liability_limit": coverage.auto_limit if coverage.ui_has_auto else "",
-        **gl_limits,
-        "cargo_limit": coverage.cargo_limit if cargo_enabled else "",
-        "cargo_deductible": coverage.cargo_deductible if cargo_enabled else "",
-        "reefer_limit": coverage.reefer_limit if reefer_enabled else "",
-        "reefer_deductible": coverage.reefer_deductible if reefer_enabled else "",
-        "comp_deductible": coverage.comp_deductible,
-        "coll_deductible": coverage.coll_deductible,
-        "has_general_liability": coverage.ui_has_gl,
-        "has_auto_liability": coverage.ui_has_auto,
-        "has_cargo": cargo_enabled,
-        "has_reefer": reefer_enabled,
-        "coi_type": coi_type,
-        "insured_name": insured.i_name,
-        "insured_address": insured.i_addr,
-        "insured_city": insured.i_city,
-        "insured_state_code": insured.i_state,
-        "insured_zip": insured.i_zip,
-    }
     return coi_workflow.build_generation_payload(p, overrides)
 
 
