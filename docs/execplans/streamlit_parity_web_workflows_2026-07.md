@@ -2,7 +2,7 @@
 
 This ExecPlan is a living document. The sections `Progress`, `Surprises & Discoveries`, `Decision Log`, and `Outcomes & Retrospective` must be kept up to date as work proceeds. It must be maintained in accordance with `.agent/PLANS.md`.
 
-This plan extends, and must stay consistent with, `docs/execplans/htmx_jinja_migration.md` (Waves 3–5). All work targets the `feat/htmx-jinja-migration` branch only. Production `main` (Streamlit) is untouched.
+This plan extends, and must stay consistent with, `docs/execplans/htmx_jinja_migration.md` (Waves 3–5). The evidence-led follow-up for the 2026-07-17 local walkthrough is tracked separately in `docs/execplans/ux_local_testing_remediation_2026-07-17.md`. All work targets the `feat/htmx-jinja-migration` branch only. Production `main` (Streamlit) is untouched.
 
 ## Purpose / Big Picture
 
@@ -67,7 +67,9 @@ Hard framing decisions, confirmed with the user on 2026-07-16:
 
 ## Outcomes & Retrospective
 
-(To be written as phases complete.)
+- (2026-07-16) Phases A–C shipped in one session (commit `91cc349`). The COI workflow now has Streamlit parity on the web: single policy search box (customer-first search removed by user decision), editable insured/holder fields with holder-library quick-fill, Comp/Coll deductibles, reactive `coi_type` defaults, coverage "not extracted" warnings, debounced live PDF preview with a sticky deliver panel and optional locally vendored PDF.js, and Gmail single/bulk prepare-confirm-reconcile reusing `COIEmailOperation` idempotency. Short-lived Job/Artifact plumbing (10 min TTL) replaced any COI history concept.
+- (2026-07-16) The same commit added the Playwright E2E scaffold (`tests/e2e/`) with auth, shell/nav, dashboard, database, COI-create, process-policies, admin, and accessibility specs — Phase G groundwork landed early.
+- Remaining phases D–G (multi-file upload/queue, review workbench PDF.js split view, matching/diff UI, hardening) are untouched.
 
 ## Context and Orientation
 
@@ -87,7 +89,7 @@ Term definitions used below. "Fragment endpoint": a FastAPI route that returns a
 
 Confirmed DONE on web (do not rebuild): policy search with 400ms HTMX debounce (`GET /coi/create/search`), policy/holder selection, bulk mode, coverage toggles + GL presets + Custom GL + Lienholder vehicles, single PDF and bulk ZIP generation with CSRF + idempotency + owner-scoped download + audit; one-PDF secure upload with server-side validation and malware gating, durable extraction jobs with HTMX polling, review page with editable scalars (13 allowed keys) and vehicles/drivers/coverages/interests row editors, durable autosaved drafts with optimistic versioning, Confirm & Save / Discard with noop acknowledgement, ExtractionRun history list/detail.
 
-Confirmed MISSING or PARTIAL on web (this plan's scope): recent-policy default and customer-first selection; editable insured/holder overlay fields; add-holder form; Comp/Coll deductible inputs; description/coverage reactivity when `coi_type` changes; description font size; "coverage not extracted" warnings as a pre-generate banner; live PDF preview while composing; Gmail drafts (single and bulk) — web has OAuth connect only; multi-file upload and drag-and-drop; upload queue page; extraction job cancel/retry routes; PDF.js split-screen viewer with page nav/zoom and evidence page-jump; confidence badges on editable fields; flat-limits editor parity; endorsement review; manual policy entry; customer match confirm/deny UI; full before/after update diff (web shows change count only); explicit "Update existing vs Create new" choice; related-policy relationship actions; "Save & Next" queue flow.
+Confirmed MISSING or PARTIAL on web (this plan's scope, as audited 2026-07-16 morning; items struck through were closed by Phases A–C, commit `91cc349`): ~~recent-policy default~~; customer-first selection (superseded — deliberately dropped, see Decision Log); ~~editable insured/holder overlay fields~~; ~~add-holder form~~; ~~Comp/Coll deductible inputs~~; ~~description/coverage reactivity when `coi_type` changes~~; ~~description font size~~; ~~"coverage not extracted" warnings as a pre-generate banner~~; ~~live PDF preview while composing~~; ~~Gmail drafts (single and bulk)~~; multi-file upload and drag-and-drop; upload queue page; extraction job cancel/retry routes; PDF.js split-screen viewer with page nav/zoom and evidence page-jump; confidence badges on editable fields; flat-limits editor parity; endorsement review; manual policy entry; customer match confirm/deny UI; full before/after update diff (web shows change count only); explicit "Update existing vs Create new" choice; related-policy relationship actions; "Save & Next" queue flow.
 
 Confirmed absent everywhere (not parity; approval-gated or out of scope): durable saved-COI registry; DB-backed holder library; per-field selective change acceptance; Workers Compensation as a COI checkbox; numeric confidence; bounding boxes; live extraction progress percentage; raw LLM wire-text retention.
 
@@ -109,7 +111,9 @@ Conclusion: every phase below is implementable with the pipeline unchanged. Gate
 
 ## Plan of Work
 
-### Phase A — COI form parity (size: M; no pipeline; no schema; no approval gate)
+### Phase A — COI form parity (size: M; no pipeline; no schema; no approval gate) — COMPLETE 2026-07-16
+
+> **Superseded as written:** item 1's customer-first picker and recent-customer dropdown were deliberately dropped during implementation (user chose Streamlit parity: a single policy search box). See Decision Log 2026-07-16. Items 2–6 shipped as specified.
 
 Scope: bring `/coi/create` to Streamlit form parity plus the requested customer-first entry point.
 
@@ -124,7 +128,9 @@ Files: `web/routes/coi.py`, `web/presenters/coi.py`, `web/templates/fragments/cr
 
 Acceptance: with a seeded DB, loading `/coi/create` shows 20 recent customers and a preselected most-recent policy; typing filters both lists live; switching `coi_type` to Lienholder swaps the description and disables cargo without a full reload; adding a holder persists to `data/coi_holders.json` and appears in both web and Streamlit pickers; generated PDF reflects edited insured/holder/Comp/Coll values; toggling a non-extracted coverage shows the warning; `pytest tests/test_web_coi.py -v` green.
 
-### Phase B — Live COI preview and completion (size: M; no pipeline; no schema baseline; gate G3 optional)
+### Phase B — Live COI preview and completion (size: M; no pipeline; no schema baseline; gate G3 optional) — COMPLETE 2026-07-16
+
+> **Superseded as written:** item 4's `/coi/history` page was deliberately dropped (Streamlit has no COI registry; user declined history UI and long retention). Preview/PDF.js items shipped; artifact TTL is 10 minutes. See Decision Log 2026-07-16.
 
 Scope: side-by-side compose + preview like Streamlit, and a reopenable COI history.
 
@@ -138,7 +144,7 @@ Files: `web/routes/coi.py`, `web/presenters/coi.py`, `web/templates/pages/create
 
 Acceptance: editing any form field regenerates the preview within ~1s without a page reload and without stacking requests; a validation failure shows the message and keeps the last good preview; Generate produces the final artifact and audit event exactly once per idempotency key; `/coi/history` lists past jobs and reopens ones within TTL.
 
-### Phase C — Gmail drafts on web (size: M; no pipeline; no schema; no approval gate)
+### Phase C — Gmail drafts on web (size: M; no pipeline; no schema; no approval gate) — COMPLETE 2026-07-16
 
 Scope: the remaining Wave 4 item, specified here for completeness. Single COI: prepare → confirm flow from the job page posting to `POST /coi/create/jobs/{uuid}/gmail-draft`, reusing `COIDraftOperationService`/`COIEmailOperation` idempotency (attachment SHA-256 + `message_id_header` uniqueness) and `COIDeliveryService` audit. Bulk: batch creation with `batch_uuid` resume, mirroring `views/coi/bulk_ui.py` semantics. Surface OAuth state from the existing `/gmail/status` routes; drafts require a connected credential. Error states: not-connected, token-expired (reconnect CTA), Gmail API failure (draft marked failed, retry allowed — operation record prevents duplicates).
 

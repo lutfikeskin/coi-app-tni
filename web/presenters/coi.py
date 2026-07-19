@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from uuid import uuid4
 from urllib.parse import urlencode
 
+from core.application.coi_composition import MAX_BULK_HOLDERS
 from core.application.coi_coverage_overrides import WEB_GL_LIMITS_OPTIONS
 from core.application.coi_gmail_drafts import CoiBulkDraftState, CoiSingleDraftState
 from core.application.dto.coi import (
@@ -13,6 +14,7 @@ from core.application.dto.coi import (
     COI_TYPES,
     CoiComposeDefaults,
     CoiCompositionJobRead,
+    CoiHolderSearchRead,
     CoiPageRead,
     CoiPolicyContext,
     CoiPreviewRead,
@@ -42,6 +44,22 @@ class CoiHolderView:
     selected: bool
     select_action: str
     select_label: str
+
+
+@dataclass(frozen=True)
+class CoiHolderSearchView:
+    mode: str
+    selected_policy_id: int | None
+    selected_holder_names: tuple[str, ...]
+    selected_holder_count: int
+    max_bulk_holders: int
+    holder_search_query: str
+    holder_match_count: int
+    holder_has_more: bool
+    holder_result_limit: int
+    holder_search_action: str
+    holders: tuple[CoiHolderView, ...]
+    select_holder_action: str
 
 
 @dataclass(frozen=True)
@@ -106,6 +124,13 @@ class CoiComposeView:
 
 
 @dataclass(frozen=True)
+class CoiDriverView:
+    full_name: str
+    status_label: str
+    license_label: str
+
+
+@dataclass(frozen=True)
 class CoiPolicyContextView:
     policy_id: int
     policy_number: str
@@ -121,6 +146,7 @@ class CoiPolicyContextView:
     insured_address_line: str
     vehicle_count: str
     driver_count: str
+    drivers: tuple[CoiDriverView, ...]
     eligible: bool
     ineligible_reason: str
     detail_href: str
@@ -134,6 +160,12 @@ class CreateCoiView:
     selected_holder_name: str
     selected_holder_names: tuple[str, ...]
     selected_holder_count: int
+    max_bulk_holders: int
+    holder_search_query: str
+    holder_match_count: int
+    holder_has_more: bool
+    holder_result_limit: int
+    holder_search_action: str
     policy: CoiPolicyContextView | None
     holders: tuple[CoiHolderView, ...]
     search_results: tuple[CoiSearchResultView, ...]
@@ -399,6 +431,47 @@ def _normalize_coi_type(raw: str | None) -> str:
     return cleaned if cleaned in COI_TYPES else DEFAULT_WEB_COI_TYPE
 
 
+def _present_holder_views(options, *, mode: str) -> tuple[CoiHolderView, ...]:
+    return tuple(
+        CoiHolderView(
+            name=holder.name,
+            address_summary=holder.address_summary,
+            email=holder.email,
+            selected=holder.selected,
+            select_action="/coi/create/select-holder",
+            select_label=(
+                ("Remove" if holder.selected else "Add")
+                if mode == "bulk"
+                else ("Selected" if holder.selected else "Select")
+            ),
+        )
+        for holder in options
+    )
+
+
+def present_coi_holder_search(
+    search: CoiHolderSearchRead,
+    *,
+    mode: str,
+    policy_id: int | None,
+) -> CoiHolderSearchView:
+    cleaned_mode = mode if mode in {"single", "bulk"} else "single"
+    return CoiHolderSearchView(
+        mode=cleaned_mode,
+        selected_policy_id=policy_id,
+        selected_holder_names=search.selected_names,
+        selected_holder_count=len(search.selected_names),
+        max_bulk_holders=MAX_BULK_HOLDERS,
+        holder_search_query=search.query,
+        holder_match_count=search.match_count,
+        holder_has_more=search.has_more,
+        holder_result_limit=search.result_limit,
+        holder_search_action="/coi/create/holder-search",
+        holders=_present_holder_views(search.options, mode=cleaned_mode),
+        select_holder_action="/coi/create/select-holder",
+    )
+
+
 def present_create_coi(
     page: CoiPageRead,
     *,
@@ -423,6 +496,18 @@ def present_create_coi(
             insured_address_line=_address_line(policy),
             vehicle_count=str(policy.vehicle_count),
             driver_count=str(policy.driver_count),
+            drivers=tuple(
+                CoiDriverView(
+                    full_name=driver.full_name,
+                    status_label=("Excluded driver" if driver.is_excluded else "Listed driver"),
+                    license_label=(
+                        f"License {driver.license_number}"
+                        if driver.license_number
+                        else ""
+                    ),
+                )
+                for driver in policy.drivers
+            ),
             eligible=policy.eligible,
             ineligible_reason=policy.ineligible_reason or "",
             detail_href=f"/database/policies/{policy.policy_id}?back=/coi/create",
@@ -448,21 +533,7 @@ def present_create_coi(
     if not selected_names and page.selected_holder_name:
         selected_names = (page.selected_holder_name,)
 
-    holders = tuple(
-        CoiHolderView(
-            name=holder.name,
-            address_summary=holder.address_summary,
-            email=holder.email,
-            selected=holder.selected,
-            select_action="/coi/create/select-holder",
-            select_label=(
-                ("Remove" if holder.selected else "Add")
-                if mode == "bulk"
-                else ("Selected" if holder.selected else "Select")
-            ),
-        )
-        for holder in page.holders
-    )
+    holders = _present_holder_views(page.holders, mode=mode)
 
     base_policy_id = page.selected_policy_id
     selected_coi_type = _normalize_coi_type(coi_type)
@@ -489,6 +560,12 @@ def present_create_coi(
         selected_holder_name=selected_names[0] if selected_names else "",
         selected_holder_names=selected_names,
         selected_holder_count=len(selected_names),
+        max_bulk_holders=MAX_BULK_HOLDERS,
+        holder_search_query=page.holder_search_query,
+        holder_match_count=page.holder_match_count,
+        holder_has_more=page.holder_has_more,
+        holder_result_limit=page.holder_result_limit,
+        holder_search_action="/coi/create/holder-search",
         policy=policy_view,
         holders=holders,
         search_results=tuple(search_results),

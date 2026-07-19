@@ -137,6 +137,7 @@ class PolicyHistoryEntry:
     event_type: str
     policy_version: int
     changes: tuple[PolicyHistoryChange, ...]
+    display_kind: str = "material_change"
 
 
 @dataclass(frozen=True)

@@ -32,7 +32,9 @@ from core.application.malware_scan import (
 from core.application.pdf_upload import validate_pdf_structure
 from core.audit import AuditActor
 from core.database import (
+    ApiUsage,
     AppUser,
+    Artifact,
     Document,
     ExtractedField,
     ExtractionRun,
@@ -40,6 +42,8 @@ from core.database import (
     PolicyHistory,
     init_db,
 )
+from core.extraction_service import ExtractionService
+from core.logger import logger
 from core.platform.unit_of_work import UnitOfWork
 
 
@@ -193,6 +197,29 @@ def test_create_process_pdf_job_idempotency_conflict(tmp_path):
                 idempotency_key="upload-1",
                 force_refresh=True,
             )
+
+
+def test_create_process_pdf_job_rejects_unsupported_policy_type(tmp_path):
+    engine = init_db(str(tmp_path / "extract-jobs-policy-type.db"))
+    store = InMemoryArtifactStore()
+    pdf = _minimal_pdf()
+    sha = hashlib.sha256(pdf).hexdigest()
+    with UnitOfWork(engine) as uow:
+        uow.session.add(AppUser(email="op@example.com", role="user", status="approved"))
+        uow.session.flush()
+        actor = AuditActor(user_id=1, email="op@example.com", role="user")
+        with pytest.raises(ApplicationValidationError) as exc_info:
+            ExtractionJobService(uow.session, store, actor=actor).create_process_pdf_job(
+                content=pdf,
+                filename="policy.pdf",
+                content_type="application/pdf",
+                sha256=sha,
+                idempotency_key="upload-policy-type",
+                requested_policy_type="arbitrary_policy_semantics",
+            )
+
+    assert exc_info.value.field_errors[0].field == "requested_policy_type"
+    assert "supported policy type" in exc_info.value.detail
 
 
 def test_executor_promotes_quarantine_and_records_run(tmp_path):
@@ -890,7 +917,8 @@ def test_retry_failed_job_creates_new_job_reusing_source_pdf(tmp_path):
 
     with UnitOfWork(engine) as uow:
         created = ExtractionJobService(uow.session, store, actor=_actor()).retry_failed_job(
-            job_uuid
+            job_uuid,
+            idempotency_key="retry-action-1",
         )
         uow.commit()
         new_job_uuid = str(created.snapshot.job_id)
@@ -909,6 +937,122 @@ def test_retry_failed_job_creates_new_job_reusing_source_pdf(tmp_path):
         )
 
 
+def test_retry_failed_job_replays_same_idempotency_key(tmp_path):
+    engine = init_db(str(tmp_path / "extract-retry-idempotent.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="retry-idempotent")
+    executor = ExtractionJobExecutor(
+        engine,
+        store,
+        malware_scanner=AllowAllMalwareScanner(),
+        api_key="test-key",
+        process_pdf=lambda content, api_key, **kwargs: ({}, {}, "boom"),
+    )
+    assert executor.execute(job_uuid) is False
+
+    with UnitOfWork(engine) as uow:
+        service = ExtractionJobService(uow.session, store, actor=_actor())
+        first = service.retry_failed_job(
+            job_uuid,
+            idempotency_key="retry-action-replay",
+        )
+        second = service.retry_failed_job(
+            job_uuid,
+            idempotency_key="retry-action-replay",
+        )
+        uow.commit()
+
+    assert first.created is True
+    assert second.created is False
+    assert first.snapshot.job_id == second.snapshot.job_id
+    with UnitOfWork(engine) as uow:
+        retried = JobOperationsService(uow.session).get(str(first.snapshot.job_id))
+        source = JobOperationsService(uow.session).source_artifact_for_job(retried)
+        assert source is not None
+        assert (
+            uow.session.query(Artifact)
+            .filter(Artifact.job_id == retried.id, Artifact.result_slot == "source")
+            .count()
+            == 1
+        )
+
+
+def test_executor_missing_api_key_fails_terminally_without_provider_records(
+    tmp_path, monkeypatch
+):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+    def _must_not_be_called(self, *args, **kwargs):
+        raise AssertionError("ExtractionService.process_pdf must not be called")
+
+    monkeypatch.setattr(ExtractionService, "process_pdf", _must_not_be_called)
+
+    engine = init_db(str(tmp_path / "extract-missing-key.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="missing-key")
+
+    executor = ExtractionJobExecutor(
+        engine,
+        store,
+        malware_scanner=AllowAllMalwareScanner(),
+        api_key="",
+    )
+    assert executor.execute(job_uuid) is False
+
+    with UnitOfWork(engine) as uow:
+        ops = JobOperationsService(uow.session)
+        job = ops.get(job_uuid)
+        assert job.status == JobStatus.FAILED.value
+        assert job.error_code == "extraction_api_key_missing"
+        assert "extraction API key" in job.error_detail
+        assert "retry" in job.error_detail
+        source = ops.source_artifact_for_job(job)
+        assert source is not None
+        assert source.status == ArtifactStatus.READY.value
+        assert uow.session.query(ExtractionRun).count() == 0
+        assert uow.session.query(ApiUsage).count() == 0
+
+        detail = ExtractionJobService(uow.session, store, actor=_actor()).detail(job_uuid)
+        assert detail is not None
+        assert detail.can_retry is True
+
+
+def test_executor_unexpected_exception_logs_bounded_diagnostics(tmp_path):
+    engine = init_db(str(tmp_path / "extract-unexpected-log.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="log-bounded")
+
+    def exploding_process_pdf(content, api_key, **kwargs):
+        raise ValueError("SENTINEL_PROVIDER_SECRET_9f3 leaked provider text")
+
+    messages: list[str] = []
+    sink_id = logger.add(lambda message: messages.append(str(message)), level="ERROR")
+    try:
+        executor = ExtractionJobExecutor(
+            engine,
+            store,
+            malware_scanner=AllowAllMalwareScanner(),
+            api_key="test-key",
+            process_pdf=exploding_process_pdf,
+        )
+        assert executor.execute(job_uuid) is False
+    finally:
+        logger.remove(sink_id)
+
+    joined = "\n".join(messages)
+    assert job_uuid in joined
+    assert "stage=extraction" in joined
+    assert "exception_class=ValueError" in joined
+    assert "error_code=extraction_failed" in joined
+    assert "SENTINEL_PROVIDER_SECRET_9f3" not in joined
+
+    with UnitOfWork(engine) as uow:
+        job = JobOperationsService(uow.session).get(job_uuid)
+        assert job.status == JobStatus.FAILED.value
+        assert job.error_code == "extraction_failed"
+        assert job.error_detail == "The document could not be extracted."
+
+
 def test_retry_rejects_succeeded_or_running_job(tmp_path):
     engine = init_db(str(tmp_path / "extract-retry-invalid.db"))
     store = InMemoryArtifactStore()
@@ -917,5 +1061,8 @@ def test_retry_rejects_succeeded_or_running_job(tmp_path):
 
     with UnitOfWork(engine) as uow:
         with pytest.raises(OperationNotRetryableError):
-            ExtractionJobService(uow.session, store, actor=_actor()).retry_failed_job(job_uuid)
+            ExtractionJobService(uow.session, store, actor=_actor()).retry_failed_job(
+                job_uuid,
+                idempotency_key="retry-action-invalid",
+            )
 

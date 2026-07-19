@@ -51,14 +51,14 @@ Backfill CLI support changes must be checked across every script using `scripts/
 
 | Change area | Inspect together | Focused verification / docs |
 |---|---|---|
-| Policy query/persistence/factory/support | compatibility shims, `core/services.py`, runtime factories, review, lifecycle, transactions, provenance, collection sync, COI summary, Streamlit consumers | application-service, search, identity, persistence tests |
+| Policy query/persistence/factory/support | compatibility shims, `core/services.py`, runtime factories, review, lifecycle, transactions, provenance, collection sync, COI summary, Streamlit consumers; Bitrix premium-only history `display_kind` compaction for web history | application-service, search, identity, persistence, `tests/test_policy_history_query.py`, web database tests |
 | Policy normalization | persistence, factory, review, policy-limit overlays and retention settings | `tests/test_policy_normalization.py`, limit tests |
 | Policy collection sync/edits | persistence, extraction review overrides, database/process web routes and presenters | collection sync/edit and web database/process tests |
 | Policy review | Streamlit review modules, persistence/query/history/diff, extraction job save | application-service, duplicate, update-diff, persistence-finalize, extraction-job tests |
 | Portfolio/database reports/export | dashboard/database views, query services, exporter, report jobs, runtime and web adapters | database reports, exporter, report-job, web database tests |
 | Application protocols | policy search and edit adapters | search and adapter tests |
 | Usage service | legacy re-export, portfolio/admin consumers, Gemini transport, Streamlit spend display | application and telemetry tests |
-| Runtime composition | every `AppRuntime` factory consumer in `app.py`, `views/`, and `web/` | platform runtime and architecture-boundary tests |
+| Runtime composition | every `AppRuntime` factory consumer in `app.py`, `views/`, and `web/`; FastAPI must bridge `WebSettings.gemini_api_key` into `RuntimeSettings` without copying into `os.environ` | platform runtime, architecture-boundary, and `tests/test_web_app.py` |
 
 When a save flow changes, verify both create and update behavior. Keep `core/services.py` as a forwarding facade rather than regrowing business logic there.
 
@@ -67,7 +67,7 @@ When a save flow changes, verify both create and update behavior. Keep `core/ser
 | Change area | Inspect together | Focused verification / docs |
 |---|---|---|
 | `coi_workflow.py` | Streamlit page context/picker/preview/bulk adapters, constants, payload construction, query service | application-service and COI action tests |
-| `coi_query.py` | COI DTOs, portfolio/workflow/composition, holder data, runtime, web route/presenter, coverage overrides | web COI and query tests |
+| `coi_query.py` | COI DTOs (including holder-search + `DriverSummary`), portfolio/workflow/composition, holder JSON, runtime, web route/presenter (`GET /coi/create/holder-search`), coverage overrides | web COI, `tests/test_coi_holders.py`, browser holder-keyboard E2E |
 | `coi_composition.py` | DTOs, workflow/delivery, jobs/artifacts, generator/holders, runtime, web route/presenter, coverage overrides | composition and web COI tests |
 | `coi_coverage_overrides.py` | workflow, composition, query, Streamlit/web editors and presenters | `tests/test_coi_coverage_overrides.py`, `tests/test_web_coi.py` |
 | `coi_delivery.py` | Streamlit page context/preview/bulk/draft flow, runtime, audit/telemetry support | application-service and runtime tests |
@@ -95,11 +95,11 @@ Views and `app.py` must not construct migrated backend services directly or call
 | `web/routes/database.py` | database presenter, page/fragment templates, policy DTOs, collection edit service | web database and policy collection tests |
 | `web/routes/database_customers.py` | database presenter, customer templates/identity fragment, customer DTOs, identity service | web database, customer query, identity tests |
 | `web/routes/database_reports.py` | presenter/templates/job page, report DTOs, report/job services and settings | web database and report-job tests |
-| `web/routes/coi.py` | COI presenter, pages/fragments, query/composition/DTOs, holders, app/router/nav wiring | web COI, shell, dashboard tests |
+| `web/routes/coi.py` | COI presenter, pages/fragments (including `create_coi_holder_results.html`), query/composition/DTOs, holders, `GET /coi/create/holder-search`, bulk 25-holder select guard, Gmail draft operations, app/router/nav wiring | web COI (`tests/test_web_coi.py`, `tests/test_web_coi_gmail.py`, `tests/test_coi_holders.py`), shell, dashboard, and `tests/e2e/test_coi_create.py` |
 | `web/routes/process_policies.py` | presenter/pages/fragments, extraction runs/jobs/review, collection edits, upload, DTOs, settings/app/JS | web Process Policies and extraction-job tests |
 | Audit/telemetry/Gmail/Bitrix routes | matching presenters/pages/fragments, app registration, relevant application services | matching `tests/test_web_*.py` suites |
 | DTO changes | application producers, presenters, routes, templates, serialization tests | affected web and application tests |
-| Template or first-party JS changes | canonical route behavior, CSRF headers, focus/live regions, dirty-state/draft/upload helpers, progressive row editors | web integration plus browser E2E when user behavior changes |
+| Template or first-party JS changes | canonical route behavior, CSRF headers, focus/live regions, dirty-state/draft/upload helpers, progressive row editors, PDF.js enhancement (`web/static/js/app.js`, `web/pdfjs.py`) | web integration plus browser E2E (`tests/e2e/`) when user behavior changes |
 
 Full-page and HTMX requests must share the same route and backend service. Web adapters must not become authorization, transaction, insurance-rule, provider, artifact-path, or secret authorities.
 
@@ -121,7 +121,7 @@ All mutations require server-side authorization, CSRF, typed validation, safe er
 | Job operations | maintenance, report/extraction jobs, dispatch, runtime, ORM job/outbox/artifact models, owning routes | report/extraction job, migration, concurrency, maintenance tests |
 | Job maintenance | dispatch, storage, worker tasks/Celery, runtime, soak scripts | maintenance and dispatch tests, [`RUNBOOK_WEB.md`](RUNBOOK_WEB.md) |
 | Report jobs | database reports, storage, runtime, route/settings/templates | report-job and web database tests |
-| Extraction jobs/review/upload/malware scan | operations/dispatch/storage, runs/review/policy services, runtime, workers, Process Policies route/presenter/settings/JS/DTOs | extraction-job and web Process Policies tests |
+| Extraction jobs/review/upload/malware scan | operations/dispatch/storage, runs/review/policy services, runtime, workers, Process Policies route/presenter/settings/JS/DTOs; retry eligibility + replay-safe `idempotency_key`; terminal `extraction_api_key_missing` before provider calls | extraction-job and web Process Policies tests; [`RUNBOOK_WEB.md`](RUNBOOK_WEB.md) provider-key section |
 | Artifact storage interface | filesystem/S3 adapters, report/extraction/upload services, runtime/app | filesystem/S3/report storage tests |
 | Filesystem or S3 adapter | runtime/settings/deployment configuration and owning services | adapter-specific tests and runbook |
 | Worker app/tasks | dispatch/maintenance/runtime and routed job executors | dispatch, maintenance, extraction/report job tests |

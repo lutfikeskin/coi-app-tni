@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 from urllib.parse import urlencode
 from datetime import date, datetime, timedelta
@@ -8,7 +9,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from core.application.web_sessions import WebSessionService
-from core.database import AppUser, Policy, Vehicle, init_db
+from core.database import AppUser, Driver, Policy, Vehicle, init_db
 from core.platform.unit_of_work import UnitOfWork
 from modules.coi.holders import load_coi_holders
 from web.app import create_app
@@ -123,6 +124,28 @@ def _write_holders(path: Path) -> None:
     )
 
 
+def _write_many_holders(path: Path, *, count: int = 30) -> tuple[str, ...]:
+    names = tuple(f"Holder {index:02d}" for index in range(count))
+    path.write_text(
+        json.dumps(
+            [
+                {
+                    "name": name,
+                    "address": f"{index} Market Street",
+                    "city": "Seattle",
+                    "state": "WA",
+                    "zip": f"98{index:03d}",
+                    "email": f"holder{index:02d}@example.com",
+                }
+                for index, name in enumerate(names)
+            ],
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    return names
+
+
 def _patch_holders(monkeypatch, holders: Path) -> None:
     monkeypatch.setattr("core.application.coi_query.DEFAULT_HOLDERS_PATH", holders)
     monkeypatch.setattr("core.application.coi_composition.DEFAULT_HOLDERS_PATH", holders)
@@ -175,6 +198,7 @@ def test_create_coi_shell_replaces_placeholder(monkeypatch, tmp_path):
         assert "Ada Lovelace" in deep.text
         assert "Analytical Engines LLC" in deep.text or "Example Mutual" in deep.text
         assert "Selected policy" in deep.text
+        assert "No drivers recorded for this policy." in deep.text
         # Editors appear as soon as an eligible policy is selected (holder optional).
         assert "Insured Details" in deep.text
         assert "Coverages to Include" in deep.text
@@ -262,6 +286,127 @@ def test_create_coi_shell_replaces_placeholder(monkeypatch, tmp_path):
         assert "Acme Logistics" in composed.text
         assert 'class="primary-button">Bulk</a>' in composed.text or ">Bulk</a>" in composed.text
         assert "Generate ZIP" in composed.text
+
+
+def test_create_coi_displays_persisted_drivers(monkeypatch, tmp_path):
+    db_path = tmp_path / "coi-drivers.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.get(Policy, policy_id)
+        assert policy is not None
+        policy.drivers.extend(
+            [
+                Driver(
+                    full_name="Grace Hopper",
+                    license_number="WA-100",
+                    is_excluded=False,
+                ),
+                Driver(
+                    full_name="Alan Turing",
+                    license_number=None,
+                    is_excluded=True,
+                ),
+            ]
+        )
+        uow.commit()
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get(f"/coi/create?policy_id={policy_id}")
+
+    assert page.status_code == 200
+    assert "Grace Hopper" in page.text
+    assert "Listed driver" in page.text
+    assert "License WA-100" in page.text
+    assert "Alan Turing" in page.text
+    assert "Excluded driver" in page.text
+    assert "No drivers recorded for this policy." not in page.text
+    assert "manually entered" not in page.text.lower()
+    assert "extracted driver" not in page.text.lower()
+
+
+def test_bulk_holder_search_is_bounded_and_incremental(monkeypatch, tmp_path):
+    db_path = tmp_path / "coi-holder-search.db"
+    holders = tmp_path / "holders.json"
+    names = _write_many_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get(f"/coi/create?policy_id={policy_id}&mode=bulk")
+        assert page.status_code == 200
+        assert page.text.count('form="coi-holder-selection-form"') == 10
+        assert "Showing 10 of 30 matches" in page.text
+        assert names[0] in page.text
+        assert names[-1] not in page.text
+
+        results = client.get(
+            "/coi/create/holder-search",
+            params=[
+                ("query", names[-1]),
+                ("selected_holder", names[0]),
+                ("policy_id", str(policy_id)),
+                ("mode", "bulk"),
+            ],
+            headers={"HX-Request": "true"},
+        )
+        assert results.status_code == 200
+        assert names[-1] in results.text
+        assert names[0] not in results.text
+        assert "1 matching holder" in results.text
+
+        no_match = client.get(
+            "/coi/create/holder-search",
+            params={"query": "not-a-real-holder", "mode": "bulk"},
+            headers={"HX-Request": "true"},
+        )
+        assert no_match.status_code == 200
+        assert "No holders match" in no_match.text
+
+
+def test_bulk_holder_selection_rejects_holder_26(monkeypatch, tmp_path):
+    db_path = tmp_path / "coi-holder-limit.db"
+    holders = tmp_path / "holders.json"
+    names = _write_many_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+
+    content = urlencode(
+        [
+            ("_csrf", session.csrf_token),
+            ("policy_id", str(policy_id)),
+            ("mode", "bulk"),
+            *(("selected_holder", name) for name in names[:25]),
+            ("holder", names[25]),
+        ]
+    )
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        response = client.post(
+            "/coi/create/select-holder",
+            content=content,
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "X-CSRF-Token": session.csrf_token,
+            },
+        )
+
+    assert response.status_code == 400
+    assert response.json()["error_code"] == "validation.failed"
+    assert "limited to 25 holders" in response.json()["message"]
 
 
 def test_create_coi_generate_preview_and_download(monkeypatch, tmp_path):

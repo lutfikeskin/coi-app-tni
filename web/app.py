@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from contextlib import asynccontextmanager
+from dataclasses import replace
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
@@ -14,6 +15,7 @@ from core.application.artifact_storage_s3 import S3ArtifactStore
 from core.application.bitrix_preview_store import BitrixPreviewStore
 from core.application.job_dispatch import CeleryJobDispatcher, InlineJobDispatcher
 from core.application.malware_scan import build_malware_scanner
+from core.platform.config import RuntimeSettings
 from core.platform.runtime import AppRuntime
 from web.errors import install_error_handlers
 from web.middleware.security import install_security_middleware
@@ -57,13 +59,22 @@ def _build_artifact_store(settings: WebSettings):
 def _build_runtime(settings: WebSettings) -> AppRuntime:
     artifact_store = _build_artifact_store(settings)
     scanner = build_malware_scanner(environment=settings.environment)
-    runtime = AppRuntime(artifact_store=artifact_store, malware_scanner=scanner)
+    runtime_settings = replace(
+        RuntimeSettings.from_env(),
+        gemini_api_key=settings.gemini_api_key,
+    )
+    runtime = AppRuntime(
+        settings=runtime_settings,
+        artifact_store=artifact_store,
+        malware_scanner=scanner,
+    )
     use_celery = settings.report_jobs_celery_enabled or settings.extraction_jobs_celery_enabled
     use_inline = settings.report_jobs_inline_enabled or settings.extraction_jobs_inline_enabled
     if use_celery:
         os.environ["WEB_REPORT_JOBS_DISPATCH"] = "celery"
         return AppRuntime(
             engine=runtime.engine,
+            settings=runtime_settings,
             artifact_store=artifact_store,
             malware_scanner=scanner,
             job_dispatcher=CeleryJobDispatcher(runtime.engine),
@@ -72,6 +83,7 @@ def _build_runtime(settings: WebSettings) -> AppRuntime:
         os.environ["WEB_REPORT_JOBS_DISPATCH"] = "inline"
         return AppRuntime(
             engine=runtime.engine,
+            settings=runtime_settings,
             artifact_store=artifact_store,
             malware_scanner=scanner,
             job_dispatcher=InlineJobDispatcher(runtime.inline_outbox_drainer()),

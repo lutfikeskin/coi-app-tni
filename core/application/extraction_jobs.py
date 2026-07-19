@@ -63,7 +63,9 @@ from core.application.policy_review import PolicyReviewService
 from core.audit import AuditActor, AuditService
 from core.database import AppUser, Artifact, ExtractionRun, Job
 from core.extraction_service import ExtractionService
+from core.logger import logger
 from core.platform.unit_of_work import UnitOfWork
+from modules.extraction.schemas import CLASSIFICATION_SCHEMA
 
 
 EXTRACTION_PROCESS_PDF_JOB_TYPE = "extraction.process_pdf"
@@ -73,6 +75,11 @@ JOB_TYPE_LABELS = {
 }
 DEFAULT_SOURCE_ARTIFACT_TTL = timedelta(hours=24)
 DEFAULT_RESULT_ARTIFACT_TTL = timedelta(hours=24)
+SUPPORTED_POLICY_TYPE_OVERRIDES: tuple[str, ...] = tuple(
+    policy_type
+    for policy_type in CLASSIFICATION_SCHEMA["properties"]["policy_type"]["enum"]
+    if policy_type != "unknown"
+)
 
 
 def extraction_request_fingerprint(payload: dict[str, object]) -> str:
@@ -111,6 +118,16 @@ class ExtractionJobService:
         if not key or len(key) > 128:
             raise ValueError("A valid idempotency key is required.")
         policy_type = (requested_policy_type or "").strip() or None
+        if policy_type is not None and policy_type not in SUPPORTED_POLICY_TYPE_OVERRIDES:
+            raise ApplicationValidationError(
+                "Choose a supported policy type or use Auto-detect.",
+                field_errors=(
+                    FieldError(
+                        "requested_policy_type",
+                        "Choose a supported policy type or use Auto-detect.",
+                    ),
+                ),
+            )
         fingerprint_payload: dict[str, object] = {
             "document_sha256": sha256.lower(),
             "requested_policy_type": policy_type or "",
@@ -244,13 +261,17 @@ class ExtractionJobService:
             raise ResourceNotFoundError("Extraction job was not found.")
         return self.operations.request_cancel(job_uuid)
 
-    def retry_failed_job(self, job_uuid: str) -> CreatedJob:
-        """Create a fresh attempt from a failed/cancelled job's promoted source PDF.
+    def retry_failed_job(
+        self,
+        job_uuid: str,
+        *,
+        idempotency_key: str,
+    ) -> CreatedJob:
+        """Create one replay-safe fresh attempt from a failed/cancelled job."""
 
-        No re-upload is required: the original PDF bytes are copied to a new
-        artifact under the new job so the pipeline contract (one PDF per
-        ``process_pdf`` call, one source artifact per job) stays intact.
-        """
+        retry_key = idempotency_key.strip()
+        if not retry_key or len(retry_key) > 128:
+            raise ValueError("A valid retry idempotency key is required.")
 
         job = self._visible_extraction_job(job_uuid)
         if job is None:
@@ -260,15 +281,39 @@ class ExtractionJobService:
             raise OperationNotRetryableError(
                 "Only failed or cancelled extraction jobs can be retried."
             )
+
+        payload = dict(job.request_json or {})
+        fingerprint = extraction_request_fingerprint(
+            {
+                "document_sha256": str(payload.get("document_sha256") or "").lower(),
+                "requested_policy_type": str(payload.get("requested_policy_type") or ""),
+                "force_refresh": bool(payload.get("force_refresh")),
+                "retry_of": job.job_uuid,
+            }
+        )
+        existing = (
+            self.session.query(Job)
+            .filter(
+                Job.actor_user_id == (self.actor.user_id if self.actor else None),
+                Job.idempotency_key == retry_key,
+            )
+            .one_or_none()
+        )
+        if existing is not None:
+            if (
+                existing.request_fingerprint != fingerprint
+                or existing.job_type != EXTRACTION_PROCESS_PDF_JOB_TYPE
+            ):
+                raise JobIdempotencyConflictError(
+                    "The idempotency key was already used for different job options."
+                )
+            return CreatedJob(snapshot=self.operations.snapshot(existing), created=False)
+
         source = self.operations.source_artifact_for_job(job)
-        if source is None or source.status == ArtifactStatus.REJECTED.value:
-            raise OperationNotRetryableError(
-                "The original PDF is no longer available for retry. Upload it again."
-            )
-        if source.expires_at is not None and source.expires_at <= datetime.utcnow():
-            raise OperationNotRetryableError(
-                "The original PDF has expired. Upload it again."
-            )
+        unavailable_reason = self._retry_unavailable_reason(job, source)
+        if unavailable_reason:
+            raise OperationNotRetryableError(unavailable_reason)
+        assert source is not None
         try:
             content = self.artifact_store.get(str(source.storage_key))
         except Exception:
@@ -276,17 +321,7 @@ class ExtractionJobService:
                 "The original PDF could not be read for retry. Upload it again."
             ) from None
 
-        payload = dict(job.request_json or {})
-        retry_key = f"retry:{job.job_uuid}:{uuid4()}"[:128]
-        fingerprint = extraction_request_fingerprint(
-            {
-                "document_sha256": str(source.sha256).lower(),
-                "requested_policy_type": str(payload.get("requested_policy_type") or ""),
-                "force_refresh": bool(payload.get("force_refresh")),
-                "retry_of": job.job_uuid,
-            }
-        )
-        new_job, _ = self.operations.create_with_outbox(
+        new_job, created = self.operations.create_with_outbox(
             job_type=EXTRACTION_PROCESS_PDF_JOB_TYPE,
             request_json={
                 "artifact_uuid": "",
@@ -294,12 +329,16 @@ class ExtractionJobService:
                 "requested_policy_type": payload.get("requested_policy_type", ""),
                 "force_refresh": payload.get("force_refresh", False),
                 "display_filename": payload.get("display_filename", ""),
+                "retry_of": job.job_uuid,
             },
             request_fingerprint=fingerprint,
             idempotency_key=retry_key,
             audit_action="extraction.job_requested",
             audit_category="extraction",
         )
+        if not created:
+            return CreatedJob(snapshot=self.operations.snapshot(new_job), created=False)
+
         now = datetime.utcnow()
         new_storage_key = f"extractions/{new_job.job_uuid}/retry_source.pdf"
         stored = self.artifact_store.put(
@@ -341,11 +380,26 @@ class ExtractionJobService:
         )
         return CreatedJob(snapshot=self.operations.snapshot(new_job), created=True)
 
+    def _retry_unavailable_reason(self, job: Job, source: Artifact | None) -> str:
+        status = JobStatus(job.status)
+        if status not in {JobStatus.FAILED, JobStatus.CANCELLED}:
+            return "Only failed or cancelled extraction jobs can be retried."
+        if source is None or source.status == ArtifactStatus.REJECTED.value:
+            return "The original PDF is no longer available for retry. Upload it again."
+        if source.expires_at is not None and source.expires_at <= datetime.utcnow():
+            return "The original PDF has expired. Upload it again."
+        try:
+            self.artifact_store.stat(str(source.storage_key))
+        except Exception:
+            return "The original PDF could not be read for retry. Upload it again."
+        return ""
+
     def _job_detail(self, job: Job) -> ExtractionJobDetail:
         source = self.operations.source_artifact_for_job(job)
         result = self.operations.result_artifact_for_job(job)
         summary = dict(job.result_summary_json or {})
         run_id = summary.get("extraction_run_id")
+        retry_unavailable_reason = self._retry_unavailable_reason(job, source)
         return ExtractionJobDetail(
             snapshot=self.operations.snapshot(job),
             source_artifact=(
@@ -365,6 +419,8 @@ class ExtractionJobService:
             ),
             has_review_payload=result is not None
             and result.status == ArtifactStatus.READY.value,
+            can_retry=not retry_unavailable_reason,
+            retry_unavailable_reason=retry_unavailable_reason,
         )
 
     def get_review_for_job(
@@ -1345,15 +1401,37 @@ class ExtractionJobExecutor:
             uow.commit()
 
         result_storage_key: str | None = None
+        stage = "load_source"
         try:
             content = self.artifact_store.get(storage_key)
+            stage = "malware_scan"
             self._promote_or_reject(
                 artifact_id, storage_key, content, source_sha=source_sha
             )
+            stage = "validate_pdf"
             validate_pdf_structure(content, max_pages=self.max_pages)
+            stage = "provider_configuration"
             if not self.api_key and self._process_pdf is None:
-                raise RuntimeError("Extraction API key is not configured.")
+                # Terminal configuration failure: no provider request occurred, so no
+                # extraction-run or usage records are created. The promoted source
+                # artifact stays READY so the existing retry flow can reuse it.
+                with UnitOfWork(self.engine) as uow:
+                    operations = JobOperationsService(
+                        uow.session, actor=actor, now=self._now
+                    )
+                    operations.mark_failed(
+                        claim,
+                        error_code="extraction_api_key_missing",
+                        safe_error_message=(
+                            "Extraction is not configured on this server. "
+                            "Ask an administrator to configure the extraction API key, "
+                            "then retry this upload."
+                        ),
+                    )
+                    uow.commit()
+                return False
 
+            stage = "extraction"
             with UnitOfWork(self.engine) as uow:
                 operations = JobOperationsService(uow.session, actor=actor, now=self._now)
                 if operations.is_cancellation_requested(job_uuid):
@@ -1454,7 +1532,18 @@ class ExtractionJobExecutor:
                 )
                 uow.commit()
             return False
-        except Exception:
+        except Exception as exc:
+            # Bounded diagnostics only: job UUID, stage, exception class, and the
+            # persisted safe error code. Never log str(exc), tracebacks, filenames,
+            # artifact keys, document content, prompts, settings, or secrets.
+            logger.error(
+                "extraction.job_execution_unexpected_error "
+                "job_uuid={job_uuid} stage={stage} exception_class={exception_class} "
+                "error_code=extraction_failed",
+                job_uuid=job_uuid,
+                stage=stage,
+                exception_class=type(exc).__name__,
+            )
             if result_storage_key is not None:
                 try:
                     self.artifact_store.delete(result_storage_key)

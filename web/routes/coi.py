@@ -10,7 +10,10 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from core.application.authorization import Capability, require_capability
-from core.application.coi_composition import COI_GENERATE_BULK_ZIP_JOB_TYPE
+from core.application.coi_composition import (
+    COI_GENERATE_BULK_ZIP_JOB_TYPE,
+    MAX_BULK_HOLDERS,
+)
 from core.application.context import RequestContext
 from core.application.coi_coverage_overrides import (
     GL_LIMITS_DEFAULT,
@@ -28,6 +31,7 @@ from web.presenters.coi import (
     create_coi_redirect_url,
     present_coi_job_gmail,
     present_coi_preview,
+    present_coi_holder_search,
     present_create_coi,
     present_create_coi_job,
 )
@@ -205,6 +209,7 @@ def _load_page(
     holders: tuple[str, ...],
     mode: str,
     query: str,
+    holder_query: str = "",
     coi_type: str = DEFAULT_WEB_COI_TYPE,
     validation_errors: tuple[str, ...] = (),
     validation_warnings: tuple[str, ...] = (),
@@ -218,6 +223,7 @@ def _load_page(
             holder_names=holders,
             mode=mode,
             search_query=query,
+            holder_query=holder_query,
             coi_type=coi_type,
         )
     if validation_errors or validation_warnings:
@@ -229,6 +235,10 @@ def _load_page(
             selected_holder_names=page.selected_holder_names,
             policy=page.policy,
             holders=page.holders,
+            holder_search_query=page.holder_search_query,
+            holder_match_count=page.holder_match_count,
+            holder_has_more=page.holder_has_more,
+            holder_result_limit=page.holder_result_limit,
             search_results=page.search_results,
             compose=page.compose,
             notice=page.notice,
@@ -463,6 +473,43 @@ def create_coi_search(
     )
 
 
+@router.get("/coi/create/holder-search", response_class=HTMLResponse)
+def create_coi_holder_search(
+    request: Request,
+    query: str = "",
+    selected_holder: Annotated[list[str] | None, Query()] = None,
+    policy_id: str | None = None,
+    mode: str = "single",
+    context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
+):
+    parsed_id = _parse_policy_id(policy_id) if policy_id not in (None, "") else None
+    cleaned_mode = _normalize_mode(mode)
+    selected = _holders_from_query(selected_holder)
+    with request.app.state.runtime.unit_of_work() as uow:
+        search = request.app.state.runtime.coi_query(
+            uow.session,
+            actor=context.actor,
+        ).search_holders(
+            query=query,
+            selected_names=selected,
+            limit=10,
+        )
+    picker = present_coi_holder_search(
+        search,
+        mode=cleaned_mode,
+        policy_id=parsed_id,
+    )
+    return templates.TemplateResponse(
+        request=request,
+        name="fragments/create_coi_holder_results.html",
+        context={
+            "picker": picker,
+            "csrf_token": request.state.web_session.csrf_token,
+        },
+        headers={"Vary": "HX-Request"},
+    )
+
+
 @router.post("/coi/create/select-policy")
 def create_coi_select_policy(
     request: Request,
@@ -522,6 +569,16 @@ def create_coi_select_holder(
         if any(name.casefold() == needle for name in current):
             next_holders = tuple(name for name in current if name.casefold() != needle)
         else:
+            if len(current) >= MAX_BULK_HOLDERS:
+                raise ApplicationValidationError(
+                    f"Bulk generation is limited to {MAX_BULK_HOLDERS} holders.",
+                    field_errors=(
+                        FieldError(
+                            "holder",
+                            f"Select at most {MAX_BULK_HOLDERS} holders.",
+                        ),
+                    ),
+                )
             next_holders = normalize_holder_names(*current, holder_name)
     else:
         next_holders = (holder_name,)
@@ -693,6 +750,10 @@ def create_coi_compose_defaults(
             selected_holder_names=page.selected_holder_names,
             policy=page.policy,
             holders=page.holders,
+            holder_search_query=page.holder_search_query,
+            holder_match_count=page.holder_match_count,
+            holder_has_more=page.holder_has_more,
+            holder_result_limit=page.holder_result_limit,
             search_results=page.search_results,
             compose=compose,
         ),

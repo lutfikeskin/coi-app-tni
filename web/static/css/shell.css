@@ -423,6 +423,11 @@ progress::-moz-progress-bar { background: var(--navy-2); border-radius: 0 4px 4p
 .history-change { display: grid; grid-template-columns: minmax(130px,.7fr) 1fr 1fr; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--hairline); }
 .history-change span { overflow-wrap: anywhere; white-space: pre-wrap; }
 .history-change-heading { color: var(--muted); font-size: .68rem; text-transform: uppercase; }
+.history-entry-compact { border-left: 3px solid var(--brand); }
+.history-entry-compact .history-summary { margin: 0; color: var(--muted); }
+.history-entry-compact details { margin-top: 10px; }
+.history-entry-compact summary { color: var(--brand-dark); font-size: .78rem; font-weight: 700; cursor: pointer; }
+.history-entry-compact details[open] summary { margin-bottom: 8px; }
 @media (max-width: 620px) { .history-list header { flex-direction: column; } .history-change { grid-template-columns: 1fr; gap: 4px; } .history-change-heading { display: none; } }
 
 .vehicle-editor { margin-top: 14px; }
@@ -521,6 +526,8 @@ progress::-moz-progress-bar { background: var(--navy-2); border-radius: 0 4px 4p
 .coi-combobox-option span { color: var(--muted); font-size: .72rem; }
 .coi-combobox-option:hover, .coi-combobox-option:focus { background: #eef4f9; outline: none; }
 .coi-combobox-option.is-selected { background: #e7f0e9; }
+.coi-combobox-option:disabled { cursor: not-allowed; opacity: .55; }
+.coi-combobox-option small { color: var(--brand-dark); font-size: .68rem; font-weight: 700; }
 .coi-combobox-empty { margin: 0; padding: 12px 14px; color: var(--muted); font-size: .8rem; }
 .coi-holder-quickfill > label { display: block; margin-bottom: 6px; font-size: .76rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .button-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -549,6 +556,13 @@ button.primary-button, button.secondary-button { font: inherit; }
 .coi-radio-pill span { display: inline-flex; align-items: center; min-height: 36px; padding: 6px 14px; border: 1px solid var(--hairline); background: #f3f6f8; color: var(--navy); font-size: .84rem; font-weight: 700; text-transform: none; letter-spacing: 0; border-radius: 6px; }
 .coi-radio-pill input:checked + span { border-color: var(--navy); color: #fff; background: var(--navy); }
 .coi-radio-pill input:focus-visible + span { outline: 3px solid var(--focus); outline-offset: 2px; }
+.coi-holder-picker { display: grid; gap: 14px; }
+.coi-selected-holders { display: grid; gap: 10px; padding: 12px 14px; border: 1px solid var(--hairline); background: #f7f9fb; }
+.coi-selected-holders .button-row { justify-content: space-between; }
+.coi-selected-holders ul { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.coi-selected-holders li { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 6px 9px; border: 1px solid var(--hairline); background: #fff; }
+.coi-selected-holders li span { min-width: 0; overflow-wrap: anywhere; }
+.coi-selected-holders .coi-reset-link { margin: 0; }
 .coi-holder-quickfill { margin-bottom: 12px; }
 .coi-quickfill-form { display: grid; gap: 8px; }
 .add-holder-details { margin-top: 12px; border: 0; border-left: 3px solid var(--navy); background: #f3f6f8; }

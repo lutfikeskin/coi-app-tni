@@ -37,8 +37,13 @@
       <small data-upload-summary></small>
     </label>
     <label>
-      Policy type hint (optional)
-      <input type="text" name="requested_policy_type" maxlength="32" autocomplete="off">
+      Policy type
+      <select name="requested_policy_type" aria-describedby="process-policy-type-help">
+        {% for option in runs.upload.policy_type_options %}
+        <option value="{{ option.value }}" {% if option.selected %}selected{% endif %}>{{ option.label }}</option>
+        {% endfor %}
+      </select>
+      <small id="process-policy-type-help">Auto-detect classifies the document before extraction. Choosing a type skips classification and scopes extraction; it does not add facts that are absent from the PDF.</small>
     </label>
     <label>
       <input type="checkbox" name="force_refresh" value="1">

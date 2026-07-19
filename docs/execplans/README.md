@@ -16,6 +16,7 @@ Living execution plans follow [`.agent/PLANS.md`](../../.agent/PLANS.md). Keep e
 | [`re_extraction_diff_integrity.md`](re_extraction_diff_integrity.md) | Keep re-extraction diffs truthful and exact duplicate runs audit-safe. |
 | [`review_screen_memo_coverage_integrity.md`](review_screen_memo_coverage_integrity.md) | Align Process Policies memo coverage display, editing, and persisted coverage rows. |
 | [`streamlit_parity_web_workflows_2026-07.md`](streamlit_parity_web_workflows_2026-07.md) | Close remaining Streamlit-to-web workflow parity gaps on the migration branch. |
+| [`ux_local_testing_remediation_2026-07-17.md`](ux_local_testing_remediation_2026-07-17.md) | Reproduce and remediate the ten findings from the 2026-07-17 local FastAPI UX walkthrough. |
 | [`thermos_production_hardening_2026-07.md`](thermos_production_hardening_2026-07.md) | Complete production hardening and operational safeguards for the Thermos-related workstream. |
 
 ## Completed plans

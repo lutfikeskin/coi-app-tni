@@ -26,6 +26,7 @@ _SAFE_METADATA_KEYS = {
     "coi_type",
     "document_hash",
     "error_class",
+    "error_code",
     "failed_count",
     "force_refresh",
     "generated_count",

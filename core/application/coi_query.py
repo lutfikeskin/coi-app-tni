@@ -24,11 +24,12 @@ from core.application.dto.coi import (
     CoiComposeDefaults,
     CoiGlCustomField,
     CoiHolderOption,
+    CoiHolderSearchRead,
     CoiPageRead,
     CoiPolicyContext,
     CoiVehicleOption,
 )
-from core.application.dto.policies import PolicySearchQuery
+from core.application.dto.policies import DriverSummary, PolicySearchQuery
 from core.application.coi_workflow import COIWorkflowService
 from core.application.errors import ApplicationValidationError, FieldError
 from core.application.portfolio import PortfolioService
@@ -147,6 +148,8 @@ class CoiQueryService:
         mode: str = "single",
         search_query: str = "",
         search_page_size: int = 10,
+        holder_query: str = "",
+        holder_result_limit: int = 10,
         coi_type: str = DEFAULT_COI_TYPE,
     ) -> CoiPageRead:
         cleaned_mode = (mode or "single").strip().lower()
@@ -163,6 +166,10 @@ class CoiQueryService:
         selected_names = normalize_holder_names(*requested)
         if cleaned_mode == "single":
             selected_names = selected_names[:1]
+        cleaned_holder_query = (holder_query or "").strip()
+        result_limit = max(1, min(int(holder_result_limit or 10), 25))
+        companies = self._load_companies()
+        resolved_names = self._resolve_holder_names(selected_names, companies)
 
         resolved_policy_id = policy_id
         # Always populate results so the searchable dropdown can show recent
@@ -186,13 +193,23 @@ class CoiQueryService:
             else:
                 policy_ctx = self._policy_context_from_orm(policy_orm)
 
-        holders = self.list_holders(selected_names=selected_names)
-        resolved_names = tuple(item.name for item in holders if item.selected)
+        holder_search = self.search_holders(
+            query=cleaned_holder_query,
+            selected_names=resolved_names,
+            limit=result_limit,
+            companies=companies,
+        )
+        holders = holder_search.options
+        resolved_names = holder_search.selected_names
         selected_holder = resolved_names[0] if resolved_names else None
 
         compose = None
         if policy_orm is not None and policy_ctx is not None:
-            holder_record = self._holder_record(selected_holder) if selected_holder else None
+            holder_record = (
+                self._holder_record(selected_holder, companies=companies)
+                if selected_holder
+                else None
+            )
             compose = self.compose_defaults(
                 policy_orm,
                 coi_type=cleaned_type,
@@ -208,6 +225,10 @@ class CoiQueryService:
             selected_holder_names=resolved_names,
             policy=policy_ctx,
             holders=holders,
+            holder_search_query=holder_search.query,
+            holder_match_count=holder_search.match_count,
+            holder_has_more=holder_search.has_more,
+            holder_result_limit=holder_search.result_limit,
             search_results=search_results,
             compose=compose,
             missing_policy=missing_policy,
@@ -461,23 +482,85 @@ class CoiQueryService:
             vehicle_count=len(getattr(policy, "vehicles", None) or []),
             driver_count=len(getattr(policy, "drivers", None) or []),
             eligible=eligible,
+            drivers=tuple(
+                DriverSummary(
+                    full_name=str(driver.full_name or "Unnamed driver"),
+                    is_excluded=bool(driver.is_excluded),
+                    license_number=(
+                        str(driver.license_number) if driver.license_number else None
+                    ),
+                )
+                for driver in (getattr(policy, "drivers", None) or [])
+            ),
             ineligible_reason=ineligible_reason,
+        )
+
+    def search_holders(
+        self,
+        *,
+        query: str = "",
+        selected_names: tuple[str, ...] | list[str] | None = None,
+        limit: int = 10,
+        companies: dict[str, dict[str, str]] | None = None,
+    ) -> CoiHolderSearchRead:
+        records = companies if companies is not None else self._load_companies()
+        selected = self._resolve_holder_names(
+            normalize_holder_names(*(selected_names or ())),
+            records,
+        )
+        cleaned_query = (query or "").strip()
+        result_limit = max(1, min(int(limit or 10), 25))
+        options, match_count = self.list_holders(
+            query=cleaned_query,
+            selected_names=selected,
+            limit=result_limit,
+            companies=records,
+        )
+        return CoiHolderSearchRead(
+            query=cleaned_query,
+            options=options,
+            selected_names=selected,
+            match_count=match_count,
+            has_more=match_count > len(options),
+            result_limit=result_limit,
         )
 
     def list_holders(
         self,
         *,
+        query: str = "",
         selected_name: str | None = None,
         selected_names: tuple[str, ...] | list[str] | None = None,
-    ) -> tuple[CoiHolderOption, ...]:
+        limit: int = 10,
+        companies: dict[str, dict[str, str]] | None = None,
+    ) -> tuple[tuple[CoiHolderOption, ...], int]:
         selected = normalize_holder_names(
             *(selected_names or ()),
             selected_name,
         )
         selected_keys = {name.casefold() for name in selected}
+        records = companies if companies is not None else self._load_companies()
+        needle = (query or "").strip().casefold()
+        matches: list[tuple[str, dict[str, str]]] = []
+        for name in sorted(records.keys(), key=lambda value: value.casefold()):
+            record = records[name]
+            searchable = " ".join(
+                str(value or "")
+                for value in (
+                    name,
+                    record.get("address"),
+                    record.get("city"),
+                    record.get("state"),
+                    record.get("zip"),
+                    record.get("email"),
+                )
+            ).casefold()
+            if needle and needle not in searchable:
+                continue
+            matches.append((name, record))
+
         options: list[CoiHolderOption] = []
-        for name in sorted(self._load_companies().keys(), key=lambda value: value.casefold()):
-            record = self._load_companies()[name]
+        for name, record in matches[: max(1, int(limit or 10))]:
             summary = build_full_address(
                 record.get("address", ""),
                 record.get("city", ""),
@@ -492,7 +575,19 @@ class CoiQueryService:
                     selected=name.casefold() in selected_keys,
                 )
             )
-        return tuple(options)
+        return tuple(options), len(matches)
+
+    @staticmethod
+    def _resolve_holder_names(
+        selected_names: tuple[str, ...],
+        companies: dict[str, dict[str, str]],
+    ) -> tuple[str, ...]:
+        canonical = {name.casefold(): name for name in companies}
+        return tuple(
+            canonical[name.casefold()]
+            for name in selected_names
+            if name.casefold() in canonical
+        )
 
     def _load_companies(self) -> dict[str, dict[str, str]]:
         try:
@@ -500,11 +595,17 @@ class CoiQueryService:
         except Exception:
             return {}
 
-    def _holder_record(self, name: str | None) -> dict | None:
+    def _holder_record(
+        self,
+        name: str | None,
+        *,
+        companies: dict[str, dict[str, str]] | None = None,
+    ) -> dict | None:
         if not name:
             return None
         needle = name.casefold()
-        for key, record in self._load_companies().items():
+        records = companies if companies is not None else self._load_companies()
+        for key, record in records.items():
             if key.casefold() == needle:
                 return record
         return None

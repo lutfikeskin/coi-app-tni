@@ -11,6 +11,8 @@
 | Backend sources | `views/process_policies*.py`, `views/process_policy_limit_fields.py`, `core/application/policy_review.py`, `core/application/extraction_runs.py`, `web/routes/process_policies.py` |
 
 > **Progress note (2026-07-15):** Wave 3 Increments 1–7 landed ExtractionRun history, secure one-PDF upload / durable `extraction.process_pdf` jobs, review with scalar/collection editors, Confirm & Save / Discard, and owner-scoped durable review drafts (refresh survival). Relationships/endorsement, PDF.js, and multi-file batch are not migrated; status remains Approved (not Implemented).
+>
+> **UX remediation note (2026-07-17):** Failed-job status now prioritizes safe failure guidance, derives retry availability from the source artifact, and offers replay-safe retry actions for native and HTMX requests. The upload form exposes only canonical policy-type routing choices with Commercial Auto as the Streamlit-parity default. Live tester-document memorandum reproduction remains blocked; deterministic memorandum routing tests remain green.
 
 ## Goal and boundaries
 
@@ -38,7 +40,7 @@ Page-level mode switch; upload zone/manual form; queue rail; selected-document p
 | Trigger | Preconditions | Result | Backend effect | Failure behavior |
 |---|---|---|---|---|
 | Upload PDFs | Valid files and API configured | Create extraction jobs/queue | ExtractionRun lifecycle begins | Invalid files rejected individually; successful jobs continue |
-| Retry failed item | Recoverable failure | New attempt/status | Record run attempt | Preserve other queue results |
+| Retry failed item | Failed/cancelled job with readable unexpired source PDF | Replay-safe new attempt and visible status | Create one fresh job/source artifact per retry action key | Explain re-upload or conflict guidance; never render a blank page/fragment |
 | Select extracted policy | Multi-policy result | Load chosen candidate | None | Require explicit selection before review |
 | Save reviewed item | Valid review and decision | Persist/link policy and advance queue | Policy/extraction provenance/audit mutation | Keep edits and show actionable field/global errors |
 | Choose renewal/replacement/same customer | Existing match | Save defined relationship | Policy link/lifecycle mutation | No partial relationship state on failure |

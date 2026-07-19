@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import os
+
 from fastapi import Request
 from fastapi.testclient import TestClient
 
 from core.application.web_sessions import WebSessionService
 from core.database import AppUser, init_db
 from core.platform.unit_of_work import UnitOfWork
-from web.app import create_app
+from web.app import _build_runtime, create_app
 from web.security.rate_limit import MemoryRateLimiter
 from web.settings import WebSettings
 
@@ -219,6 +221,49 @@ def test_invalid_session_cookie_is_cleared(monkeypatch, tmp_path):
     assert response.status_code == 200
     assert "coi_session=" in response.headers["set-cookie"]
     assert "Max-Age=0" in response.headers["set-cookie"]
+
+
+def test_build_runtime_bridges_web_gemini_key_into_extraction_executor(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "web-runtime-key.db"))
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("WEB_REPORT_JOBS_DISPATCH", "")
+    settings = WebSettings(
+        environment="development",
+        public_origin="http://127.0.0.1:8080",
+        allowed_hosts=("127.0.0.1", "localhost", "testserver"),
+        extraction_jobs_inline_enabled=True,
+        gemini_api_key="sentinel-web-gemini-key",
+    )
+
+    runtime = _build_runtime(settings)
+    try:
+        assert runtime.settings.gemini_api_key == "sentinel-web-gemini-key"
+        executor = runtime.extraction_job_executor()
+        assert executor.api_key == "sentinel-web-gemini-key"
+        assert "GEMINI_API_KEY" not in os.environ
+    finally:
+        runtime.engine.dispose()
+
+
+def test_build_runtime_default_branch_uses_web_gemini_key(monkeypatch, tmp_path):
+    monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "web-runtime-key-default.db"))
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    settings = WebSettings(
+        environment="development",
+        public_origin="http://127.0.0.1:8080",
+        allowed_hosts=("127.0.0.1", "localhost", "testserver"),
+        gemini_api_key="sentinel-web-gemini-key",
+    )
+
+    runtime = _build_runtime(settings)
+    try:
+        assert runtime.settings.gemini_api_key == "sentinel-web-gemini-key"
+        assert runtime.extraction_job_executor().api_key == "sentinel-web-gemini-key"
+        assert "GEMINI_API_KEY" not in os.environ
+    finally:
+        runtime.engine.dispose()
 
 
 def test_production_origin_must_use_https():

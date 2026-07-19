@@ -20,6 +20,7 @@ from core.application.errors import (
     StaleVersionError,
     UnsupportedMediaError,
 )
+from core.application.extraction_jobs import SUPPORTED_POLICY_TYPE_OVERRIDES
 from core.application.extraction_review import (
     ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS,
     build_manual_entry_policy_payload,
@@ -257,6 +258,38 @@ def _queue_status_response(request: Request, context: RequestContext):
     return RedirectResponse("/policies/process", status_code=303)
 
 
+def _job_status_response(
+    request: Request,
+    context: RequestContext,
+    detail,
+    *,
+    action_error: str = "",
+    status_code: int = 200,
+):
+    view = present_process_policies_job(detail, action_error=action_error)
+    template_context = {
+        "job": view,
+        "csrf_token": request.state.web_session.csrf_token,
+    }
+    if request.headers.get("HX-Request", "").lower() == "true":
+        return templates.TemplateResponse(
+            request=request,
+            name="fragments/process_policies_job_status.html",
+            context=template_context,
+            status_code=status_code,
+            headers={"Vary": "HX-Request"},
+        )
+    shell = build_shell_context(request, context)
+    shell.update({"page_title": "Extraction job", **template_context})
+    return templates.TemplateResponse(
+        request=request,
+        name="pages/process_policies_job.html",
+        context=shell,
+        status_code=status_code,
+        headers={"Vary": "HX-Request"},
+    )
+
+
 async def _read_upload_limited(
     upload: UploadFile,
     *,
@@ -360,6 +393,16 @@ async def process_policies_upload(
         )
 
     policy_type = requested_policy_type.strip() or None
+    if policy_type is not None and policy_type not in SUPPORTED_POLICY_TYPE_OVERRIDES:
+        raise ApplicationValidationError(
+            "Choose a supported policy type or use Auto-detect.",
+            field_errors=(
+                FieldError(
+                    "requested_policy_type",
+                    "Choose a supported policy type or use Auto-detect.",
+                ),
+            ),
+        )
     force_refresh_flag = force_refresh.strip().lower() in {"1", "true", "yes", "on"}
 
     succeeded_job_uuids: list[str] = []
@@ -422,20 +465,7 @@ def process_policies_job_page(
         ).detail(job_uuid)
     if detail is None:
         raise ResourceNotFoundError("Extraction job was not found.")
-    view = present_process_policies_job(detail)
-    if request.headers.get("HX-Request", "").lower() == "true":
-        return templates.TemplateResponse(
-            request=request,
-            name="fragments/process_policies_job_status.html",
-            context={"job": view},
-        )
-    shell = build_shell_context(request, context)
-    shell.update({"page_title": "Extraction job", "job": view})
-    return templates.TemplateResponse(
-        request=request,
-        name="pages/process_policies_job.html",
-        context=shell,
-    )
+    return _job_status_response(request, context, detail)
 
 
 @router.get("/policies/process/jobs/{job_uuid}/status", response_class=HTMLResponse)
@@ -454,7 +484,11 @@ def process_policies_job_status(
     return templates.TemplateResponse(
         request=request,
         name="fragments/process_policies_job_status.html",
-        context={"job": view},
+        context={
+            "job": view,
+            "csrf_token": request.state.web_session.csrf_token,
+        },
+        headers={"Vary": "HX-Request"},
     )
 
 
@@ -476,16 +510,43 @@ def process_policies_job_cancel(
 def process_policies_job_retry(
     job_uuid: str,
     request: Request,
+    idempotency_key: str = Form(...),
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
-    with request.app.state.runtime.unit_of_work() as uow:
-        created = request.app.state.runtime.extraction_jobs(
-            uow.session, actor=context.actor
-        ).retry_failed_job(job_uuid)
-        uow.commit()
+    try:
+        with request.app.state.runtime.unit_of_work() as uow:
+            created = request.app.state.runtime.extraction_jobs(
+                uow.session, actor=context.actor
+            ).retry_failed_job(job_uuid, idempotency_key=idempotency_key)
+            uow.commit()
+    except (ApplicationError, JobIdempotencyConflictError, ValueError) as exc:
+        with request.app.state.runtime.unit_of_work() as uow:
+            detail = request.app.state.runtime.extraction_jobs(
+                uow.session, actor=context.actor
+            ).detail(job_uuid)
+        if detail is None:
+            raise ResourceNotFoundError("Extraction job was not found.")
+        message = exc.detail if isinstance(exc, ApplicationError) else str(exc)
+        status_code = 409 if isinstance(exc, (JobIdempotencyConflictError,)) else 422
+        if isinstance(exc, ApplicationError) and exc.error_code.startswith(
+            ("operation.", "idempotency.", "resource.conflict")
+        ):
+            status_code = 409
+        return _job_status_response(
+            request,
+            context,
+            detail,
+            action_error=message,
+            status_code=status_code,
+        )
+
     new_job_uuid = str(created.snapshot.job_id)
-    request.app.state.runtime.dispatch_job(new_job_uuid)
-    return RedirectResponse(f"/policies/process/jobs/{new_job_uuid}", status_code=303)
+    if created.created:
+        request.app.state.runtime.dispatch_job(new_job_uuid)
+    location = f"/policies/process/jobs/{new_job_uuid}"
+    if request.headers.get("HX-Request", "").lower() == "true":
+        return Response(status_code=204, headers={"HX-Redirect": location})
+    return RedirectResponse(location, status_code=303)
 
 
 @router.get("/policies/process/jobs/{job_uuid}/review", response_class=HTMLResponse)

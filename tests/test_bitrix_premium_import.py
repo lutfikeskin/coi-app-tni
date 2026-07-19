@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from core.database import AuditEvent, ExternalPremiumSnapshot, Policy
+from core.history_model import PolicyHistory
 from core.premium_metadata import (
     PREMIUM_SOURCE_BITRIX,
     PREMIUM_SOURCE_EXTRACTION,
@@ -165,6 +166,14 @@ def test_apply_auto_matches_updates_only_premium_and_records_audit(mock_db_sessi
     ).one()
     assert event.object_id == str(policy.id)
     assert "premium" in event.metadata_json["changed_fields"]
+    history = mock_db_session.query(PolicyHistory).one()
+    assert history.source == "Bitrix_Premium_Import"
+    assert {change["field"] for change in history.changes} == {
+        "premium",
+        "premium_amount",
+        "premium_currency",
+        "premium_source",
+    }
 
 
 def test_apply_auto_matches_skips_extraction_sourced_premium(mock_db_session):
@@ -266,6 +275,39 @@ def test_apply_auto_matches_updates_bitrix_sourced_premium_on_resync(mock_db_ses
     assert policy.premium_amount == "150"
     assert policy.bitrix_premium == "$150.00"
     assert mock_db_session.query(ExternalPremiumSnapshot).count() == 1
+
+
+def test_same_bitrix_premium_does_not_create_policy_history(mock_db_session):
+    policy = Policy(
+        policy_number="BTX-SAME-1",
+        insured_name="Same Premium Insured",
+        premium="$100.00",
+        premium_source=PREMIUM_SOURCE_BITRIX,
+        premium_amount="100",
+        premium_currency="USD",
+        bitrix_deal_id="101",
+    )
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+    service = BitrixPremiumImportService(mock_db_session)
+    matches = service.preview(
+        [
+            BitrixPremiumRecord(
+                deal_id="101",
+                policy_number="BTX-SAME-1",
+                premium="$100.00",
+                premium_amount="100",
+                premium_currency="USD",
+            )
+        ]
+    )
+
+    result = service.apply_auto_matches(matches)
+
+    assert result.updated_count == 0
+    assert mock_db_session.query(PolicyHistory).count() == 0
+    snapshot = mock_db_session.query(ExternalPremiumSnapshot).one()
+    assert snapshot.applied_to_policy is False
 
 
 def test_should_apply_bitrix_premium_rules():

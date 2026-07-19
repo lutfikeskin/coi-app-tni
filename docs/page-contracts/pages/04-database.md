@@ -21,7 +21,7 @@ Search, inspect, export, and maintain policy/customer records. Entry is navigati
 - Customer search/filter (active/all/orphans), paging, customer identity updates, alternate entity management, and clear empty states.
 - Report selection, expiring-window choice, matching-policy export, size warning, generation, CSV/XLSX download, and export audit.
 - When report jobs are enabled: Expiring Policies (sync when within limits, or tracked job), Customer directory, Full policy database, and All matching search results background generation via tracked jobs (estimate → create job → status/cancel/retry → private artifact download). Search-results jobs require a non-empty server-owned search term in the job payload.
-- Edit details, coverages, vehicles, drivers, additional interests, and history timeline through one controlled flow.
+- Edit details, coverages, vehicles, drivers, additional interests, and history timeline through controlled routes. Additional Interests remains an authorized direct edit/review contract but is hidden from the default policy-detail presentation as of the 2026-07-17 product decision.
 
 ## Server-rendered UX improvements
 

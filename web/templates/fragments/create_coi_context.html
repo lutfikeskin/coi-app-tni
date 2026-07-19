@@ -12,5 +12,23 @@
     — {{ coi.policy.insured_name }} · {{ coi.policy.carrier_name }}
     <span class="status-badge {% if coi.policy.eligible %}status-active{% else %}status-expired{% endif %}">{{ coi.policy.status }}</span>
   </p>
+  <div class="coi-policy-drivers" aria-labelledby="create-coi-drivers-heading">
+    <div class="button-row">
+      <h4 id="create-coi-drivers-heading">Drivers</h4>
+      <span>{{ coi.policy.driver_count }}</span>
+    </div>
+    {% if coi.policy.drivers %}
+    <ul class="record-list">
+      {% for driver in coi.policy.drivers %}
+      <li>
+        <strong>{{ driver.full_name }}</strong>
+        <span>{{ driver.status_label }}{% if driver.license_label %} · {{ driver.license_label }}{% endif %}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="section-empty">No drivers recorded for this policy.</p>
+    {% endif %}
+  </div>
 </section>
 {% endif %}

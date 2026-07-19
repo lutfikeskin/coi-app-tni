@@ -1,0 +1,34 @@
+<div id="coi-holder-search-results" role="region" aria-live="polite" aria-label="Holder search results">
+  {% if picker.holders %}
+  <ul class="coi-combobox-options" role="listbox" aria-label="Holder library">
+    {% for holder in picker.holders %}
+    <li role="presentation" data-combobox-option-item>
+      <button
+        type="submit"
+        form="coi-holder-selection-form"
+        name="holder"
+        value="{{ holder.name }}"
+        role="option"
+        class="coi-combobox-option{% if holder.selected %} is-selected{% endif %}"
+        aria-selected="{{ 'true' if holder.selected else 'false' }}"
+        {% if picker.mode == 'bulk' and picker.selected_holder_count >= picker.max_bulk_holders and not holder.selected %}disabled{% endif %}
+      >
+        <strong>{{ holder.name }}</strong>
+        <span>{{ holder.address_summary }}</span>
+        {% if holder.email %}<span>{{ holder.email }}</span>{% endif %}
+        <small>{{ holder.select_label }}</small>
+      </button>
+    </li>
+    {% endfor %}
+  </ul>
+  {% if picker.holder_has_more %}
+  <p class="coi-combobox-empty">Showing {{ picker.holder_result_limit }} of {{ picker.holder_match_count }} matches. Refine your search.</p>
+  {% else %}
+  <p class="coi-combobox-empty">{{ picker.holder_match_count }} matching holder{% if picker.holder_match_count != 1 %}s{% endif %}.</p>
+  {% endif %}
+  {% elif picker.holder_search_query %}
+  <p class="coi-combobox-empty">No holders match “{{ picker.holder_search_query }}”.</p>
+  {% else %}
+  <p class="coi-combobox-empty">No holders are in the library yet. Add one below.</p>
+  {% endif %}
+</div>

@@ -1,84 +1,75 @@
-{% if coi.mode == 'bulk' %}
-<div class="coi-holder-library">
-  {% if coi.selected_holder_count %}
-  <p class="section-empty" role="status">Selected {{ coi.selected_holder_count }} holder{% if coi.selected_holder_count != 1 %}s{% endif %} for bulk generation.</p>
-  {% endif %}
-  {% if coi.holders %}
-  <ul class="lookup-results coi-holder-list" aria-label="Holder library">
-    {% for holder in coi.holders %}
-    <li class="{% if holder.selected %}is-selected{% endif %}">
-      <div>
-        <strong>{{ holder.name }}</strong>
-        <span>{{ holder.address_summary }}</span>
-        {% if holder.email %}<small>{{ holder.email }}</small>{% endif %}
-      </div>
-      <form method="post" action="{{ holder.select_action }}">
-        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-        <input type="hidden" name="holder" value="{{ holder.name }}">
-        {% for selected in coi.selected_holder_names %}
-        <input type="hidden" name="selected_holder" value="{{ selected }}">
-        {% endfor %}
-        {% if coi.selected_policy_id %}
-        <input type="hidden" name="policy_id" value="{{ coi.selected_policy_id }}">
-        {% endif %}
-        <input type="hidden" name="mode" value="{{ coi.mode }}">
-        <button type="submit" class="{% if holder.selected %}primary-button{% else %}secondary-button{% endif %}">
-          {{ holder.select_label }}
-        </button>
-      </form>
-    </li>
+<div class="coi-holder-picker">
+  <div id="coi-holder-search-state" hidden>
+    {% if coi.selected_policy_id %}<input type="hidden" name="policy_id" value="{{ coi.selected_policy_id }}">{% endif %}
+    <input type="hidden" name="mode" value="{{ coi.mode }}">
+    {% for selected in coi.selected_holder_names %}
+    <input type="hidden" name="selected_holder" value="{{ selected }}">
     {% endfor %}
-  </ul>
-  {% else %}
-  <p class="section-empty">No holders are in the library yet. Add one below.</p>
-  {% endif %}
-</div>
-{% else %}
-<div class="coi-holder-quickfill">
-  <label for="coi-holder-query">Quick fill from holder library</label>
-  <div class="coi-combobox" data-combobox data-combobox-filter>
-    <input
-      id="coi-holder-query"
-      type="text"
-      role="combobox"
-      aria-expanded="false"
-      aria-controls="coi-holder-options"
-      aria-autocomplete="list"
-      autocomplete="off"
-      data-combobox-input
-      value="{{ coi.selected_holder_name }}"
-      placeholder="{% if coi.holders %}Type to search holders…{% else %}No holders in the library yet{% endif %}"
-    >
-    <div id="coi-holder-options" class="coi-combobox-popup" data-combobox-list>
-      {% if coi.holders %}
-      <ul class="coi-combobox-options" role="listbox" aria-label="Holder library">
-        {% for holder in coi.holders %}
-        <li role="presentation" data-combobox-option-item>
-          <form method="post" action="{{ holder.select_action }}">
-            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-            <input type="hidden" name="holder" value="{{ holder.name }}">
-            {% if coi.selected_policy_id %}
-            <input type="hidden" name="policy_id" value="{{ coi.selected_policy_id }}">
-            {% endif %}
-            <input type="hidden" name="mode" value="{{ coi.mode }}">
-            <button type="submit" role="option" class="coi-combobox-option{% if holder.selected %} is-selected{% endif %}" aria-selected="{{ 'true' if holder.selected else 'false' }}">
-              <strong>{{ holder.name }}</strong>
-              {% if holder.address_summary %}<span>{{ holder.address_summary }}</span>{% endif %}
-            </button>
-          </form>
+  </div>
+
+  <form id="coi-holder-selection-form" method="post" action="{{ coi.select_holder_action }}">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    {% if coi.selected_policy_id %}<input type="hidden" name="policy_id" value="{{ coi.selected_policy_id }}">{% endif %}
+    <input type="hidden" name="mode" value="{{ coi.mode }}">
+    {% for selected in coi.selected_holder_names %}
+    <input type="hidden" name="selected_holder" value="{{ selected }}">
+    {% endfor %}
+
+    {% if coi.mode == 'bulk' %}
+    <div class="coi-selected-holders" aria-labelledby="coi-selected-holders-heading">
+      <div class="button-row">
+        <strong id="coi-selected-holders-heading">Selected holders</strong>
+        <span role="status">Selected {{ coi.selected_holder_count }} holder{% if coi.selected_holder_count != 1 %}s{% endif %} for bulk generation · {{ coi.selected_holder_count }} of {{ coi.max_bulk_holders }}</span>
+      </div>
+      {% if coi.selected_holder_names %}
+      <ul aria-label="Selected certificate holders">
+        {% for selected in coi.selected_holder_names %}
+        <li>
+          <span>{{ selected }}</span>
+          <button type="submit" name="holder" value="{{ selected }}" class="coi-reset-link" aria-label="Remove {{ selected }}">Remove</button>
         </li>
         {% endfor %}
       </ul>
-      <p class="coi-combobox-empty" data-combobox-empty hidden>No holders match.</p>
       {% else %}
-      <p class="coi-combobox-empty">No holders are in the library yet. Add one below.</p>
+      <p class="section-empty">No holders selected. Search below to build the batch.</p>
       {% endif %}
+      {% if coi.selected_holder_count >= coi.max_bulk_holders %}
+      <p class="form-notice notice-warning" role="status">The bulk limit is {{ coi.max_bulk_holders }} holders. Remove one before adding another.</p>
+      {% endif %}
+    </div>
+    {% endif %}
+  </form>
+
+  <div class="coi-holder-quickfill">
+    <label for="coi-holder-query">{% if coi.mode == 'bulk' %}Search holder library{% else %}Quick fill from holder library{% endif %}</label>
+    <div class="coi-combobox" data-combobox>
+      <input
+        id="coi-holder-query"
+        name="query"
+        type="search"
+        role="combobox"
+        aria-expanded="false"
+        aria-controls="coi-holder-options"
+        aria-autocomplete="list"
+        autocomplete="off"
+        data-combobox-input
+        value="{{ coi.holder_search_query }}"
+        placeholder="Type a holder name, address, or email…"
+        hx-get="{{ coi.holder_search_action }}"
+        hx-trigger="input changed delay:300ms, focus"
+        hx-target="#coi-holder-search-results"
+        hx-swap="outerHTML"
+        hx-include="#coi-holder-search-state"
+        hx-sync="this:replace"
+      >
+      <div id="coi-holder-options" class="coi-combobox-popup" data-combobox-list>
+        {% with picker=coi %}{% include "fragments/create_coi_holder_results.html" %}{% endwith %}
+      </div>
     </div>
   </div>
 </div>
-{% endif %}
 
-<details class="add-holder-details"{% if not coi.holders %} open{% endif %}>
+<details class="add-holder-details"{% if not coi.holders and not coi.holder_search_query %} open{% endif %}>
   <summary>Add new holder</summary>
   <form method="post" action="{{ coi.add_holder_action }}" class="coi-add-holder-form">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">

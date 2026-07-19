@@ -213,7 +213,7 @@
   });
 
   // Searchable comboboxes (Create COI policy + holder pickers). The popup lists
-  // server-rendered option forms; this only toggles visibility, filters
+  // server-rendered option controls; this only toggles visibility, filters
   // locally when data-combobox-filter is set, and adds keyboard navigation.
   const comboboxFor = (element) => element?.closest?.('[data-combobox]') || null;
 
@@ -239,8 +239,13 @@
 
   const comboboxOptionButtons = (combobox) =>
     [...combobox.querySelectorAll('.coi-combobox-option')].filter(
-      (button) => !button.closest('[data-combobox-option-item]')?.hidden,
+      (button) => !button.closest('[data-combobox-option-item]')?.hidden && !button.disabled,
     );
+
+  const submitComboboxOption = (button) => {
+    const form = button?.form || button?.closest?.('form');
+    if (form) form.requestSubmit(button);
+  };
 
   document.body.addEventListener('focusin', (event) => {
     const combobox = comboboxFor(event.target);
@@ -293,7 +298,7 @@
       }
     } else if (event.key === 'Enter' && event.target.hasAttribute?.('data-combobox-input')) {
       event.preventDefault();
-      options[0].closest('form')?.requestSubmit();
+      submitComboboxOption(options[0]);
     }
   });
 

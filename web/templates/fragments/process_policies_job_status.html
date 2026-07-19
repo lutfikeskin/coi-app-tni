@@ -16,19 +16,45 @@
     <div><dt>Filename</dt><dd>{{ job.filename }}</dd></div>
     <div><dt>Attempts</dt><dd>{{ job.attempt_count }}</dd></div>
     <div><dt>Status</dt><dd>{{ job.status_label }}</dd></div>
+    {% if job.finished_at != "—" %}<div><dt>Finished</dt><dd>{{ job.finished_at }}</dd></div>{% endif %}
   </dl>
+  {% if job.action_error %}
+  <p class="form-notice notice-error" role="alert">{{ job.action_error }}</p>
+  {% endif %}
   {% if job.poll %}
   <p role="status">Extraction is in progress. This status survives page refreshes.</p>
-  {% elif job.review_href or job.run_href %}
+  {% elif job.status == "failed" %}
+  <p class="form-notice notice-error" role="alert">{{ job.error_message or "The document could not be extracted." }}</p>
+  {% if job.can_retry %}
+  <form method="post" action="{{ job.retry_href }}" hx-post="{{ job.retry_href }}" hx-target="#process-policies-job-status" hx-swap="outerHTML">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="idempotency_key" value="{{ job.retry_idempotency_key }}">
+    <button type="submit" class="row-action">Retry extraction</button>
+  </form>
+  {% elif job.retry_unavailable_reason %}
+  <p class="form-notice" role="status">{{ job.retry_unavailable_reason }}</p>
+  {% endif %}
+  {% if job.run_href %}<p><a href="{{ job.run_href }}">Open ExtractionRun detail</a></p>{% endif %}
+  {% elif job.status == "cancelled" %}
+  <p class="form-notice" role="status">{{ job.error_message or "This extraction job was cancelled." }}</p>
+  {% if job.can_retry %}
+  <form method="post" action="{{ job.retry_href }}" hx-post="{{ job.retry_href }}" hx-target="#process-policies-job-status" hx-swap="outerHTML">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="idempotency_key" value="{{ job.retry_idempotency_key }}">
+    <button type="submit" class="row-action">Retry extraction</button>
+  </form>
+  {% elif job.retry_unavailable_reason %}
+  <p class="form-notice" role="status">{{ job.retry_unavailable_reason }}</p>
+  {% endif %}
+  {% elif job.review_href %}
+  <p role="status">Extraction finished and is ready for review.</p>
+  <p><a class="row-action" href="{{ job.review_href }}">Open extraction review</a></p>
+  {% if job.run_href %}<p><a href="{{ job.run_href }}">Open ExtractionRun detail</a></p>{% endif %}
+  {% elif job.status == "succeeded" %}
   <p role="status">Extraction finished.</p>
-  {% if job.review_href %}
-  <p><a href="{{ job.review_href }}">Open extraction review</a></p>
-  {% endif %}
-  {% if job.run_href %}
-  <p><a href="{{ job.run_href }}">Open ExtractionRun detail</a></p>
-  {% endif %}
+  {% if job.run_href %}<p><a href="{{ job.run_href }}">Open ExtractionRun detail</a></p>{% endif %}
   {% elif job.error_message %}
   <p class="form-notice notice-error" role="alert">{{ job.error_message }}</p>
   {% endif %}
-  <p class="section-empty">{{ job.note }}</p>
+  <p class="section-empty">{{ job.note }} <a href="{{ job.back_href }}">Back to Recent uploads</a>.</p>
 </section>

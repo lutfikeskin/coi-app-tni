@@ -216,6 +216,9 @@ class PolicyHistoryEntryView:
     event_type: str
     version_label: str
     changes: tuple[PolicyHistoryChangeView, ...]
+    compact: bool = False
+    summary: str = ""
+    details_label: str = ""
 
 
 @dataclass(frozen=True)
@@ -798,23 +801,47 @@ def present_policy_history(
     *,
     policy_id: int,
 ) -> PolicyHistoryView:
-    entries = tuple(
-        PolicyHistoryEntryView(
-            timestamp=item.timestamp.strftime("%b %d, %Y · %I:%M %p"),
-            source=(item.source or "Unknown source").replace("_", " ").title(),
-            event_type=item.event_type.replace("_", " ").title(),
-            version_label=f"History version {item.policy_version}",
-            changes=tuple(
-                PolicyHistoryChangeView(
-                    field=change.field.replace("_", " ").title(),
-                    old_value=_history_value(change.old_value),
-                    new_value=_history_value(change.new_value),
-                )
-                for change in item.changes
-            ),
+    rendered_entries: list[PolicyHistoryEntryView] = []
+    for item in result.items:
+        compact = item.display_kind == "bitrix_premium_sync"
+        changes = tuple(
+            PolicyHistoryChangeView(
+                field=change.field.replace("_", " ").title(),
+                old_value=_history_value(change.old_value),
+                new_value=_history_value(change.new_value),
+            )
+            for change in item.changes
         )
-        for item in result.items
-    )
+        rendered_entries.append(
+            PolicyHistoryEntryView(
+                timestamp=item.timestamp.strftime("%b %d, %Y · %I:%M %p"),
+                source=(
+                    "Bitrix"
+                    if compact
+                    else (item.source or "Unknown source").replace("_", " ").title()
+                ),
+                event_type=(
+                    "Bitrix Premium synchronized"
+                    if compact
+                    else item.event_type.replace("_", " ").title()
+                ),
+                version_label=f"History version {item.policy_version}",
+                changes=changes,
+                compact=compact,
+                summary=(
+                    "Premium data synchronized successfully."
+                    if compact
+                    else ""
+                ),
+                details_label=(
+                    f"View {len(changes)} premium field change"
+                    f"{'s' if len(changes) != 1 else ''}"
+                    if compact
+                    else ""
+                ),
+            )
+        )
+    entries = tuple(rendered_entries)
     base = f"/database/policies/{policy_id}/history"
     return PolicyHistoryView(
         entries=entries,

@@ -6,11 +6,11 @@ Continue the FastAPI/Jinja/HTMX migration from the active living ExecPlan, first
 
 ## Repository state
 
-- Branch: `feat/htmx-jinja-migration` (tracks `origin/feat/htmx-jinja-migration`; up to date with origin as of 2026-07-15 daily sync)
+- Branch: `feat/htmx-jinja-migration` (tracks `origin/feat/htmx-jinja-migration`; 1 commit ahead of origin as of 2026-07-19 daily sync — `91cc349` unpushed; large UX-remediation working tree still uncommitted)
 - Production branch: `main`
 - Production Streamlit deployment remains unchanged.
 - Migration branch is ~39 commits ahead of `origin/main`. Do not merge or push this migration work to `main` or repoint production deployment.
-- Active execution record: `docs/execplans/htmx_jinja_migration.md`
+- Active execution records: `docs/execplans/htmx_jinja_migration.md`, `docs/execplans/ux_local_testing_remediation_2026-07-17.md` (UX findings remediation; largely complete, still uncommitted)
 
 ## Completed before this session resumed
 
@@ -248,8 +248,8 @@ After durable delivery/storage infrastructure is verified:
 
 1. ~~Tracked report job types for unbounded exports~~ — done 2026-07-15 when report jobs are enabled (customer-directory, full policy database, all-search-results). Live MinIO/Postgres soak and production async enablement remain open.
 2. ~~Wave 2 customer identity + Bitrix web~~ — done 2026-07-15 (`customers.version` + IdentityService forms; Bitrix Inc 1–2 sync/preview/export/apply). Durable Bitrix preview ids / large-preview pagination remain deferred; Streamlit identity still ORM-in-view.
-3. **Wave 3 remaining** — relationships/endorsement/manual entry, PDF.js, multi-file batch, extraction job cancel/retry (Inc 1–7 already landed upload/job/review/save/drafts).
-4. **Wave 4 remaining** — coverage/vehicle/operations editors, Gmail prepare/confirm (Inc 1–3 already landed policy/holder shell + single-PDF + bulk ZIP Job artifacts).
+3. **Wave 3 remaining** — relationships/endorsement/manual entry, review-workbench PDF.js split view, multi-file batch (Inc 1–7 already landed upload/job/review/save/drafts; failed-job recovery / replay-safe retry / constrained policy-type selector landed uncommitted 2026-07-17). Corresponds to parity-plan Phases D–F.
+4. ~~Wave 4 remaining~~ — code-complete 2026-07-16 (`91cc349`): coverage/vehicle/operations editors, editable insured/holders, live preview + optional PDF.js, Custom GL, and Gmail single/bulk prepare-confirm-reconcile all landed. Cutover evidence (flags, browser/accessibility, operator parity, rollback) remains open.
 5. Implement Wave 5 backup/restore, administration, retention, integration operations, cutover evidence, and eventual Streamlit retirement.
 
 ## Resume checklist
@@ -326,10 +326,13 @@ Keep `Progress`, `Surprises & Discoveries`, `Decision Log`, and verification evi
 3. **Milestone 3 production gates** — live MinIO/Postgres soak via `scripts/soak_job_infra.py` (blocked without Docker); production async enablement remains flag-gated.
 4. ~~**Milestone 4 customer identity**~~ — design + `customers.version` + IdentityService commands + conflict-safe web forms done 2026-07-15; Streamlit still ORM-in-view.
 5. ~~**Bitrix web**~~ — Increments 1–2 (sync, preview, export, confirm-apply) done 2026-07-15; durable preview ids / large-preview pagination deferred.
-6. **Wave 3 remaining** — relationships/endorsement/manual entry, PDF.js, multi-file batch, extraction job cancel/retry; security follow-up (login throttle, OIDC fail-closed, HTTP IDOR, disposition race).
-7. **Wave 4 remaining** — coverage/vehicle/operations editors, Gmail prepare/confirm (Inc 1–3: shell + single PDF + bulk ZIP); pick by staff priority.
-8. **Browser/accessibility verification** — blocked by unavailable Playwright Chrome; revisit when harness is available.
-9. **Wave 5** — Administration, backup/restore, retention, production cutover.
+6. **Wave 3 remaining (parity-plan Phases D–F)** — multi-file upload/queue, review-workbench PDF.js split view with evidence page-jump, confidence badges, matching/diff UI, relationships/endorsement/manual entry; security follow-up (login throttle, OIDC fail-closed, HTTP IDOR, disposition race). Failed-job recovery / replay-safe retry / policy-type selector are implemented in the uncommitted 2026-07-17 UX remediation tree.
+7. ~~**Wave 4 remaining**~~ — done 2026-07-16 (`91cc349`): coverage/ops/vehicle editors, Custom GL, editable insured/holders, live preview + optional PDF.js, Gmail single/bulk prepare-confirm-reconcile. UX polish (holder search, drivers, selected-policy rail) is in the uncommitted 2026-07-17 tree.
+8. ~~**Browser/accessibility verification blocked**~~ — unblocked 2026-07-16: Playwright E2E suite landed under `tests/e2e/` (msedge/chromium per `docs/TESTING.md`); UX remediation added viewport/zoom + holder-keyboard checks (reported 26 passed in that session).
+9. **Commit + push UX remediation working tree** — ~46 modified + 5 untracked files (code, tests, UX report/ExecPlan, page-contract notes). Do not commit `.claude/settings.local.json` or `docs/Reports/*` audit scratch unless intentionally retained.
+10. **Push `91cc349`** — the branch is still 1 commit ahead of origin (can combine with step 9).
+11. **Fix PDF preview vs CSP contradiction** — `object-src 'none'` in `web/middleware/security.py` blocks the documented `<object>` PDF fallback, and the inline `PDFJS_WORKER_SRC` script in `web/templates/shell/base.html` violates the no-`unsafe-inline` CSP. Verify in a browser and reconcile code + `docs/SECURITY.md`.
+12. **Wave 5** — Administration, backup/restore, retention, production cutover.
 
 ---
 
@@ -1055,3 +1058,88 @@ Two read-only explore subagents re-checked docs vs code and handoff freshness af
 ### Next
 1. Wave 4 Increment 7: Gmail prepare/confirm (single PDF first) — or security follow-up pack.
 2. Compose soak when Docker is available.
+
+---
+
+## 2026-07-16 — daily sync (heavy)
+
+**Branch:** `feat/htmx-jinja-migration` — 1 commit ahead of origin (`91cc349` unpushed)
+**Mode:** heavy — triggered by: 131 distinct files in `91cc349` (gate ≥ 25), 6+ blast-radius domains (gate ≥ 3); user-forced heavy
+
+**Commits today:**
+
+- `1a06b6d` — Soft-elevate web shell and auth panels for Streamlit-open styling (`shell.css`, `auth.css` only).
+- `91cc349` — Complete COI workflows and PolicyParse styling (+14,701/−1,048 across 131 files).
+
+**Grouped changes:**
+
+- **COI web (parity-plan Phases A–C complete)** — Streamlit form parity on `/coi/create`: editable insured/holder fields, holder library quick-fill/add, Comp/Coll deductibles, reactive `coi_type` defaults, coverage "not extracted" warnings; debounced live PDF preview with sticky deliver panel; Gmail single/bulk prepare-confirm-reconcile (`core/application/coi_gmail_drafts.py`, reusing `COIEmailOperation` idempotency). Customer-first search and COI History deliberately dropped for Streamlit parity.
+- **Extraction review/jobs** — extended `extraction_jobs.py`, `extraction_review.py`, new `dto/extraction_review.py`; process-policies review fragment reworked; manual-entry page added. No pipeline, canonicalization, cache-version, or `modules/extraction/` changes.
+- **Web platform** — `web/pdfjs.py` + optional locally vendored PDF.js (progressive enhancement; `<object>` fallback baseline); `web/middleware/security.py` CSRF/origin handling; `web/settings.py`; ~275 new lines in `app.js` (PDF.js bootstrap, page-jump, upload helpers).
+- **Tests** — new Playwright E2E scaffold `tests/e2e/` (auth, shell/nav, dashboard, database, COI, process policies, admin, accessibility via `axe-playwright-python`); new `test_web_coi_gmail.py`, `test_coi_coverage_overrides.py`, `test_coi_vehicle_description.py`, `test_documentation_contracts.py`; large extensions to `test_web_coi.py` (+938) and `test_web_process_policies.py` (+356); `requirements-dev.txt` added.
+- **Docs (in-commit)** — AGENTS/CLAUDE slimmed and restructured (now enforced aligned by `test_documentation_contracts.py`); new `docs/CHANGE_IMPACT.md` and `docs/TESTING.md`; two new ExecPlans (`streamlit_parity_web_workflows_2026-07.md`, agent-guide IA); page contracts touched.
+- **PolicyParse prototype** — `assets/PolicyParse/**` standalone React/Babel design reference plus screenshots; no runtime references from `core/` or `web/`. `core/application/palette.txt` is an unreferenced color scratch file (candidate for relocation/removal).
+- **Schema/scripts** — none. No Alembic, backfill, or `scripts/` changes; no deploy-order update required.
+
+**Blast-radius coverage:**
+
+| Domain | Docs updated | Docs deferred |
+|--------|-------------|---------------|
+| COI web / Gmail | `TODO.md` §8 Wave 4 `[x]` (code-complete), `FRONTEND_STRATEGY.md` Wave 4, PC-05 progress note, parity ExecPlan Outcomes + superseded-phase annotations, handoff ✓ | PC-05 stays Approved (not Implemented) pending cutover evidence |
+| Tests/tooling | `TESTING.md` FastAPI-COI row + dev-extras prerequisite, `CHANGE_IMPACT.md` COI/template rows ✓ | — |
+| PDF.js / security | `RUNBOOK_WEB.md` vendoring/verification subsection ✓ | `SECURITY.md` final CSP/PDF design — blocked on resolving the CSP contradiction (open next step 10) |
+| Extraction review | — (no pipeline/cache change; ExecPlan already current) | `EXTRACTION.md` untouched by design |
+| Agent guides | AGENTS/CLAUDE already restructured in-commit; verified aligned + branch correct ✓ | — |
+
+**Risk flags:**
+
+- CSP contradiction: `object-src 'none'` blocks the documented `<object>` PDF fallback, and the inline `PDFJS_WORKER_SRC` script violates the no-`unsafe-inline` policy — needs browser verification and reconciliation (open next step 10).
+- `91cc349` is unpushed; push state must be refreshed after push.
+- No extraction `cache_version` / golden obligations today.
+- PolicyParse assets and `palette.txt` must stay out of the runtime path.
+
+**Docs updated this sync:** `docs/TODO.md` (Wave 4 code-complete), `docs/FRONTEND_STRATEGY.md` (Wave 4 status), `docs/page-contracts/pages/05-create-coi.md` (progress note), `docs/execplans/streamlit_parity_web_workflows_2026-07.md` (phase A–C completion markers, Outcomes & Retrospective, superseded prose annotations), `docs/TESTING.md`, `docs/CHANGE_IMPACT.md`, `docs/RUNBOOK_WEB.md` (PDF.js vendoring), this handoff (repository state, later-migration sequence, open next steps, this section).
+
+**Verification:** `.\.venv\Scripts\python.exe -m pytest tests/ -q --ignore=tests/test_accuracy.py --ignore=tests/e2e` — exit 0 — 861 passed, 8 skipped. Documentation contracts: `tests/test_documentation_contracts.py` — exit 0 — 4 passed. Browser E2E (`tests/e2e/`) not run this sync.
+
+**In progress (uncommitted) as of that sync:** Jul 16 doc-sync edits were still uncommitted. By 2026-07-19 those edits remain mixed with a large UX-remediation working tree — see the 2026-07-19 daily sync section below (do not treat “settings.local only” as current).
+
+---
+
+## 2026-07-19 — daily sync (heavy, late-mode)
+
+**Branch:** `feat/htmx-jinja-migration` — 1 commit ahead of origin (`91cc349` unpushed)
+**Mode:** heavy — triggered by: ≥25 distinct files in recent+uncommitted union (164), ≥3 blast-radius domains; late-mode scope = most recent commits + uncommitted tree (no Jul 19 commits)
+**Agents:** four parallel explore/shell helpers for COI, Process Policies, UX/reports, and grouped inventory
+
+**Grouped changes (uncommitted since 2026-07-16 sync):**
+
+- **Process Policies / extraction jobs** — failed-job status hierarchy; replay-safe retry `idempotency_key`; constrained policy-type selector; terminal `extraction_api_key_missing`; FastAPI `WebSettings`→`RuntimeSettings` Gemini key bridge (`web/app.py`, `web/settings.py`); audit `error_code` allowlist.
+- **Create COI UX** — selected-policy rail inset; bounded 10-result HTMX holder search (`search_holders`, `create_coi_holder_results.html`); authoritative `DriverSummary` list/empty state.
+- **Database presentation** — Bitrix premium-only history compaction; Additional Interests hidden from default policy detail (direct edit route preserved).
+- **Tests** — focused unit/web/E2E expansions for the above; rate-limiter hardening for Py 3.14 + Playwright.
+- **Docs already in tree** — UX report + remediation ExecPlan (untracked); PC-03/04/05 notes; RUNBOOK provider-key section; ExecPlan README index row.
+
+**Blast-radius coverage:**
+
+| Domain | Docs updated | Docs deferred |
+|--------|-------------|---------------|
+| Process Policies retry / key bridge | handoff, TODO §8 Wave 3, FRONTEND_STRATEGY Wave 3, `htmx_jinja_migration.md` Progress, CHANGE_IMPACT, TESTING, RUNBOOK (prior) ✓ | EXTRACTION.md (no pipeline/cache change) |
+| Create COI holder/drivers/layout | handoff, TODO §8 Wave 4, FRONTEND_STRATEGY Wave 4, PC-05 (prior), CHANGE_IMPACT ✓ | PC-05 stays Approved pending cutover |
+| Bitrix history / interests hide | PC-04 (prior), CHANGE_IMPACT policy-query row ✓ | DATABASE.md `display_kind` prose |
+| UX ExecPlan / report | Progress checkbox fixed; README already indexed ✓ | Move ExecPlan to `completed/` after commit |
+| Point-in-time audits | — | `docs/Reports/*` left untracked unless intentionally retained |
+
+**Risk flags:**
+
+- Entire UX remediation tree is still **uncommitted**; Jul 16 doc-sync edits are mixed in the same dirty tree.
+- `91cc349` still unpushed.
+- CSP vs PDF `<object>` / inline worker-src contradiction still open.
+- No Alembic/backfill; no extraction `cache_version` / golden obligation.
+- Celery workers still need their own `GEMINI_API_KEY` (documented in RUNBOOK).
+
+**Docs updated this sync:** handoff (repository state, later-migration Wave 3, Open next steps, this section); `docs/TODO.md`; `docs/FRONTEND_STRATEGY.md`; `docs/CHANGE_IMPACT.md`; `docs/TESTING.md`; `docs/execplans/htmx_jinja_migration.md`; `docs/execplans/ux_local_testing_remediation_2026-07-17.md` Progress checkbox.
+
+**Verification:** `.\.venv\Scripts\python.exe -m pytest tests/test_documentation_contracts.py tests/test_web_app.py tests/test_extraction_jobs.py tests/test_audit.py tests/test_policy_history_query.py tests/test_web_coi.py tests/test_coi_holders.py tests/test_web_process_policies.py -q --disable-warnings` — exit 0 — 119 passed. Full deterministic suite last recorded in UX ExecPlan as 903 passed / 8 skipped (2026-07-17); re-run before commit if the tree drifts further.
+
+**In progress (uncommitted):** UX remediation code/tests/docs (~46 modified + UX report/ExecPlan + holder-results template). Local-only: `.claude/settings.local.json`. Optional scratch: `docs/Reports/Extraction Audit.md`, `docs/Reports/Migration Audit.md` — do not treat as living policy.

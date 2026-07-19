@@ -10,6 +10,7 @@ from pypdf import PdfWriter
 
 from core.application.artifact_storage import InMemoryArtifactStore
 from core.application.extraction_jobs import ExtractionJobExecutor, ExtractionJobService
+from core.application.job_operations import JobOperationsService
 from core.application.malware_scan import AllowAllMalwareScanner
 from core.application.web_sessions import WebSessionService
 from core.audit import AuditActor
@@ -34,6 +35,9 @@ def _settings(**overrides) -> WebSettings:
         "environment": "development",
         "public_origin": "http://testserver",
         "allowed_hosts": ("testserver",),
+        # The runtime takes the provider key from WebSettings, not the process
+        # environment, so inline-executor tests must supply it here.
+        "gemini_api_key": "test-key",
     }
     values.update(overrides)
     return WebSettings(**values)
@@ -143,6 +147,40 @@ def test_operator_empty_process_policies_list(monkeypatch, tmp_path):
     assert "Durable web upload is disabled" in response.text
     for marker in FORBIDDEN_PAYLOAD_MARKERS:
         assert marker not in response.text
+
+
+def test_upload_policy_type_is_constrained_and_validated(monkeypatch, tmp_path):
+    db_path = tmp_path / "process-policy-type.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    session = _session(init_db(str(db_path)), role="user", email="operator@example.com")
+
+    settings = _settings(extraction_jobs_inline_enabled=True)
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get("/policies/process")
+        assert page.status_code == 200
+        assert 'name="requested_policy_type"' in page.text
+        assert "Auto-detect (recommended)" in page.text
+        assert 'value="commercial_auto" selected' in page.text
+        assert "it does not add facts that are absent from the PDF" in page.text
+        assert 'type="text" name="requested_policy_type"' not in page.text
+
+        _, idempotency_key = _csrf_and_idempotency(page.text)
+        assert idempotency_key
+        response = client.post(
+            "/policies/process/uploads",
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": idempotency_key,
+                "requested_policy_type": "arbitrary_policy_semantics",
+            },
+            files={"file": ("x.pdf", _blank_pdf(), "application/pdf")},
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+
+    assert response.status_code == 400
+    assert response.json()["error_code"] == "validation.failed"
+    assert response.json()["field_errors"][0]["field"] == "requested_policy_type"
 
 
 def test_upload_when_flag_disabled_is_not_found(monkeypatch, tmp_path):
@@ -1144,9 +1182,15 @@ def test_queue_retry_creates_new_job_from_failed_upload(monkeypatch, tmp_path):
         assert "retry-me.pdf" in page.text
         assert "Failed" in page.text
 
+        job_page = client.get(f"/policies/process/jobs/{job_uuid}")
+        _, retry_key = _csrf_and_idempotency(job_page.text)
+        assert retry_key
         retry = client.post(
             f"/policies/process/jobs/{job_uuid}/retry",
-            data={"_csrf": session.csrf_token},
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": retry_key,
+            },
             headers={"X-CSRF-Token": session.csrf_token},
             follow_redirects=False,
         )
@@ -1157,6 +1201,123 @@ def test_queue_retry_creates_new_job_from_failed_upload(monkeypatch, tmp_path):
 
         new_status = client.get(new_location)
         assert new_status.status_code == 200
+
+
+def test_failed_job_with_extraction_run_still_shows_failure(monkeypatch, tmp_path):
+    db_path = tmp_path / "process-failed-linked-run.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    session = _session(init_db(str(db_path)), role="user", email="operator@example.com")
+    pdf = _blank_pdf()
+    sha = hashlib.sha256(pdf).hexdigest()
+
+    settings = _settings(extraction_jobs_inline_enabled=True)
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        runtime = client.app.state.runtime
+        with UnitOfWork(runtime.engine) as uow:
+            user = uow.session.query(AppUser).filter_by(email="operator@example.com").one()
+            actor = AuditActor(user_id=int(user.id), email=user.email, role=user.role)
+            created = ExtractionJobService(
+                uow.session, runtime.artifact_store(), actor=actor
+            ).create_process_pdf_job(
+                content=pdf,
+                filename="failed-memo.pdf",
+                content_type="application/pdf",
+                sha256=sha,
+                idempotency_key="linked-failure",
+            )
+            uow.commit()
+            job_uuid = str(created.snapshot.job_id)
+
+        def _failed_with_run(content, api_key, **kwargs):
+            run = ExtractionRun(
+                correlation_id=kwargs["correlation_id"],
+                document_sha256=sha,
+                status="failed",
+                started_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                error_class="provider_error",
+                steps_json=[],
+            )
+            kwargs["session"].add(run)
+            kwargs["session"].flush()
+            return {}, {"source": "test"}, "provider failed"
+
+        executor = ExtractionJobExecutor(
+            runtime.engine,
+            runtime.artifact_store(),
+            malware_scanner=AllowAllMalwareScanner(),
+            api_key="test-key",
+            process_pdf=_failed_with_run,
+        )
+        assert executor.execute(job_uuid) is False
+
+        response = client.get(f"/policies/process/jobs/{job_uuid}")
+        assert response.status_code == 200
+        assert "The document could not be extracted." in response.text
+        assert "Retry extraction" in response.text
+        assert "Open ExtractionRun detail" in response.text
+        assert "Extraction finished." not in response.text
+
+
+def test_retry_unavailable_renders_nonempty_htmx_guidance(monkeypatch, tmp_path):
+    db_path = tmp_path / "process-retry-unavailable.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    session = _session(init_db(str(db_path)), role="user", email="operator@example.com")
+    pdf = _blank_pdf()
+    sha = hashlib.sha256(pdf).hexdigest()
+
+    settings = _settings(extraction_jobs_inline_enabled=True)
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        runtime = client.app.state.runtime
+        with UnitOfWork(runtime.engine) as uow:
+            user = uow.session.query(AppUser).filter_by(email="operator@example.com").one()
+            actor = AuditActor(user_id=int(user.id), email=user.email, role=user.role)
+            created = ExtractionJobService(
+                uow.session, runtime.artifact_store(), actor=actor
+            ).create_process_pdf_job(
+                content=pdf,
+                filename="missing-source.pdf",
+                content_type="application/pdf",
+                sha256=sha,
+                idempotency_key="missing-source",
+            )
+            uow.commit()
+            job_uuid = str(created.snapshot.job_id)
+
+        executor = ExtractionJobExecutor(
+            runtime.engine,
+            runtime.artifact_store(),
+            malware_scanner=AllowAllMalwareScanner(),
+            api_key="test-key",
+            process_pdf=lambda content, api_key, **kwargs: ({}, {}, "boom"),
+        )
+        assert executor.execute(job_uuid) is False
+        with UnitOfWork(runtime.engine) as uow:
+            job = JobOperationsService(uow.session).get(job_uuid)
+            source = JobOperationsService(uow.session).source_artifact_for_job(job)
+            assert source is not None
+            runtime.artifact_store().delete(source.storage_key)
+
+        page = client.get(f"/policies/process/jobs/{job_uuid}")
+        assert "could not be read for retry" in page.text
+        assert "Retry extraction" not in page.text
+
+        retry = client.post(
+            f"/policies/process/jobs/{job_uuid}/retry",
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": "missing-source-retry",
+            },
+            headers={
+                "X-CSRF-Token": session.csrf_token,
+                "HX-Request": "true",
+            },
+        )
+        assert retry.status_code == 409
+        assert 'id="process-policies-job-status"' in retry.text
+        assert "could not be read for retry" in retry.text
 
 
 def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):

@@ -45,6 +45,7 @@
             {% if row.can_retry %}
             <form method="post" action="{{ row.retry_href }}">
               <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <input type="hidden" name="idempotency_key" value="{{ row.retry_idempotency_key }}">
               <button type="submit" class="row-action">Retry</button>
             </form>
             {% endif %}

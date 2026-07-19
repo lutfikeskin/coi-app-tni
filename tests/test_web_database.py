@@ -1509,6 +1509,7 @@ def test_interest_collection_editor_updates_interests_without_clearing_other_dat
     }
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
+        detail = client.get(f"/database/policies/{policy_id}")
         editor = client.get(
             f"/database/policies/{policy_id}/interests/edit", headers={"HX-Request": "true"}
         )
@@ -1517,6 +1518,9 @@ def test_interest_collection_editor_updates_interests_without_clearing_other_dat
             headers={"HX-Request": "true", "X-CSRF-Token": session.csrf_token},
         )
 
+    assert detail.status_code == 200
+    assert 'id="policy-interests"' not in detail.text
+    assert "Additional interests" not in detail.text
     assert editor.status_code == 200
     assert 'name="interests.0.name"' in editor.text
     assert response.status_code == 200
@@ -1704,6 +1708,43 @@ def test_policy_history_is_paginated_safe_and_htmx_addressable(monkeypatch, tmp_
     assert 'hx-target="#policy-history"' in fragment.text
     assert missing.status_code == 404
     assert missing.json()["error_code"] == "policy.not_found"
+
+
+def test_bitrix_premium_history_is_compact_but_inspectable(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-bitrix-history.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=2)
+    with UnitOfWork(engine) as uow:
+        policy_id = int(uow.session.query(Policy).filter_by(policy_number="TNI-0002").one().id)
+        uow.session.add(
+            PolicyHistory(
+                policy_id=policy_id,
+                timestamp=datetime.utcnow(),
+                source="Bitrix_Premium_Import",
+                event_type="BITRIX_PREMIUM_IMPORT",
+                policy_version=2,
+                changes=[
+                    {"field": "premium", "old_value": "$100.00", "new_value": "$125.00"},
+                    {"field": "premium_amount", "old_value": "100", "new_value": "125"},
+                    {"field": "premium_currency", "old_value": "USD", "new_value": "USD"},
+                    {"field": "premium_source", "old_value": None, "new_value": "bitrix"},
+                ],
+            )
+        )
+        uow.commit()
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        detail = client.get(f"/database/policies/{policy_id}")
+
+    assert detail.status_code == 200
+    assert "Bitrix Premium synchronized" in detail.text
+    assert "Premium data synchronized successfully." in detail.text
+    assert "View 4 premium field changes" in detail.text
+    assert "<details>" in detail.text
+    assert "Premium Amount" in detail.text
+    assert "Bitrix Premium Import" not in detail.text
 
 
 def test_database_alias_redirects_to_canonical_policy_workspace(monkeypatch, tmp_path):

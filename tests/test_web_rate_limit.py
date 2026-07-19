@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from fastapi.testclient import TestClient
@@ -28,7 +29,11 @@ def test_memory_rate_limiter_enforces_fixed_window():
         reset = await limiter.check("login:key", limit=2, window_seconds=60)
         assert reset.allowed and reset.remaining == 1
 
-    asyncio.run(exercise())
+    # Playwright keeps an event loop active in the main pytest thread on Python 3.14.
+    # Exercise this standalone async primitive in its own thread so the full suite
+    # can run browser and unit tests in one invocation.
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        executor.submit(asyncio.run, exercise()).result()
 
 
 def test_mutation_rate_limit_returns_typed_429(monkeypatch, tmp_path):

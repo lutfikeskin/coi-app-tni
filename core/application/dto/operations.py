@@ -154,6 +154,8 @@ class ExtractionJobDetail:
     extraction_run_id: int | None = None
     display_filename: str = ""
     has_review_payload: bool = False
+    can_retry: bool = False
+    retry_unavailable_reason: str = ""
 
 
 @dataclass(frozen=True)

@@ -69,6 +69,13 @@ from core.history_service import HistoryService
 from utils.naic_utils import normalize_policy_naic_fields
 
 
+_BITRIX_HISTORY_SOURCES = frozenset({"bitrix_premium_import"})
+_BITRIX_HISTORY_EVENTS = frozenset({"bitrix_premium_import"})
+_PREMIUM_ONLY_HISTORY_FIELDS = frozenset(
+    {"premium", "premium_amount", "premium_currency", "premium_source"}
+)
+
+
 class PolicyQueryService:
     """Read-only policy and customer queries for UI/API callers."""
 
@@ -418,14 +425,28 @@ class PolicyQueryService:
                         new_value=item.get("new_value"),
                     )
                 )
+            source = str(row.source) if row.source else None
+            event_type = str(row.event_type or "UPDATE")
+            change_fields = {change.field.casefold() for change in changes}
+            is_bitrix_premium_only = bool(change_fields) and change_fields.issubset(
+                _PREMIUM_ONLY_HISTORY_FIELDS
+            ) and (
+                (source or "").casefold() in _BITRIX_HISTORY_SOURCES
+                or event_type.casefold() in _BITRIX_HISTORY_EVENTS
+            )
             entries.append(
                 PolicyHistoryEntry(
                     id=int(row.id),
                     timestamp=row.timestamp,
-                    source=str(row.source) if row.source else None,
-                    event_type=str(row.event_type or "UPDATE"),
+                    source=source,
+                    event_type=event_type,
                     policy_version=int(row.policy_version or 1),
                     changes=tuple(changes),
+                    display_kind=(
+                        "bitrix_premium_sync"
+                        if is_bitrix_premium_only
+                        else "material_change"
+                    ),
                 )
             )
         return PageResult(

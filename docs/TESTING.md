@@ -30,18 +30,18 @@ Also run the smallest affected-domain tests while iterating; the full determinis
 
 | Area | Minimum focused checks |
 |---|---|
-| Architecture/runtime composition | `pytest tests/test_architecture_boundaries.py tests/test_application_services.py tests/test_platform_runtime.py -v` |
+| Architecture/runtime composition | `pytest tests/test_architecture_boundaries.py tests/test_application_services.py tests/test_platform_runtime.py tests/test_web_app.py -v` |
 | Extraction routing/invocation/PDF parsing | `pytest tests/test_document_routing.py tests/test_extraction_invoke.py tests/test_pdf_ops.py tests/test_pipeline_parse_error.py -v` |
 | Extraction run, corrections, or no-op provenance | `pytest tests/test_extraction_runs.py tests/test_extraction_corrections.py tests/test_extracted_field_persistence.py -v` |
 | Coverage, canonical limits, GL flat repair | `pytest tests/test_coverage_persistence.py tests/test_policy_limits.py tests/test_policy_limits_gl.py tests/test_extraction_canonical.py -v` |
 | Policy review and update diff | `pytest tests/test_policy_update_diff.py tests/test_policy_update_diff_display.py tests/test_policy_persistence_finalize.py -v` |
 | COI workflow and delivery | `pytest tests/test_application_services.py tests/test_coi_gmail_actions.py tests/test_bulk_logic.py -v` |
-| FastAPI COI | `pytest tests/test_web_coi.py tests/test_web_shell.py tests/test_web_dashboard.py -v` |
-| FastAPI Process Policies | `pytest tests/test_web_process_policies.py tests/test_extraction_jobs.py -v` |
+| FastAPI COI | `pytest tests/test_web_coi.py tests/test_web_coi_gmail.py tests/test_coi_holders.py tests/test_coi_coverage_overrides.py tests/test_web_shell.py tests/test_web_dashboard.py -v` |
+| FastAPI Process Policies | `pytest tests/test_web_process_policies.py tests/test_extraction_jobs.py tests/test_prompt_routing.py tests/test_memo_coverage_repairs.py -v` |
 | Web auth/security | `pytest tests/test_web_auth.py tests/test_web_sessions.py tests/test_web_rate_limit.py -v` |
 | Database web workflows | `pytest tests/test_web_database.py tests/test_policy_collection_edits.py tests/test_customer_query.py -v` |
 | Durable jobs/artifacts | `pytest tests/test_job_dispatch.py tests/test_job_maintenance.py tests/test_report_jobs.py tests/test_artifact_storage_fs.py tests/test_artifact_storage_s3.py -v` |
-| Bitrix | `pytest tests/test_bitrix_sync.py tests/test_web_bitrix.py tests/test_bitrix_premium_import.py -v` |
+| Bitrix | `pytest tests/test_bitrix_sync.py tests/test_web_bitrix.py tests/test_bitrix_premium_import.py tests/test_policy_history_query.py tests/test_web_database.py -v` |
 | Backfill scripts | `pytest tests/test_backfill_scripts.py -v` |
 | Documentation contracts | `pytest tests/test_documentation_contracts.py -v` |
 
@@ -86,9 +86,10 @@ Exercise the route or workflow changed and verify both full-page and HTMX behavi
 
 ## Browser E2E
 
-Install a supported browser once, then run the suite. On Windows the documented default uses system Edge:
+Install the dev extras (`requirements-dev.txt` provides `pytest-playwright` for the browser harness and `axe-playwright-python` for the automated accessibility checks) and a supported browser once, then run the suite. On Windows the documented default uses system Edge:
 
 ```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 .\.venv\Scripts\python.exe -m playwright install msedge
 .\.venv\Scripts\python.exe -m pytest tests/e2e -m e2e -v --browser chromium --browser-channel msedge
 ```
@@ -100,6 +101,8 @@ Chromium can be installed instead where Edge is unavailable:
 ```
 
 The E2E suite starts its own ephemeral Uvicorn server; do not point it at a manually started server. See [`RUNBOOK_WEB.md`](RUNBOOK_WEB.md) for current environment and troubleshooting details.
+
+When Create COI holder search, selected-policy layout, or keyboard combobox behavior changes, include `tests/e2e/test_coi_create.py` (bounded holder pick, 768×759 / 200% zoom clipping on `.coi-selected-policy`, ArrowDown/Enter selection). Pair with `pytest tests/test_web_coi.py tests/test_coi_holders.py -v` for the HTMX `GET /coi/create/holder-search` and 25-holder server guard.
 
 ## PostgreSQL, workers, and deployment checks
 

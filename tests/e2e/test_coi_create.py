@@ -79,6 +79,18 @@ def test_select_holder_updates_selection(admin_page, base_url):
     assert_no_csrf_json_error(admin_page)
 
 
+def test_holder_search_is_keyboard_operable(admin_page, base_url):
+    admin_page.goto(f"{base_url}/coi/create")
+    _select_policy(admin_page)
+    holder_input = admin_page.locator("#coi-holder-query")
+    holder_input.click()
+    holder_input.press("ArrowDown")
+    focused = admin_page.locator("#coi-holder-options .coi-combobox-option:focus")
+    expect(focused).to_be_visible(timeout=10000)
+    focused.press("Enter")
+    expect(admin_page.locator("#holder-name-overlay")).to_be_visible(timeout=10000)
+
+
 def test_preview_generates_after_policy_and_holder_selected(admin_page, base_url):
     admin_page.goto(f"{base_url}/coi/create")
     _select_policy(admin_page)
@@ -87,7 +99,55 @@ def test_preview_generates_after_policy_and_holder_selected(admin_page, base_url
 
     preview = admin_page.locator("#create-coi-preview-panel")
     expect(preview).to_be_visible()
-    # The compose form auto-fires a preview on load once policy + holder exist.
+    # The seeded policy has Auto Liability selected without a limit. Supply the
+    # required value and let the same reactive preview path regenerate.
+    admin_page.fill("#liability-limit", "1000000")
     expect(preview.locator(".coi-ready-banner")).to_be_visible(timeout=20000)
     assert_no_csrf_json_error(admin_page)
     assert "csrf.invalid_origin" not in preview.inner_text()
+
+
+def test_selected_policy_card_reflows_without_clipping(admin_page, base_url):
+    admin_page.set_viewport_size({"width": 768, "height": 759})
+    admin_page.goto(f"{base_url}/coi/create")
+    _select_policy(admin_page)
+
+    card = admin_page.locator(".coi-selected-policy")
+    expect(card).to_be_visible()
+    metrics = card.evaluate(
+        """card => {
+          const cardBox = card.getBoundingClientRect();
+          const headingBox = card.querySelector('.coi-card-heading h3').getBoundingClientRect();
+          const summaryBox = card.querySelector('.coi-selected-policy-summary').getBoundingClientRect();
+          return {
+            cardLeft: cardBox.left,
+            cardRight: cardBox.right,
+            headingLeft: headingBox.left,
+            headingRight: headingBox.right,
+            summaryLeft: summaryBox.left,
+            summaryRight: summaryBox.right,
+            documentOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          };
+        }"""
+    )
+    assert metrics["headingLeft"] >= metrics["cardLeft"] + 12
+    assert metrics["summaryLeft"] >= metrics["cardLeft"] + 12
+    assert metrics["headingRight"] <= metrics["cardRight"] + 1
+    assert metrics["summaryRight"] <= metrics["cardRight"] + 1
+    assert metrics["documentOverflow"] <= 1
+
+    admin_page.evaluate("document.documentElement.style.zoom = '2'")
+    zoomed = card.evaluate(
+        """card => {
+          const cardBox = card.getBoundingClientRect();
+          const summaryBox = card.querySelector('.coi-selected-policy-summary').getBoundingClientRect();
+          return {
+            cardLeft: cardBox.left,
+            cardRight: cardBox.right,
+            summaryLeft: summaryBox.left,
+            summaryRight: summaryBox.right,
+          };
+        }"""
+    )
+    assert zoomed["summaryLeft"] >= zoomed["cardLeft"] + 12
+    assert zoomed["summaryRight"] <= zoomed["cardRight"] + 1

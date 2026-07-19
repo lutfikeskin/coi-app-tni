@@ -88,6 +88,12 @@ $env:WEB_REPORT_JOBS_INLINE = "true"
 
 This mode uses `InMemoryArtifactStore`. It is nondurable, loses bytes on restart, cannot serve multiple processes, and is forced off when `APP_ENV=production`. It is only for local verification and tests; it is not a substitute for the worker and private object-storage services below.
 
+### Extraction provider key loading
+
+The FastAPI process resolves the Gemini key through `WebSettings.from_env()`: `GEMINI_API_KEY` from the process environment first, then (outside production) the local `.streamlit/secrets.toml` development fallback. `web.app._build_runtime()` bridges that resolved value into the shared `RuntimeSettings` used by every `AppRuntime` branch (default, inline, and Celery dispatch), so inline extraction executors receive the key without copying it into `os.environ` or job payloads. Separate Celery worker processes do not inherit this bridge; they must receive `GEMINI_API_KEY` through their own service environment.
+
+If an extraction job reaches a correctly validated PDF but no key is configured, the executor fails the job terminally with the safe error code `extraction_api_key_missing` before any provider call — no `ExtractionRun` or usage rows are created, and the promoted source artifact stays ready so Retry works after configuration is corrected. Generic unexpected executor failures keep the `extraction_failed` code; both codes are preserved in sanitized audit metadata for diagnosis.
+
 When Celery beat is running, maintenance tasks execute on a schedule (defaults: reconcile every 30s, artifact cleanup every 5m):
 
 | Env | Default | Role |
@@ -139,6 +145,10 @@ Keep the fast HTTP gate separate from browser tests:
 ```
 
 E2E uses `WEB_EXTRACTION_JOBS_INLINE=1` and a filesystem artifact dir; it does not call Gemini. Local password login grants the configured local admin; operator-capability cases inject a session cookie for a seeded non-admin user.
+
+### Optional PDF.js vendoring
+
+PDF.js is an optional progressive enhancement for zoom/page navigation on COI and Process Policies PDF surfaces; every surface keeps a working `<object>`/`<embed>` fallback without it. `web/pdfjs.py` (`pdfjs_available()`) enables the enhancement only when both `pdf.min.js` and `pdf.worker.min.js` exist under `web/static/vendor/pdfjs/`. Vendor a pinned build manually per `web/static/vendor/pdfjs/README.md` and record the version/license in `web/static/vendor/pdfjs/NOTES.md`. To verify after vendoring: load a COI preview or review page, confirm the zoom/page controls render, and confirm the worker loads from `/static/vendor/pdfjs/pdf.worker.min.js` with no CSP violations in the browser console.
 
 Start a worker and scheduler in separate terminals:
 
@@ -304,6 +314,14 @@ A normal retry:
 Do not manually requeue a database job by publishing arbitrary Celery messages. Workers accept job UUIDs and validate state from PostgreSQL.
 
 On worker loss, the reconciler expires leases and moves jobs to the documented retryable or failed state; stale `cancelling` rows become `cancelled`. Provider ambiguity requires provider-specific reconciliation before retry.
+
+### Operator retry (policy extraction jobs)
+
+`POST /policies/process/jobs/{job_uuid}/retry` is available only to an authorized owner/admin for a failed or cancelled extraction job whose original source PDF is present, unexpired, not rejected, and readable from artifact storage. The job page and Recent uploads queue derive Retry visibility from those same application-service checks. When the source is unavailable, the UI directs the operator to upload the PDF again.
+
+Each rendered Retry action carries a stable idempotency key. Replaying that form returns the same fresh retry job and does not dispatch duplicate work; a reused key with different normalized inputs is a conflict. The retry creates a new job and copied source artifact rather than mutating the failed row. Native requests redirect to the resulting status page; HTMX requests use a full-page redirect on success and render a non-empty status fragment for expected conflicts or unavailable-source errors.
+
+Do not manually publish an extraction job UUID or alter a failed row to `queued`. Use the Retry action so ownership, artifact checks, idempotency, outbox, and audit behavior remain intact.
 
 ### Compose soak harness
 

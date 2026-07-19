@@ -84,7 +84,39 @@
 .coi-top-bar { padding: 12px; border: 1px solid var(--border-soft); border-radius: var(--radius-md); background: rgba(255,255,255,.76); box-shadow: var(--shadow-quiet); }
 .coi-card, .coi-preview, .coi-selected-policy { border-color: var(--border-soft); border-radius: var(--radius-md); box-shadow: var(--shadow-quiet); }
 .coi-card-heading, .coi-preview-heading { border-bottom-color: var(--border-soft); background: var(--surface-sunken); }
-.coi-selected-policy { border-left: 4px solid var(--brand); }
+.coi-selected-policy {
+  position: relative;
+  overflow: hidden;
+  padding: 16px 18px 18px 22px;
+  border: 1px solid var(--border-soft);
+  background: var(--surface-raised);
+}
+.coi-selected-policy::before {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  background: var(--brand);
+  content: "";
+}
+.coi-selected-policy .coi-card-heading {
+  align-items: flex-start;
+  flex-wrap: wrap;
+  margin: -16px -18px 14px -22px;
+  padding: 14px 18px 0 22px;
+}
+.coi-selected-policy .coi-card-heading > a { flex: 0 0 auto; }
+.coi-selected-policy .coi-selected-policy-summary {
+  min-width: 0;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.coi-selected-policy .coi-selected-policy-summary strong { font-variant-numeric: tabular-nums; }
+.coi-policy-drivers { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border-soft); }
+.coi-policy-drivers .button-row { justify-content: space-between; }
+.coi-policy-drivers h4 { margin: 0; color: var(--ink-strong); font: 700 .9rem/1.3 var(--font-display); }
+.coi-policy-drivers .record-list { margin-top: 10px; }
+.coi-policy-drivers .record-list li { padding: 9px 11px; box-shadow: none; }
+.coi-policy-drivers .section-empty { margin: 8px 0 0; }
 .create-coi-split-form { min-width: 0; }
 .create-coi-split-preview { min-width: 0; }
 .coi-preview { overflow: hidden; background: var(--surface-raised); }
@@ -113,4 +145,9 @@
   .coi-top-bar { align-items: stretch; flex-direction: column; }
   .coi-mode-toggle { width: 100%; }
   .coi-mode-toggle > * { flex: 1; text-align: center; }
+  .coi-selected-policy { padding: 14px 14px 16px 18px; }
+  .coi-selected-policy .coi-card-heading {
+    margin: -14px -14px 12px -18px;
+    padding: 12px 14px 0 18px;
+  }
 }

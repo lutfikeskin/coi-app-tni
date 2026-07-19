@@ -10,6 +10,7 @@ from core.application.dto.common import PageResult
 from core.application.dto.extraction_review import ExtractionReviewRead
 from core.application.dto.extraction_runs import ExtractionRunDetail, ExtractionRunSummary
 from core.application.dto.operations import ExtractionJobDetail, JobStatus
+from core.application.extraction_jobs import SUPPORTED_POLICY_TYPE_OVERRIDES
 from core.application.extraction_review import (
     MANUAL_ENTRY_CONFIDENCE_LEVELS,
     MANUAL_ENTRY_POLICY_TYPES,
@@ -46,6 +47,13 @@ class ProcessPoliciesPageLinks:
 
 
 @dataclass(frozen=True)
+class ProcessPoliciesPolicyTypeOption:
+    value: str
+    label: str
+    selected: bool = False
+
+
+@dataclass(frozen=True)
 class ProcessPoliciesUploadView:
     enabled: bool
     idempotency_key: str
@@ -53,6 +61,7 @@ class ProcessPoliciesUploadView:
     max_bytes_label: str
     max_files: int
     note: str
+    policy_type_options: tuple[ProcessPoliciesPolicyTypeOption, ...]
 
 
 @dataclass(frozen=True)
@@ -70,6 +79,7 @@ class ProcessPoliciesQueueRowView:
     can_retry: bool
     cancel_href: str
     retry_href: str
+    retry_idempotency_key: str
 
 
 @dataclass(frozen=True)
@@ -132,13 +142,19 @@ class ProcessPoliciesJobView:
     status: str
     status_label: str
     attempt_count: int
+    finished_at: str
     filename: str
     error_message: str
+    action_error: str
     run_href: str | None
     review_href: str | None
     back_href: str
     poll: bool
     note: str
+    can_retry: bool
+    retry_unavailable_reason: str
+    retry_href: str
+    retry_idempotency_key: str
 
 
 @dataclass(frozen=True)
@@ -345,6 +361,20 @@ def present_process_policies_upload(
             "(development) or WEB_EXTRACTION_JOBS_CELERY=1 to enable. Streamlit "
             "remains the upload path."
         )
+    policy_type_options = (
+        ProcessPoliciesPolicyTypeOption(
+            value="",
+            label="Auto-detect (recommended)",
+        ),
+        *(
+            ProcessPoliciesPolicyTypeOption(
+                value=policy_type,
+                label=policy_type.replace("_", " ").title(),
+                selected=policy_type == "commercial_auto",
+            )
+            for policy_type in SUPPORTED_POLICY_TYPE_OVERRIDES
+        ),
+    )
     return ProcessPoliciesUploadView(
         enabled=enabled,
         idempotency_key=str(uuid4()),
@@ -352,6 +382,7 @@ def present_process_policies_upload(
         max_bytes_label=max_bytes_label,
         max_files=max_files,
         note=note,
+        policy_type_options=policy_type_options,
     )
 
 
@@ -413,9 +444,10 @@ def present_process_policies_queue(
                 review_href=review_href,
                 job_href=f"/policies/process/jobs/{snapshot.job_id}",
                 can_cancel=snapshot.status in {JobStatus.QUEUED, JobStatus.RUNNING},
-                can_retry=snapshot.status in {JobStatus.FAILED, JobStatus.CANCELLED},
+                can_retry=detail.can_retry,
                 cancel_href=f"/policies/process/jobs/{snapshot.job_id}/cancel",
                 retry_href=f"/policies/process/jobs/{snapshot.job_id}/retry",
+                retry_idempotency_key=str(uuid4()),
             )
         )
     return ProcessPoliciesQueueView(
@@ -510,7 +542,11 @@ def present_process_policies_detail(
     )
 
 
-def present_process_policies_job(detail: ExtractionJobDetail) -> ProcessPoliciesJobView:
+def present_process_policies_job(
+    detail: ExtractionJobDetail,
+    *,
+    action_error: str = "",
+) -> ProcessPoliciesJobView:
     snapshot = detail.snapshot
     status = snapshot.status
     run_href = (
@@ -523,22 +559,31 @@ def present_process_policies_job(detail: ExtractionJobDetail) -> ProcessPolicies
         if detail.has_review_payload and status == JobStatus.SUCCEEDED
         else None
     )
+    if status == JobStatus.SUCCEEDED:
+        note = "Open review to confirm, correct, save, or discard the extracted snapshot."
+    elif status in {JobStatus.FAILED, JobStatus.CANCELLED}:
+        note = "Return to Recent uploads to choose another document or monitor other jobs."
+    else:
+        note = "Extraction runs on a durable worker and this page can be refreshed safely."
     return ProcessPoliciesJobView(
         job_uuid=str(snapshot.job_id),
         status=status.value,
         status_label=status.value.replace("_", " ").title(),
         attempt_count=snapshot.attempt_count,
+        finished_at=_fmt_dt(snapshot.finished_at),
         filename=detail.display_filename or "document.pdf",
         error_message=snapshot.safe_error_message or "",
+        action_error=action_error,
         run_href=run_href,
         review_href=review_href,
         back_href="/policies/process",
         poll=status
         in {JobStatus.QUEUED, JobStatus.RUNNING, JobStatus.CANCELLING},
-        note=(
-            "Extraction runs on a durable worker. Open review to Confirm & Save the "
-            "as-extracted snapshot or Discard it. Field edits remain in Streamlit."
-        ),
+        note=note,
+        can_retry=detail.can_retry,
+        retry_unavailable_reason=detail.retry_unavailable_reason,
+        retry_href=f"/policies/process/jobs/{snapshot.job_id}/retry",
+        retry_idempotency_key=str(uuid4()),
     )
 
 

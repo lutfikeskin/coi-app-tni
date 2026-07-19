@@ -1,5 +1,56 @@
 <section id="policy-history" class="policy-history" aria-labelledby="policy-history-heading">
-  <div class="section-heading"><div><p class="page-kicker">Change record</p><h2 id="policy-history-heading">Policy history</h2></div><span>{{ history.total_items }}</span></div>
-  {% if history.entries %}<ol class="history-list">{% for entry in history.entries %}<li><header><div><strong>{{ entry.event_type }}</strong><span>{{ entry.source }} · {{ entry.version_label }}</span></div><time>{{ entry.timestamp }}</time></header>{% if entry.changes %}<div class="history-changes" role="table" aria-label="Changed fields"><div class="history-change history-change-heading" role="row"><strong role="columnheader">Field</strong><strong role="columnheader">Before</strong><strong role="columnheader">After</strong></div>{% for change in entry.changes %}<div class="history-change" role="row"><strong role="cell">{{ change.field }}</strong><span role="cell">{{ change.old_value }}</span><span role="cell">{{ change.new_value }}</span></div>{% endfor %}</div>{% else %}<p>No field-level changes were recorded.</p>{% endif %}</li>{% endfor %}</ol>{% else %}<p class="section-empty">No policy changes have been recorded yet.</p>{% endif %}
-  <nav class="pagination" aria-label="Policy history pages">{% if history.previous_href %}<a href="{{ history.previous_href }}" hx-get="{{ history.previous_href }}" hx-target="#policy-history" hx-swap="outerHTML" hx-push-url="true">Previous</a>{% else %}<span aria-disabled="true">Previous</span>{% endif %}<strong>{{ history.page_label }}</strong>{% if history.next_href %}<a href="{{ history.next_href }}" hx-get="{{ history.next_href }}" hx-target="#policy-history" hx-swap="outerHTML" hx-push-url="true">Next</a>{% else %}<span aria-disabled="true">Next</span>{% endif %}</nav>
+  <div class="section-heading">
+    <div><p class="page-kicker">Change record</p><h2 id="policy-history-heading">Policy history</h2></div>
+    <span>{{ history.total_items }}</span>
+  </div>
+  {% if history.entries %}
+  <ol class="history-list">
+    {% for entry in history.entries %}
+    <li{% if entry.compact %} class="history-entry-compact"{% endif %}>
+      <header>
+        <div><strong>{{ entry.event_type }}</strong><span>{{ entry.source }} · {{ entry.version_label }}</span></div>
+        <time>{{ entry.timestamp }}</time>
+      </header>
+      {% if entry.compact %}
+      <p class="history-summary">{{ entry.summary }}</p>
+      {% if entry.changes %}
+      <details>
+        <summary>{{ entry.details_label }}</summary>
+        <div class="history-changes" role="table" aria-label="Premium field changes">
+          <div class="history-change history-change-heading" role="row">
+            <strong role="columnheader">Field</strong><strong role="columnheader">Before</strong><strong role="columnheader">After</strong>
+          </div>
+          {% for change in entry.changes %}
+          <div class="history-change" role="row">
+            <strong role="cell">{{ change.field }}</strong><span role="cell">{{ change.old_value }}</span><span role="cell">{{ change.new_value }}</span>
+          </div>
+          {% endfor %}
+        </div>
+      </details>
+      {% endif %}
+      {% elif entry.changes %}
+      <div class="history-changes" role="table" aria-label="Changed fields">
+        <div class="history-change history-change-heading" role="row">
+          <strong role="columnheader">Field</strong><strong role="columnheader">Before</strong><strong role="columnheader">After</strong>
+        </div>
+        {% for change in entry.changes %}
+        <div class="history-change" role="row">
+          <strong role="cell">{{ change.field }}</strong><span role="cell">{{ change.old_value }}</span><span role="cell">{{ change.new_value }}</span>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p>No field-level changes were recorded.</p>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <p class="section-empty">No policy changes have been recorded yet.</p>
+  {% endif %}
+  <nav class="pagination" aria-label="Policy history pages">
+    {% if history.previous_href %}<a href="{{ history.previous_href }}" hx-get="{{ history.previous_href }}" hx-target="#policy-history" hx-swap="outerHTML" hx-push-url="true">Previous</a>{% else %}<span aria-disabled="true">Previous</span>{% endif %}
+    <strong>{{ history.page_label }}</strong>
+    {% if history.next_href %}<a href="{{ history.next_href }}" hx-get="{{ history.next_href }}" hx-target="#policy-history" hx-swap="outerHTML" hx-push-url="true">Next</a>{% else %}<span aria-disabled="true">Next</span>{% endif %}
+  </nav>
 </section>

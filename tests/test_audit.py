@@ -106,6 +106,21 @@ def test_bulk_draft_audit_counts_are_allowlisted():
     }
 
 
+def test_job_failure_error_code_survives_sanitization():
+    assert sanitize_audit_metadata(
+        {
+            "error_code": "extraction_api_key_missing",
+            "attempt_count": 1,
+            "error_message": "raw provider text with AIzaSecretValue123456789012345",
+            "api_key": "AIzaSecretValue123456789012345",
+            "storage_key": "extractions/abc/source.pdf",
+        }
+    ) == {
+        "error_code": "extraction_api_key_missing",
+        "attempt_count": 1,
+    }
+
+
 def test_audit_query_export_and_retention(mock_db_session):
     service = AuditService(mock_db_session)
     actor = AuditActor(None, "owner@example.com", "admin")

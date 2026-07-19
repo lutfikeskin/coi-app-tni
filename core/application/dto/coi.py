@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 
 from core.application.dto.common import PageResult
-from core.application.dto.policies import PolicySummary
+from core.application.dto.policies import DriverSummary, PolicySummary
 
 
 COI_MODES = frozenset({"single", "bulk"})
@@ -21,6 +21,16 @@ class CoiHolderOption:
     address_summary: str
     email: str = ""
     selected: bool = False
+
+
+@dataclass(frozen=True)
+class CoiHolderSearchRead:
+    query: str
+    options: tuple[CoiHolderOption, ...]
+    selected_names: tuple[str, ...]
+    match_count: int
+    has_more: bool
+    result_limit: int
 
 
 @dataclass(frozen=True)
@@ -43,6 +53,7 @@ class CoiPolicyContext:
     vehicle_count: int
     driver_count: int
     eligible: bool
+    drivers: tuple[DriverSummary, ...] = ()
     ineligible_reason: str | None = None
 
 
@@ -121,6 +132,10 @@ class CoiPageRead:
     policy: CoiPolicyContext | None
     holders: tuple[CoiHolderOption, ...] = ()
     selected_holder_names: tuple[str, ...] = ()
+    holder_search_query: str = ""
+    holder_match_count: int = 0
+    holder_has_more: bool = False
+    holder_result_limit: int = 10
     search_results: PageResult[PolicySummary] | None = None
     compose: CoiComposeDefaults | None = None
     notice: str = ""

@@ -10,7 +10,9 @@
 | Status | Approved |
 | Backend sources | `views/create_coi.py`, `views/coi/*`, `core/application/coi_workflow.py`, `core/application/coi_delivery.py`, `core/application/coi_query.py`, `core/application/coi_composition.py`, `web/routes/coi.py` |
 
-> **Progress note (2026-07-16):** Wave 4 Increment 4 adds coverage toggles, GL $1M/$2M presets, and operations description on `/coi/create` via `coi_coverage_overrides` / `CoiCompositionService`. Lienholder vehicle multiselect, Custom GL, and Gmail drafts remain Streamlit; status remains Approved (not Implemented).
+> **Progress note (2026-07-16, end of day):** Wave 4 is code-complete on `/coi/create`: coverage toggles, GL presets including Custom, operations description, Lienholder vehicle multiselect, editable insured/holder fields, Comp/Coll deductibles, live PDF preview (optional PDF.js enhancement), single-PDF and bulk-ZIP generation, and Gmail single/bulk prepare-confirm-reconcile via `coi_gmail_drafts` / `CoiCompositionService`. Status remains Approved (not Implemented): cutover, browser/accessibility, operator-parity, and rollback evidence are still outstanding.
+>
+> **UX remediation note (2026-07-17):** The selected-policy rail now has an explicit content inset and responsive wrapping; Create COI displays authoritative persisted drivers or an empty state; and holder selection uses a bounded 10-result HTMX search with an independent selected collection and a server-enforced 25-holder maximum. The project venv passes the added browser viewport/200%-zoom and holder-keyboard regressions.
 
 ## Goal and boundaries
 

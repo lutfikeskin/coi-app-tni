@@ -44,6 +44,7 @@ class WebSettings:
     google_redirect_uri: str = ""
     gmail_redirect_uri: str = ""
     gmail_token_encryption_key: str = ""
+    gemini_api_key: str = ""
 
     def __post_init__(self) -> None:
         if self.report_sync_row_limit < 1 or self.report_sync_row_limit > 100_000:
@@ -112,6 +113,9 @@ class WebSettings:
             local_password = _local_password_from_secrets()
         if environment == "production" and local_password:
             raise ValueError("APP_PASSWORD local login is not allowed in production.")
+        gemini_api_key = (source.get("GEMINI_API_KEY") or "").strip()
+        if not gemini_api_key and environment != "production":
+            gemini_api_key = _local_secret_value("GEMINI_API_KEY")
 
         allowed_hosts = parse_csv(source.get("WEB_ALLOWED_HOSTS"))
         if not allowed_hosts:
@@ -189,10 +193,11 @@ class WebSettings:
             gmail_token_encryption_key=(
                 source.get("GMAIL_TOKEN_ENCRYPTION_KEY") or ""
             ).strip(),
+            gemini_api_key=gemini_api_key,
         )
 
 
-def _local_password_from_secrets() -> str:
+def _local_secret_value(name: str) -> str:
     path = Path(".streamlit/secrets.toml")
     if not path.is_file():
         return ""
@@ -201,7 +206,11 @@ def _local_password_from_secrets() -> str:
             data = tomllib.load(handle)
     except (OSError, tomllib.TOMLDecodeError):
         return ""
-    return str(data.get("APP_PASSWORD") or "").strip()
+    return str(data.get(name) or "").strip()
+
+
+def _local_password_from_secrets() -> str:
+    return _local_secret_value("APP_PASSWORD")
 
 
 def _bounded_setting(
