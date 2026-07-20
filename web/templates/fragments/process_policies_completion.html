@@ -1,0 +1,50 @@
+<div class="extraction-completion{% if compact %} extraction-completion-compact{% endif %}" role="status">
+  <div class="completion-heading">
+    <div>
+      <p class="page-kicker">Document ready</p>
+      <h3>Extraction complete</h3>
+      <p>{{ job.completion_message }}</p>
+    </div>
+    <span class="status-badge">Ready</span>
+  </div>
+  {% if job.completion_warning %}
+  <div class="form-notice {% if job.requires_update_confirmation %}notice-warning{% else %}notice-success{% endif %}" role="status">
+    <strong>{% if job.requires_update_confirmation %}Existing policy found{% else %}Already up to date{% endif %}</strong>
+    <span>{{ job.completion_warning }}</span>
+  </div>
+  {% endif %}
+
+  {% if job.has_existing_policy and job.diff_rows %}
+  <details class="completion-differences">
+    <summary>View differences <span>{{ job.diff_rows|length }} changed field(s)</span></summary>
+    <div class="table-wrap">
+      <table class="data-table review-diff-table">
+        <thead><tr><th scope="col">Field</th><th scope="col">Database</th><th scope="col">Extracted</th></tr></thead>
+        <tbody>
+        {% for row in job.diff_rows %}
+          <tr class="diff-{{ row.change_kind }}"><td>{{ row.label }}</td><td>{{ row.database_value }}</td><td>{{ row.extracted_value }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </details>
+  {% endif %}
+
+  <div class="completion-actions">
+    {% if job.can_save_extracted %}
+    <form method="post" action="{{ job.save_action }}" class="completion-save-form">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="idempotency_key" value="{{ job.save_idempotency_key }}">
+      {% if job.has_existing_policy %}<input type="hidden" name="duplicate_action" value="update_existing">{% endif %}
+      {% if job.requires_update_confirmation %}
+      <label class="update-confirmation">
+        <input type="checkbox" name="confirm_existing_update" value="1" required>
+        I reviewed the differences and confirm updating the existing policy.
+      </label>
+      {% endif %}
+      <button type="submit" class="primary-button">Save to the Database</button>
+    </form>
+    {% endif %}
+    <a class="secondary-button" href="{{ job.review_href }}">Review before Saving</a>
+  </div>
+</div>

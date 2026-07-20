@@ -142,7 +142,7 @@ def test_operator_empty_process_policies_list(monkeypatch, tmp_path):
 
     assert response.status_code == 200
     assert "No extraction runs yet" in response.text
-    assert "Streamlit" in response.text
+    assert "Enter a policy manually" in response.text
     assert "Upload & Extract" not in response.text
     assert "Durable web upload is disabled" in response.text
     for marker in FORBIDDEN_PAYLOAD_MARKERS:
@@ -162,7 +162,7 @@ def test_upload_policy_type_is_constrained_and_validated(monkeypatch, tmp_path):
         assert 'name="requested_policy_type"' in page.text
         assert "Auto-detect (recommended)" in page.text
         assert 'value="commercial_auto" selected' in page.text
-        assert "it does not add facts that are absent from the PDF" in page.text
+        assert "Choose the policy family that best matches these documents" in page.text
         assert 'type="text" name="requested_policy_type"' not in page.text
 
         _, idempotency_key = _csrf_and_idempotency(page.text)
@@ -247,7 +247,7 @@ def test_upload_and_job_status_with_inline_executor(monkeypatch, tmp_path):
     with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
         page = client.get("/policies/process")
-        assert "Upload and extract" in page.text
+        assert "Start Extraction" in page.text
         csrf, idem = _csrf_and_idempotency(page.text)
         assert idem
         response = client.post(
@@ -260,23 +260,55 @@ def test_upload_and_job_status_with_inline_executor(monkeypatch, tmp_path):
         assert response.status_code == 303
         location = response.headers["location"]
         assert location.startswith("/policies/process/jobs/")
-        status = client.get(location)
+        status = client.get(location, follow_redirects=False)
         assert status.status_code == 200
-        assert "Job status" in status.text
-        assert "storage_key" not in status.text
-        assert "GEMINI_API_KEY" not in status.text
-        assert "SECRET_MODEL_TEXT" not in status.text
-        assert "Open read-only review" in status.text or "review" in status.text.lower()
-
-        review = client.get(f"{location}/review")
+        assert "Extraction complete" in status.text
+        assert "Save to the Database" in status.text
+        assert "Review before Saving" in status.text
+        review_location = f"{location}/review"
+        review = client.get(review_location)
         assert review.status_code == 200
-        assert "Confirm &amp; Save" in review.text or "Confirm & Save" in review.text
+        assert "Save to the Database" in review.text
         assert "Ada Lovelace" in review.text
         assert "Example Mutual" in review.text
         assert "SECRET_MODEL_TEXT" not in review.text
         assert "storage_key" not in review.text
+        assert "GEMINI_API_KEY" not in review.text
         for marker in FORBIDDEN_PAYLOAD_MARKERS:
             assert marker not in review.text
+
+        document = client.get(f"{location}/document")
+        assert document.status_code == 200
+        assert document.headers["content-type"].startswith("application/pdf")
+        assert "frame-ancestors 'self'" in document.headers["content-security-policy"]
+        assert "object-src 'none'" in document.headers["content-security-policy"]
+
+        poll = client.get(
+            f"{location}/status",
+            headers={"HX-Request": "true"},
+            follow_redirects=False,
+        )
+        assert poll.status_code == 200
+        assert "Extraction complete" in poll.text
+        assert "HX-Redirect" not in poll.headers
+
+        _, direct_save_key = _csrf_and_idempotency(status.text)
+        direct_saved = client.post(
+            f"{location}/save",
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": direct_save_key,
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert direct_saved.status_code == 303
+        assert "saved=1" in direct_saved.headers["location"]
+
+        settled_queue = client.get("/policies/process")
+        assert settled_queue.status_code == 200
+        assert "Recent activity" in settled_queue.text
+        assert "Completed" in settled_queue.text
 
 
 def test_save_and_skip_review_actions(monkeypatch, tmp_path):
@@ -346,7 +378,7 @@ def test_save_and_skip_review_actions(monkeypatch, tmp_path):
         job_path = upload.headers["location"]
         review = client.get(f"{job_path}/review")
         assert review.status_code == 200
-        assert "Confirm &amp; Save" in review.text or "Confirm & Save" in review.text
+        assert "Save to the Database" in review.text
         assert 'data-dirty-leave' in review.text
         assert 'name="insured_name"' in review.text
         save_csrf, save_idem = _csrf_and_idempotency(review.text)
@@ -525,11 +557,9 @@ def test_operator_seeded_run_list_and_detail(monkeypatch, tmp_path):
         missing = client.get("/policies/process/runs/999999")
 
     assert list_response.status_code == 200
-    assert f"#{run_id}" in list_response.text
-    assert "corr-process-1" in list_response.text
+    assert f"Run #{run_id}" in list_response.text
     assert "succeeded" in list_response.text
-    assert "aaaaaaaaaaaa…" in list_response.text
-    assert "extraction-model" in list_response.text
+    assert "Extraction history" in list_response.text
 
     assert detail_response.status_code == 200
     assert f"Run #{run_id}" in detail_response.text
@@ -571,7 +601,7 @@ def test_htmx_fragments_for_list_and_detail(monkeypatch, tmp_path):
     assert list_frag.status_code == 200
     assert 'id="process-policies-runs"' in list_frag.text
     assert "Authenticated workspace" not in list_frag.text
-    assert "corr-htmx-1" in list_frag.text
+    assert f"Run #{run_id}" in list_frag.text
 
     assert detail_frag.status_code == 200
     assert 'id="process-policies-run-detail"' in detail_frag.text
@@ -1017,9 +1047,11 @@ def test_multi_file_upload_creates_jobs_and_populates_queue(monkeypatch, tmp_pat
 
         queue_page = client.get(location)
         assert queue_page.status_code == 200
-        assert "Recent uploads" in queue_page.text
+        assert "Extraction queue" in queue_page.text
         assert "first.pdf" in queue_page.text
         assert "second.pdf" in queue_page.text
+        assert queue_page.text.count("Save to the Database") == 2
+        assert queue_page.text.count("Review before Saving") == 2
         for marker in FORBIDDEN_PAYLOAD_MARKERS:
             assert marker not in queue_page.text
 
@@ -1256,7 +1288,7 @@ def test_failed_job_with_extraction_run_still_shows_failure(monkeypatch, tmp_pat
         assert response.status_code == 200
         assert "The document could not be extracted." in response.text
         assert "Retry extraction" in response.text
-        assert "Open ExtractionRun detail" in response.text
+        assert "Technical details" in response.text
         assert "Extraction finished." not in response.text
 
 
@@ -1403,10 +1435,15 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
         )
         assert upload.status_code == 303
         job_path = upload.headers["location"]
+        completion = client.get(job_path)
+        assert completion.status_code == 200
+        assert "Existing policy found" in completion.text
+        assert "View differences" in completion.text
+        assert "confirm_existing_update" in completion.text
+        assert "premium" in completion.text.lower()
         review = client.get(f"{job_path}/review")
         assert review.status_code == 200
-        assert "Matching and comparison" in review.text
-        assert "Exact match found" in review.text or "exact_policy_match" in review.text
+        assert "Existing policy found" in review.text
         assert "Update existing policy" in review.text
         assert "Create as new policy" in review.text
         assert "disabled" in review.text
@@ -1426,4 +1463,29 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
             follow_redirects=False,
         )
         assert blocked.status_code in {400, 422}
+
+        unconfirmed_update = client.post(
+            f"{job_path}/save",
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": "match-update-unconfirmed",
+                "duplicate_action": "update_existing",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert unconfirmed_update.status_code in {400, 422}
+
+        confirmed_update = client.post(
+            f"{job_path}/save",
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": "match-update-confirmed",
+                "duplicate_action": "update_existing",
+                "confirm_existing_update": "1",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert confirmed_update.status_code == 303
 

@@ -10,6 +10,7 @@
     if (!(form instanceof HTMLFormElement)) return;
     if (!form.hasAttribute('data-csrf-multipart') || !csrfToken) return;
     event.preventDefault();
+    if (form.hasAttribute('data-extraction-loading')) showExtractionOverlay();
     const action = form.getAttribute('action') || window.location.href;
     const method = (form.getAttribute('method') || 'post').toUpperCase();
     fetch(action, {
@@ -39,10 +40,14 @@
   const describeUploadSelection = (form) => {
     const input = form.querySelector('[data-upload-input]');
     const summary = form.querySelector('[data-upload-summary]');
-    if (!input || !summary) return;
+    const selection = form.querySelector('[data-upload-selection]');
+    const list = form.querySelector('[data-upload-list]');
+    if (!input || !summary || !selection || !list) return;
     const files = input.files ? [...input.files] : [];
+    list.replaceChildren();
     if (!files.length) {
       summary.textContent = '';
+      selection.hidden = true;
       return;
     }
     const maxFiles = Number(form.dataset.uploadMaxFiles || '10');
@@ -55,6 +60,32 @@
     if (nonPdf.length) warnings.push(`${nonPdf.length} file(s) are not PDFs.`);
     const base = `${files.length} file${files.length === 1 ? '' : 's'} selected.`;
     summary.textContent = warnings.length ? `${base} ${warnings.join(' ')}` : base;
+    files.forEach((file, index) => {
+      const item = document.createElement('li');
+      const details = document.createElement('span');
+      const name = document.createElement('strong');
+      const size = document.createElement('small');
+      const remove = document.createElement('button');
+      name.textContent = file.name;
+      size.textContent = `${Math.max(1, Math.round(file.size / 1024)).toLocaleString()} KB`;
+      details.append(name, size);
+      remove.type = 'button';
+      remove.className = 'quiet-button';
+      remove.dataset.uploadRemove = String(index);
+      remove.setAttribute('aria-label', `Remove ${file.name}`);
+      remove.textContent = 'Remove';
+      item.append(details, remove);
+      list.append(item);
+    });
+    selection.hidden = false;
+  };
+
+  const replaceUploadFiles = (input, files) => {
+    const transfer = new DataTransfer();
+    files.forEach((file) => transfer.items.add(file));
+    input.files = transfer.files;
+    const form = input.closest('form[data-upload-form]');
+    if (form) describeUploadSelection(form);
   };
 
   document.body.addEventListener('change', (event) => {
@@ -62,6 +93,25 @@
     if (!(input instanceof HTMLInputElement) || !input.hasAttribute('data-upload-input')) return;
     const form = input.closest('form[data-upload-form]');
     if (form) describeUploadSelection(form);
+  });
+
+  document.body.addEventListener('click', (event) => {
+    const clear = event.target.closest?.('[data-upload-clear]');
+    const remove = event.target.closest?.('[data-upload-remove]');
+    if (!clear && !remove) return;
+    const form = event.target.closest('form[data-upload-form]');
+    const input = form?.querySelector('[data-upload-input]');
+    if (!input) return;
+    if (clear) {
+      input.value = '';
+      describeUploadSelection(form);
+      input.focus();
+      return;
+    }
+    const removeIndex = Number(remove.dataset.uploadRemove);
+    const files = [...(input.files || [])].filter((_, index) => index !== removeIndex);
+    replaceUploadFiles(input, files);
+    input.focus();
   });
 
   document.querySelectorAll('[data-upload-dropzone]').forEach((zone) => {
@@ -84,8 +134,46 @@
       const form = input.closest('form[data-upload-form]');
       if (!form) return;
       describeUploadSelection(form);
-      form.requestSubmit ? form.requestSubmit() : form.submit();
     });
+    zone.addEventListener('keydown', (event) => {
+      if (!['Enter', ' '].includes(event.key)) return;
+      event.preventDefault();
+      zone.querySelector('[data-upload-input]')?.click();
+    });
+  });
+
+  const ensureExtractionOverlay = () => {
+    let overlay = document.getElementById('extraction-loading-overlay');
+    if (overlay) return overlay;
+    overlay = document.createElement('div');
+    overlay.id = 'extraction-loading-overlay';
+    overlay.className = 'extraction-loading-overlay';
+    overlay.hidden = true;
+    overlay.setAttribute('role', 'status');
+    overlay.setAttribute('aria-live', 'polite');
+    overlay.setAttribute('aria-busy', 'true');
+    overlay.innerHTML = `
+      <div class="extraction-loading">
+        <p class="extraction-loading-title">Starting extraction…</p>
+        <p class="extraction-loading-copy">Uploading the selected PDFs and adding each document to the extraction queue.</p>
+        <div class="extraction-progress" aria-hidden="true">
+          <span class="extraction-progress-bar"></span>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+    return overlay;
+  };
+
+  const showExtractionOverlay = () => {
+    const overlay = ensureExtractionOverlay();
+    overlay.hidden = false;
+  };
+
+  document.body.addEventListener('submit', (event) => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement) || !form.hasAttribute('data-extraction-loading')) return;
+    if (event.defaultPrevented) return;
+    showExtractionOverlay();
   });
 
   document.body.addEventListener('htmx:beforeRequest', (event) => {
@@ -478,15 +566,15 @@
 
   // Optional PDF.js progressive enhancement: zoom + page navigation for COI PDF
   // previews when a build is manually vendored under /static/vendor/pdfjs (see
-  // web/static/vendor/pdfjs/README.md). The <object> fallback always stays in the
+  // web/static/vendor/pdfjs/README.md). The same-origin iframe fallback stays in the
   // DOM and works with JavaScript disabled or PDF.js absent.
   const enhancePdfViewers = () => {
     if (typeof pdfjsLib === 'undefined') return;
-    if (window.PDFJS_WORKER_SRC) pdfjsLib.GlobalWorkerOptions.workerSrc = window.PDFJS_WORKER_SRC;
+    pdfjsLib.GlobalWorkerOptions.workerSrc = '/static/vendor/pdfjs/pdf.worker.min.js';
     document.querySelectorAll('[data-pdf-viewer]:not([data-pdf-enhanced])').forEach((frame) => {
-      const object = frame.querySelector('object[data]');
-      const url = object?.getAttribute('data');
-      if (!object || !url) return;
+      const fallback = frame.querySelector('iframe[src], object[data]');
+      const url = fallback?.getAttribute('src') || fallback?.getAttribute('data');
+      if (!fallback || !url) return;
       frame.dataset.pdfEnhanced = '1';
 
       const canvas = document.createElement('canvas');
@@ -526,12 +614,12 @@
 
       pdfjsLib.getDocument(url).promise.then((doc) => {
         pdfDoc = doc;
-        object.style.display = 'none';
-        frame.insertBefore(toolbar, object);
-        frame.insertBefore(canvas, object);
+        fallback.style.display = 'none';
+        frame.insertBefore(toolbar, fallback);
+        frame.insertBefore(canvas, fallback);
         renderPage();
       }).catch(() => {
-        // Leave the <object> fallback visible on any PDF.js load failure.
+        // Leave the iframe/object fallback visible on any PDF.js load failure.
       });
 
       toolbar.addEventListener('click', (event) => {
@@ -553,7 +641,7 @@
   };
 
   // Evidence "Page N" buttons: jump an already-enhanced PDF.js viewer to a page, or
-  // fall back to the <object> viewer's #page= fragment when PDF.js is unavailable.
+  // fall back to the embedded viewer's #page= fragment when PDF.js is unavailable.
   const wirePdfPageJumpButtons = () => {
     document.querySelectorAll('[data-pdf-jump]:not([data-pdf-jump-wired])').forEach((button) => {
       button.dataset.pdfJumpWired = '1';
@@ -566,10 +654,11 @@
           frame.pdfGotoPage(page);
           return;
         }
-        const object = frame.querySelector('object[data]');
-        if (object) {
-          const base = (object.getAttribute('data') || '').split('#')[0];
-          object.setAttribute('data', `${base}#page=${page}`);
+        const fallback = frame.querySelector('iframe[src], object[data]');
+        if (fallback) {
+          const attribute = fallback.matches('iframe') ? 'src' : 'data';
+          const base = (fallback.getAttribute(attribute) || '').split('#')[0];
+          fallback.setAttribute(attribute, `${base}#page=${page}`);
         }
       });
     });

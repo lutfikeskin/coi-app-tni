@@ -1,4 +1,8 @@
-from core.extraction_compare import compare_coverage_limits, normalize_policy_field
+from core.extraction_compare import (
+    compare_coverage_limits,
+    compare_extraction_details,
+    normalize_policy_field,
+)
 
 
 def test_liability_csl_display_suffix_is_canonical_equivalent():
@@ -60,3 +64,167 @@ def test_compare_missing_required_coverage_is_reported_once():
 
     assert warnings == []
     assert errors == ["CRITICAL coverage UM_CSL: missing from extraction"]
+
+
+def test_detailed_compare_preserves_correct_and_incorrect_field_results():
+    golden = {
+        "_meta": {"compare_mode": "structured"},
+        "policy": {"policy_number": "ABC-123"},
+        "coverages": [
+            {
+                "coverage_code": "CARGO_LEGAL_LIAB",
+                "limits": {"per_occurrence": 100000},
+            }
+        ],
+    }
+    extracted = {
+        "policy": {"policy_number": "ABC-123"},
+        "coverages": [
+            {
+                "coverage_code": "CARGO_LEGAL_LIAB",
+                "limits": {"per_occurrence": 50000},
+            }
+        ],
+    }
+
+    comparison = compare_extraction_details(
+        extracted,
+        golden,
+        carrier_config={
+            "critical": ["policy_number"],
+            "variable": ["coverages"],
+            "skip": [],
+        },
+    )
+
+    assert comparison.mode == "structured"
+    assert [check.field for check in comparison.checks] == [
+        "policy.policy_number",
+        "coverages.CARGO_LEGAL_LIAB.presence",
+        "coverages.CARGO_LEGAL_LIAB.limits.per_occurrence",
+    ]
+    assert [check.status for check in comparison.checks] == [
+        "correct",
+        "correct",
+        "critical",
+    ]
+    assert comparison.safe_dict()["checks"][-1] == {
+        "field": "coverages.CARGO_LEGAL_LIAB.limits.per_occurrence",
+        "category": "coverage_limit",
+        "status": "critical",
+        "critical": True,
+        "coverage_code": "CARGO_LEGAL_LIAB",
+    }
+
+
+def test_structured_compare_reports_unexpected_coverage_for_precision_metrics():
+    comparison = compare_extraction_details(
+        {
+            "policy": {},
+            "coverages": [{"coverage_code": "MED_PAY", "limits": {}}],
+        },
+        {
+            "_meta": {"compare_mode": "structured"},
+            "policy": {},
+            "coverages": [{"coverage_code": "AUTO_LIAB_CSL", "limits": {}}],
+        },
+        carrier_config={"critical": [], "variable": [], "skip": []},
+    )
+
+    checks = comparison.safe_dict()["checks"]
+    assert checks == [
+        {
+            "field": "coverages.AUTO_LIAB_CSL.presence",
+            "category": "coverage_presence",
+            "status": "critical",
+            "critical": True,
+            "coverage_code": "AUTO_LIAB_CSL",
+        },
+        {
+            "field": "coverages.MED_PAY.presence",
+            "category": "coverage_presence",
+            "status": "warning",
+            "critical": False,
+            "coverage_code": "MED_PAY",
+            "unexpected": True,
+        },
+    ]
+
+
+def test_flat_compare_does_not_treat_partial_coverage_sample_as_exhaustive():
+    comparison = compare_extraction_details(
+        {
+            "policy": {},
+            "coverages": [
+                {"coverage_code": "AUTO_LIAB_CSL", "limits": {}},
+                {"coverage_code": "MED_PAY", "limits": {}},
+            ],
+        },
+        {
+            "_meta": {"compare_mode": "flat"},
+            "policy": {},
+            "coverages": [{"coverage_code": "AUTO_LIAB_CSL", "limits": {}}],
+        },
+        carrier_config={"critical": [], "variable": [], "skip": []},
+    )
+
+    assert comparison.warnings == []
+    assert all(check.coverage_code != "MED_PAY" for check in comparison.checks)
+
+
+def test_safe_field_paths_do_not_persist_vehicle_vins():
+    comparison = compare_extraction_details(
+        {
+            "policy": {},
+            "coverages": [
+                {
+                    "coverage_code": "COMP",
+                    "vehicle_vin": "W1Y40BHY3NT108525",
+                    "deductible": 1000,
+                    "limits": {},
+                }
+            ],
+        },
+        {
+            "_meta": {"compare_mode": "structured", "identity_required": ["COMP"]},
+            "policy": {},
+            "coverages": [
+                {
+                    "coverage_code": "COMP",
+                    "vehicle_vin": "W1Y40BHY3NT108525",
+                    "deductible": 1000,
+                    "limits": {},
+                }
+            ],
+        },
+        carrier_config={"critical": [], "variable": [], "skip": []},
+    )
+
+    serialized = str(comparison.safe_dict())
+    assert "W1Y40BHY3NT108525" not in serialized
+    assert "coverages.COMP[vehicle].presence" in serialized
+
+
+def test_one_extracted_coverage_cannot_satisfy_two_golden_rows():
+    comparison = compare_extraction_details(
+        {
+            "policy": {},
+            "coverages": [{"coverage_code": "COMP", "deductible": 1000, "limits": {}}],
+        },
+        {
+            "_meta": {"compare_mode": "structured"},
+            "policy": {},
+            "coverages": [
+                {"coverage_code": "COMP", "deductible": 1000, "limits": {}},
+                {"coverage_code": "COMP", "deductible": 1000, "limits": {}},
+            ],
+        },
+        carrier_config={"critical": [], "variable": [], "skip": []},
+    )
+
+    presence_checks = [
+        check
+        for check in comparison.checks
+        if check.category == "coverage_presence"
+    ]
+    assert [check.status for check in presence_checks] == ["correct", "critical"]

@@ -1,52 +1,93 @@
-"""Report evaluation readiness without making provider calls unless explicitly enabled."""
+"""Report extraction readiness and optionally run provider-backed evaluation."""
 
 from __future__ import annotations
 
+import hashlib
 import json
+import math
 import os
 import sys
+from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from accuracy_harness import manifest_readiness
+from accuracy_harness import fixture_inventory, manifest_readiness  # pyright: ignore[reportMissingImports]
+from core.extraction_contract import (
+    EXTRACTION_CONTRACT_VERSION,
+    EXTRACTION_MODEL,
+    ROUTING_MODEL,
+    extraction_contract_fingerprint,
+)
 
 
-def _live_cases() -> list[tuple[Path, Path]]:
-    roots = [ROOT / "tests" / "data"]
-    private_root = os.getenv("EXTRACTION_PRIVATE_ACCURACY_ROOT")
-    if private_root:
-        roots.append(Path(private_root))
-    pairs = []
-    for root in roots:
-        if not root.exists():
+def _live_cases(tier: str = "sanitized") -> list[dict[str, Any]]:
+    cases = []
+    for fixture in fixture_inventory():
+        include_sanitized = tier in {"sanitized", "release"}
+        if (
+            not include_sanitized
+            or fixture.get("tier") != "sanitized"
+            or not fixture.get("available")
+        ):
             continue
-        for golden_path in root.rglob("*.json"):
-            if golden_path.name == "ontology_golden.json":
-                continue
-            pdf_path = golden_path.with_suffix(".pdf")
-            if pdf_path.exists():
-                pairs.append((pdf_path, golden_path))
-    return pairs
+        cases.append(
+            {
+                **fixture,
+                "pdf_path": ROOT / str(fixture["pdf_path"]),
+                "golden_path": ROOT / str(fixture["golden_path"]),
+            }
+        )
+
+    private_root = os.getenv("EXTRACTION_PRIVATE_ACCURACY_ROOT")
+    if tier in {"private", "release"} and private_root:
+        root = Path(private_root)
+        if root.exists():
+            for golden_path in sorted(root.rglob("*.json")):
+                if golden_path.name == "ontology_golden.json":
+                    continue
+                pdf_path = golden_path.with_suffix(".pdf")
+                if not pdf_path.is_file():
+                    continue
+                relative_key = str(golden_path.relative_to(root).with_suffix(""))
+                fixture_digest = hashlib.sha256(
+                    relative_key.encode("utf-8")
+                ).hexdigest()[:12]
+                cases.append(
+                    {
+                        "id": f"private:{fixture_digest}",
+                        "tier": "private",
+                        "pdf_path": pdf_path,
+                        "golden_path": golden_path,
+                    }
+                )
+    return cases
 
 
 def _estimate_cost(usage: dict) -> float:
-    fresh = max(0, int(usage.get("prompt_tokens") or 0) - int(usage.get("cached_content_tokens") or 0))
-    cached = min(int(usage.get("prompt_tokens") or 0), int(usage.get("cached_content_tokens") or 0))
+    prompt_tokens = int(usage.get("prompt_tokens") or 0)
+    cached_tokens = int(usage.get("cached_content_tokens") or 0)
+    fresh = max(0, prompt_tokens - cached_tokens)
+    cached = min(prompt_tokens, cached_tokens)
     output = int(usage.get("output_tokens") or 0)
-    return fresh * 0.25 / 1_000_000 + cached * 0.025 / 1_000_000 + output * 1.50 / 1_000_000
+    return (
+        fresh * 0.25 / 1_000_000
+        + cached * 0.025 / 1_000_000
+        + output * 1.50 / 1_000_000
+    )
 
 
-def _durable_run_usage(result: dict | None, fallback_usage: dict, *, lookup_run=None) -> dict:
-    """Use the durable run total so routing calls count in evaluation cost.
-
-    The public extraction API returns the final provider response metadata for
-    compatibility.  A routed document can have an additional classification
-    call, which belongs in the quality report's token and cost totals.
-    """
+def _durable_run_usage(
+    result: dict | None,
+    fallback_usage: dict,
+    *,
+    lookup_run=None,
+) -> dict:
+    """Use durable totals and contract identity so routing calls are included."""
     run_id = result.get("_extraction_run_id") if isinstance(result, dict) else None
     if not run_id:
         return fallback_usage
@@ -71,25 +112,136 @@ def _durable_run_usage(result: dict | None, fallback_usage: dict, *, lookup_run=
         "output_tokens": run.output_tokens or 0,
         "total_tokens": run.total_tokens or 0,
         "cost": run.cost,
+        "contract_version": run.contract_version,
+        "routing_model": run.routing_model,
+        "extraction_model": run.extraction_model,
+        "config_fingerprint": run.config_fingerprint,
+        "document_type": run.document_type,
+        "policy_type": run.resolved_policy_type,
     }
 
 
-def _run_live_cases(api_key: str, max_cases: int) -> dict:
-    from core.extraction_canonical import canonicalize_extraction_payload
-    from core.extraction_compare import compare_extraction
-    from modules.extraction import process_pdf
-    from accuracy_config import CARRIER_FIELD_WEIGHTS, VARIABLE_COUNT_TOLERANCE
+def _ratio(numerator: int, denominator: int) -> float | None:
+    if denominator <= 0:
+        return None
+    return round(numerator / denominator, 6)
 
-    cases = _live_cases()[:max_cases]
-    durations, costs, failures = [], [], []
+
+def _nearest_rank_percentile(values: list[int], percentile: float) -> int:
+    if not values:
+        return 0
+    ordered = sorted(values)
+    rank = max(1, math.ceil(len(ordered) * percentile))
+    return ordered[min(len(ordered) - 1, rank - 1)]
+
+
+def _summarize_checks(checks: list[dict[str, Any]]) -> dict[str, Any]:
+    field_counts: dict[str, dict[str, int]] = defaultdict(
+        lambda: {"correct": 0, "total": 0, "critical_errors": 0, "warnings": 0}
+    )
+    correct = 0
+    critical_errors = 0
+    warnings = 0
+    coverage_true_positive = 0
+    coverage_false_negative = 0
+    coverage_false_positive = 0
+
+    for check in checks:
+        field = str(check.get("field") or "unknown")
+        status = str(check.get("status") or "critical")
+        field_counts[field]["total"] += 1
+        if status == "correct":
+            correct += 1
+            field_counts[field]["correct"] += 1
+        elif status == "warning":
+            warnings += 1
+            field_counts[field]["warnings"] += 1
+        else:
+            critical_errors += 1
+            field_counts[field]["critical_errors"] += 1
+
+        if check.get("category") == "coverage_presence":
+            if check.get("unexpected"):
+                coverage_false_positive += 1
+            elif status == "correct":
+                coverage_true_positive += 1
+            else:
+                coverage_false_negative += 1
+
+    field_accuracy = {}
+    for field, counts in sorted(field_counts.items()):
+        field_accuracy[field] = {
+            **counts,
+            "accuracy": _ratio(counts["correct"], counts["total"]),
+        }
+
+    coverage_precision_denominator = coverage_true_positive + coverage_false_positive
+    coverage_recall_denominator = coverage_true_positive + coverage_false_negative
+    return {
+        "compared_field_count": len(checks),
+        "correct_field_count": correct,
+        "field_accuracy": _ratio(correct, len(checks)),
+        "critical_error_count": critical_errors,
+        "warning_count": warnings,
+        "by_field": field_accuracy,
+        "coverage": {
+            "true_positive": coverage_true_positive,
+            "false_negative": coverage_false_negative,
+            "false_positive": coverage_false_positive,
+            "precision": _ratio(coverage_true_positive, coverage_precision_denominator),
+            "recall": _ratio(coverage_true_positive, coverage_recall_denominator),
+        },
+    }
+
+
+def _summarize_cases(cases: list[dict[str, Any]]) -> dict[str, Any]:
+    checks = [check for case in cases for check in case.get("checks", [])]
+    summary = _summarize_checks(checks)
+    passed = sum(bool(case.get("passed")) for case in cases)
+    return {
+        "case_count": len(cases),
+        "passed": passed,
+        "document_accuracy": _ratio(passed, len(cases)),
+        **summary,
+    }
+
+
+def _cohort_metrics(cases: list[dict[str, Any]]) -> dict[str, Any]:
+    cohorts = {}
+    for dimension in ("carrier", "document_type", "policy_type", "scanned"):
+        grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for case in cases:
+            value = case.get(dimension)
+            key = str(value).lower() if isinstance(value, bool) else str(value or "unknown")
+            grouped[key].append(case)
+        cohorts[f"by_{dimension}"] = {
+            key: _summarize_cases(rows) for key, rows in sorted(grouped.items())
+        }
+    return cohorts
+
+
+def _run_live_cases(api_key: str, max_cases: int, tier: str = "sanitized") -> dict:
+    from accuracy_config import CARRIER_FIELD_WEIGHTS, VARIABLE_COUNT_TOLERANCE  # pyright: ignore[reportMissingImports]
+    from core.extraction_canonical import canonicalize_extraction_payload
+    from core.extraction_compare import compare_extraction_details
+    from modules.extraction import process_pdf
+
+    available_cases = _live_cases(tier)
+    cases = available_cases[:max_cases]
+    durations, costs = [], []
     token_totals = {"input": 0, "cached_input": 0, "output": 0, "total": 0}
-    critical_error_count = 0
-    coverage_error_count = 0
-    passed = 0
-    for pdf_path, golden_path in cases:
+    case_results = []
+    run_contracts = set()
+
+    for case in cases:
+        golden_path = Path(case["golden_path"])
+        pdf_path = Path(case["pdf_path"])
         golden = json.loads(golden_path.read_text(encoding="utf-8"))
-        carrier = (golden.get("_meta") or {}).get("carrier", "default")
-        config = dict(CARRIER_FIELD_WEIGHTS.get(carrier, CARRIER_FIELD_WEIGHTS["default"]))
+        meta = golden.get("_meta") or {}
+        carrier = case.get("carrier") or meta.get("carrier") or "default"
+        config = dict(
+            CARRIER_FIELD_WEIGHTS.get(carrier, CARRIER_FIELD_WEIGHTS["default"])
+        )
         config["variable_count_tolerance"] = VARIABLE_COUNT_TOLERANCE
         result, usage, error = process_pdf(
             pdf_path.read_bytes(),
@@ -98,7 +250,9 @@ def _run_live_cases(api_key: str, max_cases: int) -> dict:
         )
         usage = _durable_run_usage(result, usage or {})
         token_totals["input"] += int(usage.get("prompt_tokens") or 0)
-        token_totals["cached_input"] += int(usage.get("cached_content_tokens") or 0)
+        token_totals["cached_input"] += int(
+            usage.get("cached_content_tokens") or 0
+        )
         token_totals["output"] += int(usage.get("output_tokens") or 0)
         token_totals["total"] += int(usage.get("total_tokens") or 0)
         durations.append(int(usage.get("duration_ms") or 0))
@@ -107,71 +261,302 @@ def _run_live_cases(api_key: str, max_cases: int) -> dict:
             if usage.get("cost") is not None
             else _estimate_cost(usage)
         )
-        errors = []
+        if usage.get("config_fingerprint"):
+            run_contracts.add(
+                (
+                    usage.get("contract_version"),
+                    usage.get("routing_model"),
+                    usage.get("extraction_model"),
+                    usage.get("config_fingerprint"),
+                )
+            )
+
+        dimensions = {
+            "carrier": carrier,
+            "document_type": case.get("document_type")
+            or meta.get("document_type")
+            or usage.get("document_type"),
+            "policy_type": case.get("policy_type")
+            or meta.get("policy_type")
+            or usage.get("policy_type"),
+            "scanned": bool(case.get("scanned", False)),
+        }
         if error:
-            errors = ["pipeline_error"]
+            comparison_data = {
+                "compare_mode": case.get("compare_mode") or "unknown",
+                "checks": [
+                    {
+                        "field": "pipeline",
+                        "category": "pipeline",
+                        "status": "critical",
+                        "critical": True,
+                    }
+                ],
+            }
         else:
-            errors, _ = compare_extraction(
-                canonicalize_extraction_payload(result),
+            comparison = compare_extraction_details(
+                canonicalize_extraction_payload(result or {}),
                 canonicalize_extraction_payload(golden),
                 carrier_config=config,
             )
-        if errors:
-            critical_error_count += len(errors)
-            coverage_error_count += sum("coverage" in item.casefold() for item in errors)
-            # Persist categories only: comparison strings can contain sensitive
-            # values and must not become a CI artifact.
-            failures.append({"carrier": carrier, "kind": "comparison"})
-        else:
-            passed += 1
-    ordered = sorted(durations)
-    p95 = ordered[min(len(ordered) - 1, max(0, int(len(ordered) * 0.95) - 1))] if ordered else 0
+            comparison_data = comparison.safe_dict()
+
+        checks = comparison_data["checks"]
+        case_results.append(
+            {
+                "fixture_id": case.get("id") or golden_path.stem,
+                "tier": case.get("tier") or tier,
+                **dimensions,
+                "compare_mode": comparison_data["compare_mode"],
+                "passed": not any(
+                    check.get("status") == "critical" for check in checks
+                ),
+                "pipeline_error": bool(error),
+                "checks": checks,
+            }
+        )
+
+    p95 = _nearest_rank_percentile(durations, 0.95)
+    summary = _summarize_cases(case_results)
+    failures = [
+        {
+            "fixture_id": case["fixture_id"],
+            "carrier": case["carrier"],
+            "document_type": case["document_type"],
+            "policy_type": case["policy_type"],
+            "fields": [
+                check["field"]
+                for check in case["checks"]
+                if check.get("status") == "critical"
+            ],
+        }
+        for case in case_results
+        if not case["passed"]
+    ]
     return {
-        "case_count": len(cases),
-        "passed": passed,
-        "critical_error_count": critical_error_count,
-        "coverage_error_count": coverage_error_count,
+        **summary,
+        "available_case_count": len(available_cases),
+        "complete_case_set": len(cases) == len(available_cases),
+        "coverage_error_count": sum(
+            counts["critical_errors"]
+            for field, counts in summary["by_field"].items()
+            if field.startswith("coverages.")
+        ),
         "token_totals": token_totals,
         "estimated_cost": round(sum(costs), 6),
         "p95_duration_ms": p95,
+        "cohorts": _cohort_metrics(case_results),
+        "run_contracts": [
+            {
+                "contract_version": values[0],
+                "routing_model": values[1],
+                "extraction_model": values[2],
+                "config_fingerprint": values[3],
+            }
+            for values in sorted(run_contracts, key=lambda row: str(row))
+        ],
         "failures": failures[:25],
+        "cases": case_results,
     }
+
+
+def _metric_deltas(current: dict, baseline: dict) -> dict[str, Any]:
+    current_metrics = current.get("metrics") or {}
+    baseline_metrics = baseline.get("metrics") or {}
+    deltas = {}
+    for field in (
+        "document_accuracy",
+        "field_accuracy",
+        "critical_error_count",
+        "estimated_cost",
+        "p95_duration_ms",
+    ):
+        current_value = current_metrics.get(field)
+        baseline_value = baseline_metrics.get(field)
+        if isinstance(current_value, (int, float)) and isinstance(
+            baseline_value, (int, float)
+        ):
+            deltas[field] = round(current_value - baseline_value, 6)
+    return deltas
+
+
+def _find_baseline(output_dir: Path, tier: str) -> Path | None:
+    configured = os.getenv("ACCURACY_BASELINE_REPORT")
+    candidates = []
+    if configured:
+        candidates.append(Path(configured))
+    else:
+        history_dir = output_dir / "extraction_evaluations"
+        candidates.extend(sorted(history_dir.glob(f"*_{tier}_*.json"), reverse=True))
+
+    for path in candidates:
+        if not path.is_file():
+            continue
+        try:
+            candidate = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        metrics = candidate.get("metrics") or {}
+        if (
+            candidate.get("live_execution")
+            and metrics
+            and metrics.get("complete_case_set") is True
+        ):
+            return path
+    return None
+
+
+def _render_markdown(report: dict) -> str:
+    readiness = report["readiness"]
+    lines = [
+        "# Extraction accuracy evaluation",
+        "",
+        f"Tier: `{report['tier']}`",
+        "",
+        f"Contract: `{report['contract']['version']}` / `{report['contract']['config_fingerprint']}`",
+        "",
+        f"Sanitized fixtures: `{readiness['sanitized_count']}` declared, "
+        f"`{readiness['available_sanitized_count']}` available / "
+        f"`{readiness['required_release_fixture_count']}` required",
+        "",
+        f"Private holdouts: `{readiness['private_holdout_count']}` / "
+        f"`{readiness['required_private_holdout_count']}`",
+        "",
+        f"Live execution: `{report['live_execution']}`",
+    ]
+    metrics = report.get("metrics")
+    if metrics:
+        lines.extend(
+            [
+                "",
+                "## Metrics",
+                "",
+                f"- Documents: `{metrics['passed']}` / `{metrics['case_count']}` passed "
+                f"(`{metrics['document_accuracy']}`)",
+                f"- Fields: `{metrics['correct_field_count']}` / "
+                f"`{metrics['compared_field_count']}` correct "
+                f"(`{metrics['field_accuracy']}`)",
+                f"- Critical errors: `{metrics['critical_error_count']}`",
+                f"- Coverage precision / recall: "
+                f"`{metrics['coverage']['precision']}` / `{metrics['coverage']['recall']}`",
+                f"- Estimated cost: `${metrics['estimated_cost']}`",
+                f"- P95 duration: `{metrics['p95_duration_ms']} ms`",
+            ]
+        )
+    baseline = report.get("baseline_comparison")
+    if baseline:
+        lines.extend(
+            [
+                "",
+                "## Baseline comparison",
+                "",
+                f"Baseline: `{baseline['report']}`",
+                "",
+                f"Metric deltas: `{json.dumps(baseline['metric_deltas'], sort_keys=True)}`",
+            ]
+        )
+    return "\n".join(lines) + "\n"
+
+
+def _persist_report(report: dict, output_dir: Path = Path("artifacts")) -> dict:
+    output_dir.mkdir(exist_ok=True)
+    history_dir = output_dir / "extraction_evaluations"
+    history_dir.mkdir(exist_ok=True)
+
+    baseline_path = _find_baseline(output_dir, report["tier"])
+    if baseline_path:
+        try:
+            baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            baseline = None
+        if baseline:
+            report["baseline_comparison"] = {
+                "report": baseline_path.name,
+                "contract_changed": (
+                    baseline.get("contract", {}).get("config_fingerprint")
+                    != report["contract"]["config_fingerprint"]
+                ),
+                "metric_deltas": _metric_deltas(report, baseline),
+            }
+
+    stamp = (
+        report["generated_at"]
+        .replace("-", "")
+        .replace(":", "")
+        .replace(".", "")
+        .replace("+", "_")
+    )
+    fingerprint = report["contract"]["config_fingerprint"]
+    history_path = history_dir / f"{stamp}_{report['tier']}_{fingerprint}.json"
+    latest_json = output_dir / "extraction_accuracy_readiness.json"
+    latest_markdown = output_dir / "extraction_accuracy_readiness.md"
+    report["artifacts"] = {
+        "history": str(history_path),
+        "latest_json": str(latest_json),
+        "latest_markdown": str(latest_markdown),
+    }
+    serialized = json.dumps(report, indent=2)
+    history_path.write_text(serialized, encoding="utf-8")
+    latest_json.write_text(serialized, encoding="utf-8")
+    latest_markdown.write_text(_render_markdown(report), encoding="utf-8")
+    return report["artifacts"]
+
+
+def _default_max_cases(tier: str) -> int:
+    return len(_live_cases(tier)) if tier == "release" else 10
 
 
 def main() -> int:
     tier = os.getenv("ACCURACY_TIER", "sanitized")
+    private_root = os.getenv("EXTRACTION_PRIVATE_ACCURACY_ROOT")
     report = {
+        "schema_version": 2,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "tier": tier,
-        "readiness": manifest_readiness(),
-        "private_root_configured": bool(os.getenv("EXTRACTION_PRIVATE_ACCURACY_ROOT")),
+        "contract": {
+            "version": EXTRACTION_CONTRACT_VERSION,
+            "routing_model": ROUTING_MODEL,
+            "extraction_model": EXTRACTION_MODEL,
+            "config_fingerprint": extraction_contract_fingerprint(),
+        },
+        "readiness": manifest_readiness(private_root),
+        "private_root_configured": bool(private_root),
         "live_execution": False,
     }
-    allow_live = os.getenv("ACCURACY_ALLOW_LIVE", "").lower() in {"1", "true", "yes"}
+    allow_live = os.getenv("ACCURACY_ALLOW_LIVE", "").lower() in {
+        "1",
+        "true",
+        "yes",
+    }
     if tier == "release" and not report["readiness"]["release_ready"]:
         report["blocked_reason"] = "sanitized_release_corpus_incomplete"
     elif allow_live:
         api_key = os.getenv("GEMINI_API_KEY")
         if not api_key:
-            raise SystemExit("GEMINI_API_KEY is required when ACCURACY_ALLOW_LIVE is enabled")
-        max_cases = max(1, int(os.getenv("ACCURACY_MAX_CASES", "10")))
+            raise SystemExit(
+                "GEMINI_API_KEY is required when ACCURACY_ALLOW_LIVE is enabled"
+            )
+        default_max_cases = _default_max_cases(tier)
+        max_cases = max(
+            1,
+            int(os.getenv("ACCURACY_MAX_CASES", str(default_max_cases))),
+        )
         report["live_execution"] = True
-        report["metrics"] = _run_live_cases(api_key, max_cases)
-    output_dir = Path("artifacts")
-    output_dir.mkdir(exist_ok=True)
-    path = output_dir / "extraction_accuracy_readiness.json"
-    path.write_text(json.dumps(report, indent=2), encoding="utf-8")
-    (output_dir / "extraction_accuracy_readiness.md").write_text(
-        "# Extraction accuracy evaluation\n\n"
-        f"Tier: `{tier}`\n\n"
-        f"Sanitized fixtures: `{report['readiness']['sanitized_count']}` / "
-        f"`{report['readiness']['required_release_fixture_count']}`\n\n"
-        f"Live execution: `{report['live_execution']}`\n",
-        encoding="utf-8",
-    )
+        report["metrics"] = _run_live_cases(api_key, max_cases, tier=tier)
+
+    output_dir = Path(os.getenv("ACCURACY_OUTPUT_DIR", "artifacts"))
+    _persist_report(report, output_dir)
     print(json.dumps(report, indent=2))
     if tier == "release" and not report["readiness"]["release_ready"]:
-        print("Release evaluation is not ready: add approved sanitized fixtures before provider calls.")
+        print(
+            "Release evaluation is not ready: complete the approved sanitized "
+            "and private holdout corpora before provider calls."
+        )
+        return 2
+    if tier == "release" and not report.get("metrics", {}).get(
+        "complete_case_set", True
+    ):
+        print("Release evaluation is incomplete: run every available release fixture.")
         return 2
     return 1 if report.get("metrics", {}).get("critical_error_count") else 0
 

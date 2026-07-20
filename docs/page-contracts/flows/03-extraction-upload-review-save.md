@@ -10,7 +10,7 @@
 | Status | Approved |
 | Backend sources | `views/process_policies_extraction.py`, `views/process_policies_review*.py`, `views/process_policies_endorsement.py`, `core/application/extraction_jobs.py`, `core/application/extraction_review.py`, `web/routes/process_policies.py`, extraction/application services |
 
-> **Progress note (2026-07-15):** Wave 3 Increments 1–7 progressed upload/job, review with scalar/collection editors, Confirm & Save / Discard, and owner-scoped durable review drafts (`result_slot=review_draft`, versioned upsert, hydrate on refresh). Relationships/endorsement mutations and PDF.js remain Streamlit; status remains Approved (not Implemented).
+> **Progress note (2026-07-20):** Wave 3 upload/job, review with scalar/collection editors, owner-scoped durable drafts, and per-document Save/Review decisions are live in the migration implementation. The operator page now prioritizes upload and actionable jobs, collapses settled activity, and uses a PDF-left/data-right review workbench with locally vendored PDF.js enhancement. Existing-policy updates show a collapsed changed-only comparison and require explicit confirmation at the application boundary. Relationships/endorsement mutations remain incomplete; status remains Approved (not Implemented).
 
 ## Goal and boundaries
 
@@ -26,7 +26,7 @@ Persist queue/job state server-side, permit refresh/resume, show document previe
 
 ## Information architecture and visual elements
 
-Batch header/progress; queue/status rail; document preview; classification summary; review tabs (overview, limits, inventory, match); field/collection editors; duplicate diff; relationship actions; persistent save/skip. Reusable candidates mirror PC-03 and must keep dense tables rather than card grids.
+Focused upload panel; semantic active-job list; collapsed settled activity and technical run history; per-document completion decision; PDF-left/data-right review workbench; grouped field/collection editors; collapsed changed-only duplicate diff; relationship actions; persistent save/discard controls. Use tables only for genuinely tabular policy collections and comparisons.
 
 ## Interactions and results
 
@@ -42,7 +42,7 @@ Batch header/progress; queue/status rail; document preview; classification summa
 
 ## User flows
 
-Primary: batch upload → per-item extraction → review/evidence → duplicate preview → save → next. Branches: retry failure; skip non-extractable; select one policy from multi-policy doc; application Pending; endorsement; exact duplicate no-op link; renewal/replacement/same-customer; cancel/resume batch.
+Primary: batch upload → per-item extraction → per-item Save/Review decision → optional review/evidence → duplicate preview → save → next. Each file keeps an independent decision even when uploaded in one batch. Changed existing policies require the operator to view/affirm the update comparison before persistence. Branches: retry failure; skip non-extractable; select one policy from multi-policy doc; application Pending; endorsement; exact duplicate no-op link; renewal/replacement/same-customer; cancel/resume batch.
 
 ## State model
 
@@ -64,7 +64,7 @@ Authorize uploads/review/mutations, validate content server-side, and use short-
 
 ## Accessibility and responsive behavior
 
-Textual progress and statuses, accessible file selection, evidence relationships, labeled confidence, keyboard tabs/editors, error summary, and non-color diffs are required. Focus advances to the next item heading after save/skip. Tablet/desktop is the full editing target; mobile must still show queue/status and safe read/decision capability without hidden actions.
+Textual progress and statuses, accessible file selection/removal, native disclosure controls, evidence relationships, labeled confidence, keyboard-operable editors, error summaries, and non-color diffs are required. Focus advances to the next item heading after save/skip. Tablet/desktop is the full side-by-side editing target; narrower layouts stack the PDF before the data while preserving every decision action.
 
 ## Acceptance criteria and parity checklist
 
@@ -74,6 +74,8 @@ Textual progress and statuses, accessible file selection, evidence relationships
 - [ ] Applications stay Pending until explicit backend promotion.
 - [ ] Human correction semantics are preserved.
 - [ ] Idempotent save reconciliation prevents duplicate mutations.
+- [x] Successful web extraction stops at a per-document Save/Review decision instead of redirecting automatically.
+- [x] Changed existing-policy saves require explicit server-enforced update confirmation and expose a collapsed changed-only comparison.
 
 ## Dependencies, sources, and decisions
 

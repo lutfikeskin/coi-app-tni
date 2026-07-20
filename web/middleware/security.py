@@ -29,6 +29,10 @@ _SECURITY_HEADERS = {
     "Cross-Origin-Opener-Policy": "same-origin",
     "Cross-Origin-Resource-Policy": "same-origin",
 }
+_SAME_ORIGIN_PDF_CSP = (
+    "default-src 'self'; base-uri 'none'; object-src 'none'; "
+    "frame-ancestors 'self'; form-action 'self'"
+)
 _UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _PREAUTH_MUTATIONS = frozenset({"/auth/local-login"})
 
@@ -120,6 +124,11 @@ def _apply_security_headers(
     response.headers["X-Correlation-ID"] = correlation_id
     for name, value in _SECURITY_HEADERS.items():
         response.headers[name] = value
+    content_type = response.headers.get("Content-Type", "").split(";", 1)[0].lower()
+    if content_type == "application/pdf":
+        # Authorized inline PDF routes may be framed only by this application.
+        # All HTML and non-PDF responses retain frame-ancestors 'none'.
+        response.headers["Content-Security-Policy"] = _SAME_ORIGIN_PDF_CSP
     if settings.is_production:
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
 

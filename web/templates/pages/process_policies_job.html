@@ -1,10 +1,10 @@
 {% extends "shell/base.html" %}
 {% block content %}
-<header class="telemetry-heading">
+<header class="review-page-heading">
+  <a class="review-back-link" href="{{ job.back_href }}">← Back to Process Policies</a>
   <div>
-    <p class="page-kicker">Extraction job</p>
     <h1>{{ job.filename }}</h1>
-    <p><a href="{{ job.back_href }}">Back to Process Policies</a></p>
+    <p>Follow extraction progress, then save the result or review it first.</p>
   </div>
 </header>
 {% include "fragments/process_policies_job_status.html" %}

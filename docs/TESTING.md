@@ -63,6 +63,14 @@ ACCURACY_FORCE_REFRESH=1 pytest tests/test_accuracy.py -v
 
 Do not treat the live suite as a substitute for deterministic tests. See [`EXTRACTION.md`](EXTRACTION.md) for fixture and cache contracts.
 
+Run the no-provider readiness and fixture-inventory report with:
+
+```bash
+python scripts/run_extraction_evaluation.py
+```
+
+Set `ACCURACY_ALLOW_LIVE=1` plus `GEMINI_API_KEY` for provider-backed field/cohort metrics. Reports write latest JSON/Markdown plus fingerprint-keyed history under ignored `artifacts/`. Use `ACCURACY_OUTPUT_DIR` to redirect output and `ACCURACY_BASELINE_REPORT` to compare against a specifically approved prior report.
+
 ## Streamlit runtime smoke
 
 Start the production interface with a local password supplied through the environment or an ignored local secrets file. Never commit the value.

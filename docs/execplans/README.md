@@ -13,6 +13,7 @@ Living execution plans follow [`.agent/PLANS.md`](../../.agent/PLANS.md). Keep e
 | [`extraction_enterprise_hardening.md`](extraction_enterprise_hardening.md) | Strengthen extraction provenance, review, evaluation, and product extension boundaries. |
 | [`htmx_jinja_migration.md`](htmx_jinja_migration.md) | Migrate workflows from Streamlit to FastAPI/Jinja/HTMX one production-safe cutover at a time. |
 | [`kimpho_memo_extraction_completeness.md`](kimpho_memo_extraction_completeness.md) | Preserve complete Kimpho-style memorandum extraction across canonicalization, review, and save. |
+| [`process_policies_ux_overhaul.md`](process_policies_ux_overhaul.md) | Simplify Process Policies upload, per-document decisions, and side-by-side review. |
 | [`re_extraction_diff_integrity.md`](re_extraction_diff_integrity.md) | Keep re-extraction diffs truthful and exact duplicate runs audit-safe. |
 | [`review_screen_memo_coverage_integrity.md`](review_screen_memo_coverage_integrity.md) | Align Process Policies memo coverage display, editing, and persisted coverage rows. |
 | [`streamlit_parity_web_workflows_2026-07.md`](streamlit_parity_web_workflows_2026-07.md) | Close remaining Streamlit-to-web workflow parity gaps on the migration branch. |

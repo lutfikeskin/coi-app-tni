@@ -131,9 +131,9 @@ The cache contract also includes the explicit extraction contract version, routi
 
 `modules/extraction/product_profiles.py` registers the certified `personal_auto` and `commercial_auto` extraction profiles. A future product must supply a response schema, compact coverage registry, prompt scope, deterministic validation/enrichment hook, and fixture requirements before it is certified. Shared COI, memorandum, and endorsement routing remains common orchestration.
 
-Sanitized live fixtures are declared in `tests/accuracy_manifest.json`; protected real-layout holdouts are supplied through `EXTRACTION_PRIVATE_ACCURACY_ROOT` and never committed. Default tests never invoke Gemini. Provider-backed evaluation is intentionally scheduled/nightly or release-only and uses `EXTRACTION_DAILY_BUDGET` as its shared cost ceiling. The current manifest is readiness scaffolding, not a release corpus: it has five sanitized fixtures and requires forty before release gating.
+Sanitized live fixtures are declared in `tests/accuracy_manifest.json`; each declaration names its PDF, golden JSON, carrier, document type, policy type, scanned status, and compare mode. The no-provider readiness check verifies that both files exist and that manifest dimensions match golden `_meta`. Protected real-layout holdouts are supplied through `EXTRACTION_PRIVATE_ACCURACY_ROOT` and never committed. Default tests never invoke Gemini. Provider-backed evaluation is intentionally scheduled/nightly or release-only and uses `EXTRACTION_DAILY_BUDGET` as its shared cost ceiling. The current manifest is readiness scaffolding, not a release corpus: all five declared sanitized pairs are present, but release readiness requires forty unique, valid sanitized fixtures and twenty-five mounted private holdouts. Release-tier execution runs the complete available set by default and reports an incomplete run as non-gating.
 
-Evaluation reports read token totals, latency, and cost from the durable `ExtractionRun`, so a routing classifier and the final extraction are counted together rather than reporting only the last Gemini call.
+Evaluation reports read token totals, latency, cost, contract version, model IDs, and config fingerprint from the durable `ExtractionRun`, so a routing classifier and the final extraction are counted together rather than reporting only the last Gemini call. Source-safe reports retain field names and result categories, never expected or extracted values. They include per-field correctness, document accuracy, canonical coverage precision/recall, and carrier/document/product/scanned cohort rollups. The latest JSON/Markdown and timestamped fingerprint-keyed history are written under ignored `artifacts/`; `ACCURACY_BASELINE_REPORT` selects an explicit comparison baseline and `ACCURACY_OUTPUT_DIR` redirects report output for CI or local smoke runs.
 
 ## Verification
 
@@ -150,12 +150,12 @@ Set `ACCURACY_FORCE_REFRESH=1` when authoring or re-baselining goldens to bypass
 
 | Mode | When | Compares |
 |------|------|----------|
-| `structured` | Full-policy fixtures with `coverages[]` (default when coverages present) | Canonicalized payloads: derived flat limits + strict integer coverage rows; `_meta.required_coverages`, `optional_coverages`, `identity_required` |
-| `flat` | COI/memorandum fixtures (may still include VIN-scoped COMP/COLL rows) | Flat `policy.*` limit strings and metadata; coverage rows compared when golden `coverages[]` is non-empty |
+| `structured` | Full-policy fixtures with `coverages[]` (default when coverages present) | Canonicalized payloads: derived flat limits + strict integer coverage rows; `_meta.required_coverages`, `optional_coverages`, `identity_required`; undeclared extracted coverage rows are tracked as non-critical false positives for precision |
+| `flat` | COI/memorandum fixtures (may still include VIN-scoped COMP/COLL rows) | Flat `policy.*` limit strings and metadata; declared coverage rows are compared when present, but the set is not assumed exhaustive and extra rows are not counted as false positives |
 
 Both sides are passed through `canonicalize_extraction_payload()` before compare.
 
-**Live pairs under `tests/data/` (2026-07-09):** Progressive commercial-auto declarations (`commercial_auto_standard`, `commercial_auto_variant_a`); GEICO COI (`coi_standard`); generic COI seed; GEICO memorandum (`geico/memorandum/kimpho_inc_memo`) locking cargo/reefer/GL flats and VIN-scoped Comp/Coll. Geico carrier critical fields in `tests/accuracy_config.py` include `reefer_*`, `cargo_deductible`, and `gl_*` aggregates.
+**Live pairs under `tests/data/` (verified 2026-07-19):** Progressive commercial-auto declarations (`commercial_auto_standard`, `commercial_auto_variant_a`); GEICO COI (`coi_standard`); generic COI seed; GEICO memorandum (`geico/memorandum/kimpho_inc_memo`) locking cargo/reefer/GL flats and VIN-scoped Comp/Coll. All five manifest-declared PDF/JSON pairs are present. Geico carrier critical fields in `tests/accuracy_config.py` include `reefer_*`, `cargo_deductible`, and `gl_*` aggregates.
 
 **Accuracy status (2026-07-09):** Live `pytest tests/test_accuracy.py -k "kimpho or coi_standard or coi_generic"` — **3 passed** (Kimpho memo + both COI goldens) under expanded geico critical fields. Progressive `commercial_auto_*` historically fail on coverage recall (UM/UIM/PD, rental limit); see `docs/HANDOFF_2026-06.md` §2026-06-29 triage.
 

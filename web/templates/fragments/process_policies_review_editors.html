@@ -1,6 +1,6 @@
 {# Inventory collection editors for extraction review (Wave 3 Inc 6). #}
 {% macro review_vehicle_editor(editor) -%}
-<section class="record-section" data-vehicle-editor aria-labelledby="review-vehicles-heading">
+<section class="record-section review-data-section" data-vehicle-editor aria-labelledby="review-vehicles-heading">
   <div class="section-heading"><h3 id="review-vehicles-heading">Vehicles</h3></div>
   {% if editor.collection_error %}<p class="field-error" role="alert">{{ editor.collection_error }}</p>{% endif %}
   <input type="hidden" name="vehicles_present" value="1">
@@ -8,7 +8,7 @@
     {% for row in editor.rows %}
     <fieldset class="vehicle-editor-row" data-vehicle-row>
       <legend>Vehicle {{ loop.index }}</legend>
-      <button type="button" class="remove-vehicle" data-remove-vehicle>Remove</button>
+      <button type="button" class="remove-vehicle quiet-button" data-remove-vehicle>Remove</button>
       {% for field, label in [('year','Year'),('make','Make'),('model','Model'),('vin','VIN'),('gvw','GVW pounds'),('type','Vehicle type'),('chassis','Chassis'),('body','Body')] %}
       <label class="{% if row.errors.get(field) %}has-error{% endif %}">{{ label }}
         <input name="vehicles.{{ row.index }}.{{ field }}" value="{{ row.values.get(field, '') }}">
@@ -21,18 +21,18 @@
   <template data-vehicle-template>
     <fieldset class="vehicle-editor-row" data-vehicle-row>
       <legend>New vehicle</legend>
-      <button type="button" class="remove-vehicle" data-remove-vehicle>Remove</button>
+      <button type="button" class="remove-vehicle quiet-button" data-remove-vehicle>Remove</button>
       {% for field, label in [('year','Year'),('make','Make'),('model','Model'),('vin','VIN'),('gvw','GVW pounds'),('type','Vehicle type'),('chassis','Chassis'),('body','Body')] %}
       <label>{{ label }}<input data-field="{{ field }}"></label>
       {% endfor %}
     </fieldset>
   </template>
-  <button type="button" data-add-vehicle>Add vehicle</button>
+  <button type="button" class="secondary-button collection-add-button" data-add-vehicle>Add vehicle</button>
 </section>
 {%- endmacro %}
 
 {% macro review_driver_editor(editor) -%}
-<section class="record-section" data-driver-editor aria-labelledby="review-drivers-heading">
+<section class="record-section review-data-section" data-driver-editor aria-labelledby="review-drivers-heading">
   <div class="section-heading"><h3 id="review-drivers-heading">Drivers</h3></div>
   {% if editor.collection_error %}<p class="field-error" role="alert">{{ editor.collection_error }}</p>{% endif %}
   <input type="hidden" name="drivers_present" value="1">
@@ -40,7 +40,7 @@
     {% for row in editor.rows %}
     <fieldset class="driver-editor-row" data-driver-row>
       <legend>Driver {{ loop.index }}</legend>
-      <button type="button" data-remove-driver>Remove</button>
+      <button type="button" class="remove-driver quiet-button" data-remove-driver>Remove</button>
       <label class="{% if row.errors.get('full_name') %}has-error{% endif %}">Full name
         <input name="drivers.{{ row.index }}.full_name" value="{{ row.values.get('full_name', '') }}">
         {% if row.errors.get('full_name') %}<span class="field-error">{{ row.errors['full_name'] }}</span>{% endif %}
@@ -56,18 +56,18 @@
   <template data-driver-template>
     <fieldset class="driver-editor-row" data-driver-row>
       <legend>New driver</legend>
-      <button type="button" data-remove-driver>Remove</button>
+      <button type="button" class="remove-driver quiet-button" data-remove-driver>Remove</button>
       <label>Full name<input data-field="full_name"></label>
       <label>License<input data-field="license_number"></label>
       <label><input type="checkbox" data-field="is_excluded" value="1"> Excluded</label>
     </fieldset>
   </template>
-  <button type="button" data-add-driver>Add driver</button>
+  <button type="button" class="secondary-button collection-add-button" data-add-driver>Add driver</button>
 </section>
 {%- endmacro %}
 
 {% macro review_coverage_editor(editor) -%}
-<section class="record-section" data-coverage-editor aria-labelledby="review-coverages-heading">
+<section class="record-section review-data-section" data-coverage-editor aria-labelledby="review-coverages-heading">
   <div class="section-heading"><h3 id="review-coverages-heading">Coverages</h3></div>
   {% if editor.blocked_reason %}
   <p class="section-empty">{{ editor.blocked_reason }}</p>
@@ -78,7 +78,7 @@
     {% for row in editor.rows %}
     <fieldset class="coverage-editor-row" data-coverage-row>
       <legend>Coverage {{ loop.index }}</legend>
-      <button type="button" data-remove-coverage>Remove</button>
+      <button type="button" class="remove-coverage quiet-button" data-remove-coverage>Remove</button>
       <label class="{% if row.errors.get('coverage_code') %}has-error{% endif %}">Coverage
         <select name="coverages.{{ row.index }}.coverage_code" data-field="coverage_code">
           <option value="">Select…</option>
@@ -100,7 +100,7 @@
   <template data-coverage-template>
     <fieldset class="coverage-editor-row" data-coverage-row>
       <legend>New coverage</legend>
-      <button type="button" data-remove-coverage>Remove</button>
+      <button type="button" class="remove-coverage quiet-button" data-remove-coverage>Remove</button>
       <label>Coverage
         <select data-field="coverage_code">
           <option value="">Select…</option>
@@ -114,13 +114,13 @@
       {% endfor %}
     </fieldset>
   </template>
-  <button type="button" data-add-coverage>Add coverage</button>
+  <button type="button" class="secondary-button collection-add-button" data-add-coverage>Add coverage</button>
   {% endif %}
 </section>
 {%- endmacro %}
 
 {% macro review_interest_editor(editor) -%}
-<section class="record-section" data-interest-editor aria-labelledby="review-interests-heading">
+<section class="record-section review-data-section" data-interest-editor aria-labelledby="review-interests-heading">
   <div class="section-heading"><h3 id="review-interests-heading">Additional interests</h3></div>
   {% if editor.collection_error %}<p class="field-error" role="alert">{{ editor.collection_error }}</p>{% endif %}
   <input type="hidden" name="interests_present" value="1">
@@ -128,7 +128,7 @@
     {% for row in editor.rows %}
     <fieldset class="interest-editor-row" data-interest-row>
       <legend>Interest {{ loop.index }}</legend>
-      <button type="button" data-remove-interest>Remove</button>
+      <button type="button" class="remove-interest quiet-button" data-remove-interest>Remove</button>
       <label class="{% if row.errors.get('name') %}has-error{% endif %}">Name
         <input name="interests.{{ row.index }}.name" value="{{ row.values.get('name', '') }}">
         {% if row.errors.get('name') %}<span class="field-error">{{ row.errors['name'] }}</span>{% endif %}
@@ -152,7 +152,7 @@
   <template data-interest-template>
     <fieldset class="interest-editor-row" data-interest-row>
       <legend>New interest</legend>
-      <button type="button" data-remove-interest>Remove</button>
+      <button type="button" class="remove-interest quiet-button" data-remove-interest>Remove</button>
       <label>Name<input data-field="name"></label>
       <label>Address<input data-field="address"></label>
       <label>Type
@@ -165,6 +165,6 @@
       </label>
     </fieldset>
   </template>
-  <button type="button" data-add-interest>Add interest</button>
+  <button type="button" class="secondary-button collection-add-button" data-add-interest>Add interest</button>
 </section>
 {%- endmacro %}

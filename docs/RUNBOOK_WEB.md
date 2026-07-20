@@ -148,7 +148,7 @@ E2E uses `WEB_EXTRACTION_JOBS_INLINE=1` and a filesystem artifact dir; it does n
 
 ### Optional PDF.js vendoring
 
-PDF.js is an optional progressive enhancement for zoom/page navigation on COI and Process Policies PDF surfaces; every surface keeps a working `<object>`/`<embed>` fallback without it. `web/pdfjs.py` (`pdfjs_available()`) enables the enhancement only when both `pdf.min.js` and `pdf.worker.min.js` exist under `web/static/vendor/pdfjs/`. Vendor a pinned build manually per `web/static/vendor/pdfjs/README.md` and record the version/license in `web/static/vendor/pdfjs/NOTES.md`. To verify after vendoring: load a COI preview or review page, confirm the zoom/page controls render, and confirm the worker loads from `/static/vendor/pdfjs/pdf.worker.min.js` with no CSP violations in the browser console.
+PDF.js is an optional progressive enhancement for zoom/page navigation on COI and Process Policies PDF surfaces; every surface keeps a same-origin `<iframe>` fallback without it. `web/pdfjs.py` (`pdfjs_available()`) enables the enhancement only when both `pdf.min.js` and `pdf.worker.min.js` exist under `web/static/vendor/pdfjs/`. Vendor a pinned build manually per `web/static/vendor/pdfjs/README.md` and record the version/license in `web/static/vendor/pdfjs/NOTES.md`. To verify after vendoring: load a COI preview or review page, confirm the zoom/page controls render, and confirm the worker loads from `/static/vendor/pdfjs/pdf.worker.min.js` with no CSP violations in the browser console.
 
 Start a worker and scheduler in separate terminals:
 

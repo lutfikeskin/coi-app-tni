@@ -3,7 +3,7 @@
 PDF.js is not bundled by default: this repo does not fetch third-party binaries as
 part of routine app changes. Operators who want the enhanced viewer can vendor it
 manually per ``web/static/vendor/pdfjs/README.md``. Every PDF surface always renders
-a working ``<object>``/``<embed>`` fallback first, so the app functions identically
+a same-origin ``<iframe>`` fallback first, so the app functions identically
 with or without PDF.js present.
 """
 

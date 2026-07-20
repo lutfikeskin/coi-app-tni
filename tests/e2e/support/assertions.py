@@ -24,8 +24,6 @@ ERROR_PAYLOAD_MARKERS = (
 _IGNORED_CONSOLE_SUBSTRINGS = (
     "favicon.ico",
     "Failed to load resource: the server responded with a status of 404",
-    "Content Security Policy directive",
-    "violates the following Content Security Policy",
 )
 
 

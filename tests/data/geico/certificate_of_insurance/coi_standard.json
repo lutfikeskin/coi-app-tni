@@ -83,6 +83,7 @@
     "carrier": "geico",
     "document_type": "certificate_of_insurance",
     "policy_type": "commercial_auto",
+    "compare_mode": "flat",
     "layout_fingerprint": "37abce84c308d9535bdba8da66aa213ba0c31292f743bf4d9b15fff866982c1f",
     "state": "",
     "covers_variants": [],

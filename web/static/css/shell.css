@@ -404,10 +404,6 @@ progress::-moz-progress-bar { background: var(--navy-2); border-radius: 0 4px 4p
 .form-notice { padding: 12px 14px; border-left: 4px solid; background: #fff; }
 .notice-success { border-color: #4d7b5a; } .notice-neutral { border-color: var(--navy); } .notice-error { border-color: var(--signal); }
 .inline-error { display: block; color: var(--signal-dark); font-size: .72rem; }
-.upload-dropzone { display: grid; gap: 10px; place-items: center; padding: 28px 16px; border: 2px dashed var(--line); background: #fafbfc; text-align: center; cursor: pointer; }
-.upload-dropzone p { margin: 0; color: var(--muted); font-size: .82rem; }
-.upload-dropzone.is-dragover { border-color: var(--focus); background: #e8f2fa; }
-.upload-dropzone input[type="file"] { max-width: 100%; }
 .editor-boundary { grid-column: 1/-1; color: var(--muted); font-size: .78rem; }
 .editor-actions { grid-column: 1/-1; display: flex; align-items: center; gap: 14px; }
 .editor-actions button { min-height: 42px; border: 0; background: var(--navy); color: #fff; padding: 0 18px; font-weight: 700; }
@@ -487,7 +483,7 @@ progress::-moz-progress-bar { background: var(--navy-2); border-radius: 0 4px 4p
 .notice-warning { border-color: #b47b22; }
 .pill-badge { display: inline-flex; align-items: center; padding: 3px 9px; border: 1px solid var(--line); color: var(--muted); background: #edf2f5; font: 700 .66rem/1 var(--font-mono); text-transform: uppercase; letter-spacing: .04em; }
 .pdf-preview-frame { margin-top: 14px; border: 1px solid var(--hairline); background: #fff; border-radius: 6px; overflow: hidden; }
-.pdf-preview-frame object, .pdf-preview-frame embed { display: block; width: 100%; border: 0; }
+.pdf-preview-frame object, .pdf-preview-frame embed, .pdf-preview-frame iframe { display: block; width: 100%; border: 0; }
 .coi-pdf-canvas { display: block; max-width: 100%; margin: 0 auto; }
 
 .review-diff-table tr.diff-changed td { background: color-mix(in srgb, #f59e0b 12%, transparent); }
@@ -619,21 +615,3 @@ button.primary-button, button.secondary-button { font: inherit; }
   .history-entries > li { flex-direction: column; align-items: stretch; }
   .history-entries dl { grid-template-columns: 1fr 1fr; }
 }
-
-.review-split { display: grid; grid-template-columns: minmax(320px, 460px) minmax(0, 1fr); align-items: start; gap: 24px; margin-top: 20px; }
-.review-split-viewer { position: sticky; top: 20px; min-width: 0; }
-.review-split-fields { min-width: 0; }
-@media (max-width: 1100px) {
-  .review-split { grid-template-columns: 1fr; }
-  .review-split-viewer { position: static; }
-}
-.confidence-badge { display: inline-flex; align-items: center; padding: 2px 7px; margin-left: 6px; border: 1px solid var(--line); font: 700 .62rem/1 var(--font-mono); text-transform: uppercase; letter-spacing: .03em; }
-.confidence-badge-low { border-color: #8a3024; color: #8a3024; background: #fbeceb; }
-.confidence-badge-medium { border-color: #b47b22; color: #7a5216; background: #fbf1e2; }
-.confidence-badge-high { border-color: #4d7b5a; color: #33543e; background: #eaf4ee; }
-.confidence-badge-not-scored { color: var(--muted); background: #edf2f5; }
-.field-edited-marker { margin-left: 6px; color: var(--navy); font-size: .68rem; font-weight: 700; text-transform: uppercase; }
-.field-restore-button { margin-left: 8px; border: 1px solid var(--line); background: #fff; padding: 1px 7px; font-size: .68rem; font-weight: 700; cursor: pointer; }
-.field-evidence-button { margin-left: 6px; border: 1px solid var(--navy); background: #fff; padding: 1px 7px; font-size: .68rem; font-weight: 700; cursor: pointer; }
-.confidence-summary-banner { margin-top: 14px; }
-.confidence-filter-bar { display: flex; align-items: center; gap: 10px; margin-top: 8px; font-size: .78rem; }

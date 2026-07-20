@@ -163,7 +163,7 @@ Also set:
 - `X-Content-Type-Options: nosniff`;
 - `Referrer-Policy: same-origin` (avoids Chromium `Origin: null` on same-origin form POSTs under `no-referrer`);
 - a restrictive `Permissions-Policy`;
-- `frame-ancestors 'none'`;
+- `frame-ancestors 'none'` for application pages; authorized inline PDF responses use `frame-ancestors 'self'` so the same-origin review viewer can embed them;
 - `base-uri 'none'`;
 - `object-src 'none'`;
 - trusted-host enforcement;

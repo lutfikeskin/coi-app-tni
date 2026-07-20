@@ -80,11 +80,14 @@ class ProcessPoliciesQueueRowView:
     cancel_href: str
     retry_href: str
     retry_idempotency_key: str
+    decision: "ProcessPoliciesJobView | None" = None
 
 
 @dataclass(frozen=True)
 class ProcessPoliciesQueueView:
     rows: tuple[ProcessPoliciesQueueRowView, ...]
+    active_rows: tuple[ProcessPoliciesQueueRowView, ...]
+    recent_rows: tuple[ProcessPoliciesQueueRowView, ...]
     empty: bool
     poll: bool
     status_href: str
@@ -155,6 +158,17 @@ class ProcessPoliciesJobView:
     retry_unavailable_reason: str
     retry_href: str
     retry_idempotency_key: str
+    decision_available: bool = False
+    can_save_extracted: bool = False
+    save_action: str = ""
+    save_idempotency_key: str = ""
+    has_existing_policy: bool = False
+    requires_update_confirmation: bool = False
+    is_noop_match: bool = False
+    completion_message: str = ""
+    completion_warning: str = ""
+    unavailable_reason: str = ""
+    diff_rows: tuple["ProcessPoliciesReviewDiffRowView", ...] = ()
 
 
 @dataclass(frozen=True)
@@ -352,8 +366,8 @@ def present_process_policies_upload(
         note = (
             f"Upload up to {max_files} PDFs ({max_bytes_label} max each) to enqueue "
             "durable extraction jobs — drag and drop or choose files. Track progress "
-            "in Recent uploads below, then Confirm & Save each as-extracted snapshot "
-            "from its review page."
+            "in Recent uploads below, then choose Save to the Database or Review "
+            "before Saving for each document."
         )
     else:
         note = (
@@ -407,7 +421,7 @@ def _queue_status(detail: ExtractionJobDetail) -> tuple[str, str]:
         disposition = str(detail.snapshot.result_summary.get("review_disposition") or "")
         if disposition in _QUEUE_STATUS_LABELS:
             return "completed", _QUEUE_STATUS_LABELS[disposition]
-        return "reviewing", "Reviewing"
+        return "reviewing", "Ready"
     if status == JobStatus.FAILED:
         return "failed", "Failed"
     if status == JobStatus.CANCELLED:
@@ -418,10 +432,14 @@ def _queue_status(detail: ExtractionJobDetail) -> tuple[str, str]:
 def present_process_policies_queue(
     details,
     *,
+    reviews: dict[str, ExtractionReviewRead] | None = None,
     status_href: str = "/policies/process/queue/status",
 ) -> ProcessPoliciesQueueView:
     rows: list[ProcessPoliciesQueueRowView] = []
+    active_rows: list[ProcessPoliciesQueueRowView] = []
+    recent_rows: list[ProcessPoliciesQueueRowView] = []
     poll = False
+    reviews = reviews or {}
     for detail in details:
         snapshot = detail.snapshot
         status_key, status_label = _queue_status(detail)
@@ -432,8 +450,7 @@ def present_process_policies_queue(
             if detail.has_review_payload and snapshot.status == JobStatus.SUCCEEDED
             else None
         )
-        rows.append(
-            ProcessPoliciesQueueRowView(
+        row = ProcessPoliciesQueueRowView(
                 job_uuid=str(snapshot.job_id),
                 filename=detail.display_filename or "document.pdf",
                 status=status_key,
@@ -448,10 +465,25 @@ def present_process_policies_queue(
                 cancel_href=f"/policies/process/jobs/{snapshot.job_id}/cancel",
                 retry_href=f"/policies/process/jobs/{snapshot.job_id}/retry",
                 retry_idempotency_key=str(uuid4()),
+                decision=(
+                    present_process_policies_job(
+                        detail,
+                        review=reviews.get(str(snapshot.job_id)),
+                    )
+                    if status_key == "reviewing"
+                    and reviews.get(str(snapshot.job_id)) is not None
+                    else None
+                ),
             )
-        )
+        rows.append(row)
+        if status_key == "completed":
+            recent_rows.append(row)
+        else:
+            active_rows.append(row)
     return ProcessPoliciesQueueView(
         rows=tuple(rows),
+        active_rows=tuple(active_rows),
+        recent_rows=tuple(recent_rows),
         empty=not rows,
         poll=poll,
         status_href=status_href,
@@ -494,8 +526,9 @@ def present_process_policies_list(
         ),
         empty=result.total_items == 0,
         migration_note=(
-            "Overview scalar edits, Confirm & Save, and Discard are available on the job "
-            "review page. Inventory collections, relationships, and PDF preview remain in Streamlit."
+            "Each completed document has its own Save or Review decision. The review workspace "
+            "includes the source PDF, editable policy fields, inventory collections, differences, "
+            "relationships, and protected save actions."
         ),
         upload=upload,
     )
@@ -545,6 +578,7 @@ def present_process_policies_detail(
 def present_process_policies_job(
     detail: ExtractionJobDetail,
     *,
+    review=None,
     action_error: str = "",
 ) -> ProcessPoliciesJobView:
     snapshot = detail.snapshot
@@ -559,8 +593,11 @@ def present_process_policies_job(
         if detail.has_review_payload and status == JobStatus.SUCCEEDED
         else None
     )
+    duplicate = review.duplicate if review is not None else None
+    has_existing_policy = bool(duplicate and duplicate.has_existing_policy)
+    is_noop_match = bool(duplicate and duplicate.is_noop)
     if status == JobStatus.SUCCEEDED:
-        note = "Open review to confirm, correct, save, or discard the extracted snapshot."
+        note = "Choose what to do with this document. Other uploaded documents remain independent."
     elif status in {JobStatus.FAILED, JobStatus.CANCELLED}:
         note = "Return to Recent uploads to choose another document or monitor other jobs."
     else:
@@ -584,6 +621,48 @@ def present_process_policies_job(
         retry_unavailable_reason=detail.retry_unavailable_reason,
         retry_href=f"/policies/process/jobs/{snapshot.job_id}/retry",
         retry_idempotency_key=str(uuid4()),
+        decision_available=bool(review is not None and review.available and not review.review_disposition),
+        can_save_extracted=bool(review is not None and review.can_save),
+        save_action=f"/policies/process/jobs/{snapshot.job_id}/save",
+        save_idempotency_key=(review.save_idempotency_key or str(uuid4())) if review is not None else "",
+        has_existing_policy=has_existing_policy,
+        requires_update_confirmation=bool(
+            review is not None
+            and has_existing_policy
+            and not is_noop_match
+            and review.can_save
+        ),
+        is_noop_match=is_noop_match,
+        completion_message=(
+            "Extraction is complete. Save the extracted policy now or review it first."
+            if review is not None and review.can_save
+            else "Extraction is complete, but this document cannot be saved directly."
+        ),
+        completion_warning=(
+            "This policy already exists in the database. Saving will update the existing record."
+            if review is not None and has_existing_policy and not is_noop_match
+            else (
+                "This extraction exactly matches the policy already in the database. Saving will acknowledge the match without changing policy history."
+                if review is not None and is_noop_match
+                else ""
+            )
+        ),
+        unavailable_reason=(review.unavailable_reason or "") if review is not None else (
+            "The review artifact is unavailable. Re-upload the document to continue."
+            if status == JobStatus.SUCCEEDED else ""
+        ),
+        diff_rows=tuple(
+            ProcessPoliciesReviewDiffRowView(
+                field=row.field,
+                label=row.label,
+                database_value=row.database_value,
+                extracted_value=row.extracted_value,
+                edited_value=row.edited_value,
+                change_kind=row.change_kind,
+            )
+            for row in (review.diff_rows if review is not None else ())
+            if row.change_kind != "unchanged"
+        ),
     )
 
 

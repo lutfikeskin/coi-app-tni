@@ -1,384 +1,214 @@
-<section id="process-policies-review" class="record-section" aria-labelledby="process-policies-review-heading">
-  <div class="section-heading">
+<section id="process-policies-review" class="review-workspace" aria-labelledby="process-policies-review-heading">
+  <div class="review-status-row">
     <div>
-      <p class="page-kicker">Process Policies</p>
-      <h2 id="process-policies-review-heading">Extraction review</h2>
+      <p class="page-kicker">Review extraction</p>
+      <h2 id="process-policies-review-heading">Compare the document and extracted data</h2>
     </div>
-    {% if review.disposition_label %}
-    <span class="status-badge">{{ review.disposition_label }}</span>
-    {% endif %}
+    {% if review.disposition_label %}<span class="status-badge">{{ review.disposition_label }}</span>{% endif %}
   </div>
-  <p class="section-empty">{{ review.note }}</p>
-  {% if review.notice %}
-  <p class="form-notice notice-success" role="status">{{ review.notice }}</p>
-  {% endif %}
+
+  {% if review.notice %}<p class="form-notice notice-success" role="status">{{ review.notice }}</p>{% endif %}
   {% if review.draft_notice %}
   <p class="form-notice {% if review.draft_notice_tone == 'error' %}notice-warning{% elif review.draft_notice_tone == 'success' %}notice-success{% endif %}" role="status">{{ review.draft_notice }}</p>
   {% endif %}
-  {% if review.disposition_message %}
-  <p class="form-notice" role="status">{{ review.disposition_message }}</p>
-  {% endif %}
-  {% if review.policy_href %}
-  <p><a href="{{ review.policy_href }}">Open saved policy</a></p>
-  {% endif %}
-  <p>
-    <a href="{{ review.job_href }}">Back to job status</a>
-    ·
-    <a href="{{ review.back_href }}">Back to run history</a>
-    {% if review.run_href %}
-    ·
-    <a href="{{ review.run_href }}">ExtractionRun detail</a>
-    {% endif %}
-  </p>
+  {% if review.disposition_message %}<p class="form-notice" role="status">{{ review.disposition_message }}</p>{% endif %}
+  {% if review.policy_href %}<p class="review-saved-link"><a class="primary-button" href="{{ review.policy_href }}">Open saved policy</a></p>{% endif %}
 
   {% if not review.available %}
-  <p class="form-notice notice-warning" role="status">{{ review.unavailable_reason }}</p>
+  <div class="process-queue-empty">
+    <span aria-hidden="true">!</span>
+    <div><h3>Review unavailable</h3><p>{{ review.unavailable_reason }}</p></div>
+  </div>
   {% else %}
-  <dl class="record-grid">
-    <div><dt>Filename</dt><dd>{{ review.filename }}</dd></div>
-    <div><dt>Extraction run</dt><dd>{{ review.extraction_run_id_label }}</dd></div>
-    <div><dt>Document type</dt><dd>{{ review.document_type }}</dd></div>
-    <div><dt>Policy type</dt><dd>{{ review.policy_type }}</dd></div>
-    <div><dt>Extractable</dt><dd>{{ review.extractable_label }}</dd></div>
-    <div><dt>Classification</dt><dd>{{ review.classification_summary }}</dd></div>
-  </dl>
+  <div class="review-context" aria-label="Document summary">
+    <span><strong>{{ review.document_type }}</strong> document</span>
+    <span><strong>{{ review.policy_type }}</strong> policy</span>
+    <span>{% if review.extractable_label == "Yes" %}Ready to save{% else %}Not extractable{% endif %}</span>
+  </div>
 
-  <section class="record-section" aria-labelledby="review-match-heading">
-    <div class="section-heading"><h3 id="review-match-heading">Matching and comparison</h3></div>
-    <dl class="record-grid">
-      <div><dt>Outcome</dt><dd>{{ review.duplicate_outcome_label or review.duplicate_status }}</dd></div>
-      <div><dt>Status</dt><dd>{{ review.duplicate_status }}</dd></div>
-      <div><dt>Suggested action</dt><dd>{{ review.duplicate_action }}</dd></div>
-      <div><dt>Change count</dt><dd>{{ review.duplicate_change_count }}</dd></div>
-      <div><dt>Message</dt><dd>{{ review.duplicate_message }}</dd></div>
-      {% if review.existing_policy_number %}
-      <div><dt>Matched policy number</dt><dd>{{ review.existing_policy_number }}</dd></div>
-      {% endif %}
-    </dl>
-    {% if review.duplicate_policy_href %}
-    <p><a href="{{ review.duplicate_policy_href }}">Open matched policy</a></p>
-    {% endif %}
-    {% if review.is_noop_match %}
-    <p class="form-notice notice-success" role="status">No changes detected — saving acknowledges the exact match without writing history rows.</p>
-    {% endif %}
-
-    {% if review.customer_match %}
-    <section class="record-section" aria-labelledby="review-customer-match-heading">
-      <div class="section-heading"><h3 id="review-customer-match-heading">Customer match</h3></div>
-      <p class="section-empty">{{ review.customer_match.status_label }}</p>
-      {% if review.customer_match.reason %}
-      <p class="section-empty">{{ review.customer_match.reason }}</p>
-      {% endif %}
-      {% if review.can_save and review.customer_match.needs_confirm and review.customer_match.customer_id %}
-      <div class="button-row">
-        <button type="submit" class="primary-button" form="process-policies-review-form" name="customer_match_action" value="confirm"
-          formaction="{{ review.draft_action }}"
-          onclick="this.form.confirm_customer_id.value='{{ review.customer_match.customer_id }}'; this.form.expected_draft_version && (this.form.expected_draft_version.value='{{ review.draft_version }}');">
-          Confirm customer
-        </button>
-        <button type="submit" class="secondary-button" form="process-policies-review-form" name="customer_match_action" value="deny"
-          formaction="{{ review.draft_action }}">
-          Different person — create new
-        </button>
-      </div>
-      {% endif %}
-      {% if review.can_save %}
-      <label for="commercial-owner-name">Commercial owner name (optional)
-        <input id="commercial-owner-name" form="process-policies-review-form" type="text" name="commercial_owner_name"
-          value="{{ review.customer_match.commercial_owner_name }}">
-      </label>
-      <input form="process-policies-review-form" type="hidden" name="confirm_customer_id"
-        value="{% if review.customer_match.confirmed_customer_id %}{{ review.customer_match.confirmed_customer_id }}{% elif review.customer_match.confidence == 'confirmed' and review.customer_match.customer_id %}{{ review.customer_match.customer_id }}{% endif %}">
-      {% endif %}
-    </section>
-    {% endif %}
-
-    {% if review.diff_rows %}
-    <section class="record-section" aria-labelledby="review-diff-heading">
-      <div class="section-heading"><h3 id="review-diff-heading">Field comparison</h3></div>
-      <div class="table-wrap">
-        <table class="data-table review-diff-table">
-          <thead>
-            <tr>
-              <th scope="col">Field</th>
-              <th scope="col">Database</th>
-              <th scope="col">Extracted</th>
-              <th scope="col">Your edit</th>
-              <th scope="col">Change</th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for row in review.diff_rows %}
-            <tr class="diff-{{ row.change_kind }}">
-              <td>{{ row.label }}</td>
-              <td>{{ row.database_value }}</td>
-              <td>{{ row.extracted_value }}</td>
-              <td>{{ row.edited_value }}</td>
-              <td>{{ row.change_kind }}</td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-    </section>
-    {% endif %}
-
-    {% if review.can_save and review.has_existing_policy %}
-    <fieldset class="duplicate-action-fieldset">
-      <legend>Save action</legend>
-      <label>
-        <input form="process-policies-review-form" type="radio" name="duplicate_action" value="update_existing"
-          {% if review.selected_duplicate_action != 'create_new' %}checked{% endif %}>
-        Update existing policy
-      </label>
-      <label {% if not review.create_new_allowed %}class="is-disabled"{% endif %}>
-        <input form="process-policies-review-form" type="radio" name="duplicate_action" value="create_new"
-          {% if review.selected_duplicate_action == 'create_new' %}checked{% endif %}
-          {% if not review.create_new_allowed %}disabled{% endif %}>
-        Create as new policy
-      </label>
-      {% if not review.create_new_allowed %}
-      <p class="section-empty">To force a separate policy, edit the incoming policy number first. Create-as-new is blocked while the number matches an existing record.</p>
-      {% endif %}
-    </fieldset>
-    {% elif review.can_save %}
-    <input form="process-policies-review-form" type="hidden" name="duplicate_action" value="create_new">
-    {% endif %}
-
-    {% if review.related_policies and review.can_save %}
-    <section class="record-section" aria-labelledby="review-related-heading">
-      <div class="section-heading"><h3 id="review-related-heading">Related policies</h3></div>
-      <ul class="lookup-results">
-        {% for item in review.related_policies %}
-        <li>
-          <div>
-            <strong>{{ item.relationship_label }}</strong>
-            <span>{{ item.policy_number }} · {{ item.insured_name }} · {{ item.carrier_name }}</span>
-            <small>{{ item.score_percent }} match · <a href="{{ item.detail_href }}">Open</a></small>
-          </div>
-          <button type="submit" class="secondary-button" form="process-policies-review-form"
-            name="relationship_type" value="{{ item.relationship_type }}"
-            formaction="{{ review.save_action }}"
-            onclick="this.form.related_policy_id.value='{{ item.policy_id }}';">
-            Save as {{ item.relationship_label }}
-          </button>
-        </li>
-        {% endfor %}
-      </ul>
-      <input form="process-policies-review-form" type="hidden" name="related_policy_id" value="">
-    </section>
-    {% endif %}
-  </section>
+  {% if review.can_skip %}
+  <form id="process-policies-skip-form" method="post" action="{{ review.skip_action }}" data-dirty-leave-guard>
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="idempotency_key" value="{{ review.skip_idempotency_key }}">
+  </form>
+  {% endif %}
 
   <div class="review-split">
-    <div class="review-split-viewer">
+    <aside class="review-split-viewer" aria-labelledby="review-source-heading">
+      <div class="review-panel-heading">
+        <div><p class="page-kicker">Source</p><h3 id="review-source-heading">Uploaded PDF</h3></div>
+        {% if review.has_source_document %}<a href="{{ review.document_href }}" target="_blank" rel="noopener">Open PDF</a>{% endif %}
+      </div>
       {% if review.has_source_document %}
       <div class="pdf-preview-frame" id="review-pdf-viewer" data-pdf-viewer aria-label="Source document preview">
-        <object data="{{ review.document_href }}" type="application/pdf" width="100%" height="760">
-          <p>Preview is unavailable in this browser. <a href="{{ review.document_href }}">Open the PDF</a>.</p>
-        </object>
+        <iframe src="{{ review.document_href }}" title="Uploaded policy PDF" width="100%" height="760"></iframe>
       </div>
       {% else %}
       <p class="section-empty">The source PDF is no longer available for preview.</p>
       {% endif %}
-    </div>
+    </aside>
 
     <div class="review-split-fields">
-      {% if review.is_endorsement %}
-      <section class="record-section">
-        <div class="section-heading"><h3>Endorsement (read-only)</h3></div>
-        <p class="section-empty">Endorsement extractions save as an endorsement record linked to the parent policy. Field edits are not available here.</p>
-        {% if review.endorsement_fields %}
-        <dl class="record-grid">
-          {% for field in review.endorsement_fields %}
-          <div><dt>{{ field.label }}</dt><dd>{{ field.value }}</dd></div>
-          {% endfor %}
-        </dl>
-        {% else %}
-        <p class="section-empty">No endorsement fields in this snapshot.</p>
+      <div class="review-panel-heading">
+        <div><p class="page-kicker">Extracted data</p><h3>Policy information</h3></div>
+        {% if review.run_href %}<a class="review-technical-link" href="{{ review.run_href }}">Technical details</a>{% endif %}
+      </div>
+
+      {% if review.has_existing_policy or review.customer_match or review.related_policies %}
+      <section class="review-match-panel" aria-labelledby="review-match-heading">
+        <div class="review-match-heading">
+          <div>
+            <h3 id="review-match-heading">{% if review.is_noop_match %}Policy already up to date{% elif review.has_existing_policy %}Existing policy found{% else %}Customer matching{% endif %}</h3>
+            <p>{{ review.duplicate_message }}</p>
+          </div>
+          {% if review.duplicate_policy_href %}<a href="{{ review.duplicate_policy_href }}">Open policy</a>{% endif %}
+        </div>
+
+        {% if review.is_noop_match %}
+        <p class="form-notice notice-success" role="status">Saving acknowledges the exact match without writing policy history.</p>
         {% endif %}
+
+        {% if review.diff_rows %}
+        <details class="completion-differences">
+          <summary>View differences <span>{{ review.duplicate_change_count }} changed field(s)</span></summary>
+          <div class="table-wrap">
+            <table class="data-table review-diff-table">
+              <thead><tr><th scope="col">Field</th><th scope="col">Database</th><th scope="col">Review value</th></tr></thead>
+              <tbody>
+              {% for row in review.diff_rows %}{% if row.change_kind != 'unchanged' %}
+                <tr class="diff-{{ row.change_kind }}"><td>{{ row.label }}</td><td>{{ row.database_value }}</td><td>{{ row.edited_value }}</td></tr>
+              {% endif %}{% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </details>
+        {% endif %}
+
+        {% if review.customer_match %}
+        <div class="review-customer-match">
+          <strong>Customer match: {{ review.customer_match.status_label }}</strong>
+          {% if review.customer_match.reason %}<p>{{ review.customer_match.reason }}</p>{% endif %}
+          {% if review.can_save and review.customer_match.needs_confirm and review.customer_match.customer_id %}
+          <div class="button-row">
+            <button type="submit" class="primary-button" form="process-policies-review-form" name="customer_match_action" value="confirm"
+              formaction="{{ review.draft_action }}"
+              onclick="this.form.confirm_customer_id.value='{{ review.customer_match.customer_id }}'; this.form.expected_draft_version && (this.form.expected_draft_version.value='{{ review.draft_version }}');">Confirm customer</button>
+            <button type="submit" class="secondary-button" form="process-policies-review-form" name="customer_match_action" value="deny" formaction="{{ review.draft_action }}">Different person</button>
+          </div>
+          {% endif %}
+          {% if review.can_save %}
+          <label for="commercial-owner-name">Commercial owner name <span>(optional)</span>
+            <input id="commercial-owner-name" form="process-policies-review-form" type="text" name="commercial_owner_name" value="{{ review.customer_match.commercial_owner_name }}">
+          </label>
+          <input form="process-policies-review-form" type="hidden" name="confirm_customer_id"
+            value="{% if review.customer_match.confirmed_customer_id %}{{ review.customer_match.confirmed_customer_id }}{% elif review.customer_match.confidence == 'confirmed' and review.customer_match.customer_id %}{{ review.customer_match.customer_id }}{% endif %}">
+          {% endif %}
+        </div>
+        {% endif %}
+
+        {% if review.can_save and review.has_existing_policy %}
+        <fieldset class="duplicate-action-fieldset">
+          <legend>Save as</legend>
+          <label><input form="process-policies-review-form" type="radio" name="duplicate_action" value="update_existing" {% if review.selected_duplicate_action != 'create_new' %}checked{% endif %}> Update existing policy</label>
+          <label {% if not review.create_new_allowed %}class="is-disabled"{% endif %}><input form="process-policies-review-form" type="radio" name="duplicate_action" value="create_new" {% if review.selected_duplicate_action == 'create_new' %}checked{% endif %} {% if not review.create_new_allowed %}disabled{% endif %}> Create as new policy</label>
+          {% if not review.create_new_allowed %}<small>Edit the incoming policy number first to create a separate policy.</small>{% endif %}
+        </fieldset>
+        {% elif review.can_save %}
+        <input form="process-policies-review-form" type="hidden" name="duplicate_action" value="create_new">
+        {% endif %}
+
+        {% if review.related_policies and review.can_save %}
+        <details class="review-related-policies">
+          <summary>Related policy suggestions <span>{{ review.related_policies|length }}</span></summary>
+          <ul class="lookup-results">
+          {% for item in review.related_policies %}
+            <li><div><strong>{{ item.relationship_label }}</strong><span>{{ item.policy_number }} · {{ item.insured_name }} · {{ item.carrier_name }}</span></div>
+              <button type="submit" class="secondary-button" form="process-policies-review-form" name="relationship_type" value="{{ item.relationship_type }}" formaction="{{ review.save_action }}" onclick="this.form.related_policy_id.value='{{ item.policy_id }}';">Save as {{ item.relationship_label }}</button></li>
+          {% endfor %}
+          </ul>
+          <input form="process-policies-review-form" type="hidden" name="related_policy_id" value="">
+        </details>
+        {% endif %}
+      </section>
+      {% elif review.can_save %}
+      <input form="process-policies-review-form" type="hidden" name="duplicate_action" value="create_new">
+      {% endif %}
+
+      {% if review.is_endorsement %}
+      <section class="review-data-section">
+        <div class="section-heading"><h3>Endorsement</h3></div>
+        <p class="section-empty">Endorsements are saved read-only and linked to their parent policy.</p>
+        {% if review.endorsement_fields %}<dl class="record-grid">{% for field in review.endorsement_fields %}<div><dt>{{ field.label }}</dt><dd>{{ field.value }}</dd></div>{% endfor %}</dl>{% endif %}
       </section>
       {% endif %}
 
       {% if review.can_save %}
-      <form
-        method="post"
-        action="{{ review.save_action }}"
-        class="review-save-form"
-        id="process-policies-review-form"
-        data-dirty-leave
-        data-dirty-leave-message="You have unsaved review edits. Leave without saving?"
-        data-review-draft-autosave
-        data-review-draft-action="{{ review.draft_action }}"
-      >
+      <form method="post" action="{{ review.save_action }}" class="review-save-form" id="process-policies-review-form"
+        data-dirty-leave data-dirty-leave-message="You have unsaved review edits. Leave without saving?"
+        data-review-draft-autosave data-review-draft-action="{{ review.draft_action }}">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <input type="hidden" name="idempotency_key" value="{{ review.save_idempotency_key }}">
         <input type="hidden" name="expected_draft_version" value="{{ review.draft_version }}">
 
-        {% if review.has_draft %}
-        <p class="section-empty" role="status">Server draft v{{ review.draft_version }} is loaded. Confirm &amp; Save applies draft and form edits.</p>
-        {% endif %}
+        {% if review.has_draft %}<p class="review-draft-status" role="status">Saved draft loaded</p>{% endif %}
 
         {% if not review.is_endorsement %}
-        <section class="record-section" aria-labelledby="review-policy-fields-heading">
-          <div class="section-heading"><h3 id="review-policy-fields-heading">Policy fields</h3></div>
-          {% if review.low_confidence_count or review.medium_confidence_count %}
-          <div class="form-notice notice-warning confidence-summary-banner" role="status">
-            {{ review.low_confidence_count }} low-confidence and {{ review.medium_confidence_count }} medium-confidence field(s) in this snapshot.
-            <div class="confidence-filter-bar">
-              {% if review.confidence_filter == "low" %}
-              <a href="{{ review.confidence_filter_clear_href }}">Show all fields</a>
-              {% else %}
-              <a href="{{ review.confidence_filter_href }}">Show low-confidence fields only</a>
-              {% endif %}
-            </div>
+        <section class="review-data-section" aria-labelledby="review-policy-fields-heading">
+          <div class="section-heading">
+            <h3 id="review-policy-fields-heading">Policy details</h3>
+            {% if review.low_confidence_count or review.medium_confidence_count %}
+            <a href="{% if review.confidence_filter == 'low' %}{{ review.confidence_filter_clear_href }}{% else %}{{ review.confidence_filter_href }}{% endif %}">
+              {% if review.confidence_filter == 'low' %}Show all fields{% else %}Review {{ review.low_confidence_count }} low-confidence{% endif %}
+            </a>
+            {% endif %}
           </div>
-          {% endif %}
           {% if review.editable_policy_fields %}
-          <div class="policy-editor">
-            {% for field in review.editable_policy_fields %}
+          <div class="policy-editor review-policy-editor">
+          {% for field in review.editable_policy_fields %}
             <label class="{% if field.error %}has-error{% endif %}">
-              <span>
-                {{ field.label }}
-                <span class="confidence-badge confidence-badge-{{ field.confidence_label|lower|replace(' ', '-') }}">{{ field.confidence_label }}</span>
-                {% if field.edited %}<span class="field-edited-marker">Edited</span>{% endif %}
-                {% if field.evidence_page %}
-                <button type="button" class="field-evidence-button" data-pdf-jump="{{ field.evidence_page }}" data-pdf-jump-target="review-pdf-viewer" title="{{ field.evidence_snippet }}">Page {{ field.evidence_page }}</button>
-                {% endif %}
-                {% if field.edited %}
-                <button type="button" class="field-restore-button" data-restore-field="{{ field.name }}" data-restore-value="{{ field.extracted_value }}">Restore extracted</button>
-                {% endif %}
+              <span>{{ field.label }} <span class="confidence-badge confidence-badge-{{ field.confidence_label|lower|replace(' ', '-') }}">{{ field.confidence_label }}</span>
+                {% if field.evidence_page %}<button type="button" class="field-evidence-button" data-pdf-jump="{{ field.evidence_page }}" data-pdf-jump-target="review-pdf-viewer" title="{{ field.evidence_snippet }}">Page {{ field.evidence_page }}</button>{% endif %}
+                {% if field.edited %}<button type="button" class="field-restore-button" data-restore-field="{{ field.name }}" data-restore-value="{{ field.extracted_value }}">Restore</button>{% endif %}
               </span>
-              <input
-                type="{{ field.input_type }}"
-                name="{{ field.name }}"
-                value="{{ field.value }}"
-                {% if field.name == 'insured_name' %}required{% endif %}
-                {% if field.error %}aria-describedby="error-{{ field.name }}"{% endif %}
-              >
+              <input type="{{ field.input_type }}" name="{{ field.name }}" value="{{ field.value }}" {% if field.name == 'insured_name' %}required{% endif %} {% if field.error %}aria-describedby="error-{{ field.name }}"{% endif %}>
               {% if field.error %}<span class="field-error" id="error-{{ field.name }}" role="alert">{{ field.error }}</span>{% endif %}
             </label>
-            {% endfor %}
+          {% endfor %}
           </div>
-          {% elif review.confidence_filter == "low" %}
-          <p class="section-empty">No low-confidence fields in this snapshot. <a href="{{ review.confidence_filter_clear_href }}">Show all fields</a></p>
-          {% else %}
-          <p class="section-empty">No editable policy scalars in this snapshot.</p>
-          {% endif %}
+          {% elif review.confidence_filter == "low" %}<p class="section-empty">No low-confidence fields. <a href="{{ review.confidence_filter_clear_href }}">Show all fields</a></p>
+          {% else %}<p class="section-empty">No editable policy fields were extracted.</p>{% endif %}
         </section>
 
         {% from "fragments/process_policies_review_editors.html" import review_vehicle_editor, review_driver_editor, review_coverage_editor, review_interest_editor %}
+        {% if review.coverage_editor %}{{ review_coverage_editor(review.coverage_editor) }}{% endif %}
         {% if review.vehicle_editor %}{{ review_vehicle_editor(review.vehicle_editor) }}{% endif %}
         {% if review.driver_editor %}{{ review_driver_editor(review.driver_editor) }}{% endif %}
-        {% if review.coverage_editor %}{{ review_coverage_editor(review.coverage_editor) }}{% endif %}
         {% if review.interest_editor %}{{ review_interest_editor(review.interest_editor) }}{% endif %}
         {% endif %}
 
-        <section class="record-section sticky-actions" aria-label="Review actions">
-          <div class="section-heading"><h3>Actions</h3></div>
-          <div class="button-row">
-            <button type="submit" class="primary-button">Confirm &amp; Save</button>
-            {% if review.has_draft %}
-            <button
-              type="button"
-              class="secondary-button"
-              data-review-draft-discard
-              data-review-draft-discard-action="{{ review.draft_discard_action }}"
-            >Discard draft</button>
-            {% endif %}
+        <section class="review-action-bar" aria-label="Review actions">
+          {% if review.has_existing_policy and not review.is_noop_match %}
+          <label class="update-confirmation"><input type="checkbox" name="confirm_existing_update" value="1" required> I reviewed the differences and confirm updating the existing policy.</label>
+          {% endif %}
+          <div class="review-action-buttons">
+            <button type="submit" class="primary-button">Save to the Database</button>
+            {% if review.can_skip %}<button type="submit" class="secondary-button" form="process-policies-skip-form">Discard</button>{% endif %}
+            {% if review.has_draft %}<button type="button" class="quiet-button" data-review-draft-discard data-review-draft-discard-action="{{ review.draft_discard_action }}">Discard draft</button>{% endif %}
           </div>
         </section>
       </form>
       {% else %}
-      <section class="record-section">
-        <div class="section-heading"><h3>Policy fields</h3></div>
-        {% if review.policy_fields %}
-        <dl class="record-grid">
-          {% for field in review.policy_fields %}
-          <div>
-            <dt>{{ field.label }}{% if field.confidence != "—" %} <span class="muted">({{ field.confidence }})</span>{% endif %}</dt>
-            <dd>{{ field.value }}</dd>
-          </div>
-          {% endfor %}
-        </dl>
-        {% else %}
-        <p class="section-empty">No policy scalars in this snapshot.</p>
-        {% endif %}
+      <section class="review-data-section">
+        <div class="section-heading"><h3>Policy details</h3></div>
+        {% if review.policy_fields %}<dl class="record-grid">{% for field in review.policy_fields %}<div><dt>{{ field.label }}</dt><dd>{{ field.value }}</dd></div>{% endfor %}</dl>
+        {% else %}<p class="section-empty">No policy fields were extracted.</p>{% endif %}
       </section>
+      {% if review.can_skip %}<div class="review-action-bar"><button type="submit" class="secondary-button" form="process-policies-skip-form">Discard</button></div>{% endif %}
       {% endif %}
 
-      {% if review.can_skip %}
-      <section class="record-section sticky-actions" aria-label="Discard review">
-        <div class="button-row">
-          <form method="post" action="{{ review.skip_action }}" data-dirty-leave-guard>
-            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-            <input type="hidden" name="idempotency_key" value="{{ review.skip_idempotency_key }}">
-            <button type="submit" class="secondary-button">Discard</button>
-          </form>
-        </div>
-        {% if not review.can_save and review.extractable_label == "No" %}
-        <p class="section-empty">This document is not extractable. Discard it to leave the queue.</p>
-        {% endif %}
-      </section>
-      {% elif not review.can_save and not review.disposition_label %}
-      <p class="section-empty">No review actions are available for this job.</p>
-      {% endif %}
+      {% if not review.can_save or (review.coverage_editor and review.coverage_editor.blocked_reason) %}{% set table = review.coverage_table %}{% include "fragments/process_policies_review_table.html" %}{% endif %}
+      {% if not review.can_save %}{% set table = review.vehicle_table %}{% include "fragments/process_policies_review_table.html" %}{% set table = review.driver_table %}{% include "fragments/process_policies_review_table.html" %}{% set table = review.interest_table %}{% include "fragments/process_policies_review_table.html" %}{% endif %}
     </div>
   </div>
-
-  {% if not review.can_save or (review.coverage_editor and review.coverage_editor.blocked_reason) %}
-  {% set table = review.coverage_table %}
-  {% include "fragments/process_policies_review_table.html" %}
-  {% endif %}
-  {% if not review.can_save %}
-  {% set table = review.vehicle_table %}
-  {% include "fragments/process_policies_review_table.html" %}
-  {% set table = review.driver_table %}
-  {% include "fragments/process_policies_review_table.html" %}
-  {% set table = review.interest_table %}
-  {% include "fragments/process_policies_review_table.html" %}
-  {% endif %}
-
-  <section class="record-section">
-    <div class="section-heading"><h3>Evidence summaries</h3></div>
-    {% if review.evidence_fields %}
-    <dl class="record-grid">
-      {% for field in review.evidence_fields %}
-      <div><dt>{{ field.label }}</dt><dd>{{ field.value }}</dd></div>
-      {% endfor %}
-    </dl>
-    {% else %}
-    <p class="section-empty">No field evidence summaries in this snapshot.</p>
-    {% endif %}
-  </section>
-
-  <section class="record-section">
-    <div class="section-heading"><h3>Repair notes</h3></div>
-    {% if review.repair_notes %}
-    <ul>
-      {% for note in review.repair_notes %}
-      <li>{{ note }}</li>
-      {% endfor %}
-    </ul>
-    {% else %}
-    <p class="section-empty">No repair notes in this snapshot.</p>
-    {% endif %}
-  </section>
-
-  <section class="record-section">
-    <div class="section-heading"><h3>Other extracted data</h3></div>
-    {% if review.unknown_fields %}
-    <details>
-      <summary>{{ review.unknown_fields|length }} field(s) the review screen does not otherwise display</summary>
-      <dl class="record-grid">
-        {% for field in review.unknown_fields %}
-        <div><dt>{{ field.label }}</dt><dd>{{ field.value }}</dd></div>
-        {% endfor %}
-      </dl>
-    </details>
-    {% else %}
-    <p class="section-empty">No additional extracted data outside the fields above.</p>
-    {% endif %}
-  </section>
   {% endif %}
 </section>
