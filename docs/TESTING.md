@@ -110,6 +110,14 @@ Chromium can be installed instead where Edge is unavailable:
 
 The E2E suite starts its own ephemeral Uvicorn server; do not point it at a manually started server. See [`RUNBOOK_WEB.md`](RUNBOOK_WEB.md) for current environment and troubleshooting details.
 
+For a sanitized visual-parity review, capture both Streamlit and web surfaces with the deterministic E2E fixture:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\capture_frontend_parity.py
+```
+
+The command uses a temporary database and temporary test-only secrets, starts both local frontends, and writes ignored screenshots to `output/playwright/streamlit-parity/`. It never reads the repository's local secrets file or customer data.
+
 When Create COI holder search, selected-policy layout, or keyboard combobox behavior changes, include `tests/e2e/test_coi_create.py` (bounded holder pick, 768×759 / 200% zoom clipping on `.coi-selected-policy`, ArrowDown/Enter selection). Pair with `pytest tests/test_web_coi.py tests/test_coi_holders.py -v` for the HTMX `GET /coi/create/holder-search` and 25-holder server guard.
 
 ## PostgreSQL, workers, and deployment checks

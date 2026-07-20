@@ -96,6 +96,8 @@ After the migration, an approved operator can use the web application for the sa
 
 ## Decision Log
 
+- **2026-07-20 — Use Streamlit-inspired visual parity across the web presentation.** The focused living plan at `docs/execplans/streamlit_visual_parity_2026-07.md` governs shared tokens, shell, workflow composition, responsive evidence, and visual acceptance while this migration plan continues to govern functional cutover and operational safety.
+
 - Decision: Treat `docs/FRONTEND_STRATEGY.md`, `docs/WEB_ARCHITECTURE.md`, current page/flow contracts, active ExecPlans, and this plan as a single governance chain.
   Rationale: Strategy defines ordering, architecture defines boundaries, page contracts define behavior, active domain ExecPlans protect cross-cutting invariants, and this plan records actual execution and deviations.
   Date/Author: 2026-07-14 / Claude and project owner.
