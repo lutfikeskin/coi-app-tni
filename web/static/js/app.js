@@ -528,6 +528,37 @@
     input.dispatchEvent(new Event('change', { bubbles: true }));
   });
 
+  // Create COI: after generate, trigger the authorized artifact download once.
+  const autoDownload = document.querySelector('[data-coi-auto-download]');
+  if (autoDownload instanceof HTMLAnchorElement) {
+    autoDownload.click();
+  }
+
+  // Create COI section reset: restore only the fields in that section to their
+  // server-rendered defaults (policy / holder library), without reloading the page.
+  document.body.addEventListener('click', (event) => {
+    const button = event.target?.closest?.('[data-coi-reset-section]');
+    if (!button) return;
+    event.preventDefault();
+    const kind = button.getAttribute('data-coi-reset-section');
+    const root = button.closest('.coi-holder-fields-block, .coi-insured-section, section');
+    if (!root) return;
+    const scope = kind === 'insured'
+      ? (root.querySelector('.insured-overlay') || root)
+      : kind === 'holder'
+        ? (root.querySelector('.holder-overlay') || root)
+        : root;
+    scope.querySelectorAll('input, textarea, select').forEach((el) => {
+      if (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')) {
+        el.checked = el.defaultChecked;
+      } else {
+        el.value = el.defaultValue;
+      }
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  });
+
   document.body.addEventListener('click', (event) => {
     const discard = event.target?.closest?.('[data-review-draft-discard]');
     if (!discard) return;

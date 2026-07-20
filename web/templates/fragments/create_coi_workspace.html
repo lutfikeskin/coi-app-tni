@@ -1,13 +1,45 @@
 <section id="create-coi-workspace" class="coi-workspace" aria-labelledby="create-coi-heading">
+  <div class="coi-workflow-intro">
+    <div>
+      <p class="coi-step-label">Step 1 of 3</p>
+      <h2 id="create-coi-heading">Choose a policy</h2>
+    </div>
+  </div>
   <div class="coi-top-bar">
     <div class="coi-top-search">
       {% include "fragments/create_coi_policy_search.html" %}
     </div>
-    <div class="coi-mode-toggle button-row" role="group" aria-label="Certificate mode">
-      <a class="{% if coi.mode == 'single' %}primary-button{% else %}secondary-button{% endif %}" href="{{ coi.mode_single_href }}">Single</a>
-      <a class="{% if coi.mode == 'bulk' %}primary-button{% else %}secondary-button{% endif %}" href="{{ coi.mode_bulk_href }}">Bulk</a>
+    <div class="coi-mode-control">
+      <span>Generation mode</span>
+      <div class="coi-mode-toggle button-row" role="group" aria-label="Certificate mode">
+        <a class="{% if coi.mode == 'single' %}primary-button{% else %}secondary-button{% endif %}" href="{{ coi.mode_single_href }}"{% if coi.mode == 'single' %} aria-current="true"{% endif %}>Single</a>
+        <a class="{% if coi.mode == 'bulk' %}primary-button{% else %}secondary-button{% endif %}" href="{{ coi.mode_bulk_href }}"{% if coi.mode == 'bulk' %} aria-current="true"{% endif %}>Bulk</a>
+      </div>
     </div>
   </div>
+
+  {% if coi.policy and not coi.policy.eligible and coi.policy.ineligible_reason %}
+  <p class="form-notice notice-warning" role="status">{{ coi.policy.ineligible_reason }}</p>
+  {% endif %}
+
+  {% if coi.generation_success %}
+  <div class="form-notice" role="status">
+    <p>
+      {{ coi.generation_success }}
+      {% if coi.download_href %}
+      <a href="{{ coi.download_href }}">{{ coi.download_label or "Download" }}</a>
+      {% endif %}
+      {% if coi.draft_provider_url %}
+      · <a href="{{ coi.draft_provider_url }}" target="_blank" rel="noopener">Open draft in Gmail</a>
+      {% elif coi.draft_status_message %}
+      · {{ coi.draft_status_message }}
+      {% endif %}
+    </p>
+  </div>
+  {% if coi.auto_download_href %}
+  <a class="visually-hidden" data-coi-auto-download href="{{ coi.auto_download_href }}" download>Download generated certificate</a>
+  {% endif %}
+  {% endif %}
 
   {% if coi.notice %}
   <p class="form-notice notice-warning" role="status">{{ coi.notice }}</p>
@@ -35,11 +67,8 @@
   </div>
   {% endif %}
 
-  <h2 id="create-coi-heading" class="visually-hidden">Compose certificate</h2>
-
-  <div class="create-coi-split">
+  <div class="create-coi-split{% if not coi.policy %} is-awaiting-policy{% endif %}">
     <div class="create-coi-split-form">
-      {% include "fragments/create_coi_context.html" %}
       {% include "fragments/create_coi_generate.html" %}
     </div>
     <div class="create-coi-split-preview">

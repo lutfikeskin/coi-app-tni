@@ -1,6 +1,9 @@
 <div id="create-coi-preview-panel" class="coi-preview-panel" aria-live="polite">
   <div class="section-heading">
-    <h3>Preview &amp; deliver</h3>
+    <div>
+      <p class="coi-step-label">Step 3 of 3</p>
+      <h3>Preview &amp; deliver</h3>
+    </div>
   </div>
   <p id="create-coi-preview-indicator" class="htmx-indicator" role="status">Generating preview…</p>
 
@@ -23,17 +26,17 @@
   {% endif %}
 
   {% if preview.has_last_good %}
-  <div class="form-notice notice-success coi-ready-banner" role="status">
-    <strong>COI ready</strong>
-  </div>
   <p class="coi-preview-filename">{{ preview.filename }}</p>
-  <div class="pdf-preview-frame" data-pdf-viewer aria-label="Draft certificate preview">
-    <object data="{{ preview.preview_href }}" type="application/pdf" width="100%" height="780">
-      <p>Preview is unavailable in this browser. <a href="{{ preview.preview_href }}" target="_blank" rel="noopener">Open the draft PDF</a>.</p>
-    </object>
+  <div class="pdf-preview-frame">
+    <iframe
+      src="{{ preview.preview_href }}"
+      title="Draft certificate preview"
+      width="100%"
+      height="780"
+    ></iframe>
   </div>
-  <p class="section-empty">Live draft preview — regenerate the certificate below to download or email.</p>
+  <p class="section-empty">Live draft preview — use the browser PDF controls above, or <a href="{{ preview.preview_href }}" target="_blank" rel="noopener">open the draft in a new tab</a>. Regenerate the certificate below to download or email.</p>
   {% elif not preview.errors %}
-  <p class="section-empty" role="status">Select a policy and a certificate holder to see a live preview here.</p>
+  <p class="coi-preview-awaiting" role="status">Select a holder and insured to view the certificate preview.</p>
   {% endif %}
 </div>

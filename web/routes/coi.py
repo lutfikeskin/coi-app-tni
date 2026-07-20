@@ -35,6 +35,7 @@ from web.presenters.coi import (
     present_create_coi,
     present_create_coi_job,
 )
+from web.presenters.gmail import load_gmail_status
 from web.routes.shell import build_shell_context
 from web.security.authorization import require_http_capability
 
@@ -274,8 +275,36 @@ def _render_create_coi(
     status_code: int = 200,
     preview=None,
     coi_type: str = DEFAULT_WEB_COI_TYPE,
+    generated_job_uuid: str = "",
+    generation_success: str = "",
+    download_href: str = "",
+    download_label: str = "",
+    auto_download_href: str = "",
+    can_draft_email: bool = False,
+    draft_email_action: str = "",
+    draft_email_label: str = "Draft email",
+    draft_email_disabled_reason: str = "",
+    draft_recipient: str = "",
+    draft_status_message: str = "",
+    draft_provider_url: str = "",
 ):
-    view = present_create_coi(page, notice=notice, coi_type=coi_type)
+    view = present_create_coi(
+        page,
+        notice=notice,
+        coi_type=coi_type,
+        generated_job_uuid=generated_job_uuid,
+        generation_success=generation_success,
+        download_href=download_href,
+        download_label=download_label,
+        auto_download_href=auto_download_href,
+        can_draft_email=can_draft_email,
+        draft_email_action=draft_email_action,
+        draft_email_label=draft_email_label,
+        draft_email_disabled_reason=draft_email_disabled_reason,
+        draft_recipient=draft_recipient,
+        draft_status_message=draft_status_message,
+        draft_provider_url=draft_provider_url,
+    )
     resolved_preview = (
         preview if preview is not None else _current_preview_view(request, context, page.selected_policy_id)
     )
@@ -306,6 +335,110 @@ def _render_create_coi(
         context=shell,
         status_code=status_code,
     )
+
+
+def _generation_result_for_job(
+    request: Request,
+    context: RequestContext,
+    *,
+    job_uuid: str,
+    auto_download: bool,
+    draft_notice: bool = False,
+) -> dict[str, str | bool]:
+    """Build create-page generation/download/draft fields for a ready job, or empty defaults."""
+    empty: dict[str, str | bool] = {
+        "generated_job_uuid": "",
+        "generation_success": "",
+        "download_href": "",
+        "download_label": "",
+        "auto_download_href": "",
+        "can_draft_email": False,
+        "draft_email_action": "",
+        "draft_email_label": "Draft email",
+        "draft_email_disabled_reason": "Generate a certificate first, then draft an email.",
+        "draft_recipient": "",
+        "draft_status_message": "",
+        "draft_provider_url": "",
+    }
+    cleaned = (job_uuid or "").strip()
+    if not cleaned:
+        return empty
+
+    with request.app.state.runtime.unit_of_work() as uow:
+        detail = request.app.state.runtime.coi_composition(
+            uow.session,
+            actor=context.actor,
+        ).job_detail(cleaned)
+        if detail is None or detail.status != "succeeded" or not detail.artifact_ready:
+            return empty
+        is_bulk = detail.job_type == COI_GENERATE_BULK_ZIP_JOB_TYPE
+        single_state = None
+        if not is_bulk:
+            try:
+                single_state = request.app.state.runtime.coi_gmail_drafts(
+                    uow.session,
+                    actor=context.actor,
+                    actor_user_id=context.user_id,
+                ).single_draft_state(detail.job_uuid)
+            except (ApplicationValidationError, ResourceNotFoundError):
+                single_state = None
+        shell_gmail = load_gmail_status(
+            request.app.state.runtime,
+            request.app.state.web_settings,
+            context,
+        )
+        gmail_view = present_coi_job_gmail(
+            job_uuid=detail.job_uuid,
+            gmail_status=shell_gmail,
+            is_bulk=is_bulk,
+            single=single_state,
+            bulk=None,
+        )
+
+    download_href = f"/coi/create/jobs/{detail.job_uuid}/artifact"
+    download_label = "Download ZIP" if is_bulk else "Download PDF"
+    success = "Certificate package generated." if is_bulk else "Certificate generated."
+    if draft_notice and gmail_view.single and gmail_view.single.current:
+        current = gmail_view.single.current
+        if current.status == "succeeded":
+            success = "Gmail draft created."
+        elif current.error_message:
+            success = current.error_message
+
+    can_draft = bool(
+        not is_bulk
+        and gmail_view.connected
+        and gmail_view.single
+        and gmail_view.single.show_create_form
+    )
+    disabled_reason = ""
+    if is_bulk:
+        disabled_reason = "Bulk Gmail drafts are not available from this page yet."
+    elif not gmail_view.connected:
+        disabled_reason = "Connect Gmail above to draft an email."
+    elif not (gmail_view.single and gmail_view.single.show_create_form):
+        disabled_reason = "Generate a certificate first, then draft an email."
+
+    draft_status = ""
+    draft_url = ""
+    if gmail_view.single and gmail_view.single.current:
+        draft_status = gmail_view.single.current.status_label
+        draft_url = gmail_view.single.current.provider_url
+
+    return {
+        "generated_job_uuid": detail.job_uuid,
+        "generation_success": success,
+        "download_href": download_href,
+        "download_label": download_label,
+        "auto_download_href": download_href if auto_download else "",
+        "can_draft_email": can_draft,
+        "draft_email_action": f"/coi/create/jobs/{detail.job_uuid}/gmail-draft",
+        "draft_email_label": "Draft email",
+        "draft_email_disabled_reason": disabled_reason,
+        "draft_recipient": (gmail_view.single.default_recipient if gmail_view.single else "") or "",
+        "draft_status_message": draft_status,
+        "draft_provider_url": draft_url,
+    }
 
 
 def _load_job_gmail_view(
@@ -425,6 +558,9 @@ def create_coi_page(
     holder: Annotated[list[str] | None, Query()] = None,
     mode: str = "single",
     query: str = "",
+    job: str = "",
+    download: str = "",
+    draft: str = "",
     context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
 ):
     parsed_id = _parse_policy_id(policy_id) if policy_id not in (None, "") else None
@@ -441,7 +577,20 @@ def create_coi_page(
     notice = ""
     if page.missing_policy:
         notice = "That policy was not found. Search again or open Create COI from Dashboard."
-    return _render_create_coi(request, context, page, notice=notice)
+    generation = _generation_result_for_job(
+        request,
+        context,
+        job_uuid=job,
+        auto_download=_parse_bool_form(download),
+        draft_notice=_parse_bool_form(draft),
+    )
+    return _render_create_coi(
+        request,
+        context,
+        page,
+        notice=notice,
+        **generation,
+    )
 
 
 @router.get("/coi/create/search", response_class=HTMLResponse)
@@ -759,9 +908,14 @@ def create_coi_compose_defaults(
         ),
         coi_type=coi_type,
     )
+    fragment = (
+        "fragments/create_coi_operations.html"
+        if _parse_bool_form(reset_description)
+        else "fragments/create_coi_coverage.html"
+    )
     return templates.TemplateResponse(
         request=request,
-        name="fragments/create_coi_coverage.html",
+        name=fragment,
         context={
             "coi": view,
             "csrf_token": request.state.web_session.csrf_token,
@@ -865,15 +1019,18 @@ def create_coi_preview(
     warnings: tuple[str, ...] = ()
     preview_read = None
     parsed_id: int | None = None
+    missing_selection = False
     try:
         parsed_id = _parse_policy_id(policy_id) if policy_id not in (None, "") else None
         vehicle_ids = _parse_vehicle_ids(vehicle_id)
         if parsed_id is None:
+            missing_selection = True
             raise ApplicationValidationError(
                 "Select a policy to preview a certificate.",
                 field_errors=(FieldError("policy_id", "Required."),),
             )
         if not preview_holder:
+            missing_selection = True
             raise ApplicationValidationError(
                 "Select a certificate holder to preview a certificate.",
                 field_errors=(FieldError("holder", "Required."),),
@@ -905,13 +1062,17 @@ def create_coi_preview(
     except ResourceNotFoundError as exc:
         errors = (str(exc.detail),)
 
-    if preview_read is None and errors and parsed_id is not None:
+    if preview_read is None and errors and parsed_id is not None and not missing_selection:
         with request.app.state.runtime.unit_of_work() as uow:
             preview_read = request.app.state.runtime.coi_composition(
                 uow.session,
                 actor=context.actor,
             ).get_preview(parsed_id)
-    preview_view = present_coi_preview(preview_read, errors=errors, warnings=warnings)
+    preview_view = present_coi_preview(
+        preview_read,
+        errors=() if missing_selection else errors,
+        warnings=warnings,
+    )
 
     return templates.TemplateResponse(
         request=request,
@@ -920,7 +1081,7 @@ def create_coi_preview(
             "preview": preview_view,
             "pdfjs_available": pdfjs_available(),
         },
-        status_code=200 if not errors else 422,
+        status_code=200 if missing_selection or not errors else 422,
     )
 
 
@@ -1119,7 +1280,13 @@ def create_coi_generate(
             status_code=422,
         )
     return RedirectResponse(
-        f"/coi/create/jobs/{outcome.job.job_uuid}",
+        create_coi_redirect_url(
+            policy_id=parsed_id,
+            holders=holders,
+            mode=cleaned_mode,
+            job_uuid=outcome.job.job_uuid,
+            download=True,
+        ),
         status_code=303,
     )
 
@@ -1212,6 +1379,7 @@ def create_coi_job_gmail_draft(
     recipient: str = Form(""),
     allow_blank_recipient: str = Form(""),
     ignored_uuid: str = Form(""),
+    return_to: str = Form(""),
     context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
 ):
     """Create (or safely resume/retry) a single-COI Gmail draft. Idempotent per attachment."""
@@ -1246,6 +1414,20 @@ def create_coi_job_gmail_draft(
         ).job_detail(job_uuid)
     if detail is None:
         raise ResourceNotFoundError("COI generation job was not found.")
+    if (return_to or "").strip().lower() == "create":
+        holders = detail.holder_names or (
+            (detail.holder_name,) if detail.holder_name else ()
+        )
+        return RedirectResponse(
+            create_coi_redirect_url(
+                policy_id=detail.policy_id,
+                holders=holders,
+                mode="bulk" if detail.job_type == COI_GENERATE_BULK_ZIP_JOB_TYPE else "single",
+                job_uuid=detail.job_uuid,
+                draft=True,
+            ),
+            status_code=303,
+        )
     return _render_job_page(request, context, detail, gmail_error=gmail_error)
 
 

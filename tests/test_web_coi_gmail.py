@@ -171,7 +171,11 @@ def _generate_single_coi_job(client, session, policy_id: int) -> str:
         follow_redirects=False,
     )
     assert generated.status_code == 303
-    return generated.headers["location"]
+    location = generated.headers["location"]
+    assert location.startswith("/coi/create?")
+    match = re.search(r"[?&]job=([^&]+)", location)
+    assert match is not None
+    return f"/coi/create/jobs/{match.group(1)}"
 
 
 def _setup(monkeypatch, tmp_path, db_name: str):

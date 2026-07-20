@@ -13,6 +13,8 @@
 > **Progress note (2026-07-16, end of day):** Wave 4 is code-complete on `/coi/create`: coverage toggles, GL presets including Custom, operations description, Lienholder vehicle multiselect, editable insured/holder fields, Comp/Coll deductibles, live PDF preview (optional PDF.js enhancement), single-PDF and bulk-ZIP generation, and Gmail single/bulk prepare-confirm-reconcile via `coi_gmail_drafts` / `CoiCompositionService`. Status remains Approved (not Implemented): cutover, browser/accessibility, operator-parity, and rollback evidence are still outstanding.
 >
 > **UX remediation note (2026-07-17):** The selected-policy rail now has an explicit content inset and responsive wrapping; Create COI displays authoritative persisted drivers or an empty state; and holder selection uses a bounded 10-result HTMX search with an independent selected collection and a server-enforced 25-holder maximum. The project venv passes the added browser viewport/200%-zoom and holder-keyboard regressions.
+>
+> **Visual-parity note (2026-07-20):** The HTMX page now follows the production Streamlit composition hierarchy: policy and mode first, selected-policy context, compact white insured/holder/options/coverage/operations sections, and a sticky live-preview panel on wide screens that stacks at compact widths. Existing routes, field names, HTMX targets, validation, generation, and delivery contracts are unchanged.
 
 ## Goal and boundaries
 

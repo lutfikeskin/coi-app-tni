@@ -69,8 +69,15 @@
   </div>
 </div>
 
-<details class="add-holder-details"{% if not coi.holders and not coi.holder_search_query %} open{% endif %}>
-  <summary>Add new holder</summary>
+<button type="button" class="secondary-button coi-add-holder-trigger" popovertarget="add-holder-popover">Add new holder</button>
+<div id="add-holder-popover" class="coi-holder-popover" popover role="dialog" aria-modal="true" aria-labelledby="add-holder-popover-heading">
+  <div class="coi-holder-popover-heading">
+    <div>
+      <p class="coi-step-label">Holder library</p>
+      <h3 id="add-holder-popover-heading">Add new holder</h3>
+    </div>
+    <button type="button" class="coi-popover-close" popovertarget="add-holder-popover" popovertargetaction="hide" aria-label="Close add holder dialog">×</button>
+  </div>
   <form method="post" action="{{ coi.add_holder_action }}" class="coi-add-holder-form">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     {% if coi.selected_policy_id %}
@@ -82,7 +89,7 @@
     <input type="hidden" name="mode" value="{{ coi.mode }}">
     <div class="coi-field-grid">
       <label for="new-holder-name">Holder name
-        <input id="new-holder-name" type="text" name="name" required>
+        <input id="new-holder-name" type="text" name="name" required autofocus>
       </label>
       <label for="new-holder-state">State
         <input id="new-holder-state" type="text" name="state" maxlength="2">
@@ -100,6 +107,9 @@
         <input id="new-holder-email" type="email" name="email">
       </label>
     </div>
-    <button type="submit" class="secondary-button">Add holder to library</button>
+    <div class="button-row coi-holder-popover-actions">
+      <button type="button" class="secondary-button" popovertarget="add-holder-popover" popovertargetaction="hide">Cancel</button>
+      <button type="submit" class="primary-button">Add holder to library</button>
+    </div>
   </form>
-</details>
+</div>

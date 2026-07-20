@@ -185,10 +185,21 @@ class CreateCoiView:
     mode_single_href: str
     mode_bulk_href: str
     clear_policy_href: str
-    reset_overlays_href: str
     add_holder_action: str
     compose_reactive_action: str
     coi_type: str
+    generated_job_uuid: str = ""
+    generation_success: str = ""
+    download_href: str = ""
+    download_label: str = ""
+    auto_download_href: str = ""
+    can_draft_email: bool = False
+    draft_email_action: str = ""
+    draft_email_label: str = "Draft email"
+    draft_email_disabled_reason: str = ""
+    draft_recipient: str = ""
+    draft_status_message: str = ""
+    draft_provider_url: str = ""
 
 
 @dataclass(frozen=True)
@@ -411,6 +422,9 @@ def _page_query(
     holders: tuple[str, ...] | list[str] | None,
     mode: str,
     query: str = "",
+    job_uuid: str = "",
+    download: bool = False,
+    draft: bool = False,
 ) -> str:
     params: list[tuple[str, str]] = []
     if policy_id is not None:
@@ -423,6 +437,12 @@ def _page_query(
         params.append(("mode", mode))
     if query:
         params.append(("query", query))
+    if job_uuid:
+        params.append(("job", str(job_uuid).strip()))
+    if download:
+        params.append(("download", "1"))
+    if draft:
+        params.append(("draft", "1"))
     return urlencode(params)
 
 
@@ -477,6 +497,18 @@ def present_create_coi(
     *,
     notice: str = "",
     coi_type: str | None = None,
+    generated_job_uuid: str = "",
+    generation_success: str = "",
+    download_href: str = "",
+    download_label: str = "",
+    auto_download_href: str = "",
+    can_draft_email: bool = False,
+    draft_email_action: str = "",
+    draft_email_label: str = "Draft email",
+    draft_email_disabled_reason: str = "",
+    draft_recipient: str = "",
+    draft_status_message: str = "",
+    draft_provider_url: str = "",
 ) -> CreateCoiView:
     policy_view = None
     if page.policy is not None:
@@ -548,11 +580,6 @@ def present_create_coi(
     if page.compose is not None and policy_view is not None and policy_view.eligible:
         compose_view = _present_compose(page.compose, coi_type=selected_coi_type)
 
-    page_query = _page_query(
-        policy_id=base_policy_id,
-        holders=selected_names,
-        mode=mode,
-    )
     return CreateCoiView(
         mode=mode,
         search_query=page.search_query or "",
@@ -605,10 +632,21 @@ def present_create_coi(
             mode=mode,
             query="",
         ),
-        reset_overlays_href=f"/coi/create?{page_query}" if page_query else "/coi/create",
         add_holder_action="/coi/create/holders",
         compose_reactive_action="/coi/create/compose-defaults",
         coi_type=selected_coi_type,
+        generated_job_uuid=generated_job_uuid,
+        generation_success=generation_success,
+        download_href=download_href,
+        download_label=download_label,
+        auto_download_href=auto_download_href,
+        can_draft_email=can_draft_email,
+        draft_email_action=draft_email_action,
+        draft_email_label=draft_email_label,
+        draft_email_disabled_reason=draft_email_disabled_reason,
+        draft_recipient=draft_recipient,
+        draft_status_message=draft_status_message,
+        draft_provider_url=draft_provider_url,
     )
 
 
@@ -749,9 +787,19 @@ def create_coi_redirect_url(
     holder: str | None = None,
     holders: tuple[str, ...] | list[str] | None = None,
     mode: str = "single",
+    job_uuid: str = "",
+    download: bool = False,
+    draft: bool = False,
 ) -> str:
     names = list(holders or ())
     if holder:
         names.append(holder)
-    query = _page_query(policy_id=policy_id, holders=names, mode=mode)
+    query = _page_query(
+        policy_id=policy_id,
+        holders=names,
+        mode=mode,
+        job_uuid=job_uuid,
+        download=download,
+        draft=draft,
+    )
     return f"/coi/create?{query}" if query else "/coi/create"

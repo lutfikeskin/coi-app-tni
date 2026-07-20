@@ -43,6 +43,8 @@ def test_create_coi_page_loads(admin_page, base_url):
     expect(admin_page.get_by_role("heading", name="Create COI")).to_be_visible()
     expect(admin_page.locator("#create-coi-query")).to_be_visible()
     expect(admin_page.locator("#create-coi-preview-panel")).to_be_visible()
+    expect(admin_page.get_by_role("heading", name="Choose a policy")).to_be_visible()
+    expect(admin_page.get_by_text("Step 1 of 3", exact=True)).to_be_visible()
     assert_no_console_errors(errors)
     assert_no_csrf_json_error(admin_page)
 
@@ -64,7 +66,8 @@ def test_select_policy_post_succeeds_without_csrf_origin_error(admin_page, base_
     errors = attach_console_collector(admin_page)
     admin_page.goto(f"{base_url}/coi/create")
     _select_policy(admin_page)
-    expect(admin_page.get_by_role("heading", name="Selected policy")).to_be_visible()
+    expect(admin_page.locator(".coi-clear-policy")).to_be_visible()
+    expect(admin_page.get_by_role("heading", name="Certificate Holder Details")).to_be_visible()
     assert_no_console_errors(errors)
     assert_no_csrf_json_error(admin_page)
     assert_no_forbidden_markers(admin_page)
@@ -77,6 +80,53 @@ def test_select_holder_updates_selection(admin_page, base_url):
     _select_first_holder(admin_page)
     expect(admin_page.locator("#holder-name-overlay")).to_be_visible()
     assert_no_csrf_json_error(admin_page)
+
+
+def test_add_holder_uses_modal_popover(admin_page, base_url):
+    admin_page.goto(f"{base_url}/coi/create")
+    _select_policy(admin_page)
+
+    popover = admin_page.locator("#add-holder-popover")
+    expect(popover).not_to_be_visible()
+    admin_page.get_by_role("button", name="Add new holder", exact=True).click()
+    expect(popover).to_be_visible()
+    expect(popover.get_by_role("heading", name="Add new holder")).to_be_visible()
+    expect(popover.locator("#new-holder-name")).to_be_focused()
+    popover.get_by_role("button", name="Cancel", exact=True).click()
+    expect(popover).not_to_be_visible()
+
+
+def test_streamlit_like_editor_order_and_narrow_reflow(admin_page, base_url):
+    admin_page.goto(f"{base_url}/coi/create")
+    _select_policy(admin_page)
+    _select_first_holder(admin_page)
+
+    sections = admin_page.locator(
+        ".coi-insured-section, .coi-holder-fields-section, "
+        ".coi-options-section, .coi-coverages-section, .coi-operations-section"
+    )
+    boxes = sections.evaluate_all(
+        "nodes => nodes.map(node => ({name: node.className, top: node.getBoundingClientRect().top}))"
+    )
+    by_name = {item["name"]: item["top"] for item in boxes}
+    insured = next(top for name, top in by_name.items() if "coi-insured-section" in name)
+    holder = next(top for name, top in by_name.items() if "coi-holder-fields-section" in name)
+    options = next(top for name, top in by_name.items() if "coi-options-section" in name)
+    coverages = next(top for name, top in by_name.items() if "coi-coverages-section" in name)
+    operations = next(top for name, top in by_name.items() if "coi-operations-section" in name)
+    assert options < insured < holder < operations < coverages
+
+    fieldset_borders = admin_page.locator(".insured-overlay, .holder-overlay").evaluate_all(
+        "nodes => nodes.map(node => getComputedStyle(node).borderTopWidth)"
+    )
+    assert fieldset_borders == ["0px", "0px"]
+
+    admin_page.set_viewport_size({"width": 375, "height": 812})
+    expect(admin_page.locator(".create-coi-split-preview")).to_be_visible()
+    overflow = admin_page.evaluate(
+        "document.documentElement.scrollWidth - document.documentElement.clientWidth"
+    )
+    assert overflow <= 1
 
 
 def test_holder_search_is_keyboard_operable(admin_page, base_url):
@@ -102,7 +152,9 @@ def test_preview_generates_after_policy_and_holder_selected(admin_page, base_url
     # The seeded policy has Auto Liability selected without a limit. Supply the
     # required value and let the same reactive preview path regenerate.
     admin_page.fill("#liability-limit", "1000000")
-    expect(preview.locator(".coi-ready-banner")).to_be_visible(timeout=20000)
+    native_viewer = preview.locator('iframe[title="Draft certificate preview"]')
+    expect(native_viewer).to_be_visible(timeout=20000)
+    expect(preview.locator(".coi-pdf-toolbar")).to_have_count(0)
     assert_no_csrf_json_error(admin_page)
     assert "csrf.invalid_origin" not in preview.inner_text()
 

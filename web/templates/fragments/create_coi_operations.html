@@ -1,0 +1,38 @@
+<div id="create-coi-operations-section" class="coi-ops-subsection" aria-labelledby="create-coi-ops-heading">
+  <div class="coi-subsection-heading">
+    <h4 id="create-coi-ops-heading">Operations Description</h4>
+    <button
+      type="button"
+      class="coi-reset-link"
+      hx-post="{{ coi.compose_reactive_action }}"
+      hx-target="#create-coi-operations-section"
+      hx-swap="outerHTML"
+      hx-include="#create-coi-generate-form, #create-coi-type-radios"
+      hx-vals='{"reset_description": "1"}'
+      title="Reset description from policy defaults"
+    >Reset</button>
+  </div>
+  <label for="coi-description" class="visually-hidden">Operations description</label>
+  <textarea id="coi-description" name="description" rows="6" data-coi-description-input>{{ coi.compose.description }}</textarea>
+  <input type="hidden" id="coi-description-dirty" name="description_dirty" data-coi-description-dirty value="{{ '1' if coi.compose.description_dirty else '' }}">
+  <label for="desc-font-size" class="coi-font-slider">
+    <span>Description font size (pt)</span>
+    <input
+      id="desc-font-size"
+      type="range"
+      name="desc_font_size"
+      min="{{ coi.compose.desc_font_size_options|first }}"
+      max="{{ coi.compose.desc_font_size_options|last }}"
+      step="1"
+      value="{{ coi.compose.desc_font_size }}"
+      list="desc-font-size-ticks"
+      data-slider-output
+    >
+    <output for="desc-font-size">{{ coi.compose.desc_font_size }}</output>
+    <datalist id="desc-font-size-ticks">
+      {% for size in coi.compose.desc_font_size_options %}
+      <option value="{{ size }}"></option>
+      {% endfor %}
+    </datalist>
+  </label>
+</div>

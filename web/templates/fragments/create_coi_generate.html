@@ -1,7 +1,73 @@
-<section class="coi-card" aria-labelledby="create-coi-holder-heading">
+<section class="coi-card coi-editor-section coi-holder-section" aria-labelledby="create-coi-holder-heading">
   <div class="coi-card-heading">
-    <h3 id="create-coi-holder-heading">Certificate Holder Details</h3>
+    <div>
+      <p class="coi-step-label">Step 2 of 3</p>
+      <h3 id="create-coi-holder-heading">Certificate Holder Details</h3>
+    </div>
   </div>
+
+  {% if coi.compose %}
+  <fieldset id="create-coi-type-radios" class="coi-type-radios">
+    <legend class="visually-hidden">COI Type</legend>
+    <div class="coi-type-legend-row">
+      <span class="coi-type-label">COI Type</span>
+      <button
+        type="button"
+        class="coi-type-hint"
+        aria-label="About COI types"
+        title="Additional Insured: standard COI. Certificate Holder: drops the 'also listed as additional insured' clause and clears the ADDL INSD column. Lienholder: pick covered vehicles and replace Cargo with Comp/Coll deductibles."
+      >?</button>
+    </div>
+    <div class="coi-radio-row" role="radiogroup" aria-label="COI Type">
+      <label class="coi-radio-option">
+        <input
+          type="radio"
+          name="coi_type"
+          value="Additional Insured"
+          form="create-coi-generate-form"
+          {% if coi.coi_type == 'Additional Insured' %}checked{% endif %}
+          hx-post="{{ coi.compose_reactive_action }}"
+          hx-target="#create-coi-coverage-section"
+          hx-swap="outerHTML"
+          hx-include="#create-coi-generate-form, #create-coi-type-radios"
+          hx-trigger="change"
+        >
+        <span>Additional Insured</span>
+      </label>
+      <label class="coi-radio-option">
+        <input
+          type="radio"
+          name="coi_type"
+          value="Certificate Holder"
+          form="create-coi-generate-form"
+          {% if coi.coi_type == 'Certificate Holder' %}checked{% endif %}
+          hx-post="{{ coi.compose_reactive_action }}"
+          hx-target="#create-coi-coverage-section"
+          hx-swap="outerHTML"
+          hx-include="#create-coi-generate-form, #create-coi-type-radios"
+          hx-trigger="change"
+        >
+        <span>Certificate Holder</span>
+      </label>
+      <label class="coi-radio-option">
+        <input
+          type="radio"
+          name="coi_type"
+          value="Lienholder"
+          form="create-coi-generate-form"
+          {% if coi.coi_type == 'Lienholder' %}checked{% endif %}
+          hx-post="{{ coi.compose_reactive_action }}"
+          hx-target="#create-coi-coverage-section"
+          hx-swap="outerHTML"
+          hx-include="#create-coi-generate-form, #create-coi-type-radios"
+          hx-trigger="change"
+        >
+        <span>Lienholder</span>
+      </label>
+    </div>
+  </fieldset>
+  {% endif %}
+
   {% include "fragments/create_coi_holders.html" %}
 </section>
 
@@ -25,9 +91,15 @@
   <input type="hidden" name="mode" value="{{ coi.mode }}">
 
   {% if coi.mode == 'single' and coi.selected_holder_name %}
-  <section class="coi-card" aria-labelledby="create-coi-holder-fields-heading">
-    <div class="coi-card-heading">
-      <h3 id="create-coi-holder-fields-heading">Holder fields (this certificate)</h3>
+  <div class="coi-holder-fields-block" aria-labelledby="create-coi-holder-fields-heading">
+    <div class="coi-subsection-heading">
+      <h4 id="create-coi-holder-fields-heading">Holder fields (this certificate)</h4>
+      <button
+        type="button"
+        class="coi-reset-link"
+        data-coi-reset-section="holder"
+        title="Reset holder fields from the selected library record"
+      >Reset</button>
     </div>
     <fieldset class="holder-overlay">
       <legend class="visually-hidden">Certificate holder fields</legend>
@@ -53,54 +125,18 @@
       </div>
       <p class="section-empty">Ad-hoc edits here are not saved to the holder library.</p>
     </fieldset>
-  </section>
+  </div>
   {% endif %}
 
-  <section class="coi-card" aria-labelledby="create-coi-type-heading">
-    <div class="coi-card-heading">
-      <h3 id="create-coi-type-heading">Certificate options</h3>
-    </div>
-    <fieldset class="coi-type-radios">
-      <legend>COI Type</legend>
-      <div class="coi-radio-pills" role="radiogroup" aria-label="COI Type">
-        <label class="coi-radio-pill">
-          <input type="radio" name="coi_type" value="Additional Insured"
-            {% if coi.coi_type == 'Additional Insured' %}checked{% endif %}
-            hx-post="{{ coi.compose_reactive_action }}"
-            hx-target="#create-coi-coverage-section"
-            hx-swap="outerHTML"
-            hx-include="#create-coi-generate-form"
-            hx-trigger="change">
-          <span>Additional Insured</span>
-        </label>
-        <label class="coi-radio-pill">
-          <input type="radio" name="coi_type" value="Certificate Holder"
-            {% if coi.coi_type == 'Certificate Holder' %}checked{% endif %}
-            hx-post="{{ coi.compose_reactive_action }}"
-            hx-target="#create-coi-coverage-section"
-            hx-swap="outerHTML"
-            hx-include="#create-coi-generate-form"
-            hx-trigger="change">
-          <span>Certificate Holder</span>
-        </label>
-        <label class="coi-radio-pill">
-          <input type="radio" name="coi_type" value="Lienholder"
-            {% if coi.coi_type == 'Lienholder' %}checked{% endif %}
-            hx-post="{{ coi.compose_reactive_action }}"
-            hx-target="#create-coi-coverage-section"
-            hx-swap="outerHTML"
-            hx-include="#create-coi-generate-form"
-            hx-trigger="change">
-          <span>Lienholder</span>
-        </label>
-      </div>
-    </fieldset>
-  </section>
-
-  <section class="coi-card" aria-labelledby="create-coi-insured-heading">
+  <section class="coi-card coi-editor-section coi-insured-section" aria-labelledby="create-coi-insured-heading">
     <div class="coi-card-heading">
       <h3 id="create-coi-insured-heading">Insured Details</h3>
-      <a class="coi-reset-link" href="{{ coi.reset_overlays_href }}" title="Reset insured and carrier fields from the policy">Reset</a>
+      <button
+        type="button"
+        class="coi-reset-link"
+        data-coi-reset-section="insured"
+        title="Reset insured and carrier fields from the policy"
+      >Reset</button>
     </div>
     <p class="section-empty">Edits here affect only the generated PDF, never the saved policy record.</p>
     <fieldset class="insured-overlay">
@@ -129,17 +165,40 @@
         </label>
       </div>
     </fieldset>
+
+    {% include "fragments/create_coi_operations.html" %}
   </section>
 
   {% include "fragments/create_coi_coverage.html" %}
+</form>
 
   <div class="coi-generate-actions">
-    <button type="submit" class="primary-button" {% if not coi.can_generate %}disabled{% endif %}>{{ coi.generate_label }}</button>
+    <button type="submit" form="create-coi-generate-form" class="primary-button" {% if not coi.can_generate %}disabled{% endif %}>{{ coi.generate_label }}</button>
+    {% if coi.can_draft_email %}
+    <form method="post" action="{{ coi.draft_email_action }}" class="coi-draft-email-form">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="return_to" value="create">
+      {% if coi.draft_recipient %}
+      <input type="hidden" name="recipient" value="{{ coi.draft_recipient }}">
+      {% elif coi.compose and coi.compose.holder_email %}
+      <input type="hidden" name="recipient" value="{{ coi.compose.holder_email }}">
+      {% else %}
+      <input type="hidden" name="allow_blank_recipient" value="1">
+      {% endif %}
+      <button type="submit" class="secondary-button">{{ coi.draft_email_label }}</button>
+    </form>
+    {% else %}
+    <button
+      type="button"
+      class="secondary-button"
+      disabled
+      title="{{ coi.draft_email_disabled_reason or 'Generate a certificate first, then draft an email.' }}"
+    >{{ coi.draft_email_label }}</button>
+    {% endif %}
     {% if not coi.can_generate %}
     <p class="section-empty">Select a certificate holder to enable {{ 'ZIP' if coi.mode == 'bulk' else 'PDF' }} generation.</p>
     {% endif %}
   </div>
-</form>
 {% elif coi.mode == 'bulk' %}
 <p class="section-empty">Select an eligible policy and at least one certificate holder to generate a ZIP.</p>
 {% else %}
