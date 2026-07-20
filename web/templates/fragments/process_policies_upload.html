@@ -54,13 +54,13 @@
       </select>
       <small id="process-policy-type-help">Choose the policy family that best matches these documents.</small>
     </label>
-    <details class="process-upload-options">
-      <summary>Extraction options</summary>
+    <div class="process-upload-options">
+      <p class="process-field-label">Extraction options</p>
       <label>
         <input type="checkbox" name="force_refresh" value="1">
         Re-extract even when an identical document was processed before
       </label>
-    </details>
+    </div>
     <button type="submit" class="primary-button process-primary-action">Start Extraction</button>
   </form>
   {% endif %}

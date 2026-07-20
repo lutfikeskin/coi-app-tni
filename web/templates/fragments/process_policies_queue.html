@@ -13,49 +13,95 @@
   </div>
 
   {% if queue.active_rows %}
-  <ol class="process-job-list" aria-label="Active extraction jobs">
-    {% for row in queue.active_rows %}
-    <li class="process-job process-job-{{ row.status }}">
-      <header class="process-job-heading">
-        <div class="process-job-identity">
-          <span class="process-job-icon" aria-hidden="true"></span>
-          <div>
-            <a href="{{ row.job_href }}">{{ row.filename }}</a>
-            <span>Added {{ row.created_at }}{% if row.attempt_count > 1 %} · Attempt {{ row.attempt_count }}{% endif %}</span>
-          </div>
-        </div>
-        <span class="status-badge status-{{ row.status }}">{{ row.status_label }}</span>
-      </header>
-
-      {% if row.decision %}
-        {% with job=row.decision, compact=true %}
-          {% include "fragments/process_policies_completion.html" %}
-        {% endwith %}
-      {% else %}
-        {% if row.status in ['queued', 'processing'] %}
-        <div class="process-job-progress" aria-label="Extraction in progress"><span></span></div>
-        {% endif %}
-        {% if row.error_message %}<p class="inline-error" role="alert">{{ row.error_message }}</p>{% endif %}
-        <div class="process-job-actions">
-          {% if row.review_href and not row.can_retry %}<a class="secondary-button" href="{{ row.job_href }}">Open document</a>{% endif %}
-          {% if row.can_cancel %}
-          <form method="post" action="{{ row.cancel_href }}" hx-post="{{ row.cancel_href }}" hx-target="#process-policies-queue" hx-swap="outerHTML">
-            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-            <button type="submit" class="quiet-button">Cancel</button>
-          </form>
-          {% endif %}
-          {% if row.can_retry %}
-          <form method="post" action="{{ row.retry_href }}">
-            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-            <input type="hidden" name="idempotency_key" value="{{ row.retry_idempotency_key }}">
-            <button type="submit" class="secondary-button">Retry extraction</button>
-          </form>
-          {% endif %}
-        </div>
-      {% endif %}
-    </li>
-    {% endfor %}
-  </ol>
+  <div class="process-queue-table-block">
+    {% if queue.active_rows|length > 5 %}
+    <input type="checkbox" id="process-queue-expand" class="visually-hidden process-queue-expand-toggle">
+    {% endif %}
+    <div class="policy-table-wrap process-queue-table-wrap">
+      <table class="policy-table process-queue-table">
+        <caption class="visually-hidden">Active extraction jobs</caption>
+        <thead>
+          <tr>
+            <th scope="col">Document</th>
+            <th scope="col">Added</th>
+            <th scope="col">Status</th>
+            <th scope="col">Details</th>
+            <th scope="col"><span class="visually-hidden">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in queue.active_rows %}
+            {% if loop.index > 5 %}
+            <tr class="process-job-row process-job-{{ row.status }} process-queue-overflow">
+            {% else %}
+            <tr class="process-job-row process-job-{{ row.status }}">
+            {% endif %}
+              <td data-label="Document">
+                <a href="{{ row.job_href }}">{{ row.filename }}</a>
+                {% if row.attempt_count > 1 %}<small>Attempt {{ row.attempt_count }}</small>{% endif %}
+              </td>
+              <td data-label="Added">{{ row.created_at }}</td>
+              <td data-label="Status"><span class="status-badge status-{{ row.status }}">{{ row.status_label }}</span></td>
+              <td data-label="Details">
+                {% if row.decision %}
+                  {% if row.decision.completion_warning %}
+                    {{ row.decision.completion_warning }}
+                  {% else %}
+                    {{ row.decision.completion_message }}
+                  {% endif %}
+                {% elif row.status in ['queued', 'processing'] %}
+                  Extracting…
+                {% elif row.error_message %}
+                  <span class="inline-error">{{ row.error_message }}</span>
+                {% else %}
+                  —
+                {% endif %}
+              </td>
+              <td data-label="Actions">
+                <div class="process-queue-row-actions">
+                  {% if row.decision %}
+                    {% if row.decision.can_save_extracted and not row.decision.requires_update_confirmation %}
+                    <form method="post" action="{{ row.decision.save_action }}">
+                      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                      <input type="hidden" name="idempotency_key" value="{{ row.decision.save_idempotency_key }}">
+                      {% if row.decision.has_existing_policy %}<input type="hidden" name="duplicate_action" value="update_existing">{% endif %}
+                      <button type="submit" class="row-action">Save</button>
+                    </form>
+                    {% endif %}
+                    {% if row.decision.review_href %}
+                    <a class="row-action" href="{{ row.decision.review_href }}">{% if row.decision.requires_update_confirmation %}Review &amp; save{% else %}Review{% endif %}</a>
+                    {% endif %}
+                  {% else %}
+                    {% if row.can_retry %}
+                    <form method="post" action="{{ row.retry_href }}">
+                      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                      <input type="hidden" name="idempotency_key" value="{{ row.retry_idempotency_key }}">
+                      <button type="submit" class="row-action">Retry</button>
+                    </form>
+                    {% endif %}
+                    {% if row.can_cancel %}
+                    <form method="post" action="{{ row.cancel_href }}" hx-post="{{ row.cancel_href }}" hx-target="#process-policies-queue" hx-swap="outerHTML">
+                      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                      <button type="submit" class="row-action">Cancel</button>
+                    </form>
+                    {% endif %}
+                    {% if row.review_href and not row.can_retry %}
+                    <a class="row-action" href="{{ row.job_href }}">Open</a>
+                    {% elif not row.can_retry and not row.can_cancel %}
+                    <a class="row-action" href="{{ row.job_href }}">Open</a>
+                    {% endif %}
+                  {% endif %}
+                </div>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if queue.active_rows|length > 5 %}
+    <label for="process-queue-expand" class="process-queue-more">See more · {{ queue.active_rows|length - 5 }} older</label>
+    {% endif %}
+  </div>
   {% elif not queue.recent_rows %}
   <div class="process-queue-empty">
     <span aria-hidden="true">PDF</span>
@@ -68,14 +114,29 @@
   {% if queue.recent_rows %}
   <details class="process-recent-activity">
     <summary>Recent activity <span>{{ queue.recent_rows|length }}</span></summary>
-    <ul>
-      {% for row in queue.recent_rows %}
-      <li>
-        <div><a href="{{ row.job_href }}">{{ row.filename }}</a><span>{{ row.created_at }}</span></div>
-        <span class="status-badge">{{ row.status_label }}</span>
-      </li>
-      {% endfor %}
-    </ul>
+    <div class="policy-table-wrap process-queue-table-wrap">
+      <table class="policy-table process-queue-table">
+        <caption class="visually-hidden">Recently completed extractions</caption>
+        <thead>
+          <tr>
+            <th scope="col">Document</th>
+            <th scope="col">Completed</th>
+            <th scope="col">Status</th>
+            <th scope="col"><span class="visually-hidden">Open</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in queue.recent_rows %}
+          <tr>
+            <td data-label="Document"><a href="{{ row.job_href }}">{{ row.filename }}</a></td>
+            <td data-label="Completed">{{ row.created_at }}</td>
+            <td data-label="Status"><span class="status-badge">{{ row.status_label }}</span></td>
+            <td><a class="row-action" href="{{ row.job_href }}">Open</a></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
   </details>
   {% endif %}
 </section>

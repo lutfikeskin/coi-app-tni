@@ -1,11 +1,14 @@
 {% extends "shell/base.html" %}
 {% block content %}
-<header class="review-page-heading">
-  <a class="review-back-link" href="{{ job.back_href }}">← Back to Process Policies</a>
-  <div>
-    <h1>{{ job.filename }}</h1>
-    <p>Follow extraction progress, then save the result or review it first.</p>
-  </div>
-</header>
-{% include "fragments/process_policies_job_status.html" %}
+<div class="process-job-page">
+  <header class="review-page-heading process-job-page-heading">
+    <a class="review-back-link" href="{{ job.back_href }}">← Back to Process Policies</a>
+    <div>
+      <p class="page-kicker">Extraction job</p>
+      <h1>{{ job.filename }}</h1>
+      <p>{{ job.note }}</p>
+    </div>
+  </header>
+  {% include "fragments/process_policies_job_status.html" %}
+</div>
 {% endblock %}
