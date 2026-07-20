@@ -78,18 +78,21 @@ input { min-width: 0; min-height: 48px; border: 2px solid var(--ink); padding: 1
 }
 
 /* Authentication shares the control-room visual language without requiring shell JavaScript. */
-body { background-color: var(--canvas); background-image: linear-gradient(90deg, var(--canvas-grid) 1px, transparent 1px), linear-gradient(var(--canvas-grid) 1px, transparent 1px); }
-.folio-edge { width: 68px; color: var(--brand-dark); background: linear-gradient(180deg, var(--brand-selected), var(--brand-soft)); border-right: 1px solid var(--border); }
-.auth-main { width: min(100%, 760px); }
-.brand-mark { border-radius: var(--radius-sm); background: var(--brand); box-shadow: 0 2px 6px rgba(23, 105, 170, .2); }
+body { background-color: var(--canvas); background-image: none; }
+.auth-frame { grid-template-columns: 12px minmax(0, 1fr); }
+.folio-edge { width: 12px; padding: 0; color: var(--brand-dark); background: var(--brand); border-right: 0; }
+.folio-edge span { display: none; }
+.auth-main { width: min(100%, 680px); padding-inline: clamp(20px, 6vw, 56px); }
+.brand-lockup { justify-content: center; margin-bottom: 28px; text-align: left; }
+.brand-mark { border-radius: var(--radius-sm); background: var(--brand); box-shadow: none; }
 .eyebrow { color: var(--brand-dark); }
 .product-name { color: var(--ink-secondary); }
-.auth-panel { border-color: var(--border-soft); border-radius: var(--radius-md); box-shadow: var(--shadow-quiet); }
+.auth-panel { padding: clamp(28px, 5vw, 42px); border-color: var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-quiet); }
 .panel-rule { width: 4px; background: var(--brand); }
 .section-label { color: var(--brand-dark); }
 .lede, .access-note { color: var(--ink-secondary); }
 .button { border-width: 1px; border-radius: var(--radius-sm); transition: background .12s ease, border-color .12s ease, box-shadow .12s ease; }
-.button:not(:disabled):hover { transform: none; box-shadow: 0 3px 10px rgba(24, 37, 51, .12); }
+.button:not(:disabled):hover { transform: none; box-shadow: none; }
 .button-primary { border-color: var(--brand); background: var(--brand); }
 .button-primary:not(:disabled):hover { border-color: var(--brand-dark); background: var(--brand-dark); }
 .button-secondary { border-color: var(--border-strong); color: var(--ink-secondary); }

@@ -35,3 +35,29 @@ def test_operator_direct_admin_route_is_forbidden(operator_page, base_url):
     assert response.status == 403
     body = response.text()
     assert "auth.missing_capability" in body or "missing_capability" in body
+
+
+@pytest.mark.parametrize("width,height", [(1440, 900), (375, 812)])
+def test_streamlit_visual_shell_reflows_without_page_overflow(
+    admin_page, base_url, width, height
+):
+    admin_page.set_viewport_size({"width": width, "height": height})
+    admin_page.goto(f"{base_url}/dashboard")
+
+    metrics = admin_page.evaluate(
+        """() => {
+          const root = getComputedStyle(document.documentElement);
+          const rail = getComputedStyle(document.querySelector('.rail'));
+          return {
+            brand: root.getPropertyValue('--brand').trim(),
+            canvas: root.getPropertyValue('--canvas').trim(),
+            railBackground: rail.backgroundColor,
+            overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          };
+        }"""
+    )
+
+    assert metrics["brand"] == "#005aa9"
+    assert metrics["canvas"] == "#f8f9fa"
+    assert metrics["railBackground"] == "rgb(255, 255, 255)"
+    assert metrics["overflow"] <= 1

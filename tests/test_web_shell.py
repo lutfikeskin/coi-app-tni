@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi.testclient import TestClient
 
 from core.application.web_sessions import WebSessionService
@@ -12,6 +14,7 @@ from web.settings import WebSettings
 
 OPERATOR_LABELS = ("Dashboard", "Process Policies", "Database", "Create COI")
 ADMIN_LABELS = ("Bitrix Premiums", "Telemetry", "Audit Log")
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _settings() -> WebSettings:
@@ -113,6 +116,23 @@ def test_shell_contains_accessible_navigation_and_logout(monkeypatch, tmp_path):
     assert "Usage" in response.text
 
 
+def test_streamlit_visual_tokens_have_one_stable_source_of_truth():
+    tokens = (REPO_ROOT / "web" / "static" / "css" / "tokens.css").read_text(
+        encoding="utf-8"
+    )
+    shell = (REPO_ROOT / "web" / "static" / "css" / "shell.css").read_text(
+        encoding="utf-8"
+    )
+
+    assert "--brand: #005aa9;" in tokens
+    assert "--canvas: #f8f9fa;" in tokens
+    assert "--surface: #ffffff;" in tokens
+    assert "--radius-md: 8px;" in tokens
+    assert "@supports (color: oklch" not in tokens
+    assert "--brand:" not in shell
+    assert "--canvas:" not in shell
+
+
 def test_create_coi_destination_is_migrated_shell(monkeypatch, tmp_path):
     db_path = tmp_path / "shell-placeholder.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
@@ -125,7 +145,7 @@ def test_create_coi_destination_is_migrated_shell(monkeypatch, tmp_path):
     assert response.status_code == 200
     assert "Not yet migrated" not in response.text
     assert "Create COI" in response.text
-    assert "Search by Policy # or Insured Name" in response.text
+    assert 'id="create-coi-query"' in response.text
     assert "COI History" not in response.text
 
 
