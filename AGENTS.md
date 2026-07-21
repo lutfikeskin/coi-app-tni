@@ -78,3 +78,28 @@ Before merging or closing work:
 ## ExecPlans
 
 Use an ExecPlan for complex features, migrations, cross-subsystem changes, and significant refactors. Follow [`.agent/PLANS.md`](.agent/PLANS.md) and keep `Progress`, `Surprises & Discoveries`, `Decision Log`, and `Outcomes & Retrospective` current at every stopping point.
+
+## Cursor Cloud specific instructions
+
+Cloud agents work the **FastAPI + Jinja + HTMX** app on the migration line (`feat/htmx-jinja-migration` / `htmx-extraction-improvement`). Streamlit on `main` is the production parity reference only — do not treat it as the primary app under development.
+
+### Services
+
+| Service | Required for local smoke? | Notes |
+|---------|---------------------------|-------|
+| FastAPI web (`uvicorn web.app:create_app --factory`) | **Yes** | Primary app. Default `http://127.0.0.1:8080`. |
+| SQLite (`insurance_data.db`) | **Yes** (default) | Used when `DATABASE_URL` is unset. Fine for login, dashboard, Create COI, and most deterministic tests. |
+| Postgres via `deploy/docker-compose.yml` | Optional | Preferred for job/outbox/concurrency work; see [`docs/RUNBOOK_WEB.md`](docs/RUNBOOK_WEB.md) and [`docs/POSTGRES.md`](docs/POSTGRES.md). |
+| Redis / MinIO / Celery worker+beat | Optional | Needed for durable async jobs. For single-process local smoke, set `WEB_REPORT_JOBS_INLINE=true` and `WEB_EXTRACTION_JOBS_INLINE=true` (and optionally `WEB_ARTIFACT_DIR`). |
+| Gemini (`GEMINI_API_KEY`) | Optional for app boot | Required for live extraction; Process Policies without a key fails jobs with `extraction_api_key_missing`. |
+| Gmail / Bitrix / Google OIDC | Optional | Local password login works without them. |
+
+### Startup gotchas
+
+- Activate the project venv and use it for all commands: `.venv/bin/python` / `.venv/bin/pytest`.
+- Local auth: `APP_PASSWORD` (or `.streamlit/secrets.toml`). Password login grants local admin (`WEB_LOCAL_ADMIN_EMAIL`, default `local-admin@localhost`).
+- Set `WEB_PUBLIC_ORIGIN` to the exact origin you browse (e.g. `http://127.0.0.1:8080`) so CSRF/origin checks accept browser POSTs.
+- Health: `GET /health/live` and `GET /health/ready` — both should be 200 when the web process is up.
+- Standard commands (install, uvicorn, compose, celery, pytest, Playwright E2E) are in [`docs/RUNBOOK_WEB.md`](docs/RUNBOOK_WEB.md) and [`docs/TESTING.md`](docs/TESTING.md). Prefer those over inventing new flows.
+- Deterministic suite for this branch: `pytest tests/ -v --ignore=tests/test_accuracy.py --ignore=tests/e2e` (E2E starts its own ephemeral server; do not point it at a manual uvicorn).
+- There is no repo Ruff/Mypy config yet; compile smoke (`python -m compileall`) plus the deterministic pytest gate is the practical local check.
