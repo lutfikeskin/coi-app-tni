@@ -21,7 +21,7 @@ Hard framing decisions, confirmed with the user on 2026-07-16:
 - [x] (2026-07-16) Phase B: COI live preview — debounced HTMX regenerate, sticky Preview & deliver panel, optional PDF.js; short-lived Job/Artifact storage (10 min TTL). COI History list deliberately removed (not needed for Streamlit parity).
 - [x] (2026-07-16) Phase C: Gmail drafts on web (single prepare/confirm, bulk batch, reconcile).
 - [ ] Phase D: Multi-file upload and queue (drag-and-drop, N jobs, queue page, cancel/retry, stage-based progress).
-- [ ] Phase E: Review workbench parity (PDF.js split view, evidence page-jump, confidence badges on editors, flat limits, endorsement, manual entry).
+- [~] Phase E: Review workbench parity — **partial 2026-07-20:** PDF-left/form-right workbench with same-origin PDF iframe + optional vendored PDF.js landed (`process_policies_ux_overhaul.md`). Still open: evidence page-jump, confidence badges on editors, flat-limits editor parity, endorsement, manual entry.
 - [ ] Phase F: Matching and comparison UI (customer match, full update diff, explicit update-vs-create, relationships).
 - [ ] Phase G: Hardening and parity validation.
 
@@ -69,7 +69,7 @@ Hard framing decisions, confirmed with the user on 2026-07-16:
 
 - (2026-07-16) Phases A–C shipped in one session (commit `91cc349`). The COI workflow now has Streamlit parity on the web: single policy search box (customer-first search removed by user decision), editable insured/holder fields with holder-library quick-fill, Comp/Coll deductibles, reactive `coi_type` defaults, coverage "not extracted" warnings, debounced live PDF preview with a sticky deliver panel and optional locally vendored PDF.js, and Gmail single/bulk prepare-confirm-reconcile reusing `COIEmailOperation` idempotency. Short-lived Job/Artifact plumbing (10 min TTL) replaced any COI history concept.
 - (2026-07-16) The same commit added the Playwright E2E scaffold (`tests/e2e/`) with auth, shell/nav, dashboard, database, COI-create, process-policies, admin, and accessibility specs — Phase G groundwork landed early.
-- Remaining phases D–G (multi-file upload/queue, review workbench PDF.js split view, matching/diff UI, hardening) are untouched.
+- Remaining phases D–G were open as of 2026-07-16. **Update 2026-07-20:** Phase E workbench/PDF viewer is partially complete on `htmx-extraction-improvement`; multi-file queue (D), matching/diff UI, and hardening (G) remain open.
 
 ## Context and Orientation
 

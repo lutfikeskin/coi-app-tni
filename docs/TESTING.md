@@ -69,7 +69,7 @@ Run the no-provider readiness and fixture-inventory report with:
 python scripts/run_extraction_evaluation.py
 ```
 
-Set `ACCURACY_ALLOW_LIVE=1` plus `GEMINI_API_KEY` for provider-backed field/cohort metrics. Reports write latest JSON/Markdown plus fingerprint-keyed history under ignored `artifacts/`. Use `ACCURACY_OUTPUT_DIR` to redirect output and `ACCURACY_BASELINE_REPORT` to compare against a specifically approved prior report.
+Set `ACCURACY_ALLOW_LIVE=1` plus `GEMINI_API_KEY` for provider-backed field/cohort metrics. Reports write latest JSON/Markdown plus fingerprint-keyed history under ignored `artifacts/`. Use `ACCURACY_OUTPUT_DIR` to redirect output and `ACCURACY_BASELINE_REPORT` to compare against a specifically approved prior report. Optional env: `ACCURACY_TIER` (`sanitized` | `private` | `release`), `ACCURACY_MAX_CASES`, and `EXTRACTION_PRIVATE_ACCURACY_ROOT` for private holdouts. Exit codes: `0` ok, `1` critical errors, `2` release blocked or incomplete. When touching the evaluation script, manifest, or harness, also run `pytest tests/test_extraction_evaluation_script.py tests/test_accuracy_harness.py tests/test_extraction_compare.py -v`.
 
 ## Streamlit runtime smoke
 
@@ -116,9 +116,9 @@ For a sanitized visual-parity review, capture both Streamlit and web surfaces wi
 .\.venv\Scripts\python.exe scripts\capture_frontend_parity.py
 ```
 
-The command uses a temporary database and temporary test-only secrets, starts both local frontends, and writes ignored screenshots to `output/playwright/streamlit-parity/`. It never reads the repository's local secrets file or customer data.
+Requires the same Playwright + msedge install as Browser E2E above. The capture script is msedge-only (no chromium fallback), auto-starts both Uvicorn and Streamlit on temporary ports, and must not be pointed at manually started servers. It uses a temporary database and temporary test-only secrets and writes ignored screenshots to `output/playwright/streamlit-parity/`. It never reads the repository's local secrets file or customer data.
 
-When Create COI holder search, selected-policy layout, or keyboard combobox behavior changes, include `tests/e2e/test_coi_create.py` (bounded holder pick, 768×759 / 200% zoom clipping on `.coi-selected-policy`, ArrowDown/Enter selection). Pair with `pytest tests/test_web_coi.py tests/test_coi_holders.py -v` for the HTMX `GET /coi/create/holder-search` and 25-holder server guard.
+When Create COI holder search, selected-policy layout, or keyboard combobox behavior changes, include `tests/e2e/test_coi_create.py` (bounded holder pick, 768×759 / 200% zoom clipping on `.coi-selected-policy`, ArrowDown/Enter selection). Pair with `pytest tests/test_web_coi.py tests/test_coi_holders.py -v` for the HTMX `GET /coi/create/holder-search` and 25-holder server guard. When Process Policies upload/queue/review presentation changes, include `tests/e2e/test_process_policies.py` with `tests/test_web_process_policies.py`.
 
 ## PostgreSQL, workers, and deployment checks
 

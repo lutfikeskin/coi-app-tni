@@ -144,7 +144,7 @@ Keep the fast HTTP gate separate from browser tests:
 .\.venv\Scripts\python.exe -m pytest tests/ -v --ignore=tests/test_accuracy.py --ignore=tests/e2e
 ```
 
-E2E uses `WEB_EXTRACTION_JOBS_INLINE=1` and a filesystem artifact dir; it does not call Gemini. Local password login grants the configured local admin; operator-capability cases inject a session cookie for a seeded non-admin user.
+E2E uses `WEB_EXTRACTION_JOBS_INLINE=1` and a filesystem artifact dir; it does not call Gemini. Local password login grants the configured local admin; operator-capability cases inject a session cookie for a seeded non-admin user. For sanitized Streamlit-vs-web visual captures (non-gating), see `scripts/capture_frontend_parity.py` and [`TESTING.md`](TESTING.md). When PDF iframe embedding fails, confirm authorized PDF responses use `frame-ancestors 'self'` per [`SECURITY.md`](SECURITY.md).
 
 ### Optional PDF.js vendoring
 

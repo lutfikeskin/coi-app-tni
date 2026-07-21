@@ -19,7 +19,7 @@ Operators moving from the production Streamlit application to FastAPI/Jinja/HTMX
 ## Surprises & Discoveries
 
 - `web/static/css/shell.css` redeclared variables already owned by `tokens.css`, so browser results depended on stylesheet order rather than the documented semantic-token contract.
-- Existing uncommitted work substantially restructures Process Policies upload, queue, status, and job-page presentation. It must be integrated, not reverted or reformatted away.
+- Existing Process Policies upload/queue/status/job-page restructuring (later committed via `process_policies_ux_overhaul.md` on 2026-07-20) must be integrated, not reverted or reformatted away.
 - The web frontend already has canonical full-page/HTMX routes, loading indicators, polling, focus restoration, live announcements, responsive layouts, and locally vendored browser dependencies. Visual parity does not require a JavaScript or backend rewrite.
 - Migration-era selectors in `shell.css` outranked some low-specificity shared `:where(...)` rules. The final page layer therefore uses narrow explicit selectors for tabs, tables, section headings, and the Dashboard hero.
 - The local repository secrets file can override `APP_PASSWORD`. The parity capture runs Streamlit from a temporary working directory with a temporary test-only secrets file so evidence is deterministic and never reads developer credentials.
@@ -30,7 +30,7 @@ Operators moving from the production Streamlit application to FastAPI/Jinja/HTMX
 - Decision: target Streamlit-inspired familiarity rather than pixel replication. Reason: native HTML must retain responsive and accessible behavior that Streamlit cannot express directly.
 - Decision: keep the existing semantic token names and update their values. Reason: all pages inherit the new direction without route, presenter, or template API churn.
 - Decision: use exact sRGB TNI blue `#005aa9` and remove the OKLCH override. Reason: the brand color must not vary by browser color-function support.
-- Decision: preserve current Process Policies changes as the baseline. Reason: they are user-owned uncommitted work and already improve the active workflow.
+- Decision: preserve then-current Process Policies changes as the baseline. Reason: they were user-owned work already improving the active workflow (committed 2026-07-20 via `process_policies_ux_overhaul.md`).
 - Decision: use native `details`, forms, tables, and links as the no-JavaScript baseline; HTMX only enhances targeted regions. Reason: this preserves the repository's progressive-enhancement boundary.
 - Decision: preserve every Create COI form name, endpoint, fragment target, and validation boundary while changing visual order with section classes. Reason: the parity pass must not create a second client-side composition model.
 

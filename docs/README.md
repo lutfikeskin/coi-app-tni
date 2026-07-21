@@ -43,7 +43,7 @@ Use code search and language-server references after choosing an entry point. Th
 
 - [`execplans/README.md`](execplans/README.md) is the authoritative list of living plans.
 - [`execplans/completed/README.md`](execplans/completed/README.md) indexes completed plans.
-- [`HANDOFF_HTMX_JINJA_MIGRATION_2026-07-14.md`](HANDOFF_HTMX_JINJA_MIGRATION_2026-07-14.md) is the current migration handoff.
+- [`HANDOFF_HTMX_JINJA_MIGRATION_2026-07-14.md`](HANDOFF_HTMX_JINJA_MIGRATION_2026-07-14.md) is the current migration handoff. Focused work may land on reviewed child branches (currently `htmx-extraction-improvement`) that merge back into `feat/htmx-jinja-migration`.
 - [`HANDOFF_2026-06.md`](HANDOFF_2026-06.md) is historical and superseded; do not merge its retired web implementation.
 - Other `HANDOFF_*.md`, dated reports, and completed ExecPlans are historical evidence rather than current policy.
 

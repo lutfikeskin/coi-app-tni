@@ -257,6 +257,8 @@ At minimum protect:
 
 If the UI supports Gemini key rotation, store ciphertext and metadata in PostgreSQL and keep the root encryption key outside the database. Display only configured status, changed time, and actor. Do not return a submitted secret after processing.
 
+Never commit credential files, Gemini-key-shaped filenames, or path-pointer stubs at the repository root. Dev keys belong in environment variables or ignored `.streamlit/secrets.toml` only. If a credential-shaped artifact is committed: revoke/rotate the provider key if it may have been a real secret, delete the file from the tree, add an ignore pattern, audit who pulled the commit, and purge history before any public exposure.
+
 ## Logging, audit, and telemetry
 
 Use structured JSON logs with request ID, correlation ID, route name, status, duration, job ID, and a safe stable user identifier. Prefer internal user ID or a keyed hash over email.

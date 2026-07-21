@@ -2,7 +2,7 @@
 
 ## Status and scope
 
-This document defines the target architecture for the FastAPI, Jinja2, and HTMX migration approved on 2026-07-13. Development occurs on `feat/htmx-jinja-migration`. Production continues to deploy the Streamlit application from `main` until each workflow satisfies the page-contract cutover gates.
+This document defines the target architecture for the FastAPI, Jinja2, and HTMX migration approved on 2026-07-13. Development occurs on `feat/htmx-jinja-migration` (canonical migration line; reviewed child branches may land focused work and merge back). Production continues to deploy the Streamlit application from `main` until each workflow satisfies the page-contract cutover gates.
 
 This is a fresh implementation against current `AppRuntime`, `core/application/`, database models, and page contracts. Do not merge or copy the retired June `webapp/` branches.
 

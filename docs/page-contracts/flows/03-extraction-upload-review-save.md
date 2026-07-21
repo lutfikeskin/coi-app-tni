@@ -10,7 +10,7 @@
 | Status | Approved |
 | Backend sources | `views/process_policies_extraction.py`, `views/process_policies_review*.py`, `views/process_policies_endorsement.py`, `core/application/extraction_jobs.py`, `core/application/extraction_review.py`, `web/routes/process_policies.py`, extraction/application services |
 
-> **Progress note (2026-07-20):** Wave 3 upload/job, review with scalar/collection editors, owner-scoped durable drafts, and per-document Save/Review decisions are live in the migration implementation. The operator page now prioritizes upload and actionable jobs, collapses settled activity, and uses a PDF-left/data-right review workbench with locally vendored PDF.js enhancement. Existing-policy updates show a collapsed changed-only comparison and require explicit confirmation at the application boundary. Relationships/endorsement mutations remain incomplete; status remains Approved (not Implemented).
+> **Progress note (2026-07-20):** Wave 3 upload/job, review with scalar/collection editors, owner-scoped durable drafts, and per-document Save/Review decisions are live in the migration implementation. The operator page now prioritizes upload and actionable jobs, collapses settled activity, and uses a PDF-left/data-right review workbench with locally vendored PDF.js enhancement. Existing-policy updates show a collapsed changed-only comparison and require the server form flag `confirm_existing_update=True` (see `EXTRACTION.md` re-extraction semantics). Relationships/endorsement mutations remain incomplete; status remains Approved (not Implemented).
 
 ## Goal and boundaries
 
@@ -75,7 +75,7 @@ Textual progress and statuses, accessible file selection/removal, native disclos
 - [ ] Human correction semantics are preserved.
 - [ ] Idempotent save reconciliation prevents duplicate mutations.
 - [x] Successful web extraction stops at a per-document Save/Review decision instead of redirecting automatically.
-- [x] Changed existing-policy saves require explicit server-enforced update confirmation and expose a collapsed changed-only comparison.
+- [x] Changed existing-policy saves require explicit server-enforced update confirmation via `confirm_existing_update` and expose a collapsed changed-only comparison.
 
 ## Dependencies, sources, and decisions
 

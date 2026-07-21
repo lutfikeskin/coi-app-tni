@@ -1,6 +1,6 @@
 # Frontend strategy — FastAPI + Jinja + HTMX
 
-**Status (2026-07-13):** FastAPI, Jinja2, and HTMX permanently supersede the former React + TypeScript + Vite roadmap. The migration is being developed on `feat/htmx-jinja-migration`. The production Streamlit deployment continues to track `main` and must remain usable until each workflow passes its contract and cutover gates.
+**Status (2026-07-20):** FastAPI, Jinja2, and HTMX permanently supersede the former React + TypeScript + Vite roadmap. The canonical migration line is `feat/htmx-jinja-migration`; focused child branches (currently `htmx-extraction-improvement`) may land reviewed work and merge back. The production Streamlit deployment continues to track `main` and must remain usable until each workflow passes its contract and cutover gates.
 
 ---
 
@@ -9,7 +9,7 @@
 | Layer | Repo / path | Role |
 |-------|-------------|------|
 | **Production during migration** | This repo, branch `main` | Existing Streamlit application used by CCM teams; no unfinished migration work is deployed here |
-| **Migration line** | This repo, branch `feat/htmx-jinja-migration` | FastAPI HTTP application, Jinja templates, HTMX fragments, workers, tests, and deployment definitions |
+| **Migration line** | This repo, branch `feat/htmx-jinja-migration` (child branches merge back) | FastAPI HTTP application, Jinja templates, HTMX fragments, workers, tests, and deployment definitions |
 | **Shared backend** | `core/application/*` + `core/platform/runtime.py` | Business rules, persistence, extraction, COI, integrations, audit, and telemetry used by both presentations |
 | **New web presentation** | `web/` | Thin routes, authorization, request validation, presenters, templates, static assets, and secure document streaming |
 | **Background execution** | `worker/` | Durable extraction, report, PDF/ZIP, Gmail, Bitrix, backup, retention, and reconciliation jobs |
@@ -54,7 +54,7 @@ HTML is the primary product contract. Full-page and HTMX requests use the same s
 
 ### Visual-system implementation
 
-The authenticated interface uses a same-origin, no-build CSS layer that translates the approved PolicyParse reference into the production Jinja/HTMX application:
+The authenticated interface uses a same-origin, no-build CSS layer that translates the production Streamlit visual language (TNI blue selection spine, compact white document surfaces) into the Jinja/HTMX application. Tokens live in `web/static/css/tokens.css`; shared macros in `web/templates/macros/ui.html`. See [`docs/execplans/streamlit_visual_parity_2026-07.md`](execplans/streamlit_visual_parity_2026-07.md).
 
 1. `web/static/css/tokens.css` defines semantic colors, typography, density, spacing, elevation, focus, and compatibility aliases for legacy selectors.
 2. `web/static/css/shell.css` preserves the existing layout and feature CSS.
@@ -108,8 +108,8 @@ The page-contract waves remain the implementation and cutover order:
 1. **Wave 0 — foundation:** authentication, pending/denied access, secure sessions, shell, navigation, permissions, Gmail connection, shared errors, and accessible design-system primitives.
 2. **Wave 1 — read-only:** Dashboard, policy search/detail, Database policy/customer/report views, Telemetry, and Audit Log.
 3. **Wave 2 — controlled writes:** policy edit/history/deletion, customer identity actions, and Bitrix preview/apply/sync. Customer identity web forms are live per [`docs/execplans/customer_identity_web_writes.md`](execplans/customer_identity_web_writes.md); Bitrix Increments 1–2 (sync, preview, export, confirm-apply) are live on `/admin/bitrix-premiums`; durable preview ids and large-preview pagination remain deferred.
-4. **Wave 3 — extraction:** secure upload, durable jobs, review drafts, duplicate and relationship decisions, save, skip, retry, and recovery. ExtractionRun history, secure upload / durable `extraction.process_pdf` jobs, review with scalar/collection editors, Confirm & Save / Discard, and owner-scoped durable review drafts are live on `/policies/process` (Wave 3 Increments 1–7). The 2026-07-17 UX remediation (uncommitted) hardens failed-job status, replay-safe retry, constrained policy-type routing, and FastAPI Gemini-key composition; relationships/endorsement and review-workbench PDF.js remain Streamlit until later increments.
-5. **Wave 4 — COI:** single/bulk composition, PDF/ZIP jobs, authorized preview/download, Gmail preparation, confirmation, reconciliation, and results. Wave 4 is code-complete on `/coi/create` as of 2026-07-16: policy/holder selection, editable insured/holder fields, coverage toggles / GL presets including Custom / operations description, Lienholder vehicle multiselect, live PDF preview (optional locally vendored PDF.js), single-PDF and bulk-ZIP Job artifacts with authorized preview/download, and Gmail single/bulk prepare-confirm-reconcile. The 2026-07-17 UX remediation (uncommitted) adds the selected-policy rail inset, bounded holder HTMX search, and authoritative driver presentation. Cutover gates (feature flag, browser/accessibility evidence, operator parity, rollback) remain open.
+4. **Wave 3 — extraction:** secure upload, durable jobs, review drafts, duplicate and relationship decisions, save, skip, retry, and recovery. ExtractionRun history, secure upload / durable `extraction.process_pdf` jobs, review with scalar/collection editors, Confirm & Save / Discard, and owner-scoped durable review drafts are live on `/policies/process` (Wave 3 Increments 1–7). The 2026-07-17 UX remediation (`70cb851`) hardens failed-job status, replay-safe retry, constrained policy-type routing, and FastAPI Gemini-key composition. The 2026-07-20 Process Policies UX overhaul adds focused upload, actionable/settled queue, shared completion fragment, and a PDF-left review workbench with same-origin PDF iframe CSP. Relationships/endorsement and multi-file batch remain open.
+5. **Wave 4 — COI:** single/bulk composition, PDF/ZIP jobs, authorized preview/download, Gmail preparation, confirmation, reconciliation, and results. Wave 4 is code-complete on `/coi/create` as of 2026-07-16: policy/holder selection, editable insured/holder fields, coverage toggles / GL presets including Custom / operations description, Lienholder vehicle multiselect, live PDF preview (optional locally vendored PDF.js), single-PDF and bulk-ZIP Job artifacts with authorized preview/download, and Gmail single/bulk prepare-confirm-reconcile. The 2026-07-17 UX remediation adds the selected-policy rail inset, bounded holder HTMX search, and authoritative driver presentation. The 2026-07-20 Streamlit visual-parity pass reorders Create COI composition and surfaces post-generation download / auto-download / Gmail draft actions on `/coi/create`. Cutover gates (feature flag, browser/accessibility evidence, operator parity, rollback) remain open.
 6. **Wave 5 — administration:** users, write-only secret controls, usage, retention, portable application export/import, and restore safeguards.
 
 A workflow may move only when all of the following are true:

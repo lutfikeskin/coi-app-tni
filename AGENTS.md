@@ -7,8 +7,9 @@ This file contains the rules that must be visible before making changes. Detaile
 ## Repository and branch safety
 
 - `main` is the canonical production line and continues to deploy the Streamlit + SQLite application.
-- Build FastAPI/Jinja/HTMX on `feat/htmx-jinja-migration`; do not push unfinished migration work to `main`, repoint production, or merge retired branches `feat/htmx-parity`, `codex/htmx-ui-polish`, or `coi-app-tni-htmx`.
+- Build FastAPI/Jinja/HTMX on `feat/htmx-jinja-migration` (canonical migration line). Reviewed child branches (for example `htmx-extraction-improvement`) may land focused work and must merge back into that line; do not push unfinished migration work to `main`, repoint production, or merge retired branches `feat/htmx-parity`, `codex/htmx-ui-polish`, or `coi-app-tni-htmx`.
 - Hosted migration previews require a separate staging service and hostname. Cut over one approved workflow at a time per [`docs/FRONTEND_STRATEGY.md`](docs/FRONTEND_STRATEGY.md).
+- Never commit credential-shaped filenames or path-pointer files at the repo root (including Gemini-key-named artifacts); use env vars or ignored `.streamlit/secrets.toml` only.
 - Production-safe fixes for this internal COI app land here. Larger product work starts in the main `InsuranceProject` repository and is ported selectively.
 - Sample policy PDFs are not committed. Use local PDFs or golden fixtures under `tests/`; `assets/` is for static application files.
 
