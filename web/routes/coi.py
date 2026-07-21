@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Annotated
 from uuid import uuid4
 
@@ -33,6 +34,7 @@ from web.presenters.coi import (
     present_coi_preview,
     present_coi_holder_search,
     present_create_coi,
+    present_create_coi_generation_result,
     present_create_coi_job,
 )
 from web.presenters.gmail import load_gmail_status
@@ -277,6 +279,7 @@ def _render_create_coi(
     coi_type: str = DEFAULT_WEB_COI_TYPE,
     generated_job_uuid: str = "",
     generation_success: str = "",
+    generation_error: str = "",
     download_href: str = "",
     download_label: str = "",
     auto_download_href: str = "",
@@ -294,6 +297,7 @@ def _render_create_coi(
         coi_type=coi_type,
         generated_job_uuid=generated_job_uuid,
         generation_success=generation_success,
+        generation_error=generation_error,
         download_href=download_href,
         download_label=download_label,
         auto_download_href=auto_download_href,
@@ -344,25 +348,20 @@ def _generation_result_for_job(
     job_uuid: str,
     auto_download: bool,
     draft_notice: bool = False,
+    draft_error: str = "",
 ) -> dict[str, str | bool]:
-    """Build create-page generation/download/draft fields for a ready job, or empty defaults."""
-    empty: dict[str, str | bool] = {
-        "generated_job_uuid": "",
-        "generation_success": "",
-        "download_href": "",
-        "download_label": "",
-        "auto_download_href": "",
-        "can_draft_email": False,
-        "draft_email_action": "",
-        "draft_email_label": "Draft email",
-        "draft_email_disabled_reason": "Generate a certificate first, then draft an email.",
-        "draft_recipient": "",
-        "draft_status_message": "",
-        "draft_provider_url": "",
-    }
+    """Load a ready job and format create-page generation/download/draft fields."""
     cleaned = (job_uuid or "").strip()
+    cleaned_error = (draft_error or "").strip()
     if not cleaned:
-        return empty
+        result = present_create_coi_generation_result(
+            None,
+            None,
+            auto_download=False,
+            draft_notice=False,
+            draft_error=cleaned_error,
+        )
+        return asdict(result)
 
     with request.app.state.runtime.unit_of_work() as uow:
         detail = request.app.state.runtime.coi_composition(
@@ -370,7 +369,14 @@ def _generation_result_for_job(
             actor=context.actor,
         ).job_detail(cleaned)
         if detail is None or detail.status != "succeeded" or not detail.artifact_ready:
-            return empty
+            result = present_create_coi_generation_result(
+                detail,
+                None,
+                auto_download=False,
+                draft_notice=False,
+                draft_error=cleaned_error,
+            )
+            return asdict(result)
         is_bulk = detail.job_type == COI_GENERATE_BULK_ZIP_JOB_TYPE
         single_state = None
         if not is_bulk:
@@ -395,50 +401,14 @@ def _generation_result_for_job(
             bulk=None,
         )
 
-    download_href = f"/coi/create/jobs/{detail.job_uuid}/artifact"
-    download_label = "Download ZIP" if is_bulk else "Download PDF"
-    success = "Certificate package generated." if is_bulk else "Certificate generated."
-    if draft_notice and gmail_view.single and gmail_view.single.current:
-        current = gmail_view.single.current
-        if current.status == "succeeded":
-            success = "Gmail draft created."
-        elif current.error_message:
-            success = current.error_message
-
-    can_draft = bool(
-        not is_bulk
-        and gmail_view.connected
-        and gmail_view.single
-        and gmail_view.single.show_create_form
+    result = present_create_coi_generation_result(
+        detail,
+        gmail_view,
+        auto_download=auto_download,
+        draft_notice=draft_notice,
+        draft_error=cleaned_error,
     )
-    disabled_reason = ""
-    if is_bulk:
-        disabled_reason = "Bulk Gmail drafts are not available from this page yet."
-    elif not gmail_view.connected:
-        disabled_reason = "Connect Gmail above to draft an email."
-    elif not (gmail_view.single and gmail_view.single.show_create_form):
-        disabled_reason = "Generate a certificate first, then draft an email."
-
-    draft_status = ""
-    draft_url = ""
-    if gmail_view.single and gmail_view.single.current:
-        draft_status = gmail_view.single.current.status_label
-        draft_url = gmail_view.single.current.provider_url
-
-    return {
-        "generated_job_uuid": detail.job_uuid,
-        "generation_success": success,
-        "download_href": download_href,
-        "download_label": download_label,
-        "auto_download_href": download_href if auto_download else "",
-        "can_draft_email": can_draft,
-        "draft_email_action": f"/coi/create/jobs/{detail.job_uuid}/gmail-draft",
-        "draft_email_label": "Draft email",
-        "draft_email_disabled_reason": disabled_reason,
-        "draft_recipient": (gmail_view.single.default_recipient if gmail_view.single else "") or "",
-        "draft_status_message": draft_status,
-        "draft_provider_url": draft_url,
-    }
+    return asdict(result)
 
 
 def _load_job_gmail_view(
@@ -561,6 +531,7 @@ def create_coi_page(
     job: str = "",
     download: str = "",
     draft: str = "",
+    draft_error: str = "",
     context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
 ):
     parsed_id = _parse_policy_id(policy_id) if policy_id not in (None, "") else None
@@ -583,6 +554,7 @@ def create_coi_page(
         job_uuid=job,
         auto_download=_parse_bool_form(download),
         draft_notice=_parse_bool_form(draft),
+        draft_error=draft_error,
     )
     return _render_create_coi(
         request,
@@ -1424,7 +1396,8 @@ def create_coi_job_gmail_draft(
                 holders=holders,
                 mode="bulk" if detail.job_type == COI_GENERATE_BULK_ZIP_JOB_TYPE else "single",
                 job_uuid=detail.job_uuid,
-                draft=True,
+                draft=not bool(gmail_error),
+                draft_error=gmail_error,
             ),
             status_code=303,
         )

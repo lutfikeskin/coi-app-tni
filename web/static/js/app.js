@@ -24,12 +24,14 @@
         window.location.assign(response.url || action);
         return;
       }
+      hideExtractionOverlay();
       const announcement = document.querySelector('.global-status');
       if (announcement) {
         announcement.textContent =
           'The upload was rejected (' + response.status + '). Refresh the page and try again.';
       }
     }).catch(() => {
+      hideExtractionOverlay();
       const announcement = document.querySelector('.global-status');
       if (announcement) {
         announcement.textContent = 'The upload could not be submitted. Check your connection and try again.';
@@ -167,6 +169,11 @@
   const showExtractionOverlay = () => {
     const overlay = ensureExtractionOverlay();
     overlay.hidden = false;
+  };
+
+  const hideExtractionOverlay = () => {
+    const overlay = document.getElementById('extraction-loading-overlay');
+    if (overlay) overlay.hidden = true;
   };
 
   document.body.addEventListener('submit', (event) => {
@@ -532,23 +539,26 @@
   const autoDownload = document.querySelector('[data-coi-auto-download]');
   if (autoDownload instanceof HTMLAnchorElement) {
     autoDownload.click();
+    autoDownload.remove();
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('download')) {
+        url.searchParams.delete('download');
+        window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+      }
+    } catch (_err) {
+      /* ignore malformed location */
+    }
   }
 
-  // Create COI section reset: restore only the fields in that section to their
-  // server-rendered defaults (policy / holder library), without reloading the page.
+  // Create COI section reset: restore fields under the nearest reset root.
   document.body.addEventListener('click', (event) => {
     const button = event.target?.closest?.('[data-coi-reset-section]');
     if (!button) return;
     event.preventDefault();
-    const kind = button.getAttribute('data-coi-reset-section');
-    const root = button.closest('.coi-holder-fields-block, .coi-insured-section, section');
+    const root = button.closest('[data-coi-reset-root]');
     if (!root) return;
-    const scope = kind === 'insured'
-      ? (root.querySelector('.insured-overlay') || root)
-      : kind === 'holder'
-        ? (root.querySelector('.holder-overlay') || root)
-        : root;
-    scope.querySelectorAll('input, textarea, select').forEach((el) => {
+    root.querySelectorAll('input, textarea, select').forEach((el) => {
       if (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')) {
         el.checked = el.defaultChecked;
       } else {

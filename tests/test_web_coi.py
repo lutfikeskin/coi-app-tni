@@ -1032,8 +1032,8 @@ def test_create_coi_insured_overlay_overrides_generated_payload(monkeypatch, tmp
         assert 'name="insured_name"' in workspace.text
         assert 'name="carrier_name"' in workspace.text
         assert 'name="naic_number"' in workspace.text
-        assert 'data-coi-reset-section="insured"' in workspace.text
-        assert 'data-coi-reset-section="holder"' in workspace.text
+        assert 'data-coi-reset-section' in workspace.text
+        assert 'data-coi-reset-root' in workspace.text
         assert 'hx-target="#create-coi-operations-section"' in workspace.text
         assert 'title="Reset insured and carrier fields from the policy"' in workspace.text
         assert "Certificate options" not in workspace.text
@@ -1042,8 +1042,9 @@ def test_create_coi_insured_overlay_overrides_generated_payload(monkeypatch, tmp
         insured_block = workspace.text.split("Insured Details", 1)[1].split(
             "Coverages to Include", 1
         )[0]
-        assert 'data-coi-reset-section="insured"' in insured_block
+        assert 'data-coi-reset-section' in insured_block
         assert 'href="/coi/create' not in insured_block
+        assert 'coi-insured-section" data-coi-reset-root' in workspace.text or 'coi-insured-section data-coi-reset-root' in workspace.text
 
         generated = client.post(
             "/coi/create/generate",

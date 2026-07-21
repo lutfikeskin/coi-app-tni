@@ -22,8 +22,17 @@
   <p class="form-notice notice-warning" role="status">{{ coi.policy.ineligible_reason }}</p>
   {% endif %}
 
-  {% if coi.generation_success %}
-  <div class="form-notice" role="status">
+  {% if coi.generation_error %}
+  <div class="form-notice notice-error" role="alert">
+    <p>
+      {{ coi.generation_error }}
+      {% if coi.download_href %}
+      <a href="{{ coi.download_href }}">{{ coi.download_label or "Download" }}</a>
+      {% endif %}
+    </p>
+  </div>
+  {% elif coi.generation_success %}
+  <div class="form-notice notice-success" role="status">
     <p>
       {{ coi.generation_success }}
       {% if coi.download_href %}

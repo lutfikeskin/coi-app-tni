@@ -20,6 +20,7 @@ Living execution plans follow [`.agent/PLANS.md`](../../.agent/PLANS.md). Keep e
 | [`streamlit_visual_parity_2026-07.md`](streamlit_visual_parity_2026-07.md) | **Complete 2026-07-20** — Align the complete web interface with the familiar Streamlit visual language while retaining accessible HTMX behavior. |
 | [`ux_local_testing_remediation_2026-07-17.md`](ux_local_testing_remediation_2026-07-17.md) | **Complete** — Reproduce and remediate the ten findings from the 2026-07-17 local FastAPI UX walkthrough (`70cb851`). |
 | [`thermos_production_hardening_2026-07.md`](thermos_production_hardening_2026-07.md) | Complete production hardening and operational safeguards for the Thermos-related workstream. |
+| [`thermos_htmx_extraction_pr_hardening_2026-07.md`](thermos_htmx_extraction_pr_hardening_2026-07.md) | Harden `htmx-extraction-improvement` after Thermos review before PR into the migration line. |
 
 ## Completed plans
 

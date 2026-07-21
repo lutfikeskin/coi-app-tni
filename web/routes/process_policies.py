@@ -265,12 +265,22 @@ def _queue_view(request: Request, context: RequestContext):
     return present_process_policies_queue(details, reviews=reviews)
 
 
-def _queue_status_response(request: Request, context: RequestContext):
+def _queue_status_response(
+    request: Request,
+    context: RequestContext,
+    *,
+    poll_partial: bool = False,
+):
     queue = _queue_view(request, context)
     if request.headers.get("HX-Request", "").lower() == "true":
+        template_name = (
+            "fragments/process_policies_queue_poll.html"
+            if poll_partial
+            else "fragments/process_policies_queue.html"
+        )
         return templates.TemplateResponse(
             request=request,
-            name="fragments/process_policies_queue.html",
+            name=template_name,
             context={"queue": queue, "csrf_token": request.state.web_session.csrf_token},
             headers={"Vary": "HX-Request"},
         )
@@ -288,9 +298,13 @@ def _job_status_response(
     review = None
     if detail.has_review_payload and detail.snapshot.status.value == "succeeded":
         with request.app.state.runtime.unit_of_work() as uow:
-            review = request.app.state.runtime.extraction_jobs(
-                uow.session, actor=context.actor
-            ).get_review_for_job(str(detail.snapshot.job_id))
+            try:
+                review = request.app.state.runtime.extraction_jobs(
+                    uow.session, actor=context.actor
+                ).get_review_for_job(str(detail.snapshot.job_id))
+            except ApplicationError:
+                # Keep the job page available when the review artifact is stale.
+                review = None
     view = present_process_policies_job(detail, review=review, action_error=action_error)
     template_context = {
         "job": view,
@@ -382,7 +396,7 @@ def process_policies_queue_status(
     request: Request,
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
-    return _queue_status_response(request, context)
+    return _queue_status_response(request, context, poll_partial=True)
 
 
 def _per_file_idempotency_key(request_key: str, file_sha256: str) -> str:

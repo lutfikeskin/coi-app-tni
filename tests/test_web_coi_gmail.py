@@ -273,6 +273,37 @@ def test_gmail_draft_not_connected_shows_guidance(monkeypatch, tmp_path):
         assert uow.session.query(COIEmailOperation).count() == 0
 
 
+def test_gmail_draft_failure_return_to_create_shows_error(monkeypatch, tmp_path):
+    engine, user_id, session, policy_id = _setup(
+        monkeypatch, tmp_path, "coi-gmail-create-error.db"
+    )
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        job_url = _generate_single_coi_job(client, session, policy_id)
+
+        response = client.post(
+            f"{job_url}/gmail-draft",
+            data={
+                "_csrf": session.csrf_token,
+                "recipient": "holder@example.com",
+                "return_to": "create",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+        location = response.headers["location"]
+        assert "draft_error=" in location
+
+        create_page = client.get(location)
+        assert create_page.status_code == 200
+        assert 'role="alert"' in create_page.text
+        assert "notice-error" in create_page.text
+        assert "Certificate generated" not in create_page.text
+        assert "Download PDF" in create_page.text
+
+
 def test_gmail_draft_requires_csrf(monkeypatch, tmp_path):
     engine, user_id, session, policy_id = _setup(monkeypatch, tmp_path, "coi-gmail-csrf.db")
     _connect_gmail(engine, user_id)

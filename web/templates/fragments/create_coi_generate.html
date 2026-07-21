@@ -91,13 +91,13 @@
   <input type="hidden" name="mode" value="{{ coi.mode }}">
 
   {% if coi.mode == 'single' and coi.selected_holder_name %}
-  <div class="coi-holder-fields-block" aria-labelledby="create-coi-holder-fields-heading">
+  <div class="coi-holder-fields-block" data-coi-reset-root aria-labelledby="create-coi-holder-fields-heading">
     <div class="coi-subsection-heading">
       <h4 id="create-coi-holder-fields-heading">Holder fields (this certificate)</h4>
       <button
         type="button"
         class="coi-reset-link"
-        data-coi-reset-section="holder"
+        data-coi-reset-section
         title="Reset holder fields from the selected library record"
       >Reset</button>
     </div>
@@ -128,13 +128,13 @@
   </div>
   {% endif %}
 
-  <section class="coi-card coi-editor-section coi-insured-section" aria-labelledby="create-coi-insured-heading">
+  <section class="coi-card coi-editor-section coi-insured-section" data-coi-reset-root aria-labelledby="create-coi-insured-heading">
     <div class="coi-card-heading">
       <h3 id="create-coi-insured-heading">Insured Details</h3>
       <button
         type="button"
         class="coi-reset-link"
-        data-coi-reset-section="insured"
+        data-coi-reset-section
         title="Reset insured and carrier fields from the policy"
       >Reset</button>
     </div>
