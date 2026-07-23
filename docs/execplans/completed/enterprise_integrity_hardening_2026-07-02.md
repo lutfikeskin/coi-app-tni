@@ -13,7 +13,7 @@ Close Thermos data-integrity gaps from the 2026-07-02 session: safe backup/impor
 - [x] (2026-07-02) M2: `record_relationship_link` wired in `save_with_relationship`; unified `normalize_policy_number_for_matching`; `record_manual_edit` + `_sync_enterprise_after_policy_change`; tests in `test_policy_transactions.py`, `test_duplicate_detection.py`, `test_policy_number_utils.py`.
 - [x] (2026-07-02) M3: Manual `update_policy` enterprise sync; partial identity bridge in `identity_service.py`; tests in `test_policy_persistence_finalize.py`, `test_identity_service.py`.
 - [x] (2026-07-02) M4: `BitrixSyncService.reconcile_stale_runs()`; `scripts/stamp_alembic_head_if_current.py`; endorsement exact-match-first in `process_policies_endorsement.py`; tests in `test_bitrix_sync.py`, `test_stamp_alembic_head.py`, `test_application_services.py`.
-- [x] (2026-07-02) M5: Docs (`DATABASE.md`, `POSTGRES.md`, `enterprise_database_evolution.md`, `AGENTS.md`, `TODO.md`); archived here.
+- [x] (2026-07-02) M5: Docs (`DATABASE.md`, `OPERATIONS.md`, `enterprise_database_evolution.md`, `AGENTS.md`, `ROADMAP.md`); archived here.
 
 ## Decision Log
 

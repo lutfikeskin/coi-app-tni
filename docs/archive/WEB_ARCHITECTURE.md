@@ -1,5 +1,7 @@
 # Web architecture
 
+> **Historical archive:** This document is retained as evidence and is not current policy. Use [`../README.md`](../README.md) from archive indexes or [`docs/README.md`](../../README.md) for current guidance.
+
 ## Status and scope
 
 This document defines the target architecture for the FastAPI, Jinja2, and HTMX migration approved on 2026-07-13. Development occurs on `feat/htmx-jinja-migration` (canonical migration line; reviewed child branches may land focused work and merge back). Production continues to deploy the Streamlit application from `main` until each workflow satisfies the page-contract cutover gates.

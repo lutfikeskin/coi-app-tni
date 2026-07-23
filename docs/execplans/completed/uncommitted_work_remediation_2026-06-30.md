@@ -15,7 +15,7 @@ GL limit hardening and Bitrix premium import MVP are implemented with cleaner bo
 - [x] M4 — `views/process_policy_limit_fields.py` with confidence labels restored (flat module; avoids `process_policies` package shadowing `process_policies.py`).
 - [x] M5 — `core/platform/bitrix_config.py`; `AppRuntime.bitrix_client(session_override)`; `views/bitrix_premiums_support.py`.
 - [x] M6 — Explicit fetch only; single-transaction `apply_auto_matches` with rollback test.
-- [x] M7 — `docs/EXTRACTION.md`, `docs/TODO.md` §9, `AGENTS.md` blast-radius rows.
+- [x] M7 — `docs/EXTRACTION.md`, `docs/ROADMAP.md` §9, `AGENTS.md` blast-radius rows.
 - [x] M8 — Full non-accuracy pytest validation.
 
 ## Decision Log

@@ -16,7 +16,7 @@ The repository currently contains:
 - **Extraction engine:** Gemini-based pipeline (`modules/extraction/pipeline.py`)
 - **COI generation:** PDF form fill + optional flattening (`modules/coi/generator.py`)
 
-For deeper details, use the docs index: [`docs/README.md`](docs/README.md).
+For deeper details, use the docs index: [`../../../docs/README.md`](../../../docs/README.md).
 
 ## Repository Layout
 
@@ -54,7 +54,7 @@ For deeper details, use the docs index: [`docs/README.md`](docs/README.md).
 - Database path
   - Default SQLite file: `insurance_data.db`.
 
-Full configuration details: [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md).
+Full configuration details: [`../../../docs/OPERATIONS.md`](../../../docs/OPERATIONS.md).
 
 ## Common Commands
 
@@ -75,22 +75,22 @@ Full configuration details: [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md).
 
 ## Deployment
 
-Container image is defined by [`Dockerfile`](Dockerfile) and runs:
+Container image is defined by [`Dockerfile`](../../../Dockerfile) and runs:
 - `streamlit run app.py --server.port 8080 --server.address 0.0.0.0`
 
 Deployment and operations details:
-- [`docs/OPERATIONS_AND_TROUBLESHOOTING.md`](docs/OPERATIONS_AND_TROUBLESHOOTING.md)
-- [`docs/DATABASE_AND_MIGRATIONS.md`](docs/DATABASE_AND_MIGRATIONS.md)
+- [`../../../docs/OPERATIONS.md`](../../../docs/OPERATIONS.md)
+- [`../../../docs/DATABASE.md`](../../../docs/DATABASE.md)
 
 ## Documentation Index
 
-- Docs index: [`docs/README.md`](docs/README.md)
-- System architecture: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
-- Development workflow: [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md)
-- API and integration contract: [`docs/API.md`](docs/API.md)
-- Extraction details: [`docs/EXTRACTION_PIPELINE.md`](docs/EXTRACTION_PIPELINE.md)
-- COI workflow: [`docs/COI_WORKFLOW.md`](docs/COI_WORKFLOW.md)
-- Testing guide: [`docs/TESTING.md`](docs/TESTING.md)
+- Docs index: [`../../../docs/README.md`](../../../docs/README.md)
+- System architecture: [`../../../docs/ARCHITECTURE.md`](../../../docs/ARCHITECTURE.md)
+- Development workflow: [`../../../docs/DEVELOPMENT.md`](../../../docs/DEVELOPMENT.md)
+- API and integration contract: [`../../../docs/ARCHITECTURE.md`](../../../docs/ARCHITECTURE.md)
+- Extraction details: [`../../../docs/EXTRACTION.md`](../../../docs/EXTRACTION.md)
+- COI workflow: [`../../../docs/ARCHITECTURE.md`](../../../docs/ARCHITECTURE.md)
+- Testing guide: [`../../../docs/DEVELOPMENT.md`](../../../docs/DEVELOPMENT.md)
 
 ## Notes on Scope
 

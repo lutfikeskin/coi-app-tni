@@ -1,5 +1,7 @@
 # TODO - Insurance Document Platform
 
+> **Historical archive:** This document is retained as evidence and is not current policy. Use [`../README.md`](../README.md) from archive indexes or [`docs/README.md`](../../README.md) for current guidance.
+
 Tracked work items for the broader InsuranceProject roadmap. This deployment copy (`TNI COI App`) stays Streamlit-focused until replacement workflows are production-ready. Larger product work should land in the main repository first, then be ported here only when it is stable enough for the internal app.
 
 **Status key:** `[ ]` not started, `[~]` in progress, `[x]` done

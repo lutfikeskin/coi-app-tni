@@ -212,7 +212,7 @@ Scope: keyboard/focus/ARIA passes on all new fragments (live regions for preview
 - Assumption to verify: customer recency ordering — confirm which timestamp columns exist on `customers`/`policies` for "20 most recent" (fallback: order by id desc).
 - Preview endpoint load: each debounced regenerate runs pypdf/PyMuPDF server-side (~fast, but verify p95 under concurrent editing; if slow, lengthen debounce or add an explicit "Refresh preview" affordance).
 - PDF.js text-layer search for snippet highlight may miss when the PDF's text extraction differs from pipeline snippets (hyphenation, ligatures); page-jump alone is the guaranteed baseline, highlight is best-effort.
-- Extending `ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS` with flat limits interacts with GL derived-limit rules (`core/policy_limits.py`, `gl_flat_limits.py`)—follow the extraction and FastAPI sections in `docs/CHANGE_IMPACT.md` and run `tests/test_policy_limits_gl.py`.
+- Extending `ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS` with flat limits interacts with GL derived-limit rules (`core/policy_limits.py`, `gl_flat_limits.py`)—follow the extraction and FastAPI sections in `docs/DEVELOPMENT.md` and run `tests/test_policy_limits_gl.py`.
 - Endorsement web save path must reuse the exact Streamlit semantics in `views/process_policies_endorsement.py` / `policy_review`; audit `endorsement_saved`.
 - Job cancel of a running extraction cannot abort the in-flight Gemini call; UI copy must not promise it.
 

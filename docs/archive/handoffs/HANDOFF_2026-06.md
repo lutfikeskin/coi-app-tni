@@ -1,5 +1,7 @@
 # Handoff — June 2026 (COI app platform & strategy)
 
+> **Historical archive:** This document is retained as evidence and is not current policy. Use [`../README.md`](../README.md) from archive indexes or [`docs/README.md`](../../README.md) for current guidance.
+
 > **Superseded:** This June 2026 handoff does not define the current frontend. The active strategy, approved on 2026-07-13, is a fresh FastAPI + Jinja + HTMX implementation on `feat/htmx-jinja-migration` while production remains on Streamlit `main`. See [`docs/FRONTEND_STRATEGY.md`](FRONTEND_STRATEGY.md). The `webapp/` code, branch instructions, commands, and architecture below are historical only and must not be merged or treated as the current design.
 
 Summary of planning and implementation from the June 2026 Cursor sessions. Use only for historical Postgres/platform context; do **not** use it for current UI migration implementation.

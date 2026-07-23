@@ -184,7 +184,7 @@ For Bitrix and policy history, run:
 
     pytest tests/test_bitrix_premium_import.py tests/test_bitrix_sync.py tests/test_web_bitrix.py tests/test_web_database.py tests/test_policy_history_query.py -v
 
-For browser coverage, use the commands and environment prerequisites documented in `docs/TESTING.md`, focusing on:
+For browser coverage, use the commands and environment prerequisites documented in `docs/DEVELOPMENT.md`, focusing on:
 
     pytest tests/e2e/test_process_policies.py tests/e2e/test_coi_create.py tests/e2e/test_database.py tests/e2e/test_accessibility.py -v
 

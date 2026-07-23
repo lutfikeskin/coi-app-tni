@@ -1,5 +1,7 @@
 # Thermo-nuclear code quality review — 2026-06-26
 
+> **Historical archive:** This document is retained as evidence and is not current policy. Use [`../README.md`](../README.md) from archive indexes or [`docs/README.md`](../../README.md) for current guidance.
+
 | Field | Value |
 |-------|-------|
 | **Date** | 2026-06-26 |

@@ -1,5 +1,7 @@
 # HTMX/Jinja migration handoff — 2026-07-14
 
+> **Historical archive:** This document is retained as evidence and is not current policy. Use [`../README.md`](../README.md) from archive indexes or [`docs/README.md`](../../README.md) for current guidance.
+
 ## Session objective
 
 Continue the FastAPI/Jinja/HTMX migration from the active living ExecPlan, first stabilizing the bounded Database Reports milestone and then beginning the durable jobs/outbox/artifact foundation required by later migration waves.

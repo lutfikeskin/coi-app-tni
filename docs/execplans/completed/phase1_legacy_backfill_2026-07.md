@@ -14,7 +14,7 @@ Bring legacy production SQLite rows forward to canonical integer coverages, norm
 - [x] (2026-07-02) M3: `scripts/backfill_policy_naic.py` created; apply (`248` resolved, `0` missing NAIC after).
 - [x] (2026-07-02) M4: `tests/test_backfill_scripts.py` (6 tests).
 - [x] (2026-07-02) M5: Backup-copy verification + full pytest (`415 passed`, 1 skipped).
-- [x] (2026-07-02) M6: `TODO.md`, `DATABASE.md`, `AGENTS.md`, `HANDOFF_2026-06.md` updated.
+- [x] (2026-07-02) M6: `ROADMAP.md`, `DATABASE.md`, `AGENTS.md`, `HANDOFF_2026-06.md` updated.
 - [x] (2026-07-02) M7: Production import verified on Streamlit Cloud.
 
 ## Production apply (2026-07-02)

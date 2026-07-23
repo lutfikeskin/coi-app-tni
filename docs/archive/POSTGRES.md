@@ -1,5 +1,7 @@
 # PostgreSQL cutover (Phase 2)
 
+> **Historical archive:** This document is retained as evidence and is not current policy. Use [`../README.md`](../README.md) from archive indexes or [`docs/README.md`](../../README.md) for current guidance.
+
 ## When to do this
 
 PostgreSQL development and integration testing proceed alongside the FastAPI/Jinja/HTMX migration, but production database cutover remains a separately rehearsed operation. Streamlit continues on SQLite until the database cutover gate is approved. Before the first new-web **write** workflow reaches production, Streamlit and FastAPI must share the same managed PostgreSQL database so workflow rollback can switch presentation layers without losing current data. See [`FRONTEND_STRATEGY.md`](FRONTEND_STRATEGY.md).

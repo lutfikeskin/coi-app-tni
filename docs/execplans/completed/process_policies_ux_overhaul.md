@@ -51,7 +51,7 @@ From the repository root, run focused tests while editing:
 
     .\.venv\Scripts\python.exe -m pytest tests/test_web_process_policies.py tests/test_process_policies_review_form.py tests/test_policy_update_diff_display.py -v
 
-Then run browser/accessibility coverage and the full deterministic suite documented in `docs/TESTING.md`.
+Then run browser/accessibility coverage and the full deterministic suite documented in `docs/DEVELOPMENT.md`.
 
 ## Validation and Acceptance
 

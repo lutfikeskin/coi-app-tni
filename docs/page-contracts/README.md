@@ -6,6 +6,8 @@ Canonical product and HTTP-trace contracts for migrating the TNI insurance docum
 
 ## Contract policy
 
+[`../ARCHITECTURE.md`](../ARCHITECTURE.md) owns technical boundaries, runtime composition, and route/presentation constraints. These page contracts own observable workflow behavior, parity expectations, and cutover evidence.
+
 - `coi-app-tni` remains authoritative for business rules and current behavior. Source references in these contracts are snapshots, not copied implementation.
 - A parity baseline protects user outcomes, validation, permissions, audit, and data integrity. Intentional server-rendered UX improvements are labeled separately.
 - Backend entries describe required full-page routes, HTMX fragments, form actions, jobs, artifacts, and machine APIs by purpose. Exact request/response schemas are designed with each implementation slice, not invented here.
@@ -52,7 +54,7 @@ Server-side authorization is mandatory even when navigation hides an unavailable
 
 1. **Wave 0 — foundation:** authentication, access status, shell, navigation, permissions, Gmail connection boundary, and shared feedback/error behavior.
 2. **Wave 1 — read-only:** Database portfolio/detail/coverage views, Dashboard, Telemetry, and Audit Log.
-3. **Wave 2 — controlled writes:** policy edits/history/deletion, customer identity actions (web forms live per [`customer_identity_web_writes.md`](../execplans/customer_identity_web_writes.md)), and Bitrix sync/preview/export/confirm-apply on `/admin/bitrix-premiums` (durable preview ids and large-preview pagination deferred).
+3. **Wave 2 — controlled writes:** policy edits/history/deletion, customer identity actions (web forms live per [`customer_identity_web_writes.md`](../execplans/completed/customer_identity_web_writes.md)), and Bitrix sync/preview/export/confirm-apply on `/admin/bitrix-premiums` (durable preview ids and large-preview pagination deferred).
 4. **Wave 3 — extraction:** upload, job progress, duplicate/relationship decisions, review, and save.
 5. **Wave 4 — COI:** single/bulk composition, preview, PDF generation, coverage/ops editors, Lienholder vehicles, and Gmail prepare/confirm/reconcile (code-complete; cutover evidence remains open).
 6. **Wave 5 — administration:** users, API-key/usage controls, retention, and backup/restore.

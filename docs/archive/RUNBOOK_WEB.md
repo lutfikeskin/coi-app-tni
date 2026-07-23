@@ -1,5 +1,7 @@
 # Web deployment and operations runbook
 
+> **Historical archive:** This document is retained as evidence and is not current policy. Use [`../README.md`](../README.md) from archive indexes or [`docs/README.md`](../../README.md) for current guidance.
+
 ## Purpose
 
 This runbook describes how to develop, stage, promote, observe, roll back, and recover the FastAPI/Jinja/HTMX application without disrupting the production Streamlit deployment on `main`.

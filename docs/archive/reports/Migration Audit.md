@@ -4,6 +4,8 @@ All three workers have reported. I've cross-checked their evidence against my ow
 
 # Migration audit — Streamlit → FastAPI/Jinja/HTMX (`feat/htmx-jinja-migration`)
 
+> **Historical archive:** This document is retained as evidence and is not current policy. Use [`../README.md`](../README.md) from archive indexes or [`docs/README.md`](../../README.md) for current guidance.
+
 ## Verdict up front
 
 This is one of the healthiest incremental migrations I've reviewed. The branch is 37 commits ahead of `main` (235 files, +29,662 lines), the full deterministic suite is green (**790 passed, 8 skipped, 0 failed**), production Streamlit is untouched, and the living ExecPlan (`docs/execplans/htmx_jinja_migration.md`) is a genuinely truthful execution record — every increment lists what shipped, what was deliberately *not* shipped, and the test evidence. The governance chain (strategy → architecture → page contracts → ExecPlan) is real and being followed, not decorative.

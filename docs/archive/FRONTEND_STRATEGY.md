@@ -1,5 +1,7 @@
 # Frontend strategy — FastAPI + Jinja + HTMX
 
+> **Historical archive:** This document is retained as evidence and is not current policy. Use [`../README.md`](../README.md) from archive indexes or [`docs/README.md`](../../README.md) for current guidance.
+
 **Status (2026-07-20):** FastAPI, Jinja2, and HTMX permanently supersede the former React + TypeScript + Vite roadmap. The canonical migration line is `feat/htmx-jinja-migration`; focused child branches (currently `htmx-extraction-improvement`) may land reviewed work and merge back. The production Streamlit deployment continues to track `main` and must remain usable until each workflow passes its contract and cutover gates.
 
 ---

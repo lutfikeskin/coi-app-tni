@@ -1,5 +1,7 @@
 # Handoff - Backend/Domain Platform Decoupling Chat - 2026-06-29
 
+> **Historical archive:** This document is retained as evidence and is not current policy. Use [`../README.md`](../README.md) from archive indexes or [`docs/README.md`](../../README.md) for current guidance.
+
 ## Current State
 
 Branch: `main`, tracking `origin/main` (up to date as of 2026-07-02 EOD; HEAD `a6cf68d`). Former `wip/extraction-pipeline-decompose` was fast-forward promoted to `main`.

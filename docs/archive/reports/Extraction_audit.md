@@ -4,6 +4,8 @@ All five workers have reported. I've cross-checked their evidence against my own
 
 # Extraction Pipeline Audit — Insurance Document Platform
 
+> **Historical archive:** This document is retained as evidence and is not current policy. Use [`../README.md`](../README.md) from archive indexes or [`docs/README.md`](../../README.md) for current guidance.
+
 ## 1. Executive summary
 
 **Overall assessment.** This is a disciplined, well-engineered *model-first* pipeline: raw PDF bytes go to Gemini (`gemini-3.1-flash-lite`, temperature 0, JSON-schema-constrained output) in a single extraction call, with an optional lightweight routing call before it. There is no OCR, no layout analysis, no document splitting — Gemini's PDF vision *is* the parser. The domain model (coverage ontology with integer canonical limits, ExtractionRun provenance, human-correction deltas) is genuinely enterprise-grade for its certified scope: commercial/personal auto plus GL/cargo adjacencies. Documentation-to-code fidelity is unusually high.

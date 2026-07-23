@@ -1,5 +1,7 @@
 # Local UX Testing Report
 
+> **Historical archive:** This document is retained as evidence and is not current policy. Use [`../README.md`](../README.md) from archive indexes or [`docs/README.md`](../../README.md) for current guidance.
+
 **Date:** 2026-07-17  
 **Environment:** Local FastAPI/Jinja/HTMX application  
 **Purpose:** Document observed behavior, UX issues, and suggested follow-up work. This report does not authorize or include implementation changes.

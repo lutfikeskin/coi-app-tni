@@ -1,5 +1,7 @@
 # Change-impact guide
 
+> **Historical archive:** This document is retained as evidence and is not current policy. Use [`../README.md`](../README.md) from archive indexes or [`docs/README.md`](../../README.md) for current guidance.
+
 Use this guide to identify likely secondary edits, tests, and documentation when changing a subsystem. It is a navigation aid, not a claim that every named file must always be modified. Search imports, references, route/template use, and tests for the exact symbol being changed.
 
 Mandatory cross-cutting rules remain in [`AGENTS.md`](../AGENTS.md) and [`CLAUDE.md`](../CLAUDE.md). Test commands are centralized in [`TESTING.md`](TESTING.md).

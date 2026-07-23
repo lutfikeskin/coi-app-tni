@@ -31,7 +31,7 @@ After the migration, an approved operator can use the web application for the sa
 - [x] (2026-07-15) Migrated Full policy database exports onto the flag-gated durable report-job path (`database.full_policy_database`): estimate/prepare/render (xlsx + CSV zip), create-job route, shared cancel/retry/status/download. All matching search results remain deferred; no unbounded sync full-DB download on web.
 - [x] (2026-07-15) Migrated All matching search results exports onto the flag-gated durable report-job path (`database.search_results_all`): search term in job payload, estimate/prepare/render (xlsx + CSV zip), create-job route, shared cancel/retry/status/download. Blank terms rejected; no unbounded sync search-results download on web.
 - [x] (2026-07-15) Committed Milestone 3 Increments 5–8 to `feat/htmx-jinja-migration` (cancel/retry + three unbounded report job types + soak harness). Live MinIO/Postgres soak and production-async enablement remain deferred.
-- [x] (2026-07-15) Started Milestone 4 with living ExecPlan [`customer_identity_web_writes.md`](customer_identity_web_writes.md): locked Customer aggregate root, `customers.version` pattern matching Policy, IdentityService-only Party/Account sync, and audited command shapes. Schema, commands, and web forms remain unchecked.
+- [x] (2026-07-15) Started Milestone 4 with living ExecPlan [`customer_identity_web_writes.md`](completed/customer_identity_web_writes.md): locked Customer aggregate root, `customers.version` pattern matching Policy, IdentityService-only Party/Account sync, and audited command shapes. Schema, commands, and web forms remain unchecked.
 - [x] (2026-07-15) Milestone 4 Increment 2: `customers.version` (Alembic `k7f8g9h0i1j2`), IdentityService `repair_customer_personal_name` / `add_customer_alternate_entity` with audit and stale-version checks, `CustomerDetail.version`, unit tests. Web forms and Bitrix remain open; Streamlit identity edits still ORM-in-view.
 - [x] (2026-07-15) Milestone 4 Increment 3: conflict-safe customer identity web forms on customer detail (`POLICY_WRITE`, CSRF, expected_version, 409/422, HTMX/full-page). Bitrix web remains open.
 - [x] (2026-07-15) Bitrix Increment 1: `/admin/bitrix-premiums` sync status + Sync now (`BITRIX_MANAGE`, CSRF, HTMX/full-page, active-run 409). Webhook secrets never rendered. Preview/export/confirm-apply remain Streamlit until the next Bitrix increment.
@@ -96,9 +96,9 @@ After the migration, an approved operator can use the web application for the sa
 
 ## Decision Log
 
-- **2026-07-20 — Use Streamlit-inspired visual parity across the web presentation.** The focused living plan at `docs/execplans/streamlit_visual_parity_2026-07.md` governs shared tokens, shell, workflow composition, responsive evidence, and visual acceptance while this migration plan continues to govern functional cutover and operational safety.
+- **2026-07-20 — Use Streamlit-inspired visual parity across the web presentation.** The focused living plan at `docs/execplans/completed/streamlit_visual_parity_2026-07.md` governs shared tokens, shell, workflow composition, responsive evidence, and visual acceptance while this migration plan continues to govern functional cutover and operational safety.
 
-- Decision: Treat `docs/FRONTEND_STRATEGY.md`, `docs/WEB_ARCHITECTURE.md`, current page/flow contracts, active ExecPlans, and this plan as a single governance chain.
+- Decision: Treat `docs/ARCHITECTURE.md`, `docs/ARCHITECTURE.md`, current page/flow contracts, active ExecPlans, and this plan as a single governance chain.
   Rationale: Strategy defines ordering, architecture defines boundaries, page contracts define behavior, active domain ExecPlans protect cross-cutting invariants, and this plan records actual execution and deviations.
   Date/Author: 2026-07-14 / Claude and project owner.
 
@@ -260,7 +260,7 @@ The Database workspace is substantially implemented for policies, customers (inc
 
 `app.py` and `views/` are the production Streamlit presentation. `web/` is the migration presentation. Both depend on `core/platform/runtime.py`, whose `AppRuntime` creates application services and units of work. `core/application/` owns transport-neutral use cases, authorization, DTOs, queries, persistence, audit, telemetry, reporting, extraction, and integration behavior. `core/database.py` owns SQLAlchemy models and SQLite compatibility initialization. Alembic revisions own schema evolution.
 
-The authoritative migration strategy is `docs/FRONTEND_STRATEGY.md`. The target request, transaction, job, artifact, security, and cutover architecture is `docs/WEB_ARCHITECTURE.md`. Page and flow behavior is under `docs/page-contracts/`. Mandatory policy remains in `AGENTS.md`; detailed downstream checks are in `docs/CHANGE_IMPACT.md`, and test selection is in `docs/TESTING.md`. Active domain plans under `docs/execplans/` continue to constrain this work, especially `customer_identity_web_writes.md`, `enterprise_database_evolution.md`, `extraction_enterprise_hardening.md`, `re_extraction_diff_integrity.md`, and the memo/extraction integrity plans.
+The authoritative migration strategy is `docs/ARCHITECTURE.md`. The target request, transaction, job, artifact, security, and cutover architecture is `docs/ARCHITECTURE.md`. Page and flow behavior is under `docs/page-contracts/`. Mandatory policy remains in `AGENTS.md`; detailed downstream checks are in `docs/DEVELOPMENT.md`, and test selection is in `docs/DEVELOPMENT.md`. Active domain plans under `docs/execplans/` continue to constrain this work, especially `customer_identity_web_writes.md`, `enterprise_database_evolution.md`, `extraction_enterprise_hardening.md`, `re_extraction_diff_integrity.md`, and the memo/extraction integrity plans.
 
 The Database report service is `core/application/database_reports.py`. It already builds policy, portfolio, expiring-policy, search-result, and customer-directory reports for Streamlit. `views/database_reports_ui.py` is the parity reference for selection, estimates, warnings, generation, and downloads, but its use of Streamlit session state for report bytes must not be copied into the web application. `web/routes/audit.py` is the closest HTTP reference for an authorized audited download response.
 
@@ -286,13 +286,13 @@ Follow the full-page/fragment pattern already used by Database policies and cust
 
 ### Milestone 3: Build durable job and artifact infrastructure before unbounded reports
 
-Implement the architecture’s durable Job record, outbox/dispatch boundary, worker execution, artifact repository, private object-storage adapter, authorized artifact metadata/content routes, expiry, cleanup, retry, and cancellation semantics. This milestone must follow the deployment and infrastructure sequencing in `docs/RUNBOOK_WEB.md` and must have Redis/object-storage integration tests before report workflows depend on it.
+Implement the architecture’s durable Job record, outbox/dispatch boundary, worker execution, artifact repository, private object-storage adapter, authorized artifact metadata/content routes, expiry, cleanup, retry, and cancellation semantics. This milestone must follow the deployment and infrastructure sequencing in `docs/OPERATIONS.md` and must have Redis/object-storage integration tests before report workflows depend on it.
 
 Once durable infrastructure exists and report job types are complete, the UI exposes preparing, ready, expired, failed, retry, and cancel states truthfully for tracked exports. Customer directory, full policy database, and all matching search results are job-backed on the web when report jobs are enabled. Downloads must be authorization- and purpose-checked and audited exactly once according to the finalized download semantics.
 
 ### Milestone 4: Complete remaining Wave 2 workflows
 
-Customer identity write design is locked in [`customer_identity_web_writes.md`](customer_identity_web_writes.md): `Customer` is the optimistic-concurrency root; add integer `customers.version` matching Policy; Party/Account stay synchronized only through `IdentityService`; first commands are `repair_customer_personal_name` and `add_customer_alternate_entity` with `expected_version`. Schema, commands, and conflict-safe web forms are implemented.
+Customer identity write design is locked in [`customer_identity_web_writes.md`](completed/customer_identity_web_writes.md): `Customer` is the optimistic-concurrency root; add integer `customers.version` matching Policy; Party/Account stay synchronized only through `IdentityService`; first commands are `repair_customer_personal_name` and `add_customer_alternate_entity` with `expected_version`. Schema, commands, and conflict-safe web forms are implemented.
 
 Bitrix Increments 1–2 land sync status, Sync now, preview fetch/export, and confirm-gated apply on `/admin/bitrix-premiums` against `AppRuntime.bitrix_sync()` / `bitrix_premium_import()` / `run_bitrix_sync_once`. Do not place provider tokens or synchronization truth in browser storage. Preview rows live in a short-lived process-local store keyed by web session until durable PC-06 preview ids exist. Preserve premium-source priority and canonical transaction/audit behavior from the active Bitrix/database plans.
 
@@ -308,7 +308,7 @@ Streamlit retirement is a final owner decision after every relevant page/flow co
 
 Work from the repository root on `feat/htmx-jinja-migration`.
 
-Before each milestone, inspect this plan and update `Progress`. Read the applicable page and flow contracts, `docs/CHANGE_IMPACT.md`, `docs/TESTING.md`, and active domain ExecPlans. After discoveries or deviations, update `Surprises & Discoveries` and `Decision Log` before continuing.
+Before each milestone, inspect this plan and update `Progress`. Read the applicable page and flow contracts, `docs/DEVELOPMENT.md`, `docs/DEVELOPMENT.md`, and active domain ExecPlans. After discoveries or deviations, update `Surprises & Discoveries` and `Decision Log` before continuing.
 
 For deterministic verification, run:
 
@@ -328,7 +328,7 @@ The current Database milestone is accepted for development when policy/customer 
 
 The bounded Reports milestone is accepted when an authenticated authorized operator can open `/database/reports`, select 30, 60, or 90 days, see a server-derived estimate and limit, and download either CSV or XLSX only when within the synchronous bound. The response must have the correct MIME type, filename, attachment disposition, and no-store cache header. Exactly one export audit event must exist after each successful download, while estimates, invalid requests, oversized requests, and injected failures create no successful export event. A non-HTMX browser must be able to use the same flow.
 
-No workflow becomes production-ready until the applicable service, HTTP, PostgreSQL, browser, accessibility, operator-parity, telemetry, feature-flag, and rollback gates in `docs/FRONTEND_STRATEGY.md` and `docs/WEB_ARCHITECTURE.md` are complete and recorded.
+No workflow becomes production-ready until the applicable service, HTTP, PostgreSQL, browser, accessibility, operator-parity, telemetry, feature-flag, and rollback gates in `docs/ARCHITECTURE.md` and `docs/ARCHITECTURE.md` are complete and recorded.
 
 ## Idempotence and Recovery
 

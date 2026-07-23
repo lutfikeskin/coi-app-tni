@@ -38,7 +38,7 @@ Manual entry (`save_manual_policy_from_payload`) and extraction saves both call 
 
 ## PostgreSQL
 
-See [`docs/POSTGRES.md`](../POSTGRES.md) and [`docs/DATABASE.md`](../DATABASE.md) § PostgreSQL cutover.
+See [`docs/OPERATIONS.md`](../OPERATIONS.md) and [`docs/DATABASE.md`](../DATABASE.md) § PostgreSQL cutover.
 
 ## Decision log
 
@@ -54,3 +54,7 @@ See [`docs/POSTGRES.md`](../POSTGRES.md) and [`docs/DATABASE.md`](../DATABASE.md
 ```
 
 With Postgres: `pytest tests/test_postgres_integration.py -m postgres`
+
+## Outcomes & Retrospective
+
+Milestones M0–M8 are complete. The plan established additive SQLite-first enterprise tables, provenance, lifecycle records, PostgreSQL development support, and verification coverage. Deferred `policy_term_id` foreign keys for vehicles, drivers, and coverages, plus production PostgreSQL migration and cutover, are current roadmap work rather than unfinished scope in this plan.

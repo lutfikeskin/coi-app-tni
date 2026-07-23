@@ -1,5 +1,7 @@
 # Testing and verification
 
+> **Historical archive:** This document is retained as evidence and is not current policy. Use [`../README.md`](../README.md) from archive indexes or [`docs/README.md`](../../README.md) for current guidance.
+
 This is the canonical test-selection guide. Mandatory policy stays in [`AGENTS.md`](../AGENTS.md) and [`CLAUDE.md`](../CLAUDE.md); domain-specific expectations remain in the linked architecture documents.
 
 Run commands from the repository root. On Windows, prefer the project interpreter:

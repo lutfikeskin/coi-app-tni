@@ -1,0 +1,245 @@
+# Operations
+
+Mandatory agent constraints: [`AGENTS.md`](../AGENTS.md). Local development and test selection: [`DEVELOPMENT.md`](DEVELOPMENT.md). Security policy: [`SECURITY.md`](SECURITY.md). Data invariants and promotion gates: [`DATABASE.md`](DATABASE.md). Current sequencing and open gates: [`ROADMAP.md`](ROADMAP.md).
+
+This document owns verified deployment, worker, storage, configuration, observability, cutover, rollback, and recovery procedures for the FastAPI/Jinja/HTMX migration branch. Production today remains Streamlit on SQLite on `main`; procedures below describe the migration staging target and rehearsed local infrastructure unless labeled otherwise.
+
+## Branch and environment policy
+
+- `main` is the production Streamlit branch.
+- `feat/htmx-jinja-migration` is the approved migration branch.
+- Do not push migration commits directly to `main` or repoint the production service to the migration branch.
+- Hosted migration previews use a separate staging service and hostname with isolated PostgreSQL, Redis, object storage, secrets, OAuth callbacks, and provider test configuration.
+- Production data may enter staging only through an explicitly approved sanitized copy process.
+- Integrate production fixes from `main` into the migration branch regularly and rerun the deterministic suite per [`DEVELOPMENT.md`](DEVELOPMENT.md).
+
+## Target production topology
+
+**Target (not yet production):** Railway Pro with separate services before daily business or customer data depends on the web application.
+
+| Service | Role |
+|---------|------|
+| **web** | FastAPI/Uvicorn (`web.app:create_app`) |
+| **worker** | One or more Celery workers (`worker.celery_app`) |
+| **scheduler** | Exactly one Celery Beat instance |
+| **PostgreSQL** | Managed durable database and job truth |
+| **Redis** | Celery broker, rate limits, ephemeral coordination |
+| **object storage** | Private S3-compatible bucket for quarantined uploads and authorized artifacts |
+| **malware scanner** | Private pre-preview scan service (mandatory in production when configured) |
+| **observability** | Platform logs plus approved OpenTelemetry endpoint and alert destination |
+| **legacy Streamlit** | Separate service/hostname during migration |
+
+Do not rely on service-local disk for durable PDFs, COIs, ZIPs, backups, uploads, review state, or job status.
+
+Local rehearsal uses `deploy/docker-compose.yml` (PostgreSQL, Redis, MinIO, bucket init). It does not include a malware-scanner service; production scanning behavior is configuration-owned.
+
+## Required production configuration
+
+Production startup fails closed when mandatory configuration is missing or unsafe. Required categories:
+
+- application environment and public origin;
+- trusted hosts and trusted proxy ranges/hops;
+- PostgreSQL URL;
+- Redis URL;
+- object-storage endpoint, region, private bucket, access credentials, and encryption policy;
+- malware-scanner endpoint and required/fail-closed flag;
+- Google OIDC client ID, client secret, exact callback URI, issuer, and allowed domains/admin accounts;
+- Gmail OAuth configuration and token encryption key;
+- Gemini API key or encrypted application-secret configuration;
+- Bitrix/provider endpoint and exact host allowlist;
+- session lifetime, idle timeout, recent-auth window, and cryptographic settings;
+- upload and bulk-operation limits;
+- artifact retention by kind;
+- OpenTelemetry endpoint and service identity;
+- feature flags for each migrated workflow;
+- maintenance-mode control.
+
+Never put production secret values in this document, commits, container images, build arguments, logs, or portable exports.
+
+## Local infrastructure rehearsal
+
+Use these verified entry points when exercising cutover, worker, or storage behavior locally. Full developer workflow (Playwright, Streamlit smoke, parity capture) lives in [`DEVELOPMENT.md`](DEVELOPMENT.md).
+
+Start the checked-in compose profile:
+
+```bash
+docker compose -f deploy/docker-compose.yml up -d
+export DATABASE_URL="postgresql+psycopg2://coi_app:coi_app_dev@127.0.0.1:5432/coi_app"
+export WEB_S3_BUCKET="coi-artifacts"
+export WEB_S3_ENDPOINT_URL="http://127.0.0.1:9000"
+export WEB_S3_ACCESS_KEY="coi_minio"
+export WEB_S3_SECRET_KEY="coi_minio_dev"
+```
+
+Apply migrations and run services:
+
+```bash
+python -m alembic upgrade head
+python -m uvicorn web.app:create_app --factory --host 127.0.0.1 --port 8080
+python -m celery -A worker.celery_app worker --loglevel=INFO
+python -m celery -A worker.celery_app beat --loglevel=INFO
+```
+
+Stop containers without deleting volumes: `docker compose -f deploy/docker-compose.yml down`. Add `-v` only when intentionally deleting local data.
+
+`WEB_REPORT_JOBS_INLINE=true` (development only) exercises job/outbox contracts in one process with nondurable storage; it is forced off when `APP_ENV=production`. Celery worker processes need their own `GEMINI_API_KEY` when running extraction jobs outside inline mode.
+
+Milestone 3 soak (requires compose plus env above):
+
+```bash
+python scripts/soak_job_infra.py --all
+```
+
+Do not enable unflagged production async reports until PostgreSQL contention soak and object-storage recovery drills pass. See **Open gates** in [`ROADMAP.md`](ROADMAP.md).
+
+## Service build requirements
+
+Use service-specific multi-stage images or one parameterized image with explicit web/worker/scheduler commands.
+
+Images must:
+
+- install pinned runtime dependencies without development tools;
+- run as a non-root user;
+- use a read-only root filesystem where the platform permits;
+- use bounded writable temporary storage;
+- contain no `.env`, local database, cache, log, upload, generated document, backup, OAuth material, or protected fixture;
+- expose no secret through build arguments or image history;
+- start Uvicorn or Celery directly rather than legacy Streamlit/Gunicorn comments;
+- use the same supported Python version as CI.
+
+Run migrations as a release/pre-deploy step, not independently from every replica. Do not use `Base.metadata.create_all()` as the production migration mechanism.
+
+## CI promotion pipeline
+
+A migration-branch change is eligible for staging only after:
+
+1. Ruff and Mypy (typed packages) pass.
+2. Deterministic pytest passes.
+3. PostgreSQL integration tests pass.
+4. Redis/job/outbox/artifact integration tests pass where affected.
+5. Playwright and automated accessibility tests pass for affected pages.
+6. Alembic upgrades succeed on an empty database and the current supported baseline.
+7. `pip-audit` and Bandit pass or have approved documented exceptions.
+8. Trivy passes the container severity gate.
+9. Documentation and page-contract traceability are updated.
+
+Staging deployment then runs migration application, `/health/live` and `/health/ready` checks, login/access-state smoke, one affected workflow smoke, authorization/CSRF negative smoke, worker heartbeat with a safe test job, and object-store write/read/delete smoke using non-sensitive data.
+
+Production promotion is never automatic from the migration branch. Each workflow follows its contract cutover process and explicit owner approval.
+
+## PostgreSQL cutover and recovery
+
+The first production web write cannot occur while Streamlit remains on SQLite alone. Schema invariants and promotion gates: [`DATABASE.md`](DATABASE.md).
+
+**Cutover sequence:**
+
+1. Freeze schema-changing releases for the cutover window.
+2. Produce and verify a fresh SQLite backup.
+3. Apply all expected SQLite compatibility/backfill steps.
+4. Provision managed PostgreSQL in the approved region.
+5. Apply Alembic: `python -m alembic upgrade head`.
+6. Migrate data: `python scripts/migrate_sqlite_to_postgres.py --sqlite insurance_data.db`.
+7. Reconcile: `python scripts/reconcile_sqlite_postgres.py --sqlite insurance_data.db --json`.
+8. Run PostgreSQL integration tests against the target profile.
+9. Configure Streamlit to use PostgreSQL; run deterministic tests and manual smoke (login, upload/review, Database, COI, Gmail status, Telemetry, Audit, backup preparation).
+10. Soak Streamlit on PostgreSQL for at least one business week.
+11. Confirm managed snapshot/PITR and object-storage recovery behavior.
+12. Only then enable the first web mutation feature flag.
+
+For SQLite already upgraded by `init_db()`, stamp rather than replay: `python scripts/stamp_alembic_head_if_current.py --db insurance_data.db`.
+
+Before either presentation writes new production data to PostgreSQL, a verified failure may roll back to SQLite. After a new PostgreSQL production write, the old SQLite file is stale and must not be used as a rollback target. Recovery then uses managed snapshots or point-in-time recovery, not portable backup SQLite copies.
+
+**Infrastructure disaster recovery (managed PostgreSQL and object storage):**
+
+- Document snapshot frequency, PITR window, bucket versioning/lifecycle, RPO/RTO, and restoration ownership before production beta.
+- Run a restore into an isolated environment; apply migrations only when required by the recovered revision.
+- Verify row counts, critical invariants, object hashes, authentication, and representative workflows; record exercise date, duration, gaps, and corrective work.
+- Never test destructive recovery against live production database or bucket.
+
+Portable browser export/import is application data movement, not infrastructure DR. Restore requires administrator capability, quarantine upload, validation preview, maintenance mode, infrastructure snapshot, hash-bound confirmation, controlled import, invariant reconciliation, and readiness smoke before reopening writes. If restore fails, do not leave maintenance mode or claim success; roll back the transaction and restore infrastructure snapshot when required.
+
+## Workflow cutover and rollback
+
+For each page or shared-flow contract:
+
+1. Confirm status is `Approved` and backend DTO, capability, transaction, conflict, idempotency, and error behavior match the contract.
+2. Confirm full-page and HTMX implementations use the same canonical routes.
+3. Run unit, integration, browser, accessibility, authorization, CSRF, IDOR, conflict, and rollback tests.
+4. Verify dashboards, logs, alerts, job visibility, and safe error correlation.
+5. Complete an operator parity walkthrough against Streamlit and record discrepancies.
+6. Test the workflow feature flag in staging; deploy web behavior disabled in production; enable for the approved group; observe the defined soak period.
+7. Make the equivalent Streamlit mutation read-only or unavailable; mark the contract `Implemented` with evidence.
+
+Read-only pages may coexist longer. Mutation paths must not remain independently active in both UIs without a documented concurrency policy.
+
+**Workflow rollback** (production defect on a migrated workflow):
+
+1. Disable its web feature flag; route users to Streamlit; re-enable Streamlit mutation if it was disabled.
+2. Keep PostgreSQL, job records, artifact metadata, audit, and telemetry intact.
+3. Stop or quarantine only affected queued jobs if needed; reconcile ambiguous provider operations before retries.
+4. Record incident and correlation/job IDs without sensitive content; fix and retest on staging before re-enabling.
+
+UI rollback does not mean database rollback after production PostgreSQL writes begin.
+
+## Schema migration rollback
+
+Alembic changes follow expand-and-contract sequencing: add nullable structures first; deploy tolerant code; backfill in restartable batches; verify counts and invariants; switch reads/writes; remove legacy structures only after Streamlit retirement.
+
+Existing migration files are immutable. If a migration fails before commit, repair the cause and rerun when idempotent; do not stamp complete without verification. Do not use schema downgrade as the default incident response when newer data depends on the expanded schema—prefer feature rollback and forward repair.
+
+## Job and worker operations
+
+Operational dashboards must expose queue depth, oldest queued age, running duration, retries, stale leases, failed/ambiguous outcomes, and worker heartbeat.
+
+Cancel, retry, lease fencing, outbox republication, and idempotency behavior are implemented in application services and web routes—verify against `core/application/job_operations.py`, route tests under `tests/test_report_jobs.py`, `tests/test_extraction_jobs.py`, and related web tests rather than duplicating HTTP recipes here.
+
+Rules:
+
+- Do not manually publish arbitrary Celery messages or mutate failed job rows; use authorized UI actions so ownership, artifact checks, outbox, and audit stay intact.
+- Ambiguous provider outcomes require reconciliation before retry.
+- On worker loss, the reconciler expires leases and moves jobs to documented retryable or failed states (maintenance intervals are configuration-owned).
+
+Celery Beat maintenance tasks reconcile stuck outbox rows and expire artifact metadata on configured intervals when Beat is running.
+
+## Artifact operations
+
+Track object-store errors, upload rejection, quarantine age, malware scan duration, artifact expiry, stream failures, and cleanup backlog.
+
+On object-store outage: readiness fails when the affected workflow requires storage; new upload/generation jobs fail safely or remain queued per policy; metadata stays in PostgreSQL; do not fall back to untracked local disk.
+
+On malware-scanner outage in production, new user uploads fail closed when scanning is mandatory. Do not bypass scanning without a separately approved emergency procedure.
+
+Artifact cleanup is idempotent. Missing storage content is recorded and metadata moves to a safe terminal state.
+
+## Observability
+
+Web logs are structured JSON with request/correlation ID, route, status, duration, job ID, and safe user ID. Worker logs include job type, lease/attempt, duration, terminal state, and correlation ID. Redaction rules: [`SECURITY.md`](SECURITY.md).
+
+Required metrics include request rate/latency/errors by route class; session and auth failure trends; authorization, CSRF, and rate-limit denials; database pool saturation; queue depth, oldest job age, worker heartbeat, job duration, retries, stale leases, and terminal outcomes; upload rejection and malware detection; object-store failures and cleanup backlog; extraction and provider latency/cost; Gmail and Bitrix ambiguous/failed results; backup/restore state; readiness failures and migration revision mismatch.
+
+Alerts must route to a named operational destination with defined severity and response ownership before production beta.
+
+## Health endpoints
+
+`GET /health/live` confirms only that the process can serve a response. It returns no dependency details.
+
+`GET /health/ready` checks with bounded timeouts: mandatory production configuration, expected Alembic revision, PostgreSQL, Redis, object storage, required malware-scanner availability, and conditions that should remove the service from traffic. Return a generic unhealthy result publicly; put component detail in protected telemetry/logs only.
+
+Workers publish heartbeat/readiness separately. The scheduler must be singleton; alert when zero or multiple active scheduler leases are detected.
+
+## Security incident response
+
+Policy detail: [`SECURITY.md`](SECURITY.md). Operational steps:
+
+**Suspected credential or session compromise:** disable affected feature/provider if needed; revoke affected sessions; rotate secrets through the approved secret store; reconcile provider operations; preserve sanitized logs, audit, job, and correlation evidence; verify portable exports and images did not contain the secret; document impact and remediation.
+
+**Authorization bypass or sensitive-data disclosure:** disable the affected workflow flag and route users to Streamlit; do not delete investigation evidence.
+
+**Malicious upload:** keep quarantined and inaccessible; record a safe security event; follow approved retention/destruction policy.
+
+## Streamlit retirement
+
+Retire Streamlit only after all page and flow contracts are `Implemented`, no legacy-only production mutation remains, operators completed migration communication, final data and audit reconciliation passes, backup and recovery runbooks were exercised by someone other than the implementer, the web service completed approved production soak, severity-one and severity-two defects are resolved, and a final owner decision authorizes retirement. Deferred scope: [`ROADMAP.md`](ROADMAP.md) **Deferred decisions** (Wave 5 administration, portable export, full retirement).
+
+Remove Streamlit views, dependencies, compatibility transaction behavior, old feature flags, and legacy binary document storage in separate cleanup releases—not combined with the final workflow launch.

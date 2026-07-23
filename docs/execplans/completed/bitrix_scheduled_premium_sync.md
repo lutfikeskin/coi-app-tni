@@ -17,7 +17,7 @@ Observable success: start Streamlit with secrets set, open Admin → Bitrix Prem
 - [x] (2026-07-02) M2 — `core/application/bitrix_sync.py`; `AppRuntime.bitrix_sync()`; `BITRIX_AUTO_SYNC` / `BITRIX_SYNC_INTERVAL_HOURS` in `RuntimeSettings`.
 - [x] (2026-07-02) M3 — `core/platform/bitrix_scheduler.py`; scheduler start in `app.py`; `scripts/run_bitrix_sync.py` CLI.
 - [x] (2026-07-02) M4 — `views/bitrix_premiums.py` auto-sync panel, Sync now, secrets-first webhook config.
-- [x] (2026-07-02) M5 — `README.md`, `docs/TODO.md` §5/§9, `AGENTS.md` blast-radius rows; `422 passed` non-accuracy pytest.
+- [x] (2026-07-02) M5 — `README.md`, `docs/ROADMAP.md` §5/§9, `AGENTS.md` blast-radius rows; `422 passed` non-accuracy pytest.
 
 ## Surprises & Discoveries
 

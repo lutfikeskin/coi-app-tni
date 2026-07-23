@@ -1,5 +1,7 @@
 # Enterprise Insurance Policy Database Design for Personal Auto and Commercial Auto Agencies
 
+> **Historical archive:** This document is retained as evidence and is not current policy. Use [`../README.md`](../README.md) from archive indexes or [`docs/README.md`](../../README.md) for current guidance.
+
 ## Executive summary
 
 A production-ready agency database for Personal Auto and Commercial Auto should **not** be centered on a single `policies` table. For an agency, the stable long-lived object is the **customer/account relationship**, the externally recognizable contract is the **policy master**, the legally effective unit is the **policy term**, and the operational/audit unit is the **policy transaction**. That four-layer split is the single most important architectural decision in this domain because it cleanly supports renewals, endorsements, cancellations, reinstatements, rewrites, carrier downloads, billing differences, and future claims linkage without turning the schema into a pile of nullable columns and fragile JSON. This conclusion is reinforced both by the current repository’s evolution toward customer, policy-relationship, endorsement, and history concepts and by broader industry reference models such as ACORD P&C standards and the OMG Property & Casualty Data Model. citeturn7view0turn10view0turn10view1turn10view2turn19view1turn20search0turn20search1turn19view2
