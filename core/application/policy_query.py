@@ -85,8 +85,6 @@ class PolicyQueryService:
 
     def get_dashboard_metrics(self):
         total_policies = self.session.query(Policy).count()
-        from core.database import Vehicle
-
         total_vehicles = self.session.query(Vehicle).count()
 
         all_premiums = self.session.query(Policy.premium).all()
@@ -123,6 +121,13 @@ class PolicyQueryService:
                 or_(
                     Policy.policy_number.ilike(pattern, escape="\\"),
                     Policy.insured_name.ilike(pattern, escape="\\"),
+                    Policy.vehicles.any(Vehicle.vin.ilike(pattern, escape="\\")),
+                    Policy.additional_interests.any(
+                        or_(
+                            AdditionalInterest.name.ilike(pattern, escape="\\"),
+                            AdditionalInterest.interest_type.ilike(pattern, escape="\\"),
+                        )
+                    ),
                 )
             )
         return q

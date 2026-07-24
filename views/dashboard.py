@@ -149,7 +149,7 @@ def page_dashboard(app_runtime):
             st.subheader("🔍 Quick Lookup")
             if total_policies > 0:
                 q_lookup = st.text_input(
-                    "Search policy # or insured",
+                    "Search policy #, insured, VIN, or Additional Interest",
                     "",
                     key="dash_policy_lookup",
                     label_visibility="collapsed",

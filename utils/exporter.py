@@ -29,6 +29,10 @@ CUSTOMER_DIRECTORY_COLUMNS = [
     "full_name", "business_entities", "total_policies", "active_policies",
     "expired_policies", "canceled_policies", "replaced_policies", "created_at",
 ]
+ADDITIONAL_INTEREST_COLUMNS = [
+    "policy_number", "insured_name", "interest_name", "interest_type",
+    "interest_address", "effective_date", "expiration_date", "status",
+]
 
 
 def _split_policy_export_frames(policies_data):
@@ -185,4 +189,17 @@ def create_customer_directory_excel(rows) -> bytes:
 
 def create_customer_directory_csv(rows) -> bytes:
     df = pd.DataFrame(rows).reindex(columns=CUSTOMER_DIRECTORY_COLUMNS)
+    return _dataframe_to_csv_bytes(df)
+
+
+def create_additional_interests_excel(rows) -> bytes:
+    df = pd.DataFrame(rows).reindex(columns=ADDITIONAL_INTEREST_COLUMNS)
+    output = io.BytesIO()
+    with pd.ExcelWriter(output, engine="openpyxl") as writer:
+        df.to_excel(writer, sheet_name="Additional Interests", index=False)
+    return output.getvalue()
+
+
+def create_additional_interests_csv(rows) -> bytes:
+    df = pd.DataFrame(rows).reindex(columns=ADDITIONAL_INTEREST_COLUMNS)
     return _dataframe_to_csv_bytes(df)

@@ -5,7 +5,7 @@ import pytest
 import core.history_model  # noqa: F401 — registers PolicyHistory for SQLAlchemy mappers
 
 from core.constants import POLICY_SEARCH_PAGE_LIMIT
-from core.database import Customer, Policy
+from core.database import AdditionalInterest, Customer, Policy, Vehicle
 from core.services import PolicyService
 
 
@@ -112,6 +112,109 @@ def test_search_policies_treats_wildcards_literally(mock_db_session):
 
     assert service.search_policies("%_", limit=10) == [literal]
     assert service.count_policies("%_") == 1
+
+
+def test_search_policies_matches_additional_interest_name_and_type_once(mock_db_session):
+    match = Policy(
+        policy_number="AI-MATCH-1",
+        insured_name="Interest Search Insured",
+        carrier_name="Carrier",
+    )
+    match.additional_interests.extend(
+        [
+            AdditionalInterest(
+                name="Delta Express INC",
+                address="100 Hidden Address",
+                interest_type="Certificate Holder",
+            ),
+            AdditionalInterest(
+                name="Delta Express Leasing",
+                interest_type="Lienholder",
+            ),
+        ]
+    )
+    mock_db_session.add(match)
+    mock_db_session.commit()
+    service = PolicyService(mock_db_session)
+
+    assert service.search_policies("delta express", limit=10) == [match]
+    assert service.count_policies("delta express") == 1
+    assert service.search_policies("certificate holder", limit=10) == [match]
+    assert service.search_policies("LIEN", limit=10) == [match]
+    assert service.search_policies("Hidden Address", limit=10) == []
+
+
+def test_search_policies_escapes_additional_interest_wildcards(mock_db_session):
+    literal = Policy(policy_number="AI-LITERAL", insured_name="Literal", carrier_name="C")
+    literal.additional_interests.append(
+        AdditionalInterest(name=r"Holder %_\\ Name", interest_type="Certificate Holder")
+    )
+    ordinary = Policy(policy_number="AI-ORDINARY", insured_name="Ordinary", carrier_name="C")
+    ordinary.additional_interests.append(
+        AdditionalInterest(name="Holder XX Name", interest_type="Certificate Holder")
+    )
+    mock_db_session.add_all([literal, ordinary])
+    mock_db_session.commit()
+
+    service = PolicyService(mock_db_session)
+    assert service.search_policies(r"%_\\", limit=10) == [literal]
+    assert service.count_policies(r"%_\\") == 1
+
+
+def test_search_policies_filter_by_full_vin(mock_db_session):
+    match = Policy(
+        policy_number="VIN-MATCH-1",
+        insured_name="Fleet Alpha",
+        carrier_name="Carrier A",
+    )
+    other = Policy(
+        policy_number="VIN-OTHER-1",
+        insured_name="Fleet Beta",
+        carrier_name="Carrier B",
+    )
+    mock_db_session.add_all([match, other])
+    mock_db_session.flush()
+    mock_db_session.add_all(
+        [
+            Vehicle(policy_id=match.id, vin="1XP5DB9X7LN123456", make="Volvo"),
+            Vehicle(policy_id=other.id, vin="4V4NC9EH6RN635826", make="Freightliner"),
+        ]
+    )
+    mock_db_session.commit()
+    service = PolicyService(mock_db_session)
+
+    rows = service.search_policies("1XP5DB9X7LN123456", limit=10)
+
+    assert rows == [match]
+    assert service.count_policies("1XP5DB9X7LN123456") == 1
+
+
+def test_search_policies_filter_by_partial_and_case_insensitive_vin(mock_db_session):
+    match = Policy(
+        policy_number="VIN-PARTIAL-1",
+        insured_name="Partial Fleet",
+        carrier_name="Carrier A",
+    )
+    other = Policy(
+        policy_number="VIN-PARTIAL-2",
+        insured_name="Other Fleet",
+        carrier_name="Carrier B",
+    )
+    mock_db_session.add_all([match, other])
+    mock_db_session.flush()
+    mock_db_session.add_all(
+        [
+            Vehicle(policy_id=match.id, vin="1XP5DB9X7LN123456", make="Volvo"),
+            Vehicle(policy_id=match.id, vin="3AKJHHDR5JSJM1234", make="Kenworth"),
+            Vehicle(policy_id=other.id, vin="4V4NC9EH6RN635826", make="Freightliner"),
+        ]
+    )
+    mock_db_session.commit()
+    service = PolicyService(mock_db_session)
+
+    assert service.search_policies("ln123456", limit=10) == [match]
+    assert service.search_policies("JSJM1234", limit=10) == [match]
+    assert service.count_policies("ln123456") == 1
 
 
 def test_search_policies_offset_returns_correct_slice(mock_db_session):
