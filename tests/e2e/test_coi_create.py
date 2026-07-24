@@ -24,7 +24,10 @@ def _select_policy(admin_page) -> None:
     results = admin_page.locator("#create-coi-search-results")
     expect(results).to_contain_text(POLICY_NUMBER, timeout=10000)
     results.locator(".coi-combobox-option", has_text=POLICY_NUMBER).first.click()
-    expect(admin_page.locator(".coi-selected-policy-summary")).to_contain_text(POLICY_NUMBER)
+    expect(admin_page.locator("#create-coi-query")).to_have_attribute(
+        "placeholder", re.compile(POLICY_NUMBER)
+    )
+    expect(admin_page.locator(".coi-clear-policy")).to_be_visible()
 
 
 def _select_first_holder(admin_page) -> None:
@@ -34,7 +37,10 @@ def _select_first_holder(admin_page) -> None:
     holder_input.click()
     options = admin_page.locator("#coi-holder-options .coi-combobox-option")
     expect(options.first).to_be_visible()
+    selected_name = options.first.locator("strong").inner_text().strip()
     options.first.click()
+    expect(holder_input).to_have_attribute("placeholder", selected_name)
+    expect(holder_input).to_have_value("")
 
 
 def test_create_coi_page_loads(admin_page, base_url):
@@ -102,19 +108,31 @@ def test_streamlit_like_editor_order_and_narrow_reflow(admin_page, base_url):
     _select_first_holder(admin_page)
 
     sections = admin_page.locator(
-        ".coi-insured-section, .coi-holder-fields-section, "
-        ".coi-options-section, .coi-coverages-section, .coi-operations-section"
+        ".coi-holder-section, .coi-holder-fields-block, .coi-insured-section, "
+        "#create-coi-operations-section, #create-coi-coverage-section"
     )
     boxes = sections.evaluate_all(
-        "nodes => nodes.map(node => ({name: node.className, top: node.getBoundingClientRect().top}))"
+        "nodes => nodes.map(node => ({name: node.className, id: node.id, top: node.getBoundingClientRect().top}))"
     )
-    by_name = {item["name"]: item["top"] for item in boxes}
-    insured = next(top for name, top in by_name.items() if "coi-insured-section" in name)
-    holder = next(top for name, top in by_name.items() if "coi-holder-fields-section" in name)
-    options = next(top for name, top in by_name.items() if "coi-options-section" in name)
-    coverages = next(top for name, top in by_name.items() if "coi-coverages-section" in name)
-    operations = next(top for name, top in by_name.items() if "coi-operations-section" in name)
-    assert options < insured < holder < operations < coverages
+    by_hook = {
+        item["id"] or next(
+            hook
+            for hook in (
+                "coi-holder-section",
+                "coi-holder-fields-block",
+                "coi-insured-section",
+            )
+            if hook in item["name"]
+        ): item["top"]
+        for item in boxes
+    }
+    assert (
+        by_hook["coi-holder-section"]
+        < by_hook["coi-holder-fields-block"]
+        < by_hook["coi-insured-section"]
+        < by_hook["create-coi-operations-section"]
+        < by_hook["create-coi-coverage-section"]
+    )
 
     fieldset_borders = admin_page.locator(".insured-overlay, .holder-overlay").evaluate_all(
         "nodes => nodes.map(node => getComputedStyle(node).borderTopWidth)"
@@ -133,7 +151,10 @@ def test_holder_search_is_keyboard_operable(admin_page, base_url):
     admin_page.goto(f"{base_url}/coi/create")
     _select_policy(admin_page)
     holder_input = admin_page.locator("#coi-holder-query")
-    holder_input.click()
+    with admin_page.expect_response(lambda response: "/coi/create/holder-search" in response.url):
+        holder_input.click()
+    options = admin_page.locator("#coi-holder-options .coi-combobox-option")
+    expect(options.first).to_be_visible(timeout=10000)
     holder_input.press("ArrowDown")
     focused = admin_page.locator("#coi-holder-options .coi-combobox-option:focus")
     expect(focused).to_be_visible(timeout=10000)
@@ -159,47 +180,47 @@ def test_preview_generates_after_policy_and_holder_selected(admin_page, base_url
     assert "csrf.invalid_origin" not in preview.inner_text()
 
 
-def test_selected_policy_card_reflows_without_clipping(admin_page, base_url):
+def test_selected_policy_controls_reflow_without_clipping(admin_page, base_url):
     admin_page.set_viewport_size({"width": 768, "height": 759})
     admin_page.goto(f"{base_url}/coi/create")
     _select_policy(admin_page)
 
-    card = admin_page.locator(".coi-selected-policy")
-    expect(card).to_be_visible()
-    metrics = card.evaluate(
-        """card => {
-          const cardBox = card.getBoundingClientRect();
-          const headingBox = card.querySelector('.coi-card-heading h3').getBoundingClientRect();
-          const summaryBox = card.querySelector('.coi-selected-policy-summary').getBoundingClientRect();
-          return {
-            cardLeft: cardBox.left,
-            cardRight: cardBox.right,
-            headingLeft: headingBox.left,
-            headingRight: headingBox.right,
-            summaryLeft: summaryBox.left,
-            summaryRight: summaryBox.right,
-            documentOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-          };
-        }"""
-    )
-    assert metrics["headingLeft"] >= metrics["cardLeft"] + 12
-    assert metrics["summaryLeft"] >= metrics["cardLeft"] + 12
-    assert metrics["headingRight"] <= metrics["cardRight"] + 1
-    assert metrics["summaryRight"] <= metrics["cardRight"] + 1
+    search_row = admin_page.locator(".coi-policy-search-row")
+    query = admin_page.locator("#create-coi-query")
+    clear = admin_page.locator(".coi-clear-policy")
+    expect(search_row).to_be_visible()
+    expect(query).to_be_visible()
+    expect(clear).to_be_visible()
+
+    def control_metrics():
+        return search_row.evaluate(
+            """row => {
+              const rowBox = row.getBoundingClientRect();
+              const queryBox = row.querySelector('#create-coi-query').getBoundingClientRect();
+              const clearBox = row.querySelector('.coi-clear-policy').getBoundingClientRect();
+              return {
+                rowLeft: rowBox.left,
+                rowRight: rowBox.right,
+                queryLeft: queryBox.left,
+                queryRight: queryBox.right,
+                clearLeft: clearBox.left,
+                clearRight: clearBox.right,
+                documentOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+              };
+            }"""
+        )
+
+    metrics = control_metrics()
+    assert metrics["queryLeft"] >= metrics["rowLeft"] - 1
+    assert metrics["queryRight"] <= metrics["rowRight"] + 1
+    assert metrics["clearLeft"] >= metrics["rowLeft"] - 1
+    assert metrics["clearRight"] <= metrics["rowRight"] + 1
     assert metrics["documentOverflow"] <= 1
 
     admin_page.evaluate("document.documentElement.style.zoom = '2'")
-    zoomed = card.evaluate(
-        """card => {
-          const cardBox = card.getBoundingClientRect();
-          const summaryBox = card.querySelector('.coi-selected-policy-summary').getBoundingClientRect();
-          return {
-            cardLeft: cardBox.left,
-            cardRight: cardBox.right,
-            summaryLeft: summaryBox.left,
-            summaryRight: summaryBox.right,
-          };
-        }"""
-    )
-    assert zoomed["summaryLeft"] >= zoomed["cardLeft"] + 12
-    assert zoomed["summaryRight"] <= zoomed["cardRight"] + 1
+    zoomed = control_metrics()
+    assert zoomed["queryLeft"] >= zoomed["rowLeft"] - 1
+    assert zoomed["queryRight"] <= zoomed["rowRight"] + 1
+    assert zoomed["clearLeft"] >= zoomed["rowLeft"] - 1
+    assert zoomed["clearRight"] <= zoomed["rowRight"] + 1
+    assert zoomed["documentOverflow"] <= 1

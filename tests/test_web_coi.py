@@ -232,6 +232,8 @@ def test_create_coi_shell_replaces_placeholder(monkeypatch, tmp_path):
             f"/coi/create?policy_id={policy_id}&holder=Acme%20Logistics&mode=single"
         )
         assert single_coverage.status_code == 200
+        assert 'id="coi-holder-query"' in single_coverage.text
+        assert 'placeholder="Acme Logistics"' in single_coverage.text
         assert "Coverages to Include" in single_coverage.text
         assert "General Liability" in single_coverage.text
         # Vehicles picker is Lienholder-only (matches Streamlit).
@@ -902,6 +904,49 @@ def test_create_coi_bulk_toggle_holder_selection(monkeypatch, tmp_path):
         assert removed.status_code == 303
         location = removed.headers["location"]
         assert "holder=" not in location
+
+
+def test_create_coi_bulk_selected_holders_scroll_and_clear_all(monkeypatch, tmp_path):
+    db_path = tmp_path / "coi-bulk-clear.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get(
+            f"/coi/create?policy_id={policy_id}&mode=bulk&holder=Acme%20Logistics&holder=Beta%20Brokers"
+        )
+        assert page.status_code == 200
+        assert 'class="coi-selected-holders-scroll"' in page.text
+        assert 'class="coi-selected-holders-header"' in page.text
+        assert 'class="coi-reset-link coi-clear-holders"' in page.text
+        assert ">Clear all</a>" in page.text
+        assert f'href="/coi/create?policy_id={policy_id}&amp;mode=bulk"' in page.text or (
+            f'href="/coi/create?policy_id={policy_id}&mode=bulk"' in page.text
+        )
+        # Clear-all target must keep policy/mode and drop holder query params.
+        clear_match = re.search(
+            r'href="(/coi/create\?[^"]*)"[^>]*>Clear all</a>',
+            page.text,
+        )
+        assert clear_match is not None
+        clear_href = clear_match.group(1).replace("&amp;", "&")
+        assert f"policy_id={policy_id}" in clear_href
+        assert "mode=bulk" in clear_href
+        assert "holder=" not in clear_href
+
+        cleared = client.get(clear_href)
+        assert cleared.status_code == 200
+        assert 'name="selected_holder"' not in cleared.text
+        assert "Acme Logistics</span>" not in cleared.text
+        assert "No holders selected. Search below to build the batch." in cleared.text
+        assert 'id="coi-holder-query"' in cleared.text
+        assert ">Clear all</a>" not in cleared.text
 
 
 def test_create_coi_lienholder_requires_vehicle(monkeypatch, tmp_path):

@@ -188,6 +188,7 @@ class CreateCoiView:
     mode_single_href: str
     mode_bulk_href: str
     clear_policy_href: str
+    clear_holders_href: str
     add_holder_action: str
     compose_reactive_action: str
     coi_type: str
@@ -659,6 +660,11 @@ def present_create_coi(
             holders=selected_names,
             mode=mode,
             query="",
+        ),
+        clear_holders_href=create_coi_redirect_url(
+            policy_id=base_policy_id,
+            holders=(),
+            mode=mode,
         ),
         add_holder_action="/coi/create/holders",
         compose_reactive_action="/coi/create/compose-defaults",

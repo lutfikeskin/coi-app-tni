@@ -14,19 +14,33 @@
     {% for selected in coi.selected_holder_names %}
     <input type="hidden" name="selected_holder" value="{{ selected }}">
     {% endfor %}
+  </form>
 
-    {% if coi.mode == 'bulk' %}
-    <div class="coi-selected-holders" aria-labelledby="coi-selected-holders-heading">
+  {% if coi.mode == 'bulk' %}
+  <div class="coi-selected-holders" aria-labelledby="coi-selected-holders-heading">
+    <div class="coi-selected-holders-header">
       <div class="button-row">
         <strong id="coi-selected-holders-heading">Selected holders</strong>
-        <span role="status">Selected {{ coi.selected_holder_count }} holder{% if coi.selected_holder_count != 1 %}s{% endif %} for bulk generation · {{ coi.selected_holder_count }} of {{ coi.max_bulk_holders }}</span>
+        {% if coi.selected_holder_names %}
+        <a class="coi-reset-link coi-clear-holders" href="{{ coi.clear_holders_href }}">Clear all</a>
+        {% endif %}
       </div>
+      <span role="status">Selected {{ coi.selected_holder_count }} holder{% if coi.selected_holder_count != 1 %}s{% endif %} for bulk generation · {{ coi.selected_holder_count }} of {{ coi.max_bulk_holders }}</span>
+    </div>
+    <div class="coi-selected-holders-scroll">
       {% if coi.selected_holder_names %}
       <ul aria-label="Selected certificate holders">
         {% for selected in coi.selected_holder_names %}
         <li>
           <span>{{ selected }}</span>
-          <button type="submit" name="holder" value="{{ selected }}" class="coi-reset-link" aria-label="Remove {{ selected }}">Remove</button>
+          <button
+            type="submit"
+            form="coi-holder-selection-form"
+            name="holder"
+            value="{{ selected }}"
+            class="coi-reset-link"
+            aria-label="Remove {{ selected }}"
+          >Remove</button>
         </li>
         {% endfor %}
       </ul>
@@ -37,8 +51,8 @@
       <p class="form-notice notice-warning" role="status">The bulk limit is {{ coi.max_bulk_holders }} holders. Remove one before adding another.</p>
       {% endif %}
     </div>
-    {% endif %}
-  </form>
+  </div>
+  {% endif %}
 
   <div class="coi-holder-quickfill">
     <label for="coi-holder-query">{% if coi.mode == 'bulk' %}Search holder library{% else %}Quick fill from holder library{% endif %}</label>
@@ -53,8 +67,8 @@
         aria-autocomplete="list"
         autocomplete="off"
         data-combobox-input
-        value="{{ coi.holder_search_query }}"
-        placeholder="Type a holder name, address, or email…"
+        value="{% if coi.mode != 'bulk' and coi.selected_holder_name %}{% else %}{{ coi.holder_search_query }}{% endif %}"
+        placeholder="{% if coi.mode != 'bulk' and coi.selected_holder_name %}{{ coi.selected_holder_name }}{% else %}Type a holder name, address, or email…{% endif %}"
         hx-get="{{ coi.holder_search_action }}"
         hx-trigger="input changed delay:300ms, focus"
         hx-target="#coi-holder-search-results"
