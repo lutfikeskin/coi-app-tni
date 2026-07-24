@@ -140,6 +140,9 @@ class PortfolioService:
     def get_policy_by_id(self, policy_id: int):
         return self.query.get_policy_by_id(policy_id)
 
+    def get_policy_for_edit(self, policy_id: int):
+        return self.query.get_policy_for_edit(policy_id)
+
     def get_policy(self, policy_id: int):
         return self.query.get_policy(policy_id)
 

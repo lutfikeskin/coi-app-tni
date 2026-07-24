@@ -14,9 +14,13 @@ Application callers obtain sessions through `get_db_engine()` / `AppRuntime.sess
 
 ## Authoritative data concepts
 
-**Policy recency and search.** `policies.created_at` records first creation; `updated_at` records latest successful mutation. Default lists order by recency. Policy-number and insured-name lookup is case-insensitive with literal wildcard handling via `PolicyService.search_policies()`.
+**Policy recency and search.** `policies.created_at` records first creation; `updated_at` records latest successful mutation. Default lists order by recency. Policy-number, insured-name, vehicle-VIN, Additional Interest name, and Additional Interest type lookup is case-insensitive with literal wildcard handling via `PolicyService.search_policies()` / `PolicyQueryService`. VIN and Additional Interest matching use relationship existence filters so multi-match policies are not duplicated. Additional Interest addresses are not searchable.
 
 **Display status.** Lifecycle display (`Active`, `Future`, `Expired`, inactive values) is derived by application logic and does not mutate stored rows unless an explicit lifecycle action occurs.
+
+**COI-generated additional interests.** Previewing a COI does not mutate the policy. The holder is recorded through `COIWorkflowService.record_generated_interest()` only after an explicit PDF/ZIP download or Gmail draft request. Persistence is append-only, deduped by the normalized `(name, address, interest_type)` signature from `core/collection_compare.py`, updates policy recency, records a `COI_Generation` / `COI_INTEREST_ADDED` history delta, and emits a redacted `coi.additional_interest_recorded` audit event (no holder names, addresses, recipients, policy numbers, or PDF bytes). No migration is required.
+
+**Additional Interests report.** The database reports menu can export one row per policy–interest relationship with optional name/type filters (`DatabaseReportService.build_additional_interests_report`). Export audit metadata records scope, format, and `additional_interest_count` only.
 
 **Canonical coverage storage.** Policy-level string limit columns were removed. Canonical limit amounts live as integers on `coverages` rows; non-numeric descriptors (e.g. Med Pay **Included**) use `coverages.limit_descriptor`. UI and COI format at display time via `core/policy_limits.py`. Extraction assembly derives flat `policy.*` display from `coverages[]` when present so review JSON matches persistence output.
 
@@ -71,5 +75,7 @@ Executable cutover, rollback, migration script order, and Alembic stamping proce
 | Migrations | `alembic/versions/` |
 | Coverage persistence | `core/coverage_persistence.py`, `core/coverage_normalization.py` |
 | COI payload limits | `core/coi_payload.py`, `core/policy_limits.py` |
+| COI-generated interests | `core/application/coi_workflow.py` (`record_generated_interest`) |
+| Additional Interests report | `core/application/database_reports.py`, `utils/exporter.py` |
 | Identity and lifecycle | `core/application/identity_service.py`, `core/application/policy_lifecycle.py` |
 | Backfill scripts | `scripts/backfill_*.py`, `scripts/migrate_*.py` |

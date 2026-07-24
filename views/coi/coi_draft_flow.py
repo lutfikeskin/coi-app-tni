@@ -7,11 +7,31 @@ import time
 import streamlit as st
 
 from core.application.coi_delivery import COIDeliveryService, COIDraftOperationResult
+from core.application.coi_workflow import COIGeneratedInterest
 from views.coi.page_context import CreateCOPageContext
 
 
-def record_coi_download(ctx: CreateCOPageContext, policy_id: int, source: str) -> None:
-    """Record a COI download audit event in a short-lived session."""
+def record_coi_interests(
+    ctx: CreateCOPageContext,
+    interests: list[COIGeneratedInterest] | tuple[COIGeneratedInterest, ...],
+) -> None:
+    """Persist generated holders only after an explicit delivery action."""
+    if not interests:
+        return
+    with ctx.runtime.session_scope() as interest_session:
+        workflow = ctx.fresh_coi_workflow(interest_session)
+        for interest in interests:
+            workflow.record_generated_interest(interest)
+
+
+def record_coi_download(
+    ctx: CreateCOPageContext,
+    policy_id: int,
+    source: str,
+    interests: tuple[COIGeneratedInterest, ...] = (),
+) -> None:
+    """Save generated holders and record a COI download audit event."""
+    record_coi_interests(ctx, interests)
     with ctx.runtime.session_scope() as audit_session:
         ctx.fresh_delivery(audit_session).record_coi_audit(
             "coi.downloaded",
@@ -93,9 +113,11 @@ def create_coi_gmail_draft(
     holder_name: str,
     policy_id: int,
     actor_user_id: int | None,
+    generated_interest: COIGeneratedInterest,
     allow_blank_recipient: bool = False,
 ) -> COIDraftOperationResult:
-    """Enqueue and process a single COI Gmail draft operation."""
+    """Save the holder, then enqueue and process a single COI Gmail draft."""
+    record_coi_interests(ctx, (generated_interest,))
     op = operation_service.enqueue(
         sender_email=sender_email,
         recipient_text=recipient_text,
