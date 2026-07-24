@@ -50,6 +50,7 @@ _SAFE_METADATA_KEYS = {
     "format",
     "policy_count",
     "customer_count",
+    "additional_interest_count",
     "search_term",
     "status",
     "succeeded_count",

@@ -7,12 +7,16 @@ from io import BytesIO
 import pytest
 from openpyxl import load_workbook
 
-from core.application.database_reports import DatabaseReportService
+from core.application.database_reports import (
+    AdditionalInterestReportFilters,
+    DatabaseReportService,
+)
 from core.application.portfolio import PortfolioService
 from core.audit import AuditActor, AuditEvent
-from core.database import Customer, CustomerEntity, Policy
+from core.database import AdditionalInterest, Customer, CustomerEntity, Policy
 from core.services import PolicyService
 from utils.exporter import (
+    create_additional_interests_csv,
     create_customer_directory_csv,
     create_expiring_policies_csv,
     create_policy_csv_bundle,
@@ -186,6 +190,108 @@ def test_build_customer_directory_report(mock_db_session):
     assert rows[0][2:7] == (2, 1, 1, 0, 0)
 
 
+def test_build_additional_interests_report_filters_and_exports(mock_db_session):
+    active = Policy(
+        policy_number="AI-REPORT-1",
+        insured_name="Alpha Logistics",
+        carrier_name="Carrier",
+        policy_status="active",
+        effective_date=date.today() - timedelta(days=30),
+        expiration_date=date.today() + timedelta(days=30),
+    )
+    expired = Policy(
+        policy_number="AI-REPORT-2",
+        insured_name="Beta Logistics",
+        carrier_name="Carrier",
+        policy_status="active",
+        expiration_date=date.today() - timedelta(days=1),
+    )
+    active.additional_interests.extend(
+        [
+            AdditionalInterest(
+                name="Delta Express INC",
+                address="100 Main St",
+                interest_type="Certificate Holder",
+            ),
+            AdditionalInterest(name="Other Bank", interest_type="Lienholder"),
+        ]
+    )
+    expired.additional_interests.append(
+        AdditionalInterest(
+            name="Delta Express Leasing",
+            interest_type="Lienholder",
+        )
+    )
+    mock_db_session.add_all([active, expired])
+    mock_db_session.commit()
+    service = DatabaseReportService(mock_db_session)
+
+    assert service.estimate_report_size("additional_interests") == 3
+    assert service.estimate_report_size(
+        "additional_interests",
+        additional_interest_name="delta express",
+    ) == 2
+    assert service.estimate_report_size(
+        "additional_interests",
+        additional_interest_name="delta express",
+        additional_interest_type="Lienholder",
+    ) == 1
+
+    bundle = service.build_report(
+        "additional_interests",
+        additional_interest_name="delta express",
+    )
+    assert bundle.scope == "additional_interests"
+    assert bundle.additional_interest_count == 2
+    assert bundle.csv_bytes == create_additional_interests_csv(
+        [
+            {
+                "policy_number": "AI-REPORT-1",
+                "insured_name": "Alpha Logistics",
+                "interest_name": "Delta Express INC",
+                "interest_type": "Certificate Holder",
+                "interest_address": "100 Main St",
+                "effective_date": str(active.effective_date),
+                "expiration_date": str(active.expiration_date),
+                "status": "active",
+            },
+            {
+                "policy_number": "AI-REPORT-2",
+                "insured_name": "Beta Logistics",
+                "interest_name": "Delta Express Leasing",
+                "interest_type": "Lienholder",
+                "interest_address": None,
+                "effective_date": "",
+                "expiration_date": str(expired.expiration_date),
+                "status": "expired",
+            },
+        ]
+    )
+    workbook = load_workbook(BytesIO(bundle.excel_bytes), read_only=True)
+    assert workbook.sheetnames == ["Additional Interests"]
+    rows = list(workbook["Additional Interests"].iter_rows(values_only=True))
+    assert len(rows) == 3
+    assert rows[0][:4] == (
+        "policy_number",
+        "insured_name",
+        "interest_name",
+        "interest_type",
+    )
+
+
+def test_additional_interest_report_normalizes_blank_filters(mock_db_session):
+    policy = _add_policy(mock_db_session, number="AI-BLANK")
+    policy.additional_interests.append(
+        AdditionalInterest(name="Any Holder", interest_type="Certificate Holder")
+    )
+    mock_db_session.commit()
+    service = DatabaseReportService(mock_db_session)
+
+    assert service.count_additional_interests(
+        AdditionalInterestReportFilters(name="  ", interest_type="  ")
+    ) == 1
+
+
 def test_policy_database_report_exports_resolved_status(mock_db_session):
     today = date.today()
     mock_db_session.add(
@@ -244,6 +350,7 @@ def test_record_database_export_enriched_metadata(mock_db_session):
         report_format="csv",
         policy_count=42,
         customer_count=0,
+        additional_interest_count=17,
         search_term=None,
     )
     mock_db_session.commit()
@@ -252,3 +359,4 @@ def test_record_database_export_enriched_metadata(mock_db_session):
     assert event.object_id == "full_policy_database"
     assert event.metadata_json["format"] == "csv"
     assert event.metadata_json["policy_count"] == 42
+    assert event.metadata_json["additional_interest_count"] == 17

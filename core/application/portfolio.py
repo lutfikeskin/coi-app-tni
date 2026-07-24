@@ -131,6 +131,7 @@ class PortfolioService:
         report_format: str = "excel",
         policy_count: int = 0,
         customer_count: int = 0,
+        additional_interest_count: int = 0,
         search_term: str | None = None,
     ) -> None:
         AuditService(self.session).record(
@@ -146,6 +147,7 @@ class PortfolioService:
                 "format": report_format,
                 "policy_count": policy_count,
                 "customer_count": customer_count,
+                "additional_interest_count": additional_interest_count,
                 "search_term": search_term,
             },
         )

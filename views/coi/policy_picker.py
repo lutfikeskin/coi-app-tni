@@ -99,7 +99,10 @@ def render_coi_policy_picker(
     )
     if not result.policies:
         if term:
-            st.info("No policies match this search. Try a policy number or insured name.")
+            st.info(
+                "No policies match this search. Try a policy number, insured name, VIN, "
+                "or Additional Interest."
+            )
         else:
             st.warning("No policies in the database yet.")
         return None

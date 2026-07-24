@@ -22,7 +22,17 @@ from core.application.policy_service_support import (
 )
 from core.application.usage_service import UsageService
 from core.audit import AuditActor
-from core.database import Account, Customer, CustomerEntity, Party, PartyAlias, Policy, PolicyRelationship
+from core.database import (
+    Account,
+    AdditionalInterest,
+    Customer,
+    CustomerEntity,
+    Party,
+    PartyAlias,
+    Policy,
+    PolicyRelationship,
+    Vehicle,
+)
 from core.duplicate_detection import DuplicateDetectionService
 from core.history_service import HistoryService
 from utils.naic_utils import normalize_policy_naic_fields
@@ -37,8 +47,6 @@ class PolicyQueryService:
 
     def get_dashboard_metrics(self):
         total_policies = self.session.query(Policy).count()
-        from core.database import Vehicle
-
         total_vehicles = self.session.query(Vehicle).count()
 
         all_premiums = self.session.query(Policy.premium).all()
@@ -75,6 +83,13 @@ class PolicyQueryService:
                 or_(
                     Policy.policy_number.ilike(pattern, escape="\\"),
                     Policy.insured_name.ilike(pattern, escape="\\"),
+                    Policy.vehicles.any(Vehicle.vin.ilike(pattern, escape="\\")),
+                    Policy.additional_interests.any(
+                        or_(
+                            AdditionalInterest.name.ilike(pattern, escape="\\"),
+                            AdditionalInterest.interest_type.ilike(pattern, escape="\\"),
+                        )
+                    ),
                 )
             )
         return q

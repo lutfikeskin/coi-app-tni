@@ -5,7 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 
-from sqlalchemy.orm import Session
+from sqlalchemy import func
+from sqlalchemy.orm import Session, joinedload
 
 from core.application.policy_export import build_policy_export_entries
 from core.application.policy_lifecycle import resolve_policy_status
@@ -13,8 +14,10 @@ from core.application.policy_query import PolicyQueryService
 from core.application.portfolio import PortfolioService
 from core.audit import AuditActor
 from core.constants import DATABASE_REPORT_PAGE_SIZE
-from core.database import Customer, Policy
+from core.database import AdditionalInterest, Customer, Policy
 from utils.exporter import (
+    create_additional_interests_csv,
+    create_additional_interests_excel,
     create_customer_directory_csv,
     create_customer_directory_excel,
     create_expiring_policies_csv,
@@ -27,6 +30,18 @@ from utils.exporter import (
 
 
 @dataclass(frozen=True)
+class AdditionalInterestReportFilters:
+    name: str | None = None
+    interest_type: str | None = None
+
+    def normalized(self) -> "AdditionalInterestReportFilters":
+        return AdditionalInterestReportFilters(
+            name=_clean_search_term(self.name),
+            interest_type=_clean_search_term(self.interest_type),
+        )
+
+
+@dataclass(frozen=True)
 class DatabaseReportBundle:
     excel_bytes: bytes
     csv_bytes: bytes
@@ -34,6 +49,7 @@ class DatabaseReportBundle:
     scope: str
     policy_count: int = 0
     customer_count: int = 0
+    additional_interest_count: int = 0
     search_term: str | None = None
 
 
@@ -83,6 +99,20 @@ def _expiring_policy_row(policy: Policy, *, today: date) -> dict:
         "effective_date": str(policy.effective_date) if policy.effective_date else "",
         "expiration_date": str(policy.expiration_date) if policy.expiration_date else "",
         "days_remaining": days_remaining,
+    }
+
+
+def _additional_interest_row(interest: AdditionalInterest) -> dict:
+    policy = interest.policy
+    return {
+        "policy_number": policy.policy_number,
+        "insured_name": policy.insured_name,
+        "interest_name": interest.name,
+        "interest_type": interest.interest_type,
+        "interest_address": interest.address,
+        "effective_date": str(policy.effective_date) if policy.effective_date else "",
+        "expiration_date": str(policy.expiration_date) if policy.expiration_date else "",
+        "status": resolve_policy_status(policy),
     }
 
 
@@ -164,7 +194,68 @@ class DatabaseReportService:
             customer_count=customer_count,
         )
 
-    def estimate_report_size(self, report_key: str, *, search_term: str | None = None, days: int = 30) -> int:
+    def _additional_interest_query(self, filters: AdditionalInterestReportFilters):
+        normalized = filters.normalized()
+        query = (
+            self.session.query(AdditionalInterest)
+            .join(AdditionalInterest.policy)
+            .options(joinedload(AdditionalInterest.policy))
+        )
+        if normalized.name:
+            pattern = PolicyQueryService._literal_policy_search_pattern(normalized.name)
+            query = query.filter(
+                AdditionalInterest.name.ilike(pattern, escape="\\")
+            )
+        if normalized.interest_type:
+            query = query.filter(
+                func.lower(AdditionalInterest.interest_type)
+                == normalized.interest_type.casefold()
+            )
+        return query
+
+    def count_additional_interests(
+        self,
+        filters: AdditionalInterestReportFilters,
+    ) -> int:
+        return self._additional_interest_query(filters).count()
+
+    def build_additional_interests_report(
+        self,
+        *,
+        filters: AdditionalInterestReportFilters,
+    ) -> DatabaseReportBundle:
+        rows: list[dict] = []
+        last_id = 0
+        while True:
+            page = (
+                self._additional_interest_query(filters)
+                .filter(AdditionalInterest.id > last_id)
+                .order_by(AdditionalInterest.id.asc())
+                .limit(DATABASE_REPORT_PAGE_SIZE)
+                .all()
+            )
+            if not page:
+                break
+            rows.extend(_additional_interest_row(interest) for interest in page)
+            last_id = page[-1].id
+
+        return DatabaseReportBundle(
+            excel_bytes=create_additional_interests_excel(rows),
+            csv_bytes=create_additional_interests_csv(rows),
+            filename_stem="additional_interests",
+            scope="additional_interests",
+            additional_interest_count=len(rows),
+        )
+
+    def estimate_report_size(
+        self,
+        report_key: str,
+        *,
+        search_term: str | None = None,
+        days: int = 30,
+        additional_interest_name: str | None = None,
+        additional_interest_type: str | None = None,
+    ) -> int:
         if report_key in {"full_policy_database", "search_results_all"}:
             return self.query.count_policies(_clean_search_term(search_term))
         if report_key == "portfolio_summary":
@@ -173,6 +264,13 @@ class DatabaseReportService:
             return len(self.query.get_expiring_policies(days=days))
         if report_key == "customer_directory":
             return self.query.count_customers(None, orphan_filter="all")
+        if report_key == "additional_interests":
+            return self.count_additional_interests(
+                AdditionalInterestReportFilters(
+                    name=additional_interest_name,
+                    interest_type=additional_interest_type,
+                )
+            )
         return 0
 
     def build_report(
@@ -181,6 +279,8 @@ class DatabaseReportService:
         *,
         search_term: str | None = None,
         days: int = 30,
+        additional_interest_name: str | None = None,
+        additional_interest_type: str | None = None,
     ) -> DatabaseReportBundle:
         if report_key == "full_policy_database":
             return self.build_policy_database_report(term=None)
@@ -192,4 +292,11 @@ class DatabaseReportService:
             return self.build_expiring_policies_report(days=days)
         if report_key == "customer_directory":
             return self.build_customer_directory_report()
+        if report_key == "additional_interests":
+            return self.build_additional_interests_report(
+                filters=AdditionalInterestReportFilters(
+                    name=additional_interest_name,
+                    interest_type=additional_interest_type,
+                )
+            )
         raise ValueError(f"Unknown report key: {report_key}")
