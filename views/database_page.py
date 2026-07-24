@@ -458,7 +458,7 @@ def _policy_database_workspace(app_runtime):
                         type="primary",
                         width="stretch",
                     ):
-                        edit_policy_dialog(target_pol, portfolio)
+                        edit_policy_dialog(target_pol.id, app_runtime)
                 with b2:
                     if st.button("📄 Open in Create COI", width="stretch"):
                         st.session_state["nav_request"] = "Create COI"

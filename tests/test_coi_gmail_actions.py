@@ -35,6 +35,7 @@ class _Delivery:
 class _Workflow:
     def __init__(self, generator_factory):
         self.generator = generator_factory()
+        self.recorded_interests = []
 
     def generate_pdf_from_payload(self, policy_data, holder_data, options, *, policy_id=None):
         return SimpleNamespace(
@@ -46,6 +47,10 @@ class _Workflow:
             correlation_id="coi_test",
             duration_ms=0,
         )
+
+    def record_generated_interest(self, interest, *, correlation_id=None):
+        self.recorded_interests.append((interest, correlation_id))
+        return SimpleNamespace(created=len(self.recorded_interests) == 1, interest_id=1)
 
 
 def test_holder_quick_fill_normalizes_newline_recipients(monkeypatch):
@@ -121,6 +126,61 @@ def test_single_coi_telemetry_records_once_per_signature(monkeypatch):
     assert delivery.events[0][1]["status"] == "success"
 
 
+def test_generated_single_coi_preview_does_not_record_holder(monkeypatch):
+    session_state = {}
+
+    class _Generator:
+        def generate_coi(self, policy_data, holder_data, desc_font_size):
+            return b"pdf-bytes"
+
+    monkeypatch.setattr(create_coi.st, "session_state", session_state)
+    workflow = _Workflow(_Generator)
+    kwargs = {
+        "p_data": {"policy_number": "P-1", "coi_type": "Certificate Holder"},
+        "h_data": {
+            "name": "Delta Express INC",
+            "address": "100 Main St",
+            "city": "Dallas",
+            "state": "TX",
+            "zip": "75001",
+        },
+        "desc_font_size": 8,
+        "insured_name": "W&G LOGISTIC NO LIMITS LLC",
+        "holder_name": "Delta Express INC",
+        "coi_workflow": workflow,
+        "policy_id": 42,
+        "coi_type": "Certificate Holder",
+    }
+
+    first = create_coi._generate_coi_preview_pdf(**kwargs)
+    second = create_coi._generate_coi_preview_pdf(**kwargs)
+
+    assert first[:2] == second[:2] == (b"pdf-bytes", "COI - W&G LOGISTIC NO LIMITS LLC - Delta Express INC.pdf")
+    assert workflow.recorded_interests == []
+
+
+def test_bulk_preview_can_skip_holder_persistence(monkeypatch):
+    class _Generator:
+        def generate_coi(self, policy_data, holder_data, desc_font_size):
+            return b"pdf-bytes"
+
+    monkeypatch.setattr(create_coi.st, "session_state", {})
+    workflow = _Workflow(_Generator)
+    result = create_coi._generate_coi_preview_pdf(
+        p_data={"policy_number": "P-1", "coi_type": "Certificate Holder"},
+        h_data={"name": "Preview Holder"},
+        desc_font_size=8,
+        insured_name="Insured",
+        holder_name="Preview Holder",
+        coi_workflow=workflow,
+        policy_id=42,
+        coi_type="Certificate Holder",
+    )
+
+    assert result[0] == b"pdf-bytes"
+    assert workflow.recorded_interests == []
+
+
 def test_fragment_delegates_persisted_draft_actions(monkeypatch):
     received = []
     monkeypatch.setattr(
@@ -137,6 +197,7 @@ def test_fragment_delegates_persisted_draft_actions(monkeypatch):
         holder_name="Holder",
         recipient_email="holder@example.com",
         key_suffix="single_current_42",
+        generated_interest=SimpleNamespace(holder_name="Holder"),
     )
 
     assert received[0]["ctx"] is ctx
@@ -171,6 +232,7 @@ def test_disconnected_gmail_actions_show_disabled_draft_without_connect_prompt(m
         holder_name="Holder",
         recipient_email="holder@example.com",
         key_suffix="single_current_42",
+        generated_interest=SimpleNamespace(holder_name="Holder"),
     )
 
     assert ("button", "Create Gmail draft") in events
@@ -323,6 +385,8 @@ def test_single_preview_panel_passes_holder_to_delivery_fragment(monkeypatch):
         pdf=b"%PDF-1.4 test",
         filename="COI.pdf",
         generation_error=None,
+        generated_interest=SimpleNamespace(holder_name="Holder"),
     )
 
     assert actions[0]["holder_name"] == "Holder"
+    assert actions[0]["generated_interest"].holder_name == "Holder"

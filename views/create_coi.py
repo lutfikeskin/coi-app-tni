@@ -6,6 +6,7 @@ import streamlit as st
 from streamlit_pdf_viewer import pdf_viewer
 
 from core.application.coi_workflow import (
+    COIGeneratedInterest,
     COIWorkflowService,
     build_gmail_compose_url as workflow_build_gmail_compose_url,
     safe_coi_pdf_filename as _safe_coi_pdf_filename,
@@ -793,6 +794,15 @@ def page_create_coi(app_runtime):
                 pdf=pdf,
                 filename=filename,
                 generation_error=generation_error,
+                generated_interest=COIGeneratedInterest(
+                    policy_id=p.id,
+                    holder_name=h_data.get("name", ""),
+                    address=h_data.get("address", ""),
+                    city=h_data.get("city", ""),
+                    state=h_data.get("state", ""),
+                    zip_code=h_data.get("zip", ""),
+                    interest_type=holder.coi_type,
+                ),
             )
     finally:
         session.close()

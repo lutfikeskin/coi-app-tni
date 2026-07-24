@@ -205,7 +205,21 @@ class PolicyQueryService:
         return DuplicateDetectionService(self.session).find_policy_by_normalized_number(policy_number)
 
     def get_policy_by_id(self, policy_id):
-        return self.session.query(Policy).get(policy_id)
+        return self.session.get(Policy, policy_id)
+
+    def get_policy_for_edit(self, policy_id: int):
+        return (
+            self.session.query(Policy)
+            .options(
+                selectinload(Policy.vehicles),
+                selectinload(Policy.drivers),
+                selectinload(Policy.coverages),
+                selectinload(Policy.additional_interests),
+                selectinload(Policy.history),
+            )
+            .filter(Policy.id == policy_id)
+            .one_or_none()
+        )
 
     def get_policy(self, policy_id):
         """Alias for get_policy_by_id used by database views."""

@@ -102,6 +102,12 @@ Canonical coverage dict ↔ ORM mapping lives in `core/coverage_persistence.py`.
 
 COI generation payloads are built by `core/coi_payload.COIService.build_generation_payload()`, which resolves display limits and policy flags from coverage rows through `core/policy_limits.py`. Human-facing limit strings (including K/M/B shorthand) are formatted in `core/display_format.py` at render time — the database stores integers only.
 
+## COI-generated additional interests
+
+A valid single or bulk COI may be previewed without changing the policy. Its holder is recorded through `COIWorkflowService.record_generated_interest()` only after the user explicitly downloads the PDF/ZIP or requests Gmail draft creation. Single downloads save the displayed holder, bulk ZIP downloads save every successfully generated holder, and bulk draft confirmation saves the holders represented by the prepared drafts. The row uses the selected COI relationship type (`Certificate Holder`, `Additional Insured`, or `Lienholder`) and the same holder name and composed mailing address used for generation.
+
+Persistence is append-only and preserves manually maintained additional interests. The normalized `(name, address, interest_type)` signature from `core/collection_compare.py` makes Streamlit reruns and repeated generation idempotent while allowing the same party to hold distinct relationship types. New relationships update policy recency, add a `COI_Generation` policy-history version containing the collection delta, and emit a redacted `coi.additional_interest_recorded` audit event. Audit metadata excludes holder names, addresses, recipients, policy numbers, and PDF bytes. The existing `additional_interests` schema already stores the required fields, so this behavior requires no migration.
+
 ## COI Gmail draft operations
 
 `coi_email_operations` stores durable state for single and bulk Gmail draft creation: unique application and RFC 822 message IDs, optional batch/policy/user references, normalized recipients, frozen email/PDF content, attachment hash and size, provider identifiers, attempt count, status, safe errors, and lifecycle timestamps.
