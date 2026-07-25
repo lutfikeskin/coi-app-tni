@@ -64,6 +64,7 @@ _FORM_RESERVED = frozenset(
         "idempotency_key",
         "expected_draft_version",
         "duplicate_action",
+        "confirm_existing_update",
         "confirm_customer_id",
         "deny_customer_match",
         "commercial_owner_name",
@@ -240,18 +241,46 @@ def _upload_view(request: Request):
 
 def _queue_view(request: Request, context: RequestContext):
     with request.app.state.runtime.unit_of_work() as uow:
-        details = request.app.state.runtime.extraction_jobs(
+        service = request.app.state.runtime.extraction_jobs(
             uow.session, actor=context.actor
-        ).list_recent_jobs(limit=EXTRACTION_QUEUE_LIMIT)
-    return present_process_policies_queue(details)
+        )
+        details = service.list_recent_jobs(limit=EXTRACTION_QUEUE_LIMIT)
+        reviews = {}
+        for detail in details:
+            disposition = str(
+                detail.snapshot.result_summary.get("review_disposition") or ""
+            )
+            if (
+                detail.has_review_payload
+                and detail.snapshot.status.value == "succeeded"
+                and not disposition
+            ):
+                job_uuid = str(detail.snapshot.job_id)
+                try:
+                    reviews[job_uuid] = service.get_review_for_job(job_uuid)
+                except ApplicationError:
+                    # Keep the queue available even when one review artifact is stale
+                    # or unavailable. The job page renders the scoped safe error.
+                    continue
+    return present_process_policies_queue(details, reviews=reviews)
 
 
-def _queue_status_response(request: Request, context: RequestContext):
+def _queue_status_response(
+    request: Request,
+    context: RequestContext,
+    *,
+    poll_partial: bool = False,
+):
     queue = _queue_view(request, context)
     if request.headers.get("HX-Request", "").lower() == "true":
+        template_name = (
+            "fragments/process_policies_queue_poll.html"
+            if poll_partial
+            else "fragments/process_policies_queue.html"
+        )
         return templates.TemplateResponse(
             request=request,
-            name="fragments/process_policies_queue.html",
+            name=template_name,
             context={"queue": queue, "csrf_token": request.state.web_session.csrf_token},
             headers={"Vary": "HX-Request"},
         )
@@ -266,7 +295,17 @@ def _job_status_response(
     action_error: str = "",
     status_code: int = 200,
 ):
-    view = present_process_policies_job(detail, action_error=action_error)
+    review = None
+    if detail.has_review_payload and detail.snapshot.status.value == "succeeded":
+        with request.app.state.runtime.unit_of_work() as uow:
+            try:
+                review = request.app.state.runtime.extraction_jobs(
+                    uow.session, actor=context.actor
+                ).get_review_for_job(str(detail.snapshot.job_id))
+            except ApplicationError:
+                # Keep the job page available when the review artifact is stale.
+                review = None
+    view = present_process_policies_job(detail, review=review, action_error=action_error)
     template_context = {
         "job": view,
         "csrf_token": request.state.web_session.csrf_token,
@@ -357,7 +396,7 @@ def process_policies_queue_status(
     request: Request,
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
-    return _queue_status_response(request, context)
+    return _queue_status_response(request, context, poll_partial=True)
 
 
 def _per_file_idempotency_key(request_key: str, file_sha256: str) -> str:
@@ -480,16 +519,7 @@ def process_policies_job_status(
         ).detail(job_uuid)
     if detail is None:
         raise ResourceNotFoundError("Extraction job was not found.")
-    view = present_process_policies_job(detail)
-    return templates.TemplateResponse(
-        request=request,
-        name="fragments/process_policies_job_status.html",
-        context={
-            "job": view,
-            "csrf_token": request.state.web_session.csrf_token,
-        },
-        headers={"Vary": "HX-Request"},
-    )
+    return _job_status_response(request, context, detail)
 
 
 @router.post("/policies/process/jobs/{job_uuid}/cancel", response_class=HTMLResponse)
@@ -706,7 +736,7 @@ def process_policies_job_review_draft_discard(
 def _oldest_pending_review_job_uuid(
     request: Request, context: RequestContext, *, exclude_job_uuid: str
 ) -> str | None:
-    """Find the next Save & Next target: the oldest job still awaiting review."""
+    """Find the next per-document decision: the oldest job still awaiting review."""
     with request.app.state.runtime.unit_of_work() as uow:
         return request.app.state.runtime.extraction_jobs(
             uow.session, actor=context.actor
@@ -734,6 +764,9 @@ async def process_policies_job_save(
     deny_customer_match = bool(match_meta.get("deny_customer_match"))
     commercial_owner_name = str(match_meta.get("commercial_owner_name") or "")
     duplicate_action = str(match_meta.get("duplicate_action") or "") or None
+    confirm_existing_update = str(form.get("confirm_existing_update") or "").strip().lower() in {
+        "1", "true", "yes", "on"
+    }
     with request.app.state.runtime.unit_of_work() as uow:
         result = request.app.state.runtime.extraction_jobs(
             uow.session, actor=context.actor
@@ -743,6 +776,7 @@ async def process_policies_job_save(
             policy_overrides=overrides or None,
             collection_overrides=collections,
             duplicate_action=duplicate_action,
+            confirm_existing_update=confirm_existing_update,
             confirm_customer_id=int(confirm_customer_id) if confirm_customer_id is not None else None,
             deny_customer_match=deny_customer_match,
             commercial_owner_name=commercial_owner_name,
@@ -754,7 +788,7 @@ async def process_policies_job_save(
     if result.disposition == "noop_acknowledged":
         if next_job_uuid:
             return RedirectResponse(
-                f"/policies/process/jobs/{next_job_uuid}/review?prior_noop=1",
+                f"/policies/process/jobs/{next_job_uuid}",
                 status_code=303,
             )
         return RedirectResponse(
@@ -763,7 +797,7 @@ async def process_policies_job_save(
         )
     if next_job_uuid:
         return RedirectResponse(
-            f"/policies/process/jobs/{next_job_uuid}/review?prior_saved=1",
+            f"/policies/process/jobs/{next_job_uuid}",
             status_code=303,
         )
     return RedirectResponse(
@@ -787,7 +821,7 @@ def process_policies_job_skip(
     next_job_uuid = _oldest_pending_review_job_uuid(request, context, exclude_job_uuid=job_uuid)
     if next_job_uuid:
         return RedirectResponse(
-            f"/policies/process/jobs/{next_job_uuid}/review?prior_discarded=1",
+            f"/policies/process/jobs/{next_job_uuid}",
             status_code=303,
         )
     return RedirectResponse("/policies/process?discarded=1", status_code=303)

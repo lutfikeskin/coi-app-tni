@@ -1,216 +1,175 @@
 {% if coi.compose and coi.compose.show_editor %}
-<section id="create-coi-coverage-section" class="coi-coverage-block" aria-labelledby="create-coi-coverage-heading">
-  <section class="coi-card" aria-labelledby="create-coi-ops-heading">
-    <div class="coi-card-heading">
-      <h3 id="create-coi-ops-heading">Operations Description</h3>
-      <button
-        type="button"
-        class="coi-reset-link"
-        hx-post="{{ coi.compose_reactive_action }}"
-        hx-target="#create-coi-coverage-section"
-        hx-swap="outerHTML"
-        hx-include="#create-coi-generate-form"
-        hx-vals='{"reset_description": "1"}'
-        title="Reset description from policy defaults"
-      >Reset</button>
-    </div>
-    <label for="coi-description" class="visually-hidden">Operations description</label>
-    <textarea id="coi-description" name="description" rows="8" data-coi-description-input>{{ coi.compose.description }}</textarea>
-    <input type="hidden" id="coi-description-dirty" name="description_dirty" data-coi-description-dirty value="{{ '1' if coi.compose.description_dirty else '' }}">
-    <label for="desc-font-size" class="coi-font-slider">
-      <span>Description font size (pt)</span>
-      <input
-        id="desc-font-size"
-        type="range"
-        name="desc_font_size"
-        min="{{ coi.compose.desc_font_size_options|first }}"
-        max="{{ coi.compose.desc_font_size_options|last }}"
-        step="1"
-        value="{{ coi.compose.desc_font_size }}"
-        list="desc-font-size-ticks"
-        data-slider-output
-      >
-      <output for="desc-font-size">{{ coi.compose.desc_font_size }}</output>
-      <datalist id="desc-font-size-ticks">
-        {% for size in coi.compose.desc_font_size_options %}
-        <option value="{{ size }}"></option>
-        {% endfor %}
-      </datalist>
-    </label>
-  </section>
-
-  <section class="coi-card" aria-labelledby="create-coi-coverage-heading">
-    <div class="coi-card-heading">
-      <h3 id="create-coi-coverage-heading">Coverages to Include</h3>
-    </div>
-    <fieldset class="coverage-toggles">
-      <legend class="visually-hidden">Coverages to include</legend>
-      <div class="coi-coverage-row">
-        <label class="coi-coverage-check">
-          <input type="checkbox" name="has_general_liability" value="on"
-            {% if coi.compose.has_general_liability %}checked{% endif %}
+<section id="create-coi-coverage-section" class="coi-card coi-editor-section coi-coverages-section" aria-labelledby="create-coi-coverage-heading">
+  <div class="coi-card-heading">
+    <h3 id="create-coi-coverage-heading">Coverages to Include</h3>
+  </div>
+  <fieldset class="coverage-toggles">
+    <legend class="visually-hidden">Coverages to include</legend>
+    <div class="coi-coverage-row">
+      <label class="coi-coverage-check">
+        <input type="checkbox" name="has_general_liability" value="on"
+          {% if coi.compose.has_general_liability %}checked{% endif %}
+          hx-post="{{ coi.compose_reactive_action }}"
+          hx-target="#create-coi-coverage-section"
+          hx-swap="outerHTML"
+          hx-include="#create-coi-generate-form, #create-coi-type-radios"
+          hx-trigger="change">
+        General Liability
+      </label>
+      {% if coi.compose.warn_gl %}
+      <p class="form-notice notice-warning" role="status">General Liability was not extracted for this policy — only enable if adding manually.</p>
+      {% elif coi.compose.hint_gl %}
+      <p class="section-empty">Not extracted for this policy.</p>
+      {% endif %}
+      {% if coi.compose.has_general_liability %}
+      <div class="coi-coverage-nested">
+        <label for="gl-limits-preset">GL Limits
+          <select id="gl-limits-preset" name="gl_limits_preset"
             hx-post="{{ coi.compose_reactive_action }}"
             hx-target="#create-coi-coverage-section"
             hx-swap="outerHTML"
-            hx-include="#create-coi-generate-form"
+            hx-include="#create-coi-generate-form, #create-coi-type-radios"
             hx-trigger="change">
-          General Liability
+            {% for option in coi.compose.gl_preset_options %}
+            <option value="{{ option }}" {% if option == coi.compose.gl_limits_preset %}selected{% endif %}>{{ option }}</option>
+            {% endfor %}
+          </select>
         </label>
-        {% if coi.compose.warn_gl %}
-        <p class="form-notice notice-warning" role="status">General Liability was not extracted for this policy — only enable if adding manually.</p>
-        {% elif coi.compose.hint_gl %}
-        <p class="section-empty">Not extracted for this policy.</p>
-        {% endif %}
-        {% if coi.compose.has_general_liability %}
-        <div class="coi-coverage-nested">
-          <label for="gl-limits-preset">GL Limits
-            <select id="gl-limits-preset" name="gl_limits_preset"
-              hx-post="{{ coi.compose_reactive_action }}"
-              hx-target="#create-coi-coverage-section"
-              hx-swap="outerHTML"
-              hx-include="#create-coi-generate-form"
-              hx-trigger="change">
-              {% for option in coi.compose.gl_preset_options %}
-              <option value="{{ option }}" {% if option == coi.compose.gl_limits_preset %}selected{% endif %}>{{ option }}</option>
-              {% endfor %}
-            </select>
-          </label>
-          {% if coi.compose.gl_custom_fields and coi.compose.gl_limits_preset == 'Custom' %}
-          <fieldset class="gl-custom-fields">
-            <legend>Custom GL limits</legend>
-            <div class="coi-field-grid">
-              {% for field in coi.compose.gl_custom_fields %}
-              <label for="{{ field.name }}">{{ field.label }}
-                <input id="{{ field.name }}" type="text" name="{{ field.name }}" value="{{ field.value }}">
-              </label>
-              {% endfor %}
-            </div>
-          </fieldset>
-          {% elif coi.compose.gl_custom_fields %}
-          {# Keep custom fields in the form so a switch to Custom preserves typed values. #}
-          <div class="visually-hidden" aria-hidden="true">
+        {% if coi.compose.gl_custom_fields and coi.compose.gl_limits_preset == 'Custom' %}
+        <fieldset class="gl-custom-fields">
+          <legend>Custom GL limits</legend>
+          <div class="coi-field-grid">
             {% for field in coi.compose.gl_custom_fields %}
-            <input type="hidden" name="{{ field.name }}" value="{{ field.value }}">
+            <label for="{{ field.name }}">{{ field.label }}
+              <input id="{{ field.name }}" type="text" name="{{ field.name }}" value="{{ field.value }}">
+            </label>
             {% endfor %}
           </div>
-          {% endif %}
+        </fieldset>
+        {% elif coi.compose.gl_custom_fields %}
+        {# Keep custom fields in the form so a switch to Custom preserves typed values. #}
+        <div class="visually-hidden" aria-hidden="true">
+          {% for field in coi.compose.gl_custom_fields %}
+          <input type="hidden" name="{{ field.name }}" value="{{ field.value }}">
+          {% endfor %}
         </div>
         {% endif %}
       </div>
+      {% endif %}
+    </div>
 
-      <div class="coi-coverage-row">
+    <div class="coi-coverage-row">
+      <label class="coi-coverage-check">
+        <input type="checkbox" name="has_auto_liability" value="on"
+          {% if coi.compose.has_auto_liability %}checked{% endif %}
+          hx-post="{{ coi.compose_reactive_action }}"
+          hx-target="#create-coi-coverage-section"
+          hx-swap="outerHTML"
+          hx-include="#create-coi-generate-form, #create-coi-type-radios"
+          hx-trigger="change">
+        Automobile Liability
+      </label>
+      {% if coi.compose.warn_auto %}
+      <p class="form-notice notice-warning" role="status">Automobile Liability was not extracted for this policy — only enable if adding manually.</p>
+      {% elif coi.compose.hint_auto %}
+      <p class="section-empty">Not extracted for this policy.</p>
+      {% endif %}
+      {% if coi.compose.has_auto_liability %}
+      <div class="coi-coverage-nested">
+        <label for="liability-limit">Auto combined-single limit
+          <input id="liability-limit" type="text" name="liability_limit" value="{{ coi.compose.liability_limit }}">
+        </label>
+      </div>
+      {% else %}
+      <input type="hidden" name="liability_limit" value="{{ coi.compose.liability_limit }}">
+      {% endif %}
+    </div>
+
+    <div class="coi-coverage-row{% if coi.compose.cargo_disabled %} is-disabled{% endif %}">
+      <label class="coi-coverage-check {% if coi.compose.cargo_disabled %}is-disabled{% endif %}">
+        <input type="checkbox" name="has_cargo" value="on"
+          {% if coi.compose.has_cargo %}checked{% endif %}
+          {% if coi.compose.cargo_disabled %}disabled{% endif %}
+          hx-post="{{ coi.compose_reactive_action }}"
+          hx-target="#create-coi-coverage-section"
+          hx-swap="outerHTML"
+          hx-include="#create-coi-generate-form, #create-coi-type-radios"
+          hx-trigger="change">
+        Motor Truck Cargo
+      </label>
+      {% if coi.compose.cargo_disabled %}
+      <p class="section-empty">Cargo is disabled for Lienholder certificates (Comp/Coll use that box).</p>
+      <div class="coi-coverage-nested">
+        <label for="comp-deductible">Comp deductible
+          <input id="comp-deductible" type="text" name="comp_deductible" value="{{ coi.compose.comp_deductible }}">
+        </label>
+        <label for="coll-deductible">Collision deductible
+          <input id="coll-deductible" type="text" name="coll_deductible" value="{{ coi.compose.coll_deductible }}">
+        </label>
+      </div>
+      {% else %}
+      {% if coi.compose.warn_cargo %}
+      <p class="form-notice notice-warning" role="status">Motor Truck Cargo was not extracted for this policy — only enable if adding manually.</p>
+      {% elif coi.compose.hint_cargo %}
+      <p class="section-empty">Not extracted for this policy.</p>
+      {% endif %}
+      {% if coi.compose.has_cargo %}
+      <div class="coi-coverage-nested">
+        <label for="cargo-limit">Cargo limit
+          <input id="cargo-limit" type="text" name="cargo_limit" value="{{ coi.compose.cargo_limit }}">
+        </label>
+        <label for="cargo-deductible">Cargo deductible
+          <input id="cargo-deductible" type="text" name="cargo_deductible" value="{{ coi.compose.cargo_deductible }}">
+        </label>
         <label class="coi-coverage-check">
-          <input type="checkbox" name="has_auto_liability" value="on"
-            {% if coi.compose.has_auto_liability %}checked{% endif %}
+          <input type="checkbox" name="has_reefer" value="on"
+            {% if coi.compose.has_reefer %}checked{% endif %}
             hx-post="{{ coi.compose_reactive_action }}"
             hx-target="#create-coi-coverage-section"
             hx-swap="outerHTML"
-            hx-include="#create-coi-generate-form"
+            hx-include="#create-coi-generate-form, #create-coi-type-radios"
             hx-trigger="change">
-          Automobile Liability
+          Reefer Breakdown
         </label>
-        {% if coi.compose.warn_auto %}
-        <p class="form-notice notice-warning" role="status">Automobile Liability was not extracted for this policy — only enable if adding manually.</p>
-        {% elif coi.compose.hint_auto %}
+        {% if coi.compose.warn_reefer %}
+        <p class="form-notice notice-warning" role="status">Reefer Breakdown was not extracted for this policy — only enable if adding manually.</p>
+        {% elif coi.compose.hint_reefer %}
         <p class="section-empty">Not extracted for this policy.</p>
         {% endif %}
-        {% if coi.compose.has_auto_liability %}
-        <div class="coi-coverage-nested">
-          <label for="liability-limit">Auto combined-single limit
-            <input id="liability-limit" type="text" name="liability_limit" value="{{ coi.compose.liability_limit }}">
-          </label>
-        </div>
-        {% else %}
-        <input type="hidden" name="liability_limit" value="{{ coi.compose.liability_limit }}">
-        {% endif %}
-      </div>
-
-      <div class="coi-coverage-row{% if coi.compose.cargo_disabled %} is-disabled{% endif %}">
-        <label class="coi-coverage-check {% if coi.compose.cargo_disabled %}is-disabled{% endif %}">
-          <input type="checkbox" name="has_cargo" value="on"
-            {% if coi.compose.has_cargo %}checked{% endif %}
-            {% if coi.compose.cargo_disabled %}disabled{% endif %}
-            hx-post="{{ coi.compose_reactive_action }}"
-            hx-target="#create-coi-coverage-section"
-            hx-swap="outerHTML"
-            hx-include="#create-coi-generate-form"
-            hx-trigger="change">
-          Motor Truck Cargo
+        {% if coi.compose.has_reefer %}
+        <label for="reefer-limit">Reefer Breakdown limit
+          <input id="reefer-limit" type="text" name="reefer_limit" value="{{ coi.compose.reefer_limit }}">
         </label>
-        {% if coi.compose.cargo_disabled %}
-        <p class="section-empty">Cargo is disabled for Lienholder certificates (Comp/Coll use that box).</p>
-        <div class="coi-coverage-nested">
-          <label for="comp-deductible">Comp deductible
-            <input id="comp-deductible" type="text" name="comp_deductible" value="{{ coi.compose.comp_deductible }}">
-          </label>
-          <label for="coll-deductible">Collision deductible
-            <input id="coll-deductible" type="text" name="coll_deductible" value="{{ coi.compose.coll_deductible }}">
-          </label>
-        </div>
+        <label for="reefer-deductible">Reefer Breakdown deductible
+          <input id="reefer-deductible" type="text" name="reefer_deductible" value="{{ coi.compose.reefer_deductible }}">
+        </label>
         {% else %}
-        {% if coi.compose.warn_cargo %}
-        <p class="form-notice notice-warning" role="status">Motor Truck Cargo was not extracted for this policy — only enable if adding manually.</p>
-        {% elif coi.compose.hint_cargo %}
-        <p class="section-empty">Not extracted for this policy.</p>
-        {% endif %}
-        {% if coi.compose.has_cargo %}
-        <div class="coi-coverage-nested">
-          <label for="cargo-limit">Cargo limit
-            <input id="cargo-limit" type="text" name="cargo_limit" value="{{ coi.compose.cargo_limit }}">
-          </label>
-          <label for="cargo-deductible">Cargo deductible
-            <input id="cargo-deductible" type="text" name="cargo_deductible" value="{{ coi.compose.cargo_deductible }}">
-          </label>
-          <label class="coi-coverage-check">
-            <input type="checkbox" name="has_reefer" value="on"
-              {% if coi.compose.has_reefer %}checked{% endif %}
-              hx-post="{{ coi.compose_reactive_action }}"
-              hx-target="#create-coi-coverage-section"
-              hx-swap="outerHTML"
-              hx-include="#create-coi-generate-form"
-              hx-trigger="change">
-            Reefer Breakdown
-          </label>
-          {% if coi.compose.warn_reefer %}
-          <p class="form-notice notice-warning" role="status">Reefer Breakdown was not extracted for this policy — only enable if adding manually.</p>
-          {% elif coi.compose.hint_reefer %}
-          <p class="section-empty">Not extracted for this policy.</p>
-          {% endif %}
-          {% if coi.compose.has_reefer %}
-          <label for="reefer-limit">Reefer Breakdown limit
-            <input id="reefer-limit" type="text" name="reefer_limit" value="{{ coi.compose.reefer_limit }}">
-          </label>
-          <label for="reefer-deductible">Reefer Breakdown deductible
-            <input id="reefer-deductible" type="text" name="reefer_deductible" value="{{ coi.compose.reefer_deductible }}">
-          </label>
-          {% else %}
-          <input type="hidden" name="reefer_limit" value="{{ coi.compose.reefer_limit }}">
-          <input type="hidden" name="reefer_deductible" value="{{ coi.compose.reefer_deductible }}">
-          {% endif %}
-        </div>
-        {% else %}
-        <input type="hidden" name="cargo_limit" value="{{ coi.compose.cargo_limit }}">
-        <input type="hidden" name="cargo_deductible" value="{{ coi.compose.cargo_deductible }}">
         <input type="hidden" name="reefer_limit" value="{{ coi.compose.reefer_limit }}">
         <input type="hidden" name="reefer_deductible" value="{{ coi.compose.reefer_deductible }}">
         {% endif %}
-        {% endif %}
       </div>
-    </fieldset>
+      {% else %}
+      <input type="hidden" name="cargo_limit" value="{{ coi.compose.cargo_limit }}">
+      <input type="hidden" name="cargo_deductible" value="{{ coi.compose.cargo_deductible }}">
+      <input type="hidden" name="reefer_limit" value="{{ coi.compose.reefer_limit }}">
+      <input type="hidden" name="reefer_deductible" value="{{ coi.compose.reefer_deductible }}">
+      {% endif %}
+      {% endif %}
+    </div>
+  </fieldset>
 
-    {% if coi.compose.show_vehicles %}
-    <fieldset class="vehicle-select">
-      <legend>Vehicles</legend>
-      <p class="section-empty">Required when Certificate type is Lienholder.</p>
-      {% for vehicle in coi.compose.vehicles %}
-      <label>
-        <input type="checkbox" name="vehicle_id" value="{{ vehicle.id }}"
-          {% if vehicle.selected %}checked{% endif %}>
-        {{ vehicle.label }}
-      </label>
-      {% endfor %}
-    </fieldset>
-    {% endif %}
-  </section>
+  {% if coi.compose.show_vehicles %}
+  <fieldset class="vehicle-select">
+    <legend>Vehicles</legend>
+    <p class="section-empty">Required when Certificate type is Lienholder.</p>
+    {% for vehicle in coi.compose.vehicles %}
+    <label>
+      <input type="checkbox" name="vehicle_id" value="{{ vehicle.id }}"
+        {% if vehicle.selected %}checked{% endif %}>
+      {{ vehicle.label }}
+    </label>
+    {% endfor %}
+  </fieldset>
+  {% endif %}
 </section>
 {% endif %}

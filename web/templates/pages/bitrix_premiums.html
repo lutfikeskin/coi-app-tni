@@ -1,12 +1,7 @@
 {% extends "shell/base.html" %}
+{% import "macros/ui.html" as ui %}
 {% block content %}
-<header class="telemetry-heading">
-  <div>
-    <p class="page-kicker">Administration</p>
-    <h1>Bitrix Premiums</h1>
-    <p>Preview Bitrix premium matches, export the current view, confirm-apply auto matches, and run Sync now.</p>
-  </div>
-</header>
+{{ ui.page_header("telemetry-heading", "Administration", "Bitrix Premiums", "Preview Bitrix premium matches, export the current view, confirm-apply auto matches, and run Sync now.") }}
 
 {% include "fragments/bitrix_sync_status.html" %}
 {% include "fragments/bitrix_preview_workspace.html" %}

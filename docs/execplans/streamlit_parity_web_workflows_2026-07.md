@@ -21,7 +21,7 @@ Hard framing decisions, confirmed with the user on 2026-07-16:
 - [x] (2026-07-16) Phase B: COI live preview — debounced HTMX regenerate, sticky Preview & deliver panel, optional PDF.js; short-lived Job/Artifact storage (10 min TTL). COI History list deliberately removed (not needed for Streamlit parity).
 - [x] (2026-07-16) Phase C: Gmail drafts on web (single prepare/confirm, bulk batch, reconcile).
 - [ ] Phase D: Multi-file upload and queue (drag-and-drop, N jobs, queue page, cancel/retry, stage-based progress).
-- [ ] Phase E: Review workbench parity (PDF.js split view, evidence page-jump, confidence badges on editors, flat limits, endorsement, manual entry).
+- [~] Phase E: Review workbench parity — **partial 2026-07-20:** PDF-left/form-right workbench with same-origin PDF iframe + optional vendored PDF.js landed (`process_policies_ux_overhaul.md`). Still open: evidence page-jump, confidence badges on editors, flat-limits editor parity, endorsement, manual entry.
 - [ ] Phase F: Matching and comparison UI (customer match, full update diff, explicit update-vs-create, relationships).
 - [ ] Phase G: Hardening and parity validation.
 
@@ -69,7 +69,7 @@ Hard framing decisions, confirmed with the user on 2026-07-16:
 
 - (2026-07-16) Phases A–C shipped in one session (commit `91cc349`). The COI workflow now has Streamlit parity on the web: single policy search box (customer-first search removed by user decision), editable insured/holder fields with holder-library quick-fill, Comp/Coll deductibles, reactive `coi_type` defaults, coverage "not extracted" warnings, debounced live PDF preview with a sticky deliver panel and optional locally vendored PDF.js, and Gmail single/bulk prepare-confirm-reconcile reusing `COIEmailOperation` idempotency. Short-lived Job/Artifact plumbing (10 min TTL) replaced any COI history concept.
 - (2026-07-16) The same commit added the Playwright E2E scaffold (`tests/e2e/`) with auth, shell/nav, dashboard, database, COI-create, process-policies, admin, and accessibility specs — Phase G groundwork landed early.
-- Remaining phases D–G (multi-file upload/queue, review workbench PDF.js split view, matching/diff UI, hardening) are untouched.
+- Remaining phases D–G were open as of 2026-07-16. **Update 2026-07-20:** Phase E workbench/PDF viewer is partially complete on `htmx-extraction-improvement`; multi-file queue (D), matching/diff UI, and hardening (G) remain open.
 
 ## Context and Orientation
 
@@ -212,7 +212,7 @@ Scope: keyboard/focus/ARIA passes on all new fragments (live regions for preview
 - Assumption to verify: customer recency ordering — confirm which timestamp columns exist on `customers`/`policies` for "20 most recent" (fallback: order by id desc).
 - Preview endpoint load: each debounced regenerate runs pypdf/PyMuPDF server-side (~fast, but verify p95 under concurrent editing; if slow, lengthen debounce or add an explicit "Refresh preview" affordance).
 - PDF.js text-layer search for snippet highlight may miss when the PDF's text extraction differs from pipeline snippets (hyphenation, ligatures); page-jump alone is the guaranteed baseline, highlight is best-effort.
-- Extending `ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS` with flat limits interacts with GL derived-limit rules (`core/policy_limits.py`, `gl_flat_limits.py`)—follow the extraction and FastAPI sections in `docs/CHANGE_IMPACT.md` and run `tests/test_policy_limits_gl.py`.
+- Extending `ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS` with flat limits interacts with GL derived-limit rules (`core/policy_limits.py`, `gl_flat_limits.py`)—follow the extraction and FastAPI sections in `docs/DEVELOPMENT.md` and run `tests/test_policy_limits_gl.py`.
 - Endorsement web save path must reuse the exact Streamlit semantics in `views/process_policies_endorsement.py` / `policy_review`; audit `endorsement_saved`.
 - Job cancel of a running extraction cannot abort the in-flight Gemini call; UI copy must not promise it.
 

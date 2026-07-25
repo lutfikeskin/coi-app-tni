@@ -23,7 +23,9 @@ from core.application.coi_coverage_overrides import (
 from core.application.coi_delivery import COIDeliveryService
 from core.application.coi_query import normalize_holder_names
 from core.application.coi_workflow import (
+    COIGeneratedInterest,
     COIGenerationOptions,
+    COIInterestRecordResult,
     COIWorkflowService,
     safe_bulk_zip_filename,
     safe_coi_pdf_filename,
@@ -175,6 +177,8 @@ class CoiCompositionService:
         request_json: dict[str, object] = {
             "policy_id": int(policy.id),
             "holder_name": str(holder.get("name") or holder_key),
+            "holder": self._holder_snapshot(holder),
+            "holders": [self._holder_snapshot(holder)],
             "coi_type": cleaned_type,
             "desc_font_size": int(desc_font_size),
             "mode": "single",
@@ -305,6 +309,7 @@ class CoiCompositionService:
         request_json: dict[str, object] = {
             "policy_id": int(policy.id),
             "holder_names": [str(h.get("name") or "") for h in eligible_holders],
+            "holders": [self._holder_snapshot(h) for h in eligible_holders],
             "coi_type": cleaned_type,
             "desc_font_size": int(desc_font_size),
             "mode": "bulk",
@@ -805,11 +810,16 @@ class CoiCompositionService:
             request_job = self._visible_coi_job(job_uuid)
             request = dict(request_job.request_json or {}) if request_job else {}
             policy_id = int(request["policy_id"]) if request.get("policy_id") is not None else 0
+        correlation_id = detail.correlation_id if detail else None
+        self.record_generated_interests_for_job(
+            job_uuid,
+            correlation_id=correlation_id,
+        )
         self.delivery.record_coi_audit(
             "coi.downloaded",
             "success",
             policy_id=int(policy_id or 0),
-            correlation_id=detail.correlation_id if detail else None,
+            correlation_id=correlation_id,
             metadata={
                 "source": "web",
                 "job_uuid": job_uuid,
@@ -818,6 +828,105 @@ class CoiCompositionService:
                 "job_type": detail.job_type if detail else None,
             },
         )
+
+    def record_generated_interests_for_job(
+        self,
+        job_uuid: str,
+        *,
+        holder_names: list[str] | tuple[str, ...] | None = None,
+        correlation_id: str | None = None,
+    ) -> list[COIInterestRecordResult]:
+        """Persist generated COI holders after download or successful Gmail draft delivery."""
+        interests = self._generated_interests_for_job(
+            job_uuid,
+            holder_names=holder_names,
+        )
+        results: list[COIInterestRecordResult] = []
+        for interest in interests:
+            results.append(
+                self.workflow.record_generated_interest(
+                    interest,
+                    correlation_id=correlation_id,
+                )
+            )
+        return results
+
+    def _holder_snapshot(self, holder: dict) -> dict[str, str]:
+        return {
+            "name": str(holder.get("name") or ""),
+            "address": str(holder.get("address") or ""),
+            "city": str(holder.get("city") or ""),
+            "state": str(holder.get("state") or ""),
+            "zip": str(holder.get("zip") or ""),
+        }
+
+    def _generated_interests_for_job(
+        self,
+        job_uuid: str,
+        *,
+        holder_names: list[str] | tuple[str, ...] | None = None,
+    ) -> list[COIGeneratedInterest]:
+        job = self._visible_coi_job(job_uuid)
+        if job is None:
+            raise ResourceNotFoundError("COI generation job was not found.")
+        request = dict(job.request_json or {})
+        summary = dict(job.result_summary_json or {})
+        policy_id_raw = request.get("policy_id")
+        if policy_id_raw is None:
+            return []
+        policy_id = int(policy_id_raw)
+        coi_type = str(summary.get("coi_type") or request.get("coi_type") or DEFAULT_COI_TYPE)
+
+        snapshots_by_name: dict[str, dict[str, str]] = {}
+        holders_raw = request.get("holders") or summary.get("holders") or ()
+        if isinstance(holders_raw, dict):
+            holders_raw = (holders_raw,)
+        for raw in holders_raw:
+            if not isinstance(raw, dict):
+                continue
+            snap = self._holder_snapshot(raw)
+            name = snap["name"].strip()
+            if name:
+                snapshots_by_name[name] = snap
+        single = request.get("holder")
+        if isinstance(single, dict):
+            snap = self._holder_snapshot(single)
+            name = snap["name"].strip()
+            if name:
+                snapshots_by_name[name] = snap
+
+        if holder_names is not None:
+            names = [str(n).strip() for n in holder_names if str(n).strip()]
+        else:
+            names_raw = summary.get("holder_names") or request.get("holder_names") or ()
+            if isinstance(names_raw, str):
+                names = [names_raw.strip()] if names_raw.strip() else []
+            else:
+                names = [str(item).strip() for item in names_raw if str(item).strip()]
+            if not names and request.get("holder_name"):
+                names = [str(request.get("holder_name")).strip()]
+
+        library = load_coi_holders(self.holders_path)
+        interests: list[COIGeneratedInterest] = []
+        for name in names:
+            snap = snapshots_by_name.get(name)
+            if snap is None:
+                record = library.get(name) or {}
+                snap = self._holder_snapshot({"name": name, **record})
+            if not snap["name"]:
+                continue
+            interests.append(
+                COIGeneratedInterest(
+                    policy_id=policy_id,
+                    holder_name=snap["name"],
+                    address=snap["address"],
+                    city=snap["city"],
+                    state=snap["state"],
+                    zip_code=snap["zip"],
+                    interest_type=coi_type,
+                )
+            )
+        return interests
 
     def _create_and_run_job(
         self,

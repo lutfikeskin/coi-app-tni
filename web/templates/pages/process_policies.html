@@ -1,14 +1,14 @@
 {% extends "shell/base.html" %}
 {% block content %}
-<header class="telemetry-heading">
+<header class="process-page-heading">
   <div>
     <p class="page-kicker">Policies</p>
     <h1>Process Policies</h1>
-    <p>Review durable ExtractionRun history from the shared extraction lifecycle.</p>
+    <p>Upload policy PDFs, extract their details, then save immediately or review each document first.</p>
   </div>
+  <a class="process-manual-link" href="/policies/process/manual">Enter a policy manually</a>
 </header>
 
-<p class="section-empty" role="note">{{ runs.migration_note }} <a href="/policies/process/manual">Manual policy entry</a> is available when a PDF cannot be uploaded.</p>
 {% if request.query_params.get('discarded') == '1' %}
 <p class="form-notice" role="status">Review discarded without saving.</p>
 {% endif %}
@@ -18,11 +18,14 @@
 {% if request.query_params.get('uploaded') %}
 <p class="form-notice" role="status">
   {{ request.query_params.get('uploaded') }} PDF(s) queued for extraction.
-  {% if request.query_params.get('upload_errors') %}{{ request.query_params.get('upload_errors') }} file(s) were rejected — see Recent uploads.{% endif %}
+  {% if request.query_params.get('upload_errors') %}{{ request.query_params.get('upload_errors') }} file(s) were rejected. The accepted files are shown below.{% endif %}
 </p>
 {% endif %}
 
 {% include "fragments/process_policies_upload.html" %}
 {% include "fragments/process_policies_queue.html" %}
-{% include "fragments/process_policies_run_list.html" %}
+<details class="process-extraction-history">
+  <summary>Extraction history</summary>
+  {% include "fragments/process_policies_run_list.html" %}
+</details>
 {% endblock %}

@@ -1,65 +1,50 @@
-<section
-  id="process-policies-queue"
-  class="record-section"
-  aria-live="polite"
-  {% if queue.poll %}hx-get="{{ queue.status_href }}" hx-trigger="load delay:2s" hx-swap="outerHTML"{% endif %}
->
-  <div class="section-heading">
+<section id="process-policies-queue" class="process-queue" aria-live="polite">
+  <div class="section-heading process-queue-heading">
     <div>
-      <p class="page-kicker">Durable uploads</p>
-      <h2>Recent uploads</h2>
+      <p class="page-kicker">Step 2</p>
+      <h2>Extraction queue</h2>
     </div>
+    {% if queue.active_rows %}<span>{{ queue.active_rows|length }} active</span>{% endif %}
   </div>
-  {% if queue.rows %}
-  <div class="audit-table-wrap">
-    <table class="audit-table">
-      <thead>
-        <tr>
-          <th scope="col">Filename</th>
-          <th scope="col">Status</th>
-          <th scope="col">Attempts</th>
-          <th scope="col">Queued</th>
-          <th scope="col">Actions</th>
-        </tr>
-      </thead>
-      <tbody>
-      {% for row in queue.rows %}
-        <tr>
-          <td data-label="Filename">
-            <a href="{{ row.job_href }}">{{ row.filename }}</a>
-            {% if row.error_message %}<small class="inline-error">{{ row.error_message }}</small>{% endif %}
-          </td>
-          <td data-label="Status"><span class="status-badge">{{ row.status_label }}</span></td>
-          <td data-label="Attempts">{{ row.attempt_count }}</td>
-          <td data-label="Queued">{{ row.created_at }}</td>
-          <td data-label="Actions">
-            {% if row.review_href %}
-            <a class="row-action" href="{{ row.review_href }}">Review</a>
-            {% endif %}
-            {% if row.can_cancel %}
-            <form method="post" action="{{ row.cancel_href }}" hx-post="{{ row.cancel_href }}" hx-target="#process-policies-queue" hx-swap="outerHTML">
-              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-              <button type="submit" class="row-action">Cancel</button>
-            </form>
-            {% endif %}
-            {% if row.can_retry %}
-            <form method="post" action="{{ row.retry_href }}">
-              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-              <input type="hidden" name="idempotency_key" value="{{ row.retry_idempotency_key }}">
-              <button type="submit" class="row-action">Retry</button>
-            </form>
-            {% endif %}
-          </td>
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table>
+
+  {% include "fragments/process_policies_queue_inflight.html" %}
+  {% include "fragments/process_policies_queue_decisions.html" %}
+
+  {% if not queue.inflight_rows and not queue.decision_rows and not queue.recent_rows %}
+  <div class="process-queue-empty">
+    <span aria-hidden="true">PDF</span>
+    <div><h3>No documents queued</h3><p>Uploaded PDFs will appear here while they are extracted.</p></div>
   </div>
-  <p class="section-empty">Cancelling a running extraction is cooperative: the worker checks between steps and cannot interrupt an in-flight Gemini call.</p>
-  {% else %}
-  <div class="audit-empty">
-    <h2>No uploads yet</h2>
-    <p>PDFs uploaded above appear here with live status while they extract.</p>
-  </div>
+  {% elif not queue.inflight_rows and not queue.decision_rows and queue.recent_rows %}
+  <p class="process-queue-clear" role="status">All documents are handled. Upload more PDFs when you are ready.</p>
+  {% endif %}
+
+  {% if queue.recent_rows %}
+  <details class="process-recent-activity">
+    <summary>Recent activity <span>{{ queue.recent_rows|length }}</span></summary>
+    <div class="policy-table-wrap process-queue-table-wrap">
+      <table class="policy-table process-queue-table">
+        <caption class="visually-hidden">Recently completed extractions</caption>
+        <thead>
+          <tr>
+            <th scope="col">Document</th>
+            <th scope="col">Completed</th>
+            <th scope="col">Status</th>
+            <th scope="col"><span class="visually-hidden">Open</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in queue.recent_rows %}
+          <tr>
+            <td data-label="Document"><a href="{{ row.job_href }}">{{ row.filename }}</a></td>
+            <td data-label="Completed">{{ row.created_at }}</td>
+            <td data-label="Status"><span class="status-badge">{{ row.status_label }}</span></td>
+            <td><a class="row-action" href="{{ row.job_href }}">Open</a></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </details>
   {% endif %}
 </section>

@@ -2,28 +2,31 @@
 
 Agent context for Claude. **Production branch:** `main`. **Active frontend-migration branch:** `feat/htmx-jinja-migration`.
 
-This file contains the rules that must be visible before making changes. Detailed architecture, change-impact guidance, and commands live under [`docs/`](docs/README.md).
+This file contains the rules that must be visible before making changes. Detailed architecture and domain guidance live under [`docs/`](docs/README.md).
 
 ## Repository and branch safety
 
 - `main` is the canonical production line and continues to deploy the Streamlit + SQLite application.
-- Build FastAPI/Jinja/HTMX on `feat/htmx-jinja-migration`; do not push unfinished migration work to `main`, repoint production, or merge retired branches `feat/htmx-parity`, `codex/htmx-ui-polish`, or `coi-app-tni-htmx`.
-- Hosted migration previews require a separate staging service and hostname. Cut over one approved workflow at a time per [`docs/FRONTEND_STRATEGY.md`](docs/FRONTEND_STRATEGY.md).
+- Build FastAPI/Jinja/HTMX on `feat/htmx-jinja-migration` (canonical migration line). Reviewed child branches (for example `htmx-extraction-improvement`) may land focused work and must merge back into that line; do not push unfinished migration work to `main`, repoint production, or merge retired branches `feat/htmx-parity`, `codex/htmx-ui-polish`, or `coi-app-tni-htmx`.
+- Hosted migration previews require a separate staging service and hostname. Cut over one approved workflow at a time per [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+- Never commit credential-shaped filenames or path-pointer files at the repo root (including Gemini-key-named artifacts); use env vars or ignored `.streamlit/secrets.toml` only.
 - Production-safe fixes for this internal COI app land here. Larger product work starts in the main `InsuranceProject` repository and is ported selectively.
 - Sample policy PDFs are not committed. Use local PDFs or golden fixtures under `tests/`; `assets/` is for static application files.
 
-## Read before changing
+## Using project documentation
+
+Documentation records architectural intent, decisions, and operational context. For implementation details, verify current runtime behavior, configuration, code, migrations, and tests before relying on prose. Consult only the task-relevant document from [`docs/README.md`](docs/README.md); do not treat file lists or plans as instructions to modify every named component. Use code and reference inspection to determine actual change impact before editing.
 
 | If touching | Read |
 |---|---|
 | Repository navigation or active plans | [`docs/README.md`](docs/README.md) |
-| Likely downstream files and focused tests | [`docs/CHANGE_IMPACT.md`](docs/CHANGE_IMPACT.md) |
-| Test selection and runtime smoke checks | [`docs/TESTING.md`](docs/TESTING.md) |
+| System boundaries, runtime composition, migration architecture | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) |
+| Current state, sequencing, gates, deferred work | [`docs/ROADMAP.md`](docs/ROADMAP.md) |
+| Focused tests, local runs, closure gates | [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) |
 | Extraction, prompts, canonicalization, cache, accuracy | [`docs/EXTRACTION.md`](docs/EXTRACTION.md) |
-| ORM, persistence, audit, provenance, backfills | [`docs/DATABASE.md`](docs/DATABASE.md), [`docs/POSTGRES.md`](docs/POSTGRES.md) |
-| FastAPI/Jinja/HTMX presentation | [`docs/WEB_ARCHITECTURE.md`](docs/WEB_ARCHITECTURE.md), [`docs/FRONTEND_STRATEGY.md`](docs/FRONTEND_STRATEGY.md) |
+| ORM, persistence, audit, provenance, backfills | [`docs/DATABASE.md`](docs/DATABASE.md) |
 | Authentication, authorization, CSRF, secrets | [`docs/SECURITY.md`](docs/SECURITY.md) |
-| Workers, artifacts, deployment, rollback | [`docs/RUNBOOK_WEB.md`](docs/RUNBOOK_WEB.md) |
+| Workers, artifacts, deployment, rollback | [`docs/OPERATIONS.md`](docs/OPERATIONS.md) |
 | Complex features or significant refactors | [`.agent/PLANS.md`](.agent/PLANS.md), [`docs/execplans/README.md`](docs/execplans/README.md) |
 
 ## Non-negotiable rules
@@ -68,7 +71,7 @@ This file contains the rules that must be visible before making changes. Detaile
 Before merging or closing work:
 
 1. Run the deterministic suite: `pytest tests/ -v --ignore=tests/test_accuracy.py`.
-2. Run focused tests for every affected subsystem using [`docs/TESTING.md`](docs/TESTING.md) and [`docs/CHANGE_IMPACT.md`](docs/CHANGE_IMPACT.md).
+2. Run focused tests for every affected subsystem using [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
 3. Exercise the relevant Streamlit or FastAPI/HTMX workflow when presentation, wiring, or runtime behavior changes.
 4. If extraction behavior changes, run `pytest tests/test_accuracy.py -v` with `GEMINI_API_KEY` and record the pass count; use `ACCURACY_FORCE_REFRESH=1` only when deliberately re-baselining.
 5. Update authoritative documentation when behavior, schemas, operations, or durable contracts change.

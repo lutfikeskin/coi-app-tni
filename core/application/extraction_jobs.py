@@ -672,6 +672,7 @@ class ExtractionJobService:
         policy_overrides: Mapping[str, object] | None = None,
         collection_overrides: ReviewCollectionOverrides | None = None,
         duplicate_action: str | None = None,
+        confirm_existing_update: bool = False,
         confirm_customer_id: int | None = None,
         deny_customer_match: bool = False,
         commercial_owner_name: str = "",
@@ -795,6 +796,23 @@ class ExtractionJobService:
                     FieldError(
                         "duplicate_action",
                         "Create as new is blocked while the policy number matches an existing record.",
+                    ),
+                ),
+            )
+
+        is_changed_existing_update = bool(
+            preview.has_existing_policy
+            and preview.diff_preview is not None
+            and preview.diff_preview.get("is_changed")
+            and (action or "update_existing") == "update_existing"
+        )
+        if is_changed_existing_update and not confirm_existing_update:
+            raise ApplicationValidationError(
+                "Review the differences and confirm the existing-policy update before saving.",
+                field_errors=(
+                    FieldError(
+                        "confirm_existing_update",
+                        "Required before an existing policy can be updated.",
                     ),
                 ),
             )

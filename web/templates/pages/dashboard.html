@@ -1,9 +1,9 @@
 {% extends "shell/base.html" %}
+{% import "macros/ui.html" as ui %}
 {% block content %}
-<header class="dashboard-heading">
-  <div><p class="page-kicker">Portfolio health</p><h1>Dashboard</h1><p>Review urgent expirations, portfolio composition, and recently updated policies.</p></div>
+{% call ui.page_header("dashboard-heading", "Portfolio health", "Dashboard", "Review urgent expirations, portfolio composition, and recently updated policies.") %}
   <p class="refresh-label">Refreshed {{ dashboard.refreshed_label }}</p>
-</header>
+{% endcall %}
 
 <dl class="metric-grid" aria-label="Portfolio summary">
   <div><dt>Total policies</dt><dd>{{ dashboard.total_policies }}</dd><a href="/database/policies">Browse all policies</a></div>

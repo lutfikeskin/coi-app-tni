@@ -1,7 +1,19 @@
 <section id="policy-history" class="policy-history" aria-labelledby="policy-history-heading">
   <div class="section-heading">
     <div><p class="page-kicker">Change record</p><h2 id="policy-history-heading">Policy history</h2></div>
-    <span>{{ history.total_items }}</span>
+    <div class="history-heading-meta">
+      <div class="history-view-toggle" role="group" aria-label="History value format">
+        <label class="history-view-option">
+          <input type="radio" name="history-view" value="minimal" data-history-view-control checked>
+          Minimal
+        </label>
+        <label class="history-view-option">
+          <input type="radio" name="history-view" value="raw" data-history-view-control>
+          Raw JSON
+        </label>
+      </div>
+      <span>{{ history.total_items }}</span>
+    </div>
   </div>
   {% if history.entries %}
   <ol class="history-list">
@@ -16,29 +28,11 @@
       {% if entry.changes %}
       <details>
         <summary>{{ entry.details_label }}</summary>
-        <div class="history-changes" role="table" aria-label="Premium field changes">
-          <div class="history-change history-change-heading" role="row">
-            <strong role="columnheader">Field</strong><strong role="columnheader">Before</strong><strong role="columnheader">After</strong>
-          </div>
-          {% for change in entry.changes %}
-          <div class="history-change" role="row">
-            <strong role="cell">{{ change.field }}</strong><span role="cell">{{ change.old_value }}</span><span role="cell">{{ change.new_value }}</span>
-          </div>
-          {% endfor %}
-        </div>
+        {% include "fragments/policy_history_changes.html" %}
       </details>
       {% endif %}
       {% elif entry.changes %}
-      <div class="history-changes" role="table" aria-label="Changed fields">
-        <div class="history-change history-change-heading" role="row">
-          <strong role="columnheader">Field</strong><strong role="columnheader">Before</strong><strong role="columnheader">After</strong>
-        </div>
-        {% for change in entry.changes %}
-        <div class="history-change" role="row">
-          <strong role="cell">{{ change.field }}</strong><span role="cell">{{ change.old_value }}</span><span role="cell">{{ change.new_value }}</span>
-        </div>
-        {% endfor %}
-      </div>
+      {% include "fragments/policy_history_changes.html" %}
       {% else %}
       <p>No field-level changes were recorded.</p>
       {% endif %}

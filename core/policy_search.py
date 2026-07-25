@@ -115,7 +115,10 @@ def resolve_active_policy(
             )
         return ActivePolicyResult(
             policy=None,
-            error="No policies match this search. Try a policy number or insured name.",
+            error=(
+                "No policies match this search. Try a policy number, insured name, VIN, "
+                "or Additional Interest."
+            ),
         )
 
     return ActivePolicyResult(

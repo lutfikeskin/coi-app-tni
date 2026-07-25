@@ -6,7 +6,10 @@ from dataclasses import dataclass
 from uuid import uuid4
 from urllib.parse import urlencode
 
-from core.application.coi_composition import MAX_BULK_HOLDERS
+from core.application.coi_composition import (
+    COI_GENERATE_BULK_ZIP_JOB_TYPE,
+    MAX_BULK_HOLDERS,
+)
 from core.application.coi_coverage_overrides import WEB_GL_LIMITS_OPTIONS
 from core.application.coi_gmail_drafts import CoiBulkDraftState, CoiSingleDraftState
 from core.application.dto.coi import (
@@ -185,10 +188,42 @@ class CreateCoiView:
     mode_single_href: str
     mode_bulk_href: str
     clear_policy_href: str
-    reset_overlays_href: str
+    clear_holders_href: str
     add_holder_action: str
     compose_reactive_action: str
     coi_type: str
+    generated_job_uuid: str = ""
+    generation_success: str = ""
+    generation_error: str = ""
+    download_href: str = ""
+    download_label: str = ""
+    auto_download_href: str = ""
+    can_draft_email: bool = False
+    draft_email_action: str = ""
+    draft_email_label: str = "Draft email"
+    draft_email_disabled_reason: str = ""
+    draft_recipient: str = ""
+    draft_status_message: str = ""
+    draft_provider_url: str = ""
+
+
+@dataclass(frozen=True)
+class CreateCoiGenerationResultView:
+    """Post-generate download/draft affordances for the Create COI page."""
+
+    generated_job_uuid: str = ""
+    generation_success: str = ""
+    generation_error: str = ""
+    download_href: str = ""
+    download_label: str = ""
+    auto_download_href: str = ""
+    can_draft_email: bool = False
+    draft_email_action: str = ""
+    draft_email_label: str = "Draft email"
+    draft_email_disabled_reason: str = "Generate a certificate first, then draft an email."
+    draft_recipient: str = ""
+    draft_status_message: str = ""
+    draft_provider_url: str = ""
 
 
 @dataclass(frozen=True)
@@ -411,6 +446,10 @@ def _page_query(
     holders: tuple[str, ...] | list[str] | None,
     mode: str,
     query: str = "",
+    job_uuid: str = "",
+    download: bool = False,
+    draft: bool = False,
+    draft_error: str = "",
 ) -> str:
     params: list[tuple[str, str]] = []
     if policy_id is not None:
@@ -423,6 +462,15 @@ def _page_query(
         params.append(("mode", mode))
     if query:
         params.append(("query", query))
+    if job_uuid:
+        params.append(("job", str(job_uuid).strip()))
+    if download:
+        params.append(("download", "1"))
+    if draft:
+        params.append(("draft", "1"))
+    cleaned_error = (draft_error or "").strip()
+    if cleaned_error:
+        params.append(("draft_error", cleaned_error))
     return urlencode(params)
 
 
@@ -477,6 +525,19 @@ def present_create_coi(
     *,
     notice: str = "",
     coi_type: str | None = None,
+    generated_job_uuid: str = "",
+    generation_success: str = "",
+    generation_error: str = "",
+    download_href: str = "",
+    download_label: str = "",
+    auto_download_href: str = "",
+    can_draft_email: bool = False,
+    draft_email_action: str = "",
+    draft_email_label: str = "Draft email",
+    draft_email_disabled_reason: str = "",
+    draft_recipient: str = "",
+    draft_status_message: str = "",
+    draft_provider_url: str = "",
 ) -> CreateCoiView:
     policy_view = None
     if page.policy is not None:
@@ -548,11 +609,6 @@ def present_create_coi(
     if page.compose is not None and policy_view is not None and policy_view.eligible:
         compose_view = _present_compose(page.compose, coi_type=selected_coi_type)
 
-    page_query = _page_query(
-        policy_id=base_policy_id,
-        holders=selected_names,
-        mode=mode,
-    )
     return CreateCoiView(
         mode=mode,
         search_query=page.search_query or "",
@@ -605,10 +661,98 @@ def present_create_coi(
             mode=mode,
             query="",
         ),
-        reset_overlays_href=f"/coi/create?{page_query}" if page_query else "/coi/create",
+        clear_holders_href=create_coi_redirect_url(
+            policy_id=base_policy_id,
+            holders=(),
+            mode=mode,
+        ),
         add_holder_action="/coi/create/holders",
         compose_reactive_action="/coi/create/compose-defaults",
         coi_type=selected_coi_type,
+        generated_job_uuid=generated_job_uuid,
+        generation_success=generation_success,
+        generation_error=generation_error,
+        download_href=download_href,
+        download_label=download_label,
+        auto_download_href=auto_download_href,
+        can_draft_email=can_draft_email,
+        draft_email_action=draft_email_action,
+        draft_email_label=draft_email_label,
+        draft_email_disabled_reason=draft_email_disabled_reason,
+        draft_recipient=draft_recipient,
+        draft_status_message=draft_status_message,
+        draft_provider_url=draft_provider_url,
+    )
+
+
+def present_create_coi_generation_result(
+    detail: CoiCompositionJobRead | None,
+    gmail_view: CoiJobGmailView | None,
+    *,
+    auto_download: bool = False,
+    draft_notice: bool = False,
+    draft_error: str = "",
+) -> CreateCoiGenerationResultView:
+    """Format download/draft notices for a succeeded Create COI job on the create page."""
+    empty = CreateCoiGenerationResultView()
+    if detail is None or detail.status != "succeeded" or not detail.artifact_ready:
+        if (draft_error or "").strip():
+            return CreateCoiGenerationResultView(generation_error=(draft_error or "").strip())
+        return empty
+
+    is_bulk = detail.job_type == COI_GENERATE_BULK_ZIP_JOB_TYPE
+
+    download_href = f"/coi/create/jobs/{detail.job_uuid}/artifact"
+    download_label = "Download ZIP" if is_bulk else "Download PDF"
+    success = "Certificate package generated." if is_bulk else "Certificate generated."
+    error = (draft_error or "").strip()
+    if not error and draft_notice and gmail_view and gmail_view.single and gmail_view.single.current:
+        current = gmail_view.single.current
+        if current.status == "succeeded":
+            success = "Gmail draft created."
+        elif current.error_message:
+            error = current.error_message
+            success = ""
+
+    if error:
+        success = ""
+
+    can_draft = bool(
+        not is_bulk
+        and gmail_view is not None
+        and gmail_view.connected
+        and gmail_view.single
+        and gmail_view.single.show_create_form
+    )
+    disabled_reason = ""
+    if is_bulk:
+        disabled_reason = "Bulk Gmail drafts are not available from this page yet."
+    elif gmail_view is None or not gmail_view.connected:
+        disabled_reason = "Connect Gmail above to draft an email."
+    elif not (gmail_view.single and gmail_view.single.show_create_form):
+        disabled_reason = "Generate a certificate first, then draft an email."
+
+    draft_status = ""
+    draft_url = ""
+    if gmail_view and gmail_view.single and gmail_view.single.current:
+        draft_status = gmail_view.single.current.status_label
+        draft_url = gmail_view.single.current.provider_url
+
+    return CreateCoiGenerationResultView(
+        generated_job_uuid=detail.job_uuid,
+        generation_success=success,
+        generation_error=error,
+        download_href=download_href,
+        download_label=download_label,
+        auto_download_href=download_href if auto_download and not error else "",
+        can_draft_email=can_draft,
+        draft_email_action=f"/coi/create/jobs/{detail.job_uuid}/gmail-draft",
+        draft_email_label="Draft email",
+        draft_email_disabled_reason=disabled_reason,
+        draft_recipient=(gmail_view.single.default_recipient if gmail_view and gmail_view.single else "")
+        or "",
+        draft_status_message=draft_status,
+        draft_provider_url=draft_url,
     )
 
 
@@ -749,9 +893,21 @@ def create_coi_redirect_url(
     holder: str | None = None,
     holders: tuple[str, ...] | list[str] | None = None,
     mode: str = "single",
+    job_uuid: str = "",
+    download: bool = False,
+    draft: bool = False,
+    draft_error: str = "",
 ) -> str:
     names = list(holders or ())
     if holder:
         names.append(holder)
-    query = _page_query(policy_id=policy_id, holders=names, mode=mode)
+    query = _page_query(
+        policy_id=policy_id,
+        holders=names,
+        mode=mode,
+        job_uuid=job_uuid,
+        download=download,
+        draft=draft,
+        draft_error=draft_error,
+    )
     return f"/coi/create?{query}" if query else "/coi/create"

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import copy
 import json
+import re
+from datetime import date, datetime
 from typing import Any, Mapping
 
 from core.application.dto.extraction_review import (
@@ -442,6 +444,34 @@ def _raw_policy_value(policy: Mapping[str, Any], key: str) -> str:
     return str(value).strip()
 
 
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _html_date_field(value: Any) -> tuple[str, str]:
+    """Normalize extracted dates for HTML date inputs.
+
+    Browsers only populate ``<input type="date">`` when the value is YYYY-MM-DD.
+    Extraction often returns MM/DD/YYYY (as printed on the PDF); without
+    normalization the control renders blank even though the field has data.
+    Unparseable printed strings fall back to ``type=text`` so the value stays visible.
+    """
+    if isinstance(value, datetime):
+        return (value.date().isoformat(), "date")
+    if isinstance(value, date):
+        return (value.isoformat(), "date")
+    raw = "" if value is None else str(value).strip()
+    if not raw:
+        return ("", "date")
+    if _ISO_DATE_RE.fullmatch(raw):
+        return (raw, "date")
+    for pattern in ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y"):
+        try:
+            return (datetime.strptime(raw, pattern).date().isoformat(), "date")
+        except ValueError:
+            continue
+    return (raw, "text")
+
+
 def _field_confidence_level(key: str, data: Mapping[str, Any], policy: Mapping[str, Any]) -> str | None:
     """Return "high"/"medium"/"low", or None ("not scored")."""
     for source in (
@@ -506,13 +536,20 @@ def _editable_policy_fields(
         if only_low and confidence != "low":
             continue
         page, snippet = _field_evidence_entry(key, data)
-        extracted_value = _raw_policy_value(original_policy, key)
-        current_value = _raw_policy_value(policy, key)
+        extracted_raw = _raw_policy_value(original_policy, key)
+        current_raw = _raw_policy_value(policy, key)
+        if input_type == "date":
+            current_value, field_input_type = _html_date_field(current_raw)
+            extracted_value, _ = _html_date_field(extracted_raw)
+        else:
+            current_value = current_raw
+            extracted_value = extracted_raw
+            field_input_type = input_type
         rows.append(
             ExtractionReviewEditableField(
                 name=key,
                 label=label,
-                input_type=input_type,
+                input_type=field_input_type,
                 value=current_value,
                 error=str(errors.get(key) or ""),
                 confidence=confidence,

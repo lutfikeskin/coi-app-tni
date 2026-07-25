@@ -10,9 +10,11 @@
 | Status | Approved |
 | Backend sources | `views/process_policies*.py`, `views/process_policy_limit_fields.py`, `core/application/policy_review.py`, `core/application/extraction_runs.py`, `web/routes/process_policies.py` |
 
-> **Progress note (2026-07-15):** Wave 3 Increments 1–7 landed ExtractionRun history, secure one-PDF upload / durable `extraction.process_pdf` jobs, review with scalar/collection editors, Confirm & Save / Discard, and owner-scoped durable review drafts (refresh survival). Relationships/endorsement, PDF.js, and multi-file batch are not migrated; status remains Approved (not Implemented).
+> **Progress note (2026-07-15):** Wave 3 Increments 1–7 landed ExtractionRun history, secure one-PDF upload / durable `extraction.process_pdf` jobs, review with scalar/collection editors, Confirm & Save / Discard, and owner-scoped durable review drafts (refresh survival). Relationships/endorsement and multi-file batch are not migrated; status remains Approved (not Implemented).
 >
 > **UX remediation note (2026-07-17):** Failed-job status now prioritizes safe failure guidance, derives retry availability from the source artifact, and offers replay-safe retry actions for native and HTMX requests. The upload form exposes only canonical policy-type routing choices with Commercial Auto as the Streamlit-parity default. Live tester-document memorandum reproduction remains blocked; deterministic memorandum routing tests remain green.
+>
+> **UX overhaul note (2026-07-20):** Process Policies presentation now uses a focused upload surface, actionable-vs-settled queue rails, a shared completion fragment, and a PDF-left / form-right review workbench with same-origin PDF iframe embedding. See FC-03 and `docs/execplans/process_policies_ux_overhaul.md`.
 
 ## Goal and boundaries
 

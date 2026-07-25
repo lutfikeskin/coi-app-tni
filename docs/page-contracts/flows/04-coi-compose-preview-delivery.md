@@ -10,7 +10,9 @@
 | Status | Approved |
 | Backend sources | `views/create_coi.py`, `views/coi/bulk_ui.py`, `views/coi/holder_ui.py`, `views/coi/preview_ui.py`, `views/coi/coi_draft_flow.py`, `core/application/coi_query.py`, `core/application/coi_composition.py`, `web/routes/coi.py` |
 
-> **Progress note (2026-07-16):** Wave 4 Increment 4 progressed coverage toggles, GL $1M/$2M presets, and operations description via shared `coi_coverage_overrides` before validate/generate. Lienholder vehicles and Gmail delivery remain Streamlit; status remains Approved (not Implemented).
+> **Progress note (2026-07-16):** Wave 4 Increment 4 progressed coverage toggles, GL $1M/$2M presets, and operations description via shared `coi_coverage_overrides` before validate/generate. Status remains Approved (not Implemented) pending cutover evidence.
+>
+> **Progress note (2026-07-20):** Lienholder vehicles, live preview/download, and Gmail single/bulk prepare-confirm-reconcile are live on `/coi/create` (including post-generation actions on the compose page). Do not treat Gmail delivery as Streamlit-only.
 
 ## Goal and boundaries
 

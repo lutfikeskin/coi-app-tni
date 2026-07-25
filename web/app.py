@@ -6,8 +6,10 @@ import os
 from contextlib import asynccontextmanager
 from dataclasses import replace
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.responses import Response
 
 from core.application.artifact_storage import InMemoryArtifactStore
 from core.application.artifact_storage_fs import FileSystemArtifactStore
@@ -105,6 +107,17 @@ async def lifespan(app: FastAPI):
     app.state.runtime.engine.dispose()
 
 
+class _StaticAssetRevalidateMiddleware(BaseHTTPMiddleware):
+    """Force browsers to revalidate CSS/JS so local UI edits are not stuck behind heuristic cache."""
+
+    async def dispatch(self, request: Request, call_next) -> Response:
+        response = await call_next(request)
+        path = request.url.path
+        if path.startswith("/static/css/") or path.startswith("/static/js/"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 def create_app(
     settings: WebSettings | None = None,
     *,
@@ -122,6 +135,7 @@ def create_app(
     app.state.bitrix_preview_store = BitrixPreviewStore()
     install_security_middleware(app, web_settings)
     install_error_handlers(app)
+    app.add_middleware(_StaticAssetRevalidateMiddleware)
     app.mount("/static", StaticFiles(directory="web/static"), name="static")
     app.include_router(audit_router)
     app.include_router(auth_router)

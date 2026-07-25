@@ -1,15 +1,15 @@
-<section id="process-policies-upload" class="record-section" aria-labelledby="process-upload-heading">
+<section id="process-policies-upload" class="process-upload" aria-labelledby="process-upload-heading">
   <div class="section-heading">
     <div>
-      <p class="page-kicker">Secure upload</p>
-      <h2 id="process-upload-heading">Extract PDFs</h2>
+      <p class="page-kicker">Step 1</p>
+      <h2 id="process-upload-heading">Upload policy documents</h2>
     </div>
-    <span>{{ runs.upload.max_bytes_label }} max, up to {{ runs.upload.max_files }} files</span>
+    <span class="process-upload-limit">Up to {{ runs.upload.max_files }} PDFs · {{ runs.upload.max_bytes_label }} each</span>
   </div>
-  <p class="section-empty">{{ runs.upload.note }}</p>
+  {% if not runs.upload.enabled %}<p class="form-notice notice-warning">{{ runs.upload.note }}</p>{% endif %}
   {% if runs.upload.enabled %}
   <form
-    class="interest-editor"
+    class="process-upload-form"
     method="post"
     action="/policies/process/uploads"
     enctype="multipart/form-data"
@@ -17,15 +17,18 @@
     data-upload-form
     data-upload-max-files="{{ runs.upload.max_files }}"
     data-upload-max-bytes="{{ runs.upload.max_bytes }}"
+    data-extraction-loading
   >
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="idempotency_key" value="{{ runs.upload.idempotency_key }}">
-    <label>
-      PDF documents
+    <div class="process-upload-files">
+      <label class="process-field-label" for="process-policy-files">PDF documents</label>
       <div class="upload-dropzone" data-upload-dropzone tabindex="0" role="button"
         aria-label="Drag and drop PDFs here, or choose files">
-        <p>Drag and drop PDFs here, or choose files below.</p>
+        <span class="upload-dropzone-icon" aria-hidden="true">↑</span>
+        <p><strong>Drop policy PDFs here</strong><span>or choose files from your computer</span></p>
         <input
+          id="process-policy-files"
           type="file"
           name="file"
           accept="application/pdf,.pdf"
@@ -34,22 +37,31 @@
           data-upload-input
         >
       </div>
-      <small data-upload-summary></small>
-    </label>
-    <label>
+      <div class="upload-selection" data-upload-selection hidden>
+        <div class="upload-selection-heading">
+          <strong data-upload-summary></strong>
+          <button type="button" class="quiet-button" data-upload-clear>Clear all</button>
+        </div>
+        <ul data-upload-list></ul>
+      </div>
+    </div>
+    <label class="process-policy-type">
       Policy type
       <select name="requested_policy_type" aria-describedby="process-policy-type-help">
         {% for option in runs.upload.policy_type_options %}
         <option value="{{ option.value }}" {% if option.selected %}selected{% endif %}>{{ option.label }}</option>
         {% endfor %}
       </select>
-      <small id="process-policy-type-help">Auto-detect classifies the document before extraction. Choosing a type skips classification and scopes extraction; it does not add facts that are absent from the PDF.</small>
+      <small id="process-policy-type-help">Choose the policy family that best matches these documents.</small>
     </label>
-    <label>
-      <input type="checkbox" name="force_refresh" value="1">
-      Force refresh (bypass extraction cache)
-    </label>
-    <button type="submit">Upload and extract</button>
+    <div class="process-upload-options">
+      <p class="process-field-label">Extraction options</p>
+      <label>
+        <input type="checkbox" name="force_refresh" value="1">
+        Re-extract even when an identical document was processed before
+      </label>
+    </div>
+    <button type="submit" class="primary-button process-primary-action">Start Extraction</button>
   </form>
   {% endif %}
 </section>

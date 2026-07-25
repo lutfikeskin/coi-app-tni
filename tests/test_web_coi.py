@@ -9,7 +9,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from core.application.web_sessions import WebSessionService
-from core.database import AppUser, Driver, Policy, Vehicle, init_db
+from core.database import AdditionalInterest, AppUser, AuditEvent, Driver, Policy, Vehicle, init_db
 from core.platform.unit_of_work import UnitOfWork
 from modules.coi.holders import load_coi_holders
 from web.app import create_app
@@ -23,6 +23,15 @@ FORBIDDEN_MARKERS = (
     "webhook",
     "storage_key",
 )
+
+
+def _job_url_from_create_redirect(location: str) -> str:
+    """Map /coi/create?...&job=<uuid>&download=1 redirects to the durable job URL."""
+    assert location.startswith("/coi/create?")
+    match = re.search(r"[?&]job=([^&]+)", location)
+    assert match is not None, f"expected job= in redirect location: {location}"
+    assert "download=1" in location
+    return f"/coi/create/jobs/{match.group(1)}"
 
 
 def _settings() -> WebSettings:
@@ -179,7 +188,12 @@ def test_create_coi_shell_replaces_placeholder(monkeypatch, tmp_path):
         assert page.status_code == 200
         assert "Not yet migrated" not in page.text
         assert "Create COI" in page.text
-        assert "Search by Policy # or Insured Name" in page.text
+        assert "Step 1 of 3" in page.text
+        assert "Choose a policy" in page.text
+        assert "Generation mode" in page.text
+        assert 'aria-current="true">Single' in page.text
+        assert 'id="create-coi-query"' in page.text
+        assert 'aria-label="Search by policy number, insured name, VIN, or Additional Interest"' in page.text
         assert 'data-combobox' in page.text
         assert 'id="coi-holder-query"' in page.text
         assert "Acme Logistics" in page.text
@@ -197,18 +211,29 @@ def test_create_coi_shell_replaces_placeholder(monkeypatch, tmp_path):
         assert "COI-WEB-1" in deep.text
         assert "Ada Lovelace" in deep.text
         assert "Analytical Engines LLC" in deep.text or "Example Mutual" in deep.text
-        assert "Selected policy" in deep.text
-        assert "No drivers recorded for this policy." in deep.text
+        assert "Policy selected" not in deep.text
+        assert "Certificate options" not in deep.text
+        assert "Clear" in deep.text
+        assert "Certificate Holder Details" in deep.text
+        assert "COI Type" in deep.text
+        assert 'class="coi-type-hint"' in deep.text
+        assert 'class="create-coi-split' in deep.text
+        assert 'id="create-coi-preview-panel"' in deep.text
+        assert "No drivers recorded for this policy." not in deep.text
+        assert 'id="create-coi-drivers-heading"' not in deep.text
         # Editors appear as soon as an eligible policy is selected (holder optional).
         assert "Insured Details" in deep.text
         assert "Coverages to Include" in deep.text
         assert "Operations Description" in deep.text
+        assert 'id="create-coi-operations-section"' in deep.text
         assert 'hx-trigger="load' not in deep.text
 
         single_coverage = client.get(
             f"/coi/create?policy_id={policy_id}&holder=Acme%20Logistics&mode=single"
         )
         assert single_coverage.status_code == 200
+        assert 'id="coi-holder-query"' in single_coverage.text
+        assert 'placeholder="Acme Logistics"' in single_coverage.text
         assert "Coverages to Include" in single_coverage.text
         assert "General Liability" in single_coverage.text
         # Vehicles picker is Lienholder-only (matches Streamlit).
@@ -221,10 +246,12 @@ def test_create_coi_shell_replaces_placeholder(monkeypatch, tmp_path):
         assert "Additional Insured" in single_coverage.text
         assert 'type="range"' in single_coverage.text
         assert "Preview &amp; deliver" in single_coverage.text or "Preview & deliver" in single_coverage.text
+        assert "Step 2 of 3" in single_coverage.text
+        assert "Step 3 of 3" in single_coverage.text
         assert "Custom GL and Gmail drafts remain in Streamlit" not in single_coverage.text
         assert "Holder fields (this certificate)" in single_coverage.text
         assert 'hx-trigger="load' in single_coverage.text
-        assert "Select a policy and a certificate holder" in single_coverage.text
+        assert "Select a holder and insured to view the certificate preview." in single_coverage.text
 
         missing = client.get("/coi/create?policy_id=999999")
         assert missing.status_code == 200
@@ -288,7 +315,7 @@ def test_create_coi_shell_replaces_placeholder(monkeypatch, tmp_path):
         assert "Generate ZIP" in composed.text
 
 
-def test_create_coi_displays_persisted_drivers(monkeypatch, tmp_path):
+def test_create_coi_does_not_render_persisted_drivers(monkeypatch, tmp_path):
     db_path = tmp_path / "coi-drivers.db"
     holders = tmp_path / "holders.json"
     _write_holders(holders)
@@ -321,11 +348,10 @@ def test_create_coi_displays_persisted_drivers(monkeypatch, tmp_path):
         page = client.get(f"/coi/create?policy_id={policy_id}")
 
     assert page.status_code == 200
-    assert "Grace Hopper" in page.text
-    assert "Listed driver" in page.text
-    assert "License WA-100" in page.text
-    assert "Alan Turing" in page.text
-    assert "Excluded driver" in page.text
+    assert "Grace Hopper" not in page.text
+    assert "License WA-100" not in page.text
+    assert "Alan Turing" not in page.text
+    assert 'id="create-coi-drivers-heading"' not in page.text
     assert "No drivers recorded for this policy." not in page.text
     assert "manually entered" not in page.text.lower()
     assert "extracted driver" not in page.text.lower()
@@ -456,18 +482,21 @@ def test_create_coi_generate_preview_and_download(monkeypatch, tmp_path):
             follow_redirects=False,
         )
         assert generated.status_code == 303
-        job_url = generated.headers["location"]
-        assert job_url.startswith("/coi/create/jobs/")
+        create_url = generated.headers["location"]
+        job_url = _job_url_from_create_redirect(create_url)
 
-        job_page = client.get(job_url)
-        assert job_page.status_code == 200
-        assert "Generated certificate" in job_page.text
-        assert "Download PDF" in job_page.text
-        assert "Ada Lovelace" in job_page.text
-        assert "Acme Logistics" in job_page.text
+        create_page = client.get(create_url)
+        assert create_page.status_code == 200
+        assert "Certificate generated" in create_page.text
+        assert "Download PDF" in create_page.text
+        assert "Draft email" in create_page.text
+        assert "Connect Gmail" in create_page.text or "Gmail" in create_page.text
+        assert 'data-coi-auto-download' in create_page.text
+        assert "Ada Lovelace" in create_page.text
+        assert "Acme Logistics" in create_page.text
         for marker in FORBIDDEN_MARKERS:
-            assert marker not in job_page.text
-        assert "%PDF" not in job_page.text
+            assert marker not in create_page.text
+        assert "%PDF" not in create_page.text
 
         preview = client.get(f"{job_url}/preview")
         assert preview.status_code == 200
@@ -480,6 +509,33 @@ def test_create_coi_generate_preview_and_download(monkeypatch, tmp_path):
         assert download.content.startswith(b"%PDF")
         assert "attachment" in download.headers.get("content-disposition", "")
         assert "Ada Lovelace" in download.headers.get("content-disposition", "")
+
+        with UnitOfWork(engine) as uow:
+            interests = (
+                uow.session.query(AdditionalInterest)
+                .filter_by(policy_id=policy_id)
+                .all()
+            )
+            assert len(interests) == 1
+            assert interests[0].name == "Acme Logistics"
+            assert interests[0].interest_type == "Certificate Holder"
+            assert "100 Dock St" in (interests[0].address or "")
+            recorded = (
+                uow.session.query(AuditEvent)
+                .filter_by(action="coi.additional_interest_recorded")
+                .all()
+            )
+            assert len(recorded) == 1
+
+        # Second download is idempotent for the same holder.
+        replay_download = client.get(f"{job_url}/artifact")
+        assert replay_download.status_code == 200
+        with UnitOfWork(engine) as uow:
+            assert (
+                uow.session.query(AdditionalInterest)
+                .filter_by(policy_id=policy_id)
+                .count()
+            ) == 1
 
         replay = client.post(
             "/coi/create/generate",
@@ -495,7 +551,7 @@ def test_create_coi_generate_preview_and_download(monkeypatch, tmp_path):
             follow_redirects=False,
         )
         assert replay.status_code == 303
-        assert replay.headers["location"] == job_url
+        assert _job_url_from_create_redirect(replay.headers["location"]) == job_url
 
 
 def test_create_coi_generate_with_coverage_overrides(monkeypatch, tmp_path):
@@ -549,12 +605,11 @@ def test_create_coi_generate_with_coverage_overrides(monkeypatch, tmp_path):
             follow_redirects=False,
         )
         assert generated.status_code == 303
-        job_url = generated.headers["location"]
-        assert job_url.startswith("/coi/create/jobs/")
+        job_url = _job_url_from_create_redirect(generated.headers["location"])
 
-        job_page = client.get(job_url)
+        job_page = client.get(generated.headers["location"])
         assert job_page.status_code == 200
-        assert "Generated certificate" in job_page.text
+        assert "Certificate generated" in job_page.text
         assert "Download PDF" in job_page.text
         # Description is composition input, not echoed as raw secrets on the job page.
         assert "api_key" not in job_page.text.lower()
@@ -613,17 +668,16 @@ def test_create_coi_generate_with_custom_gl(monkeypatch, tmp_path):
             follow_redirects=False,
         )
         assert generated.status_code == 303
-        job_url = generated.headers["location"]
-        assert job_url.startswith("/coi/create/jobs/")
+        job_url = _job_url_from_create_redirect(generated.headers["location"])
 
         download = client.get(f"{job_url}/artifact")
         assert download.status_code == 200
         assert download.content.startswith(b"%PDF")
 
-    with UnitOfWork(engine) as uow:
-        job = uow.session.query(Job).one()
-        request = job.request_json or {}
-        assert request.get("gl_limits_preset") == "Custom"
+        with UnitOfWork(engine) as uow:
+            job = uow.session.query(Job).one()
+            request = job.request_json or {}
+            assert request.get("gl_limits_preset") == "Custom"
         assert request.get("gl_occurrence_limit") == "$750,000"
         assert request.get("gl_general_aggregate") == "$1,500,000"
 
@@ -740,7 +794,7 @@ def test_create_coi_artifact_is_owner_scoped(monkeypatch, tmp_path):
             follow_redirects=False,
         )
         assert generated.status_code == 303
-        job_url = generated.headers["location"]
+        job_url = _job_url_from_create_redirect(generated.headers["location"])
 
         client.cookies.set("coi_session", stranger.raw_token)
         denied_page = client.get(job_url)
@@ -802,16 +856,15 @@ def test_create_coi_bulk_zip_generate_and_download(monkeypatch, tmp_path):
             follow_redirects=False,
         )
         assert generated.status_code == 303
-        job_url = generated.headers["location"]
-        assert job_url.startswith("/coi/create/jobs/")
+        create_url = generated.headers["location"]
+        job_url = _job_url_from_create_redirect(create_url)
 
-        job_page = client.get(job_url)
+        job_page = client.get(create_url)
         assert job_page.status_code == 200
-        assert "Generated certificate package" in job_page.text
+        assert "Certificate package generated" in job_page.text
         assert "Download ZIP" in job_page.text
         assert "Acme Logistics" in job_page.text
         assert "Beta Brokers" in job_page.text
-        assert "ZIP packages are download-only" in job_page.text
         for marker in FORBIDDEN_MARKERS:
             assert marker not in job_page.text
 
@@ -880,6 +933,49 @@ def test_create_coi_bulk_toggle_holder_selection(monkeypatch, tmp_path):
         assert "holder=" not in location
 
 
+def test_create_coi_bulk_selected_holders_scroll_and_clear_all(monkeypatch, tmp_path):
+    db_path = tmp_path / "coi-bulk-clear.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get(
+            f"/coi/create?policy_id={policy_id}&mode=bulk&holder=Acme%20Logistics&holder=Beta%20Brokers"
+        )
+        assert page.status_code == 200
+        assert 'class="coi-selected-holders-scroll"' in page.text
+        assert 'class="coi-selected-holders-header"' in page.text
+        assert 'class="coi-reset-link coi-clear-holders"' in page.text
+        assert ">Clear all</a>" in page.text
+        assert f'href="/coi/create?policy_id={policy_id}&amp;mode=bulk"' in page.text or (
+            f'href="/coi/create?policy_id={policy_id}&mode=bulk"' in page.text
+        )
+        # Clear-all target must keep policy/mode and drop holder query params.
+        clear_match = re.search(
+            r'href="(/coi/create\?[^"]*)"[^>]*>Clear all</a>',
+            page.text,
+        )
+        assert clear_match is not None
+        clear_href = clear_match.group(1).replace("&amp;", "&")
+        assert f"policy_id={policy_id}" in clear_href
+        assert "mode=bulk" in clear_href
+        assert "holder=" not in clear_href
+
+        cleared = client.get(clear_href)
+        assert cleared.status_code == 200
+        assert 'name="selected_holder"' not in cleared.text
+        assert "Acme Logistics</span>" not in cleared.text
+        assert "No holders selected. Search below to build the batch." in cleared.text
+        assert 'id="coi-holder-query"' in cleared.text
+        assert ">Clear all</a>" not in cleared.text
+
+
 def test_create_coi_lienholder_requires_vehicle(monkeypatch, tmp_path):
     db_path = tmp_path / "coi-lienholder-empty.db"
     holders = tmp_path / "holders.json"
@@ -941,8 +1037,7 @@ def test_create_coi_lienholder_with_vehicle_succeeds(monkeypatch, tmp_path):
             follow_redirects=False,
         )
         assert generated.status_code == 303
-        job_url = generated.headers["location"]
-        assert job_url.startswith("/coi/create/jobs/")
+        job_url = _job_url_from_create_redirect(generated.headers["location"])
 
         download = client.get(f"{job_url}/artifact")
         assert download.status_code == 200
@@ -1009,6 +1104,19 @@ def test_create_coi_insured_overlay_overrides_generated_payload(monkeypatch, tmp
         assert 'name="insured_name"' in workspace.text
         assert 'name="carrier_name"' in workspace.text
         assert 'name="naic_number"' in workspace.text
+        assert 'data-coi-reset-section' in workspace.text
+        assert 'data-coi-reset-root' in workspace.text
+        assert 'hx-target="#create-coi-operations-section"' in workspace.text
+        assert 'title="Reset insured and carrier fields from the policy"' in workspace.text
+        assert "Certificate options" not in workspace.text
+        assert 'id="create-coi-type-radios"' in workspace.text
+        # Insured reset must not be a full-page navigation link.
+        insured_block = workspace.text.split("Insured Details", 1)[1].split(
+            "Coverages to Include", 1
+        )[0]
+        assert 'data-coi-reset-section' in insured_block
+        assert 'href="/coi/create' not in insured_block
+        assert 'coi-insured-section" data-coi-reset-root' in workspace.text or 'coi-insured-section data-coi-reset-root' in workspace.text
 
         generated = client.post(
             "/coi/create/generate",
@@ -1108,6 +1216,9 @@ def test_create_coi_add_holder_to_library(monkeypatch, tmp_path):
         workspace = client.get(f"/coi/create?policy_id={policy_id}")
         assert workspace.status_code == 200
         assert "Add new holder" in workspace.text
+        assert 'popovertarget="add-holder-popover"' in workspace.text
+        assert 'id="add-holder-popover"' in workspace.text
+        assert '<details class="add-holder-details"' not in workspace.text
         assert "/coi/create/holders" in workspace.text
 
         added = client.post(
@@ -1178,7 +1289,7 @@ def test_create_coi_lienholder_shows_comp_coll_deductibles_and_saves_them(monkey
             follow_redirects=False,
         )
         assert generated.status_code == 303
-        job_url = generated.headers["location"]
+        job_url = _job_url_from_create_redirect(generated.headers["location"])
 
     with UnitOfWork(engine) as uow:
         job = uow.session.query(Job).one()
@@ -1220,8 +1331,9 @@ def test_create_coi_reactive_compose_defaults_on_type_change(monkeypatch, tmp_pa
         assert "Required when Certificate type is Lienholder" in reactive.text
         assert 'name="vehicle_id"' in reactive.text
         assert "Volvo" in reactive.text
-        # description_dirty means the operator's text is preserved verbatim.
-        assert "Existing description" in reactive.text
+        # Coverage fragment no longer includes operations description (nested under Insured).
+        assert "Existing description" not in reactive.text
+        assert 'id="create-coi-operations-section"' not in reactive.text
 
 
 def test_create_coi_reset_description_recomputes_default(monkeypatch, tmp_path):
@@ -1252,6 +1364,9 @@ def test_create_coi_reset_description_recomputes_default(monkeypatch, tmp_path):
         )
         assert reactive.status_code == 200
         assert "Something the operator typed" not in reactive.text
+        assert 'id="create-coi-operations-section"' in reactive.text
+        assert 'name="description"' in reactive.text
+        assert 'data-coi-description-dirty value=""' in reactive.text
 
 
 def test_create_coi_coverage_not_extracted_warnings(monkeypatch, tmp_path):
@@ -1312,7 +1427,7 @@ def test_create_coi_live_preview_returns_pdf_fragment(monkeypatch, tmp_path):
         assert workspace.status_code == 200
         assert 'hx-post="/coi/create/preview"' in workspace.text
         assert "Preview &amp; deliver" in workspace.text or "Preview & deliver" in workspace.text
-        assert "Select a policy and a certificate holder to see a live preview here." in workspace.text
+        assert "Select a holder and insured to view the certificate preview." in workspace.text
 
         bad_csrf = client.post(
             "/coi/create/preview",
@@ -1334,12 +1449,13 @@ def test_create_coi_live_preview_returns_pdf_fragment(monkeypatch, tmp_path):
         )
         assert preview.status_code == 200
         assert "Draft" in preview.text or "draft" in preview.text
-        assert 'data-pdf-viewer' in preview.text
+        assert 'data-pdf-viewer' not in preview.text
+        assert 'title="Draft certificate preview"' in preview.text
         for marker in FORBIDDEN_MARKERS:
             assert marker not in preview.text
         assert "%PDF" not in preview.text
 
-        href_match = re.search(r'data="(/coi/create/preview/[^"]+/artifact)"', preview.text)
+        href_match = re.search(r'src="(/coi/create/preview/[^"]+/artifact)"', preview.text)
         assert href_match is not None
         preview_href = href_match.group(1)
 
@@ -1363,7 +1479,7 @@ def test_create_coi_live_preview_returns_pdf_fragment(monkeypatch, tmp_path):
             headers={"X-CSRF-Token": session.csrf_token},
         )
         assert second.status_code == 200
-        second_href_match = re.search(r'data="(/coi/create/preview/[^"]+/artifact)"', second.text)
+        second_href_match = re.search(r'src="(/coi/create/preview/[^"]+/artifact)"', second.text)
         assert second_href_match is not None
 
     from core.database import Artifact, Job
@@ -1395,8 +1511,9 @@ def test_create_coi_live_preview_validation_error_keeps_last_good(monkeypatch, t
             data={"_csrf": session.csrf_token, "policy_id": "", "holder": ""},
             headers={"X-CSRF-Token": session.csrf_token},
         )
-        assert empty.status_code == 422
-        assert "Select a policy" in empty.text or "Select a certificate holder" in empty.text
+        assert empty.status_code == 200
+        assert "Select a holder and insured to view the certificate preview." in empty.text
+        assert "Preview could not be updated" not in empty.text
         assert 'data-pdf-viewer' not in empty.text
 
         good = client.post(
@@ -1411,8 +1528,24 @@ def test_create_coi_live_preview_validation_error_keeps_last_good(monkeypatch, t
             headers={"X-CSRF-Token": session.csrf_token},
         )
         assert good.status_code == 200
-        good_href_match = re.search(r'data="(/coi/create/preview/[^"]+/artifact)"', good.text)
+        good_href_match = re.search(r'src="(/coi/create/preview/[^"]+/artifact)"', good.text)
         assert good_href_match is not None
+
+        # Clearing the holder is an empty UI state, not an HTMX error response.
+        # The previous PDF must be removed so its iframe cannot surface a stale error.
+        cleared = client.post(
+            "/coi/create/preview",
+            data={
+                "_csrf": session.csrf_token,
+                "policy_id": str(policy_id),
+                "holder": "",
+                "mode": "single",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        assert cleared.status_code == 200
+        assert "Select a holder and insured to view the certificate preview." in cleared.text
+        assert 'title="Draft certificate preview"' not in cleared.text
 
         # Lienholder without a selected vehicle is a blocking validation error; the
         # previous good draft preview should still be referenced in the fragment.

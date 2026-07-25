@@ -7,17 +7,22 @@ import pickle
 import re
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from urllib.parse import urlencode
 
 from sqlalchemy.orm import Session
 
-from core.audit import AuditActor
+from core.audit import AuditActor, AuditService
+from core.collection_compare import additional_interest_compare_sig
 from core.coi_draft_operations import COIDraftOperationService, validate_recipients
 from core.coi_payload import COIService
+from core.database import AdditionalInterest, Policy
+from core.history_service import HistoryService
 from core.policy_limits import format_policy_limits, resolve_policy_limits
 from core.telemetry import TelemetryService, new_correlation_id
 from modules.coi import COIGenerator
 from modules.coi.constants import GL_CUSTOM_FIELD_SPECS
+from modules.coi.holders import build_full_address
 from utils.vehicle_utils import get_vehicle_model_for_display
 
 
@@ -47,6 +52,23 @@ class COIBulkPreparationResult:
     filename: str | None = None
     correlation_id: str | None = None
     duration_ms: int | None = None
+
+
+@dataclass(frozen=True)
+class COIGeneratedInterest:
+    policy_id: int
+    holder_name: str
+    address: str = ""
+    city: str = ""
+    state: str = ""
+    zip_code: str = ""
+    interest_type: str = "Certificate Holder"
+
+
+@dataclass(frozen=True)
+class COIInterestRecordResult:
+    created: bool
+    interest_id: int
 
 
 class COIWorkflowService:
@@ -216,6 +238,69 @@ class COIWorkflowService:
             correlation_id=result.correlation_id,
             duration_ms=result.duration_ms,
         )
+
+    def record_generated_interest(
+        self,
+        interest: COIGeneratedInterest,
+        *,
+        correlation_id: str | None = None,
+    ) -> COIInterestRecordResult:
+        """Append a generated COI holder to a policy without replacing manual interests."""
+        if self.session is None:
+            raise ValueError("A database session is required to record a COI holder.")
+
+        holder_name = clean_coi_text(interest.holder_name)
+        if not holder_name:
+            raise ValueError("Holder name is required.")
+        allowed_types = {"Certificate Holder", "Additional Insured", "Lienholder"}
+        interest_type = clean_coi_text(interest.interest_type)
+        if interest_type not in allowed_types:
+            raise ValueError("Unsupported COI interest type.")
+
+        policy = self.session.get(Policy, interest.policy_id)
+        if policy is None:
+            raise ValueError("Policy not found.")
+
+        candidate = {
+            "name": holder_name,
+            "address": build_full_address(
+                interest.address,
+                interest.city,
+                interest.state,
+                interest.zip_code,
+            ),
+            "interest_type": interest_type,
+        }
+        candidate_sig = additional_interest_compare_sig(candidate)
+        for existing in policy.additional_interests:
+            if additional_interest_compare_sig(existing) == candidate_sig:
+                return COIInterestRecordResult(created=False, interest_id=existing.id)
+
+        new_interest = AdditionalInterest(**candidate)
+        next_collection = [*policy.additional_interests, candidate]
+        HistoryService(self.session).compare_and_record(
+            policy,
+            {"additional_interests": next_collection},
+            source="COI_Generation",
+            event_type="COI_INTEREST_ADDED",
+        )
+        policy.additional_interests.append(new_interest)
+        policy.updated_at = datetime.utcnow()
+        AuditService(self.session).record(
+            "coi.additional_interest_recorded",
+            category="coi",
+            outcome="success",
+            actor=self.actor,
+            correlation_id=correlation_id,
+            object_type="policy",
+            object_id=policy.id,
+            metadata={"coi_type": interest_type, "status": "created"},
+            commit=False,
+        )
+        # Caller owns the transaction (UnitOfWork / session_scope). Flush so
+        # interest_id is available without a nested commit.
+        self.session.flush()
+        return COIInterestRecordResult(created=True, interest_id=new_interest.id)
 
     def prepare_draft_operation(self, **kwargs):
         if self.session is None:

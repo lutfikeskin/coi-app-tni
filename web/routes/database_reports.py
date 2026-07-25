@@ -12,7 +12,10 @@ from fastapi.templating import Jinja2Templates
 
 from core.application.authorization import Capability, require_capability
 from core.application.context import RequestContext
-from core.application.dto.reports import ExpiringPoliciesReportRequest
+from core.application.dto.reports import (
+    AdditionalInterestsReportRequest,
+    ExpiringPoliciesReportRequest,
+)
 from core.application.errors import (
     ApplicationValidationError,
     FieldError,
@@ -21,6 +24,7 @@ from core.application.errors import (
 )
 from core.application.report_jobs import JOB_TYPE_LABELS
 from web.presenters.database import (
+    present_additional_interests_report_estimate,
     present_customer_directory_report_estimate,
     present_database_report_estimate,
     present_full_policy_database_report_estimate,
@@ -38,6 +42,8 @@ def database_reports(
     request: Request,
     days: int = 30,
     q: str = "",
+    interest_name: str = "",
+    interest_type: str = "",
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
 ):
     report_error = None
@@ -51,6 +57,8 @@ def database_reports(
     row_limit = request.app.state.web_settings.report_sync_row_limit
     jobs_enabled = request.app.state.web_settings.report_jobs_enabled
     search_term = (q or "").strip()
+    interest_name_term = (interest_name or "").strip()
+    interest_type_term = (interest_type or "").strip()
     search_estimate = None
     with request.app.state.runtime.unit_of_work() as uow:
         reports = request.app.state.runtime.database_reports(uow.session)
@@ -60,6 +68,11 @@ def database_reports(
         )
         customer_estimate = reports.estimate_customer_directory_report(row_limit=row_limit)
         full_db_estimate = reports.estimate_full_policy_database_report(row_limit=row_limit)
+        additional_interest_estimate = reports.estimate_additional_interests_report(
+            name=interest_name_term or None,
+            interest_type=interest_type_term or None,
+            row_limit=row_limit,
+        )
         if search_term:
             try:
                 search_estimate = reports.estimate_search_results_report(
@@ -84,8 +97,25 @@ def database_reports(
         row_limit=row_limit,
         report_jobs_enabled=jobs_enabled,
     )
+    additional_interest_view = present_additional_interests_report_estimate(
+        additional_interest_estimate,
+    )
     response_headers = {"Vary": "HX-Request"}
     if request.headers.get("HX-Request", "").lower() == "true":
+        target = (request.headers.get("HX-Target") or "").lower()
+        if target == "additional-interest-report-estimate":
+            return templates.TemplateResponse(
+                request=request,
+                name="fragments/database_additional_interests_estimate.html",
+                context={
+                    "additional_interests_report": additional_interest_view,
+                    "csrf_token": request.state.web_session.csrf_token,
+                    "report": view,
+                    "search_results_report": search_view,
+                },
+                status_code=status_code,
+                headers=response_headers,
+            )
         return templates.TemplateResponse(
             request=request,
             name="fragments/database_report_estimate.html",
@@ -108,6 +138,7 @@ def database_reports(
             "customer_directory_report": customer_view,
             "full_policy_database_report": full_db_view,
             "search_results_report": search_view,
+            "additional_interests_report": additional_interest_view,
             "report_error": report_error,
             "report_window_options": (30, 60, 90),
             "report_jobs_enabled": jobs_enabled,
@@ -188,6 +219,77 @@ def download_expiring_policies_report(
             scope=report_file.scope,
             report_format="excel" if report_file.report_format == "xlsx" else "csv",
             policy_count=report_file.policy_count,
+            commit=False,
+        )
+        uow.commit()
+    return Response(
+        content=report_file.content,
+        media_type=report_file.media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{report_file.filename}"',
+            "Cache-Control": "private, no-store",
+            "Content-Length": str(len(report_file.content)),
+        },
+    )
+
+
+@router.post("/database/reports/additional-interests/{report_format}")
+def download_additional_interests_report(
+    report_format: str,
+    request: Request,
+    interest_name: str = Form(""),
+    interest_type: str = Form(""),
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
+):
+    require_capability(context, Capability.DATABASE_EXPORT)
+    try:
+        report_request = AdditionalInterestsReportRequest(
+            name=interest_name,
+            interest_type=interest_type,
+            report_format=report_format,
+        )
+    except ValueError as exc:
+        raise ApplicationValidationError(
+            "The report download options are invalid.",
+            field_errors=(FieldError("report", str(exc)),),
+        ) from exc
+    row_limit = request.app.state.web_settings.report_sync_row_limit
+    byte_limit = request.app.state.web_settings.report_sync_byte_limit
+    with request.app.state.runtime.unit_of_work() as uow:
+        report_service = request.app.state.runtime.database_reports(uow.session, actor=context.actor)
+        estimate = report_service.estimate_additional_interests_report(
+            name=report_request.name or None,
+            interest_type=report_request.interest_type or None,
+            row_limit=row_limit,
+        )
+        if estimate.row_count > row_limit:
+            raise PayloadTooLargeError(
+                "This report exceeds the synchronous generation limit.",
+                field_errors=(
+                    FieldError(
+                        "report",
+                        f"{estimate.row_count} rows exceeds the limit of {row_limit}.",
+                        code="too_large",
+                    ),
+                ),
+            )
+        report_file = report_service.build_additional_interests_file(report_request)
+    if len(report_file.content) > byte_limit:
+        raise PayloadTooLargeError(
+            "The generated report exceeds the synchronous payload limit.",
+            field_errors=(
+                FieldError(
+                    "report",
+                    f"Generated payload exceeds {byte_limit} bytes.",
+                    code="too_large",
+                ),
+            ),
+        )
+    with request.app.state.runtime.unit_of_work() as uow:
+        request.app.state.runtime.portfolio(uow.session, actor=context.actor).record_database_export(
+            scope=report_file.scope,
+            report_format="excel" if report_file.report_format == "xlsx" else "csv",
+            additional_interest_count=report_file.policy_count,
             commit=False,
         )
         uow.commit()
