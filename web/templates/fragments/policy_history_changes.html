@@ -1,0 +1,21 @@
+<div class="history-changes" role="table" aria-label="{% if entry.compact %}Premium field changes{% else %}Changed fields{% endif %}">
+  <div class="history-change history-change-heading" role="row">
+    <strong role="columnheader">Field</strong><strong role="columnheader">Before</strong><strong role="columnheader">After</strong>
+  </div>
+  {% for change in entry.changes %}
+  <div class="history-change{% if not change.show_in_minimal %} history-change-raw-only{% endif %}" role="row"{% if not change.show_in_minimal %} data-minimal-hidden="true"{% endif %}>
+    <strong role="cell">{{ change.field }}</strong>
+    <span role="cell">
+      <span class="history-value-minimal">{{ change.old_value }}</span>
+      <pre class="history-value-raw">{{ change.old_raw }}</pre>
+    </span>
+    <span role="cell">
+      <span class="history-value-minimal">{{ change.new_value }}</span>
+      <pre class="history-value-raw">{{ change.new_raw }}</pre>
+    </span>
+  </div>
+  {% endfor %}
+</div>
+{% if not entry.has_minimal_changes %}
+<p class="history-minimal-empty">No readable field changes in this entry. Switch to Raw JSON to inspect metadata.</p>
+{% endif %}

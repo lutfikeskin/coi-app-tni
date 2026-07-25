@@ -1,0 +1,14 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<a class="back-link" href="/database/policies/{{ detail.policy.id }}">← Back to policy</a>
+<header class="policy-detail-heading">
+  <div>
+    <p class="page-kicker">Change record · Policy record #{{ detail.policy.id }}</p>
+    <h1>Policy history</h1>
+    <p>{{ detail.policy.policy_number }} · {{ detail.policy.insured_name }}{% if detail.policy.business_name %} · {{ detail.policy.business_name }}{% endif %}</p>
+  </div>
+  <span class="status-badge status-{{ detail.policy.status }}">{{ detail.status_label }}</span>
+</header>
+
+{% include "fragments/policy_history.html" %}
+{% endblock %}

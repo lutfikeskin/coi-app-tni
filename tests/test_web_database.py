@@ -1760,18 +1760,28 @@ def test_policy_history_is_paginated_safe_and_htmx_addressable(monkeypatch, tmp_
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
         detail = client.get(f"/database/policies/{policy_id}")
+        history_page = client.get(f"/database/policies/{policy_id}/history")
         fragment = client.get(
             f"/database/policies/{policy_id}/history?page=2",
             headers={"HX-Request": "true"},
         )
         missing = client.get("/database/policies/999999/history")
 
-    assert detail.status_code == fragment.status_code == 200
-    assert "Policy history" in detail.text
-    assert "History version 1" in detail.text
-    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in detail.text
-    assert "<script>alert(1)</script>" not in detail.text
-    assert "…" in detail.text
+    assert detail.status_code == history_page.status_code == fragment.status_code == 200
+    assert f'href="/database/policies/{policy_id}/history"' in detail.text
+    assert "View history" in detail.text
+    assert '<section id="policy-history"' not in detail.text
+    assert "Policy history" in history_page.text
+    assert "History version 1" in history_page.text
+    assert "Minimal" in history_page.text
+    assert "Raw JSON" in history_page.text
+    assert 'name="history-view"' in history_page.text
+    assert "history-value-minimal" in history_page.text
+    assert "history-value-raw" in history_page.text
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in history_page.text
+    assert "<script>alert(1)</script>" not in history_page.text
+    assert "…" in history_page.text
+    assert "<html" in history_page.text
     assert '<section id="policy-history"' in fragment.text
     assert "Page 2 of 2" in fragment.text
     assert "History version 11" in fragment.text
@@ -1779,6 +1789,124 @@ def test_policy_history_is_paginated_safe_and_htmx_addressable(monkeypatch, tmp_
     assert 'hx-target="#policy-history"' in fragment.text
     assert missing.status_code == 404
     assert missing.json()["error_code"] == "policy.not_found"
+
+
+def test_policy_history_formats_collections_and_hides_extraction_extras(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-policy-history-readable.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=2)
+    vehicle_before = [
+        ["w1y4edhy2mt064741", "2021", "mercedes-benz", "sprinter", "", "straight truck", "cab chassis", ""]
+    ]
+    vehicle_after = [
+        [
+            "w1y4edhy2mt064741",
+            "2021",
+            "mercedes-benz",
+            "sprinter",
+            "290011000040824536",
+            "straight truck",
+            "cab chassis",
+            "",
+        ]
+    ]
+    with UnitOfWork(engine) as uow:
+        policy_id = int(uow.session.query(Policy).filter_by(policy_number="TNI-0002").one().id)
+        uow.session.add(
+            PolicyHistory(
+                policy_id=policy_id,
+                timestamp=datetime.utcnow(),
+                source="AI_Extraction",
+                event_type="AI_RE_EXTRACTION",
+                policy_version=1,
+                changes=[
+                    {
+                        "field": "vehicles",
+                        "old_value": vehicle_before,
+                        "new_value": vehicle_after,
+                    },
+                    {
+                        "field": "extraction_extras",
+                        "old_value": {"audits": {"reason": "missing premium or vehicle count"}},
+                        "new_value": {"audits": {"reason": "ok"}},
+                    },
+                ],
+            )
+        )
+        uow.commit()
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        history = client.get(f"/database/policies/{policy_id}/history")
+
+    assert history.status_code == 200
+    assert "Vehicles" in history.text
+    assert "VIN:064741" in history.text
+    assert "GVW 290011000040824536" in history.text
+    assert "history-change-raw-only" in history.text
+    assert "Extraction Extras" in history.text
+    assert "w1y4edhy2mt064741" in history.text
+    assert "missing premium or vehicle count" in history.text
+
+
+def test_coi_interest_history_title_and_diff_only_rows(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-coi-interest-history.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=2)
+    existing = ("Existing Bank", "1 Bank Way", "Loss Payee")
+    added = ("4u logistics llc", "9235 sw 8th st", "additional insured")
+    with UnitOfWork(engine) as uow:
+        policy_id = int(uow.session.query(Policy).filter_by(policy_number="TNI-0002").one().id)
+        uow.session.add(
+            PolicyHistory(
+                policy_id=policy_id,
+                timestamp=datetime.utcnow(),
+                source="COI_Generation",
+                event_type="COI_INTEREST_ADDED",
+                policy_version=2,
+                changes=[
+                    {
+                        "field": "additional_interests",
+                        "old_value": [existing],
+                        "new_value": [existing, added],
+                    },
+                    {
+                        "field": "cargo_limit",
+                        "old_value": "$100,000",
+                        "new_value": "—",
+                    },
+                    {
+                        "field": "premium",
+                        "old_value": "$100.00",
+                        "new_value": "$100.00",
+                    },
+                ],
+            )
+        )
+        uow.commit()
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        history = client.get(f"/database/policies/{policy_id}/history")
+
+    assert history.status_code == 200
+    assert "ADDITIONAL INTEREST ADDED" in history.text
+    assert "Coi Interest Added" not in history.text
+    assert "4u logistics llc" in history.text
+    assert "Cargo Limit" not in history.text
+    assert "$100,000" not in history.text
+    # Minimal view shows only the added interest, not the unchanged existing one.
+    assert (
+        '<span class="history-value-minimal">—</span>' in history.text
+        or "<span class=\"history-value-minimal\">—</span>" in history.text
+    )
+    minimal_chunks = history.text.split('class="history-value-minimal">')[1:]
+    minimal_values = [chunk.split("</span>", 1)[0] for chunk in minimal_chunks]
+    assert "—" in minimal_values
+    assert any("4u logistics llc" in value for value in minimal_values)
+    assert not any("Existing Bank" in value for value in minimal_values)
 
 
 def test_bitrix_premium_history_is_compact_but_inspectable(monkeypatch, tmp_path):
@@ -1808,14 +1936,18 @@ def test_bitrix_premium_history_is_compact_but_inspectable(monkeypatch, tmp_path
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
         detail = client.get(f"/database/policies/{policy_id}")
+        history = client.get(f"/database/policies/{policy_id}/history")
 
     assert detail.status_code == 200
-    assert "Bitrix Premium synchronized" in detail.text
-    assert "Premium data synchronized successfully." in detail.text
-    assert "View 4 premium field changes" in detail.text
-    assert "<details>" in detail.text
-    assert "Premium Amount" in detail.text
-    assert "Bitrix Premium Import" not in detail.text
+    assert "View history" in detail.text
+    assert '<section id="policy-history"' not in detail.text
+    assert history.status_code == 200
+    assert "Bitrix Premium synchronized" in history.text
+    assert "Premium data synchronized successfully." in history.text
+    assert "View 3 premium field changes" in history.text
+    assert "<details>" in history.text
+    assert "Premium Amount" in history.text
+    assert "Bitrix Premium Import" not in history.text
 
 
 def test_database_alias_redirects_to_canonical_policy_workspace(monkeypatch, tmp_path):

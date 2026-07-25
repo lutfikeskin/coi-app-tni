@@ -2,11 +2,46 @@
 
 from types import SimpleNamespace
 
+from core.database import Coverage, Policy
 from core.history_service import HistoryService
+from core.policy_limits import FLAT_LIMIT_POLICY_KEYS
 
 
 class _StubSession:
     pass
+
+
+def test_interest_only_preview_does_not_emit_flat_limit_changes(mock_db_session):
+    policy = Policy(policy_number="HIST-AI-1", insured_name="Acme")
+    policy.coverages.append(
+        Coverage(
+            coverage_code="CARGO",
+            family="cargo",
+            type="Cargo",
+            per_occurrence=100000,
+            deductible=1000,
+        )
+    )
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+
+    changed, changes, _ = HistoryService(mock_db_session).preview_changes(
+        policy,
+        {
+            "additional_interests": [
+                {
+                    "name": "4U Logistics LLC",
+                    "address": "9235 SW 8th St",
+                    "interest_type": "Additional Insured",
+                }
+            ]
+        },
+    )
+
+    assert changed is True
+    fields = {change["field"] for change in changes}
+    assert fields == {"additional_interests"}
+    assert not fields.intersection(FLAT_LIMIT_POLICY_KEYS)
 
 
 def test_coverage_sig_detects_limit_descriptor_change():

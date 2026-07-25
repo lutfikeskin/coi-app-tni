@@ -133,18 +133,12 @@ def policy_detail(
     request: Request,
     back: str = "/database/policies",
     saved: int = 0,
-    history_page: int = 1,
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
 ):
     with request.app.state.runtime.unit_of_work() as uow:
         portfolio = request.app.state.runtime.portfolio(uow.session)
         detail = portfolio.get_policy_detail_dto(policy_id)
-        history_result = portfolio.list_policy_history(
-            policy_id,
-            page=history_page,
-            page_size=10,
-        )
-    if detail is None or history_result is None:
+    if detail is None:
         raise ResourceNotFoundError(
             "The requested policy no longer exists.",
             error_code="policy.not_found",
@@ -159,7 +153,6 @@ def policy_detail(
                 back_href=back_href,
                 notice="Policy details updated." if saved else None,
             ),
-            "history": present_policy_history(history_result, policy_id=policy_id),
             "delete_view": present_policy_delete_link(policy_id),
         }
     )
@@ -179,7 +172,9 @@ def policy_history(
 ):
     try:
         with request.app.state.runtime.unit_of_work() as uow:
-            result = request.app.state.runtime.portfolio(uow.session).list_policy_history(
+            portfolio = request.app.state.runtime.portfolio(uow.session)
+            detail = portfolio.get_policy_detail_dto(policy_id)
+            result = portfolio.list_policy_history(
                 policy_id,
                 page=page,
                 page_size=10,
@@ -189,20 +184,30 @@ def policy_history(
             "The history page is invalid.",
             field_errors=(FieldError("page", str(exc)),),
         ) from exc
-    if result is None:
+    if detail is None or result is None:
         raise ResourceNotFoundError(
             "The requested policy no longer exists.",
             error_code="policy.not_found",
         )
-    if request.headers.get("HX-Request", "").lower() != "true":
-        return RedirectResponse(
-            f"/database/policies/{policy_id}?history_page={page}",
-            status_code=303,
+    history_view = present_policy_history(result, policy_id=policy_id)
+    if request.headers.get("HX-Request", "").lower() == "true":
+        return templates.TemplateResponse(
+            request=request,
+            name="fragments/policy_history.html",
+            context={"history": history_view},
         )
+    shell = build_shell_context(request, context)
+    shell.update(
+        {
+            "page_title": f"History · {detail.policy_number}",
+            "detail": present_policy_detail(detail),
+            "history": history_view,
+        }
+    )
     return templates.TemplateResponse(
         request=request,
-        name="fragments/policy_history.html",
-        context={"history": present_policy_history(result, policy_id=policy_id)},
+        name="pages/policy_history.html",
+        context=shell,
     )
 
 
@@ -232,18 +237,11 @@ def _render_vehicle_editor(
             context=fragment,
             status_code=status_code,
         )
-    with request.app.state.runtime.unit_of_work() as uow:
-        history_result = request.app.state.runtime.portfolio(uow.session).list_policy_history(
-            detail.id,
-            page=1,
-            page_size=10,
-        )
     shell = build_shell_context(request, context)
     shell.update(
         {
             "page_title": f"Edit vehicles · {detail.policy_number}",
             "detail": present_policy_detail(detail),
-            "history": present_policy_history(history_result, policy_id=detail.id),
             "vehicle_editor": editor,
             "vehicle_edit_mode": True,
         }
@@ -364,16 +362,11 @@ def _render_driver_editor(
             context=fragment,
             status_code=status_code,
         )
-    with request.app.state.runtime.unit_of_work() as uow:
-        history_result = request.app.state.runtime.portfolio(uow.session).list_policy_history(
-            detail.id, page=1, page_size=10
-        )
     shell = build_shell_context(request, context)
     shell.update(
         {
             "page_title": f"Edit drivers · {detail.policy_number}",
             "detail": present_policy_detail(detail),
-            "history": present_policy_history(history_result, policy_id=detail.id),
             "driver_editor": editor,
             "driver_edit_mode": True,
         }
@@ -469,15 +462,10 @@ def _render_coverage_editor(
             request=request, name="fragments/policy_coverages_editor.html",
             context=fragment, status_code=status_code,
         )
-    with request.app.state.runtime.unit_of_work() as uow:
-        history_result = request.app.state.runtime.portfolio(uow.session).list_policy_history(
-            detail.id, page=1, page_size=10
-        )
     shell = build_shell_context(request, context)
     shell.update({
         "page_title": f"Edit coverages · {detail.policy_number}",
         "detail": present_policy_detail(detail),
-        "history": present_policy_history(history_result, policy_id=detail.id),
         "coverage_editor": editor,
         "coverage_edit_mode": True,
     })
@@ -583,15 +571,10 @@ def _render_interest_editor(
             request=request, name="fragments/policy_interests_editor.html",
             context=fragment, status_code=status_code,
         )
-    with request.app.state.runtime.unit_of_work() as uow:
-        history_result = request.app.state.runtime.portfolio(uow.session).list_policy_history(
-            detail.id, page=1, page_size=10
-        )
     shell = build_shell_context(request, context)
     shell.update({
         "page_title": f"Edit interests · {detail.policy_number}",
         "detail": present_policy_detail(detail),
-        "history": present_policy_history(history_result, policy_id=detail.id),
         "interest_editor": editor,
         "interest_edit_mode": True,
     })

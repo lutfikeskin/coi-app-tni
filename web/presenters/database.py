@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from datetime import date, datetime
 from urllib.parse import urlencode
@@ -29,6 +28,16 @@ from core.application.dto.policies import (
     PolicySummary,
 )
 from core.insured_entity import is_organization_name
+from web.presenters.history_display import (
+    COLLECTION_FIELDS,
+    hide_in_minimal,
+    history_collection_delta_values,
+    history_event_label,
+    history_field_label,
+    history_minimal_value,
+    history_raw_value,
+    history_values_equal,
+)
 
 
 @dataclass(frozen=True)
@@ -71,6 +80,7 @@ class PolicyDetailView:
     status_label: str
     term: str
     updated_back_href: str
+    history_href: str
     notice: str | None = None
     notice_tone: str = "success"
 
@@ -225,6 +235,9 @@ class PolicyHistoryChangeView:
     field: str
     old_value: str
     new_value: str
+    old_raw: str
+    new_raw: str
+    show_in_minimal: bool = True
 
 
 @dataclass(frozen=True)
@@ -237,6 +250,7 @@ class PolicyHistoryEntryView:
     compact: bool = False
     summary: str = ""
     details_label: str = ""
+    has_minimal_changes: bool = True
 
 
 @dataclass(frozen=True)
@@ -810,6 +824,7 @@ def present_policy_detail(
         status_label=_status_label(policy.status),
         term=f"{_date_label(policy.effective_date)} – {_date_label(policy.expiration_date)}",
         updated_back_href=back_href,
+        history_href=f"/database/policies/{policy.id}/history",
         notice=notice,
         notice_tone=notice_tone,
     )
@@ -848,18 +863,6 @@ def present_policy_editor(
     )
 
 
-def _history_value(value: object) -> str:
-    if value is None:
-        return "Not set"
-    if isinstance(value, bool):
-        return "Yes" if value else "No"
-    if isinstance(value, (dict, list, tuple)):
-        rendered = json.dumps(value, sort_keys=True, ensure_ascii=False)
-    else:
-        rendered = str(value)
-    return rendered if len(rendered) <= 1000 else rendered[:997] + "…"
-
-
 def present_policy_history(
     result: PageResult[PolicyHistoryEntry],
     *,
@@ -868,14 +871,39 @@ def present_policy_history(
     rendered_entries: list[PolicyHistoryEntryView] = []
     for item in result.items:
         compact = item.display_kind == "bitrix_premium_sync"
-        changes = tuple(
-            PolicyHistoryChangeView(
-                field=change.field.replace("_", " ").title(),
-                old_value=_history_value(change.old_value),
-                new_value=_history_value(change.new_value),
+        rendered_changes: list[PolicyHistoryChangeView] = []
+        for change in item.changes:
+            if (
+                item.event_type == "COI_INTEREST_ADDED"
+                and change.field != "additional_interests"
+            ):
+                continue
+            if history_values_equal(change.field, change.old_value, change.new_value):
+                continue
+            if change.field in COLLECTION_FIELDS:
+                old_minimal, new_minimal = history_collection_delta_values(
+                    change.field, change.old_value, change.new_value
+                )
+            else:
+                old_minimal = history_minimal_value(change.field, change.old_value)
+                new_minimal = history_minimal_value(change.field, change.new_value)
+            if (
+                not hide_in_minimal(change.field)
+                and old_minimal == new_minimal
+            ):
+                continue
+            rendered_changes.append(
+                PolicyHistoryChangeView(
+                    field=history_field_label(change.field),
+                    old_value=old_minimal,
+                    new_value=new_minimal,
+                    old_raw=history_raw_value(change.old_value),
+                    new_raw=history_raw_value(change.new_value),
+                    show_in_minimal=not hide_in_minimal(change.field),
+                )
             )
-            for change in item.changes
-        )
+        changes = tuple(rendered_changes)
+        has_minimal_changes = any(change.show_in_minimal for change in changes)
         rendered_entries.append(
             PolicyHistoryEntryView(
                 timestamp=item.timestamp.strftime("%b %d, %Y · %I:%M %p"),
@@ -887,7 +915,7 @@ def present_policy_history(
                 event_type=(
                     "Bitrix Premium synchronized"
                     if compact
-                    else item.event_type.replace("_", " ").title()
+                    else history_event_label(item.event_type)
                 ),
                 version_label=f"History version {item.policy_version}",
                 changes=changes,
@@ -903,6 +931,7 @@ def present_policy_history(
                     if compact
                     else ""
                 ),
+                has_minimal_changes=has_minimal_changes,
             )
         )
     entries = tuple(rendered_entries)

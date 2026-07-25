@@ -180,10 +180,13 @@ class HistoryService:
                 })
                 collection_changes["additional_interests"] = True
 
-        existing_fields = {change["field"] for change in changes}
-        for limit_change in build_limit_field_diff_changes(policy, new_data):
-            if limit_change["field"] not in existing_fields:
-                changes.append(limit_change)
+        # Limit diffs need both sides of coverage data. Skipping when coverages
+        # are absent avoids false cargo/GL rows on interest-only updates.
+        if "coverages" in new_data:
+            existing_fields = {change["field"] for change in changes}
+            for limit_change in build_limit_field_diff_changes(policy, new_data):
+                if limit_change["field"] not in existing_fields:
+                    changes.append(limit_change)
 
         return len(changes) > 0, changes, collection_changes
 

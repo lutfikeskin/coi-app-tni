@@ -5,14 +5,15 @@
   <div>
     <p class="page-kicker">Policy record #{{ detail.policy.id }}</p>
     <h1>{{ detail.policy.policy_number }}</h1>
-    <p>{{ detail.policy.insured_name }}{% if detail.policy.business_name %} · {{ detail.policy.business_name }}{% endif %}</p>
+    <div class="policy-detail-insured-row">
+      <p>{{ detail.policy.insured_name }}{% if detail.policy.business_name %} · {{ detail.policy.business_name }}{% endif %}</p>
+      <a class="row-action" href="{{ detail.history_href }}">View history</a>
+    </div>
   </div>
   <span class="status-badge status-{{ detail.policy.status }}">{{ detail.status_label }}</span>
 </header>
 
 {% if edit_mode %}{% include "fragments/policy_details_editor.html" %}{% else %}{% include "fragments/policy_details_read.html" %}{% endif %}
-
-{% if history %}{% include "fragments/policy_history.html" %}{% endif %}
 
 {% if coverage_edit_mode %}{% include "fragments/policy_coverages_editor.html" %}{% else %}{% include "fragments/policy_coverages_read.html" %}{% endif %}
 
@@ -25,5 +26,5 @@
 
 {% if delete_confirm_mode %}{% include "fragments/policy_delete_confirmation.html" %}{% elif delete_view %}{% include "fragments/policy_delete_read.html" %}{% endif %}
 
-<div class="read-only-note"><strong>Controlled-write migration slice.</strong> Policy details, ordinary collections, history, and guarded deletion are available. Create COI handoff remains deferred.</div>
+<div class="read-only-note"><strong>Controlled-write migration slice.</strong> Policy details, ordinary collections, and guarded deletion are available. Policy history opens on its own page. Create COI handoff remains deferred.</div>
 {% endblock %}
