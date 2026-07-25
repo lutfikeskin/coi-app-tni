@@ -1,6 +1,6 @@
 from datetime import date
 
-from core.database import Policy
+from core.database import AdditionalInterest, Policy
 from views.database_page import _build_policy_table_rows
 
 
@@ -46,3 +46,33 @@ def test_policy_table_rows_derive_expired_status_from_dates():
     assert by_number["874991219"]["StatusText"] == "Active"
     assert by_number["9300157338"]["Status"] == "⏰ Expired"
     assert by_number["9300157338"]["StatusText"] == "Non-active (Expired)"
+
+
+def test_policy_table_rows_show_only_matching_additional_interests():
+    policy = Policy(
+        id=3,
+        policy_number="AI-GRID-1",
+        insured_name="Grid Insured",
+        carrier_name="Carrier",
+    )
+    policy.additional_interests = [
+        AdditionalInterest(name="Delta Express INC", interest_type="Certificate Holder"),
+        AdditionalInterest(name="Other Bank", interest_type="Lienholder"),
+    ]
+
+    row = _build_policy_table_rows(
+        [policy],
+        _completeness_stub,
+        search_term="DELTA",
+    )[0]
+
+    assert row["Additional Interest"] == "Delta Express INC"
+    assert row["Interest Type"] == "Certificate Holder"
+
+    policy_match = _build_policy_table_rows(
+        [policy],
+        _completeness_stub,
+        search_term="AI-GRID",
+    )[0]
+    assert policy_match["Additional Interest"] == ""
+    assert policy_match["Interest Type"] == ""

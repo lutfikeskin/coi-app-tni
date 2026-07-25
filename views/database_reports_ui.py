@@ -5,7 +5,10 @@ from __future__ import annotations
 import streamlit as st
 
 from core.audit import current_audit_actor
-from core.constants import DATABASE_REPORT_LARGE_WARNING_THRESHOLD
+from core.constants import (
+    DATABASE_REPORT_LARGE_WARNING_THRESHOLD,
+    INTEREST_TYPES,
+)
 
 REPORT_OPTIONS = {
     "full_policy_database": "Full Policy Database",
@@ -13,6 +16,7 @@ REPORT_OPTIONS = {
     "portfolio_summary": "Portfolio Summary",
     "expiring_policies": "Expiring Policies",
     "customer_directory": "Customer Directory",
+    "additional_interests": "Additional Interests",
 }
 
 EXPIRING_DAY_OPTIONS = {
@@ -30,6 +34,7 @@ def _record_report_download(*, portfolio, cache: dict, report_format: str) -> No
         report_format=report_format,
         policy_count=cache.get("policy_count", 0),
         customer_count=cache.get("customer_count", 0),
+        additional_interest_count=cache.get("additional_interest_count", 0),
         search_term=cache.get("search_term"),
     )
 
@@ -37,6 +42,8 @@ def _record_report_download(*, portfolio, cache: dict, report_format: str) -> No
 def _estimate_label(report_key: str, estimate: int) -> str:
     if report_key == "customer_directory":
         return f"{estimate:,} customer(s)"
+    if report_key == "additional_interests":
+        return f"{estimate:,} additional interest row(s)"
     return f"{estimate:,} policy row(s)"
 
 
@@ -67,6 +74,25 @@ def render_database_reports_menu(app_runtime) -> None:
             )
             expiring_days = EXPIRING_DAY_OPTIONS[expiring_label]
 
+        additional_interest_name = None
+        additional_interest_type = None
+        if report_key == "additional_interests":
+            additional_interest_name = (
+                st.text_input(
+                    "Additional Interest name",
+                    key="db_report_interest_name",
+                    placeholder="Leave blank for all names",
+                ).strip()
+                or None
+            )
+            selected_interest_type = st.selectbox(
+                "Interest type",
+                options=["All Types", *INTEREST_TYPES],
+                key="db_report_interest_type",
+            )
+            if selected_interest_type != "All Types":
+                additional_interest_type = selected_interest_type
+
         search_term = st.session_state.get("db_policy_search_term")
         if not search_term:
             raw_search = st.session_state.get("db_policy_search")
@@ -81,10 +107,19 @@ def render_database_reports_menu(app_runtime) -> None:
             else:
                 st.warning("Enter a search term on the Policies tab to export all matching policies.")
 
+        report_signature = (
+            report_key,
+            search_term if report_key == "search_results_all" else None,
+            expiring_days if report_key == "expiring_policies" else None,
+            additional_interest_name if report_key == "additional_interests" else None,
+            additional_interest_type if report_key == "additional_interests" else None,
+        )
         estimate = reports.estimate_report_size(
             report_key,
             search_term=search_term,
             days=expiring_days,
+            additional_interest_name=additional_interest_name,
+            additional_interest_type=additional_interest_type,
         )
         st.caption(f"Estimated size: {_estimate_label(report_key, estimate)}")
         if estimate > DATABASE_REPORT_LARGE_WARNING_THRESHOLD:
@@ -105,6 +140,8 @@ def render_database_reports_menu(app_runtime) -> None:
                     report_key,
                     search_term=search_term,
                     days=expiring_days,
+                    additional_interest_name=additional_interest_name,
+                    additional_interest_type=additional_interest_type,
                 )
                 st.session_state[DB_REPORT_CACHE_KEY] = {
                     "excel_bytes": bundle.excel_bytes,
@@ -113,13 +150,15 @@ def render_database_reports_menu(app_runtime) -> None:
                     "scope": bundle.scope,
                     "policy_count": bundle.policy_count,
                     "customer_count": bundle.customer_count,
+                    "additional_interest_count": bundle.additional_interest_count,
                     "search_term": bundle.search_term,
                     "report_key": report_key,
+                    "signature": report_signature,
                 }
             st.success("Report ready for download.")
 
         cache = st.session_state.get(DB_REPORT_CACHE_KEY)
-        if cache:
+        if cache and cache.get("signature") == report_signature:
             st.caption(
                 f"Ready: {REPORT_OPTIONS.get(cache.get('report_key', ''), cache.get('scope', 'report'))}"
             )
@@ -141,12 +180,20 @@ def render_database_reports_menu(app_runtime) -> None:
             with csv_col:
                 csv_name = (
                     f"{cache['filename_stem']}.csv"
-                    if cache.get("report_key") in {"expiring_policies", "customer_directory"}
+                    if cache.get("report_key") in {
+                        "expiring_policies",
+                        "customer_directory",
+                        "additional_interests",
+                    }
                     else f"{cache['filename_stem']}_csv.zip"
                 )
                 csv_mime = (
                     "text/csv"
-                    if cache.get("report_key") in {"expiring_policies", "customer_directory"}
+                    if cache.get("report_key") in {
+                        "expiring_policies",
+                        "customer_directory",
+                        "additional_interests",
+                    }
                     else "application/zip"
                 )
                 st.download_button(

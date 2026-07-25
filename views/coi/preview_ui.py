@@ -9,6 +9,7 @@ import streamlit as st
 
 from core.application.coi_delivery import COIDeliveryService, validate_recipients
 from core.application.coi_workflow import (
+    COIGeneratedInterest,
     COIGenerationOptions,
     COIWorkflowService,
     build_coi_email_body,
@@ -150,16 +151,17 @@ def _render_generated_coi_actions(
     holder_name: str,
     recipient_email: str,
     key_suffix: str,
+    generated_interest: COIGeneratedInterest,
     use_fragment_delivery: bool = False,
 ) -> None:
     st.download_button(
-        "Download COI",
+        "Download and Save to the Policy",
         data=pdf,
         file_name=filename,
         mime="application/pdf",
         key=f"download_coi_{key_suffix}",
         on_click=record_coi_download,
-        args=(ctx, policy_id, "single_pdf"),
+        args=(ctx, policy_id, "single_pdf", (generated_interest,)),
     )
 
     delivery = None if use_fragment_delivery else ctx.delivery
@@ -261,6 +263,7 @@ def _render_generated_coi_actions(
                     holder_name=holder_name,
                     policy_id=policy_id,
                     actor_user_id=actor_user_id,
+                    generated_interest=generated_interest,
                 )
                 st.session_state[operation_key] = op.operation_uuid
                 st.session_state.pop(f"gmail_ignore_operation_uuid_{key_suffix}", None)
@@ -290,6 +293,7 @@ def _render_generated_coi_actions(
                         holder_name=holder_name,
                         policy_id=policy_id,
                         actor_user_id=actor_user_id,
+                        generated_interest=generated_interest,
                         allow_blank_recipient=True,
                     )
                     st.session_state[operation_key] = op.operation_uuid
@@ -332,6 +336,7 @@ def _render_generated_coi_actions_fragment(
     holder_name: str,
     recipient_email: str,
     key_suffix: str,
+    generated_interest: COIGeneratedInterest,
 ) -> None:
     """Keep Gmail and download interactions from rerunning the full COI page."""
     import views.create_coi as coi_page
@@ -345,6 +350,7 @@ def _render_generated_coi_actions_fragment(
         holder_name=holder_name,
         recipient_email=recipient_email,
         key_suffix=key_suffix,
+        generated_interest=generated_interest,
         use_fragment_delivery=True,
     )
 
@@ -421,6 +427,7 @@ def _render_single_preview_panel(
     pdf: bytes | None,
     filename: str | None,
     generation_error: str | None,
+    generated_interest: COIGeneratedInterest | None = None,
     show_deliver_actions: bool = True,
     preview_note: str | None = None,
 ) -> None:
@@ -450,6 +457,9 @@ def _render_single_preview_panel(
             show_page_separator=True,
         )
         if show_deliver_actions:
+            if generated_interest is None:
+                st.error("Holder details are unavailable for saving to the policy.")
+                return
             coi_page._render_generated_coi_actions_fragment(
                 ctx=ctx,
                 policy_id=policy_id,
@@ -459,6 +469,7 @@ def _render_single_preview_panel(
                 holder_name=holder_name,
                 recipient_email=recipient_email,
                 key_suffix=f"single_current_{policy_id}",
+                generated_interest=generated_interest,
             )
     elif not show_deliver_actions:
         st.info("Select at least one company to preview the first holder's COI.")

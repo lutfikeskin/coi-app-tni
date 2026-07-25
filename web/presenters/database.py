@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from datetime import date, datetime
 from urllib.parse import urlencode
@@ -10,6 +9,7 @@ from urllib.parse import urlencode
 from core.application.dto.common import PageResult
 from core.application.dto.customers import CustomerDetail, CustomerSearchQuery, CustomerSummary
 from core.application.dto.reports import (
+    AdditionalInterestsReportEstimate,
     CustomerDirectoryReportEstimate,
     FullPolicyDatabaseReportEstimate,
     ReportEstimate,
@@ -28,6 +28,16 @@ from core.application.dto.policies import (
     PolicySummary,
 )
 from core.insured_entity import is_organization_name
+from web.presenters.history_display import (
+    COLLECTION_FIELDS,
+    hide_in_minimal,
+    history_collection_delta_values,
+    history_event_label,
+    history_field_label,
+    history_minimal_value,
+    history_raw_value,
+    history_values_equal,
+)
 
 
 @dataclass(frozen=True)
@@ -42,6 +52,8 @@ class PolicyRowView:
     status_key: str
     status_label: str
     updated_label: str
+    matched_interest_names: str = ""
+    matched_interest_types: str = ""
 
 
 @dataclass(frozen=True)
@@ -59,6 +71,7 @@ class PolicyResultsView:
     next_href: str | None
     empty_title: str | None
     empty_message: str | None
+    show_interest_columns: bool = False
 
 
 @dataclass(frozen=True)
@@ -67,6 +80,7 @@ class PolicyDetailView:
     status_label: str
     term: str
     updated_back_href: str
+    history_href: str
     notice: str | None = None
     notice_tone: str = "success"
 
@@ -160,6 +174,20 @@ class DatabaseReportEstimateView:
 
 
 @dataclass(frozen=True)
+class AdditionalInterestsReportEstimateView:
+    name: str
+    interest_type: str
+    row_count: int
+    row_limit: int
+    within_limit: bool
+    status_label: str
+    message: str
+    csv_href: str | None
+    xlsx_href: str | None
+    interest_type_options: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class CustomerDirectoryReportEstimateView:
     row_count: int
     row_limit: int
@@ -207,6 +235,9 @@ class PolicyHistoryChangeView:
     field: str
     old_value: str
     new_value: str
+    old_raw: str
+    new_raw: str
+    show_in_minimal: bool = True
 
 
 @dataclass(frozen=True)
@@ -219,6 +250,7 @@ class PolicyHistoryEntryView:
     compact: bool = False
     summary: str = ""
     details_label: str = ""
+    has_minimal_changes: bool = True
 
 
 @dataclass(frozen=True)
@@ -358,6 +390,8 @@ def present_policy_results(
             status_key=item.status,
             status_label=_status_label(item.status),
             updated_label=_datetime_label(item.updated_at),
+            matched_interest_names=item.matched_interest_names,
+            matched_interest_types=item.matched_interest_types,
         )
         for item in result.items
     )
@@ -365,12 +399,17 @@ def present_policy_results(
     end_item = start_item + len(rows) - 1 if rows else 0
     if result.total_items == 0 and query.query:
         empty_title = "No policies match this search"
-        empty_message = "Try a policy number, insured, carrier, or customer name."
+        empty_message = (
+            "Try a policy number, insured name, VIN, or Additional Interest."
+        )
     elif result.total_items == 0:
         empty_title = "No policy records yet"
         empty_message = "Policies will appear here after they are added through the production workflow."
     else:
         empty_title = empty_message = None
+    show_interest_columns = bool(query.query) and any(
+        row.matched_interest_names or row.matched_interest_types for row in rows
+    )
     return PolicyResultsView(
         rows=rows,
         query=query.query,
@@ -385,6 +424,7 @@ def present_policy_results(
         next_href=_query_href(query, page=result.page + 1) if result.has_next else None,
         empty_title=empty_title,
         empty_message=empty_message,
+        show_interest_columns=show_interest_columns,
     )
 
 
@@ -612,6 +652,44 @@ def present_database_report_estimate(
     )
 
 
+def present_additional_interests_report_estimate(
+    estimate: AdditionalInterestsReportEstimate,
+) -> AdditionalInterestsReportEstimateView:
+    type_options = tuple(interest_type_options())
+    if estimate.within_limit:
+        status_label = "Available for synchronous download"
+        if estimate.row_count:
+            message = (
+                f"{estimate.row_count} additional interest relationships match these filters. "
+                "Choose CSV or Excel to generate the report now."
+            )
+        else:
+            message = (
+                "No additional interests match these filters. Empty downloads remain available."
+            )
+        csv_href = "/database/reports/additional-interests/csv"
+        xlsx_href = "/database/reports/additional-interests/xlsx"
+    else:
+        status_label = "Tracked generation required"
+        message = (
+            f"This report contains {estimate.row_count} relationships, above the synchronous limit "
+            f"of {estimate.row_limit}. Reduce the filters or wait for durable report-job adapters."
+        )
+        csv_href = xlsx_href = None
+    return AdditionalInterestsReportEstimateView(
+        name=estimate.name,
+        interest_type=estimate.interest_type,
+        row_count=estimate.row_count,
+        row_limit=estimate.row_limit,
+        within_limit=estimate.within_limit,
+        status_label=status_label,
+        message=message,
+        csv_href=csv_href,
+        xlsx_href=xlsx_href,
+        interest_type_options=type_options,
+    )
+
+
 def present_customer_directory_report_estimate(
     estimate: CustomerDirectoryReportEstimate,
     *,
@@ -746,6 +824,7 @@ def present_policy_detail(
         status_label=_status_label(policy.status),
         term=f"{_date_label(policy.effective_date)} – {_date_label(policy.expiration_date)}",
         updated_back_href=back_href,
+        history_href=f"/database/policies/{policy.id}/history",
         notice=notice,
         notice_tone=notice_tone,
     )
@@ -784,18 +863,6 @@ def present_policy_editor(
     )
 
 
-def _history_value(value: object) -> str:
-    if value is None:
-        return "Not set"
-    if isinstance(value, bool):
-        return "Yes" if value else "No"
-    if isinstance(value, (dict, list, tuple)):
-        rendered = json.dumps(value, sort_keys=True, ensure_ascii=False)
-    else:
-        rendered = str(value)
-    return rendered if len(rendered) <= 1000 else rendered[:997] + "…"
-
-
 def present_policy_history(
     result: PageResult[PolicyHistoryEntry],
     *,
@@ -804,14 +871,39 @@ def present_policy_history(
     rendered_entries: list[PolicyHistoryEntryView] = []
     for item in result.items:
         compact = item.display_kind == "bitrix_premium_sync"
-        changes = tuple(
-            PolicyHistoryChangeView(
-                field=change.field.replace("_", " ").title(),
-                old_value=_history_value(change.old_value),
-                new_value=_history_value(change.new_value),
+        rendered_changes: list[PolicyHistoryChangeView] = []
+        for change in item.changes:
+            if (
+                item.event_type == "COI_INTEREST_ADDED"
+                and change.field != "additional_interests"
+            ):
+                continue
+            if history_values_equal(change.field, change.old_value, change.new_value):
+                continue
+            if change.field in COLLECTION_FIELDS:
+                old_minimal, new_minimal = history_collection_delta_values(
+                    change.field, change.old_value, change.new_value
+                )
+            else:
+                old_minimal = history_minimal_value(change.field, change.old_value)
+                new_minimal = history_minimal_value(change.field, change.new_value)
+            if (
+                not hide_in_minimal(change.field)
+                and old_minimal == new_minimal
+            ):
+                continue
+            rendered_changes.append(
+                PolicyHistoryChangeView(
+                    field=history_field_label(change.field),
+                    old_value=old_minimal,
+                    new_value=new_minimal,
+                    old_raw=history_raw_value(change.old_value),
+                    new_raw=history_raw_value(change.new_value),
+                    show_in_minimal=not hide_in_minimal(change.field),
+                )
             )
-            for change in item.changes
-        )
+        changes = tuple(rendered_changes)
+        has_minimal_changes = any(change.show_in_minimal for change in changes)
         rendered_entries.append(
             PolicyHistoryEntryView(
                 timestamp=item.timestamp.strftime("%b %d, %Y · %I:%M %p"),
@@ -823,7 +915,7 @@ def present_policy_history(
                 event_type=(
                     "Bitrix Premium synchronized"
                     if compact
-                    else item.event_type.replace("_", " ").title()
+                    else history_event_label(item.event_type)
                 ),
                 version_label=f"History version {item.policy_version}",
                 changes=changes,
@@ -839,6 +931,7 @@ def present_policy_history(
                     if compact
                     else ""
                 ),
+                has_minimal_changes=has_minimal_changes,
             )
         )
     entries = tuple(rendered_entries)

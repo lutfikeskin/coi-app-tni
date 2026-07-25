@@ -183,6 +183,8 @@ class CoiGmailDraftService:
                 credentials_info=credentials_info,
                 account_email=account_email,
                 policy_id=detail.policy_id,
+                job_uuid=job_uuid,
+                holder_name=detail.holder_name,
             )
 
         if existing.status == "succeeded":
@@ -194,6 +196,8 @@ class CoiGmailDraftService:
                 credentials_info=credentials_info,
                 account_email=account_email,
                 policy_id=detail.policy_id,
+                job_uuid=job_uuid,
+                holder_name=detail.holder_name,
             )
         if existing.status in {"queued", "processing"}:
             return self._process_and_record(
@@ -201,6 +205,8 @@ class CoiGmailDraftService:
                 credentials_info=credentials_info,
                 account_email=account_email,
                 policy_id=detail.policy_id,
+                job_uuid=job_uuid,
+                holder_name=detail.holder_name,
             )
         # Ambiguous: never auto-replace; the caller must reconcile explicitly.
         return self.draft_operations.snapshot(existing)
@@ -231,6 +237,8 @@ class CoiGmailDraftService:
         credentials_info: dict,
         account_email: str,
         policy_id: int,
+        job_uuid: str,
+        holder_name: str,
     ) -> COIDraftOperationResult:
         run_id = COIDeliveryService.new_correlation_id("gmail")
         started_at = datetime.utcnow()
@@ -243,6 +251,12 @@ class CoiGmailDraftService:
         event_status = "success" if result.status == "succeeded" else result.status
         if event_status == "failed":
             event_status = "failure"
+        if result.status == "succeeded" and holder_name:
+            self.composition.record_generated_interests_for_job(
+                job_uuid,
+                holder_names=(holder_name,),
+                correlation_id=run_id,
+            )
         self.delivery.record_gmail_draft_event(
             "gmail_coi_draft_created",
             category="gmail",
@@ -398,6 +412,16 @@ class CoiGmailDraftService:
             results=results,
             duration_ms=duration_ms,
         )
+        succeeded_holders = tuple(
+            str(row.holder_name).strip()
+            for row in results
+            if row.status == "succeeded" and str(getattr(row, "holder_name", "") or "").strip()
+        )
+        if succeeded_holders:
+            self.composition.record_generated_interests_for_job(
+                job_uuid,
+                holder_names=succeeded_holders,
+            )
         return results
 
     def list_bulk_batch(

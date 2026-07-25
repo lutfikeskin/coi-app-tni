@@ -11,10 +11,11 @@ from core.application.protocols import PolicyQueryPort
 from core.constants import POLICY_SEARCH_PAGE_LIMIT
 from core.policy_search import PolicySearchSelection
 
-_POLICY_SEARCH_LABEL = "Search by Policy # or Insured Name"
-_POLICY_SEARCH_PLACEHOLDER = "Type a policy number or insured name…"
+_POLICY_SEARCH_LABEL = "Search by Policy #, Insured, VIN, or Additional Interest"
+_POLICY_SEARCH_PLACEHOLDER = "Type a policy number, insured, VIN, interest name, or type…"
 _POLICY_SEARCH_HELP = (
-    "Searches the full policy database. Leave empty to show the "
+    "Searches the full policy database by policy number, insured name, vehicle VIN, "
+    "or Additional Interest name/type. Leave empty to show the "
     f"{POLICY_SEARCH_PAGE_LIMIT} most recently modified policies."
 )
 

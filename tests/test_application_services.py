@@ -11,7 +11,11 @@ from core.application.admin_service import AdminService
 from core.application import backup_service as backup_service_module
 from core.application.backup_service import BackupService
 from core.application.coi_delivery import COIDeliveryService
-from core.application.coi_workflow import COIGenerationOptions, COIWorkflowService
+from core.application.coi_workflow import (
+    COIGeneratedInterest,
+    COIGenerationOptions,
+    COIWorkflowService,
+)
 from core.application.extraction_runs import ExtractionRunService
 from core.application.policy_service_support import compute_completeness_score
 from core.application.context import RequestContext
@@ -24,12 +28,15 @@ from core.application.telemetry_queries import TelemetryQueryService
 from core.audit import AuditActor
 from core.backup_bundle import BackupBundleError
 from core.database import (
+    AdditionalInterest,
     ApiUsage,
     AppEvent,
     AppUser,
     AuditEvent,
     Customer,
     CustomerEntity,
+    Driver,
+    Coverage,
     Policy,
     Vehicle,
     get_session,
@@ -38,6 +45,7 @@ from core.database import (
 from core.platform.runtime import AppRuntime
 from core.platform.streamlit_adapter import runtime_settings_from_streamlit
 from core.services import PolicyService
+from core.history_model import PolicyHistory
 
 
 def test_request_context_from_actor():
@@ -69,6 +77,38 @@ def test_policy_query_and_persistence_services_own_current_behavior(mock_db_sess
     assert [row.policy_number for row in rows] == ["DEC-100"]
     assert query.count_policies("Decoupled") == 1
     assert query.get_policy_by_number("DEC-100").insured_name == "Decoupled Logistics LLC"
+
+
+def test_policy_query_for_edit_eager_loads_complete_dialog_graph(mock_db_session):
+    policy = Policy(policy_number="EDIT-100", insured_name="Editable Insured")
+    policy.vehicles.append(Vehicle(make="Ford", vin="1FTBW1X80MKA12345"))
+    policy.drivers.append(Driver(full_name="Editable Driver"))
+    policy.coverages.append(Coverage(type="Auto Liability"))
+    policy.additional_interests.append(
+        AdditionalInterest(name="Certificate Holder", interest_type="Certificate Holder")
+    )
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+    mock_db_session.add(
+        PolicyHistory(
+            policy_id=policy.id,
+            source="Manual_Edit",
+            event_type="POLICY_EDIT",
+            policy_version=1,
+            changes=[],
+        )
+    )
+    mock_db_session.commit()
+
+    loaded = PolicyQueryService(mock_db_session).get_policy_for_edit(policy.id)
+    mock_db_session.expunge_all()
+
+    assert loaded.policy_number == "EDIT-100"
+    assert [row.full_name for row in loaded.drivers] == ["Editable Driver"]
+    assert [row.make for row in loaded.vehicles] == ["Ford"]
+    assert [row.type for row in loaded.coverages] == ["Auto Liability"]
+    assert [row.name for row in loaded.additional_interests] == ["Certificate Holder"]
+    assert [row.policy_version for row in loaded.history] == [1]
 
 
 def test_policy_service_facade_uses_split_services(mock_db_session):
@@ -371,6 +411,127 @@ def test_coi_workflow_helpers_match_current_coi_contract(mock_db_session):
     assert "NAIC number is blank." in warnings
     assert "Insured address is blank." in warnings
 
+
+def test_coi_workflow_records_generated_interest_idempotently(mock_db_session):
+    policy = Policy(
+        policy_number="COI-INTEREST-1",
+        insured_name="W&G LOGISTIC NO LIMITS LLC",
+    )
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+    actor = AuditActor(user_id=None, email="agent@example.com", role="user")
+    service = COIWorkflowService(session=mock_db_session, actor=actor)
+    request = COIGeneratedInterest(
+        policy_id=policy.id,
+        holder_name=" Delta Express INC ",
+        address="100 Main St",
+        city="Dallas",
+        state="TX",
+        zip_code="75001",
+        interest_type="Certificate Holder",
+    )
+
+    created = service.record_generated_interest(request, correlation_id="coi_test")
+    duplicate = service.record_generated_interest(
+        COIGeneratedInterest(
+            policy_id=policy.id,
+            holder_name="delta express inc",
+            address="100 MAIN ST",
+            city="DALLAS",
+            state="tx",
+            zip_code="75001",
+            interest_type="certificate holder".title(),
+        ),
+        correlation_id="coi_retry",
+    )
+
+    mock_db_session.refresh(policy)
+    assert created.created is True
+    assert duplicate.created is False
+    assert duplicate.interest_id == created.interest_id
+    assert [(row.name, row.address, row.interest_type) for row in policy.additional_interests] == [
+        ("Delta Express INC", "100 Main St\nDallas, TX 75001", "Certificate Holder")
+    ]
+    assert mock_db_session.query(PolicyHistory).count() == 1
+    history = mock_db_session.query(PolicyHistory).one()
+    assert history.source == "COI_Generation"
+    assert history.event_type == "COI_INTEREST_ADDED"
+    events = mock_db_session.query(AuditEvent).filter_by(
+        action="coi.additional_interest_recorded"
+    ).all()
+    assert len(events) == 1
+    assert events[0].metadata_json == {
+        "coi_type": "Certificate Holder",
+        "status": "created",
+    }
+
+
+def test_coi_workflow_preserves_manual_interests_and_distinguishes_type(mock_db_session):
+    policy = Policy(policy_number="COI-INTEREST-2", insured_name="Acme")
+    policy.additional_interests.append(
+        AdditionalInterest(
+            name="Manual Bank", address="1 Bank Way", interest_type="Loss Payee"
+        )
+    )
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+    service = COIWorkflowService(
+        session=mock_db_session,
+        actor=AuditActor(user_id=None, email="agent@example.com"),
+    )
+
+    for interest_type in ("Certificate Holder", "Additional Insured", "Lienholder"):
+        service.record_generated_interest(
+            COIGeneratedInterest(
+                policy_id=policy.id,
+                holder_name="Delta Express INC",
+                interest_type=interest_type,
+            )
+        )
+
+    mock_db_session.refresh(policy)
+    assert {(row.name, row.interest_type) for row in policy.additional_interests} == {
+        ("Manual Bank", "Loss Payee"),
+        ("Delta Express INC", "Certificate Holder"),
+        ("Delta Express INC", "Additional Insured"),
+        ("Delta Express INC", "Lienholder"),
+    }
+
+
+def test_coi_workflow_rejects_invalid_interest_mutations(mock_db_session):
+    policy = Policy(policy_number="COI-INTEREST-3", insured_name="Acme")
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+    valid = COIGeneratedInterest(policy_id=policy.id, holder_name="Holder")
+
+    with pytest.raises(ValueError, match="database session"):
+        COIWorkflowService(actor=AuditActor(None, "agent@example.com")).record_generated_interest(valid)
+    without_actor = COIWorkflowService(session=mock_db_session).record_generated_interest(valid)
+    assert without_actor.created is True
+    with pytest.raises(ValueError, match="Holder name"):
+        COIWorkflowService(
+            session=mock_db_session, actor=AuditActor(None, "agent@example.com")
+        ).record_generated_interest(
+            COIGeneratedInterest(policy_id=policy.id, holder_name="  ")
+        )
+    with pytest.raises(ValueError, match="Unsupported"):
+        COIWorkflowService(
+            session=mock_db_session, actor=AuditActor(None, "agent@example.com")
+        ).record_generated_interest(
+            COIGeneratedInterest(
+                policy_id=policy.id,
+                holder_name="Holder",
+                interest_type="Loss Payee",
+            )
+        )
+    with pytest.raises(ValueError, match="Policy not found"):
+        COIWorkflowService(
+            session=mock_db_session, actor=AuditActor(None, "agent@example.com")
+        ).record_generated_interest(
+            COIGeneratedInterest(policy_id=policy.id + 1000, holder_name="Holder")
+        )
+
+    service = COIWorkflowService(session=mock_db_session)
     reefer_errors, reefer_warnings = service.validate_generation(
         {
             "insured_name": "Acme Logistics",

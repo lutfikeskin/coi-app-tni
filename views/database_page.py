@@ -41,12 +41,27 @@ def _build_policy_table_rows(
     policies,
     completeness_score,
     *,
+    search_term: str | None = None,
     today: date | None = None,
 ) -> list[dict]:
     """Build AgGrid rows for policy table pages."""
     data_list: list[dict] = []
+    normalized_term = (search_term or "").strip().casefold()
 
     for p in policies:
+        matched_interests: list[tuple[str, str]] = []
+        seen_interests: set[tuple[str, str]] = set()
+        if normalized_term:
+            for interest in p.additional_interests:
+                name = (interest.name or "").strip()
+                interest_type = (interest.interest_type or "").strip()
+                if normalized_term not in name.casefold() and normalized_term not in interest_type.casefold():
+                    continue
+                signature = (name.casefold(), interest_type.casefold())
+                if signature not in seen_interests:
+                    seen_interests.add(signature)
+                    matched_interests.append((name, interest_type))
+
         limit_view = resolve_policy_limits(p)
         limit_display = format_policy_limits(limit_view)
         completeness = completeness_score(
@@ -92,6 +107,8 @@ def _build_policy_table_rows(
             "Underwriter": p.underwriter_name,
             "NAIC": p.naic_number,
             "Insured": p.insured_name,
+            "Additional Interest": "; ".join(name for name, _ in matched_interests),
+            "Interest Type": "; ".join(interest_type for _, interest_type in matched_interests),
             "Business Name": p.business_name,
             "Address": p.insured_address,
             "City": p.insured_city,
@@ -365,6 +382,7 @@ def _policy_database_workspace(app_runtime):
         data_list = _build_policy_table_rows(
             policies,
             compute_completeness_score,
+            search_term=selection.term,
         )
 
         if not data_list:
@@ -382,6 +400,8 @@ def _policy_database_workspace(app_runtime):
             "Policy#",
             "Carrier",
             "Insured",
+            "Additional Interest",
+            "Interest Type",
             "Effective",
             "Premium",
             "Auto Liability",
@@ -458,7 +478,7 @@ def _policy_database_workspace(app_runtime):
                         type="primary",
                         width="stretch",
                     ):
-                        edit_policy_dialog(target_pol, portfolio)
+                        edit_policy_dialog(target_pol.id, app_runtime)
                 with b2:
                     if st.button("📄 Open in Create COI", width="stretch"):
                         st.session_state["nav_request"] = "Create COI"

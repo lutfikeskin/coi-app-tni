@@ -23,6 +23,9 @@ class CreateCOPageContext:
     def fresh_delivery(self, session) -> COIDeliveryService:
         return self.runtime.coi_delivery(session, actor=self.services.actor)
 
+    def fresh_coi_workflow(self, session) -> COIWorkflowService:
+        return self.runtime.coi_workflow(session, actor=self.services.actor)
+
 
 def build_create_coi_context(
     app_runtime: AppRuntime,

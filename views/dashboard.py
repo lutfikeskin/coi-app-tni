@@ -149,7 +149,7 @@ def page_dashboard(app_runtime):
             st.subheader("🔍 Quick Lookup")
             if total_policies > 0:
                 q_lookup = st.text_input(
-                    "Search policy # or insured",
+                    "Search policy #, insured, VIN, or Additional Interest",
                     "",
                     key="dash_policy_lookup",
                     label_visibility="collapsed",
@@ -170,7 +170,7 @@ def page_dashboard(app_runtime):
                     if selected_p_key:
                         st.caption(f"Showing up to {POLICY_SEARCH_PAGE_LIMIT} recently modified matches.")
                         if st.button("Edit Policy", type="primary", width="stretch"):
-                            edit_policy_dialog(policy_map[selected_p_key], service)
+                            edit_policy_dialog(policy_map[selected_p_key].id, app_runtime)
                         if st.button("Open in Create COI", width="stretch"):
                             st.session_state["nav_request"] = "Create COI"
                             st.session_state["coi_policy_id"] = policy_map[selected_p_key].id

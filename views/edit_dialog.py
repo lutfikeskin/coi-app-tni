@@ -2,6 +2,7 @@ import streamlit as st
 import pandas as pd
 from core.application.errors import StaleVersionError
 from core.application.protocols import PolicyUpdatePort
+from core.audit import current_audit_actor
 from core.constants import POLICY_TYPES, STATUS_OPTIONS, CONFIDENCE_OPTIONS, VEHICLE_TYPES, INTEREST_TYPES, VIN_REGEX
 from core.display_format import format_coverage_limit, format_deductible
 from core.policy_limits import format_policy_limits, resolve_policy_limits
@@ -39,7 +40,18 @@ def _save_policy_update(
 
 
 @st.dialog("✏️ Edit Policy Details", width="large")
-def edit_policy_dialog(policy, service: PolicyUpdatePort):
+def edit_policy_dialog(policy_id: int, app_runtime):
+    with app_runtime.session_scope() as session:
+        actor = current_audit_actor(st.session_state)
+        service = app_runtime.portfolio(session, actor=actor)
+        policy = service.get_policy_for_edit(policy_id)
+        if policy is None:
+            st.error("This policy no longer exists.")
+            return
+        _render_edit_policy_dialog(policy, service)
+
+
+def _render_edit_policy_dialog(policy, service: PolicyUpdatePort):
     st.write(f"Editing Policy: **{policy.policy_number}**")
     displayed_version = int(getattr(policy, "version", 1) or 1)
 

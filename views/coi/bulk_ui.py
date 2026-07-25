@@ -12,6 +12,7 @@ import streamlit as st
 
 from core.application.coi_delivery import COIDeliveryService, COIDraftOperationResult, validate_recipients
 from core.application.coi_workflow import (
+    COIGeneratedInterest,
     COIWorkflowService,
     build_coi_email_body,
     build_coi_email_subject,
@@ -20,7 +21,7 @@ from core.application.coi_workflow import (
     validate_coi_generation,
 )
 from core.database import get_session
-from views.coi.coi_draft_flow import record_coi_download
+from views.coi.coi_draft_flow import record_coi_download, record_coi_interests
 from views.coi.form_state import HolderFormState, InsuredFormState, LIENHOLDER_HOLDER_PLACEHOLDER
 from views.coi.gmail_draft_ui import gmail_credentials_for_current_user as _gmail_credentials_for_current_user
 from views.coi.page_context import CreateCOPageContext
@@ -183,12 +184,17 @@ def _render_bulk_batch_review(
     )
     if batch_state.get("zip_bytes"):
         st.download_button(
-            "Download All (ZIP)",
+            "Download All (ZIP) and Save to the Policy",
             data=batch_state["zip_bytes"],
             file_name=batch_state["zip_filename"],
             mime="application/zip",
             on_click=record_coi_download,
-            args=(ctx, p.id, "bulk_zip"),
+            args=(
+                ctx,
+                p.id,
+                "bulk_zip",
+                tuple(batch_state.get("generated_interests", [])),
+            ),
         )
 
     prepared_count = sum(row.get("draft_status") == "Prepared" for row in batch_state["rows"])
@@ -240,6 +246,20 @@ def _render_bulk_batch_review(
                 )
             finally:
                 operation_session.close()
+
+            succeeded_names = {
+                str(getattr(row, "holder_name", "") or "").strip().casefold()
+                for row in results
+                if getattr(row, "status", None) == "succeeded"
+                and str(getattr(row, "holder_name", "") or "").strip()
+            }
+            succeeded_interests = tuple(
+                interest
+                for interest in batch_state.get("draft_interests", [])
+                if str(interest.holder_name).strip().casefold() in succeeded_names
+            )
+            if succeeded_interests:
+                record_coi_interests(ctx, succeeded_interests)
 
             batch_state["draft_confirmed"] = True
             batch_state["rows"] = _merge_bulk_operation_results(batch_state["rows"], results)
@@ -352,6 +372,8 @@ def _render_bulk_generation(
         generated_count = 0
         failed_count = 0
         operation_uuids: list[str] = []
+        generated_interests: list[COIGeneratedInterest] = []
+        draft_interests: list[COIGeneratedInterest] = []
         review_rows: list[dict] = []
         failed_rows = []
         batch_uuid = str(uuid.uuid4())
@@ -397,6 +419,16 @@ def _render_bulk_generation(
                         if not pdf:
                             raise ValueError("Generator returned no PDF.")
                         generated_count += 1
+                        generated_interest = COIGeneratedInterest(
+                            policy_id=p.id,
+                            holder_name=h_data.get("name", ""),
+                            address=h_data.get("address", ""),
+                            city=h_data.get("city", ""),
+                            state=h_data.get("state", ""),
+                            zip_code=h_data.get("zip", ""),
+                            interest_type=coi_type,
+                        )
+                        generated_interests.append(generated_interest)
                         filename = prepared_pdf.filename or safe_coi_pdf_filename(
                             insured.i_name,
                             comp_data.get("name", ""),
@@ -435,6 +467,7 @@ def _render_bulk_generation(
                                         batch_uuid=batch_uuid,
                                     )
                                     operation_uuids.append(operation.operation_uuid)
+                                    draft_interests.append(generated_interest)
                                     review_row.update(
                                         recipient=recipient_result.normalized,
                                         draft_status="Prepared",
@@ -473,6 +506,8 @@ def _render_bulk_generation(
             "zip_filename": _safe_bulk_zip_filename(insured.i_name),
             "rows": review_rows,
             "operation_uuids": operation_uuids,
+            "generated_interests": generated_interests,
+            "draft_interests": draft_interests,
             "draft_confirmed": False,
         }
         st.session_state[state_key] = batch_state
