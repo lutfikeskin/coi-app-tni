@@ -4,6 +4,8 @@ import pytest
 
 import core.history_model  # noqa: F401 — registers PolicyHistory for SQLAlchemy mappers
 
+from core.application.dto.policies import PolicySearchQuery
+from core.application.policy_query import PolicyQueryService
 from core.constants import POLICY_SEARCH_PAGE_LIMIT
 from core.database import AdditionalInterest, Customer, Policy, Vehicle
 from core.services import PolicyService
@@ -215,6 +217,39 @@ def test_search_policies_filter_by_partial_and_case_insensitive_vin(mock_db_sess
     assert service.search_policies("ln123456", limit=10) == [match]
     assert service.search_policies("JSJM1234", limit=10) == [match]
     assert service.count_policies("ln123456") == 1
+
+
+def test_list_policy_summaries_matches_vin_and_additional_interest(mock_db_session):
+    match = Policy(
+        policy_number="LIST-VIN-AI-1",
+        insured_name="List Search Insured",
+        carrier_name="Carrier",
+    )
+    other = Policy(
+        policy_number="LIST-OTHER-1",
+        insured_name="Other Insured",
+        carrier_name="Carrier",
+    )
+    match.additional_interests.append(
+        AdditionalInterest(name="Omega Holdings LLC", interest_type="Certificate Holder")
+    )
+    mock_db_session.add_all([match, other])
+    mock_db_session.flush()
+    mock_db_session.add(Vehicle(policy_id=match.id, vin="1XP5DB9X7LN999999", make="Volvo"))
+    mock_db_session.commit()
+
+    query_service = PolicyQueryService(mock_db_session)
+    by_vin = query_service.list_policy_summaries(
+        PolicySearchQuery(query="LN999999", page=1, page_size=20)
+    )
+    assert [item.id for item in by_vin.items] == [match.id]
+
+    by_interest = query_service.list_policy_summaries(
+        PolicySearchQuery(query="omega holdings", page=1, page_size=20)
+    )
+    assert [item.id for item in by_interest.items] == [match.id]
+    assert by_interest.items[0].matched_interest_names == "Omega Holdings LLC"
+    assert by_interest.items[0].matched_interest_types == "Certificate Holder"
 
 
 def test_search_policies_offset_returns_correct_slice(mock_db_session):

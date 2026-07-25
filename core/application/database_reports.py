@@ -9,6 +9,8 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from core.application.dto.reports import (
+    AdditionalInterestsReportEstimate,
+    AdditionalInterestsReportRequest,
     CustomerDirectoryReportEstimate,
     CustomerDirectoryReportRequest,
     CustomerDirectoryReportRow,
@@ -465,6 +467,53 @@ class DatabaseReportService:
             filename_stem="additional_interests",
             scope="additional_interests",
             additional_interest_count=len(rows),
+        )
+
+    def estimate_additional_interests_report(
+        self,
+        *,
+        name: str | None = None,
+        interest_type: str | None = None,
+        row_limit: int,
+    ) -> AdditionalInterestsReportEstimate:
+        if row_limit < 1:
+            raise ValueError("row_limit must be at least 1")
+        filters = AdditionalInterestReportFilters(
+            name=name,
+            interest_type=interest_type,
+        ).normalized()
+        return AdditionalInterestsReportEstimate(
+            name=filters.name or "",
+            interest_type=filters.interest_type or "",
+            row_count=self.count_additional_interests(filters),
+            row_limit=row_limit,
+        )
+
+    def build_additional_interests_file(
+        self,
+        request: AdditionalInterestsReportRequest,
+    ) -> DatabaseReportFile:
+        bundle = self.build_additional_interests_report(
+            filters=AdditionalInterestReportFilters(
+                name=request.name or None,
+                interest_type=request.interest_type or None,
+            )
+        )
+        if request.report_format == "csv":
+            content = bundle.csv_bytes
+            filename = f"{bundle.filename_stem}.csv"
+            media_type = "text/csv; charset=utf-8"
+        else:
+            content = bundle.excel_bytes
+            filename = f"{bundle.filename_stem}.xlsx"
+            media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        return DatabaseReportFile(
+            content=content,
+            filename=filename,
+            media_type=media_type,
+            report_format=request.report_format,
+            scope=bundle.scope,
+            policy_count=bundle.additional_interest_count,
         )
 
     def estimate_report_size(

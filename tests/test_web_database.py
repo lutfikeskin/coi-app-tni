@@ -504,6 +504,76 @@ def test_database_reports_estimate_download_headers_and_audit(monkeypatch, tmp_p
         assert {event.metadata_json["policy_count"] for event in events} == {1, 2}
 
 
+def test_additional_interests_report_estimate_download_and_audit(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-database-ai-reports.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=2)
+    with UnitOfWork(engine) as uow:
+        policies = uow.session.query(Policy).order_by(Policy.id).all()
+        policies[0].additional_interests.append(
+            AdditionalInterest(
+                name="Delta Express INC",
+                address="100 Dock St",
+                interest_type="Certificate Holder",
+            )
+        )
+        policies[1].additional_interests.append(
+            AdditionalInterest(
+                name="Other Party",
+                interest_type="Loss Payee",
+            )
+        )
+        uow.commit()
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get("/database/reports")
+        filtered = client.get(
+            "/database/reports?interest_name=Delta&interest_type=Certificate%20Holder",
+            headers={
+                "HX-Request": "true",
+                "HX-Target": "additional-interest-report-estimate",
+            },
+        )
+        csv_download = client.post(
+            "/database/reports/additional-interests/csv",
+            data={
+                "_csrf": session.csrf_token,
+                "interest_name": "Delta",
+                "interest_type": "Certificate Holder",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        xlsx_download = client.post(
+            "/database/reports/additional-interests/xlsx",
+            data={"_csrf": session.csrf_token},
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+
+    assert page.status_code == 200
+    assert "Additional Interests" in page.text
+    assert "additional-interest-report-estimate" in page.text
+    assert filtered.status_code == 200
+    assert filtered.text.lstrip().startswith('<section id="additional-interest-report-estimate"')
+    assert "1 additional interest relationships match" in filtered.text
+    assert csv_download.status_code == 200
+    assert csv_download.headers["content-type"].startswith("text/csv")
+    assert b"Delta Express INC" in csv_download.content
+    assert b"Other Party" not in csv_download.content
+    assert xlsx_download.status_code == 200
+    assert xlsx_download.content.startswith(b"PK")
+    with UnitOfWork(engine) as uow:
+        events = (
+            uow.session.query(AuditEvent)
+            .filter_by(action="database.exported", object_id="additional_interests")
+            .all()
+        )
+        assert len(events) == 2
+        assert {event.metadata_json["format"] for event in events} == {"csv", "excel"}
+        assert {event.metadata_json["additional_interest_count"] for event in events} == {1, 2}
+
+
 def test_database_reports_enforce_row_and_payload_limits_without_success_audit(monkeypatch, tmp_path):
     db_path = tmp_path / "web-database-report-limits.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
@@ -545,7 +615,8 @@ def test_database_reports_enforce_row_and_payload_limits_without_success_audit(m
 
     assert page.status_code == 200
     assert "Tracked generation required" in page.text
-    assert "Download CSV" not in page.text
+    assert 'action="/database/reports/expiring-policies/csv"' not in page.text
+    assert 'action="/database/reports/additional-interests/csv"' in page.text
     assert oversized.status_code == 413
     assert "exceeds the synchronous generation limit" in oversized.text
     assert payload_oversized.status_code == 413

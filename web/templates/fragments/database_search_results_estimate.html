@@ -6,7 +6,7 @@
   <form method="get" action="/database/reports" class="report-builder">
     <input type="hidden" name="days" value="{{ report.days }}">
     <label for="report-search-term">Search term</label>
-    <input id="report-search-term" type="search" name="q" value="{{ search_results_report.search_term }}" placeholder="Policy number, insured, carrier…">
+    <input id="report-search-term" type="search" name="q" value="{{ search_results_report.search_term }}" placeholder="Policy number, insured, VIN, or Additional Interest…">
     <button type="submit">Update estimate</button>
   </form>
   <dl class="report-metrics">

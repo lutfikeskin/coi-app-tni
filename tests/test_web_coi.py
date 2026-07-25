@@ -9,7 +9,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from core.application.web_sessions import WebSessionService
-from core.database import AppUser, Driver, Policy, Vehicle, init_db
+from core.database import AdditionalInterest, AppUser, AuditEvent, Driver, Policy, Vehicle, init_db
 from core.platform.unit_of_work import UnitOfWork
 from modules.coi.holders import load_coi_holders
 from web.app import create_app
@@ -193,7 +193,7 @@ def test_create_coi_shell_replaces_placeholder(monkeypatch, tmp_path):
         assert "Generation mode" in page.text
         assert 'aria-current="true">Single' in page.text
         assert 'id="create-coi-query"' in page.text
-        assert 'aria-label="Search by policy number or insured name"' in page.text
+        assert 'aria-label="Search by policy number, insured name, VIN, or Additional Interest"' in page.text
         assert 'data-combobox' in page.text
         assert 'id="coi-holder-query"' in page.text
         assert "Acme Logistics" in page.text
@@ -509,6 +509,33 @@ def test_create_coi_generate_preview_and_download(monkeypatch, tmp_path):
         assert download.content.startswith(b"%PDF")
         assert "attachment" in download.headers.get("content-disposition", "")
         assert "Ada Lovelace" in download.headers.get("content-disposition", "")
+
+        with UnitOfWork(engine) as uow:
+            interests = (
+                uow.session.query(AdditionalInterest)
+                .filter_by(policy_id=policy_id)
+                .all()
+            )
+            assert len(interests) == 1
+            assert interests[0].name == "Acme Logistics"
+            assert interests[0].interest_type == "Certificate Holder"
+            assert "100 Dock St" in (interests[0].address or "")
+            recorded = (
+                uow.session.query(AuditEvent)
+                .filter_by(action="coi.additional_interest_recorded")
+                .all()
+            )
+            assert len(recorded) == 1
+
+        # Second download is idempotent for the same holder.
+        replay_download = client.get(f"{job_url}/artifact")
+        assert replay_download.status_code == 200
+        with UnitOfWork(engine) as uow:
+            assert (
+                uow.session.query(AdditionalInterest)
+                .filter_by(policy_id=policy_id)
+                .count()
+            ) == 1
 
         replay = client.post(
             "/coi/create/generate",

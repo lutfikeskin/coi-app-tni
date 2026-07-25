@@ -47,6 +47,8 @@ class PolicySummary:
     expiration_date: date | None
     status: str
     updated_at: datetime
+    matched_interest_names: str = ""
+    matched_interest_types: str = ""
 
 
 @dataclass(frozen=True)

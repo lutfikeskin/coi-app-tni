@@ -113,23 +113,25 @@ class PolicyQueryService:
         escaped = str(term).strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         return f"%{escaped}%"
 
+    @classmethod
+    def _core_policy_term_clauses(cls, pattern: str):
+        return (
+            Policy.policy_number.ilike(pattern, escape="\\"),
+            Policy.insured_name.ilike(pattern, escape="\\"),
+            Policy.vehicles.any(Vehicle.vin.ilike(pattern, escape="\\")),
+            Policy.additional_interests.any(
+                or_(
+                    AdditionalInterest.name.ilike(pattern, escape="\\"),
+                    AdditionalInterest.interest_type.ilike(pattern, escape="\\"),
+                )
+            ),
+        )
+
     def _policy_search_query(self, term: str | None = None):
         q = self.session.query(Policy)
         if term and str(term).strip():
             pattern = self._literal_policy_search_pattern(term)
-            q = q.filter(
-                or_(
-                    Policy.policy_number.ilike(pattern, escape="\\"),
-                    Policy.insured_name.ilike(pattern, escape="\\"),
-                    Policy.vehicles.any(Vehicle.vin.ilike(pattern, escape="\\")),
-                    Policy.additional_interests.any(
-                        or_(
-                            AdditionalInterest.name.ilike(pattern, escape="\\"),
-                            AdditionalInterest.interest_type.ilike(pattern, escape="\\"),
-                        )
-                    ),
-                )
-            )
+            q = q.filter(or_(*self._core_policy_term_clauses(pattern)))
         return q
 
     def search_policies(
@@ -205,12 +207,12 @@ class PolicyQueryService:
 
     def list_policy_summaries(self, query: PolicySearchQuery) -> PageResult[PolicySummary]:
         q = self.session.query(Policy)
-        if query.query:
-            pattern = self._literal_policy_search_pattern(query.query)
+        search_term = str(query.query or "").strip()
+        if search_term:
+            pattern = self._literal_policy_search_pattern(search_term)
             q = q.filter(
                 or_(
-                    Policy.policy_number.ilike(pattern, escape="\\"),
-                    Policy.insured_name.ilike(pattern, escape="\\"),
+                    *self._core_policy_term_clauses(pattern),
                     Policy.business_name.ilike(pattern, escape="\\"),
                     Policy.carrier_name.ilike(pattern, escape="\\"),
                     Policy.underwriter_name.ilike(pattern, escape="\\"),
@@ -229,7 +231,10 @@ class PolicyQueryService:
             q = q.order_by(Policy.expiration_date.is_(None), Policy.expiration_date.asc(), Policy.id.asc())
         else:
             q = q.order_by(Policy.updated_at.desc(), Policy.id.desc())
+        if search_term:
+            q = q.options(selectinload(Policy.additional_interests))
         policies = q.offset((query.page - 1) * query.page_size).limit(query.page_size).all()
+        needle = search_term.casefold()
         return PageResult(
             items=tuple(
                 PolicySummary(
@@ -243,12 +248,42 @@ class PolicyQueryService:
                     expiration_date=policy.expiration_date,
                     status=resolve_policy_status(policy),
                     updated_at=policy.updated_at,
+                    matched_interest_names=self._matched_interest_names(policy, needle),
+                    matched_interest_types=self._matched_interest_types(policy, needle),
                 )
                 for policy in policies
             ),
             page=query.page,
             page_size=query.page_size,
             total_items=total,
+        )
+
+    @staticmethod
+    def _matched_interest_rows(policy: Policy, needle: str) -> list:
+        if not needle:
+            return []
+        matched = []
+        for interest in getattr(policy, "additional_interests", None) or ():
+            name = str(getattr(interest, "name", "") or "")
+            interest_type = str(getattr(interest, "interest_type", "") or "")
+            if needle in name.casefold() or needle in interest_type.casefold():
+                matched.append(interest)
+        return matched
+
+    @classmethod
+    def _matched_interest_names(cls, policy: Policy, needle: str) -> str:
+        return "; ".join(
+            str(interest.name)
+            for interest in cls._matched_interest_rows(policy, needle)
+            if str(getattr(interest, "name", "") or "").strip()
+        )
+
+    @classmethod
+    def _matched_interest_types(cls, policy: Policy, needle: str) -> str:
+        return "; ".join(
+            str(interest.interest_type)
+            for interest in cls._matched_interest_rows(policy, needle)
+            if str(getattr(interest, "interest_type", "") or "").strip()
         )
 
     def get_policy_detail_dto(self, policy_id: int) -> PolicyDetail | None:

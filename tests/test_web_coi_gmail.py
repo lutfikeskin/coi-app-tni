@@ -12,7 +12,15 @@ from fastapi.testclient import TestClient
 import core.coi_draft_operations as operations_module
 import core.gmail_credentials as gmail_credentials_module
 from core.application.web_sessions import WebSessionService
-from core.database import AppUser, COIEmailOperation, GmailOAuthCredential, Policy, Vehicle, init_db
+from core.database import (
+    AdditionalInterest,
+    AppUser,
+    COIEmailOperation,
+    GmailOAuthCredential,
+    Policy,
+    Vehicle,
+    init_db,
+)
 from core.gmail_service import GMAIL_COMPOSE_SCOPE
 from core.platform.unit_of_work import UnitOfWork
 from web.app import create_app
@@ -218,6 +226,14 @@ def test_gmail_draft_created_from_succeeded_job(monkeypatch, tmp_path):
         assert len(operations) == 1
         assert operations[0].status == "succeeded"
         assert operations[0].provider_url
+        interests = (
+            uow.session.query(AdditionalInterest)
+            .filter_by(policy_id=policy_id)
+            .all()
+        )
+        assert len(interests) == 1
+        assert interests[0].name == "Acme Logistics"
+        assert interests[0].interest_type == "Certificate Holder"
 
 
 def test_gmail_draft_replay_is_idempotent(monkeypatch, tmp_path):

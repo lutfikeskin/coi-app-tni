@@ -10,6 +10,7 @@ from urllib.parse import urlencode
 from core.application.dto.common import PageResult
 from core.application.dto.customers import CustomerDetail, CustomerSearchQuery, CustomerSummary
 from core.application.dto.reports import (
+    AdditionalInterestsReportEstimate,
     CustomerDirectoryReportEstimate,
     FullPolicyDatabaseReportEstimate,
     ReportEstimate,
@@ -42,6 +43,8 @@ class PolicyRowView:
     status_key: str
     status_label: str
     updated_label: str
+    matched_interest_names: str = ""
+    matched_interest_types: str = ""
 
 
 @dataclass(frozen=True)
@@ -59,6 +62,7 @@ class PolicyResultsView:
     next_href: str | None
     empty_title: str | None
     empty_message: str | None
+    show_interest_columns: bool = False
 
 
 @dataclass(frozen=True)
@@ -157,6 +161,20 @@ class DatabaseReportEstimateView:
     message: str
     csv_href: str | None
     xlsx_href: str | None
+
+
+@dataclass(frozen=True)
+class AdditionalInterestsReportEstimateView:
+    name: str
+    interest_type: str
+    row_count: int
+    row_limit: int
+    within_limit: bool
+    status_label: str
+    message: str
+    csv_href: str | None
+    xlsx_href: str | None
+    interest_type_options: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -358,6 +376,8 @@ def present_policy_results(
             status_key=item.status,
             status_label=_status_label(item.status),
             updated_label=_datetime_label(item.updated_at),
+            matched_interest_names=item.matched_interest_names,
+            matched_interest_types=item.matched_interest_types,
         )
         for item in result.items
     )
@@ -365,12 +385,17 @@ def present_policy_results(
     end_item = start_item + len(rows) - 1 if rows else 0
     if result.total_items == 0 and query.query:
         empty_title = "No policies match this search"
-        empty_message = "Try a policy number, insured, carrier, or customer name."
+        empty_message = (
+            "Try a policy number, insured name, VIN, or Additional Interest."
+        )
     elif result.total_items == 0:
         empty_title = "No policy records yet"
         empty_message = "Policies will appear here after they are added through the production workflow."
     else:
         empty_title = empty_message = None
+    show_interest_columns = bool(query.query) and any(
+        row.matched_interest_names or row.matched_interest_types for row in rows
+    )
     return PolicyResultsView(
         rows=rows,
         query=query.query,
@@ -385,6 +410,7 @@ def present_policy_results(
         next_href=_query_href(query, page=result.page + 1) if result.has_next else None,
         empty_title=empty_title,
         empty_message=empty_message,
+        show_interest_columns=show_interest_columns,
     )
 
 
@@ -609,6 +635,44 @@ def present_database_report_estimate(
         message=message,
         csv_href=csv_href,
         xlsx_href=xlsx_href,
+    )
+
+
+def present_additional_interests_report_estimate(
+    estimate: AdditionalInterestsReportEstimate,
+) -> AdditionalInterestsReportEstimateView:
+    type_options = tuple(interest_type_options())
+    if estimate.within_limit:
+        status_label = "Available for synchronous download"
+        if estimate.row_count:
+            message = (
+                f"{estimate.row_count} additional interest relationships match these filters. "
+                "Choose CSV or Excel to generate the report now."
+            )
+        else:
+            message = (
+                "No additional interests match these filters. Empty downloads remain available."
+            )
+        csv_href = "/database/reports/additional-interests/csv"
+        xlsx_href = "/database/reports/additional-interests/xlsx"
+    else:
+        status_label = "Tracked generation required"
+        message = (
+            f"This report contains {estimate.row_count} relationships, above the synchronous limit "
+            f"of {estimate.row_limit}. Reduce the filters or wait for durable report-job adapters."
+        )
+        csv_href = xlsx_href = None
+    return AdditionalInterestsReportEstimateView(
+        name=estimate.name,
+        interest_type=estimate.interest_type,
+        row_count=estimate.row_count,
+        row_limit=estimate.row_limit,
+        within_limit=estimate.within_limit,
+        status_label=status_label,
+        message=message,
+        csv_href=csv_href,
+        xlsx_href=xlsx_href,
+        interest_type_options=type_options,
     )
 
 

@@ -211,3 +211,29 @@ class PreparedSearchResultsReport:
     @property
     def row_count(self) -> int:
         return self.policy_count
+
+
+@dataclass(frozen=True)
+class AdditionalInterestsReportRequest:
+    name: str = ""
+    interest_type: str = ""
+    report_format: str = "xlsx"
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "name", (self.name or "").strip())
+        object.__setattr__(self, "interest_type", (self.interest_type or "").strip())
+        object.__setattr__(self, "report_format", self.report_format.strip().lower())
+        if self.report_format not in REPORT_FORMATS:
+            raise ValueError("Report format must be csv or xlsx.")
+
+
+@dataclass(frozen=True)
+class AdditionalInterestsReportEstimate:
+    name: str
+    interest_type: str
+    row_count: int
+    row_limit: int
+
+    @property
+    def within_limit(self) -> bool:
+        return self.row_count <= self.row_limit
