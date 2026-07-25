@@ -116,8 +116,7 @@ def create_coi_gmail_draft(
     generated_interest: COIGeneratedInterest,
     allow_blank_recipient: bool = False,
 ) -> COIDraftOperationResult:
-    """Save the holder, then enqueue and process a single COI Gmail draft."""
-    record_coi_interests(ctx, (generated_interest,))
+    """Enqueue and process a single COI Gmail draft; persist the holder only on success."""
     op = operation_service.enqueue(
         sender_email=sender_email,
         recipient_text=recipient_text,
@@ -130,7 +129,7 @@ def create_coi_gmail_draft(
         actor_user_id=actor_user_id,
         allow_blank_recipient=allow_blank_recipient,
     )
-    return process_coi_gmail_draft(
+    result = process_coi_gmail_draft(
         ctx=ctx,
         operation_service=operation_service,
         delivery=delivery,
@@ -138,3 +137,6 @@ def create_coi_gmail_draft(
         operation=op,
         policy_id=policy_id,
     )
+    if result.status == "succeeded":
+        record_coi_interests(ctx, (generated_interest,))
+    return result

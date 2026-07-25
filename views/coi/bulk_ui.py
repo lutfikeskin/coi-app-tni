@@ -210,10 +210,6 @@ def _render_bulk_batch_review(
             operation_session = get_session(st.session_state.db_engine)
             results: list[COIDraftOperationResult] = []
             try:
-                record_coi_interests(
-                    ctx,
-                    tuple(batch_state.get("draft_interests", [])),
-                )
                 service = ctx.services.draft_operations(operation_session)
                 service.queue_prepared_batch(
                     batch_uuid=batch_uuid,
@@ -250,6 +246,20 @@ def _render_bulk_batch_review(
                 )
             finally:
                 operation_session.close()
+
+            succeeded_names = {
+                str(getattr(row, "holder_name", "") or "").strip().casefold()
+                for row in results
+                if getattr(row, "status", None) == "succeeded"
+                and str(getattr(row, "holder_name", "") or "").strip()
+            }
+            succeeded_interests = tuple(
+                interest
+                for interest in batch_state.get("draft_interests", [])
+                if str(interest.holder_name).strip().casefold() in succeeded_names
+            )
+            if succeeded_interests:
+                record_coi_interests(ctx, succeeded_interests)
 
             batch_state["draft_confirmed"] = True
             batch_state["rows"] = _merge_bulk_operation_results(batch_state["rows"], results)

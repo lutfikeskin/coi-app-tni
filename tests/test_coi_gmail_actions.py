@@ -267,6 +267,80 @@ def test_fragment_telemetry_uses_and_closes_short_lived_session(monkeypatch):
     assert delivery.events == [("gmail_coi_draft_created", {"status": "success"})]
 
 
+def test_create_coi_gmail_draft_persists_interest_only_after_success(monkeypatch):
+    from core.application.coi_workflow import COIGeneratedInterest
+    from views.coi import coi_draft_flow
+
+    recorded: list = []
+    interest = COIGeneratedInterest(
+        policy_id=1,
+        holder_name="Holder Co",
+        interest_type="Certificate Holder",
+    )
+
+    class _Ops:
+        def enqueue(self, **kwargs):
+            return SimpleNamespace(operation_uuid="op-1")
+
+    monkeypatch.setattr(coi_draft_flow, "record_coi_interests", lambda ctx, interests: recorded.append(list(interests)))
+    monkeypatch.setattr(
+        coi_draft_flow,
+        "process_coi_gmail_draft",
+        lambda **kwargs: SimpleNamespace(
+            operation_uuid="op-1",
+            status="failed",
+            error_message="provider rejected",
+        ),
+    )
+
+    failed = coi_draft_flow.create_coi_gmail_draft(
+        ctx=SimpleNamespace(),
+        operation_service=_Ops(),
+        delivery=None,
+        credentials={},
+        sender_email="agent@example.com",
+        recipient_text="holder@example.com",
+        subject="COI",
+        body_text="body",
+        attachment_bytes=b"%PDF",
+        attachment_filename="coi.pdf",
+        holder_name="Holder Co",
+        policy_id=1,
+        actor_user_id=1,
+        generated_interest=interest,
+    )
+    assert failed.status == "failed"
+    assert recorded == []
+
+    monkeypatch.setattr(
+        coi_draft_flow,
+        "process_coi_gmail_draft",
+        lambda **kwargs: SimpleNamespace(
+            operation_uuid="op-1",
+            status="succeeded",
+            error_message=None,
+        ),
+    )
+    succeeded = coi_draft_flow.create_coi_gmail_draft(
+        ctx=SimpleNamespace(),
+        operation_service=_Ops(),
+        delivery=None,
+        credentials={},
+        sender_email="agent@example.com",
+        recipient_text="holder@example.com",
+        subject="COI",
+        body_text="body",
+        attachment_bytes=b"%PDF",
+        attachment_filename="coi.pdf",
+        holder_name="Holder Co",
+        policy_id=1,
+        actor_user_id=1,
+        generated_interest=interest,
+    )
+    assert succeeded.status == "succeeded"
+    assert recorded == [[interest]]
+
+
 def test_record_coi_download_records_audit_event():
     from views.coi.coi_draft_flow import record_coi_download
 

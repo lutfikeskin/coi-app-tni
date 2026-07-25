@@ -287,6 +287,49 @@ def test_gmail_draft_not_connected_shows_guidance(monkeypatch, tmp_path):
 
     with UnitOfWork(engine) as uow:
         assert uow.session.query(COIEmailOperation).count() == 0
+        assert uow.session.query(AdditionalInterest).filter_by(policy_id=policy_id).count() == 0
+
+
+def test_gmail_draft_provider_failure_does_not_persist_interest(monkeypatch, tmp_path):
+    engine, user_id, session, policy_id = _setup(
+        monkeypatch, tmp_path, "coi-gmail-provider-fail.db"
+    )
+    _connect_gmail(engine, user_id)
+
+    def fake_refresh(self, app_user_id, *, credentials_info):
+        return credentials_info
+
+    monkeypatch.setattr(
+        gmail_credentials_module.GmailCredentialService,
+        "refresh_credentials",
+        fake_refresh,
+    )
+
+    def fail_create_gmail_draft(**kwargs):
+        from core.gmail_service import GmailDraftError
+
+        raise GmailDraftError("provider rejected draft")
+
+    monkeypatch.setattr(operations_module, "create_gmail_draft", fail_create_gmail_draft)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        job_url = _generate_single_coi_job(client, session, policy_id)
+        response = client.post(
+            f"{job_url}/gmail-draft",
+            data={
+                "_csrf": session.csrf_token,
+                "recipient": "holder@example.com",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+
+    assert response.status_code == 200
+    with UnitOfWork(engine) as uow:
+        operations = uow.session.query(COIEmailOperation).filter_by(policy_id=policy_id).all()
+        assert len(operations) == 1
+        assert operations[0].status == "failed"
+        assert uow.session.query(AdditionalInterest).filter_by(policy_id=policy_id).count() == 0
 
 
 def test_gmail_draft_failure_return_to_create_shows_error(monkeypatch, tmp_path):

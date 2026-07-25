@@ -278,31 +278,28 @@ class COIWorkflowService:
 
         new_interest = AdditionalInterest(**candidate)
         next_collection = [*policy.additional_interests, candidate]
-        try:
-            HistoryService(self.session).compare_and_record(
-                policy,
-                {"additional_interests": next_collection},
-                source="COI_Generation",
-                event_type="COI_INTEREST_ADDED",
-            )
-            policy.additional_interests.append(new_interest)
-            policy.updated_at = datetime.utcnow()
-            AuditService(self.session).record(
-                "coi.additional_interest_recorded",
-                category="coi",
-                outcome="success",
-                actor=self.actor,
-                correlation_id=correlation_id,
-                object_type="policy",
-                object_id=policy.id,
-                metadata={"coi_type": interest_type, "status": "created"},
-                commit=False,
-            )
-            self.session.commit()
-            self.session.refresh(new_interest)
-        except Exception:
-            self.session.rollback()
-            raise
+        HistoryService(self.session).compare_and_record(
+            policy,
+            {"additional_interests": next_collection},
+            source="COI_Generation",
+            event_type="COI_INTEREST_ADDED",
+        )
+        policy.additional_interests.append(new_interest)
+        policy.updated_at = datetime.utcnow()
+        AuditService(self.session).record(
+            "coi.additional_interest_recorded",
+            category="coi",
+            outcome="success",
+            actor=self.actor,
+            correlation_id=correlation_id,
+            object_type="policy",
+            object_id=policy.id,
+            metadata={"coi_type": interest_type, "status": "created"},
+            commit=False,
+        )
+        # Caller owns the transaction (UnitOfWork / session_scope). Flush so
+        # interest_id is available without a nested commit.
+        self.session.flush()
         return COIInterestRecordResult(created=True, interest_id=new_interest.id)
 
     def prepare_draft_operation(self, **kwargs):
