@@ -40,6 +40,10 @@ test-results/
 playwright-report/
 blob-report/
 artifacts/
+frontend/node_modules/
+frontend/dist/
+frontend/coverage/
+frontend/*.tsbuildinfo
 AIzaSy*
 .cursor-review-diff-part1.txt
 .cursor-review-diff-part2.txt

@@ -20,7 +20,9 @@ from core.application.malware_scan import build_malware_scanner
 from core.platform.config import RuntimeSettings
 from core.platform.runtime import AppRuntime
 from web.errors import install_error_handlers
+from web.api.v1 import router as api_v1_router
 from web.middleware.security import install_security_middleware
+from web.react_app import install_react_app
 from web.routes.audit import router as audit_router
 from web.routes.auth import router as auth_router
 from web.routes.bitrix import router as bitrix_router
@@ -128,6 +130,7 @@ def create_app(
         title="TNI COI Platform",
         docs_url=None,
         redoc_url=None,
+        openapi_url=None,
         lifespan=lifespan,
     )
     app.state.web_settings = web_settings
@@ -137,6 +140,7 @@ def create_app(
     install_error_handlers(app)
     app.add_middleware(_StaticAssetRevalidateMiddleware)
     app.mount("/static", StaticFiles(directory="web/static"), name="static")
+    app.include_router(api_v1_router)
     app.include_router(audit_router)
     app.include_router(auth_router)
     app.include_router(bitrix_router)
@@ -149,6 +153,7 @@ def create_app(
     app.include_router(shell_router)
     app.include_router(telemetry_router)
     app.include_router(health_router)
+    install_react_app(app, web_settings)
     return app
 
 

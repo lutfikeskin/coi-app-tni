@@ -48,6 +48,8 @@ class WebSettings:
     gmail_redirect_uri: str = ""
     gmail_token_encryption_key: str = ""
     gemini_api_key: str = ""
+    react_dist_dir: str = "frontend/dist"
+    react_enabled_workflows: tuple[str, ...] = ("foundation",)
 
     def __post_init__(self) -> None:
         if self.report_sync_row_limit < 1 or self.report_sync_row_limit > 100_000:
@@ -197,6 +199,13 @@ class WebSettings:
                 source.get("GMAIL_TOKEN_ENCRYPTION_KEY") or ""
             ).strip(),
             gemini_api_key=gemini_api_key,
+            react_dist_dir=(
+                source.get("WEB_REACT_DIST_DIR") or "frontend/dist"
+            ).strip()
+            or "frontend/dist",
+            react_enabled_workflows=(
+                parse_csv(source.get("WEB_REACT_WORKFLOWS")) or ("foundation",)
+            ),
         )
 
 
