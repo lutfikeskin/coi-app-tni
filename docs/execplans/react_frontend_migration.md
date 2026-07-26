@@ -17,7 +17,7 @@ After this work, an authenticated operator can open `/app/dashboard`, navigate a
 - [x] (2026-07-26T22:34Z) Approved a representative dashboard and application-shell visual baseline.
 - [x] (2026-07-26T22:34Z) Saved the approved baseline at `docs/design/react/dashboard-shell-baseline.png` and registered this plan in `docs/execplans/README.md`.
 - [x] (2026-07-26T22:40Z) Merged documentation PR #6 into `feat/react-migration` and created `feat/react-api-foundation` from the updated integration branch.
-- [ ] (2026-07-26T23:06Z) Milestone 1 implementation and local acceptance are complete: typed `/api/v1` session bootstrap, deterministic OpenAPI-to-TypeScript generation, React/Vite scaffold, collision-safe `/app/*` serving, frontend CI, and a Node-free runtime-image gate. Remaining: commit, open the bounded PR into `feat/react-migration`, and observe its CI.
+- [x] (2026-07-26T23:09Z) Completed Milestone 1 on `feat/react-api-foundation` and opened PR #7 into `feat/react-migration`. Local acceptance passed, and both GitHub Actions gates passed: `frontend` in 1m10s and `runtime-image` in 1m11s, including proof that Node and npm are absent from the final FastAPI image.
 - [ ] Milestone 2: implement authentication integration and the shared React application shell.
 - [ ] Milestone 3: implement the Dashboard page.
 - [ ] Milestone 4: implement Database read workflows, followed by policy and customer mutations in a separate PR.
@@ -239,6 +239,12 @@ Milestone 1 local verification:
     workflow YAML parsed successfully
 
 Container verification is delegated to the PR's `runtime-image` CI job because Docker is unavailable locally. The job builds the multi-stage image and fails if `node` or `npm` is present in the final FastAPI stage.
+
+Milestone 1 PR verification:
+
+    PR #7: https://github.com/lutfikeskin/coi-app-tni/pull/7
+    frontend: passed in 1m10s
+    runtime-image: passed in 1m11s
 
 ## Interfaces and Dependencies
 
