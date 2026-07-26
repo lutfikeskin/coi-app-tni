@@ -1,0 +1,220 @@
+# Build a React frontend over the shared FastAPI application runtime
+
+This ExecPlan is a living document. The sections `Progress`, `Surprises & Discoveries`, `Decision Log`, and `Outcomes & Retrospective` must be kept up to date as work proceeds.
+
+Maintain this document in accordance with `.agent/PLANS.md`. A contributor should be able to resume the migration using this file and the repository alone, without relying on chat history.
+
+## Purpose / Big Picture
+
+The application currently has two presentation adapters: the Streamlit production interface and an advanced FastAPI/Jinja/HTMX migration interface. The backend has already been separated into application services, database and provider adapters, and durable workers, but most FastAPI routes still accept HTML forms and return HTML fragments. This plan adds a third, temporary presentation adapter: a production-quality React application that consumes a typed JSON API while leaving business rules and runtime work in Python.
+
+After this work, an authenticated operator can open `/app/dashboard`, navigate a responsive React shell, and complete every documented policy, extraction, COI, integration, and administration workflow through FastAPI. The React frontend is built with Node during development and container construction, but the deployed web process remains the existing Python FastAPI service. During migration, Jinja/HTMX continues to serve its existing URLs, React lives under `/app/*`, and both call the same `AppRuntime` services. Each workflow is cut over only after its page contract, automated tests, operator review, telemetry, and rollback gate pass.
+
+## Progress
+
+- [x] (2026-07-26T22:34Z) Audited the backend/runtime boundary and current HTTP surface.
+- [x] (2026-07-26T22:34Z) Created the `feat/react-migration` integration branch and `docs/react-migration-execplan` child branch from `feat/htmx-jinja-migration`.
+- [x] (2026-07-26T22:34Z) Approved a representative dashboard and application-shell visual baseline.
+- [x] (2026-07-26T22:34Z) Saved the approved baseline at `docs/design/react/dashboard-shell-baseline.png` and registered this plan in `docs/execplans/README.md`.
+- [ ] Merge the documentation PR into `feat/react-migration` and create `feat/react-api-foundation` from the updated integration branch.
+- [ ] Milestone 1: add the typed `/api/v1` foundation, OpenAPI-generated TypeScript types, React/Vite scaffold, `/app/*` serving, and CI verification.
+- [ ] Milestone 2: implement authentication integration and the shared React application shell.
+- [ ] Milestone 3: implement the Dashboard page.
+- [ ] Milestone 4: implement Database read workflows, followed by policy and customer mutations in a separate PR.
+- [ ] Milestone 5: implement Telemetry and Audit Log in separate PRs.
+- [ ] Milestone 6: implement Process Policies submission/job handling, followed by review/save in a separate PR.
+- [ ] Milestone 7: implement Create COI composition, followed by generation/Gmail delivery in a separate PR.
+- [ ] Milestone 8: implement Bitrix Premiums.
+- [ ] Milestone 9: implement administration, backup, and restore in bounded PRs.
+- [ ] Milestone 10: collect cutover evidence, promote canonical routes one workflow at a time, and retire obsolete presentation adapters safely.
+
+## Surprises & Discoveries
+
+- Observation: The backend runtime is substantially frontend-agnostic, but the HTTP adapter is not a reusable application API.
+  Evidence: `core/platform/runtime.py` exposes application-service factories shared by Streamlit, FastAPI, and workers, while the current `web/routes` tree contains 87 route handlers, 54 explicitly HTML handlers, 64 `TemplateResponse` calls, 172 `Form(...)` bindings, and no route declaring a Pydantic `response_model`.
+
+- Observation: The repository already contains a useful React-looking PolicyParse prototype, but it is not production scaffolding.
+  Evidence: `assets/PolicyParse` contains JSX, screenshots, and CSS built around browser-loaded Babel and external assets. The existing migration plan records that it is desktop-only and conflicts with the production Content Security Policy. Treat it as a design reference only.
+
+- Observation: The existing security middleware already supports the request shape React needs.
+  Evidence: unsafe HTTP methods accept `X-CSRF-Token`, sessions are opaque and server-side, errors are safe JSON envelopes, and authorization is resolved into `RequestContext` before route execution. React can reuse these controls without introducing token storage or cross-origin authentication.
+
+## Decision Log
+
+- Decision: Create `feat/react-migration` from `feat/htmx-jinja-migration` and merge every bounded React child branch into it.
+  Rationale: The HTMX migration branch contains the most complete shared-runtime and application-service extraction. A separate integration branch preserves clean page PRs without destabilizing the canonical migration line.
+  Date/Author: 2026-07-26 / project owner and Codex.
+
+- Decision: Add a parallel `/api/v1` JSON adapter and keep the existing HTMX routes unchanged until cutover.
+  Rationale: Content negotiation would couple caching and response behavior, while converting existing routes would remove the current reference and rollback path. Parallel adapters can call identical application services and be tested independently.
+  Date/Author: 2026-07-26 / project owner and Codex.
+
+- Decision: Serve the React single-page application under `/app/*` from FastAPI during migration.
+  Rationale: Same-origin serving reuses secure cookies, CSRF, CSP, provider callbacks, and deployment configuration. The prefix prevents collisions with current Jinja/HTMX URLs and gives rollback a simple routing boundary.
+  Date/Author: 2026-07-26 / project owner and Codex.
+
+- Decision: Use React, TypeScript, Vite, React Router, TanStack Query, and OpenAPI type generation as the initial dependency set.
+  Rationale: These packages cover rendering, routing, server-state concurrency, and contract-safe API calls. Styling, forms, validation presentation, icons, and simple charts remain local to avoid framework lock-in and duplicate backend rules.
+  Date/Author: 2026-07-26 / project owner and Codex.
+
+- Decision: Use Node only for development, tests, and asset compilation; do not operate a Node production service.
+  Rationale: Vite produces static hashed assets that FastAPI can serve. A multi-stage image build keeps Node and npm out of the final Python runtime.
+  Date/Author: 2026-07-26 / project owner and Codex.
+
+- Decision: Evolve, rather than duplicate or discard, the existing visual references.
+  Rationale: Page contracts and existing pages preserve workflow knowledge, while the approved React concept establishes a clearer enterprise shell and design system. Every page still requires concept and state review before implementation.
+  Date/Author: 2026-07-26 / project owner and Codex.
+
+## Outcomes & Retrospective
+
+The planning and audit increment established a safe branch topology, confirmed that backend services and workers can remain shared, and identified the missing typed HTTP boundary as the first implementation milestone. No production workflow or canonical route has changed. Update this section after every merged milestone with the behavior delivered, verification evidence, remaining gaps, and lessons that affect later pages.
+
+## Context and Orientation
+
+`core/platform/runtime.py` defines `AppRuntime`, the process-scoped factory that owns the SQLAlchemy engine, configuration, artifact store, malware scanner, job dispatcher, provider adapters, and constructors for application services. Presentation code obtains this object through `web/dependencies.py`. Long-running jobs execute through `worker/celery_app.py`, `worker/tasks.py`, and application job executors; the browser must only create, observe, cancel, or retry durable jobs.
+
+`core/application/` owns use cases and returns detached data-transfer objects, meaning ordinary Python values that do not require a live database session. It must not import React, FastAPI, Jinja, HTMX, Streamlit, or Celery. `web/routes/` is currently the FastAPI presentation adapter. Most routes parse query parameters or forms, call `AppRuntime` services, send results through `web/presenters/`, and render `web/templates/`. The new JSON adapter belongs in `web/api/v1/`; it must share services and error/security middleware but must not call existing HTML route functions or parse rendered HTML.
+
+The phrase “single-page application” means that FastAPI returns one React HTML entry document for `/app/*`, and React Router changes page content in the browser. It does not mean that application data or authorization lives in the browser. The phrase “server state” means data loaded from FastAPI, cached and invalidated by TanStack Query. Domain truth, validation, authorization, job state, transactions, and provider effects stay on the server.
+
+The authoritative behavioral specifications live under `docs/page-contracts/`. Before implementing a page, inspect its page contract, any related flow contract, the Streamlit `views/` implementation, the Jinja route/template/presenter implementation, and the approved visual references. Page contracts describe observable behavior, not permission to copy presentation-layer business logic.
+
+The current target deployment in `docs/OPERATIONS.md` consists of FastAPI/Uvicorn, Celery workers and scheduler, PostgreSQL, Redis, private object storage, malware scanning, and observability. Streamlit remains production on `main`. React work must not repoint production or permit a React write while Streamlit and FastAPI use divergent durable databases.
+
+## API Readiness Baseline
+
+The audit found the right backend separation but an incomplete frontend-neutral HTTP contract. `AppRuntime` already exposes factories for sessions, policy queries and persistence, policy review, extraction, portfolio, identity, reports, job operations, COI workflow/query/composition/delivery, Gmail credentials and drafts, admin, backup, audit, telemetry, usage, and Bitrix. These are the canonical entry points for `/api/v1`.
+
+The current FastAPI routes fall into the following migration groups. Authentication and health routes mostly remain transport endpoints. Dashboard, Database, Telemetry, Audit, Process Policies, Create COI, Bitrix, Gmail, and administration require typed JSON resource or command endpoints. Report, PDF, ZIP, CSV, and backup endpoints remain authorized streams but gain JSON job/status resources when asynchronous. Form endpoints are not called from React.
+
+Before adding an endpoint, confirm that the invoked application service returns a detached object, enforces capability and resource authorization at service entry, owns its transaction boundary through the unit of work, and does not require template state. If any condition fails, fix the application-service boundary in the same bounded PR before exposing the endpoint. Do not move the missing logic into the API route.
+
+## Plan of Work
+
+### Milestone 1: API and frontend foundation
+
+Create `feat/react-api-foundation` after this documentation branch merges. Add `web/api/v1/router.py` with an `APIRouter(prefix="/api/v1")`, plus modules for session bootstrap and shared API metadata. Introduce Pydantic response models in `web/api/v1/schemas/`. `GET /api/v1/session` requires an authenticated session and returns only actor id, display-safe email/name, role, capabilities, CSRF token, and enabled React workflow flags. Keep the existing HTML/OIDC endpoints for sign-in and callbacks. A client receiving HTTP 401 navigates to `/` with a safe `/app/...` return target.
+
+Use the existing JSON error envelope from `web/dto/errors.py` and `web/errors.py`. Unsafe requests send `X-CSRF-Token`; the existing security middleware validates it. Mutation inputs use explicit Pydantic models, include `expected_version` wherever the application service has optimistic concurrency, and require `Idempotency-Key` for job creation, destructive actions, saves, generation, provider application, delivery, and restore. Upload endpoints remain multipart. Job-creating responses include a durable UUID, status, status URL, and available actions; artifact content is never embedded in JSON.
+
+Create `frontend/` with Node 24, npm, a committed `package-lock.json`, TypeScript, Vite, React, React DOM, React Router, TanStack Query, ESLint, Vitest, Testing Library, and `openapi-typescript`. Generate `frontend/src/api/schema.generated.ts` from FastAPI OpenAPI and add a check that regeneration leaves the worktree unchanged. Keep a small handwritten client around the generated types for credentials, CSRF, correlation id, safe errors, and cancellation. Do not add a component system, CSS framework, form package, runtime validation duplicate, global state framework, chart dependency, external font, or icon dependency.
+
+Add `frontend/src/styles/tokens.css` and shared primitives derived from `docs/design/react/dashboard-shell-baseline.png`. Record exact true-white and cool-blue surfaces, policy-blue accent, semantic colors, border/radius scale, typography, focus treatment, sidebar/container geometry, and responsive breakpoints before page code. Keep icons as local, accessible SVG components using consistent stroke geometry.
+
+Configure Vite to emit hashed assets into a build directory consumed by FastAPI. Add a dedicated `/app` entry and fallback that serves the React HTML only for `/app` and `/app/*`; it must never intercept `/api`, `/auth`, `/health`, artifacts, static assets, or current HTMX pages. In development, Vite proxies `/api` and `/auth` to FastAPI and the security settings permit only the documented localhost alias behavior. In production, FastAPI serves same-origin compiled files under a strict CSP without inline scripts, `unsafe-inline`, external fonts, or CDN assets.
+
+Update the container build to compile the frontend in a Node build stage and copy only static output into the final Python image. Add frontend lint, typecheck, unit, build, OpenAPI drift, and dependency audit jobs to CI. The milestone is complete when `/app` renders the authenticated foundation screen, `/api/v1/session` returns typed JSON for a valid session, unauthenticated access follows the existing login flow, HTMX routes still pass, and the final runtime image contains no Node executable.
+
+### Milestone 2: authentication integration and application shell
+
+Create `feat/react-app-shell-auth`. Build the approved shell with sidebar, top search entry, capability-filtered navigation, user menu, Gmail boundary, shared notices, route-level loading/error/forbidden states, responsive sidebar, skip link, focus management, and logout. React does not implement OIDC or store session tokens; it navigates to existing server auth endpoints and bootstraps the resolved session from `/api/v1/session`. Complete approved, pending, denied, expired, forbidden, and logout states. Verify keyboard navigation, 200 percent zoom, narrow layout, safe return targets, and cookie rotation.
+
+### Milestone 3: Dashboard
+
+Create `feat/react-dashboard`. Before coding, review `docs/page-contracts/pages/02-dashboard.md`, `views/dashboard.py`, the Jinja dashboard route/template/presenter, current captures, the PolicyParse screenshots, and the approved baseline. Produce and approve complete populated, loading, empty, partially unavailable, error, and narrow concepts. Add typed portfolio-summary endpoints backed by `AppRuntime.portfolio`, telemetry query services, and bounded recent/expiring queries; never invent metrics absent from backend data. Implement the approved metric hierarchy, alerts, portfolio overview, expiring-policy table, and recent processing activity. Refresh and every navigation action must work.
+
+### Milestone 4: Database and policy workflows
+
+Use `feat/react-database-read` for bounded search, filters, pagination, policy/customer detail, coverage/vehicle/driver/additional-interest views, reports, jobs, and authorized exports. Use `feat/react-database-write` for policy and customer edits, scalar and collection version conflicts, history, deletion, identity repair, alternate entities, confirmation, and idempotency. Preserve URL state across refresh and back navigation. Do not render unbounded result sets or duplicate normalization, coverage, VIN, NAIC, relationship, or lifecycle rules in React.
+
+### Milestone 5: Telemetry and Audit Log
+
+Use separate `feat/react-telemetry` and `feat/react-audit-log` branches. Each surface needs typed filters, pagination, empty/error states, capability checks, safe redaction, and authorized exports where the contract permits. Telemetry and audit data must not expose secret values, document text, provider bodies, or local paths.
+
+### Milestone 6: Process Policies
+
+Use `feat/react-process-policies-jobs` for upload, malware status, durable extraction submission, queue, status polling, cancel/retry, manual entry, and duplicate/relationship decisions. Use `feat/react-process-policies-review` for immutable source display, PDF view, durable drafts, scalar and collection corrections, dirty-leave protection, optimistic conflicts, confirm/save, discard, and extraction-quality deltas. Exact duplicates link the existing extraction run only. React must not execute extraction, create history directly, or treat model confidence as verified truth.
+
+### Milestone 7: Create COI and Gmail delivery
+
+Use `feat/react-coi-compose` for policy/holder selection, single/bulk modes, operations, coverage and vehicle controls, validation, and refresh-safe composition. Use `feat/react-coi-delivery` for PDF preview and generation, authorized artifacts, bulk ZIP, Gmail draft prepare/confirm/reconcile/discard, and ambiguous outcomes. All insurance decisions, ACORD mapping, PDF generation, recipient rules, Gmail operations, and artifact authorization remain in application services and workers.
+
+### Milestone 8: Bitrix Premiums
+
+Use `feat/react-bitrix-premiums`. Implement sync status, bounded preview, filters, export, hash-bound confirmation, apply, results, retries, and ambiguous states. Provider configuration remains server-only, repeated commands are idempotent, and application services own match and apply rules.
+
+### Milestone 9: Administration, backup, and restore
+
+Use separate branches for user access, settings/usage/retention, and backup/restore when a PR would otherwise mix security domains. Never return configured secret values. Require recent authentication and short-lived, request-bound confirmation tokens for dangerous operations. Backup downloads and restore flows retain quarantine, preview, maintenance mode, transaction, reconciliation, and recovery requirements.
+
+### Milestone 10: cutover and retirement
+
+Keep React under `/app/*` in staging. For each workflow, require an approved contract, API tests, React tests, operator parity evidence, active telemetry, a server-owned feature flag, and verified rollback. At cutover, route the workflow’s canonical path to React while preserving the HTMX adapter behind the rollback flag. Before the first React production write, complete the PostgreSQL, Redis/Celery, object-storage, malware-scanning, backup, and worker gates in `docs/OPERATIONS.md`. Remove HTMX and then Streamlit presentation code only after the soak period and explicit owner approval; never revert a post-write PostgreSQL deployment to stale SQLite.
+
+## Concrete Steps
+
+Work from the repository root. The branch sequence begins as follows:
+
+    git switch feat/htmx-jinja-migration
+    git switch -c feat/react-migration
+    git switch -c docs/react-migration-execplan
+
+After reviewing and merging this documentation branch into `feat/react-migration`, start the first implementation PR:
+
+    git switch feat/react-migration
+    git pull --ff-only
+    git switch -c feat/react-api-foundation
+
+Install and verify the frontend only after `frontend/package.json` exists:
+
+    cd frontend
+    npm ci
+    npm run lint
+    npm run typecheck
+    npm test -- --run
+    npm run build
+    npm run api:check
+
+Run backend checks from the repository root:
+
+    pytest tests/test_web_app.py tests/test_web_sessions.py tests/test_architecture_boundaries.py -v
+    pytest tests/ -v --ignore=tests/test_accuracy.py
+
+For each later page branch, run its focused web/application tests, affected browser tests, all frontend checks, and the deterministic Python suite. Record exact results in `Progress` and concise proof in `Artifacts and Notes` before stopping.
+
+## Validation and Acceptance
+
+Milestone 1 is accepted when a developer can start FastAPI and the Vite development server, sign in through the existing flow, open `/app`, receive a typed session bootstrap, and see the React foundation screen. A request without a session receives the stable 401 JSON error. An unsafe request without a valid CSRF token receives 403 before service invocation. `/dashboard` still renders the Jinja page, `/api/v1/...` never returns the React HTML fallback, and refreshing a nested `/app/...` route returns the React entry document. The production frontend build contains hashed local assets, passes strict CSP, and the final Python image contains no Node runtime.
+
+Every page milestone is accepted only when all controls perform real backend operations or have an explicit disabled explanation; loading, empty, populated, validation, forbidden, not-found, conflict, retry, success, and refresh states applicable to the contract are implemented; keyboard, focus, screen-reader, 200 percent zoom, narrow viewport, and reduced-motion behavior pass; and there are no unexpected browser console errors, failed requests, mixed content, CSP violations, sensitive-data leaks, or unbounded client rendering.
+
+Before finalizing a visual PR, capture the implementation at the approved concept’s native size when practical and at a narrow viewport. Inspect the approved concept and latest browser screenshot directly. Compare at least copy, hierarchy, typography, palette, icon treatment, spacing/container geometry, responsive behavior, and interaction state. Record a fidelity ledger in the PR. Fix every material mismatch rather than accepting approximate parity.
+
+## Idempotence and Recovery
+
+All changes before cutover are additive. Re-running npm installation, type generation, builds, and tests is safe. Generated TypeScript API types are deterministic and committed; `npm run api:check` regenerates them and fails on drift. Local build output and screenshots remain ignored unless a file is an explicitly approved design artifact.
+
+If the API foundation fails, remove or disable only the `/api/v1` router and `/app` mount; existing HTMX routes continue unchanged. If a React workflow fails after staging promotion, disable its server-owned feature flag and return the canonical path to HTMX. Do not delete shared application services, migrations, artifacts, or job records as part of UI rollback. After production PostgreSQL receives new writes, recovery uses PostgreSQL snapshot or point-in-time recovery and never the old SQLite file.
+
+## Artifacts and Notes
+
+The approved representative concept is stored at `docs/design/react/dashboard-shell-baseline.png`. It defines the shared shell and dashboard design language but does not replace the page-specific design approval required by later milestones.
+
+Initial audit proof:
+
+    current route handlers: 87
+    explicitly HTML handlers: 54
+    TemplateResponse calls: 64
+    Form(...) bindings: 172
+    declared response_model handlers: 0
+
+The useful conclusion is not that the backend must be rewritten. `AppRuntime` already centralizes shared services and durable processes. The missing layer is a typed, frontend-neutral HTTP adapter over those services.
+
+Documentation verification on the initial plan branch:
+
+    .venv/bin/python -m pytest tests/test_documentation_contracts.py -q
+    11 passed in 0.04s
+
+## Interfaces and Dependencies
+
+Create `web/api/v1/router.py` with an exported `router` whose prefix is `/api/v1`. Create Pydantic models in `web/api/v1/schemas/`; never return SQLAlchemy objects. Keep the existing error payload compatible with `web.dto.errors.ErrorResponse`. The first endpoint is:
+
+    GET /api/v1/session
+
+Its successful response contains a `data` object with display-safe actor identity, role, an ordered list of capability strings, a CSRF token, and workflow flags. It contains no session token, OAuth token, credential status secret, database model, or provider configuration. HTTP 401, 403, 404, 409, 422, 429, and 5xx responses use the stable safe error envelope.
+
+Create `frontend/src/api/schema.generated.ts` from FastAPI OpenAPI and a handwritten `frontend/src/api/client.ts` that sends same-origin credentials, `Accept: application/json`, `X-CSRF-Token` for unsafe methods, optional `Idempotency-Key`, and `X-Correlation-ID`. It parses the safe error envelope, aborts cancelled requests, and never automatically retries mutations. TanStack Query owns server-state caching and invalidation. React Router owns `/app/*` navigation. Component-local React state owns transient display controls. No browser global store owns authorization or domain truth.
+
+Use React, React DOM, React Router, and TanStack Query as runtime dependencies. Use TypeScript, Vite, `openapi-typescript`, ESLint, Vitest, Testing Library, and accessibility test support as development dependencies. Any additional dependency requires a dated Decision Log entry covering purpose, security and maintenance posture, license, bundle cost, alternatives considered, and removal strategy.
+
+Revision note: created on 2026-07-26 to replace the HTMX frontend target with an incremental React target while preserving the shared Python runtime, current production safety, and page-by-page review discipline.
