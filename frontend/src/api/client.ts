@@ -1,6 +1,10 @@
-import type { ErrorResponse, SessionResponse } from "./schema.generated";
+import type {
+  ErrorResponse,
+  SessionResponse,
+  ShellResponse,
+} from "./schema.generated";
 
-export type { SessionResponse };
+export type { SessionResponse, ShellResponse };
 
 type ApiRequestInit = RequestInit & {
   correlationId?: string;
@@ -60,4 +64,8 @@ export async function getSession(signal?: AbortSignal): Promise<SessionResponse>
   const response = await apiRequest<SessionResponse>("/api/v1/session", { signal });
   sessionCsrfToken = response.data.csrf_token;
   return response;
+}
+
+export function getShell(signal?: AbortSignal): Promise<ShellResponse> {
+  return apiRequest<ShellResponse>("/api/v1/shell", { signal });
 }

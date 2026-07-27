@@ -11,6 +11,7 @@ from core.database import AppUser, GmailOAuthCredential, OAuthState, WebSession,
 from core.gmail_service import GmailDraftError, consume_oauth_state, create_oauth_state
 from core.platform.unit_of_work import UnitOfWork
 from web.app import create_app
+from web.routes.gmail import safe_gmail_return
 from web.security.rate_limit import MemoryRateLimiter
 from web.settings import WebSettings
 
@@ -25,6 +26,11 @@ def _settings(*, configured: bool = True) -> WebSettings:
         gmail_redirect_uri="http://testserver/gmail/callback" if configured else "",
         gmail_token_encryption_key=(Fernet.generate_key().decode("ascii") if configured else ""),
     )
+
+
+def test_gmail_return_allowlist_accepts_react_shell_only():
+    assert safe_gmail_return("/app") == "/app"
+    assert safe_gmail_return("/app/dashboard") == "/dashboard"
 
 
 def _identity_session(engine, *, email: str = "operator@example.com"):

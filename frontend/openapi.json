@@ -127,6 +127,201 @@
         ],
         "title": "SessionResponse",
         "type": "object"
+      },
+      "ShellData": {
+        "additionalProperties": false,
+        "properties": {
+          "gemini": {
+            "$ref": "#/components/schemas/ShellServiceStatus"
+          },
+          "gmail": {
+            "$ref": "#/components/schemas/ShellGmailStatus"
+          },
+          "navigation": {
+            "items": {
+              "$ref": "#/components/schemas/ShellNavigationItem"
+            },
+            "title": "Navigation",
+            "type": "array"
+          },
+          "settings_href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settings Href"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/ShellUsageStatus"
+          }
+        },
+        "required": [
+          "navigation",
+          "settings_href",
+          "gmail",
+          "gemini",
+          "usage"
+        ],
+        "title": "ShellData",
+        "type": "object"
+      },
+      "ShellGmailStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "authorized_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authorized Email"
+          },
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "connect_allowed": {
+            "title": "Connect Allowed",
+            "type": "boolean"
+          },
+          "disconnect_allowed": {
+            "title": "Disconnect Allowed",
+            "type": "boolean"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "configured",
+          "state",
+          "label",
+          "authorized_email",
+          "connect_allowed",
+          "disconnect_allowed"
+        ],
+        "title": "ShellGmailStatus",
+        "type": "object"
+      },
+      "ShellNavigationItem": {
+        "additionalProperties": false,
+        "properties": {
+          "group": {
+            "enum": [
+              "primary",
+              "admin"
+            ],
+            "title": "Group",
+            "type": "string"
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "href",
+          "group"
+        ],
+        "title": "ShellNavigationItem",
+        "type": "object"
+      },
+      "ShellResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ShellData"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ShellResponse",
+        "type": "object"
+      },
+      "ShellServiceStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "label"
+        ],
+        "title": "ShellServiceStatus",
+        "type": "object"
+      },
+      "ShellUsageStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "daily_calls": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Calls"
+          },
+          "daily_cost": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Cost"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "label",
+          "daily_cost",
+          "daily_calls"
+        ],
+        "title": "ShellUsageStatus",
+        "type": "object"
       }
     }
   },
@@ -235,6 +430,108 @@
         "summary": "Get Session",
         "tags": [
           "api-v1-session"
+        ]
+      }
+    },
+    "/api/v1/shell": {
+      "get": {
+        "description": "Return capability-filtered navigation and safe operational status.",
+        "operationId": "get_shell_api_v1_shell_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShellResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Get Shell",
+        "tags": [
+          "api-v1-shell"
         ]
       }
     }

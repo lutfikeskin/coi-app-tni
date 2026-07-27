@@ -13,6 +13,11 @@
   --color-policy-blue: #075fab;
   --color-policy-blue-hover: #064f90;
   --color-danger: #b42318;
+  --color-danger-surface: #fff1f0;
+  --color-success: #067647;
+  --color-success-surface: #ecfdf3;
+  --color-warning: #b54708;
+  --color-warning-surface: #fffaeb;
   --color-focus: #1570ef;
   --radius-sm: 6px;
   --radius-md: 10px;
@@ -44,6 +49,10 @@ body {
   background: var(--color-canvas);
 }
 
+a {
+  color: inherit;
+}
+
 button,
 input,
 select,
@@ -70,6 +79,18 @@ textarea {
 
 .skip-link:focus {
   transform: translateY(0);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 @media (prefers-reduced-motion: no-preference) {

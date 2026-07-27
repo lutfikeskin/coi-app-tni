@@ -72,6 +72,69 @@ def test_session_bootstrap_returns_safe_typed_actor_data(monkeypatch, tmp_path):
     assert "gmail_token_encryption_key" not in serialized
 
 
+def test_shell_bootstrap_returns_operator_navigation_and_safe_status(monkeypatch, tmp_path):
+    app, created, _ = _authenticated_client(monkeypatch, tmp_path)
+
+    with TestClient(app) as client:
+        client.cookies.set("coi_session", created.raw_token)
+        response = client.get("/api/v1/shell")
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert [item["key"] for item in data["navigation"]] == [
+        "dashboard",
+        "process-policies",
+        "database",
+        "create-coi",
+    ]
+    assert all(item["group"] == "primary" for item in data["navigation"])
+    assert data["settings_href"] is None
+    assert data["gmail"] == {
+        "configured": False,
+        "state": "unconfigured",
+        "label": "Gmail not configured",
+        "authorized_email": None,
+        "connect_allowed": False,
+        "disconnect_allowed": False,
+    }
+    assert data["gemini"] == {
+        "state": "unconfigured",
+        "label": "Not configured",
+    }
+    assert data["usage"] == {
+        "state": "available",
+        "label": "Usage available",
+        "daily_cost": 0.0,
+        "daily_calls": 0,
+    }
+
+
+def test_shell_bootstrap_returns_admin_navigation_and_settings(monkeypatch, tmp_path):
+    app, created, _ = _authenticated_client(monkeypatch, tmp_path, role="admin")
+
+    with TestClient(app) as client:
+        client.cookies.set("coi_session", created.raw_token)
+        response = client.get("/api/v1/shell")
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert [item["key"] for item in data["navigation"]] == [
+        "dashboard",
+        "process-policies",
+        "database",
+        "create-coi",
+        "bitrix-premiums",
+        "telemetry",
+        "audit-log",
+    ]
+    assert [item["group"] for item in data["navigation"][-3:]] == [
+        "admin",
+        "admin",
+        "admin",
+    ]
+    assert data["settings_href"] == "/admin/settings"
+
+
 def test_openapi_describes_v1_session_but_is_not_public(monkeypatch, tmp_path):
     monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "api-v1-openapi.db"))
     app = create_app()
@@ -79,6 +142,7 @@ def test_openapi_describes_v1_session_but_is_not_public(monkeypatch, tmp_path):
 
     operation = schema["paths"]["/api/v1/session"]["get"]
     assert operation["responses"]["200"]["content"]["application/json"]["schema"]
+    assert schema["paths"]["/api/v1/shell"]["get"]["responses"]["200"]
 
     with TestClient(app) as client:
         public_schema = client.get("/openapi.json")

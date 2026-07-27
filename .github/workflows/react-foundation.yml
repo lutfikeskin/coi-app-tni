@@ -1,4 +1,4 @@
-name: React foundation
+name: React frontend
 
 on:
   pull_request:
@@ -8,11 +8,18 @@ on:
       - "frontend/**"
       - "web/api/**"
       - "web/react_app.py"
+      - "web/shell_state.py"
       - "web/app.py"
       - "web/settings.py"
+      - "web/routes/auth.py"
+      - "web/routes/gmail.py"
+      - "web/routes/shell.py"
       - "scripts/export_openapi.py"
       - "tests/test_export_openapi.py"
       - "tests/test_web_api_v1.py"
+      - "tests/test_web_auth.py"
+      - "tests/test_web_gmail.py"
+      - "tests/test_web_shell.py"
       - "deploy/Dockerfile.web"
       - ".github/workflows/react-foundation.yml"
   push:
@@ -58,13 +65,16 @@ jobs:
       - name: Audit all npm dependencies
         working-directory: frontend
         run: npm audit
-      - name: Test API and architecture foundation
+      - name: Test API, authentication, and shell boundaries
         run: >-
           python -m pytest
           tests/test_export_openapi.py
           tests/test_web_api_v1.py
           tests/test_web_app.py
+          tests/test_web_auth.py
+          tests/test_web_gmail.py
           tests/test_web_sessions.py
+          tests/test_web_shell.py
           tests/test_architecture_boundaries.py
           -q
 
