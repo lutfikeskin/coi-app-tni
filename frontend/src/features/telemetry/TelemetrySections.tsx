@@ -37,11 +37,11 @@ function tone(value: string | null | undefined): string {
   return "neutral";
 }
 
-export function TelemetrySkeleton({ rows = 3 }: { rows?: number }) {
+function TelemetrySkeleton({ rows = 3 }: { rows?: number }) {
   return <div className="telemetry-skeleton" aria-hidden="true">{Array.from({ length: rows }, (_, index) => <span key={index} />)}</div>;
 }
 
-export function SectionError({ onRetry }: { onRetry: () => void }) {
+function SectionError({ onRetry }: { onRetry: () => void }) {
   return (
     <div className="telemetry-section-error" role="alert">
       <div><strong>This region could not be loaded.</strong><p>Other telemetry remains available.</p></div>

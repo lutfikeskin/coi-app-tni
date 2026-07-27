@@ -939,6 +939,67 @@ def _duplicate_summary(preview: PolicyReviewPreview | None) -> ExtractionReviewD
     )
 
 
+def format_review_diff_value(value: Any, *, field: str = "") -> str:
+    """Turn scalar or collection-signature diff values into operator-readable text."""
+    if value in (None, ""):
+        return "—"
+    if isinstance(value, (list, tuple)):
+        return _format_collection_signature_list(value, field=field)
+    text = str(value).strip()
+    return text if text else "—"
+
+
+def _format_collection_signature_list(items: list | tuple, *, field: str) -> str:
+    if not items:
+        return "None"
+    labels = _COLLECTION_DIFF_LABELS.get(field, ())
+    lines: list[str] = []
+    for index, item in enumerate(items, start=1):
+        if isinstance(item, (list, tuple)):
+            parts = []
+            for part_index, part in enumerate(item):
+                text = str(part or "").strip()
+                if not text:
+                    continue
+                if part_index < len(labels):
+                    parts.append(f"{labels[part_index]} {text}")
+                else:
+                    parts.append(text)
+            lines.append(f"{index}. " + " · ".join(parts) if parts else f"{index}. (empty)")
+        elif isinstance(item, Mapping):
+            parts = [
+                f"{key.replace('_', ' ')}: {value}"
+                for key, value in item.items()
+                if value not in (None, "")
+            ]
+            lines.append(f"{index}. " + " · ".join(parts) if parts else f"{index}. (empty)")
+        else:
+            text = str(item).strip()
+            lines.append(f"{index}. {text}" if text else f"{index}. (empty)")
+    return "\n".join(lines)
+
+
+_COLLECTION_DIFF_LABELS: dict[str, tuple[str, ...]] = {
+    "vehicles": ("VIN", "Year", "Make", "Model", "GVW", "Type", "Chassis", "Body"),
+    "drivers": ("Name", "License", "Excluded"),
+    "coverages": (
+        "Code",
+        "Family",
+        "Type",
+        "VIN",
+        "Per person",
+        "Per accident",
+        "Per occurrence",
+        "CSL",
+        "Aggregate",
+        "Deductible",
+        "Descriptor",
+    ),
+    "additional_interests": ("Name", "Address", "Type"),
+    "interests": ("Name", "Address", "Type"),
+}
+
+
 def build_diff_rows(
     preview: PolicyReviewPreview | None,
     *,
@@ -959,13 +1020,13 @@ def build_diff_rows(
             continue
         old_value = change.get("old_value")
         new_value = change.get("new_value")
-        old_text = "—" if old_value in (None, "") else str(old_value)
-        new_text = "—" if new_value in (None, "") else str(new_value)
+        old_text = format_review_diff_value(old_value, field=field)
+        new_text = format_review_diff_value(new_value, field=field)
         edited_raw = edited.get(field) if field in edited else new_value
-        edited_text = "—" if edited_raw in (None, "") else str(edited_raw)
-        if old_value in (None, "") and new_value not in (None, ""):
+        edited_text = format_review_diff_value(edited_raw, field=field)
+        if old_value in (None, "", [], ()) and new_value not in (None, "", [], ()):
             kind = "added"
-        elif new_value in (None, "") and old_value not in (None, ""):
+        elif new_value in (None, "", [], ()) and old_value not in (None, "", [], ()):
             kind = "removed"
         elif old_text == new_text:
             kind = "unchanged"
@@ -977,9 +1038,9 @@ def build_diff_rows(
             ExtractionReviewDiffRow(
                 field=field,
                 label=field.replace("_", " ").title(),
-                database_value=old_text[:200],
-                extracted_value=new_text[:200],
-                edited_value=edited_text[:200],
+                database_value=old_text[:2000],
+                extracted_value=new_text[:2000],
+                edited_value=edited_text[:2000],
                 change_kind=kind,
             )
         )

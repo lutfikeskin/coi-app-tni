@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { useNavigate } from "react-router";
 
@@ -9,12 +9,20 @@ import { isConflict } from "./mutationErrors";
 
 export function PolicyDangerZone({ policyId }: { policyId: number }) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [confirmation, setConfirmation] = useState("");
   const key = useRef(crypto.randomUUID());
   const result = useQuery({ queryKey: ["database", "policy", policyId, "deletion-impact"], queryFn: ({ signal }) => getDatabasePolicyDeletionImpact(policyId, signal) });
   const mutation = useMutation({
     mutationFn: () => deleteDatabasePolicy(policyId, { expected_version: result.data!.data.version, confirmation }, key.current),
-    onSuccess: () => navigate("/database/policies", { replace: true }),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["database", "policies"] }),
+        queryClient.invalidateQueries({ queryKey: ["database", "policy", policyId] }),
+        queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
+      ]);
+      void navigate("/database/policies", { replace: true });
+    },
   });
   if (result.isPending) return <DatabaseSkeleton rows={4} />;
   if (result.isError || !result.data) return <DatabaseError error={result.error} retry={() => void result.refetch()} />;

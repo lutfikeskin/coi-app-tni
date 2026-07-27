@@ -59,8 +59,9 @@ export function AuditLogPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const redirected = useRef(false);
-  const drawerRef = useRef<HTMLElement | null>(null);
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
   const lastFocus = useRef<HTMLElement | null>(null);
+  const closingFromUrl = useRef(false);
   const parameters = parametersFromSearch(searchParams);
   const openEvent = searchParams.get("event") ?? "";
   const options = useQuery({ queryKey: ["audit", "options"], queryFn: ({ signal }) => getAuditOptions(signal) });
@@ -86,33 +87,61 @@ export function AuditLogPage() {
   }, [authenticationError]);
 
   useEffect(() => {
-    if (!openEvent) return undefined;
-    const drawer = drawerRef.current;
-    const focusable = () => Array.from(
-      drawer?.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])') ?? [],
-    ).filter((element) => !element.hasAttribute("disabled"));
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        setSearchParams((current) => {
-          const next = new URLSearchParams(current);
-          next.delete("event");
-          return next;
-        });
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    function clearEventFromUrl() {
+      setSearchParams((current) => {
+        if (!current.get("event")) return current;
+        const next = new URLSearchParams(current);
+        next.delete("event");
+        return next;
+      });
+    }
+
+    function onClose() {
+      lastFocus.current?.focus();
+      if (closingFromUrl.current) {
+        closingFromUrl.current = false;
         return;
       }
-      if (event.key !== "Tab") return;
-      const controls = focusable();
-      if (!controls.length) return;
-      const first = controls[0];
-      const last = controls.at(-1)!;
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-      if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-    };
-    const timer = window.setTimeout(() => focusable()[0]?.focus(), 0);
-    document.addEventListener("keydown", onKeyDown);
-    return () => { window.clearTimeout(timer); document.removeEventListener("keydown", onKeyDown); lastFocus.current?.focus(); };
-  }, [openEvent, setSearchParams]);
+      clearEventFromUrl();
+    }
+
+    dialog.addEventListener("close", onClose);
+    return () => dialog.removeEventListener("close", onClose);
+  }, [setSearchParams]);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    if (openEvent) {
+      if (!dialog.open) {
+        if (typeof dialog.showModal === "function") {
+          dialog.showModal();
+        } else {
+          dialog.setAttribute("open", "");
+        }
+      }
+      const timer = window.setTimeout(() => {
+        dialog.querySelector<HTMLElement>("button, [href], input, select, textarea")?.focus();
+      }, 0);
+      return () => window.clearTimeout(timer);
+    }
+
+    if (dialog.open) {
+      closingFromUrl.current = true;
+      if (typeof dialog.close === "function") {
+        dialog.close();
+      } else {
+        dialog.removeAttribute("open");
+        closingFromUrl.current = false;
+        lastFocus.current?.focus();
+      }
+    }
+    return undefined;
+  }, [openEvent]);
 
   function updateUrl(values: Record<string, string | number | undefined>, resetPage = false) {
     const next = new URLSearchParams(searchParams);
@@ -138,6 +167,11 @@ export function AuditLogPage() {
   }
 
   function closeDrawer() {
+    const dialog = dialogRef.current;
+    if (dialog?.open && typeof dialog.close === "function") {
+      dialog.close();
+      return;
+    }
     updateUrl({ event: undefined });
   }
 
@@ -187,7 +221,32 @@ export function AuditLogPage() {
         </section>
       </> : <section className="audit-skeleton" aria-label="Loading audit results"><span /><span /><span /><span /></section>}
 
-      {openEvent ? <div className="audit-drawer-backdrop" role="presentation" onMouseDown={closeDrawer}><aside ref={drawerRef} className="audit-drawer" aria-label="Audit event detail" role="dialog" aria-modal="true" onMouseDown={(event) => event.stopPropagation()}><div className="audit-drawer-header"><div><p>Sanitized event detail</p><h2>Audit event</h2></div><button type="button" onClick={closeDrawer}>Close</button></div>{detail.isPending ? <div className="audit-detail-loading">Loading event detail…</div> : detail.error ? <SectionError title="This event is no longer available." error={detail.error} retry={() => void detail.refetch()} /> : detail.data ? <div className="audit-detail"><dl><dt>Time</dt><dd>{timestamp(detail.data.data.timestamp)}</dd><dt>Actor</dt><dd>{detail.data.data.actor_email ?? "System"}</dd><dt>Action</dt><dd>{detail.data.data.action}</dd><dt>Outcome</dt><dd>{detail.data.data.outcome}</dd><dt>Correlation</dt><dd>{detail.data.data.correlation_id ?? "—"}</dd></dl><h3>Allowlisted metadata</h3><pre>{detail.data.data.metadata ?? "No sanitized metadata is available."}</pre></div> : null}</aside></div> : null}
+      <dialog ref={dialogRef} className="audit-drawer" aria-labelledby="audit-event-title">
+        <div className="audit-drawer-header">
+          <div>
+            <p>Sanitized event detail</p>
+            <h2 id="audit-event-title">Audit event</h2>
+          </div>
+          <button type="button" onClick={closeDrawer}>Close</button>
+        </div>
+        {openEvent ? (
+          detail.isPending ? <div className="audit-detail-loading">Loading event detail…</div>
+          : detail.error ? <SectionError title="This event is no longer available." error={detail.error} retry={() => void detail.refetch()} />
+          : detail.data ? (
+            <div className="audit-detail">
+              <dl>
+                <dt>Time</dt><dd>{timestamp(detail.data.data.timestamp)}</dd>
+                <dt>Actor</dt><dd>{detail.data.data.actor_email ?? "System"}</dd>
+                <dt>Action</dt><dd>{detail.data.data.action}</dd>
+                <dt>Outcome</dt><dd>{detail.data.data.outcome}</dd>
+                <dt>Correlation</dt><dd>{detail.data.data.correlation_id ?? "—"}</dd>
+              </dl>
+              <h3>Allowlisted metadata</h3>
+              <pre>{detail.data.data.metadata ?? "No sanitized metadata is available."}</pre>
+            </div>
+          ) : null
+        ) : null}
+      </dialog>
     </div>
   );
 }

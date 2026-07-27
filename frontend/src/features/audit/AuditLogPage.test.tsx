@@ -47,14 +47,14 @@ describe("AuditLogPage", () => {
     await waitFor(() => expect(getAuditEvents).toHaveBeenLastCalledWith(expect.objectContaining({ action: "policy.saved", page: 1 }), expect.any(AbortSignal)));
   });
 
-  it("opens a sanitized detail drawer from a URL-backed event selection", async () => {
+  it("opens a sanitized detail dialog from a URL-backed event selection", async () => {
     mockPopulatedAudit();
     renderAudit("/app/audit-log?event=event-1");
-    expect(await screen.findByRole("dialog", { name: "Audit event detail" })).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: "Audit event" })).toBeTruthy();
     expect(await screen.findByText("Allowlisted metadata")).toBeTruthy();
     expect(getAuditEvent).toHaveBeenCalledWith("event-1", expect.any(AbortSignal));
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Audit event detail" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Audit event" })).toBeNull());
   });
 
   it("preserves a clear page-level forbidden treatment", async () => {

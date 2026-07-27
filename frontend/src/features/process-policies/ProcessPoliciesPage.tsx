@@ -15,7 +15,9 @@ import {
 } from "../../api/client";
 import { redirectToSignIn } from "../../app/auth";
 import { RouteState } from "../../app/RouteState";
-import { ProcessPoliciesHref } from "./reviewLinks";
+import { ProcessPoliciesQueueSection } from "./ProcessPoliciesQueueSection";
+import { ProcessPoliciesRunsSection } from "./ProcessPoliciesRunsSection";
+import { ProcessPoliciesUploadSection } from "./ProcessPoliciesUploadSection";
 
 function SectionError({ title, error, retry }: { title: string; error: unknown; retry: () => void }) {
   const reference = error instanceof ApiError ? error.correlationId : undefined;
@@ -25,103 +27,6 @@ function SectionError({ title, error, retry }: { title: string; error: unknown; 
       <span>Try again. {reference ? `Reference: ${reference}` : ""}</span>
       <button type="button" className="secondary-action" onClick={retry}>Retry</button>
     </section>
-  );
-}
-
-function statusClass(status: string): string {
-  if (status === "failed" || status === "cancelled") return `pp-status pp-status-${status}`;
-  if (status === "reviewing") return "pp-status pp-status-ready";
-  if (status === "completed") return "pp-status pp-status-done";
-  return "pp-status pp-status-active";
-}
-
-function QueueRow({
-  row,
-  onCancel,
-  onRetry,
-  onSave,
-  busy,
-}: {
-  row: ProcessPoliciesQueueRow;
-  onCancel: (jobUuid: string) => void;
-  onRetry: (jobUuid: string) => void;
-  onSave: (row: ProcessPoliciesQueueRow, confirmed: boolean) => void;
-  busy: boolean;
-}) {
-  const [confirmed, setConfirmed] = useState(false);
-  const decision = row.decision;
-  return (
-    <article className="pp-queue-row">
-      <div className="pp-queue-row-main">
-        <div>
-          <strong>{row.filename}</strong>
-          <p>{row.created_at} · Attempt {row.attempt_count}</p>
-        </div>
-        <span className={statusClass(row.status)}>{row.status_label}</span>
-      </div>
-      {row.error_message ? <p className="pp-error-text">{row.error_message}</p> : null}
-      {decision?.completion_message ? <p>{decision.completion_message}</p> : null}
-      {decision?.completion_warning ? (
-        <p className={decision.requires_update_confirmation ? "pp-warning" : "pp-success"}>
-          {decision.completion_warning}
-        </p>
-      ) : null}
-      {decision?.diff_rows && decision.diff_rows.length > 0 ? (
-        <details>
-          <summary>View differences ({decision.diff_rows.length})</summary>
-          <table className="pp-diff-table">
-            <thead>
-              <tr><th>Field</th><th>Database</th><th>Extracted</th></tr>
-            </thead>
-            <tbody>
-              {decision.diff_rows.map((diff) => (
-                <tr key={diff.field} className={`diff-${diff.change_kind}`}>
-                  <td data-label="Field">{diff.label}</td>
-                  <td data-label="Database">{diff.database_value}</td>
-                  <td data-label="Extracted">{diff.extracted_value}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </details>
-      ) : null}
-      <div className="pp-row-actions">
-        <Link className="secondary-action" to={`/policies/process/jobs/${row.job_uuid}`}>Open job</Link>
-        {row.review_href ? <ProcessPoliciesHref className="secondary-action" href={row.review_href}>Review before Saving</ProcessPoliciesHref> : null}
-        {row.can_cancel ? (
-          <button type="button" className="secondary-action" disabled={busy} onClick={() => onCancel(row.job_uuid)}>
-            Cancel
-          </button>
-        ) : null}
-        {row.can_retry ? (
-          <button type="button" className="secondary-action" disabled={busy} onClick={() => onRetry(row.job_uuid)}>
-            Retry
-          </button>
-        ) : null}
-        {decision?.can_save_extracted ? (
-          <>
-            {decision.requires_update_confirmation ? (
-              <label className="pp-confirm">
-                <input
-                  type="checkbox"
-                  checked={confirmed}
-                  onChange={(event) => setConfirmed(event.target.checked)}
-                />
-                I reviewed the differences and confirm updating the existing policy.
-              </label>
-            ) : null}
-            <button
-              type="button"
-              className="primary-action"
-              disabled={busy || (decision.requires_update_confirmation && !confirmed)}
-              onClick={() => onSave(row, confirmed)}
-            >
-              Save to the Database
-            </button>
-          </>
-        ) : null}
-      </div>
-    </article>
   );
 }
 
@@ -266,196 +171,51 @@ export function ProcessPoliciesPage() {
 
       {options.isError ? <SectionError title="Upload options unavailable" error={options.error} retry={() => void options.refetch()} /> : null}
       {optionsData ? (
-        <section className="pp-upload" aria-labelledby="pp-upload-heading">
-          <div className="pp-section-heading">
-            <h2 id="pp-upload-heading">Upload &amp; extract</h2>
-            <p>{optionsData.note}</p>
-          </div>
-          {!optionsData.extraction_enabled ? (
-            <p className="pp-warning" role="status">Durable web upload is disabled.</p>
-          ) : (
-            <form
-              className="pp-upload-form"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (!files.length) return;
-                upload.mutate();
-              }}
-            >
-              <label className="pp-field" htmlFor={fileInputId}>
-                PDF documents
-                <input
-                  id={fileInputId}
-                  type="file"
-                  accept="application/pdf,.pdf"
-                  multiple
-                  onChange={(event) => setFiles(Array.from(event.target.files ?? []))}
-                />
-              </label>
-              <label className="pp-field">
-                Policy type
-                <select value={policyType} onChange={(event) => setPolicyType(event.target.value)}>
-                  {optionsData.policy_type_options.map((option) => (
-                    <option key={option.value || "auto"} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="pp-confirm">
-                <input
-                  type="checkbox"
-                  checked={forceRefresh}
-                  onChange={(event) => setForceRefresh(event.target.checked)}
-                />
-                Force refresh extraction cache
-              </label>
-              {files.length ? <p className="pp-summary">{files.length} file(s) selected</p> : null}
-              {uploadNotice ? <p className="pp-success" role="status">{uploadNotice}</p> : null}
-              {upload.isError ? (
-                <p className="pp-error-text" role="alert">
-                  {upload.error instanceof ApiError ? upload.error.message : "Upload failed."}
-                </p>
-              ) : null}
-              <button type="submit" className="primary-action" disabled={busy || !files.length}>
-                {upload.isPending ? "Uploading…" : "Start extraction"}
-              </button>
-            </form>
-          )}
-        </section>
+        <ProcessPoliciesUploadSection
+          optionsData={optionsData}
+          fileInputId={fileInputId}
+          files={files}
+          policyType={policyType}
+          forceRefresh={forceRefresh}
+          uploadNotice={uploadNotice}
+          busy={busy}
+          uploadPending={upload.isPending}
+          uploadError={upload.isError ? upload.error : null}
+          onFiles={setFiles}
+          onPolicyType={setPolicyType}
+          onForceRefresh={setForceRefresh}
+          onSubmit={() => upload.mutate()}
+        />
       ) : options.isPending ? (
         <div className="pp-skeleton" aria-hidden="true"><span /><span /><span /></div>
       ) : null}
 
       {queue.isError ? <SectionError title="Queue unavailable" error={queue.error} retry={() => void queue.refetch()} /> : null}
       {queueData ? (
-        <section className="pp-queue" aria-labelledby="pp-queue-heading" aria-live="polite">
-          <div className="pp-section-heading">
-            <h2 id="pp-queue-heading">Recent uploads</h2>
-            <p>{queueData.poll ? "Polling while jobs are in progress." : "Queue is idle."}</p>
-          </div>
-          {queueData.empty ? <p className="pp-empty">No recent uploads yet.</p> : null}
-          {queueData.inflight.length ? (
-            <div className="pp-queue-group">
-              <h3>In progress</h3>
-              {queueData.inflight.map((row) => (
-                <QueueRow
-                  key={row.job_uuid}
-                  row={row}
-                  busy={busy}
-                  onCancel={(jobUuid) => cancel.mutate(jobUuid)}
-                  onRetry={(jobUuid) => retry.mutate(jobUuid)}
-                  onSave={(target, confirmed) => saveExtracted.mutate({ row: target, confirmed })}
-                />
-              ))}
-            </div>
-          ) : null}
-          {queueData.decisions.length ? (
-            <div className="pp-queue-group">
-              <h3>Needs a decision</h3>
-              {queueData.decisions.map((row) => (
-                <QueueRow
-                  key={row.job_uuid}
-                  row={row}
-                  busy={busy}
-                  onCancel={(jobUuid) => cancel.mutate(jobUuid)}
-                  onRetry={(jobUuid) => retry.mutate(jobUuid)}
-                  onSave={(target, confirmed) => saveExtracted.mutate({ row: target, confirmed })}
-                />
-              ))}
-            </div>
-          ) : null}
-          {queueData.recent.length ? (
-            <div className="pp-queue-group">
-              <h3>Completed</h3>
-              {queueData.recent.map((row) => (
-                <QueueRow
-                  key={row.job_uuid}
-                  row={row}
-                  busy={busy}
-                  onCancel={(jobUuid) => cancel.mutate(jobUuid)}
-                  onRetry={(jobUuid) => retry.mutate(jobUuid)}
-                  onSave={(target, confirmed) => saveExtracted.mutate({ row: target, confirmed })}
-                />
-              ))}
-            </div>
-          ) : null}
-        </section>
+        <ProcessPoliciesQueueSection
+          queueData={queueData}
+          busy={busy}
+          onCancel={(jobUuid) => cancel.mutate(jobUuid)}
+          onRetry={(jobUuid) => retry.mutate(jobUuid)}
+          onSave={(target, confirmed) => saveExtracted.mutate({ row: target, confirmed })}
+        />
       ) : queue.isPending ? (
         <div className="pp-skeleton" aria-hidden="true"><span /><span /></div>
       ) : null}
 
       {runs.isError ? <SectionError title="Extraction history unavailable" error={runs.error} retry={() => void runs.refetch()} /> : null}
       {runsData ? (
-        <section className="pp-runs" aria-labelledby="pp-runs-heading">
-          <div className="pp-section-heading">
-            <h2 id="pp-runs-heading">Extraction history</h2>
-            <p>{runsData.migration_note}</p>
-          </div>
-          {runsData.empty ? <p className="pp-empty">No extraction runs yet.</p> : (
-            <div className="pp-table-wrap">
-              <table className="pp-table">
-                <thead>
-                  <tr>
-                    <th>Status</th>
-                    <th>Started</th>
-                    <th>Document</th>
-                    <th>Policy type</th>
-                    <th>Model</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {runsData.items.map((row) => (
-                    <tr key={row.id}>
-                      <td data-label="Status">{row.status}</td>
-                      <td data-label="Started">{row.started_at}</td>
-                      <td data-label="Document">{row.document_type || "—"}</td>
-                      <td data-label="Policy type">{row.policy_type || "—"}</td>
-                      <td data-label="Model">{row.model || "—"}</td>
-                      <td data-label="Detail">
-                        <Link to={`/policies/process/runs/${row.id}?page=${page}`}>Open</Link>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-          <div className="pp-pagination">
-            <button
-              type="button"
-              className="secondary-action"
-              disabled={!runsData.has_previous}
-              onClick={() =>
-                setSearchParams((current) => {
-                  const next = new URLSearchParams(current);
-                  next.set("page", String(page - 1));
-                  return next;
-                })
-              }
-            >
-              Previous
-            </button>
-            <span>
-              Page {runsData.page} of {runsData.total_pages} · {runsData.total_items} runs
-            </span>
-            <button
-              type="button"
-              className="secondary-action"
-              disabled={!runsData.has_next}
-              onClick={() =>
-                setSearchParams((current) => {
-                  const next = new URLSearchParams(current);
-                  next.set("page", String(page + 1));
-                  return next;
-                })
-              }
-            >
-              Next
-            </button>
-          </div>
-        </section>
+        <ProcessPoliciesRunsSection
+          runsData={runsData}
+          page={page}
+          onPageChange={(nextPage) =>
+            setSearchParams((current) => {
+              const next = new URLSearchParams(current);
+              next.set("page", String(nextPage));
+              return next;
+            })
+          }
+        />
       ) : null}
     </main>
   );

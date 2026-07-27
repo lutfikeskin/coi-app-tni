@@ -190,4 +190,66 @@ describe("ProcessPoliciesReviewPage", () => {
       expect(skipProcessPoliciesReview).toHaveBeenCalledWith("job-9", "skip-review-key");
     });
   }, 15_000);
+
+  it("collapses duplicate diffs into a match panel without raw signatures", async () => {
+    vi.mocked(getProcessPoliciesReview).mockResolvedValue({
+      data: {
+        ...reviewData,
+        customer_match: {
+          confidence: "confirmed",
+          customer_id: 7,
+          customer_name: "Khalil Alharaz",
+          reason: "Name and policy number matched an existing customer.",
+          needs_confirm: false,
+          confirmed_customer_id: 7,
+          denied: false,
+          commercial_owner_name: "",
+        },
+        duplicate: {
+          status: "update",
+          action: "update_existing",
+          existing_policy_id: 42,
+          message: "Existing policy found with differences",
+          change_count: 2,
+          has_existing_policy: true,
+          outcome_label: "Update existing policy",
+          create_new_allowed: false,
+          is_noop: false,
+          existing_policy_number: "9300180028",
+        },
+        selected_duplicate_action: "update_existing",
+        diff_rows: [
+          {
+            field: "vehicles",
+            label: "Vehicles",
+            database_value: "1. VIN w1y4edhy2mt064741 · Year 2021 · Make mercedes-benz",
+            extracted_value: "1. VIN w1y4edhy2mt064741 · Year 2021 · Make mercedes-benz · Type cargo van",
+            edited_value: "1. VIN w1y4edhy2mt064741 · Year 2021 · Make mercedes-benz · Type cargo van",
+            change_kind: "changed",
+          },
+          {
+            field: "additional_interests",
+            label: "Additional Interests",
+            database_value: "1. Name 4u logistics llc · Address 9235 sw 8th st",
+            extracted_value: "None",
+            edited_value: "None",
+            change_kind: "removed",
+          },
+        ],
+      },
+    });
+
+    renderPage();
+
+    expect(await screen.findByRole("heading", { name: "Existing policy found" })).toBeTruthy();
+    expect(screen.getByText("Khalil Alharaz")).toBeTruthy();
+    expect(screen.getByText("confirmed")).toBeTruthy();
+    expect(screen.getByText(/2 changed fields/)).toBeTruthy();
+    expect(screen.queryByText(/\(\(/)).toBeNull();
+    expect(screen.queryByRole("columnheader", { name: "Extracted" })).toBeNull();
+
+    fireEvent.click(screen.getByText("View differences"));
+    expect(screen.getByRole("columnheader", { name: "Review value" })).toBeTruthy();
+    expect(screen.getAllByText(/VIN w1y4edhy2mt064741/).length).toBeGreaterThan(0);
+  }, 15_000);
 });

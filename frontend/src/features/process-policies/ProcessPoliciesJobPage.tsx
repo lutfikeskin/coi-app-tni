@@ -128,22 +128,27 @@ export function ProcessPoliciesJobPage() {
             </p>
           ) : null}
           {decision?.diff_rows && decision.diff_rows.length > 0 ? (
-            <details open>
-              <summary>View differences ({decision.diff_rows.length})</summary>
-              <table className="pp-diff-table">
-                <thead>
-                  <tr><th>Field</th><th>Database</th><th>Extracted</th></tr>
-                </thead>
-                <tbody>
-                  {decision.diff_rows.map((diff) => (
-                    <tr key={diff.field}>
-                      <td data-label="Field">{diff.label}</td>
-                      <td data-label="Database">{diff.database_value}</td>
-                      <td data-label="Extracted">{diff.extracted_value}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <details className="pp-diff-disclosure" open>
+              <summary>
+                <span>View differences</span>
+                <span>{decision.diff_rows.length} changed field{decision.diff_rows.length === 1 ? "" : "s"}</span>
+              </summary>
+              <div className="pp-table-wrap">
+                <table className="pp-diff-table">
+                  <thead>
+                    <tr><th>Field</th><th>Database</th><th>Review value</th></tr>
+                  </thead>
+                  <tbody>
+                    {decision.diff_rows.map((diff) => (
+                      <tr key={diff.field} className={`pp-diff-${diff.change_kind}`}>
+                        <td data-label="Field">{diff.label}</td>
+                        <td data-label="Database" className="pp-diff-value">{diff.database_value}</td>
+                        <td data-label="Review value" className="pp-diff-value">{diff.extracted_value}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </details>
           ) : null}
           <div className="pp-row-actions">
