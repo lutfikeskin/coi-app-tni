@@ -23,7 +23,7 @@ After this work, an authenticated operator can open `/app/dashboard`, navigate a
 - [x] (2026-07-27T07:27Z) Completed Milestone 4 read workflows on `feat/react-database-read`: feature-flagged policy/customer search, filters, server pagination, stable detail routes, nested portfolio records, truthful report estimates, and authorized handoffs to the existing audited export/job workflow; Jinja Database routes remain unchanged.
 - [x] (2026-07-27T07:31Z) Opened Milestone 4 read PR #10 into `feat/react-migration`; both React CI gates passed (`frontend` in 1m44s and `runtime-image` in 1m15s).
 - [x] (2026-07-27T08:48Z) Completed Milestone 4 write workflows and opened PR #11 from `feat/react-database-write` into `feat/react-migration`: typed, CSRF/capability/idempotency-protected policy and customer commands; optimistic concurrency; scalar and collection review screens; history; deletion impact and exact confirmation; customer identity updates; dirty-leave protection; and the unchanged Jinja fallback. Real-browser acceptance passed at 1504x1046 and 390x844, the full deterministic suite passed with 990 tests and 8 environment-dependent skips, and both React CI gates passed (`frontend` in 1m33s and `runtime-image` in 1m07s).
-- [x] (2026-07-27T12:50Z) Completed the Telemetry half of Milestone 5 on `feat/react-telemetry`: four typed, capability-protected and safely redacted API regions; URL-backed range and pagination state; independent loading/error/retry/refresh behavior; responsive operational summaries and raw ledgers; and feature-flagged navigation with the unchanged Jinja fallback. Browser acceptance passed at the approved desktop target and 390x844-equivalent narrow layout with no horizontal overflow. Audit Log remains the next separate PR.
+- [x] (2026-07-27T12:50Z) Completed the Telemetry half of Milestone 5 and opened PR #12 from `feat/react-telemetry`: four typed, capability-protected and safely redacted API regions; URL-backed range and pagination state; independent loading/error/retry/refresh behavior; responsive operational summaries and raw ledgers; and feature-flagged navigation with the unchanged Jinja fallback. Browser acceptance passed at the approved desktop target and 390x844-equivalent narrow layout with no horizontal overflow. Both React CI gates passed on the implementation commit (`frontend` in 1m32s and `runtime-image` in 1m10s). Audit Log remains the next separate PR.
 - [ ] Milestone 5: implement Audit Log on its separate PR.
 - [ ] Milestone 6: implement Process Policies submission/job handling, followed by review/save in a separate PR.
 - [ ] Milestone 7: implement Create COI composition, followed by generation/Gmail delivery in a separate PR.
@@ -390,6 +390,10 @@ Milestone 5 Telemetry local verification:
     995 passed, 8 skipped in 91.44s
 
 The in-app Chromium browser exercised URL-backed 24-hour filtering, parallel Refresh, raw usage pagination, and disclosure-state retention against a disposable FastAPI/SQLite runtime. The 1504x1046 target and narrow 390x844 layout had no page-level horizontal overflow; mobile tables became labeled records and the checked console remained free of warnings/errors. Direct `view_image` comparison with `docs/design/react/dashboard-shell-baseline.png` confirmed the established rail/header geometry, cool-blue canvas, white bordered surfaces, policy-blue navigation and magnitude treatment, compact metric/table hierarchy, and single-column narrow reflow. Telemetry-specific health, extraction, COI, usage, incident, and event data replace the Dashboard concept content by design; all values come from the application ledger, and no trends, provider bodies, metadata payloads, secrets, document text, or local paths are invented or exposed.
+
+    PR #12: https://github.com/lutfikeskin/coi-app-tni/pull/12
+    frontend: passed in 1m32s
+    runtime-image: passed in 1m10s
 
 ## Interfaces and Dependencies
 
