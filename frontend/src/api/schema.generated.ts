@@ -1,6 +1,99 @@
 // This file is generated from frontend/openapi.json.
 // Run `npm run api:generate` from frontend/; do not edit by hand.
 
+export interface CoverageItem {
+  name: string;
+  code: string | null;
+  per_person: number | null;
+  per_accident: number | null;
+  per_occurrence: number | null;
+  combined_single_limit: number | null;
+  aggregate: number | null;
+  deductible: number | null;
+  descriptor: string | null;
+  family: string | null;
+  vehicle_vin: string | null;
+}
+
+export interface CustomerAliasItem {
+  id: number;
+  text: string;
+  alias_type: string;
+  is_primary: boolean;
+}
+
+export interface CustomerDetailData {
+  id: number;
+  version: number;
+  full_name: string;
+  primary_email: string | null;
+  primary_phone: string | null;
+  needs_real_name_entry: boolean;
+  created_at: string | null;
+  account_name: string | null;
+  account_type: string | null;
+  account_status: string | null;
+  party_name: string | null;
+  party_type: string | null;
+  party_status: string | null;
+  entities: Array<CustomerEntityItem>;
+  aliases: Array<CustomerAliasItem>;
+  policies: Array<CustomerPolicyItem>;
+  is_orphan: boolean;
+}
+
+export interface CustomerDetailResponse {
+  data: CustomerDetailData;
+}
+
+export interface CustomerEntityItem {
+  id: number;
+  name: string;
+  entity_type: string | null;
+  is_primary: boolean;
+  source: string | null;
+}
+
+export interface CustomerListData {
+  page: number;
+  page_size: number;
+  total_items: number;
+  total_pages: number;
+  has_previous: boolean;
+  has_next: boolean;
+  query: string;
+  filter: string;
+  items: Array<CustomerListItem>;
+}
+
+export interface CustomerListItem {
+  id: number;
+  full_name: string;
+  primary_email: string | null;
+  primary_phone: string | null;
+  needs_real_name_entry: boolean;
+  account_name: string | null;
+  party_name: string | null;
+  policy_count: number;
+  active_policy_count: number;
+  is_orphan: boolean;
+  alternate_names: Array<string>;
+}
+
+export interface CustomerListResponse {
+  data: CustomerListData;
+}
+
+export interface CustomerPolicyItem {
+  id: number;
+  policy_number: string;
+  policy_type: string | null;
+  carrier_name: string | null;
+  effective_date: string | null;
+  expiration_date: string | null;
+  status: string;
+}
+
 export interface DashboardActivityData {
   items: Array<DashboardPolicyItem>;
 }
@@ -71,6 +164,24 @@ export interface DashboardPolicyLookupResponse {
   data: DashboardPolicyLookupData;
 }
 
+export interface DatabaseReportsData {
+  days: number;
+  query: string;
+  jobs_enabled: boolean;
+  can_export: boolean;
+  reports: Array<ReportEstimateItem>;
+}
+
+export interface DatabaseReportsResponse {
+  data: DatabaseReportsData;
+}
+
+export interface DriverItem {
+  full_name: string;
+  is_excluded: boolean;
+  license_number: string | null;
+}
+
 export interface ErrorResponse {
   message: string;
   error_code: string;
@@ -82,6 +193,84 @@ export interface FieldErrorResponse {
   field: string;
   message: string;
   code: string;
+}
+
+export interface InterestItem {
+  name: string;
+  address: string | null;
+  interest_type: string | null;
+}
+
+export interface PolicyDetailData {
+  id: number;
+  version: number;
+  policy_number: string;
+  insured_name: string;
+  business_name: string | null;
+  carrier_name: string | null;
+  underwriter_name: string | null;
+  naic_number: string | null;
+  policy_type: string | null;
+  status: string;
+  effective_date: string | null;
+  expiration_date: string | null;
+  premium: string | null;
+  address: string;
+  financial_responsibility_name: string | null;
+  insured_address: string | null;
+  insured_city: string | null;
+  insured_state_code: string | null;
+  insured_zip: string | null;
+  coverages: Array<CoverageItem>;
+  vehicles: Array<VehicleItem>;
+  drivers: Array<DriverItem>;
+  additional_interests: Array<InterestItem>;
+}
+
+export interface PolicyDetailResponse {
+  data: PolicyDetailData;
+}
+
+export interface PolicyListData {
+  page: number;
+  page_size: number;
+  total_items: number;
+  total_pages: number;
+  has_previous: boolean;
+  has_next: boolean;
+  query: string;
+  status: string;
+  sort: string;
+  items: Array<PolicyListItem>;
+}
+
+export interface PolicyListItem {
+  id: number;
+  policy_number: string;
+  insured_name: string;
+  carrier_name: string | null;
+  underwriter_name: string | null;
+  policy_type: string | null;
+  effective_date: string | null;
+  expiration_date: string | null;
+  status: string;
+  updated_at: string;
+  matched_interest_names: string;
+  matched_interest_types: string;
+}
+
+export interface PolicyListResponse {
+  data: PolicyListData;
+}
+
+export interface ReportEstimateItem {
+  key: string;
+  label: string;
+  row_count: number;
+  row_limit: number;
+  within_limit: boolean;
+  synchronous_downloads: Record<string, string>;
+  job_creation_href?: string | null;
 }
 
 export interface SessionData {
@@ -136,4 +325,15 @@ export interface ShellUsageStatus {
   label: string;
   daily_cost: number | null;
   daily_calls: number | null;
+}
+
+export interface VehicleItem {
+  year: number | null;
+  make: string | null;
+  model: string | null;
+  vin: string | null;
+  vehicle_type: string | null;
+  gvw: number | null;
+  chassis: string | null;
+  body: string | null;
 }

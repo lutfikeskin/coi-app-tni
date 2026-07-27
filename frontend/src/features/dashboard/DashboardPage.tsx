@@ -28,6 +28,8 @@ function displayName(session: SessionData): string {
 }
 
 export function DashboardPage({ session }: { session: SessionData }) {
+  const databaseEnabled = session.enabled_workflows.includes("database");
+  const databaseBase = databaseEnabled ? "/app/database/policies" : "/database/policies";
   const redirected = useRef(false);
   const [metrics, expirations, analytics, activity] = useQueries({
     queries: [
@@ -90,17 +92,17 @@ export function DashboardPage({ session }: { session: SessionData }) {
         <aside className="dashboard-alert" aria-label="Expiration warning">
           <span aria-hidden="true">!</span>
           <div><strong>{metricData.expiring_soon_count} {metricData.expiring_soon_count === 1 ? "policy expires" : "policies expire"} within 30 days</strong><p>Review the upcoming expiration queue and confirm renewal status.</p></div>
-          <a href="/database/policies?sort=expiration_asc">View expiring</a>
+          <a href={`${databaseBase}?sort=expiration_asc`}>View expiring</a>
         </aside>
       ) : null}
 
       <div className="dashboard-primary-grid">
         <PortfolioBreakdown data={analytics.data?.data} error={analytics.error} pending={analytics.isPending} onRetry={() => void analytics.refetch()} />
-        <ExpirationTable data={expirations.data?.data} error={expirations.error} pending={expirations.isPending} onRetry={() => void expirations.refetch()} />
+        <ExpirationTable data={expirations.data?.data} error={expirations.error} pending={expirations.isPending} onRetry={() => void expirations.refetch()} databaseBase={databaseBase} />
       </div>
 
-      <ActivityList data={activity.data?.data} error={activity.error} pending={activity.isPending} onRetry={() => void activity.refetch()} />
-      <PolicyLookup />
+      <ActivityList data={activity.data?.data} error={activity.error} pending={activity.isPending} onRetry={() => void activity.refetch()} databaseBase={databaseBase} />
+      <PolicyLookup databaseBase={databaseBase} />
     </div>
   );
 }

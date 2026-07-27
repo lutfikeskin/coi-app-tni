@@ -1,0 +1,103 @@
+.database-page { display: grid; gap: 20px; min-width: 0; }
+.database-breadcrumb { display: flex; gap: 8px; color: var(--color-text-muted); font-size: 13px; }
+.database-breadcrumb a { color: var(--color-policy-blue); text-decoration: none; }
+.database-header { display: flex; align-items: end; justify-content: space-between; }
+.database-header h1 { margin: 0; color: var(--color-text); font-size: clamp(26px, 3vw, 36px); line-height: 1.1; letter-spacing: -.035em; }
+.database-header p { margin: 8px 0 0; color: var(--color-text-muted); }
+.database-tabs { display: flex; gap: 4px; padding: 4px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); width: fit-content; }
+.database-tabs a { padding: 8px 16px; border-radius: calc(var(--radius-md) - 3px); color: var(--color-text-muted); font-size: 13px; font-weight: 700; text-decoration: none; }
+.database-tabs a.active { color: var(--color-policy-blue); background: var(--color-surface-selected); }
+.database-workspace, .database-detail { min-width: 0; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); box-shadow: var(--shadow-panel); overflow: hidden; }
+.database-filterbar { display: grid; grid-template-columns: minmax(240px, 1fr) 190px 190px auto; align-items: end; gap: 12px; padding: 18px 20px; border-bottom: 1px solid var(--color-border); background: var(--color-canvas); }
+.database-filterbar.customer-filters, .database-filterbar.report-filters { grid-template-columns: minmax(240px, 1fr) 220px auto; }
+.database-filterbar label { display: grid; gap: 6px; min-width: 0; color: var(--color-text-muted); font-size: 12px; font-weight: 700; }
+.database-filterbar input, .database-filterbar select { width: 100%; min-height: 40px; padding: 0 11px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface); color: var(--color-text); font: 500 14px/1.2 inherit; }
+.database-filterbar button, .database-error button, .report-actions button { min-height: 40px; padding: 0 16px; border: 1px solid var(--color-policy-blue); border-radius: var(--radius-sm); background: var(--color-policy-blue); color: white; font: 700 13px/1 inherit; cursor: pointer; }
+.database-section-header { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 18px 20px 14px; }
+.database-section-header h2 { margin: 0; font-size: 20px; }
+.database-section-header p { margin: 4px 0 0; color: var(--color-text-muted); font-size: 13px; }
+.database-section-header > a { color: var(--color-policy-blue); font-size: 13px; font-weight: 700; }
+.database-refreshing { margin: 0; padding: 0 20px 10px; color: var(--color-policy-blue); font-size: 12px; }
+.database-table-wrap { min-width: 0; overflow-x: auto; }
+.database-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.database-table th, .database-table td { padding: 12px 16px; border-top: 1px solid var(--color-border); text-align: left; vertical-align: middle; }
+.database-table th { color: var(--color-text-muted); background: var(--color-canvas); font-size: 11px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; }
+.database-table tbody tr:hover { background: var(--color-surface-selected); }
+.database-table td:first-child { border-left: 3px solid transparent; }
+.database-table tbody tr:hover td:first-child { border-left-color: var(--color-policy-blue); }
+.database-table a { color: var(--color-policy-blue); font-weight: 750; text-decoration: none; }
+.database-table td small { display: block; margin-top: 3px; color: var(--color-text-muted); font-weight: 500; }
+.database-status { display: inline-flex; padding: 4px 8px; border-radius: 999px; background: var(--color-canvas); color: var(--color-text-muted); font-size: 11px; font-weight: 800; text-transform: capitalize; white-space: nowrap; }
+.database-status.status-active { background: var(--color-success-surface); color: var(--color-success); }
+.database-status.status-expired, .database-status.status-canceled, .database-status.status-orphan { background: var(--color-danger-surface); color: var(--color-danger); }
+.database-status.status-future, .database-status.status-review { background: var(--color-warning-surface); color: var(--color-warning); }
+.database-pagination { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 16px 20px; border-top: 1px solid var(--color-border); }
+.database-pagination p { margin: 0; color: var(--color-text-muted); font-size: 13px; }
+.database-pagination div { display: flex; align-items: center; gap: 14px; font-size: 13px; }
+.database-pagination a { color: var(--color-policy-blue); font-weight: 700; }
+.database-pagination span[aria-disabled] { color: var(--color-text-muted); opacity: .6; }
+.database-empty, .database-error { display: grid; justify-items: start; gap: 8px; margin: 12px 20px 20px; padding: 28px; border: 1px dashed var(--color-border); border-radius: var(--radius-md); background: var(--color-canvas); }
+.database-empty p, .database-error p { margin: 0; color: var(--color-text-muted); }
+.database-error small { color: var(--color-text-muted); }
+.database-skeleton { display: grid; gap: 1px; margin: 0 20px 20px; background: var(--color-border); }
+.database-skeleton span { display: block; height: 52px; background: linear-gradient(90deg, var(--color-canvas), var(--color-surface), var(--color-canvas)); background-size: 220% 100%; animation: dashboard-shimmer 1.2s linear infinite; }
+.database-detail-header { display: flex; align-items: end; justify-content: space-between; gap: 20px; padding: 24px; border-bottom: 1px solid var(--color-border); }
+.database-detail-header h2 { margin: 10px 0 4px; font-size: 26px; }
+.database-detail-header p { margin: 0; color: var(--color-text-muted); }
+.database-detail-header a { color: var(--color-policy-blue); font-size: 13px; font-weight: 700; }
+.database-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 9px; }
+.database-actions a { padding: 9px 12px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface); text-decoration: none; }
+.detail-summary { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); margin: 0; border-bottom: 1px solid var(--color-border); }
+.detail-summary div { min-width: 0; padding: 16px 20px; border-right: 1px solid var(--color-border); }
+.detail-summary div:last-child { border: 0; }
+.detail-summary dt { color: var(--color-text-muted); font-size: 11px; font-weight: 800; text-transform: uppercase; }
+.detail-summary dd { margin: 6px 0 0; overflow-wrap: anywhere; font-size: 14px; font-weight: 700; }
+.detail-section { padding: 20px 24px; min-width: 0; }
+.detail-section + .detail-section { border-top: 1px solid var(--color-border); }
+.detail-section h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 14px; font-size: 16px; }
+.detail-section h3 span { color: var(--color-text-muted); font-size: 12px; }
+.detail-columns { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--color-border); border-bottom: 1px solid var(--color-border); }
+.detail-columns .detail-section + .detail-section { border-top: 0; border-left: 1px solid var(--color-border); }
+.detail-records { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.detail-records li { display: grid; gap: 3px; padding: 12px 14px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
+.detail-records span, .detail-records small, .detail-empty { color: var(--color-text-muted); }
+.detail-empty { margin: 0; }
+.report-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; padding: 0 20px 20px; }
+.report-card { display: flex; flex-direction: column; justify-content: space-between; gap: 20px; padding: 20px; border: 1px solid var(--color-border); border-radius: var(--radius-md); }
+.report-card h3 { margin: 0 0 14px; font-size: 16px; }
+.report-card strong { font-size: 24px; }
+.report-card p { margin: 6px 0 0; color: var(--color-text-muted); font-size: 13px; }
+.report-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.report-actions form { margin: 0; }
+.report-actions a { padding: 10px 13px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); color: var(--color-policy-blue); font-size: 13px; font-weight: 700; text-decoration: none; }
+.report-actions span { color: var(--color-text-muted); font-size: 12px; }
+
+@media (max-width: 1100px) {
+  .database-filterbar { grid-template-columns: minmax(220px, 1fr) 170px 170px; }
+  .database-filterbar button { grid-column: 1 / -1; }
+  .detail-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .detail-summary div:nth-child(3) { border-right: 0; }
+  .detail-summary div:nth-child(-n + 3) { border-bottom: 1px solid var(--color-border); }
+}
+
+@media (max-width: 700px) {
+  .database-tabs { width: 100%; }
+  .database-tabs a { flex: 1; text-align: center; }
+  .database-filterbar, .database-filterbar.customer-filters, .database-filterbar.report-filters { grid-template-columns: 1fr; }
+  .database-filterbar button { grid-column: auto; }
+  .database-section-header, .database-detail-header, .database-pagination { align-items: flex-start; flex-direction: column; }
+  .database-table-wrap { overflow: visible; }
+  .database-table, .database-table tbody, .database-table tr, .database-table td { display: block; width: 100%; }
+  .database-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .database-table tr { padding: 12px 16px; border-top: 1px solid var(--color-border); }
+  .database-table td { display: grid; grid-template-columns: minmax(90px, .4fr) 1fr; gap: 12px; padding: 6px 0; border: 0; }
+  .database-table td:first-child, .database-table tbody tr:hover td:first-child { border-left: 0; }
+  .database-table td::before { content: attr(data-label); color: var(--color-text-muted); font-size: 11px; font-weight: 800; text-transform: uppercase; }
+  .detail-summary { grid-template-columns: 1fr 1fr; }
+  .detail-summary div, .detail-summary div:nth-child(3) { border-right: 1px solid var(--color-border); border-bottom: 1px solid var(--color-border); }
+  .detail-summary div:nth-child(even) { border-right: 0; }
+  .detail-columns, .report-grid { grid-template-columns: 1fr; }
+  .detail-columns .detail-section + .detail-section { border-left: 0; border-top: 1px solid var(--color-border); }
+}
+
+@media (prefers-reduced-motion: reduce) { .database-skeleton span { animation: none; } }

@@ -158,6 +158,24 @@ def test_shell_bootstrap_keeps_jinja_dashboard_when_react_workflow_is_disabled(
     assert dashboard["href"] == "/dashboard"
 
 
+def test_shell_bootstrap_maps_database_only_when_react_workflow_is_enabled(
+    monkeypatch, tmp_path
+):
+    app, created, _ = _authenticated_client(
+        monkeypatch,
+        tmp_path,
+        workflows=("foundation", "database"),
+    )
+    with TestClient(app) as client:
+        client.cookies.set("coi_session", created.raw_token)
+        response = client.get("/api/v1/shell")
+
+    database = next(item for item in response.json()["data"]["navigation"] if item["key"] == "database")
+    dashboard = next(item for item in response.json()["data"]["navigation"] if item["key"] == "dashboard")
+    assert database["href"] == "/app/database/policies"
+    assert dashboard["href"] == "/dashboard"
+
+
 def test_openapi_describes_v1_session_but_is_not_public(monkeypatch, tmp_path):
     monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "api-v1-openapi.db"))
     app = create_app()
