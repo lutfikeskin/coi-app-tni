@@ -14,6 +14,8 @@ export default defineConfig(({ mode }) => {
       proxy: {
         "/api": backend,
         "/auth": backend,
+        // Auth gate HTML pulls tokens/auth CSS from FastAPI static mounts.
+        "/static": backend,
       },
     },
     test: {

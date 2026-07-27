@@ -76,8 +76,8 @@ export function App() {
     if (error instanceof ApiError && error.status === 401) {
       return (
         <RouteState
-          title="Your session has ended."
-          message="Sign in again to reopen the React workspace."
+          title="Redirecting to sign in…"
+          message="Your session is no longer valid. Opening the sign-in page."
           reference={error.correlationId}
         />
       );

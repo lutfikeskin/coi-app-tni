@@ -39,6 +39,6 @@ def test_bad_password_stays_on_sign_in(page, base_url):
     page.goto(f"{base_url}/")
     page.fill("#password", "wrong-password")
     page.get_by_role("button", name="Sign in locally").click()
-    page.wait_for_url("**/?error=invalid_login")
+    page.wait_for_url("**/auth/sign-in?error=invalid_login")
     expect(page.locator("#password")).to_be_visible()
     expect(page.get_by_text("Sign-in was not completed")).to_be_visible()
