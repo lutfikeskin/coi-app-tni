@@ -25,7 +25,8 @@ After this work, an authenticated operator can open `/app/dashboard`, navigate a
 - [x] (2026-07-27T08:48Z) Completed Milestone 4 write workflows and opened PR #11 from `feat/react-database-write` into `feat/react-migration`: typed, CSRF/capability/idempotency-protected policy and customer commands; optimistic concurrency; scalar and collection review screens; history; deletion impact and exact confirmation; customer identity updates; dirty-leave protection; and the unchanged Jinja fallback. Real-browser acceptance passed at 1504x1046 and 390x844, the full deterministic suite passed with 990 tests and 8 environment-dependent skips, and both React CI gates passed (`frontend` in 1m33s and `runtime-image` in 1m07s).
 - [x] (2026-07-27T12:50Z) Completed the Telemetry half of Milestone 5 and opened PR #12 from `feat/react-telemetry`: four typed, capability-protected and safely redacted API regions; URL-backed range and pagination state; independent loading/error/retry/refresh behavior; responsive operational summaries and raw ledgers; and feature-flagged navigation with the unchanged Jinja fallback. Browser acceptance passed at the approved desktop target and 390x844-equivalent narrow layout with no horizontal overflow. Both React CI gates passed on the implementation commit (`frontend` in 1m32s and `runtime-image` in 1m10s). Audit Log remains the next separate PR.
 - [x] (2026-07-27T14:29Z) Completed the Audit Log half of Milestone 5 and opened PR #13 from `feat/react-audit-log`: typed options, paginated events, sanitized detail, synchronous CSV export, feature-flagged `/app/audit-log` routing with Jinja fallback, URL-backed filters, responsive labeled records, and stable Jinja policy object links. Clean local validation passed (31 frontend tests; 968 deterministic Python tests with 8 skips), and both React CI gates passed (`frontend` in 1m37s and `runtime-image` in 1m16s).
-- [ ] Milestone 6: implement Process Policies submission/job handling, followed by review/save in a separate PR.
+- [~] (2026-07-27T15:35Z) Milestone 6 jobs half implemented on `feat/react-process-policies-jobs`: typed upload/queue/job/manual/runs APIs, feature-flagged `/app/policies/process` surface with polling queue, as-is save-extracted, and Jinja review handoff. Review workbench remains a separate PR.
+- [ ] Milestone 6 review: implement Process Policies review/save on `feat/react-process-policies-review`.
 - [ ] Milestone 7: implement Create COI composition, followed by generation/Gmail delivery in a separate PR.
 - [ ] Milestone 8: implement Bitrix Premiums.
 - [ ] Milestone 9: implement administration, backup, and restore in bounded PRs.
@@ -147,9 +148,17 @@ After this work, an authenticated operator can open `/app/dashboard`, navigate a
   Rationale: The existing Jinja page exports synchronously and has no specified size threshold or job contract for audit exports. The API retains its same bounded, capability-protected behavior and records one sanitized export event per explicit download; an asynchronous threshold should be introduced only with a separately approved API contract.
   Date/Author: 2026-07-27 / Codex.
 
+- Decision: Keep Process Policies extraction mutations on job-native idempotency keys and disposition stamps rather than `MutationReceiptService`.
+  Rationale: Upload, retry, and save already replay through durable `Job` rows and fingerprints. Mixing receipt scopes would duplicate conflict semantics without improving safety.
+  Date/Author: 2026-07-27 / Cursor.
+
+- Decision: Feature-flag React Process Policies at `/app/policies/process` while leaving full review workbench links on Jinja `/policies/process/jobs/{uuid}/review` until the review PR.
+  Rationale: The jobs milestone can ship upload, queue polling, cancel/retry, manual entry, and as-is save without blocking on PDF/draft/editor parity.
+  Date/Author: 2026-07-27 / Cursor.
+
 ## Outcomes & Retrospective
 
-The planning and audit increment established a safe branch topology, confirmed that backend services and workers can remain shared, and identified the missing typed HTTP boundary as the first implementation milestone. Milestone 1 proved the intended composition and merged through PR #7. Milestone 2 added the responsive authenticated shell and merged through PR #8. Milestone 3 delivered the first complete React workflow as a feature-flagged Dashboard. Milestone 4 covers Database reads and writes with the same additive rollback shape. Milestone 5 is complete across Telemetry (PR #12) and Audit Log (PR #13): both operational pages use independent, capability-protected, safely redacted API sections without disturbing their Jinja counterparts, and disabling the matching workflow flag restores Jinja navigation with no schema or runtime dependency changes. The next work is Milestone 6, Process Policies, on its own branch.
+The planning and audit increment established a safe branch topology, confirmed that backend services and workers can remain shared, and identified the missing typed HTTP boundary as the first implementation milestone. Milestone 1 proved the intended composition and merged through PR #7. Milestone 2 added the responsive authenticated shell and merged through PR #8. Milestone 3 delivered the first complete React workflow as a feature-flagged Dashboard. Milestone 4 covers Database reads and writes with the same additive rollback shape. Milestone 5 is complete across Telemetry (PR #12) and Audit Log (PR #13). Milestone 6 jobs work is implemented on `feat/react-process-policies-jobs` with typed multipart upload, queue polling, cancel/retry, manual entry, and as-is save-extracted while the review workbench remains Jinja until the follow-on PR.
 
 ## Context and Orientation
 
@@ -433,6 +442,23 @@ Direct Playwright acceptance against an isolated FastAPI/SQLite runtime verified
     frontend: passed in 1m37s
     runtime-image: passed in 1m16s
 
+Milestone 6 Process Policies jobs verification (pending PR CI):
+
+    npm --prefix frontend test -- --run
+    32 tests passed
+
+    .venv/bin/pytest tests/test_web_api_process_policies.py tests/test_web_process_policies.py tests/test_extraction_jobs.py tests/test_architecture_boundaries.py tests/test_web_api_v1.py -q
+    80 passed
+
+    npm --prefix frontend run typecheck
+    npm --prefix frontend run lint
+    npm --prefix frontend run build
+    npm --prefix frontend audit --audit-level=high
+    all exited 0; Vite built 167 modules; 0 vulnerabilities
+
+    .venv/bin/pytest tests/ -q --ignore=tests/test_accuracy.py --ignore=tests/e2e
+    973 passed, 8 skipped in 317.79s
+
 ## Interfaces and Dependencies
 
 Create `web/api/v1/router.py` with an exported `router` whose prefix is `/api/v1`. Create Pydantic models in `web/api/v1/schemas/`; never return SQLAlchemy objects. Keep the existing error payload compatible with `web.dto.errors.ErrorResponse`. The first endpoint is:
@@ -445,4 +471,4 @@ Create `frontend/src/api/schema.generated.ts` from FastAPI OpenAPI and a handwri
 
 Use React, React DOM, React Router, and TanStack Query as runtime dependencies. Use TypeScript, Vite, ESLint, Vitest, Testing Library, and accessibility test support as development dependencies. Generate API types locally without a runtime or development generator dependency. Any additional dependency requires a dated Decision Log entry covering purpose, security and maintenance posture, license, bundle cost, alternatives considered, and removal strategy.
 
-Revision note: created on 2026-07-26 to replace the HTMX frontend target with an incremental React target while preserving the shared Python runtime, current production safety, and page-by-page review discipline. Updated later that day after Milestone 1 implementation exposed unsafe third-party OpenAPI generator dependency trees; the plan now records the tested repository-owned generator and current verification state. Updated on 2026-07-27 after the Telemetry half of Milestone 5 completed browser and repository-wide acceptance, again at the Audit Log stopping point, and finally after PR #13 closed the Audit Log half with clean local validation and green React CI.
+Revision note: created on 2026-07-26 to replace the HTMX frontend target with an incremental React target while preserving the shared Python runtime, current production safety, and page-by-page review discipline. Updated later that day after Milestone 1 implementation exposed unsafe third-party OpenAPI generator dependency trees; the plan now records the tested repository-owned generator and current verification state. Updated on 2026-07-27 after the Telemetry half of Milestone 5 completed browser and repository-wide acceptance, again at the Audit Log stopping point, after PR #13 closed Audit Log, and again for the Milestone 6 Process Policies jobs implementation on `feat/react-process-policies-jobs`.

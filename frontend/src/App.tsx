@@ -16,6 +16,10 @@ import { PolicyListPage } from "./features/database/PolicyListPage";
 import { ReportsPage } from "./features/database/ReportsPage";
 import { TelemetryPage } from "./features/telemetry/TelemetryPage";
 import { AuditLogPage } from "./features/audit/AuditLogPage";
+import { ManualEntryPage } from "./features/process-policies/ManualEntryPage";
+import { ProcessPoliciesJobPage } from "./features/process-policies/ProcessPoliciesJobPage";
+import { ProcessPoliciesPage } from "./features/process-policies/ProcessPoliciesPage";
+import { ProcessPoliciesRunPage } from "./features/process-policies/ProcessPoliciesRunPage";
 import { FoundationPage } from "./pages/FoundationPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 
@@ -122,6 +126,7 @@ export function App() {
   const databaseEnabled = sessionData.enabled_workflows.includes("database");
   const telemetryEnabled = sessionData.enabled_workflows.includes("telemetry");
   const auditEnabled = sessionData.enabled_workflows.includes("audit-log");
+  const processPoliciesEnabled = sessionData.enabled_workflows.includes("process-policies");
   const canWritePolicies = sessionData.capabilities.includes("policy.write");
   const canDeletePolicies = sessionData.capabilities.includes("policy.delete");
 
@@ -139,6 +144,10 @@ export function App() {
         {databaseEnabled ? <Route path="database/reports" element={<DatabaseLayout><ReportsPage session={sessionData} /></DatabaseLayout>} /> : null}
         {telemetryEnabled ? <Route path="telemetry" element={<TelemetryPage />} /> : null}
         {auditEnabled ? <Route path="audit-log" element={<AuditLogPage />} /> : null}
+        {processPoliciesEnabled ? <Route path="policies/process" element={<ProcessPoliciesPage />} /> : null}
+        {processPoliciesEnabled ? <Route path="policies/process/manual" element={<ManualEntryPage />} /> : null}
+        {processPoliciesEnabled ? <Route path="policies/process/jobs/:jobUuid" element={<ProcessPoliciesJobPage />} /> : null}
+        {processPoliciesEnabled ? <Route path="policies/process/runs/:runId" element={<ProcessPoliciesRunPage />} /> : null}
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
     </AppShell>
