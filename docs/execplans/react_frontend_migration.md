@@ -19,7 +19,7 @@ After this work, an authenticated operator can open `/app/dashboard`, navigate a
 - [x] (2026-07-26T22:40Z) Merged documentation PR #6 into `feat/react-migration` and created `feat/react-api-foundation` from the updated integration branch.
 - [x] (2026-07-26T23:09Z) Completed Milestone 1 on `feat/react-api-foundation` and opened PR #7 into `feat/react-migration`. Local acceptance passed, and both GitHub Actions gates passed: `frontend` in 1m10s and `runtime-image` in 1m11s, including proof that Node and npm are absent from the final FastAPI image.
 - [x] (2026-07-27T02:07Z) Completed Milestone 2 on `feat/react-app-shell-auth` and opened PR #8 into `feat/react-migration`: typed shell bootstrap, responsive capability-filtered navigation, working transitional links/search, Gmail and usage states, user menu, native CSRF logout, session-expiry/forbidden/error states, mobile focus handling, visual QA, and the deterministic suite. Both GitHub Actions gates passed: `frontend` in 1m15s and `runtime-image` in 1m08s.
-- [ ] (2026-07-27T06:47Z) Milestone 3 implementation and local acceptance are complete on `feat/react-dashboard`: five typed, capability-protected portfolio regions; feature-flagged `/app/dashboard` routing; parallel section loading/retry/refresh; URL-backed policy lookup; safe transitions to policy detail and Create COI; populated, empty, partial, complete-error, and narrow states; and direct visual QA. Remaining: commit, PR, and CI evidence.
+- [x] (2026-07-27T06:54Z) Completed Milestone 3 on `feat/react-dashboard` and opened PR #9 into `feat/react-migration`: five typed, capability-protected portfolio regions; feature-flagged `/app/dashboard` routing; parallel section loading/retry/refresh; URL-backed policy lookup; safe transitions to policy detail and Create COI; populated, empty, partial, complete-error, and narrow states; and direct visual QA. Both GitHub Actions gates passed: `frontend` in 1m39s and `runtime-image` in 1m05s.
 - [ ] Milestone 4: implement Database read workflows, followed by policy and customer mutations in a separate PR.
 - [ ] Milestone 5: implement Telemetry and Audit Log in separate PRs.
 - [ ] Milestone 6: implement Process Policies submission/job handling, followed by review/save in a separate PR.
@@ -304,6 +304,10 @@ Milestone 3 local verification:
 
     .venv/bin/python -m pytest tests/ -v --ignore=tests/test_accuracy.py
     979 passed, 8 skipped, 9 warnings in 103.68s
+
+    PR #9: https://github.com/lutfikeskin/coi-app-tni/pull/9
+    frontend: passed in 1m39s
+    runtime-image: passed in 1m05s
 
 Direct `view_image` comparison against `docs/design/react/dashboard-shell-baseline.png` confirmed the native-size shell geometry, first-viewport hierarchy, white/cool-blue palette, metric and control typography, warning treatment, analytics/table container model, compact row density, and responsive drawer. Intentional data-truth deviations are five current metrics instead of four trend cards, one supported expiration warning instead of invented lapsed/pipeline alerts, carrier and expiration magnitude displays instead of unsupported historical trends, and recent policy activity instead of recent document confidence.
 
