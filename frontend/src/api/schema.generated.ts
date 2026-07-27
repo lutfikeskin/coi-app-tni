@@ -74,6 +74,20 @@ export interface CoiAddHolderResponse {
   data: CoiHolderOptionData;
 }
 
+export interface CoiBulkGmailData {
+  job_uuid: string;
+  holder_names?: Array<string>;
+  batch_uuid?: string;
+  prepared?: boolean;
+  rows?: Array<CoiGmailDraftRowData>;
+  skipped_holders?: Array<string>;
+  succeeded_count?: number;
+  failed_count?: number;
+  ambiguous_count?: number;
+  outstanding_count?: number;
+  all_done?: boolean;
+}
+
 export interface CoiComposeCoverageInput {
   has_general_liability?: boolean;
   gl_limits_preset?: string;
@@ -168,16 +182,90 @@ export interface CoiComposeRefreshResponse {
   data: CoiComposeRefreshData;
 }
 
+export interface CoiDeliveryRequest {
+  policy_id: number;
+  mode?: string;
+  coi_type?: string;
+  holders?: Array<string>;
+  vehicle_ids?: Array<number>;
+  coverage?: CoiComposeCoverageInput;
+  description?: string;
+  desc_font_size?: number;
+  insured_name?: string;
+  insured_address?: string;
+  insured_city?: string;
+  insured_state_code?: string;
+  insured_zip?: string;
+  carrier_name?: string;
+  naic_number?: string;
+  holder_name?: string;
+  holder_address?: string;
+  holder_city?: string;
+  holder_state?: string;
+  holder_zip?: string;
+  holder_email?: string;
+}
+
 export interface CoiDriverItem {
   full_name: string;
   is_excluded?: boolean;
   license_number?: string | null;
 }
 
+export interface CoiGenerateData {
+  validation: CoiValidationData;
+  job?: CoiJobData | null;
+}
+
+export interface CoiGenerateResponse {
+  data: CoiGenerateData;
+}
+
 export interface CoiGlCustomFieldData {
   name: string;
   label: string;
   value: string;
+}
+
+export interface CoiGmailActionResponse {
+  data: CoiJobGmailData;
+}
+
+export interface CoiGmailBatchRequest {
+  batch_uuid: string;
+}
+
+export interface CoiGmailDraftRequest {
+  recipient?: string;
+  allow_blank_recipient?: boolean;
+  ignored_uuid?: string;
+}
+
+export interface CoiGmailDraftRowData {
+  operation_uuid: string;
+  holder_name: string;
+  recipient_display: string;
+  status: string;
+  status_label: string;
+  error_message?: string;
+  provider_url?: string;
+  can_retry?: boolean;
+  can_reconcile?: boolean;
+}
+
+export interface CoiGmailPrepareData {
+  batch_uuid: string;
+  prepared_count: number;
+  skipped?: Array<string>;
+  gmail: CoiJobGmailData;
+}
+
+export interface CoiGmailPrepareResponse {
+  data: CoiGmailPrepareData;
+}
+
+export interface CoiGmailReconcileRequest {
+  operation_uuid: string;
 }
 
 export interface CoiHolderOptionData {
@@ -198,6 +286,49 @@ export interface CoiHolderSearchData {
 
 export interface CoiHolderSearchResponse {
   data: CoiHolderSearchData;
+}
+
+export interface CoiJobData {
+  job_uuid: string;
+  status: string;
+  policy_id?: number | null;
+  policy_number?: string;
+  insured_name?: string;
+  holder_name?: string;
+  holder_names?: Array<string>;
+  coi_type?: string;
+  filename?: string;
+  warnings?: Array<string>;
+  byte_count?: number | null;
+  expires_at?: string | null;
+  correlation_id?: string | null;
+  artifact_ready?: boolean;
+  job_type?: string;
+  content_type?: string;
+  generated_count?: number | null;
+  failed_count?: number | null;
+  previewable?: boolean;
+  created_at?: string | null;
+  is_bulk?: boolean;
+  download_href?: string | null;
+  preview_href?: string | null;
+  gmail?: CoiJobGmailData | null;
+}
+
+export interface CoiJobGmailData {
+  job_uuid: string;
+  is_bulk?: boolean;
+  connected?: boolean;
+  status_label?: string;
+  error?: string;
+  single?: CoiSingleGmailData | null;
+  bulk?: CoiBulkGmailData | null;
+  show_panel?: boolean;
+  disabled_reason?: string;
+}
+
+export interface CoiJobResponse {
+  data: CoiJobData;
 }
 
 export interface CoiOption {
@@ -235,6 +366,40 @@ export interface CoiPolicySearchItem {
   carrier_name?: string | null;
   status: string;
   expiration_date?: string | null;
+}
+
+export interface CoiPreviewArtifactData {
+  job_uuid: string;
+  artifact_uuid: string;
+  filename: string;
+  byte_count: number;
+  content_type?: string;
+  expires_at?: string | null;
+  artifact_href: string;
+}
+
+export interface CoiPreviewData {
+  validation: CoiValidationData;
+  preview?: CoiPreviewArtifactData | null;
+}
+
+export interface CoiPreviewResponse {
+  data: CoiPreviewData;
+}
+
+export interface CoiSingleGmailData {
+  job_uuid: string;
+  holder_name: string;
+  default_recipient?: string;
+  default_subject?: string;
+  default_body?: string;
+  current?: CoiGmailDraftRowData | null;
+  history?: Array<CoiGmailDraftRowData>;
+  show_create_form?: boolean;
+  show_recipient_field?: boolean;
+  create_button_label?: string;
+  show_reconcile_form?: boolean;
+  show_create_another_form?: boolean;
 }
 
 export interface CoiValidateRequest {

@@ -5,7 +5,16 @@ import type {
   CoiAddHolderResponse,
   CoiComposeRefreshRequest,
   CoiComposeRefreshResponse,
+  CoiDeliveryRequest,
+  CoiGenerateResponse,
+  CoiGmailActionResponse,
+  CoiGmailBatchRequest,
+  CoiGmailDraftRequest,
+  CoiGmailPrepareResponse,
+  CoiGmailReconcileRequest,
   CoiHolderSearchResponse,
+  CoiJobResponse,
+  CoiPreviewResponse,
   CoiValidateRequest,
   CoiValidationResponse,
   CoiWorkspaceResponse,
@@ -69,7 +78,16 @@ export type {
   CoiAddHolderResponse,
   CoiComposeRefreshRequest,
   CoiComposeRefreshResponse,
+  CoiDeliveryRequest,
+  CoiGenerateResponse,
+  CoiGmailActionResponse,
+  CoiGmailBatchRequest,
+  CoiGmailDraftRequest,
+  CoiGmailPrepareResponse,
+  CoiGmailReconcileRequest,
   CoiHolderSearchResponse,
+  CoiJobResponse,
+  CoiPreviewResponse,
   CoiValidateRequest,
   CoiValidationResponse,
   CoiWorkspaceResponse,
@@ -293,6 +311,85 @@ export function addCoiHolder(payload: {
   email?: string;
 }): Promise<CoiAddHolderResponse> {
   return apiRequest("/api/v1/coi/holders", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function previewCoiCertificate(
+  payload: CoiDeliveryRequest,
+  idempotencyKey: string,
+): Promise<CoiPreviewResponse> {
+  return apiRequest("/api/v1/coi/preview", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    idempotencyKey,
+  });
+}
+
+export function generateCoiCertificate(
+  payload: CoiDeliveryRequest,
+  idempotencyKey: string,
+): Promise<CoiGenerateResponse> {
+  return apiRequest("/api/v1/coi/generate", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    idempotencyKey,
+  });
+}
+
+export function getCoiJob(
+  jobUuid: string,
+  params: { batchUuid?: string } = {},
+  signal?: AbortSignal,
+): Promise<CoiJobResponse> {
+  const search = new URLSearchParams();
+  if (params.batchUuid) search.set("batch_uuid", params.batchUuid);
+  const suffix = search.toString() ? `?${search.toString()}` : "";
+  return apiRequest(`/api/v1/coi/jobs/${encodeURIComponent(jobUuid)}${suffix}`, { signal });
+}
+
+export function createCoiGmailDraft(
+  jobUuid: string,
+  payload: CoiGmailDraftRequest,
+): Promise<CoiGmailActionResponse> {
+  return apiRequest(`/api/v1/coi/jobs/${encodeURIComponent(jobUuid)}/gmail-draft`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function reconcileCoiGmailDraft(
+  jobUuid: string,
+  payload: CoiGmailReconcileRequest,
+): Promise<CoiGmailActionResponse> {
+  return apiRequest(`/api/v1/coi/jobs/${encodeURIComponent(jobUuid)}/gmail-draft/reconcile`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function prepareCoiGmailDrafts(jobUuid: string): Promise<CoiGmailPrepareResponse> {
+  return apiRequest(`/api/v1/coi/jobs/${encodeURIComponent(jobUuid)}/gmail-drafts/prepare`, {
+    method: "POST",
+  });
+}
+
+export function confirmCoiGmailDrafts(
+  jobUuid: string,
+  payload: CoiGmailBatchRequest,
+): Promise<CoiGmailActionResponse> {
+  return apiRequest(`/api/v1/coi/jobs/${encodeURIComponent(jobUuid)}/gmail-drafts/confirm`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function discardCoiGmailDrafts(
+  jobUuid: string,
+  payload: CoiGmailBatchRequest,
+): Promise<CoiGmailActionResponse> {
+  return apiRequest(`/api/v1/coi/jobs/${encodeURIComponent(jobUuid)}/gmail-drafts/discard`, {
     method: "POST",
     body: JSON.stringify(payload),
   });

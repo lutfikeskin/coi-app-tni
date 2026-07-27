@@ -28,7 +28,7 @@ After this work, an authenticated operator can open `/app/dashboard`, navigate a
 - [x] (2026-07-27T15:51Z) Completed the Process Policies jobs half of Milestone 6 and opened PR #14 from `feat/react-process-policies-jobs`: typed upload/queue/job/manual/runs APIs, feature-flagged `/app/policies/process` with polling queue rails, cancel/retry, as-is save-extracted, manual entry, extraction-run history, and Jinja review handoff. Local validation passed (32 frontend tests; 973 deterministic Python tests with 8 skips), and both React CI gates passed (`frontend` in 1m42s and `runtime-image` in 1m12s).
 - [x] (2026-07-27T17:52Z) Completed the Process Policies review half of Milestone 6 and opened PR #15 from `feat/react-process-policies-review`: typed review/document/draft/save/skip APIs, PDF-left React workbench with scalar/collection editors, draft autosave, dirty-leave, Confirm & Save / Discard, and `review_href` remap to `/app/...` when the workflow flag is on. Local validation passed (34 frontend tests; 975 deterministic Python tests with 8 skips), and both React CI gates passed (`frontend` in 1m53s and `runtime-image` in 1m15s).
 - [x] (2026-07-28T00:45Z) Completed the Create COI compose half of Milestone 7 on `feat/react-coi-compose`: typed `/api/v1/coi` workspace/holder/compose-refresh/validate APIs, feature-flagged `/app/coi/create` with URL-backed policy/mode/holder state, dirty-leave on policy/mode changes, server validation without PDF generation, and Dashboard/Database handoffs remapped when `create-coi` is enabled. Generation, preview, ZIP, and Gmail remain for `feat/react-coi-delivery`.
-- [ ] Milestone 7 delivery: implement Create COI generation/Gmail delivery on `feat/react-coi-delivery`.
+- [x] (2026-07-28T01:10Z) Completed the Create COI delivery half of Milestone 7 on `feat/react-coi-delivery`: typed preview/generate/job/artifact/Gmail endpoints under `/api/v1/coi`, React preview iframe + generate/download + Gmail prepare/confirm/reconcile/discard on `/app/coi/create`, URL-backed `job`/`batch` state, and unchanged Jinja `/coi/create` rollback.
 - [ ] Milestone 8: implement Bitrix Premiums.
 - [ ] Milestone 9: implement administration, backup, and restore in bounded PRs.
 - [ ] Milestone 10: collect cutover evidence, promote canonical routes one workflow at a time, and retire obsolete presentation adapters safely.
@@ -173,9 +173,17 @@ After this work, an authenticated operator can open `/app/dashboard`, navigate a
   Rationale: Milestone 7 is intentionally split so operators can review React composition parity before the artifact/delivery state machine is migrated.
   Date/Author: 2026-07-28 / Cursor.
 
+- Decision: Serve Create COI draft and generated PDFs through same-origin iframe/download links to `/api/v1/coi/preview/.../artifact` and `/api/v1/coi/jobs/.../{preview,artifact}`; never embed PDF/ZIP bytes in JSON.
+  Rationale: Matches Process Policies document streaming and keeps authorized artifact bytes out of the typed API envelope.
+  Date/Author: 2026-07-28 / Cursor.
+
+- Decision: Reuse `present_coi_job_gmail` for typed Gmail panel DTOs so React and Jinja share the same draft-state labels and affordances while credentials stay server-side.
+  Rationale: Avoids duplicating draft status rules in the browser; Gmail mutations still require `GMAIL_CONNECT` and resolve credentials in the API adapter.
+  Date/Author: 2026-07-28 / Cursor.
+
 ## Outcomes & Retrospective
 
-The planning and audit increment established a safe branch topology, confirmed that backend services and workers can remain shared, and identified the missing typed HTTP boundary as the first implementation milestone. Milestone 1 proved the intended composition and merged through PR #7. Milestone 2 added the responsive authenticated shell and merged through PR #8. Milestone 3 delivered the first complete React workflow as a feature-flagged Dashboard. Milestone 4 covers Database reads and writes with the same additive rollback shape. Milestone 5 is complete across Telemetry (PR #12) and Audit Log (PR #13). Milestone 6 is complete across jobs (PR #14) and review (PR #15), with typed upload/queue/review APIs and a feature-flagged React Process Policies workspace while Jinja routes remain the rollback path. Milestone 7 compose adds typed Create COI composition under `/app/coi/create` with Jinja `/coi/create` retained; delivery/Gmail remains the next PR.
+The planning and audit increment established a safe branch topology, confirmed that backend services and workers can remain shared, and identified the missing typed HTTP boundary as the first implementation milestone. Milestone 1 proved the intended composition and merged through PR #7. Milestone 2 added the responsive authenticated shell and merged through PR #8. Milestone 3 delivered the first complete React workflow as a feature-flagged Dashboard. Milestone 4 covers Database reads and writes with the same additive rollback shape. Milestone 5 is complete across Telemetry (PR #12) and Audit Log (PR #13). Milestone 6 is complete across jobs (PR #14) and review (PR #15), with typed upload/queue/review APIs and a feature-flagged React Process Policies workspace while Jinja routes remain the rollback path. Milestone 7 is complete across compose (PR #16) and delivery: React Create COI can compose, preview, generate, download, and drive Gmail draft flows under `/app/coi/create` while Jinja `/coi/create` remains the rollback path. Milestone 8 (Bitrix) is next.
 
 ## Context and Orientation
 
@@ -511,6 +519,17 @@ Milestone 7 Create COI compose verification:
 
     .venv/bin/pytest tests/ -q --ignore=tests/test_accuracy.py --ignore=tests/e2e
     982 passed, 8 skipped in 93.07s
+
+Milestone 7 Create COI delivery verification:
+
+    npm --prefix frontend run lint; npm --prefix frontend run typecheck; npm --prefix frontend test -- --run src/features/create-coi; npm --prefix frontend run build
+    lint/typecheck exited 0; 2 Create COI frontend tests passed; Vite built 181 modules
+
+    .venv/bin/pytest tests/test_web_api_coi.py tests/test_web_coi.py tests/test_web_api_v1.py tests/test_architecture_boundaries.py tests/test_export_openapi.py -q
+    focused COI/API suite passed
+
+    .venv/bin/pytest tests/ -q --ignore=tests/test_accuracy.py --ignore=tests/e2e
+    983 passed, 8 skipped
 
 ## Interfaces and Dependencies
 

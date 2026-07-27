@@ -1,8 +1,8 @@
-"""Typed Create COI compose contracts for React clients (no generation/Gmail)."""
+"""Typed Create COI compose and delivery contracts for React clients."""
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -289,3 +289,206 @@ class CoiAddHolderResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     data: CoiHolderOptionData
+
+
+class CoiDeliveryRequest(BaseModel):
+    """Shared body for preview and generate; mirrors compose validate/refresh fields."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    policy_id: int
+    mode: str = "single"
+    coi_type: str = "Additional Insured"
+    holders: list[str] = Field(default_factory=list)
+    vehicle_ids: list[int] = Field(default_factory=list)
+    coverage: CoiComposeCoverageInput = Field(default_factory=CoiComposeCoverageInput)
+    description: str = ""
+    desc_font_size: int = 8
+    insured_name: str = ""
+    insured_address: str = ""
+    insured_city: str = ""
+    insured_state_code: str = ""
+    insured_zip: str = ""
+    carrier_name: str = ""
+    naic_number: str = ""
+    holder_name: str = ""
+    holder_address: str = ""
+    holder_city: str = ""
+    holder_state: str = ""
+    holder_zip: str = ""
+    holder_email: str = ""
+
+
+class CoiPreviewArtifactData(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    job_uuid: str
+    artifact_uuid: str
+    filename: str
+    byte_count: int
+    content_type: str = "application/pdf"
+    expires_at: datetime | None = None
+    artifact_href: str
+
+
+class CoiPreviewData(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    validation: CoiValidationData
+    preview: CoiPreviewArtifactData | None = None
+
+
+class CoiPreviewResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    data: CoiPreviewData
+
+
+class CoiGmailDraftRowData(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    operation_uuid: str
+    holder_name: str
+    recipient_display: str
+    status: str
+    status_label: str
+    error_message: str = ""
+    provider_url: str = ""
+    can_retry: bool = False
+    can_reconcile: bool = False
+
+
+class CoiSingleGmailData(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    job_uuid: str
+    holder_name: str
+    default_recipient: str = ""
+    default_subject: str = ""
+    default_body: str = ""
+    current: CoiGmailDraftRowData | None = None
+    history: list[CoiGmailDraftRowData] = Field(default_factory=list)
+    show_create_form: bool = True
+    show_recipient_field: bool = True
+    create_button_label: str = "Create Gmail draft"
+    show_reconcile_form: bool = False
+    show_create_another_form: bool = False
+
+
+class CoiBulkGmailData(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    job_uuid: str
+    holder_names: list[str] = Field(default_factory=list)
+    batch_uuid: str = ""
+    prepared: bool = False
+    rows: list[CoiGmailDraftRowData] = Field(default_factory=list)
+    skipped_holders: list[str] = Field(default_factory=list)
+    succeeded_count: int = 0
+    failed_count: int = 0
+    ambiguous_count: int = 0
+    outstanding_count: int = 0
+    all_done: bool = False
+
+
+class CoiJobGmailData(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    job_uuid: str
+    is_bulk: bool = False
+    connected: bool = False
+    status_label: str = ""
+    error: str = ""
+    single: CoiSingleGmailData | None = None
+    bulk: CoiBulkGmailData | None = None
+    show_panel: bool = False
+    disabled_reason: str = ""
+
+
+class CoiJobData(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    job_uuid: str
+    status: str
+    policy_id: int | None = None
+    policy_number: str = ""
+    insured_name: str = ""
+    holder_name: str = ""
+    holder_names: list[str] = Field(default_factory=list)
+    coi_type: str = ""
+    filename: str = ""
+    warnings: list[str] = Field(default_factory=list)
+    byte_count: int | None = None
+    expires_at: datetime | None = None
+    correlation_id: str | None = None
+    artifact_ready: bool = False
+    job_type: str = "coi.generate_pdf"
+    content_type: str = "application/pdf"
+    generated_count: int | None = None
+    failed_count: int | None = None
+    previewable: bool = False
+    created_at: datetime | None = None
+    is_bulk: bool = False
+    download_href: str | None = None
+    preview_href: str | None = None
+    gmail: CoiJobGmailData | None = None
+
+
+class CoiGenerateData(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    validation: CoiValidationData
+    job: CoiJobData | None = None
+
+
+class CoiGenerateResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    data: CoiGenerateData
+
+
+class CoiJobResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    data: CoiJobData
+
+
+class CoiGmailDraftRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    recipient: str = ""
+    allow_blank_recipient: bool = False
+    ignored_uuid: str = ""
+
+
+class CoiGmailReconcileRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    operation_uuid: str
+
+
+class CoiGmailBatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    batch_uuid: str
+
+
+class CoiGmailPrepareData(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    batch_uuid: str
+    prepared_count: int
+    skipped: list[str] = Field(default_factory=list)
+    gmail: CoiJobGmailData
+
+
+class CoiGmailPrepareResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    data: CoiGmailPrepareData
+
+
+class CoiGmailActionResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    data: CoiJobGmailData

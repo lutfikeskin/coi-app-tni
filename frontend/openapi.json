@@ -395,6 +395,76 @@
         "title": "CoiAddHolderResponse",
         "type": "object"
       },
+      "CoiBulkGmailData": {
+        "additionalProperties": false,
+        "properties": {
+          "all_done": {
+            "default": false,
+            "title": "All Done",
+            "type": "boolean"
+          },
+          "ambiguous_count": {
+            "default": 0,
+            "title": "Ambiguous Count",
+            "type": "integer"
+          },
+          "batch_uuid": {
+            "default": "",
+            "title": "Batch Uuid",
+            "type": "string"
+          },
+          "failed_count": {
+            "default": 0,
+            "title": "Failed Count",
+            "type": "integer"
+          },
+          "holder_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Holder Names",
+            "type": "array"
+          },
+          "job_uuid": {
+            "title": "Job Uuid",
+            "type": "string"
+          },
+          "outstanding_count": {
+            "default": 0,
+            "title": "Outstanding Count",
+            "type": "integer"
+          },
+          "prepared": {
+            "default": false,
+            "title": "Prepared",
+            "type": "boolean"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/CoiGmailDraftRowData"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "skipped_holders": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Skipped Holders",
+            "type": "array"
+          },
+          "succeeded_count": {
+            "default": 0,
+            "title": "Succeeded Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "job_uuid"
+        ],
+        "title": "CoiBulkGmailData",
+        "type": "object"
+      },
       "CoiComposeCoverageInput": {
         "additionalProperties": false,
         "properties": {
@@ -835,6 +905,123 @@
         "title": "CoiComposeRefreshResponse",
         "type": "object"
       },
+      "CoiDeliveryRequest": {
+        "additionalProperties": false,
+        "description": "Shared body for preview and generate; mirrors compose validate/refresh fields.",
+        "properties": {
+          "carrier_name": {
+            "default": "",
+            "title": "Carrier Name",
+            "type": "string"
+          },
+          "coi_type": {
+            "default": "Additional Insured",
+            "title": "Coi Type",
+            "type": "string"
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/CoiComposeCoverageInput"
+          },
+          "desc_font_size": {
+            "default": 8,
+            "title": "Desc Font Size",
+            "type": "integer"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "holder_address": {
+            "default": "",
+            "title": "Holder Address",
+            "type": "string"
+          },
+          "holder_city": {
+            "default": "",
+            "title": "Holder City",
+            "type": "string"
+          },
+          "holder_email": {
+            "default": "",
+            "title": "Holder Email",
+            "type": "string"
+          },
+          "holder_name": {
+            "default": "",
+            "title": "Holder Name",
+            "type": "string"
+          },
+          "holder_state": {
+            "default": "",
+            "title": "Holder State",
+            "type": "string"
+          },
+          "holder_zip": {
+            "default": "",
+            "title": "Holder Zip",
+            "type": "string"
+          },
+          "holders": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Holders",
+            "type": "array"
+          },
+          "insured_address": {
+            "default": "",
+            "title": "Insured Address",
+            "type": "string"
+          },
+          "insured_city": {
+            "default": "",
+            "title": "Insured City",
+            "type": "string"
+          },
+          "insured_name": {
+            "default": "",
+            "title": "Insured Name",
+            "type": "string"
+          },
+          "insured_state_code": {
+            "default": "",
+            "title": "Insured State Code",
+            "type": "string"
+          },
+          "insured_zip": {
+            "default": "",
+            "title": "Insured Zip",
+            "type": "string"
+          },
+          "mode": {
+            "default": "single",
+            "title": "Mode",
+            "type": "string"
+          },
+          "naic_number": {
+            "default": "",
+            "title": "Naic Number",
+            "type": "string"
+          },
+          "policy_id": {
+            "title": "Policy Id",
+            "type": "integer"
+          },
+          "vehicle_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Vehicle Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "policy_id"
+        ],
+        "title": "CoiDeliveryRequest",
+        "type": "object"
+      },
       "CoiDriverItem": {
         "additionalProperties": false,
         "properties": {
@@ -865,6 +1052,42 @@
         "title": "CoiDriverItem",
         "type": "object"
       },
+      "CoiGenerateData": {
+        "additionalProperties": false,
+        "properties": {
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CoiJobData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "validation": {
+            "$ref": "#/components/schemas/CoiValidationData"
+          }
+        },
+        "required": [
+          "validation"
+        ],
+        "title": "CoiGenerateData",
+        "type": "object"
+      },
+      "CoiGenerateResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CoiGenerateData"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "CoiGenerateResponse",
+        "type": "object"
+      },
       "CoiGlCustomFieldData": {
         "additionalProperties": false,
         "properties": {
@@ -887,6 +1110,166 @@
           "value"
         ],
         "title": "CoiGlCustomFieldData",
+        "type": "object"
+      },
+      "CoiGmailActionResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CoiJobGmailData"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "CoiGmailActionResponse",
+        "type": "object"
+      },
+      "CoiGmailBatchRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "batch_uuid": {
+            "title": "Batch Uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "batch_uuid"
+        ],
+        "title": "CoiGmailBatchRequest",
+        "type": "object"
+      },
+      "CoiGmailDraftRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_blank_recipient": {
+            "default": false,
+            "title": "Allow Blank Recipient",
+            "type": "boolean"
+          },
+          "ignored_uuid": {
+            "default": "",
+            "title": "Ignored Uuid",
+            "type": "string"
+          },
+          "recipient": {
+            "default": "",
+            "title": "Recipient",
+            "type": "string"
+          }
+        },
+        "title": "CoiGmailDraftRequest",
+        "type": "object"
+      },
+      "CoiGmailDraftRowData": {
+        "additionalProperties": false,
+        "properties": {
+          "can_reconcile": {
+            "default": false,
+            "title": "Can Reconcile",
+            "type": "boolean"
+          },
+          "can_retry": {
+            "default": false,
+            "title": "Can Retry",
+            "type": "boolean"
+          },
+          "error_message": {
+            "default": "",
+            "title": "Error Message",
+            "type": "string"
+          },
+          "holder_name": {
+            "title": "Holder Name",
+            "type": "string"
+          },
+          "operation_uuid": {
+            "title": "Operation Uuid",
+            "type": "string"
+          },
+          "provider_url": {
+            "default": "",
+            "title": "Provider Url",
+            "type": "string"
+          },
+          "recipient_display": {
+            "title": "Recipient Display",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "status_label": {
+            "title": "Status Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operation_uuid",
+          "holder_name",
+          "recipient_display",
+          "status",
+          "status_label"
+        ],
+        "title": "CoiGmailDraftRowData",
+        "type": "object"
+      },
+      "CoiGmailPrepareData": {
+        "additionalProperties": false,
+        "properties": {
+          "batch_uuid": {
+            "title": "Batch Uuid",
+            "type": "string"
+          },
+          "gmail": {
+            "$ref": "#/components/schemas/CoiJobGmailData"
+          },
+          "prepared_count": {
+            "title": "Prepared Count",
+            "type": "integer"
+          },
+          "skipped": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Skipped",
+            "type": "array"
+          }
+        },
+        "required": [
+          "batch_uuid",
+          "prepared_count",
+          "gmail"
+        ],
+        "title": "CoiGmailPrepareData",
+        "type": "object"
+      },
+      "CoiGmailPrepareResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CoiGmailPrepareData"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "CoiGmailPrepareResponse",
+        "type": "object"
+      },
+      "CoiGmailReconcileRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "operation_uuid": {
+            "title": "Operation Uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operation_uuid"
+        ],
+        "title": "CoiGmailReconcileRequest",
         "type": "object"
       },
       "CoiHolderOptionData": {
@@ -974,6 +1357,277 @@
           "data"
         ],
         "title": "CoiHolderSearchResponse",
+        "type": "object"
+      },
+      "CoiJobData": {
+        "additionalProperties": false,
+        "properties": {
+          "artifact_ready": {
+            "default": false,
+            "title": "Artifact Ready",
+            "type": "boolean"
+          },
+          "byte_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Byte Count"
+          },
+          "coi_type": {
+            "default": "",
+            "title": "Coi Type",
+            "type": "string"
+          },
+          "content_type": {
+            "default": "application/pdf",
+            "title": "Content Type",
+            "type": "string"
+          },
+          "correlation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correlation Id"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "download_href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Download Href"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "failed_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed Count"
+          },
+          "filename": {
+            "default": "",
+            "title": "Filename",
+            "type": "string"
+          },
+          "generated_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generated Count"
+          },
+          "gmail": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CoiJobGmailData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "holder_name": {
+            "default": "",
+            "title": "Holder Name",
+            "type": "string"
+          },
+          "holder_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Holder Names",
+            "type": "array"
+          },
+          "insured_name": {
+            "default": "",
+            "title": "Insured Name",
+            "type": "string"
+          },
+          "is_bulk": {
+            "default": false,
+            "title": "Is Bulk",
+            "type": "boolean"
+          },
+          "job_type": {
+            "default": "coi.generate_pdf",
+            "title": "Job Type",
+            "type": "string"
+          },
+          "job_uuid": {
+            "title": "Job Uuid",
+            "type": "string"
+          },
+          "policy_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Id"
+          },
+          "policy_number": {
+            "default": "",
+            "title": "Policy Number",
+            "type": "string"
+          },
+          "preview_href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview Href"
+          },
+          "previewable": {
+            "default": false,
+            "title": "Previewable",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "job_uuid",
+          "status"
+        ],
+        "title": "CoiJobData",
+        "type": "object"
+      },
+      "CoiJobGmailData": {
+        "additionalProperties": false,
+        "properties": {
+          "bulk": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CoiBulkGmailData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "connected": {
+            "default": false,
+            "title": "Connected",
+            "type": "boolean"
+          },
+          "disabled_reason": {
+            "default": "",
+            "title": "Disabled Reason",
+            "type": "string"
+          },
+          "error": {
+            "default": "",
+            "title": "Error",
+            "type": "string"
+          },
+          "is_bulk": {
+            "default": false,
+            "title": "Is Bulk",
+            "type": "boolean"
+          },
+          "job_uuid": {
+            "title": "Job Uuid",
+            "type": "string"
+          },
+          "show_panel": {
+            "default": false,
+            "title": "Show Panel",
+            "type": "boolean"
+          },
+          "single": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CoiSingleGmailData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status_label": {
+            "default": "",
+            "title": "Status Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_uuid"
+        ],
+        "title": "CoiJobGmailData",
+        "type": "object"
+      },
+      "CoiJobResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CoiJobData"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "CoiJobResponse",
         "type": "object"
       },
       "CoiOption": {
@@ -1230,6 +1884,169 @@
           "status"
         ],
         "title": "CoiPolicySearchItem",
+        "type": "object"
+      },
+      "CoiPreviewArtifactData": {
+        "additionalProperties": false,
+        "properties": {
+          "artifact_href": {
+            "title": "Artifact Href",
+            "type": "string"
+          },
+          "artifact_uuid": {
+            "title": "Artifact Uuid",
+            "type": "string"
+          },
+          "byte_count": {
+            "title": "Byte Count",
+            "type": "integer"
+          },
+          "content_type": {
+            "default": "application/pdf",
+            "title": "Content Type",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "job_uuid": {
+            "title": "Job Uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_uuid",
+          "artifact_uuid",
+          "filename",
+          "byte_count",
+          "artifact_href"
+        ],
+        "title": "CoiPreviewArtifactData",
+        "type": "object"
+      },
+      "CoiPreviewData": {
+        "additionalProperties": false,
+        "properties": {
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CoiPreviewArtifactData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "validation": {
+            "$ref": "#/components/schemas/CoiValidationData"
+          }
+        },
+        "required": [
+          "validation"
+        ],
+        "title": "CoiPreviewData",
+        "type": "object"
+      },
+      "CoiPreviewResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CoiPreviewData"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "CoiPreviewResponse",
+        "type": "object"
+      },
+      "CoiSingleGmailData": {
+        "additionalProperties": false,
+        "properties": {
+          "create_button_label": {
+            "default": "Create Gmail draft",
+            "title": "Create Button Label",
+            "type": "string"
+          },
+          "current": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CoiGmailDraftRowData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "default_body": {
+            "default": "",
+            "title": "Default Body",
+            "type": "string"
+          },
+          "default_recipient": {
+            "default": "",
+            "title": "Default Recipient",
+            "type": "string"
+          },
+          "default_subject": {
+            "default": "",
+            "title": "Default Subject",
+            "type": "string"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/CoiGmailDraftRowData"
+            },
+            "title": "History",
+            "type": "array"
+          },
+          "holder_name": {
+            "title": "Holder Name",
+            "type": "string"
+          },
+          "job_uuid": {
+            "title": "Job Uuid",
+            "type": "string"
+          },
+          "show_create_another_form": {
+            "default": false,
+            "title": "Show Create Another Form",
+            "type": "boolean"
+          },
+          "show_create_form": {
+            "default": true,
+            "title": "Show Create Form",
+            "type": "boolean"
+          },
+          "show_recipient_field": {
+            "default": true,
+            "title": "Show Recipient Field",
+            "type": "boolean"
+          },
+          "show_reconcile_form": {
+            "default": false,
+            "title": "Show Reconcile Form",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "job_uuid",
+          "holder_name"
+        ],
+        "title": "CoiSingleGmailData",
         "type": "object"
       },
       "CoiValidateRequest": {
@@ -8078,6 +8895,128 @@
         ]
       }
     },
+    "/api/v1/coi/generate": {
+      "post": {
+        "operationId": "generate_coi_api_v1_coi_generate_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CoiDeliveryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoiGenerateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Generate Coi",
+        "tags": [
+          "api-v1-coi"
+        ]
+      }
+    },
     "/api/v1/coi/holders": {
       "post": {
         "operationId": "add_coi_holder_api_v1_coi_holders_post",
@@ -8316,6 +9255,1180 @@
           }
         },
         "summary": "Search Coi Holders",
+        "tags": [
+          "api-v1-coi"
+        ]
+      }
+    },
+    "/api/v1/coi/jobs/{job_uuid}": {
+      "get": {
+        "operationId": "get_coi_job_api_v1_coi_jobs__job_uuid__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_uuid",
+            "required": true,
+            "schema": {
+              "title": "Job Uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "batch_uuid",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Batch Uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoiJobResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Get Coi Job",
+        "tags": [
+          "api-v1-coi"
+        ]
+      }
+    },
+    "/api/v1/coi/jobs/{job_uuid}/artifact": {
+      "get": {
+        "operationId": "download_coi_job_artifact_api_v1_coi_jobs__job_uuid__artifact_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_uuid",
+            "required": true,
+            "schema": {
+              "title": "Job Uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Download Coi Job Artifact",
+        "tags": [
+          "api-v1-coi"
+        ]
+      }
+    },
+    "/api/v1/coi/jobs/{job_uuid}/gmail-draft": {
+      "post": {
+        "operationId": "create_coi_gmail_draft_api_v1_coi_jobs__job_uuid__gmail_draft_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_uuid",
+            "required": true,
+            "schema": {
+              "title": "Job Uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CoiGmailDraftRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoiGmailActionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Create Coi Gmail Draft",
+        "tags": [
+          "api-v1-coi"
+        ]
+      }
+    },
+    "/api/v1/coi/jobs/{job_uuid}/gmail-draft/reconcile": {
+      "post": {
+        "operationId": "reconcile_coi_gmail_draft_api_v1_coi_jobs__job_uuid__gmail_draft_reconcile_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_uuid",
+            "required": true,
+            "schema": {
+              "title": "Job Uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CoiGmailReconcileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoiGmailActionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Reconcile Coi Gmail Draft",
+        "tags": [
+          "api-v1-coi"
+        ]
+      }
+    },
+    "/api/v1/coi/jobs/{job_uuid}/gmail-drafts/confirm": {
+      "post": {
+        "operationId": "confirm_coi_gmail_drafts_api_v1_coi_jobs__job_uuid__gmail_drafts_confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_uuid",
+            "required": true,
+            "schema": {
+              "title": "Job Uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CoiGmailBatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoiGmailActionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Confirm Coi Gmail Drafts",
+        "tags": [
+          "api-v1-coi"
+        ]
+      }
+    },
+    "/api/v1/coi/jobs/{job_uuid}/gmail-drafts/discard": {
+      "post": {
+        "operationId": "discard_coi_gmail_drafts_api_v1_coi_jobs__job_uuid__gmail_drafts_discard_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_uuid",
+            "required": true,
+            "schema": {
+              "title": "Job Uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CoiGmailBatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoiGmailActionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Discard Coi Gmail Drafts",
+        "tags": [
+          "api-v1-coi"
+        ]
+      }
+    },
+    "/api/v1/coi/jobs/{job_uuid}/gmail-drafts/prepare": {
+      "post": {
+        "operationId": "prepare_coi_gmail_drafts_api_v1_coi_jobs__job_uuid__gmail_drafts_prepare_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_uuid",
+            "required": true,
+            "schema": {
+              "title": "Job Uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoiGmailPrepareResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Prepare Coi Gmail Drafts",
+        "tags": [
+          "api-v1-coi"
+        ]
+      }
+    },
+    "/api/v1/coi/jobs/{job_uuid}/preview": {
+      "get": {
+        "operationId": "preview_coi_job_artifact_api_v1_coi_jobs__job_uuid__preview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_uuid",
+            "required": true,
+            "schema": {
+              "title": "Job Uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Preview Coi Job Artifact",
+        "tags": [
+          "api-v1-coi"
+        ]
+      }
+    },
+    "/api/v1/coi/preview": {
+      "post": {
+        "operationId": "preview_coi_api_v1_coi_preview_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CoiDeliveryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoiPreviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Preview Coi",
+        "tags": [
+          "api-v1-coi"
+        ]
+      }
+    },
+    "/api/v1/coi/preview/{job_uuid}/artifact": {
+      "get": {
+        "operationId": "get_coi_preview_artifact_api_v1_coi_preview__job_uuid__artifact_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_uuid",
+            "required": true,
+            "schema": {
+              "title": "Job Uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Get Coi Preview Artifact",
         "tags": [
           "api-v1-coi"
         ]

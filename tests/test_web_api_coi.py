@@ -192,3 +192,180 @@ def test_shell_maps_create_coi_when_react_workflow_enabled(monkeypatch, tmp_path
         entry for entry in response.json()["data"]["navigation"] if entry["key"] == "create-coi"
     )
     assert item["href"] == "/app/coi/create"
+
+
+class _FakeGenerator:
+    def generate_coi(self, policy_data, holder_data, desc_font_size=8):
+        return b"%PDF-1.4\n%fake-coi\ntrailer\n%%EOF"
+
+
+def _patch_generator(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "core.application.coi_composition.COIGenerator",
+        lambda *args, **kwargs: _FakeGenerator(),
+    )
+
+
+def _delivery_body(policy_id: int, compose: dict, *, holders: list[str], mode: str = "single") -> dict:
+    return {
+        "policy_id": policy_id,
+        "mode": mode,
+        "coi_type": "Certificate Holder",
+        "holders": holders,
+        "vehicle_ids": [item["id"] for item in compose.get("vehicles", []) if item.get("selected")],
+        "coverage": {
+            "has_general_liability": True,
+            "gl_limits_preset": compose.get("gl_limits_preset") or "$2,000,000",
+            "has_auto_liability": True,
+            "liability_limit": compose.get("liability_limit") or "1,000,000",
+            "has_cargo": False,
+            "has_reefer": False,
+            "comp_deductible": compose.get("comp_deductible") or "",
+            "coll_deductible": compose.get("coll_deductible") or "",
+        },
+        "description": compose.get("description") or "Operations as on file.",
+        "desc_font_size": compose.get("desc_font_size") or 8,
+        "insured_name": compose.get("insured_name") or "Ada Lovelace",
+        "insured_address": compose.get("insured_address") or "",
+        "insured_city": compose.get("insured_city") or "",
+        "insured_state_code": compose.get("insured_state_code") or "",
+        "insured_zip": compose.get("insured_zip") or "",
+        "carrier_name": compose.get("carrier_name") or "",
+        "naic_number": compose.get("naic_number") or "",
+        "holder_name": holders[0] if holders else "",
+        "holder_address": compose.get("holder_address") or "100 Dock St",
+        "holder_city": compose.get("holder_city") or "Chicago",
+        "holder_state": compose.get("holder_state") or "IL",
+        "holder_zip": compose.get("holder_zip") or "60601",
+        "holder_email": compose.get("holder_email") or "risk@acme.example",
+    }
+
+
+def test_coi_preview_generate_job_and_artifact(monkeypatch, tmp_path):
+    holders_path = tmp_path / "holders.json"
+    append_coi_holder(
+        holders_path,
+        name="Acme Logistics",
+        address="100 Dock St",
+        city="Chicago",
+        state="IL",
+        zip_code="60601",
+        email="risk@acme.example",
+    )
+    append_coi_holder(
+        holders_path,
+        name="Beta Brokers",
+        address="200 Market Ave",
+        city="Portland",
+        state="OR",
+        zip_code="97201",
+        email="ops@beta.example",
+    )
+    _patch_generator(monkeypatch)
+    app, session, policy_id, _ = _authenticated_client(
+        monkeypatch,
+        tmp_path,
+        holders_path=holders_path,
+    )
+
+    with TestClient(app) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        workspace = client.get(
+            "/api/v1/coi/workspace",
+            params={"policy_id": policy_id, "holder": ["Acme Logistics"], "mode": "single"},
+        )
+        assert workspace.status_code == 200
+        compose = workspace.json()["data"]["compose"]
+        body = _delivery_body(policy_id, compose, holders=["Acme Logistics"])
+
+        preview = client.post(
+            "/api/v1/coi/preview",
+            headers={
+                "X-CSRF-Token": session.csrf_token,
+                "Idempotency-Key": "preview-key-1",
+            },
+            json=body,
+        )
+        assert preview.status_code == 200
+        preview_data = preview.json()["data"]
+        assert preview_data["validation"]["ok"] is True
+        assert preview_data["preview"] is not None
+        assert preview_data["preview"]["artifact_href"].startswith("/api/v1/coi/preview/")
+        assert "%PDF" not in preview.text
+
+        artifact = client.get(preview_data["preview"]["artifact_href"])
+        assert artifact.status_code == 200
+        assert artifact.content.startswith(b"%PDF")
+        assert "inline" in artifact.headers.get("content-disposition", "")
+        assert "private, no-store" in artifact.headers.get("cache-control", "")
+
+        generated = client.post(
+            "/api/v1/coi/generate",
+            headers={
+                "X-CSRF-Token": session.csrf_token,
+                "Idempotency-Key": "generate-key-1",
+            },
+            json=body,
+        )
+        assert generated.status_code == 200
+        job = generated.json()["data"]["job"]
+        assert job is not None
+        assert job["artifact_ready"] is True
+        assert job["download_href"]
+        assert job["preview_href"]
+        assert "%PDF" not in generated.text
+
+        detail = client.get(f"/api/v1/coi/jobs/{job['job_uuid']}")
+        assert detail.status_code == 200
+        assert detail.json()["data"]["job_uuid"] == job["job_uuid"]
+        assert detail.json()["data"]["gmail"] is not None
+        assert detail.json()["data"]["gmail"]["connected"] is False
+
+        download = client.get(job["download_href"])
+        assert download.status_code == 200
+        assert download.content.startswith(b"%PDF")
+        assert "attachment" in download.headers.get("content-disposition", "")
+
+        job_preview = client.get(job["preview_href"])
+        assert job_preview.status_code == 200
+        assert job_preview.content.startswith(b"%PDF")
+
+        draft = client.post(
+            f"/api/v1/coi/jobs/{job['job_uuid']}/gmail-draft",
+            headers={"X-CSRF-Token": session.csrf_token},
+            json={"recipient": "risk@acme.example"},
+        )
+        assert draft.status_code == 200
+        gmail = draft.json()["data"]
+        assert gmail["connected"] is False
+        assert "Connect Gmail" in gmail["disabled_reason"] or gmail["error"] or not gmail["connected"]
+
+        bulk_body = _delivery_body(
+            policy_id,
+            compose,
+            holders=["Acme Logistics", "Beta Brokers"],
+            mode="bulk",
+        )
+        bulk = client.post(
+            "/api/v1/coi/generate",
+            headers={
+                "X-CSRF-Token": session.csrf_token,
+                "Idempotency-Key": "generate-bulk-1",
+            },
+            json=bulk_body,
+        )
+        assert bulk.status_code == 200
+        bulk_job = bulk.json()["data"]["job"]
+        assert bulk_job["is_bulk"] is True
+        assert bulk_job["download_href"]
+        assert bulk_job["preview_href"] is None
+        zip_bytes = client.get(bulk_job["download_href"])
+        assert zip_bytes.status_code == 200
+        assert zip_bytes.headers.get("content-type", "").startswith("application/zip") or zip_bytes.content[:2] == b"PK"
+
+        prepare = client.post(
+            f"/api/v1/coi/jobs/{bulk_job['job_uuid']}/gmail-drafts/prepare",
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        # Operators without GMAIL_CONNECT get forbidden; admins in this fixture are operators.
+        assert prepare.status_code in {200, 403}

@@ -4,7 +4,10 @@ import { useSearchParams } from "react-router";
 
 import {
   ApiError,
+  generateCoiCertificate,
+  getCoiJob,
   getCoiWorkspace,
+  previewCoiCertificate,
   refreshCoiCompose,
   searchCoiHolders,
   validateCoiCompose,
@@ -13,11 +16,16 @@ import type {
   CoiComposeCoverageInput,
   CoiComposeData,
   CoiComposeRefreshRequest,
+  CoiDeliveryRequest,
+  CoiJobData,
+  CoiJobGmailData,
+  CoiPreviewArtifactData,
   CoiValidationData,
   CoiWorkspaceData,
 } from "../../api/schema.generated";
 import { redirectToSignIn } from "../../app/auth";
 import { RouteState } from "../../app/RouteState";
+import { CreateCoiDeliveryPanel } from "./CreateCoiDeliveryPanel";
 
 function holdersFromParams(params: URLSearchParams): string[] {
   return params.getAll("holder").map((value) => value.trim()).filter(Boolean);
@@ -86,6 +94,37 @@ function refreshPayload(
   };
 }
 
+function deliveryPayload(
+  workspace: CoiWorkspaceData,
+  compose: CoiComposeData,
+  coiType: string,
+): CoiDeliveryRequest {
+  const base = refreshPayload(workspace, compose, { coi_type: coiType });
+  return {
+    policy_id: base.policy_id,
+    mode: base.mode,
+    coi_type: base.coi_type,
+    holders: base.holders,
+    vehicle_ids: base.vehicle_ids,
+    coverage: base.coverage,
+    description: base.description,
+    desc_font_size: base.desc_font_size ?? 8,
+    insured_name: base.insured_name,
+    insured_address: base.insured_address,
+    insured_city: base.insured_city,
+    insured_state_code: base.insured_state_code,
+    insured_zip: base.insured_zip,
+    carrier_name: base.carrier_name,
+    naic_number: base.naic_number,
+    holder_name: base.holder_name,
+    holder_address: base.holder_address,
+    holder_city: base.holder_city,
+    holder_state: base.holder_state,
+    holder_zip: base.holder_zip,
+    holder_email: base.holder_email,
+  };
+}
+
 export function CreateCoiPage() {
   const queryClient = useQueryClient();
   const redirected = useRef(false);
@@ -96,11 +135,17 @@ export function CreateCoiPage() {
   const [dirty, setDirty] = useState(false);
   const [validation, setValidation] = useState<CoiValidationData | null>(null);
   const [message, setMessage] = useState("");
+  const [preview, setPreview] = useState<CoiPreviewArtifactData | null>(null);
+  const [previewValidation, setPreviewValidation] = useState<CoiValidationData | null>(null);
+  const [generatedJob, setGeneratedJob] = useState<CoiJobData | null>(null);
+  const [generateError, setGenerateError] = useState("");
 
   const policyIdParam = searchParams.get("policy_id");
   const policyId = policyIdParam ? Number(policyIdParam) : null;
   const mode = searchParams.get("mode") === "bulk" ? "bulk" : "single";
   const holders = useMemo(() => holdersFromParams(searchParams), [searchParams]);
+  const jobUuid = (searchParams.get("job") || "").trim();
+  const batchUuid = (searchParams.get("batch") || "").trim();
   const workspaceKey = `${policyId ?? "none"}|${mode}|${holders.join("|")}|${searchParams.get("query") ?? ""}`;
 
   const workspaceQuery = useQuery({
@@ -170,9 +215,78 @@ export function CreateCoiPage() {
     },
     onSuccess: (response) => {
       setValidation(response.data);
-      setMessage(response.data.ok ? "Composition is ready for generation in a later delivery step." : "Fix the blocking validation errors before generating.");
+      setMessage(
+        response.data.ok
+          ? "Composition looks valid. Preview updates automatically; generate when ready."
+          : "Fix the blocking validation errors before generating.",
+      );
     },
   });
+
+  const jobQuery = useQuery({
+    queryKey: ["coi", "job", jobUuid, batchUuid],
+    queryFn: ({ signal }) => getCoiJob(jobUuid, { batchUuid: batchUuid || undefined }, signal),
+    enabled: Boolean(jobUuid),
+  });
+
+  const job =
+    (jobUuid && jobQuery.data?.data) ||
+    (generatedJob && (!jobUuid || generatedJob.job_uuid === jobUuid) ? generatedJob : null);
+
+  const previewMutation = useMutation({
+    mutationFn: () => {
+      if (!workspace?.selected_policy_id || !compose || !(workspace.selected_holder_names ?? []).length) {
+        throw new Error("Select a policy and holder before previewing.");
+      }
+      return previewCoiCertificate(deliveryPayload(workspace, compose, coiType), crypto.randomUUID());
+    },
+    onSuccess: (response) => {
+      setPreviewValidation(response.data.validation);
+      if (response.data.preview) {
+        setPreview(response.data.preview);
+      }
+    },
+  });
+
+  const generateMutation = useMutation({
+    mutationFn: () => {
+      if (!workspace?.selected_policy_id || !compose) {
+        throw new Error("Select a policy and holder before generating.");
+      }
+      return generateCoiCertificate(deliveryPayload(workspace, compose, coiType), crypto.randomUUID());
+    },
+    onSuccess: (response) => {
+      setGenerateError("");
+      setValidation(response.data.validation);
+      const nextJob = response.data.job;
+      if (!nextJob) return;
+      setGeneratedJob(nextJob);
+      setMessage(nextJob.is_bulk ? "Certificate package generated." : "Certificate generated.");
+      setSearchParams((current) => {
+        const next = new URLSearchParams(current);
+        next.set("job", nextJob.job_uuid);
+        next.delete("batch");
+        return next;
+      }, { replace: true });
+    },
+    onError: (error) => {
+      const text = error instanceof ApiError ? error.message : "Generation failed.";
+      setGenerateError(text);
+      setMessage(text);
+    },
+  });
+
+  useEffect(() => {
+    if (!workspace?.selected_policy_id || !compose || !(workspace.selected_holder_names ?? []).length) {
+      return;
+    }
+    const handle = window.setTimeout(() => {
+      previewMutation.mutate();
+    }, 650);
+    return () => window.clearTimeout(handle);
+    // Intentionally keyed on compose snapshot + holders/mode, not the mutation object.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspace?.selected_policy_id, workspaceKey, compose, coiType, mode]);
 
   const authenticationError =
     workspaceQuery.error instanceof ApiError && workspaceQuery.error.status === 401
@@ -306,7 +420,7 @@ export function CreateCoiPage() {
       <header className="create-coi-header">
         <div>
           <h1>Create COI</h1>
-          <p>Compose certificate details. PDF preview and Gmail delivery arrive in the next milestone.</p>
+          <p>Compose certificate details, preview the PDF, generate downloads, and prepare Gmail drafts.</p>
         </div>
         <div className="create-coi-mode" role="group" aria-label="Certificate mode">
           {(workspace.mode_options ?? []).map((option) => (
@@ -577,14 +691,41 @@ export function CreateCoiPage() {
                 ) : null}
               </div>
             ) : null}
-            <p className="create-coi-help">
-              Generation, PDF preview, downloads, and Gmail drafts ship in the delivery milestone. Classic Jinja Create COI remains at{" "}
-              <a href="/coi/create">/coi/create</a>.
-            </p>
             <button type="button" onClick={() => void queryClient.invalidateQueries({ queryKey: ["coi"] })}>
               Refresh workspace
             </button>
           </section>
+
+          <CreateCoiDeliveryPanel
+            preview={preview}
+            previewValidation={previewValidation}
+            previewPending={previewMutation.isPending}
+            job={job}
+            generatePending={generateMutation.isPending}
+            generateError={generateError}
+            onGenerate={() => generateMutation.mutate()}
+            onJobGmail={(gmail: CoiJobGmailData) => {
+              setGeneratedJob((current) => {
+                const base = current ?? job;
+                return base ? { ...base, gmail } : current;
+              });
+              if (jobUuid) {
+                queryClient.setQueryData(
+                  ["coi", "job", jobUuid, batchUuid],
+                  (previous: { data: CoiJobData } | undefined) =>
+                    previous ? { data: { ...previous.data, gmail } } : previous,
+                );
+              }
+            }}
+            onBatchUuid={(nextBatch) => {
+              setSearchParams((current) => {
+                const next = new URLSearchParams(current);
+                if (nextBatch) next.set("batch", nextBatch);
+                else next.delete("batch");
+                return next;
+              }, { replace: true });
+            }}
+          />
         </>
       ) : null}
     </div>

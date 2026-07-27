@@ -1,13 +1,13 @@
-"""Typed Create COI compose API for React clients (no PDF generation or Gmail)."""
+"""Typed Create COI compose and delivery API for React clients."""
 
 from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
-from core.application.authorization import Capability
-from core.application.coi_composition import MAX_BULK_HOLDERS
+from core.application.authorization import Capability, require_capability
+from core.application.coi_composition import COI_GENERATE_BULK_ZIP_JOB_TYPE, MAX_BULK_HOLDERS
 from core.application.coi_coverage_overrides import (
     GL_LIMITS_DEFAULT,
     WEB_GL_LIMITS_OPTIONS,
@@ -21,27 +21,54 @@ from core.application.dto.coi import (
     COI_MODES,
     COI_TYPES,
     CoiComposeDefaults,
+    CoiCompositionJobRead,
     CoiHolderOption,
     CoiPageRead,
     CoiPolicyContext,
+    CoiPreviewRead,
 )
-from core.application.errors import ApplicationValidationError, FieldError, ResourceNotFoundError
+from core.application.errors import (
+    ApplicationValidationError,
+    ConflictError,
+    FieldError,
+    ResourceNotFoundError,
+)
+from core.application.job_operations import JobIdempotencyConflictError
+from core.gmail_credentials import GmailAuthorizationRequired, GmailCredentialError
 from web.api.v1.schemas.coi import (
     CoiAddHolderRequest,
     CoiAddHolderResponse,
+    CoiBulkGmailData,
     CoiComposeCoverageInput,
     CoiComposeData,
     CoiComposeRefreshData,
     CoiComposeRefreshRequest,
     CoiComposeRefreshResponse,
+    CoiDeliveryRequest,
     CoiDriverItem,
+    CoiGenerateData,
+    CoiGenerateResponse,
     CoiGlCustomFieldData,
+    CoiGmailActionResponse,
+    CoiGmailBatchRequest,
+    CoiGmailDraftRequest,
+    CoiGmailDraftRowData,
+    CoiGmailPrepareData,
+    CoiGmailPrepareResponse,
+    CoiGmailReconcileRequest,
     CoiHolderOptionData,
     CoiHolderSearchData,
     CoiHolderSearchResponse,
+    CoiJobData,
+    CoiJobGmailData,
+    CoiJobResponse,
     CoiOption,
     CoiPolicyContextData,
     CoiPolicySearchItem,
+    CoiPreviewArtifactData,
+    CoiPreviewData,
+    CoiPreviewResponse,
+    CoiSingleGmailData,
     CoiValidateRequest,
     CoiValidationData,
     CoiValidationResponse,
@@ -49,6 +76,8 @@ from web.api.v1.schemas.coi import (
     CoiWorkspaceData,
     CoiWorkspaceResponse,
 )
+from web.presenters.coi import present_coi_job_gmail
+from web.presenters.gmail import load_gmail_status
 from web.security.authorization import require_http_capability
 
 router = APIRouter(prefix="/coi", tags=["api-v1-coi"])
@@ -238,7 +267,9 @@ def _workspace_data(page: CoiPageRead, *, coi_type: str) -> CoiWorkspaceData:
     )
 
 
-def _insured_overrides(body: CoiComposeRefreshRequest | CoiValidateRequest) -> dict[str, str]:
+def _insured_overrides(
+    body: CoiComposeRefreshRequest | CoiValidateRequest | CoiDeliveryRequest,
+) -> dict[str, str]:
     raw = {
         "insured_name": body.insured_name,
         "insured_address": body.insured_address,
@@ -251,7 +282,9 @@ def _insured_overrides(body: CoiComposeRefreshRequest | CoiValidateRequest) -> d
     return {key: value.strip() for key, value in raw.items() if value.strip()}
 
 
-def _holder_overrides(body: CoiComposeRefreshRequest | CoiValidateRequest) -> dict[str, str]:
+def _holder_overrides(
+    body: CoiComposeRefreshRequest | CoiValidateRequest | CoiDeliveryRequest,
+) -> dict[str, str]:
     raw = {
         "name": body.holder_name,
         "address": body.holder_address,
@@ -261,6 +294,254 @@ def _holder_overrides(body: CoiComposeRefreshRequest | CoiValidateRequest) -> di
         "email": body.holder_email,
     }
     return {key: value.strip() for key, value in raw.items() if value.strip()}
+
+
+def _require_idempotency_key(raw: str) -> str:
+    key = (raw or "").strip()
+    if not key:
+        raise ApplicationValidationError(
+            "A valid idempotency key is required.",
+            field_errors=(FieldError("Idempotency-Key", "Required."),),
+        )
+    return key
+
+
+def _font_size(raw: int) -> int:
+    return raw if raw in COI_DESC_FONT_SIZES else COI_DESC_FONT_DEFAULT
+
+
+def _preview_artifact(preview: CoiPreviewRead) -> CoiPreviewArtifactData:
+    return CoiPreviewArtifactData(
+        job_uuid=preview.job_uuid,
+        artifact_uuid=preview.artifact_uuid,
+        filename=preview.filename,
+        byte_count=preview.byte_count,
+        content_type=preview.content_type,
+        expires_at=preview.expires_at,
+        artifact_href=f"/api/v1/coi/preview/{preview.job_uuid}/artifact",
+    )
+
+
+def _job_hrefs(detail: CoiCompositionJobRead) -> tuple[str | None, str | None]:
+    if not detail.artifact_ready:
+        return None, None
+    download = f"/api/v1/coi/jobs/{detail.job_uuid}/artifact"
+    preview = (
+        f"/api/v1/coi/jobs/{detail.job_uuid}/preview" if detail.previewable else None
+    )
+    return download, preview
+
+
+def _serialize_job(
+    detail: CoiCompositionJobRead,
+    *,
+    gmail: CoiJobGmailData | None = None,
+) -> CoiJobData:
+    download_href, preview_href = _job_hrefs(detail)
+    return CoiJobData(
+        job_uuid=detail.job_uuid,
+        status=detail.status,
+        policy_id=detail.policy_id,
+        policy_number=detail.policy_number,
+        insured_name=detail.insured_name,
+        holder_name=detail.holder_name,
+        holder_names=list(detail.holder_names),
+        coi_type=detail.coi_type,
+        filename=detail.filename,
+        warnings=list(detail.warnings),
+        byte_count=detail.byte_count,
+        expires_at=detail.expires_at,
+        correlation_id=detail.correlation_id,
+        artifact_ready=detail.artifact_ready,
+        job_type=detail.job_type,
+        content_type=detail.content_type,
+        generated_count=detail.generated_count,
+        failed_count=detail.failed_count,
+        previewable=detail.previewable,
+        created_at=detail.created_at,
+        is_bulk=detail.job_type == COI_GENERATE_BULK_ZIP_JOB_TYPE,
+        download_href=download_href,
+        preview_href=preview_href,
+        gmail=gmail,
+    )
+
+
+def _gmail_row(row) -> CoiGmailDraftRowData:
+    return CoiGmailDraftRowData(
+        operation_uuid=row.operation_uuid,
+        holder_name=row.holder_name,
+        recipient_display=row.recipient_display,
+        status=row.status,
+        status_label=row.status_label,
+        error_message=row.error_message,
+        provider_url=row.provider_url,
+        can_retry=row.can_retry,
+        can_reconcile=row.can_reconcile,
+    )
+
+
+def _serialize_gmail_view(view) -> CoiJobGmailData:
+    single = None
+    if view.single is not None:
+        single = CoiSingleGmailData(
+            job_uuid=view.single.job_uuid,
+            holder_name=view.single.holder_name,
+            default_recipient=view.single.default_recipient,
+            default_subject=view.single.default_subject,
+            default_body=view.single.default_body,
+            current=_gmail_row(view.single.current) if view.single.current else None,
+            history=[_gmail_row(item) for item in view.single.history],
+            show_create_form=view.single.show_create_form,
+            show_recipient_field=view.single.show_recipient_field,
+            create_button_label=view.single.create_button_label,
+            show_reconcile_form=view.single.show_reconcile_form,
+            show_create_another_form=view.single.show_create_another_form,
+        )
+    bulk = None
+    if view.bulk is not None:
+        bulk = CoiBulkGmailData(
+            job_uuid=view.bulk.job_uuid,
+            holder_names=list(view.bulk.holder_names),
+            batch_uuid=view.bulk.batch_uuid,
+            prepared=view.bulk.prepared,
+            rows=[_gmail_row(item) for item in view.bulk.rows],
+            skipped_holders=list(view.bulk.skipped_holders),
+            succeeded_count=view.bulk.succeeded_count,
+            failed_count=view.bulk.failed_count,
+            ambiguous_count=view.bulk.ambiguous_count,
+            outstanding_count=view.bulk.outstanding_count,
+            all_done=view.bulk.all_done,
+        )
+    disabled_reason = ""
+    if not view.connected:
+        disabled_reason = "Connect Gmail above to draft an email."
+    elif not view.show_panel:
+        disabled_reason = "Gmail drafts are unavailable for this job yet."
+    return CoiJobGmailData(
+        job_uuid=view.job_uuid,
+        is_bulk=view.is_bulk,
+        connected=view.connected,
+        status_label=view.status_label,
+        error=view.error,
+        single=single,
+        bulk=bulk,
+        show_panel=view.show_panel,
+        disabled_reason=disabled_reason,
+    )
+
+
+def _resolve_gmail_credentials(
+    request: Request,
+    context: RequestContext,
+    session,
+) -> tuple[dict | None, str, str]:
+    settings = request.app.state.web_settings
+    config = settings.gmail_oauth_config
+    if config is None:
+        return None, "", "Gmail is not configured for this deployment."
+    if context.user_id is None:
+        return None, "", "Sign in with Google to connect Gmail."
+    runtime = request.app.state.runtime
+    user = runtime.auth_workflow(session).current_user(context.user_id)
+    if user is None or not user.google_subject:
+        return None, "", "Sign in with Google to connect Gmail."
+    credentials_service = runtime.gmail_credentials(
+        session,
+        oauth_config=config,
+        encryption_key=settings.gmail_token_encryption_key,
+    )
+    try:
+        credentials_info = credentials_service.get_credentials(
+            context.user_id,
+            expected_email=str(user.email),
+            expected_subject=str(user.google_subject),
+        )
+        status = credentials_service.get_status(
+            context.user_id,
+            expected_email=str(user.email),
+            expected_subject=str(user.google_subject),
+        )
+    except (GmailAuthorizationRequired, GmailCredentialError) as exc:
+        return None, "", str(exc)
+    return credentials_info, status.authorized_email or str(user.email), ""
+
+
+def _load_job_gmail(
+    request: Request,
+    context: RequestContext,
+    detail: CoiCompositionJobRead,
+    *,
+    batch_uuid: str = "",
+    error: str = "",
+) -> CoiJobGmailData:
+    runtime = request.app.state.runtime
+    is_bulk = detail.job_type == COI_GENERATE_BULK_ZIP_JOB_TYPE
+    single_state = None
+    bulk_state = None
+    if detail.status == "succeeded" and detail.artifact_ready:
+        try:
+            with runtime.unit_of_work() as uow:
+                service = runtime.coi_gmail_drafts(
+                    uow.session,
+                    actor=context.actor,
+                    actor_user_id=context.user_id,
+                )
+                if is_bulk:
+                    bulk_state = service.bulk_draft_state(detail.job_uuid, batch_uuid)
+                else:
+                    single_state = service.single_draft_state(detail.job_uuid)
+        except (ApplicationValidationError, ResourceNotFoundError):
+            pass
+    gmail_status = load_gmail_status(
+        runtime,
+        request.app.state.web_settings,
+        context,
+    )
+    view = present_coi_job_gmail(
+        job_uuid=detail.job_uuid,
+        gmail_status=gmail_status,
+        is_bulk=is_bulk,
+        single=single_state,
+        bulk=bulk_state,
+        error=error,
+    )
+    return _serialize_gmail_view(view)
+
+
+def _serve_ready_artifact(
+    *,
+    job_uuid: str,
+    request: Request,
+    context: RequestContext,
+    disposition: str,
+) -> Response:
+    with request.app.state.runtime.unit_of_work() as uow:
+        service = request.app.state.runtime.coi_composition(
+            uow.session,
+            actor=context.actor,
+        )
+        content, filename, content_type, artifact_uuid = service.load_ready_artifact_bytes(
+            job_uuid,
+            require_pdf=(disposition == "inline"),
+        )
+        if disposition == "attachment":
+            service.record_download(
+                job_uuid=job_uuid,
+                artifact_uuid=artifact_uuid,
+                byte_count=len(content),
+            )
+            uow.commit()
+    safe_name = filename.replace('"', "")
+    return Response(
+        content=content,
+        media_type=content_type,
+        headers={
+            "Content-Disposition": f'{disposition}; filename="{safe_name}"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Length": str(len(content)),
+        },
+    )
 
 
 @router.get("/workspace", response_model=CoiWorkspaceResponse)
@@ -442,3 +723,389 @@ def validate_coi_compose(
             warnings=list(result.warnings),
         )
     )
+
+
+@router.post("/preview", response_model=CoiPreviewResponse)
+def preview_coi(
+    request: Request,
+    body: CoiDeliveryRequest,
+    idempotency_key: str = Header(alias="Idempotency-Key"),
+    context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
+) -> CoiPreviewResponse:
+    _require_idempotency_key(idempotency_key)
+    cleaned_mode = _normalize_mode(body.mode)
+    holders = normalize_holder_names(*body.holders)
+    preview_holder = holders[0] if holders else (body.holder_name or "").strip()
+    desc = (body.description or "").strip() or None
+    errors: list[str] = []
+    warnings: list[str] = []
+    preview_read: CoiPreviewRead | None = None
+    try:
+        if not preview_holder:
+            raise ApplicationValidationError(
+                "Select a certificate holder to preview a certificate.",
+                field_errors=(FieldError("holder", "Required."),),
+            )
+        with request.app.state.runtime.unit_of_work() as uow:
+            composition = request.app.state.runtime.coi_composition(
+                uow.session,
+                actor=context.actor,
+            )
+            outcome = composition.generate_preview(
+                policy_id=int(body.policy_id),
+                holder_name=preview_holder,
+                coi_type=body.coi_type,
+                desc_font_size=_font_size(body.desc_font_size),
+                coverage=_coverage_input(body.coverage),
+                description=desc,
+                vehicle_ids=body.vehicle_ids,
+                insured_overrides=_insured_overrides(body),
+                holder_overrides=_holder_overrides(body) if cleaned_mode == "single" else None,
+            )
+            uow.commit()
+            errors = list(outcome.validation.errors)
+            warnings = list(outcome.validation.warnings)
+            preview_read = outcome.preview
+            if preview_read is None and errors:
+                preview_read = composition.get_preview(int(body.policy_id))
+    except ApplicationValidationError as exc:
+        messages = [str(exc.detail)]
+        messages.extend(f"{item.field}: {item.message}" for item in exc.field_errors)
+        errors = messages
+    except ResourceNotFoundError as exc:
+        errors = [str(exc.detail)]
+    return CoiPreviewResponse(
+        data=CoiPreviewData(
+            validation=CoiValidationData(
+                ok=not errors,
+                errors=errors,
+                warnings=warnings,
+            ),
+            preview=_preview_artifact(preview_read) if preview_read is not None else None,
+        )
+    )
+
+
+@router.get("/preview/{job_uuid}/artifact")
+def get_coi_preview_artifact(
+    job_uuid: str,
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
+) -> Response:
+    with request.app.state.runtime.unit_of_work() as uow:
+        content, filename, content_type = request.app.state.runtime.coi_composition(
+            uow.session,
+            actor=context.actor,
+        ).load_preview_bytes(job_uuid)
+    safe_name = filename.replace('"', "")
+    return Response(
+        content=content,
+        media_type=content_type,
+        headers={
+            "Content-Disposition": f'inline; filename="{safe_name}"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Length": str(len(content)),
+        },
+    )
+
+
+@router.post("/generate", response_model=CoiGenerateResponse)
+def generate_coi(
+    request: Request,
+    body: CoiDeliveryRequest,
+    idempotency_key: str = Header(alias="Idempotency-Key"),
+    context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
+) -> CoiGenerateResponse:
+    key = _require_idempotency_key(idempotency_key)
+    cleaned_mode = _normalize_mode(body.mode)
+    holders = normalize_holder_names(*body.holders)
+    desc = (body.description or "").strip() or None
+    try:
+        with request.app.state.runtime.unit_of_work() as uow:
+            composition = request.app.state.runtime.coi_composition(
+                uow.session,
+                actor=context.actor,
+            )
+            if cleaned_mode == "bulk":
+                outcome = composition.generate_bulk(
+                    policy_id=int(body.policy_id),
+                    holder_names=holders,
+                    coi_type=body.coi_type,
+                    idempotency_key=key,
+                    desc_font_size=_font_size(body.desc_font_size),
+                    coverage=_coverage_input(body.coverage),
+                    description=desc,
+                    vehicle_ids=body.vehicle_ids,
+                    insured_overrides=_insured_overrides(body),
+                )
+            else:
+                if len(holders) != 1:
+                    raise ApplicationValidationError(
+                        "Select exactly one certificate holder.",
+                        field_errors=(FieldError("holder", "Required."),),
+                    )
+                outcome = composition.generate_single(
+                    policy_id=int(body.policy_id),
+                    holder_name=holders[0],
+                    coi_type=body.coi_type,
+                    idempotency_key=key,
+                    desc_font_size=_font_size(body.desc_font_size),
+                    coverage=_coverage_input(body.coverage),
+                    description=desc,
+                    vehicle_ids=body.vehicle_ids,
+                    insured_overrides=_insured_overrides(body),
+                    holder_overrides=_holder_overrides(body),
+                )
+            uow.commit()
+    except JobIdempotencyConflictError as exc:
+        raise ConflictError(str(exc), error_code="idempotency.conflict") from exc
+
+    validation = CoiValidationData(
+        ok=outcome.job is not None and not outcome.validation.errors,
+        errors=list(outcome.validation.errors),
+        warnings=list(outcome.validation.warnings),
+    )
+    job = _serialize_job(outcome.job) if outcome.job is not None else None
+    if job is None:
+        raise ApplicationValidationError(
+            validation.errors[0] if validation.errors else "Fix the validation errors before generating.",
+            field_errors=tuple(FieldError("compose", message) for message in validation.errors[:5]),
+        )
+    return CoiGenerateResponse(data=CoiGenerateData(validation=validation, job=job))
+
+
+@router.get("/jobs/{job_uuid}", response_model=CoiJobResponse)
+def get_coi_job(
+    job_uuid: str,
+    request: Request,
+    batch_uuid: str = "",
+    context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
+) -> CoiJobResponse:
+    with request.app.state.runtime.unit_of_work() as uow:
+        detail = request.app.state.runtime.coi_composition(
+            uow.session,
+            actor=context.actor,
+        ).job_detail(job_uuid)
+    if detail is None:
+        raise ResourceNotFoundError("COI generation job was not found.")
+    gmail = _load_job_gmail(
+        request,
+        context,
+        detail,
+        batch_uuid=(batch_uuid or "").strip(),
+    )
+    return CoiJobResponse(data=_serialize_job(detail, gmail=gmail))
+
+
+@router.get("/jobs/{job_uuid}/artifact")
+def download_coi_job_artifact(
+    job_uuid: str,
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
+) -> Response:
+    return _serve_ready_artifact(
+        job_uuid=job_uuid,
+        request=request,
+        context=context,
+        disposition="attachment",
+    )
+
+
+@router.get("/jobs/{job_uuid}/preview")
+def preview_coi_job_artifact(
+    job_uuid: str,
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
+) -> Response:
+    return _serve_ready_artifact(
+        job_uuid=job_uuid,
+        request=request,
+        context=context,
+        disposition="inline",
+    )
+
+
+@router.post("/jobs/{job_uuid}/gmail-draft", response_model=CoiGmailActionResponse)
+def create_coi_gmail_draft(
+    job_uuid: str,
+    body: CoiGmailDraftRequest,
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
+) -> CoiGmailActionResponse:
+    require_capability(context, Capability.GMAIL_CONNECT)
+    gmail_error = ""
+    with request.app.state.runtime.unit_of_work() as uow:
+        credentials_info, account_email, gmail_error = _resolve_gmail_credentials(
+            request, context, uow.session
+        )
+        if credentials_info is not None:
+            service = request.app.state.runtime.coi_gmail_drafts(
+                uow.session,
+                actor=context.actor,
+                actor_user_id=context.user_id,
+            )
+            try:
+                service.create_or_resume_single(
+                    job_uuid,
+                    sender_email=context.user_email or "",
+                    recipient_text=body.recipient,
+                    credentials_info=credentials_info,
+                    account_email=account_email,
+                    allow_blank_recipient=body.allow_blank_recipient,
+                    ignored_uuid=(body.ignored_uuid or "").strip() or None,
+                )
+            except ApplicationValidationError as exc:
+                gmail_error = str(exc.detail)
+        uow.commit()
+        detail = request.app.state.runtime.coi_composition(
+            uow.session,
+            actor=context.actor,
+        ).job_detail(job_uuid)
+    if detail is None:
+        raise ResourceNotFoundError("COI generation job was not found.")
+    return CoiGmailActionResponse(
+        data=_load_job_gmail(request, context, detail, error=gmail_error)
+    )
+
+
+@router.post("/jobs/{job_uuid}/gmail-draft/reconcile", response_model=CoiGmailActionResponse)
+def reconcile_coi_gmail_draft(
+    job_uuid: str,
+    body: CoiGmailReconcileRequest,
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
+) -> CoiGmailActionResponse:
+    require_capability(context, Capability.GMAIL_CONNECT)
+    gmail_error = ""
+    with request.app.state.runtime.unit_of_work() as uow:
+        credentials_info, account_email, gmail_error = _resolve_gmail_credentials(
+            request, context, uow.session
+        )
+        if credentials_info is not None:
+            service = request.app.state.runtime.coi_gmail_drafts(
+                uow.session,
+                actor=context.actor,
+                actor_user_id=context.user_id,
+            )
+            try:
+                service.reconcile_single(
+                    job_uuid,
+                    body.operation_uuid,
+                    credentials_info=credentials_info,
+                    account_email=account_email,
+                )
+            except (ApplicationValidationError, ResourceNotFoundError) as exc:
+                gmail_error = str(exc.detail)
+        uow.commit()
+        detail = request.app.state.runtime.coi_composition(
+            uow.session,
+            actor=context.actor,
+        ).job_detail(job_uuid)
+    if detail is None:
+        raise ResourceNotFoundError("COI generation job was not found.")
+    return CoiGmailActionResponse(
+        data=_load_job_gmail(request, context, detail, error=gmail_error)
+    )
+
+
+@router.post("/jobs/{job_uuid}/gmail-drafts/prepare", response_model=CoiGmailPrepareResponse)
+def prepare_coi_gmail_drafts(
+    job_uuid: str,
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
+) -> CoiGmailPrepareResponse:
+    require_capability(context, Capability.GMAIL_CONNECT)
+    with request.app.state.runtime.unit_of_work() as uow:
+        service = request.app.state.runtime.coi_gmail_drafts(
+            uow.session,
+            actor=context.actor,
+            actor_user_id=context.user_id,
+        )
+        outcome = service.prepare_bulk(job_uuid, sender_email=context.user_email or "")
+        uow.commit()
+        detail = request.app.state.runtime.coi_composition(
+            uow.session,
+            actor=context.actor,
+        ).job_detail(job_uuid)
+    if detail is None:
+        raise ResourceNotFoundError("COI generation job was not found.")
+    gmail = _load_job_gmail(request, context, detail, batch_uuid=outcome.batch_uuid)
+    return CoiGmailPrepareResponse(
+        data=CoiGmailPrepareData(
+            batch_uuid=outcome.batch_uuid,
+            prepared_count=outcome.prepared_count,
+            skipped=list(outcome.skipped),
+            gmail=gmail,
+        )
+    )
+
+
+@router.post("/jobs/{job_uuid}/gmail-drafts/confirm", response_model=CoiGmailActionResponse)
+def confirm_coi_gmail_drafts(
+    job_uuid: str,
+    body: CoiGmailBatchRequest,
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
+) -> CoiGmailActionResponse:
+    require_capability(context, Capability.GMAIL_CONNECT)
+    gmail_error = ""
+    with request.app.state.runtime.unit_of_work() as uow:
+        credentials_info, account_email, gmail_error = _resolve_gmail_credentials(
+            request, context, uow.session
+        )
+        if credentials_info is not None:
+            service = request.app.state.runtime.coi_gmail_drafts(
+                uow.session,
+                actor=context.actor,
+                actor_user_id=context.user_id,
+            )
+            try:
+                service.confirm_bulk(
+                    job_uuid,
+                    body.batch_uuid,
+                    credentials_info=credentials_info,
+                    account_email=account_email,
+                )
+            except (ApplicationValidationError, ResourceNotFoundError) as exc:
+                gmail_error = str(exc.detail)
+        uow.commit()
+        detail = request.app.state.runtime.coi_composition(
+            uow.session,
+            actor=context.actor,
+        ).job_detail(job_uuid)
+    if detail is None:
+        raise ResourceNotFoundError("COI generation job was not found.")
+    return CoiGmailActionResponse(
+        data=_load_job_gmail(
+            request,
+            context,
+            detail,
+            batch_uuid=body.batch_uuid,
+            error=gmail_error,
+        )
+    )
+
+
+@router.post("/jobs/{job_uuid}/gmail-drafts/discard", response_model=CoiGmailActionResponse)
+def discard_coi_gmail_drafts(
+    job_uuid: str,
+    body: CoiGmailBatchRequest,
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
+) -> CoiGmailActionResponse:
+    with request.app.state.runtime.unit_of_work() as uow:
+        service = request.app.state.runtime.coi_gmail_drafts(
+            uow.session,
+            actor=context.actor,
+            actor_user_id=context.user_id,
+        )
+        service.discard_bulk(job_uuid, body.batch_uuid)
+        uow.commit()
+        detail = request.app.state.runtime.coi_composition(
+            uow.session,
+            actor=context.actor,
+        ).job_detail(job_uuid)
+    if detail is None:
+        raise ResourceNotFoundError("COI generation job was not found.")
+    return CoiGmailActionResponse(data=_load_job_gmail(request, context, detail))

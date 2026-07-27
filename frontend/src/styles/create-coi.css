@@ -151,6 +151,63 @@
   color: #8a5a00;
 }
 
+.create-coi-delivery {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: minmax(0, 1.1fr) minmax(16rem, 0.9fr);
+  align-items: start;
+}
+
+.create-coi-delivery > .create-coi-panel:last-child {
+  grid-column: 1 / -1;
+}
+
+.create-coi-delivery-actions,
+.create-coi-preview-panel {
+  position: sticky;
+  top: 1rem;
+}
+
+.create-coi-preview-panel iframe {
+  width: 100%;
+  min-height: 28rem;
+  border: 1px solid var(--border, #d7dee7);
+  border-radius: 0.5rem;
+  background: #f6f8fb;
+}
+
+.create-coi-job-result,
+.create-coi-gmail-single,
+.create-coi-gmail-bulk {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.create-coi-job-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  align-items: center;
+}
+
+.create-coi-job-links .primary-action,
+.create-coi-job-result .primary-action {
+  display: inline-flex;
+  text-decoration: none;
+  align-items: center;
+}
+
+@media (max-width: 900px) {
+  .create-coi-delivery {
+    grid-template-columns: 1fr;
+  }
+
+  .create-coi-delivery-actions,
+  .create-coi-preview-panel {
+    position: static;
+  }
+}
+
 @media (max-width: 720px) {
   .create-coi-inline {
     grid-template-columns: 1fr;
