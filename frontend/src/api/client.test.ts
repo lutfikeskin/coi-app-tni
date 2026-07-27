@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { getSession, getShell } from "./client";
+import { getDashboardPolicyLookup, getSession, getShell } from "./client";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -117,5 +117,21 @@ describe("API client", () => {
       code: "auth.unauthorized",
       correlationId: "1234",
     });
+  });
+
+  it("encodes dashboard lookup terms without changing the typed response", async () => {
+    const payload = { data: { query: "A&B Freight", total_items: 0, items: [] } };
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(getDashboardPolicyLookup("A&B Freight")).resolves.toEqual(payload);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      "/api/v1/dashboard/policy-lookup?query=A%26B+Freight",
+    );
   });
 });

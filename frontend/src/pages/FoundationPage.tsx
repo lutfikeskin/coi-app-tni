@@ -1,6 +1,6 @@
 import type { SessionData } from "../api/schema.generated";
 
-export function FoundationPage({ session }: { session: SessionData }) {
+export function FoundationPage({ session, dashboardEnabled }: { session: SessionData; dashboardEnabled: boolean }) {
   return (
     <div className="workspace-page">
       <nav className="breadcrumbs" aria-label="Breadcrumb">
@@ -16,7 +16,7 @@ export function FoundationPage({ session }: { session: SessionData }) {
             its complete current workflow until that page receives its bounded React migration.
           </p>
         </div>
-        <a className="primary-action" href="/dashboard">Open Dashboard</a>
+        <a className="primary-action" href={dashboardEnabled ? "/app/dashboard" : "/dashboard"}>Open Dashboard</a>
       </section>
       <dl className="workspace-summary">
         <div>

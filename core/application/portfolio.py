@@ -41,6 +41,35 @@ class PortfolioDashboardData:
     refreshed_at: datetime = field(default_factory=datetime.utcnow)
 
 
+@dataclass(frozen=True)
+class DashboardMetricsData:
+    total_policies: int
+    active_policies: int
+    total_vehicles: int
+    total_premium: float
+    expiring_soon_count: int
+    refreshed_at: datetime = field(default_factory=datetime.utcnow)
+
+
+@dataclass(frozen=True)
+class DashboardExpirationsData:
+    expiring_soon: tuple[DashboardPolicySummary, ...]
+    expiring_soon_count: int
+    expiring_later: tuple[DashboardPolicySummary, ...]
+    expiring_later_count: int
+
+
+@dataclass(frozen=True)
+class DashboardAnalyticsData:
+    carrier_distribution: dict[str, int]
+    expiration_timeline: dict[str, int]
+
+
+@dataclass(frozen=True)
+class DashboardActivityData:
+    recent_policies: tuple[DashboardPolicySummary, ...]
+
+
 class PortfolioService:
     """Application service for portfolio dashboard metrics."""
 
@@ -51,6 +80,71 @@ class PortfolioService:
         self.persistence = PolicyPersistenceService(session, actor=actor)
         self.usage = UsageService(session)
 
+    @staticmethod
+    def _detach_dashboard_policy(policy: Policy, *, today: date) -> DashboardPolicySummary:
+        expiration = policy.expiration_date
+        return DashboardPolicySummary(
+            id=int(policy.id),
+            policy_number=str(policy.policy_number or ""),
+            insured_name=str(policy.insured_name or policy.business_name or "Unknown insured"),
+            carrier_name=str(policy.carrier_name) if policy.carrier_name else None,
+            expiration_date=expiration,
+            status=resolve_policy_status(policy),
+            updated_at=policy.updated_at,
+            days_until_expiration=(expiration - today).days if expiration else None,
+        )
+
+    def dashboard_metrics(self, *, days_soon: int = 30) -> DashboardMetricsData:
+        total_policies, total_vehicles, total_premium = self.query.get_dashboard_metrics()
+        return DashboardMetricsData(
+            total_policies=total_policies,
+            active_policies=self.query.count_policies_by_status("active"),
+            total_vehicles=total_vehicles,
+            total_premium=total_premium,
+            expiring_soon_count=self.query.count_expiring_policies(days=days_soon),
+            refreshed_at=datetime.utcnow(),
+        )
+
+    def dashboard_expirations(
+        self,
+        *,
+        days_soon: int = 30,
+        days_later: int = 60,
+        limit: int = 10,
+    ) -> DashboardExpirationsData:
+        today = date.today()
+        expiring_soon_all = list(self.query.get_expiring_policies(days=days_soon))
+        expiring_later_all = list(self.query.get_expiring_policies(days=days_later))
+        soon_ids = {policy.id for policy in expiring_soon_all}
+        expiring_later_all = [policy for policy in expiring_later_all if policy.id not in soon_ids]
+        return DashboardExpirationsData(
+            expiring_soon=tuple(
+                self._detach_dashboard_policy(policy, today=today)
+                for policy in expiring_soon_all[:limit]
+            ),
+            expiring_soon_count=len(expiring_soon_all),
+            expiring_later=tuple(
+                self._detach_dashboard_policy(policy, today=today)
+                for policy in expiring_later_all[:limit]
+            ),
+            expiring_later_count=len(expiring_later_all),
+        )
+
+    def dashboard_analytics(self, *, timeline_months: int = 6) -> DashboardAnalyticsData:
+        return DashboardAnalyticsData(
+            carrier_distribution=self.query.get_carrier_distribution(),
+            expiration_timeline=self.query.get_expiration_timeline(months=timeline_months),
+        )
+
+    def dashboard_activity(self, *, limit: int = 5) -> DashboardActivityData:
+        today = date.today()
+        return DashboardActivityData(
+            recent_policies=tuple(
+                self._detach_dashboard_policy(policy, today=today)
+                for policy in self.query.get_recent_policies(limit)
+            )
+        )
+
     def dashboard(
         self,
         *,
@@ -60,39 +154,27 @@ class PortfolioService:
         expiration_limit: int = 10,
         timeline_months: int = 6,
     ) -> PortfolioDashboardData:
-        today = date.today()
-        total_policies, total_vehicles, total_premium = self.query.get_dashboard_metrics()
-        expiring_soon_all = list(self.query.get_expiring_policies(days=days_soon))
-        expiring_later_all = list(self.query.get_expiring_policies(days=days_later))
-        soon_ids = {policy.id for policy in expiring_soon_all}
-        expiring_later_all = [policy for policy in expiring_later_all if policy.id not in soon_ids]
-
-        def detach(policy: Policy) -> DashboardPolicySummary:
-            expiration = policy.expiration_date
-            return DashboardPolicySummary(
-                id=int(policy.id),
-                policy_number=str(policy.policy_number or ""),
-                insured_name=str(policy.insured_name or policy.business_name or "Unknown insured"),
-                carrier_name=str(policy.carrier_name) if policy.carrier_name else None,
-                expiration_date=expiration,
-                status=resolve_policy_status(policy),
-                updated_at=policy.updated_at,
-                days_until_expiration=(expiration - today).days if expiration else None,
-            )
-
+        metrics = self.dashboard_metrics(days_soon=days_soon)
+        expirations = self.dashboard_expirations(
+            days_soon=days_soon,
+            days_later=days_later,
+            limit=expiration_limit,
+        )
+        analytics = self.dashboard_analytics(timeline_months=timeline_months)
+        activity = self.dashboard_activity(limit=recent_limit)
         return PortfolioDashboardData(
-            total_policies=total_policies,
-            active_policies=self.query.count_policies_by_status("active"),
-            expiring_soon_count=len(expiring_soon_all),
-            total_vehicles=total_vehicles,
-            total_premium=total_premium,
+            total_policies=metrics.total_policies,
+            active_policies=metrics.active_policies,
+            expiring_soon_count=metrics.expiring_soon_count,
+            total_vehicles=metrics.total_vehicles,
+            total_premium=metrics.total_premium,
             daily_spend=self.usage.get_daily_usage(),
-            expiring_soon=tuple(detach(policy) for policy in expiring_soon_all[:expiration_limit]),
-            expiring_later=tuple(detach(policy) for policy in expiring_later_all[:expiration_limit]),
-            carrier_distribution=self.query.get_carrier_distribution(),
-            expiration_timeline=self.query.get_expiration_timeline(months=timeline_months),
-            recent_policies=tuple(detach(policy) for policy in self.query.get_recent_policies(recent_limit)),
-            refreshed_at=datetime.utcnow(),
+            expiring_soon=expirations.expiring_soon,
+            expiring_later=expirations.expiring_later,
+            carrier_distribution=analytics.carrier_distribution,
+            expiration_timeline=analytics.expiration_timeline,
+            recent_policies=activity.recent_policies,
+            refreshed_at=metrics.refreshed_at,
         )
 
     def list_policy_summaries(

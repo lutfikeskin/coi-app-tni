@@ -9,7 +9,13 @@ from web.app import create_app
 from web.settings import WebSettings
 
 
-def _authenticated_client(monkeypatch, tmp_path, *, role: str = "operator"):
+def _authenticated_client(
+    monkeypatch,
+    tmp_path,
+    *,
+    role: str = "operator",
+    workflows: tuple[str, ...] = ("foundation", "dashboard"),
+):
     db_path = tmp_path / "api-v1.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     engine = init_db(str(db_path))
@@ -25,7 +31,7 @@ def _authenticated_client(monkeypatch, tmp_path, *, role: str = "operator"):
         environment="development",
         public_origin="http://testserver",
         allowed_hosts=("testserver",),
-        react_enabled_workflows=("foundation", "dashboard"),
+        react_enabled_workflows=workflows,
     )
     return create_app(settings), created, user_id
 
@@ -88,6 +94,7 @@ def test_shell_bootstrap_returns_operator_navigation_and_safe_status(monkeypatch
         "create-coi",
     ]
     assert all(item["group"] == "primary" for item in data["navigation"])
+    assert data["navigation"][0]["href"] == "/app/dashboard"
     assert data["settings_href"] is None
     assert data["gmail"] == {
         "configured": False,
@@ -133,6 +140,22 @@ def test_shell_bootstrap_returns_admin_navigation_and_settings(monkeypatch, tmp_
         "admin",
     ]
     assert data["settings_href"] == "/admin/settings"
+
+
+def test_shell_bootstrap_keeps_jinja_dashboard_when_react_workflow_is_disabled(
+    monkeypatch, tmp_path
+):
+    app, created, _ = _authenticated_client(
+        monkeypatch,
+        tmp_path,
+        workflows=("foundation",),
+    )
+    with TestClient(app) as client:
+        client.cookies.set("coi_session", created.raw_token)
+        response = client.get("/api/v1/shell")
+
+    dashboard = next(item for item in response.json()["data"]["navigation"] if item["key"] == "dashboard")
+    assert dashboard["href"] == "/dashboard"
 
 
 def test_openapi_describes_v1_session_but_is_not_public(monkeypatch, tmp_path):

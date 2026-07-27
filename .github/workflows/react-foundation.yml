@@ -6,17 +6,21 @@ on:
       - feat/react-migration
     paths:
       - "frontend/**"
+      - "core/application/portfolio.py"
       - "web/api/**"
       - "web/react_app.py"
       - "web/shell_state.py"
       - "web/app.py"
       - "web/settings.py"
       - "web/routes/auth.py"
+      - "web/routes/database.py"
       - "web/routes/gmail.py"
       - "web/routes/shell.py"
       - "scripts/export_openapi.py"
       - "tests/test_export_openapi.py"
+      - "tests/test_application_services.py"
       - "tests/test_web_api_v1.py"
+      - "tests/test_web_api_dashboard.py"
       - "tests/test_web_auth.py"
       - "tests/test_web_gmail.py"
       - "tests/test_web_shell.py"
@@ -65,16 +69,19 @@ jobs:
       - name: Audit all npm dependencies
         working-directory: frontend
         run: npm audit
-      - name: Test API, authentication, and shell boundaries
+      - name: Test API, authentication, shell, and dashboard boundaries
         run: >-
           python -m pytest
           tests/test_export_openapi.py
+          tests/test_application_services.py::test_portfolio_dashboard_data_includes_totals_usage_and_buckets
           tests/test_web_api_v1.py
+          tests/test_web_api_dashboard.py
           tests/test_web_app.py
           tests/test_web_auth.py
           tests/test_web_gmail.py
           tests/test_web_sessions.py
           tests/test_web_shell.py
+          tests/test_web_dashboard.py
           tests/test_architecture_boundaries.py
           -q
 
