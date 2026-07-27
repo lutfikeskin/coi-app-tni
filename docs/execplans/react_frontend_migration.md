@@ -18,7 +18,7 @@ After this work, an authenticated operator can open `/app/dashboard`, navigate a
 - [x] (2026-07-26T22:34Z) Saved the approved baseline at `docs/design/react/dashboard-shell-baseline.png` and registered this plan in `docs/execplans/README.md`.
 - [x] (2026-07-26T22:40Z) Merged documentation PR #6 into `feat/react-migration` and created `feat/react-api-foundation` from the updated integration branch.
 - [x] (2026-07-26T23:09Z) Completed Milestone 1 on `feat/react-api-foundation` and opened PR #7 into `feat/react-migration`. Local acceptance passed, and both GitHub Actions gates passed: `frontend` in 1m10s and `runtime-image` in 1m11s, including proof that Node and npm are absent from the final FastAPI image.
-- [ ] Milestone 2: implement authentication integration and the shared React application shell.
+- [x] (2026-07-27T02:07Z) Completed Milestone 2 on `feat/react-app-shell-auth` and opened PR #8 into `feat/react-migration`: typed shell bootstrap, responsive capability-filtered navigation, working transitional links/search, Gmail and usage states, user menu, native CSRF logout, session-expiry/forbidden/error states, mobile focus handling, visual QA, and the deterministic suite. Both GitHub Actions gates passed: `frontend` in 1m15s and `runtime-image` in 1m08s.
 - [ ] Milestone 3: implement the Dashboard page.
 - [ ] Milestone 4: implement Database read workflows, followed by policy and customer mutations in a separate PR.
 - [ ] Milestone 5: implement Telemetry and Audit Log in separate PRs.
@@ -51,6 +51,12 @@ After this work, an authenticated operator can open `/app/dashboard`, navigate a
 - Observation: Docker is not installed on the implementation machine.
   Evidence: `docker --version` returned `command not found`. The CI workflow therefore builds `deploy/Dockerfile.web` and asserts that neither `node` nor `npm` exists in the final runtime stage; local verification covered the frontend production asset build but could not execute the container gate.
 
+- Observation: Authentication is already frontend-independent and does not need to be reimplemented in React.
+  Evidence: Google OIDC, PKCE/state/nonce handling, approval outcomes, local-development login, cookie rotation, pending/denied pages, logout revocation, and audit events are server-owned in the existing auth routes and application services. The React shell only bootstraps the resolved session, redirects expired sessions through the safe sign-in return path, and submits logout to the existing CSRF-protected endpoint.
+
+- Observation: Transitional shell navigation can remain complete without placeholder React routes.
+  Evidence: the typed shell endpoint returns only destinations allowed by resolved backend capabilities. Until each page milestone lands, every item and the global policy search submit to its existing Jinja/HTMX route; direct destination authorization remains server-side.
+
 ## Decision Log
 
 - Decision: Create `feat/react-migration` from `feat/htmx-jinja-migration` and merge every bounded React child branch into it.
@@ -81,9 +87,21 @@ After this work, an authenticated operator can open `/app/dashboard`, navigate a
   Rationale: Page contracts and existing pages preserve workflow knowledge, while the approved React concept establishes a clearer enterprise shell and design system. Every page still requires concept and state review before implementation.
   Date/Author: 2026-07-26 / project owner and Codex.
 
+- Decision: Keep sign-in, OIDC callback, pending, denied, and callback-error presentation server-rendered during the React shell milestone.
+  Rationale: These pages are tightly coupled to one-time server auth state and already meet the authentication contract. React integrates the approved-session, expiry, forbidden, and logout states without storing tokens or duplicating authentication decisions.
+  Date/Author: 2026-07-27 / project owner and Codex.
+
+- Decision: Link not-yet-migrated React destinations to their current Jinja/HTMX routes.
+  Rationale: Every navigation and search control remains functional during incremental migration. A link changes to `/app/*` only in the bounded PR that implements and verifies that destination.
+  Date/Author: 2026-07-27 / project owner and Codex.
+
+- Decision: Load shell presentation state from a separate `GET /api/v1/shell` contract in parallel with `GET /api/v1/session`.
+  Rationale: Identity/CSRF and operational shell state evolve independently. The shell response contains capability-filtered navigation plus safe Gmail, Gemini, and usage labels; integration failures degrade to explicit unavailable states without blocking navigation.
+  Date/Author: 2026-07-27 / Codex.
+
 ## Outcomes & Retrospective
 
-The planning and audit increment established a safe branch topology, confirmed that backend services and workers can remain shared, and identified the missing typed HTTP boundary as the first implementation milestone. Milestone 1 now proves the intended composition: the existing FastAPI process can serve a session-authenticated React build and a versioned JSON contract while Jinja/HTMX routes and all backend services remain unchanged. Node is a build dependency only, the private OpenAPI document is the TypeScript source of truth, and the third-party generator evaluation removed rather than added vulnerable dependency trees. No production workflow or canonical route has changed. The next bounded branch is `feat/react-app-shell-auth` after the foundation PR is reviewed and merged.
+The planning and audit increment established a safe branch topology, confirmed that backend services and workers can remain shared, and identified the missing typed HTTP boundary as the first implementation milestone. Milestone 1 proved the intended composition and merged through PR #7. Milestone 2 now adds the first production-shaped React surface: one responsive shell driven by server capabilities and safe operational status, while proven server authentication and existing workflow routes remain authoritative. No production workflow or canonical route has changed. After the shell PR merges, the next bounded branch is `feat/react-dashboard`.
 
 ## Context and Orientation
 
@@ -245,6 +263,26 @@ Milestone 1 PR verification:
     PR #7: https://github.com/lutfikeskin/coi-app-tni/pull/7
     frontend: passed in 1m10s
     runtime-image: passed in 1m11s
+
+Milestone 2 verification:
+
+    .venv/bin/python -m pytest tests/test_web_api_v1.py tests/test_web_shell.py tests/test_web_auth.py tests/test_web_sessions.py tests/test_web_gmail.py tests/test_architecture_boundaries.py -q
+    43 passed, 2 warnings in 5.28s
+
+    npm run lint; npm run typecheck; npm test; npm run build; npm audit
+    lint and typecheck exited 0; 6 tests passed; Vite built 130 modules; 0 vulnerabilities
+
+    Playwright Chromium with mocked typed session and shell responses
+    1536x1046, 390x844, mobile drawer, and 720px reflow passed; skip link, Gmail confirmation, Escape close, 0 console errors, and 0 unexpected failed requests
+
+    .venv/bin/python -m pytest tests/ -v --ignore=tests/test_accuracy.py
+    974 passed, 8 skipped, 9 warnings in 75.25s
+
+    PR #8: https://github.com/lutfikeskin/coi-app-tni/pull/8
+    frontend: passed in 1m15s
+    runtime-image: passed in 1m08s
+
+Direct `view_image` comparison against `docs/design/react/dashboard-shell-baseline.png` confirmed the PolicyParse mark, rail/header geometry, policy-blue active/navigation treatment, true-white surfaces, cool-blue canvas, typography hierarchy, compact local SVG icon family, user identity placement, search treatment, mobile reflow, and drawer behavior. Dashboard data regions, notification/security icons, and migrated `/app/*` page links remain intentional omissions until their controls have real backend behavior.
 
 ## Interfaces and Dependencies
 

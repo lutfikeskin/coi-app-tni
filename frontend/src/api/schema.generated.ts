@@ -27,3 +27,43 @@ export interface SessionData {
 export interface SessionResponse {
   data: SessionData;
 }
+
+export interface ShellData {
+  navigation: Array<ShellNavigationItem>;
+  settings_href: string | null;
+  gmail: ShellGmailStatus;
+  gemini: ShellServiceStatus;
+  usage: ShellUsageStatus;
+}
+
+export interface ShellGmailStatus {
+  configured: boolean;
+  state: string;
+  label: string;
+  authorized_email: string | null;
+  connect_allowed: boolean;
+  disconnect_allowed: boolean;
+}
+
+export interface ShellNavigationItem {
+  key: string;
+  label: string;
+  href: string;
+  group: "primary" | "admin";
+}
+
+export interface ShellResponse {
+  data: ShellData;
+}
+
+export interface ShellServiceStatus {
+  state: string;
+  label: string;
+}
+
+export interface ShellUsageStatus {
+  state: string;
+  label: string;
+  daily_cost: number | null;
+  daily_calls: number | null;
+}

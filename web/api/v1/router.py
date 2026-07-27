@@ -2,8 +2,9 @@
 
 from fastapi import APIRouter
 
-from web.dto.errors import ErrorResponse
 from web.api.v1.session import router as session_router
+from web.api.v1.shell import router as shell_router
+from web.dto.errors import ErrorResponse
 
 _ERROR_RESPONSES = {
     status_code: {"model": ErrorResponse}
@@ -12,3 +13,4 @@ _ERROR_RESPONSES = {
 
 router = APIRouter(prefix="/api/v1", responses=_ERROR_RESPONSES)
 router.include_router(session_router)
+router.include_router(shell_router)

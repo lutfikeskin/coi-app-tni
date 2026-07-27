@@ -16,7 +16,7 @@ from web.security.authorization import require_http_capability
 
 router = APIRouter(prefix="/gmail", tags=["gmail-connection"])
 templates = Jinja2Templates(directory="web/templates")
-_ALLOWED_RETURNS = frozenset({"/dashboard", "/coi/create"})
+_ALLOWED_RETURNS = frozenset({"/app", "/dashboard", "/coi/create"})
 
 
 def safe_gmail_return(value: str | None) -> str:

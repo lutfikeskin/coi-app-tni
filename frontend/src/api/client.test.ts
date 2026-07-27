@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { getSession } from "./client";
+import { getSession, getShell } from "./client";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -57,6 +57,43 @@ describe("API client", () => {
     const mutationHeaders = new Headers(mutation.headers);
     expect(mutationHeaders.get("X-CSRF-Token")).toBe("csrf-token");
     expect(mutationHeaders.get("Idempotency-Key")).toBe("request-1");
+  });
+
+  it("loads the shell contract independently from the session", async () => {
+    const payload = {
+      data: {
+        navigation: [],
+        settings_href: null,
+        gmail: {
+          configured: false,
+          state: "unconfigured",
+          label: "Gmail not configured",
+          authorized_email: null,
+          connect_allowed: false,
+          disconnect_allowed: false,
+        },
+        gemini: { state: "unconfigured", label: "Not configured" },
+        usage: {
+          state: "available",
+          label: "Usage available",
+          daily_cost: 0,
+          daily_calls: 0,
+        },
+      },
+    };
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(getShell()).resolves.toEqual(payload);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/shell",
+      expect.objectContaining({ credentials: "same-origin" }),
+    );
   });
 
   it("maps the safe backend error envelope", async () => {
