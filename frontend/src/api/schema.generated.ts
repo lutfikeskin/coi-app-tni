@@ -61,6 +61,248 @@ export interface Body_upload_process_policies_documents_api_v1_process_policies_
   force_refresh?: string;
 }
 
+export interface CoiAddHolderRequest {
+  name: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  zip?: string;
+  email?: string;
+}
+
+export interface CoiAddHolderResponse {
+  data: CoiHolderOptionData;
+}
+
+export interface CoiComposeCoverageInput {
+  has_general_liability?: boolean;
+  gl_limits_preset?: string;
+  gl_occurrence_limit?: string;
+  gl_fire_damage_limit?: string;
+  gl_med_exp_limit?: string;
+  gl_personal_adv_limit?: string;
+  gl_general_aggregate?: string;
+  gl_products_aggregate?: string;
+  has_auto_liability?: boolean;
+  liability_limit?: string;
+  has_cargo?: boolean;
+  cargo_limit?: string;
+  cargo_deductible?: string;
+  has_reefer?: boolean;
+  reefer_limit?: string;
+  reefer_deductible?: string;
+  comp_deductible?: string;
+  coll_deductible?: string;
+}
+
+export interface CoiComposeData {
+  has_general_liability?: boolean;
+  gl_limits_preset?: string;
+  has_auto_liability?: boolean;
+  liability_limit?: string;
+  has_cargo?: boolean;
+  cargo_limit?: string;
+  cargo_deductible?: string;
+  has_reefer?: boolean;
+  reefer_limit?: string;
+  reefer_deductible?: string;
+  comp_deductible?: string;
+  coll_deductible?: string;
+  description?: string;
+  description_dirty?: boolean;
+  desc_font_size?: number;
+  cargo_disabled?: boolean;
+  vehicles?: Array<CoiVehicleOptionData>;
+  gl_custom_fields?: Array<CoiGlCustomFieldData>;
+  extracted_has_general_liability?: boolean;
+  extracted_has_auto_liability?: boolean;
+  extracted_has_cargo?: boolean;
+  extracted_has_reefer?: boolean;
+  insured_name?: string;
+  insured_address?: string;
+  insured_city?: string;
+  insured_state_code?: string;
+  insured_zip?: string;
+  carrier_name?: string;
+  naic_number?: string;
+  holder_name?: string;
+  holder_address?: string;
+  holder_city?: string;
+  holder_state?: string;
+  holder_zip?: string;
+  holder_email?: string;
+}
+
+export interface CoiComposeRefreshData {
+  compose: CoiComposeData;
+  coi_type: string;
+}
+
+export interface CoiComposeRefreshRequest {
+  policy_id: number;
+  mode?: string;
+  coi_type?: string;
+  holders?: Array<string>;
+  vehicle_ids?: Array<number>;
+  coverage?: CoiComposeCoverageInput;
+  description?: string;
+  description_dirty?: boolean;
+  reset_description?: boolean;
+  desc_font_size?: number;
+  insured_name?: string;
+  insured_address?: string;
+  insured_city?: string;
+  insured_state_code?: string;
+  insured_zip?: string;
+  carrier_name?: string;
+  naic_number?: string;
+  holder_name?: string;
+  holder_address?: string;
+  holder_city?: string;
+  holder_state?: string;
+  holder_zip?: string;
+  holder_email?: string;
+}
+
+export interface CoiComposeRefreshResponse {
+  data: CoiComposeRefreshData;
+}
+
+export interface CoiDriverItem {
+  full_name: string;
+  is_excluded?: boolean;
+  license_number?: string | null;
+}
+
+export interface CoiGlCustomFieldData {
+  name: string;
+  label: string;
+  value: string;
+}
+
+export interface CoiHolderOptionData {
+  name: string;
+  address_summary: string;
+  email?: string;
+  selected?: boolean;
+}
+
+export interface CoiHolderSearchData {
+  query: string;
+  options: Array<CoiHolderOptionData>;
+  selected_names: Array<string>;
+  match_count: number;
+  has_more: boolean;
+  result_limit: number;
+}
+
+export interface CoiHolderSearchResponse {
+  data: CoiHolderSearchData;
+}
+
+export interface CoiOption {
+  value: string;
+  label: string;
+}
+
+export interface CoiPolicyContextData {
+  policy_id: number;
+  policy_number: string;
+  insured_name: string;
+  business_name?: string | null;
+  carrier_name?: string | null;
+  underwriter_name?: string | null;
+  naic_number?: string | null;
+  policy_type?: string | null;
+  status: string;
+  effective_date?: string | null;
+  expiration_date?: string | null;
+  insured_address?: string | null;
+  insured_city?: string | null;
+  insured_state_code?: string | null;
+  insured_zip?: string | null;
+  vehicle_count: number;
+  driver_count: number;
+  eligible: boolean;
+  drivers?: Array<CoiDriverItem>;
+  ineligible_reason?: string | null;
+}
+
+export interface CoiPolicySearchItem {
+  id: number;
+  policy_number: string;
+  insured_name: string;
+  carrier_name?: string | null;
+  status: string;
+  expiration_date?: string | null;
+}
+
+export interface CoiValidateRequest {
+  policy_id: number;
+  coi_type?: string;
+  holders?: Array<string>;
+  vehicle_ids?: Array<number>;
+  coverage?: CoiComposeCoverageInput;
+  description?: string;
+  insured_name?: string;
+  insured_address?: string;
+  insured_city?: string;
+  insured_state_code?: string;
+  insured_zip?: string;
+  carrier_name?: string;
+  naic_number?: string;
+  holder_name?: string;
+  holder_address?: string;
+  holder_city?: string;
+  holder_state?: string;
+  holder_zip?: string;
+  holder_email?: string;
+}
+
+export interface CoiValidationData {
+  ok: boolean;
+  errors?: Array<string>;
+  warnings?: Array<string>;
+}
+
+export interface CoiValidationResponse {
+  data: CoiValidationData;
+}
+
+export interface CoiVehicleOptionData {
+  id: number;
+  label: string;
+  selected?: boolean;
+}
+
+export interface CoiWorkspaceData {
+  mode: string;
+  search_query: string;
+  selected_policy_id: number | null;
+  selected_holder_name: string | null;
+  selected_holder_names?: Array<string>;
+  policy?: CoiPolicyContextData | null;
+  holders?: Array<CoiHolderOptionData>;
+  holder_search_query?: string;
+  holder_match_count?: number;
+  holder_has_more?: boolean;
+  holder_result_limit?: number;
+  search_results?: Array<CoiPolicySearchItem>;
+  compose?: CoiComposeData | null;
+  missing_policy?: boolean;
+  notice?: string;
+  coi_type?: string;
+  mode_options?: Array<CoiOption>;
+  coi_type_options?: Array<CoiOption>;
+  gl_limits_options?: Array<string>;
+  desc_font_sizes?: Array<number>;
+  max_bulk_holders?: number;
+}
+
+export interface CoiWorkspaceResponse {
+  data: CoiWorkspaceData;
+}
+
 export interface CoverageCollectionMutationRequest {
   expected_version: number;
   items: Array<CoverageMutationItem>;

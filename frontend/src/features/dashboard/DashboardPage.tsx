@@ -29,7 +29,9 @@ function displayName(session: SessionData): string {
 
 export function DashboardPage({ session }: { session: SessionData }) {
   const databaseEnabled = session.enabled_workflows.includes("database");
+  const createCoiEnabled = session.enabled_workflows.includes("create-coi");
   const databaseBase = databaseEnabled ? "/app/database/policies" : "/database/policies";
+  const createCoiBase = createCoiEnabled ? "/app/coi/create" : "/coi/create";
   const redirected = useRef(false);
   const [metrics, expirations, analytics, activity] = useQueries({
     queries: [
@@ -102,7 +104,7 @@ export function DashboardPage({ session }: { session: SessionData }) {
       </div>
 
       <ActivityList data={activity.data?.data} error={activity.error} pending={activity.isPending} onRetry={() => void activity.refetch()} databaseBase={databaseBase} />
-      <PolicyLookup databaseBase={databaseBase} />
+      <PolicyLookup databaseBase={databaseBase} createCoiBase={createCoiBase} />
     </div>
   );
 }

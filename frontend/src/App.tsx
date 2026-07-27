@@ -21,6 +21,7 @@ import { ProcessPoliciesJobPage } from "./features/process-policies/ProcessPolic
 import { ProcessPoliciesPage } from "./features/process-policies/ProcessPoliciesPage";
 import { ProcessPoliciesReviewPage } from "./features/process-policies/ProcessPoliciesReviewPage";
 import { ProcessPoliciesRunPage } from "./features/process-policies/ProcessPoliciesRunPage";
+import { CreateCoiPage } from "./features/create-coi/CreateCoiPage";
 import { FoundationPage } from "./pages/FoundationPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 
@@ -128,6 +129,7 @@ export function App() {
   const telemetryEnabled = sessionData.enabled_workflows.includes("telemetry");
   const auditEnabled = sessionData.enabled_workflows.includes("audit-log");
   const processPoliciesEnabled = sessionData.enabled_workflows.includes("process-policies");
+  const createCoiEnabled = sessionData.enabled_workflows.includes("create-coi");
   const canWritePolicies = sessionData.capabilities.includes("policy.write");
   const canDeletePolicies = sessionData.capabilities.includes("policy.delete");
 
@@ -138,7 +140,7 @@ export function App() {
         {dashboardEnabled ? <Route path="dashboard" element={<DashboardPage session={sessionData} />} /> : null}
         {databaseEnabled ? <Route path="database" element={<DatabaseLayout><PolicyListPage /></DatabaseLayout>} /> : null}
         {databaseEnabled ? <Route path="database/policies" element={<DatabaseLayout><PolicyListPage /></DatabaseLayout>} /> : null}
-        {databaseEnabled ? <Route path="database/policies/:policyId" element={<DatabaseLayout><PolicyDetailPage canWrite={canWritePolicies} /></DatabaseLayout>} /> : null}
+        {databaseEnabled ? <Route path="database/policies/:policyId" element={<DatabaseLayout><PolicyDetailPage canWrite={canWritePolicies} createCoiEnabled={createCoiEnabled} /></DatabaseLayout>} /> : null}
         {databaseEnabled && canWritePolicies ? <Route path="database/policies/:policyId/edit" element={<DatabaseLayout><PolicyEditorPage canDelete={canDeletePolicies} /></DatabaseLayout>} /> : null}
         {databaseEnabled ? <Route path="database/customers" element={<DatabaseLayout><CustomerListPage /></DatabaseLayout>} /> : null}
         {databaseEnabled ? <Route path="database/customers/:customerId" element={<DatabaseLayout><CustomerDetailPage canWrite={canWritePolicies} /></DatabaseLayout>} /> : null}
@@ -150,6 +152,7 @@ export function App() {
         {processPoliciesEnabled ? <Route path="policies/process/jobs/:jobUuid" element={<ProcessPoliciesJobPage />} /> : null}
         {processPoliciesEnabled ? <Route path="policies/process/jobs/:jobUuid/review" element={<ProcessPoliciesReviewPage />} /> : null}
         {processPoliciesEnabled ? <Route path="policies/process/runs/:runId" element={<ProcessPoliciesRunPage />} /> : null}
+        {createCoiEnabled ? <Route path="coi/create" element={<CreateCoiPage />} /> : null}
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
     </AppShell>

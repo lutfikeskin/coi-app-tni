@@ -5,6 +5,13 @@ from web.api.v1.schemas.audit import (
     AuditFilterOptionsResponse,
     AuditPageResponse,
 )
+from web.api.v1.schemas.coi import (
+    CoiAddHolderResponse,
+    CoiComposeRefreshResponse,
+    CoiHolderSearchResponse,
+    CoiValidationResponse,
+    CoiWorkspaceResponse,
+)
 from web.api.v1.schemas.dashboard import (
     DashboardActivityResponse,
     DashboardAnalyticsResponse,
@@ -39,6 +46,11 @@ __all__ = [
     "AuditEventDetailResponse",
     "AuditFilterOptionsResponse",
     "AuditPageResponse",
+    "CoiAddHolderResponse",
+    "CoiComposeRefreshResponse",
+    "CoiHolderSearchResponse",
+    "CoiValidationResponse",
+    "CoiWorkspaceResponse",
     "DashboardActivityResponse",
     "DashboardAnalyticsResponse",
     "DashboardExpirationsResponse",

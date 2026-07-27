@@ -34,6 +34,7 @@ def get_shell(
     process_policies_enabled = (
         "process-policies" in request.app.state.web_settings.react_enabled_workflows
     )
+    create_coi_enabled = "create-coi" in request.app.state.web_settings.react_enabled_workflows
     return ShellResponse(
         data=ShellData(
             navigation=[
@@ -48,7 +49,11 @@ def get_shell(
                         else (
                             "/app/policies/process"
                             if process_policies_enabled and item.key == "process-policies"
-                            else item.href
+                            else (
+                                "/app/coi/create"
+                                if create_coi_enabled and item.key == "create-coi"
+                                else item.href
+                            )
                         )
                     ),
                     group=item.group,
