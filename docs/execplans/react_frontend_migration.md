@@ -21,6 +21,7 @@ After this work, an authenticated operator can open `/app/dashboard`, navigate a
 - [x] (2026-07-27T02:07Z) Completed Milestone 2 on `feat/react-app-shell-auth` and opened PR #8 into `feat/react-migration`: typed shell bootstrap, responsive capability-filtered navigation, working transitional links/search, Gmail and usage states, user menu, native CSRF logout, session-expiry/forbidden/error states, mobile focus handling, visual QA, and the deterministic suite. Both GitHub Actions gates passed: `frontend` in 1m15s and `runtime-image` in 1m08s.
 - [x] (2026-07-27T06:54Z) Completed Milestone 3 on `feat/react-dashboard` and opened PR #9 into `feat/react-migration`: five typed, capability-protected portfolio regions; feature-flagged `/app/dashboard` routing; parallel section loading/retry/refresh; URL-backed policy lookup; safe transitions to policy detail and Create COI; populated, empty, partial, complete-error, and narrow states; and direct visual QA. Both GitHub Actions gates passed: `frontend` in 1m39s and `runtime-image` in 1m05s.
 - [x] (2026-07-27T07:27Z) Completed Milestone 4 read workflows on `feat/react-database-read`: feature-flagged policy/customer search, filters, server pagination, stable detail routes, nested portfolio records, truthful report estimates, and authorized handoffs to the existing audited export/job workflow; Jinja Database routes remain unchanged.
+- [x] (2026-07-27T07:31Z) Opened Milestone 4 read PR #10 into `feat/react-migration`; both React CI gates passed (`frontend` in 1m44s and `runtime-image` in 1m15s).
 - [ ] Milestone 4 write workflows: implement policy and customer mutations in a separate `feat/react-database-write` PR after the read PR merges.
 - [ ] Milestone 5: implement Telemetry and Audit Log in separate PRs.
 - [ ] Milestone 6: implement Process Policies submission/job handling, followed by review/save in a separate PR.
@@ -334,6 +335,10 @@ Milestone 4 read verification:
     984 passed, 8 skipped in 78.52s
 
 Playwright Chromium against the real local FastAPI build exercised sign-in, the populated policy table, policy detail, Customers, Reports, and the 390x844 responsive record view. The 1504x1046 and 390x844 captures had zero console errors, zero failed requests, and no horizontal overflow. Direct `view_image` comparison with `docs/design/react/dashboard-shell-baseline.png` confirmed true-white/cool-blue surfaces, shell and header geometry, policy-blue navigation/selection treatment, typography hierarchy, compact table density, status colors, and mobile labeled records. Intentional deviations are Database-specific tabs, filter controls, tables, and detail sections driven by the approved PC-04 contract; no unsupported metrics or decorative concepts were added.
+
+    PR #10: https://github.com/lutfikeskin/coi-app-tni/pull/10
+    frontend: passed in 1m44s
+    runtime-image: passed in 1m15s
 
 ## Interfaces and Dependencies
 
