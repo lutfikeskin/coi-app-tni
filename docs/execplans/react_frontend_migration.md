@@ -24,7 +24,7 @@ After this work, an authenticated operator can open `/app/dashboard`, navigate a
 - [x] (2026-07-27T07:31Z) Opened Milestone 4 read PR #10 into `feat/react-migration`; both React CI gates passed (`frontend` in 1m44s and `runtime-image` in 1m15s).
 - [x] (2026-07-27T08:48Z) Completed Milestone 4 write workflows and opened PR #11 from `feat/react-database-write` into `feat/react-migration`: typed, CSRF/capability/idempotency-protected policy and customer commands; optimistic concurrency; scalar and collection review screens; history; deletion impact and exact confirmation; customer identity updates; dirty-leave protection; and the unchanged Jinja fallback. Real-browser acceptance passed at 1504x1046 and 390x844, the full deterministic suite passed with 990 tests and 8 environment-dependent skips, and both React CI gates passed (`frontend` in 1m33s and `runtime-image` in 1m07s).
 - [x] (2026-07-27T12:50Z) Completed the Telemetry half of Milestone 5 and opened PR #12 from `feat/react-telemetry`: four typed, capability-protected and safely redacted API regions; URL-backed range and pagination state; independent loading/error/retry/refresh behavior; responsive operational summaries and raw ledgers; and feature-flagged navigation with the unchanged Jinja fallback. Browser acceptance passed at the approved desktop target and 390x844-equivalent narrow layout with no horizontal overflow. Both React CI gates passed on the implementation commit (`frontend` in 1m32s and `runtime-image` in 1m10s). Audit Log remains the next separate PR.
-- [ ] Milestone 5: implement Audit Log on its separate PR.
+- [x] (2026-07-27T14:29Z) Completed the Audit Log half of Milestone 5 and opened PR #13 from `feat/react-audit-log`: typed options, paginated events, sanitized detail, synchronous CSV export, feature-flagged `/app/audit-log` routing with Jinja fallback, URL-backed filters, responsive labeled records, and stable Jinja policy object links. Clean local validation passed (31 frontend tests; 968 deterministic Python tests with 8 skips), and both React CI gates passed (`frontend` in 1m37s and `runtime-image` in 1m16s).
 - [ ] Milestone 6: implement Process Policies submission/job handling, followed by review/save in a separate PR.
 - [ ] Milestone 7: implement Create COI composition, followed by generation/Gmail delivery in a separate PR.
 - [ ] Milestone 8: implement Bitrix Premiums.
@@ -74,6 +74,12 @@ After this work, an authenticated operator can open `/app/dashboard`, navigate a
 
 - Observation: Native disclosure state must be owned above paginated query updates.
   Evidence: browser QA initially showed the raw usage ledger collapsing after Next replaced the query data. A controlled `open` state now preserves the operator's disclosure choice, with a regression test covering the transition.
+
+- Observation: The Audit service already owns filtering, retention, ordering, sanitization, and CSV generation, so the React API can remain a thin typed adapter.
+  Evidence: `core/application/audit_telemetry_support.py`, `core/audit.py`, and `web/routes/audit.py` provide the existing audited behavior. The new `web/api/v1/audit.py` reuses those service rules, bounds every page to 100 rows, and sanitizes metadata again before returning an event detail response.
+
+- Observation: The in-app browser session was stale during Audit Log acceptance and could neither attach to the existing tab nor create a new one.
+  Evidence: the browser control surface returned attachment failures. An isolated FastAPI plus temporary SQLite runtime was therefore exercised with Playwright directly, including populated, filter, detail, desktop, and narrow-screen assertions.
 
 ## Decision Log
 
@@ -133,9 +139,17 @@ After this work, an authenticated operator can open `/app/dashboard`, navigate a
   Rationale: Independent queries provide real partial-failure and retry behavior, keep raw ledgers bounded, and let the server own time windows, ordering, health classification, and redaction. The `telemetry` workflow flag changes only React routing, so disabling it restores `/admin/telemetry` without backend or database rollback.
   Date/Author: 2026-07-27 / Codex.
 
+- Decision: Keep Audit Log object links on the stable Jinja policy route, `/database/policies/{id}`, rather than linking to the feature-flagged React Database route.
+  Rationale: An audited policy link must work when Audit Log is enabled but the React Database workflow is disabled. The existing Jinja route already checks the actor and policy access; using it preserves that durable fallback.
+  Date/Author: 2026-07-27 / Codex.
+
+- Decision: Preserve the current synchronous CSV export behavior for Audit Log in this bounded migration increment.
+  Rationale: The existing Jinja page exports synchronously and has no specified size threshold or job contract for audit exports. The API retains its same bounded, capability-protected behavior and records one sanitized export event per explicit download; an asynchronous threshold should be introduced only with a separately approved API contract.
+  Date/Author: 2026-07-27 / Codex.
+
 ## Outcomes & Retrospective
 
-The planning and audit increment established a safe branch topology, confirmed that backend services and workers can remain shared, and identified the missing typed HTTP boundary as the first implementation milestone. Milestone 1 proved the intended composition and merged through PR #7. Milestone 2 added the responsive authenticated shell and merged through PR #8. Milestone 3 delivered the first complete React workflow as a feature-flagged Dashboard. Milestone 4 covers Database reads and writes with the same additive rollback shape. The Telemetry half of Milestone 5 now proves that an operational page can use independent, safely redacted API sections without disturbing the aggregate Jinja page: disabling `telemetry` restores Jinja navigation and no schema or runtime dependency changes. The next bounded work is Audit Log on `feat/react-audit-log` after this Telemetry PR merges.
+The planning and audit increment established a safe branch topology, confirmed that backend services and workers can remain shared, and identified the missing typed HTTP boundary as the first implementation milestone. Milestone 1 proved the intended composition and merged through PR #7. Milestone 2 added the responsive authenticated shell and merged through PR #8. Milestone 3 delivered the first complete React workflow as a feature-flagged Dashboard. Milestone 4 covers Database reads and writes with the same additive rollback shape. Milestone 5 is complete across Telemetry (PR #12) and Audit Log (PR #13): both operational pages use independent, capability-protected, safely redacted API sections without disturbing their Jinja counterparts, and disabling the matching workflow flag restores Jinja navigation with no schema or runtime dependency changes. The next work is Milestone 6, Process Policies, on its own branch.
 
 ## Context and Orientation
 
@@ -395,6 +409,30 @@ The in-app Chromium browser exercised URL-backed 24-hour filtering, parallel Ref
     frontend: passed in 1m32s
     runtime-image: passed in 1m10s
 
+Milestone 5 Audit Log verification:
+
+    npm --prefix frontend test -- --run
+    31 tests passed
+
+    .venv/bin/pytest tests/test_web_api_audit.py tests/test_web_audit.py tests/test_web_api_v1.py tests/test_architecture_boundaries.py -q
+    29 passed, 107 warnings in 10.35s
+
+    npm --prefix frontend run api:generate
+    npm --prefix frontend run typecheck
+    npm --prefix frontend run lint
+    npm --prefix frontend run build
+    npm --prefix frontend audit --audit-level=high
+    all exited 0; Vite built 162 modules; 0 vulnerabilities
+
+    .venv/bin/pytest tests/ -v --ignore=tests/test_accuracy.py --ignore=tests/e2e
+    968 passed, 8 skipped in 102.16s
+
+Direct Playwright acceptance against an isolated FastAPI/SQLite runtime verified populated Audit Log data, URL-backed filtering, sanitized detail, desktop 1504x1046, and narrow 390x844 layouts with no horizontal overflow. Temporary captures under `/tmp` are not repository artifacts. Audit-specific compliance filters and event records replace Dashboard concept content by design; values come from the existing audit service, object links stay on Jinja `/database/policies/{id}`, and metadata is re-sanitized before detail serialization.
+
+    PR #13: https://github.com/lutfikeskin/coi-app-tni/pull/13
+    frontend: passed in 1m37s
+    runtime-image: passed in 1m16s
+
 ## Interfaces and Dependencies
 
 Create `web/api/v1/router.py` with an exported `router` whose prefix is `/api/v1`. Create Pydantic models in `web/api/v1/schemas/`; never return SQLAlchemy objects. Keep the existing error payload compatible with `web.dto.errors.ErrorResponse`. The first endpoint is:
@@ -407,4 +445,4 @@ Create `frontend/src/api/schema.generated.ts` from FastAPI OpenAPI and a handwri
 
 Use React, React DOM, React Router, and TanStack Query as runtime dependencies. Use TypeScript, Vite, ESLint, Vitest, Testing Library, and accessibility test support as development dependencies. Generate API types locally without a runtime or development generator dependency. Any additional dependency requires a dated Decision Log entry covering purpose, security and maintenance posture, license, bundle cost, alternatives considered, and removal strategy.
 
-Revision note: created on 2026-07-26 to replace the HTMX frontend target with an incremental React target while preserving the shared Python runtime, current production safety, and page-by-page review discipline. Updated later that day after Milestone 1 implementation exposed unsafe third-party OpenAPI generator dependency trees; the plan now records the tested repository-owned generator and current verification state. Updated on 2026-07-27 after the Telemetry half of Milestone 5 completed browser and repository-wide acceptance; Audit Log remains deliberately separate.
+Revision note: created on 2026-07-26 to replace the HTMX frontend target with an incremental React target while preserving the shared Python runtime, current production safety, and page-by-page review discipline. Updated later that day after Milestone 1 implementation exposed unsafe third-party OpenAPI generator dependency trees; the plan now records the tested repository-owned generator and current verification state. Updated on 2026-07-27 after the Telemetry half of Milestone 5 completed browser and repository-wide acceptance, again at the Audit Log stopping point, and finally after PR #13 closed the Audit Log half with clean local validation and green React CI.

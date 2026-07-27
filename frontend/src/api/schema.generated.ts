@@ -1,6 +1,60 @@
 // This file is generated from frontend/openapi.json.
 // Run `npm run api:generate` from frontend/; do not edit by hand.
 
+export interface AuditEventDetailResponse {
+  data: AuditEventItem;
+}
+
+export interface AuditEventItem {
+  event_uuid: string;
+  timestamp: string;
+  actor_email: string | null;
+  actor_role: string | null;
+  action: string;
+  category: string;
+  outcome: string;
+  correlation_id: string | null;
+  object_type: string | null;
+  object_id: string | null;
+  object_url: string | null;
+  metadata: string | null;
+}
+
+export interface AuditFilterOptionsData {
+  actions: Array<string>;
+  categories: Array<string>;
+  outcomes: Array<string>;
+  users: Array<string>;
+  object_types: Array<string>;
+  retention_days: number;
+  can_export: boolean;
+}
+
+export interface AuditFilterOptionsResponse {
+  data: AuditFilterOptionsData;
+}
+
+export interface AuditPageData {
+  start_date: string | null;
+  end_date: string | null;
+  actor_email: string;
+  action: string;
+  category: string;
+  outcome: string;
+  object_type: string;
+  page: number;
+  page_size: number;
+  total_items: number;
+  total_pages: number;
+  has_previous: boolean;
+  has_next: boolean;
+  items: Array<AuditEventItem>;
+}
+
+export interface AuditPageResponse {
+  data: AuditPageData;
+}
+
 export interface CoverageCollectionMutationRequest {
   expected_version: number;
   items: Array<CoverageMutationItem>;

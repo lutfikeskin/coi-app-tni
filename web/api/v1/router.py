@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter
 
+from web.api.v1.audit import router as audit_router
 from web.api.v1.dashboard import router as dashboard_router
 from web.api.v1.database import router as database_router
 from web.api.v1.session import router as session_router
@@ -15,6 +16,7 @@ _ERROR_RESPONSES = {
 }
 
 router = APIRouter(prefix="/api/v1", responses=_ERROR_RESPONSES)
+router.include_router(audit_router)
 router.include_router(dashboard_router)
 router.include_router(database_router)
 router.include_router(session_router)

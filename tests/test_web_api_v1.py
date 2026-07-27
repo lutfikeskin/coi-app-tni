@@ -212,6 +212,23 @@ def test_shell_bootstrap_maps_telemetry_only_when_react_workflow_is_enabled(
     assert telemetry["href"] == "/admin/telemetry"
 
 
+def test_shell_bootstrap_maps_audit_only_when_react_workflow_is_enabled(
+    monkeypatch, tmp_path
+):
+    enabled_app, enabled_session, _ = _authenticated_client(
+        monkeypatch,
+        tmp_path,
+        role="admin",
+        workflows=("foundation", "audit-log"),
+    )
+    with TestClient(enabled_app) as client:
+        client.cookies.set("coi_session", enabled_session.raw_token)
+        enabled = client.get("/api/v1/shell")
+
+    audit = next(item for item in enabled.json()["data"]["navigation"] if item["key"] == "audit-log")
+    assert audit["href"] == "/app/audit-log"
+
+
 def test_openapi_describes_v1_session_but_is_not_public(monkeypatch, tmp_path):
     monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "api-v1-openapi.db"))
     app = create_app()

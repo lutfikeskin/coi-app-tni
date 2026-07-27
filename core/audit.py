@@ -242,6 +242,13 @@ class AuditService:
         rows = q.order_by(AuditEvent.timestamp.desc(), AuditEvent.id.desc()).offset((page_num - 1) * size).limit(size).all()
         return rows, total
 
+    def get_event(self, event_uuid: str) -> AuditEvent | None:
+        """Return one retained event for a capability-checked presentation adapter."""
+        value = str(event_uuid or "").strip()
+        if not value:
+            return None
+        return self.session.query(AuditEvent).filter(AuditEvent.event_uuid == value).one_or_none()
+
     def export_sanitized(self, **filters: Any) -> bytes:
         filters = dict(filters)
         filters.pop("page", None)
