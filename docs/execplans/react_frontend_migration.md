@@ -23,7 +23,8 @@ After this work, an authenticated operator can open `/app/dashboard`, navigate a
 - [x] (2026-07-27T07:27Z) Completed Milestone 4 read workflows on `feat/react-database-read`: feature-flagged policy/customer search, filters, server pagination, stable detail routes, nested portfolio records, truthful report estimates, and authorized handoffs to the existing audited export/job workflow; Jinja Database routes remain unchanged.
 - [x] (2026-07-27T07:31Z) Opened Milestone 4 read PR #10 into `feat/react-migration`; both React CI gates passed (`frontend` in 1m44s and `runtime-image` in 1m15s).
 - [x] (2026-07-27T08:48Z) Completed Milestone 4 write workflows and opened PR #11 from `feat/react-database-write` into `feat/react-migration`: typed, CSRF/capability/idempotency-protected policy and customer commands; optimistic concurrency; scalar and collection review screens; history; deletion impact and exact confirmation; customer identity updates; dirty-leave protection; and the unchanged Jinja fallback. Real-browser acceptance passed at 1504x1046 and 390x844, the full deterministic suite passed with 990 tests and 8 environment-dependent skips, and both React CI gates passed (`frontend` in 1m33s and `runtime-image` in 1m07s).
-- [ ] Milestone 5: implement Telemetry and Audit Log in separate PRs.
+- [x] (2026-07-27T12:50Z) Completed the Telemetry half of Milestone 5 on `feat/react-telemetry`: four typed, capability-protected and safely redacted API regions; URL-backed range and pagination state; independent loading/error/retry/refresh behavior; responsive operational summaries and raw ledgers; and feature-flagged navigation with the unchanged Jinja fallback. Browser acceptance passed at the approved desktop target and 390x844-equivalent narrow layout with no horizontal overflow. Audit Log remains the next separate PR.
+- [ ] Milestone 5: implement Audit Log on its separate PR.
 - [ ] Milestone 6: implement Process Policies submission/job handling, followed by review/save in a separate PR.
 - [ ] Milestone 7: implement Create COI composition, followed by generation/Gmail delivery in a separate PR.
 - [ ] Milestone 8: implement Bitrix Premiums.
@@ -67,6 +68,12 @@ After this work, an authenticated operator can open `/app/dashboard`, navigate a
 
 - Observation: The Jinja policy editor's scalar and collection behavior was already service-backed, but scalar parsing still lived in the HTML adapter.
   Evidence: Milestone 4 write work extracted scalar validation into `core/application/policy_edits.py` and now calls it from both Jinja and JSON adapters. Collection parsing continues to use `core/application/policy_collection_edits.py`; the React client receives server-owned coverage and interest options instead of duplicating domain constants.
+
+- Observation: Telemetry aggregation was already application-owned, but its single snapshot shape coupled every section to one request and exposed more row detail than the React overview needed.
+  Evidence: `TelemetryQueryService` now provides compatible section DTO methods for overview, usage, incidents, and events. The existing aggregate `snapshot()` still powers Jinja, while `/api/v1/telemetry/*` returns bounded raw typed values and omits metadata, provider bodies, and local paths.
+
+- Observation: Native disclosure state must be owned above paginated query updates.
+  Evidence: browser QA initially showed the raw usage ledger collapsing after Next replaced the query data. A controlled `open` state now preserves the operator's disclosure choice, with a regression test covering the transition.
 
 ## Decision Log
 
@@ -122,9 +129,13 @@ After this work, an authenticated operator can open `/app/dashboard`, navigate a
   Rationale: A browser retry must not duplicate a save, customer identity change, or deletion. Receipts are scoped by actor, resource action, and key; store only a request fingerprint, stable resource id, safe result label, and replay metadata—not policy/customer payloads or other private values.
   Date/Author: 2026-07-27 / Codex.
 
+- Decision: Split React Telemetry into overview, usage, incidents, and events queries while retaining the aggregate Jinja snapshot.
+  Rationale: Independent queries provide real partial-failure and retry behavior, keep raw ledgers bounded, and let the server own time windows, ordering, health classification, and redaction. The `telemetry` workflow flag changes only React routing, so disabling it restores `/admin/telemetry` without backend or database rollback.
+  Date/Author: 2026-07-27 / Codex.
+
 ## Outcomes & Retrospective
 
-The planning and audit increment established a safe branch topology, confirmed that backend services and workers can remain shared, and identified the missing typed HTTP boundary as the first implementation milestone. Milestone 1 proved the intended composition and merged through PR #7. Milestone 2 added the responsive authenticated shell and merged through PR #8. Milestone 3 delivered the first complete React workflow as a feature-flagged Dashboard. Milestone 4 now covers Database reads and writes with the same additive rollback shape: disabling `database` restores Jinja navigation while `/database/*` remains the canonical fallback. Domain rules, workers, and production routing remain unchanged; the only schema addition is the transport-neutral durable mutation receipt. The next bounded work is Milestone 5 Telemetry.
+The planning and audit increment established a safe branch topology, confirmed that backend services and workers can remain shared, and identified the missing typed HTTP boundary as the first implementation milestone. Milestone 1 proved the intended composition and merged through PR #7. Milestone 2 added the responsive authenticated shell and merged through PR #8. Milestone 3 delivered the first complete React workflow as a feature-flagged Dashboard. Milestone 4 covers Database reads and writes with the same additive rollback shape. The Telemetry half of Milestone 5 now proves that an operational page can use independent, safely redacted API sections without disturbing the aggregate Jinja page: disabling `telemetry` restores Jinja navigation and no schema or runtime dependency changes. The next bounded work is Audit Log on `feat/react-audit-log` after this Telemetry PR merges.
 
 ## Context and Orientation
 
@@ -367,6 +378,19 @@ The in-app Chromium browser exercised local sign-in, scalar review/save with per
     frontend: passed in 1m33s
     runtime-image: passed in 1m07s
 
+Milestone 5 Telemetry local verification:
+
+    .venv/bin/pytest tests/test_web_api_telemetry.py tests/test_web_telemetry.py tests/test_application_services.py tests/test_platform_runtime.py tests/test_web_api_v1.py tests/test_architecture_boundaries.py -q
+    72 passed
+
+    npm test -- --run; npm run lint; npm run typecheck; npm run build; npm audit --audit-level=high
+    28 tests passed; lint and typecheck exited 0; Vite built 160 modules; 0 vulnerabilities
+
+    .venv/bin/pytest tests/ -v --ignore=tests/test_accuracy.py
+    995 passed, 8 skipped in 91.44s
+
+The in-app Chromium browser exercised URL-backed 24-hour filtering, parallel Refresh, raw usage pagination, and disclosure-state retention against a disposable FastAPI/SQLite runtime. The 1504x1046 target and narrow 390x844 layout had no page-level horizontal overflow; mobile tables became labeled records and the checked console remained free of warnings/errors. Direct `view_image` comparison with `docs/design/react/dashboard-shell-baseline.png` confirmed the established rail/header geometry, cool-blue canvas, white bordered surfaces, policy-blue navigation and magnitude treatment, compact metric/table hierarchy, and single-column narrow reflow. Telemetry-specific health, extraction, COI, usage, incident, and event data replace the Dashboard concept content by design; all values come from the application ledger, and no trends, provider bodies, metadata payloads, secrets, document text, or local paths are invented or exposed.
+
 ## Interfaces and Dependencies
 
 Create `web/api/v1/router.py` with an exported `router` whose prefix is `/api/v1`. Create Pydantic models in `web/api/v1/schemas/`; never return SQLAlchemy objects. Keep the existing error payload compatible with `web.dto.errors.ErrorResponse`. The first endpoint is:
@@ -379,4 +403,4 @@ Create `frontend/src/api/schema.generated.ts` from FastAPI OpenAPI and a handwri
 
 Use React, React DOM, React Router, and TanStack Query as runtime dependencies. Use TypeScript, Vite, ESLint, Vitest, Testing Library, and accessibility test support as development dependencies. Generate API types locally without a runtime or development generator dependency. Any additional dependency requires a dated Decision Log entry covering purpose, security and maintenance posture, license, bundle cost, alternatives considered, and removal strategy.
 
-Revision note: created on 2026-07-26 to replace the HTMX frontend target with an incremental React target while preserving the shared Python runtime, current production safety, and page-by-page review discipline. Updated later that day after Milestone 1 implementation exposed unsafe third-party OpenAPI generator dependency trees; the plan now records the tested repository-owned generator and current verification state.
+Revision note: created on 2026-07-26 to replace the HTMX frontend target with an incremental React target while preserving the shared Python runtime, current production safety, and page-by-page review discipline. Updated later that day after Milestone 1 implementation exposed unsafe third-party OpenAPI generator dependency trees; the plan now records the tested repository-owned generator and current verification state. Updated on 2026-07-27 after the Telemetry half of Milestone 5 completed browser and repository-wide acceptance; Audit Log remains deliberately separate.

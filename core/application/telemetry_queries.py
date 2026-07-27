@@ -114,6 +114,21 @@ class TelemetrySnapshot:
     refreshed_at: datetime
 
 
+@dataclass(frozen=True)
+class TelemetryUsageSection:
+    usage: UsageAggregate
+    usage_by_type: tuple[TelemetryBreakdownRow, ...]
+    rows: PageResult[TelemetryUsageRow]
+    refreshed_at: datetime
+
+
+@dataclass(frozen=True)
+class TelemetryEventSection:
+    summary: tuple[TelemetryBreakdownRow, ...]
+    rows: PageResult[TelemetryEventRow]
+    refreshed_at: datetime
+
+
 class TelemetryQueryService:
     def __init__(self, session: Session):
         self.session = session
@@ -167,6 +182,74 @@ class TelemetryQueryService:
         dashboard = self.dashboard(label)
         window = dashboard.window
 
+        usage_by_type = self._usage_by_type(window)
+        incidents = self._incidents(window)
+        event_summary = self._event_summary(window)
+        events = self._event_page(window, page=event_page, page_size=size)
+        usage_rows = self._usage_page(window, page=usage_page, page_size=size)
+        return TelemetrySnapshot(
+            dashboard=dashboard,
+            usage_by_type=usage_by_type,
+            incidents=incidents,
+            event_summary=event_summary,
+            events=events,
+            usage_rows=usage_rows,
+            refreshed_at=datetime.utcnow(),
+        )
+
+    def usage_section(
+        self,
+        label: str,
+        *,
+        page: int = 1,
+        page_size: int = 25,
+    ) -> TelemetryUsageSection:
+        window = self._validated_window(label, page=page, page_size=page_size)
+        size = min(max(int(page_size), 1), 100)
+        return TelemetryUsageSection(
+            usage=usage_aggregate(self.session, window),
+            usage_by_type=self._usage_by_type(window),
+            rows=self._usage_page(window, page=page, page_size=size),
+            refreshed_at=datetime.utcnow(),
+        )
+
+    def incident_rows(self, label: str) -> tuple[TelemetryIncidentRow, ...]:
+        return self._incidents(self._validated_window(label))
+
+    def event_section(
+        self,
+        label: str,
+        *,
+        page: int = 1,
+        page_size: int = 25,
+    ) -> TelemetryEventSection:
+        window = self._validated_window(label, page=page, page_size=page_size)
+        size = min(max(int(page_size), 1), 100)
+        return TelemetryEventSection(
+            summary=self._event_summary(window),
+            rows=self._event_page(window, page=page, page_size=size),
+            refreshed_at=datetime.utcnow(),
+        )
+
+    @staticmethod
+    def _validated_window(
+        label: str,
+        *,
+        page: int = 1,
+        page_size: int = 25,
+    ) -> TelemetryWindow:
+        if label not in RANGE_OPTIONS:
+            raise ValueError("Unsupported telemetry range.")
+        if page < 1:
+            raise ValueError("Telemetry pages must be at least 1.")
+        if page_size < 1 or page_size > 100:
+            raise ValueError("Telemetry page size must be between 1 and 100.")
+        return build_window(label)
+
+    def _usage_by_type(
+        self,
+        window: TelemetryWindow,
+    ) -> tuple[TelemetryBreakdownRow, ...]:
         usage_groups = (
             usage_query(self.session, window)
             .with_entities(
@@ -180,7 +263,7 @@ class TelemetryQueryService:
             .order_by(ApiUsage.request_type.asc(), ApiUsage.status.asc())
             .all()
         )
-        usage_by_type = tuple(
+        return tuple(
             TelemetryBreakdownRow(
                 label=str(request_type or "unknown"),
                 status=str(status or "unknown"),
@@ -191,8 +274,12 @@ class TelemetryQueryService:
             for request_type, status, count, cost, avg_latency in usage_groups
         )
 
+    def _incidents(
+        self,
+        window: TelemetryWindow,
+    ) -> tuple[TelemetryIncidentRow, ...]:
         incidents_frame = self.incident_dataframe(window)
-        incidents = tuple(
+        return tuple(
             TelemetryIncidentRow(
                 timestamp=row["timestamp"],
                 source=str(row.get("source") or "unknown"),
@@ -204,8 +291,12 @@ class TelemetryQueryService:
             for row in incidents_frame.to_dict("records")
         )
 
+    def _event_summary(
+        self,
+        window: TelemetryWindow,
+    ) -> tuple[TelemetryBreakdownRow, ...]:
         summary_frame = self.event_summary_dataframe(days=window.days or 36500)
-        event_summary = tuple(
+        return tuple(
             TelemetryBreakdownRow(
                 label=str(row.get("event_name") or "unknown"),
                 status=str(row.get("status") or "unknown"),
@@ -215,15 +306,22 @@ class TelemetryQueryService:
             for row in summary_frame.to_dict("records")
         )
 
+    def _event_page(
+        self,
+        window: TelemetryWindow,
+        *,
+        page: int,
+        page_size: int,
+    ) -> PageResult[TelemetryEventRow]:
         event_query = apply_window(self.session.query(AppEvent), AppEvent, window)
         event_total = event_query.count()
         event_models = (
             event_query.order_by(AppEvent.timestamp.desc(), AppEvent.id.desc())
-            .offset((event_page - 1) * size)
-            .limit(size)
+            .offset((page - 1) * page_size)
+            .limit(page_size)
             .all()
         )
-        events = PageResult(
+        return PageResult(
             items=tuple(
                 TelemetryEventRow(
                     timestamp=row.timestamp,
@@ -236,20 +334,27 @@ class TelemetryQueryService:
                 )
                 for row in event_models
             ),
-            page=event_page,
-            page_size=size,
+            page=page,
+            page_size=page_size,
             total_items=event_total,
         )
 
+    def _usage_page(
+        self,
+        window: TelemetryWindow,
+        *,
+        page: int,
+        page_size: int,
+    ) -> PageResult[TelemetryUsageRow]:
         raw_usage_query = usage_query(self.session, window)
         usage_total = raw_usage_query.count()
         usage_models = (
             raw_usage_query.order_by(ApiUsage.timestamp.desc(), ApiUsage.id.desc())
-            .offset((usage_page - 1) * size)
-            .limit(size)
+            .offset((page - 1) * page_size)
+            .limit(page_size)
             .all()
         )
-        usage_rows = PageResult(
+        return PageResult(
             items=tuple(
                 TelemetryUsageRow(
                     timestamp=row.timestamp,
@@ -264,18 +369,9 @@ class TelemetryQueryService:
                 )
                 for row in usage_models
             ),
-            page=usage_page,
-            page_size=size,
+            page=page,
+            page_size=page_size,
             total_items=usage_total,
-        )
-        return TelemetrySnapshot(
-            dashboard=dashboard,
-            usage_by_type=usage_by_type,
-            incidents=incidents,
-            event_summary=event_summary,
-            events=events,
-            usage_rows=usage_rows,
-            refreshed_at=datetime.utcnow(),
         )
 
     def event_dataframe(self, window: TelemetryWindow) -> pd.DataFrame:

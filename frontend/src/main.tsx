@@ -8,6 +8,7 @@ import "./styles/tokens.css";
 import "./styles/shell.css";
 import "./styles/dashboard.css";
 import "./styles/database.css";
+import "./styles/telemetry.css";
 
 const queryClient = new QueryClient({
   defaultOptions: {

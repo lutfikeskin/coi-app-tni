@@ -14,6 +14,7 @@ import { PolicyDetailPage } from "./features/database/PolicyDetailPage";
 import { PolicyEditorPage } from "./features/database/PolicyEditorPage";
 import { PolicyListPage } from "./features/database/PolicyListPage";
 import { ReportsPage } from "./features/database/ReportsPage";
+import { TelemetryPage } from "./features/telemetry/TelemetryPage";
 import { FoundationPage } from "./pages/FoundationPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 
@@ -118,6 +119,7 @@ export function App() {
   const shellData = shell.data.data;
   const dashboardEnabled = sessionData.enabled_workflows.includes("dashboard");
   const databaseEnabled = sessionData.enabled_workflows.includes("database");
+  const telemetryEnabled = sessionData.enabled_workflows.includes("telemetry");
   const canWritePolicies = sessionData.capabilities.includes("policy.write");
   const canDeletePolicies = sessionData.capabilities.includes("policy.delete");
 
@@ -133,6 +135,7 @@ export function App() {
         {databaseEnabled ? <Route path="database/customers" element={<DatabaseLayout><CustomerListPage /></DatabaseLayout>} /> : null}
         {databaseEnabled ? <Route path="database/customers/:customerId" element={<DatabaseLayout><CustomerDetailPage canWrite={canWritePolicies} /></DatabaseLayout>} /> : null}
         {databaseEnabled ? <Route path="database/reports" element={<DatabaseLayout><ReportsPage session={sessionData} /></DatabaseLayout>} /> : null}
+        {telemetryEnabled ? <Route path="telemetry" element={<TelemetryPage />} /> : null}
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
     </AppShell>

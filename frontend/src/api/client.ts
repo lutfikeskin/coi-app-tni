@@ -17,6 +17,10 @@ import type {
   InterestCollectionMutationRequest,
   SessionResponse,
   ShellResponse,
+  TelemetryEventsResponse,
+  TelemetryIncidentsResponse,
+  TelemetryOverviewResponse,
+  TelemetryUsageResponse,
   PolicyDetailResponse,
   PolicyDeleteRequest,
   PolicyDeleteResponse,
@@ -54,6 +58,10 @@ export type {
   PolicyScalarMutationRequest,
   SessionResponse,
   ShellResponse,
+  TelemetryEventsResponse,
+  TelemetryIncidentsResponse,
+  TelemetryOverviewResponse,
+  TelemetryUsageResponse,
   VehicleCollectionMutationRequest,
 };
 
@@ -122,6 +130,42 @@ export async function getSession(signal?: AbortSignal): Promise<SessionResponse>
 
 export function getShell(signal?: AbortSignal): Promise<ShellResponse> {
   return apiRequest<ShellResponse>("/api/v1/shell", { signal });
+}
+
+function telemetryQuery(range: string, page?: number): string {
+  const parameters = new URLSearchParams({ range });
+  if (page && page !== 1) parameters.set("page", String(page));
+  return parameters.toString();
+}
+
+export function getTelemetryOverview(
+  range: string,
+  signal?: AbortSignal,
+): Promise<TelemetryOverviewResponse> {
+  return apiRequest(`/api/v1/telemetry/overview?${telemetryQuery(range)}`, { signal });
+}
+
+export function getTelemetryUsage(
+  range: string,
+  page: number,
+  signal?: AbortSignal,
+): Promise<TelemetryUsageResponse> {
+  return apiRequest(`/api/v1/telemetry/usage?${telemetryQuery(range, page)}`, { signal });
+}
+
+export function getTelemetryIncidents(
+  range: string,
+  signal?: AbortSignal,
+): Promise<TelemetryIncidentsResponse> {
+  return apiRequest(`/api/v1/telemetry/incidents?${telemetryQuery(range)}`, { signal });
+}
+
+export function getTelemetryEvents(
+  range: string,
+  page: number,
+  signal?: AbortSignal,
+): Promise<TelemetryEventsResponse> {
+  return apiRequest(`/api/v1/telemetry/events?${telemetryQuery(range, page)}`, { signal });
 }
 
 export function getDashboardMetrics(signal?: AbortSignal): Promise<DashboardMetricsResponse> {

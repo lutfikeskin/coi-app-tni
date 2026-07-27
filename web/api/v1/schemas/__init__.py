@@ -9,6 +9,12 @@ from web.api.v1.schemas.dashboard import (
 )
 from web.api.v1.schemas.session import SessionData, SessionResponse
 from web.api.v1.schemas.shell import ShellData, ShellResponse
+from web.api.v1.schemas.telemetry import (
+    TelemetryEventsResponse,
+    TelemetryIncidentsResponse,
+    TelemetryOverviewResponse,
+    TelemetryUsageResponse,
+)
 
 __all__ = [
     "DashboardActivityResponse",
@@ -20,4 +26,8 @@ __all__ = [
     "SessionResponse",
     "ShellData",
     "ShellResponse",
+    "TelemetryEventsResponse",
+    "TelemetryIncidentsResponse",
+    "TelemetryOverviewResponse",
+    "TelemetryUsageResponse",
 ]

@@ -40,6 +40,7 @@ describe("Database read pages", () => {
   it("loads URL-backed policy filters and preserves the list return location", async () => {
     vi.mocked(getDatabasePolicies).mockResolvedValue({ data: { query: "Pacific", status: "active", sort: "updated_desc", page: 1, page_size: 25, total_items: 1, total_pages: 1, has_previous: false, has_next: false, items: [policy] } });
     renderRoutes("/app/database/policies?query=Pacific&status=active");
+    await waitFor(() => expect(getDatabasePolicies).toHaveBeenCalled());
     expect(await screen.findByRole("link", { name: "POL-0041" })).toBeTruthy();
     expect(getDatabasePolicies).toHaveBeenCalledWith({ query: "Pacific", status: "active", sort: "updated_desc", page: 1 }, expect.any(AbortSignal));
     expect(screen.getByText("1 matching records")).toBeTruthy();
