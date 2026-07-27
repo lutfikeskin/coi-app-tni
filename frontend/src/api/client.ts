@@ -1,0 +1,63 @@
+import type { ErrorResponse, SessionResponse } from "./schema.generated";
+
+export type { SessionResponse };
+
+type ApiRequestInit = RequestInit & {
+  correlationId?: string;
+  idempotencyKey?: string;
+};
+
+let sessionCsrfToken: string | null = null;
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly correlationId: string;
+  readonly fieldErrors: ErrorResponse["field_errors"];
+
+  constructor(status: number, payload: ErrorResponse) {
+    super(payload.message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = payload.error_code;
+    this.correlationId = payload.correlation_id;
+    this.fieldErrors = payload.field_errors;
+  }
+}
+
+export async function apiRequest<T>(
+  path: string,
+  init: ApiRequestInit = {},
+): Promise<T> {
+  const { correlationId, idempotencyKey, ...requestInit } = init;
+  const headers = new Headers(requestInit.headers);
+  headers.set("Accept", "application/json");
+  headers.set("X-Correlation-ID", correlationId ?? crypto.randomUUID());
+  if (idempotencyKey) {
+    headers.set("Idempotency-Key", idempotencyKey);
+  }
+  const method = (requestInit.method ?? "GET").toUpperCase();
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(method) && sessionCsrfToken) {
+    headers.set("X-CSRF-Token", sessionCsrfToken);
+  }
+  const response = await fetch(path, {
+    ...requestInit,
+    credentials: "same-origin",
+    headers,
+  });
+
+  if (!response.ok) {
+    const payload = (await response.json()) as ErrorResponse;
+    if (response.status === 401) {
+      sessionCsrfToken = null;
+    }
+    throw new ApiError(response.status, payload);
+  }
+  return (await response.json()) as T;
+}
+
+export async function getSession(signal?: AbortSignal): Promise<SessionResponse> {
+  const response = await apiRequest<SessionResponse>("/api/v1/session", { signal });
+  sessionCsrfToken = response.data.csrf_token;
+  return response;
+}

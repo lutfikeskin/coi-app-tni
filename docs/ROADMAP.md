@@ -10,6 +10,8 @@ Decision-oriented view of current direction for the TNI COI deployment copy. Ver
 
 **Migration branch** (`feat/htmx-jinja-migration`; child branches such as `htmx-extraction-improvement` merge back) builds FastAPI/Jinja/HTMX presentation wired through `AppRuntime` and shared application services. Waves 0–2 (auth, shell, read-only pages, policy/customer writes, Bitrix admin) are substantially implemented on that line. Wave 3 (extraction upload, jobs, review, save) is partial. Wave 4 (COI composition, generation, Gmail) has substantial implementation but lacks production cutover evidence. Wave 5, PostgreSQL production readiness, async worker enablement outside development, and Streamlit retirement remain open. Wave numbers follow page-contract numbering (0–5); [`ARCHITECTURE.md`](ARCHITECTURE.md) lists the same cutover sequence as items 1–6.
 
+**React integration branch** (`feat/react-migration`) now replaces Jinja/HTMX as the forward frontend target without replacing the shared Python runtime. React is introduced under `/app/*` through a typed `/api/v1` adapter, one reviewed page or workflow branch at a time. Existing Jinja/HTMX routes remain the staging reference and rollback adapter until the same page-contract, platform, and cutover gates pass.
+
 **Bitrix premium import** MVP is operational in Streamlit: read-only fetch, policy-number matching, review screen, apply with audit, and scheduled auto-sync. Ranked multi-signal matching and memorandum upload automation remain future work.
 
 ## Near-term outcomes

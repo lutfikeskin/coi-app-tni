@@ -16,8 +16,8 @@ After this work, an authenticated operator can open `/app/dashboard`, navigate a
 - [x] (2026-07-26T22:34Z) Created the `feat/react-migration` integration branch and `docs/react-migration-execplan` child branch from `feat/htmx-jinja-migration`.
 - [x] (2026-07-26T22:34Z) Approved a representative dashboard and application-shell visual baseline.
 - [x] (2026-07-26T22:34Z) Saved the approved baseline at `docs/design/react/dashboard-shell-baseline.png` and registered this plan in `docs/execplans/README.md`.
-- [ ] Merge the documentation PR into `feat/react-migration` and create `feat/react-api-foundation` from the updated integration branch.
-- [ ] Milestone 1: add the typed `/api/v1` foundation, OpenAPI-generated TypeScript types, React/Vite scaffold, `/app/*` serving, and CI verification.
+- [x] (2026-07-26T22:40Z) Merged documentation PR #6 into `feat/react-migration` and created `feat/react-api-foundation` from the updated integration branch.
+- [x] (2026-07-26T23:09Z) Completed Milestone 1 on `feat/react-api-foundation` and opened PR #7 into `feat/react-migration`. Local acceptance passed, and both GitHub Actions gates passed: `frontend` in 1m10s and `runtime-image` in 1m11s, including proof that Node and npm are absent from the final FastAPI image.
 - [ ] Milestone 2: implement authentication integration and the shared React application shell.
 - [ ] Milestone 3: implement the Dashboard page.
 - [ ] Milestone 4: implement Database read workflows, followed by policy and customer mutations in a separate PR.
@@ -39,6 +39,18 @@ After this work, an authenticated operator can open `/app/dashboard`, navigate a
 - Observation: The existing security middleware already supports the request shape React needs.
   Evidence: unsafe HTTP methods accept `X-CSRF-Token`, sessions are opaque and server-side, errors are safe JSON envelopes, and authorization is resolved into `RequestContext` before route execution. React can reuse these controls without introducing token storage or cross-origin authentication.
 
+- Observation: The latest `openapi-typescript` and `@hey-api/openapi-ts` releases both pulled parser versions with high-severity denial-of-service advisories on 2026-07-26.
+  Evidence: full `npm audit` reported vulnerable `js-yaml` and `brace-expansion` dependency paths; forcing patched major versions broke the generator at runtime. Replacing the package with the bounded repository-owned generator restored `npm audit` to zero vulnerabilities.
+
+- Observation: The approved Node 24 toolchain remains compatible even though the implementation machine currently runs Node 26.3.0.
+  Evidence: React Router 8 requires Node 22.22 or newer and Vite 8 supports Node 20.19 or newer; `frontend/.nvmrc` and the web image deliberately pin Node 24 for reproducible CI and builds.
+
+- Observation: The foundation screen preserves the approved shell's visual language at both desktop and narrow widths without copying unfinished dashboard features into the foundation milestone.
+  Evidence: a local Playwright Chromium pass captured 1440 by 1000 and 390 by 844 viewports with no console or page errors. Direct comparison confirmed the PolicyParse mark, policy-blue accent, cool-blue canvas, white bordered surfaces, typography hierarchy, compact geometry, focus treatment, and single-column mobile reflow. The dashboard sidebar, metrics, tables, and alerts are intentionally deferred to their contract-specific milestones.
+
+- Observation: Docker is not installed on the implementation machine.
+  Evidence: `docker --version` returned `command not found`. The CI workflow therefore builds `deploy/Dockerfile.web` and asserts that neither `node` nor `npm` exists in the final runtime stage; local verification covered the frontend production asset build but could not execute the container gate.
+
 ## Decision Log
 
 - Decision: Create `feat/react-migration` from `feat/htmx-jinja-migration` and merge every bounded React child branch into it.
@@ -57,6 +69,10 @@ After this work, an authenticated operator can open `/app/dashboard`, navigate a
   Rationale: These packages cover rendering, routing, server-state concurrency, and contract-safe API calls. Styling, forms, validation presentation, icons, and simple charts remain local to avoid framework lock-in and duplicate backend rules.
   Date/Author: 2026-07-26 / project owner and Codex.
 
+- Decision: Generate TypeScript models from the private OpenAPI document with `scripts/export_openapi.py` rather than a third-party OpenAPI generator package.
+  Rationale: Both evaluated generators introduced currently vulnerable YAML/parser dependency trees. The API exporter covers the bounded Pydantic schema constructs used by `/api/v1`, is deterministic and tested, and removes 42 development packages without weakening contract drift checks.
+  Date/Author: 2026-07-26 / Codex.
+
 - Decision: Use Node only for development, tests, and asset compilation; do not operate a Node production service.
   Rationale: Vite produces static hashed assets that FastAPI can serve. A multi-stage image build keeps Node and npm out of the final Python runtime.
   Date/Author: 2026-07-26 / project owner and Codex.
@@ -67,7 +83,7 @@ After this work, an authenticated operator can open `/app/dashboard`, navigate a
 
 ## Outcomes & Retrospective
 
-The planning and audit increment established a safe branch topology, confirmed that backend services and workers can remain shared, and identified the missing typed HTTP boundary as the first implementation milestone. No production workflow or canonical route has changed. Update this section after every merged milestone with the behavior delivered, verification evidence, remaining gaps, and lessons that affect later pages.
+The planning and audit increment established a safe branch topology, confirmed that backend services and workers can remain shared, and identified the missing typed HTTP boundary as the first implementation milestone. Milestone 1 now proves the intended composition: the existing FastAPI process can serve a session-authenticated React build and a versioned JSON contract while Jinja/HTMX routes and all backend services remain unchanged. Node is a build dependency only, the private OpenAPI document is the TypeScript source of truth, and the third-party generator evaluation removed rather than added vulnerable dependency trees. No production workflow or canonical route has changed. The next bounded branch is `feat/react-app-shell-auth` after the foundation PR is reviewed and merged.
 
 ## Context and Orientation
 
@@ -97,7 +113,7 @@ Create `feat/react-api-foundation` after this documentation branch merges. Add `
 
 Use the existing JSON error envelope from `web/dto/errors.py` and `web/errors.py`. Unsafe requests send `X-CSRF-Token`; the existing security middleware validates it. Mutation inputs use explicit Pydantic models, include `expected_version` wherever the application service has optimistic concurrency, and require `Idempotency-Key` for job creation, destructive actions, saves, generation, provider application, delivery, and restore. Upload endpoints remain multipart. Job-creating responses include a durable UUID, status, status URL, and available actions; artifact content is never embedded in JSON.
 
-Create `frontend/` with Node 24, npm, a committed `package-lock.json`, TypeScript, Vite, React, React DOM, React Router, TanStack Query, ESLint, Vitest, Testing Library, and `openapi-typescript`. Generate `frontend/src/api/schema.generated.ts` from FastAPI OpenAPI and add a check that regeneration leaves the worktree unchanged. Keep a small handwritten client around the generated types for credentials, CSRF, correlation id, safe errors, and cancellation. Do not add a component system, CSS framework, form package, runtime validation duplicate, global state framework, chart dependency, external font, or icon dependency.
+Create `frontend/` with Node 24, npm, a committed `package-lock.json`, TypeScript, Vite, React, React DOM, React Router, TanStack Query, ESLint, Vitest, and Testing Library. Generate `frontend/src/api/schema.generated.ts` from FastAPI OpenAPI with the tested repository-owned exporter and add a check that regeneration leaves the worktree unchanged. Keep a small handwritten client around the generated types for credentials, CSRF, correlation id, safe errors, and cancellation. Do not add a component system, CSS framework, form package, runtime validation duplicate, global state framework, chart dependency, external font, or icon dependency.
 
 Add `frontend/src/styles/tokens.css` and shared primitives derived from `docs/design/react/dashboard-shell-baseline.png`. Record exact true-white and cool-blue surfaces, policy-blue accent, semantic colors, border/radius scale, typography, focus treatment, sidebar/container geometry, and responsive breakpoints before page code. Keep icons as local, accessible SVG components using consistent stroke geometry.
 
@@ -205,6 +221,31 @@ Documentation verification on the initial plan branch:
     .venv/bin/python -m pytest tests/test_documentation_contracts.py -q
     11 passed in 0.04s
 
+Milestone 1 local verification:
+
+    .venv/bin/python -m pytest tests/test_web_api_v1.py tests/test_export_openapi.py -q
+    7 passed, 2 warnings in 1.70s
+
+    .venv/bin/python -m pytest tests/ -v --ignore=tests/test_accuracy.py
+    971 passed, 8 skipped, 9 warnings in 74.24s
+
+    npm run api:check; npm run lint; npm run typecheck; npm test; npm run build; npm audit
+    all commands exited 0; 2 frontend tests passed; Vite built 123 modules; 0 vulnerabilities
+
+    Playwright Chromium, mocked GET /api/v1/session
+    1440x1000 and 390x844 captures; 0 console or page errors
+
+    .venv/bin/python -c 'import pathlib, yaml; yaml.safe_load(pathlib.Path(".github/workflows/react-foundation.yml").read_text())'
+    workflow YAML parsed successfully
+
+Container verification is delegated to the PR's `runtime-image` CI job because Docker is unavailable locally. The job builds the multi-stage image and fails if `node` or `npm` is present in the final FastAPI stage.
+
+Milestone 1 PR verification:
+
+    PR #7: https://github.com/lutfikeskin/coi-app-tni/pull/7
+    frontend: passed in 1m10s
+    runtime-image: passed in 1m11s
+
 ## Interfaces and Dependencies
 
 Create `web/api/v1/router.py` with an exported `router` whose prefix is `/api/v1`. Create Pydantic models in `web/api/v1/schemas/`; never return SQLAlchemy objects. Keep the existing error payload compatible with `web.dto.errors.ErrorResponse`. The first endpoint is:
@@ -213,8 +254,8 @@ Create `web/api/v1/router.py` with an exported `router` whose prefix is `/api/v1
 
 Its successful response contains a `data` object with display-safe actor identity, role, an ordered list of capability strings, a CSRF token, and workflow flags. It contains no session token, OAuth token, credential status secret, database model, or provider configuration. HTTP 401, 403, 404, 409, 422, 429, and 5xx responses use the stable safe error envelope.
 
-Create `frontend/src/api/schema.generated.ts` from FastAPI OpenAPI and a handwritten `frontend/src/api/client.ts` that sends same-origin credentials, `Accept: application/json`, `X-CSRF-Token` for unsafe methods, optional `Idempotency-Key`, and `X-Correlation-ID`. It parses the safe error envelope, aborts cancelled requests, and never automatically retries mutations. TanStack Query owns server-state caching and invalidation. React Router owns `/app/*` navigation. Component-local React state owns transient display controls. No browser global store owns authorization or domain truth.
+Create `frontend/src/api/schema.generated.ts` from FastAPI OpenAPI and a handwritten `frontend/src/api/client.ts` that sends same-origin credentials, `Accept: application/json`, `X-CSRF-Token` for unsafe methods, optional `Idempotency-Key`, and `X-Correlation-ID`. It parses the safe error envelope, aborts cancelled requests, and never automatically retries mutations. The repository-owned generator in `scripts/export_openapi.py` supports references, objects, arrays, nullable unions, enums, maps, and primitive Pydantic schema types; expand its tests before using a new schema construct. TanStack Query owns server-state caching and invalidation. React Router owns `/app/*` navigation. Component-local React state owns transient display controls. No browser global store owns authorization or domain truth.
 
-Use React, React DOM, React Router, and TanStack Query as runtime dependencies. Use TypeScript, Vite, `openapi-typescript`, ESLint, Vitest, Testing Library, and accessibility test support as development dependencies. Any additional dependency requires a dated Decision Log entry covering purpose, security and maintenance posture, license, bundle cost, alternatives considered, and removal strategy.
+Use React, React DOM, React Router, and TanStack Query as runtime dependencies. Use TypeScript, Vite, ESLint, Vitest, Testing Library, and accessibility test support as development dependencies. Generate API types locally without a runtime or development generator dependency. Any additional dependency requires a dated Decision Log entry covering purpose, security and maintenance posture, license, bundle cost, alternatives considered, and removal strategy.
 
-Revision note: created on 2026-07-26 to replace the HTMX frontend target with an incremental React target while preserving the shared Python runtime, current production safety, and page-by-page review discipline.
+Revision note: created on 2026-07-26 to replace the HTMX frontend target with an incremental React target while preserving the shared Python runtime, current production safety, and page-by-page review discipline. Updated later that day after Milestone 1 implementation exposed unsafe third-party OpenAPI generator dependency trees; the plan now records the tested repository-owned generator and current verification state.

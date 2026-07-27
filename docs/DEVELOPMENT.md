@@ -92,6 +92,22 @@ Follow [`OPERATIONS.md`](OPERATIONS.md) for required environment variables and o
 
 Exercise the route or workflow changed and verify both full-page and HTMX behavior when the route supports both response modes. Mutations must be checked for authorization, CSRF, validation errors, conflicts/idempotency, and actor/resource ownership.
 
+## React frontend
+
+The incremental React application lives in `frontend/`. Use the Node version in `frontend/.nvmrc`; Node is required for development and builds, not for the deployed FastAPI process. Install and verify from that directory:
+
+```powershell
+npm ci
+npm run api:check
+npm run lint
+npm run typecheck
+npm test
+npm run build
+npm audit
+```
+
+`npm run api:check` exports the private `/api/v1` OpenAPI schema from FastAPI, generates `src/api/schema.generated.ts` with the repository-owned deterministic generator, and fails if either committed contract file changes. Start FastAPI on port 8080, then run `npm run dev`; Vite serves development assets on port 5173 and proxies `/api` and `/auth` to FastAPI. The production-style Python service uses the compiled `frontend/dist` files under `/app/*`. Build the separate migration preview image with `docker build -f deploy/Dockerfile.web .`; do not use it to repoint the Streamlit production service.
+
 ## Browser E2E
 
 Install dev extras and a supported browser once:

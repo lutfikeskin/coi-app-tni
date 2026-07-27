@@ -4,10 +4,11 @@ This document records durable architectural decisions and boundaries for the Ins
 
 ## System context
 
-Two presentation surfaces share the same backend:
+Three temporary presentation surfaces share the same backend during migration:
 
 - **Production:** Streamlit on `main`, deployed for CCM operators today.
 - **Migration:** FastAPI, Jinja2, and HTMX on `feat/htmx-jinja-migration` (reviewed child branches merge back there). Production continues on Streamlit until each workflow passes page-contract cutover gates.
+- **React target:** a TypeScript/Vite single-page application on `feat/react-migration`, served by FastAPI under `/app/*` while it consumes a parallel typed `/api/v1`. Node compiles static assets but is not a production runtime service.
 
 Workers handle long-running or retryable work outside the browser request. Managed PostgreSQL, Redis, and private object storage are required before web write cutover; SQLite remains acceptable for the current Streamlit deployment until then.
 
@@ -16,8 +17,8 @@ Current sequencing and gates live in [`ROADMAP.md`](ROADMAP.md). Data invariants
 ## Dependency direction
 
 ```text
-Browser
-  -> FastAPI routes and middleware
+Browser (Jinja/HTMX or React)
+  -> FastAPI HTML routes or versioned JSON API, plus shared middleware
      -> request parsing and presenters
         -> AppRuntime and core/application services
            -> domain utilities, integrations, audit, telemetry
