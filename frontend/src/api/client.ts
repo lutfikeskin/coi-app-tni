@@ -5,13 +5,27 @@ import type {
   DashboardMetricsResponse,
   DashboardPolicyLookupResponse,
   CustomerDetailResponse,
+  CustomerEntityMutationRequest,
   CustomerListResponse,
+  CustomerMutationResponse,
+  CustomerNameMutationRequest,
+  CoverageCollectionMutationRequest,
   DatabaseReportsResponse,
+  DatabaseEditorOptionsResponse,
   ErrorResponse,
+  DriverCollectionMutationRequest,
+  InterestCollectionMutationRequest,
   SessionResponse,
   ShellResponse,
   PolicyDetailResponse,
+  PolicyDeleteRequest,
+  PolicyDeleteResponse,
+  PolicyDeletionImpactResponse,
+  PolicyHistoryResponse,
   PolicyListResponse,
+  PolicyMutationResponse,
+  PolicyScalarMutationRequest,
+  VehicleCollectionMutationRequest,
 } from "./schema.generated";
 
 export type {
@@ -21,12 +35,26 @@ export type {
   DashboardMetricsResponse,
   DashboardPolicyLookupResponse,
   CustomerDetailResponse,
+  CustomerEntityMutationRequest,
   CustomerListResponse,
+  CustomerMutationResponse,
+  CustomerNameMutationRequest,
+  CoverageCollectionMutationRequest,
   DatabaseReportsResponse,
+  DatabaseEditorOptionsResponse,
+  DriverCollectionMutationRequest,
+  InterestCollectionMutationRequest,
+  PolicyDeleteRequest,
+  PolicyDeleteResponse,
+  PolicyDeletionImpactResponse,
   PolicyDetailResponse,
+  PolicyHistoryResponse,
   PolicyListResponse,
+  PolicyMutationResponse,
+  PolicyScalarMutationRequest,
   SessionResponse,
   ShellResponse,
+  VehicleCollectionMutationRequest,
 };
 
 type ApiRequestInit = RequestInit & {
@@ -62,6 +90,9 @@ export async function apiRequest<T>(
   headers.set("X-Correlation-ID", correlationId ?? crypto.randomUUID());
   if (idempotencyKey) {
     headers.set("Idempotency-Key", idempotencyKey);
+  }
+  if (typeof requestInit.body === "string" && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
   }
   const method = (requestInit.method ?? "GET").toUpperCase();
   if (["POST", "PUT", "PATCH", "DELETE"].includes(method) && sessionCsrfToken) {
@@ -180,4 +211,91 @@ export function getDatabaseReports(
   const query = new URLSearchParams({ days: String(days) });
   if (queryValue) query.set("query", queryValue);
   return apiRequest<DatabaseReportsResponse>(`/api/v1/database/reports?${query.toString()}`, { signal });
+}
+
+export function getDatabaseEditorOptions(signal?: AbortSignal): Promise<DatabaseEditorOptionsResponse> {
+  return apiRequest("/api/v1/database/editor-options", { signal });
+}
+
+function mutationInit(method: string, payload: unknown, idempotencyKey: string): ApiRequestInit {
+  return { method, body: JSON.stringify(payload), idempotencyKey };
+}
+
+export function updateDatabasePolicy(
+  id: number,
+  payload: PolicyScalarMutationRequest,
+  idempotencyKey: string,
+): Promise<PolicyMutationResponse> {
+  return apiRequest(`/api/v1/database/policies/${id}`, mutationInit("PUT", payload, idempotencyKey));
+}
+
+export function updateDatabasePolicyVehicles(
+  id: number,
+  payload: VehicleCollectionMutationRequest,
+  idempotencyKey: string,
+): Promise<PolicyMutationResponse> {
+  return apiRequest(`/api/v1/database/policies/${id}/vehicles`, mutationInit("PUT", payload, idempotencyKey));
+}
+
+export function updateDatabasePolicyDrivers(
+  id: number,
+  payload: DriverCollectionMutationRequest,
+  idempotencyKey: string,
+): Promise<PolicyMutationResponse> {
+  return apiRequest(`/api/v1/database/policies/${id}/drivers`, mutationInit("PUT", payload, idempotencyKey));
+}
+
+export function updateDatabasePolicyCoverages(
+  id: number,
+  payload: CoverageCollectionMutationRequest,
+  idempotencyKey: string,
+): Promise<PolicyMutationResponse> {
+  return apiRequest(`/api/v1/database/policies/${id}/coverages`, mutationInit("PUT", payload, idempotencyKey));
+}
+
+export function updateDatabasePolicyInterests(
+  id: number,
+  payload: InterestCollectionMutationRequest,
+  idempotencyKey: string,
+): Promise<PolicyMutationResponse> {
+  return apiRequest(`/api/v1/database/policies/${id}/interests`, mutationInit("PUT", payload, idempotencyKey));
+}
+
+export function getDatabasePolicyHistory(
+  id: number,
+  page: number,
+  signal?: AbortSignal,
+): Promise<PolicyHistoryResponse> {
+  return apiRequest(`/api/v1/database/policies/${id}/history?page=${page}`, { signal });
+}
+
+export function getDatabasePolicyDeletionImpact(
+  id: number,
+  signal?: AbortSignal,
+): Promise<PolicyDeletionImpactResponse> {
+  return apiRequest(`/api/v1/database/policies/${id}/deletion-impact`, { signal });
+}
+
+export function deleteDatabasePolicy(
+  id: number,
+  payload: PolicyDeleteRequest,
+  idempotencyKey: string,
+): Promise<PolicyDeleteResponse> {
+  return apiRequest(`/api/v1/database/policies/${id}`, mutationInit("DELETE", payload, idempotencyKey));
+}
+
+export function updateDatabaseCustomerName(
+  id: number,
+  payload: CustomerNameMutationRequest,
+  idempotencyKey: string,
+): Promise<CustomerMutationResponse> {
+  return apiRequest(`/api/v1/database/customers/${id}/personal-name`, mutationInit("POST", payload, idempotencyKey));
+}
+
+export function addDatabaseCustomerEntity(
+  id: number,
+  payload: CustomerEntityMutationRequest,
+  idempotencyKey: string,
+): Promise<CustomerMutationResponse> {
+  return apiRequest(`/api/v1/database/customers/${id}/entities`, mutationInit("POST", payload, idempotencyKey));
 }

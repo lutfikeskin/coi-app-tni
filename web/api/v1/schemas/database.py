@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
@@ -221,3 +222,209 @@ class DatabaseReportsData(BaseModel):
 class DatabaseReportsResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
     data: DatabaseReportsData
+
+
+class PolicyScalarMutationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_version: int
+    insured_name: str | None = None
+    business_name: str | None = None
+    carrier_name: str | None = None
+    underwriter_name: str | None = None
+    naic_number: str | None = None
+    effective_date: str | None = None
+    expiration_date: str | None = None
+    premium: str | None = None
+    financial_responsibility_name: str | None = None
+    insured_address: str | None = None
+    insured_city: str | None = None
+    insured_state_code: str | None = None
+    insured_zip: str | None = None
+
+
+class VehicleMutationItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    year: str | None = None
+    make: str | None = None
+    model: str | None = None
+    vin: str | None = None
+    gvw: str | None = None
+    type: str | None = None
+    chassis: str | None = None
+    body: str | None = None
+
+
+class DriverMutationItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    full_name: str | None = None
+    license_number: str | None = None
+    is_excluded: bool = False
+
+
+class CoverageMutationItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    coverage_code: str | None = None
+    vehicle_vin: str | None = None
+    per_person: str | None = None
+    per_accident: str | None = None
+    per_occurrence: str | None = None
+    combined_single_limit: str | None = None
+    aggregate: str | None = None
+    deductible: str | None = None
+    limit_descriptor: str | None = None
+
+
+class InterestMutationItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str | None = None
+    address: str | None = None
+    interest_type: str | None = None
+
+
+class VehicleCollectionMutationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_version: int
+    items: list[VehicleMutationItem]
+
+
+class DriverCollectionMutationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_version: int
+    items: list[DriverMutationItem]
+
+
+class CoverageCollectionMutationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_version: int
+    items: list[CoverageMutationItem]
+
+
+class InterestCollectionMutationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_version: int
+    items: list[InterestMutationItem]
+
+
+class PolicyMutationData(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    policy: PolicyDetailData
+    message: str
+    replayed: bool
+
+
+class PolicyMutationResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    data: PolicyMutationData
+
+
+class HistoryChangeItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    field: str
+    old_value: Any
+    new_value: Any
+
+
+class HistoryEntryItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: int
+    timestamp: datetime
+    source: str | None
+    event_type: str
+    policy_version: int
+    display_kind: str
+    changes: list[HistoryChangeItem]
+
+
+class PolicyHistoryData(DatabasePageData):
+    policy_id: int
+    items: list[HistoryEntryItem]
+
+
+class PolicyHistoryResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    data: PolicyHistoryData
+
+
+class PolicyDeletionImpactData(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    policy_id: int
+    version: int
+    policy_number: str
+    vehicles: int
+    drivers: int
+    coverages: int
+    additional_interests: int
+    history_entries: int
+    endorsements: int
+    relationships: int
+    premium_snapshots: int
+    documents: int
+    extraction_runs: int
+    coi_email_operations: int
+    inbound_replacements: int
+    customer_cleanup_reason: str
+
+
+class PolicyDeletionImpactResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    data: PolicyDeletionImpactData
+
+
+class PolicyDeleteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_version: int
+    confirmation: str
+
+
+class PolicyDeleteData(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    policy_id: int
+    customer_cleanup: str
+    replayed: bool
+
+
+class PolicyDeleteResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    data: PolicyDeleteData
+
+
+class CustomerNameMutationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_version: int
+    full_name: str
+
+
+class CustomerEntityMutationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_version: int
+    entity_name: str
+    entity_type: str = "business"
+
+
+class CustomerMutationData(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    customer: CustomerDetailData
+    message: str
+    replayed: bool
+
+
+class CustomerMutationResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    data: CustomerMutationData
+
+
+class EditorOptionItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    value: str
+    label: str
+
+
+class DatabaseEditorOptionsData(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    coverage_codes: list[EditorOptionItem]
+    interest_types: list[str]
+
+
+class DatabaseEditorOptionsResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    data: DatabaseEditorOptionsData

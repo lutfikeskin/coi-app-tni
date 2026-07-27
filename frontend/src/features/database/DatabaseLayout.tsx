@@ -5,7 +5,7 @@ export function DatabaseLayout({ children }: { children: ReactNode }) {
   return <div className="database-page">
     <div className="database-breadcrumb"><a href="/app">Workspace</a><span aria-hidden="true">›</span><span>Database</span></div>
     <header className="database-header">
-      <div><h1>Policy database</h1><p>Search and inspect policy and customer records without changing portfolio data.</p></div>
+      <div><h1>Policy database</h1><p>Search, inspect, and manage policy and customer records from one workspace.</p></div>
     </header>
     <nav className="database-tabs" aria-label="Database sections">
       <NavLink to="/database/policies">Policies</NavLink>

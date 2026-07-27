@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import date
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, Request
@@ -27,6 +26,7 @@ from core.application.policy_collection_edits import (
     parse_interest_rows,
     parse_vehicle_rows,
 )
+from core.application.policy_edits import validate_policy_scalar_update
 from web.presenters.database import (
     present_coverage_editor,
     present_policy_delete,
@@ -790,52 +790,6 @@ def policy_delete(
     return RedirectResponse(redirect, status_code=303)
 
 
-def _policy_form_values(**values: str) -> tuple[dict[str, str | None], dict[str, str]]:
-    cleaned = {key: str(value or "").strip() for key, value in values.items()}
-    errors: dict[str, str] = {}
-    if not cleaned["insured_name"]:
-        errors["insured_name"] = "Insured name is required."
-    length_limits = {
-        "insured_name": 255,
-        "business_name": 255,
-        "carrier_name": 255,
-        "underwriter_name": 255,
-        "naic_number": 32,
-        "premium": 80,
-        "financial_responsibility_name": 255,
-        "insured_address": 255,
-        "insured_city": 120,
-        "insured_zip": 20,
-    }
-    for field, limit in length_limits.items():
-        if len(cleaned[field]) > limit:
-            errors[field] = f"Must be {limit} characters or fewer."
-    state = cleaned["insured_state_code"].upper()
-    cleaned["insured_state_code"] = state
-    if state and (len(state) != 2 or not state.isalpha()):
-        errors["insured_state_code"] = "Use a two-letter state code."
-    parsed_dates: dict[str, date | None] = {}
-    for field in ("effective_date", "expiration_date"):
-        try:
-            parsed_dates[field] = date.fromisoformat(cleaned[field]) if cleaned[field] else None
-        except ValueError:
-            errors[field] = "Use a valid date."
-            parsed_dates[field] = None
-    if (
-        parsed_dates["effective_date"]
-        and parsed_dates["expiration_date"]
-        and parsed_dates["expiration_date"] < parsed_dates["effective_date"]
-    ):
-        errors["expiration_date"] = "Expiration must not be before the effective date."
-    if any(ord(character) < 32 for character in cleaned["premium"]):
-        errors["premium"] = "Premium contains unsupported characters."
-    payload: dict[str, str | None] = {
-        key: (value or None)
-        for key, value in cleaned.items()
-    }
-    return payload, errors
-
-
 def _load_policy_detail(request: Request, policy_id: int):
     with request.app.state.runtime.unit_of_work() as uow:
         detail = request.app.state.runtime.portfolio(uow.session).get_policy_detail_dto(policy_id)
@@ -927,7 +881,7 @@ def policy_update(
         "insured_state_code": insured_state_code,
         "insured_zip": insured_zip,
     }
-    payload, errors = _policy_form_values(**submitted)
+    payload, errors = validate_policy_scalar_update(submitted)
     try:
         expected_version = int(version)
         if expected_version < 1:
