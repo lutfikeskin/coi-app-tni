@@ -18,7 +18,7 @@ After this work, an authenticated operator can open `/app/dashboard`, navigate a
 - [x] (2026-07-26T22:34Z) Saved the approved baseline at `docs/design/react/dashboard-shell-baseline.png` and registered this plan in `docs/execplans/README.md`.
 - [x] (2026-07-26T22:40Z) Merged documentation PR #6 into `feat/react-migration` and created `feat/react-api-foundation` from the updated integration branch.
 - [x] (2026-07-26T23:09Z) Completed Milestone 1 on `feat/react-api-foundation` and opened PR #7 into `feat/react-migration`. Local acceptance passed, and both GitHub Actions gates passed: `frontend` in 1m10s and `runtime-image` in 1m11s, including proof that Node and npm are absent from the final FastAPI image.
-- [ ] (2026-07-27T01:49Z) Milestone 2 implementation and local acceptance are complete on `feat/react-app-shell-auth`: typed shell bootstrap, responsive capability-filtered navigation, working transitional links/search, Gmail and usage states, user menu, native CSRF logout, session-expiry/forbidden/error states, mobile focus handling, visual QA, and the deterministic suite. Remaining: commit, PR, and CI evidence.
+- [x] (2026-07-27T02:07Z) Completed Milestone 2 on `feat/react-app-shell-auth` and opened PR #8 into `feat/react-migration`: typed shell bootstrap, responsive capability-filtered navigation, working transitional links/search, Gmail and usage states, user menu, native CSRF logout, session-expiry/forbidden/error states, mobile focus handling, visual QA, and the deterministic suite. Both GitHub Actions gates passed: `frontend` in 1m15s and `runtime-image` in 1m08s.
 - [ ] Milestone 3: implement the Dashboard page.
 - [ ] Milestone 4: implement Database read workflows, followed by policy and customer mutations in a separate PR.
 - [ ] Milestone 5: implement Telemetry and Audit Log in separate PRs.
@@ -264,7 +264,7 @@ Milestone 1 PR verification:
     frontend: passed in 1m10s
     runtime-image: passed in 1m11s
 
-Milestone 2 focused verification in progress:
+Milestone 2 verification:
 
     .venv/bin/python -m pytest tests/test_web_api_v1.py tests/test_web_shell.py tests/test_web_auth.py tests/test_web_sessions.py tests/test_web_gmail.py tests/test_architecture_boundaries.py -q
     43 passed, 2 warnings in 5.28s
@@ -277,6 +277,10 @@ Milestone 2 focused verification in progress:
 
     .venv/bin/python -m pytest tests/ -v --ignore=tests/test_accuracy.py
     974 passed, 8 skipped, 9 warnings in 75.25s
+
+    PR #8: https://github.com/lutfikeskin/coi-app-tni/pull/8
+    frontend: passed in 1m15s
+    runtime-image: passed in 1m08s
 
 Direct `view_image` comparison against `docs/design/react/dashboard-shell-baseline.png` confirmed the PolicyParse mark, rail/header geometry, policy-blue active/navigation treatment, true-white surfaces, cool-blue canvas, typography hierarchy, compact local SVG icon family, user identity placement, search treatment, mobile reflow, and drawer behavior. Dashboard data regions, notification/security icons, and migrated `/app/*` page links remain intentional omissions until their controls have real backend behavior.
 
