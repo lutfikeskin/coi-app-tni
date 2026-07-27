@@ -11,6 +11,7 @@ import "./styles/database.css";
 import "./styles/telemetry.css";
 import "./styles/audit.css";
 import "./styles/process-policies.css";
+import "./styles/create-coi.css";
 
 const queryClient = new QueryClient({
   defaultOptions: {

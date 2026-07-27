@@ -343,6 +343,1231 @@
         "title": "Body_upload_process_policies_documents_api_v1_process_policies_uploads_post",
         "type": "object"
       },
+      "CoiAddHolderRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "default": "",
+            "title": "Address",
+            "type": "string"
+          },
+          "city": {
+            "default": "",
+            "title": "City",
+            "type": "string"
+          },
+          "email": {
+            "default": "",
+            "title": "Email",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "state": {
+            "default": "",
+            "title": "State",
+            "type": "string"
+          },
+          "zip": {
+            "default": "",
+            "title": "Zip",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "CoiAddHolderRequest",
+        "type": "object"
+      },
+      "CoiAddHolderResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CoiHolderOptionData"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "CoiAddHolderResponse",
+        "type": "object"
+      },
+      "CoiComposeCoverageInput": {
+        "additionalProperties": false,
+        "properties": {
+          "cargo_deductible": {
+            "default": "",
+            "title": "Cargo Deductible",
+            "type": "string"
+          },
+          "cargo_limit": {
+            "default": "",
+            "title": "Cargo Limit",
+            "type": "string"
+          },
+          "coll_deductible": {
+            "default": "",
+            "title": "Coll Deductible",
+            "type": "string"
+          },
+          "comp_deductible": {
+            "default": "",
+            "title": "Comp Deductible",
+            "type": "string"
+          },
+          "gl_fire_damage_limit": {
+            "default": "",
+            "title": "Gl Fire Damage Limit",
+            "type": "string"
+          },
+          "gl_general_aggregate": {
+            "default": "",
+            "title": "Gl General Aggregate",
+            "type": "string"
+          },
+          "gl_limits_preset": {
+            "default": "$2,000,000",
+            "title": "Gl Limits Preset",
+            "type": "string"
+          },
+          "gl_med_exp_limit": {
+            "default": "",
+            "title": "Gl Med Exp Limit",
+            "type": "string"
+          },
+          "gl_occurrence_limit": {
+            "default": "",
+            "title": "Gl Occurrence Limit",
+            "type": "string"
+          },
+          "gl_personal_adv_limit": {
+            "default": "",
+            "title": "Gl Personal Adv Limit",
+            "type": "string"
+          },
+          "gl_products_aggregate": {
+            "default": "",
+            "title": "Gl Products Aggregate",
+            "type": "string"
+          },
+          "has_auto_liability": {
+            "default": false,
+            "title": "Has Auto Liability",
+            "type": "boolean"
+          },
+          "has_cargo": {
+            "default": false,
+            "title": "Has Cargo",
+            "type": "boolean"
+          },
+          "has_general_liability": {
+            "default": false,
+            "title": "Has General Liability",
+            "type": "boolean"
+          },
+          "has_reefer": {
+            "default": false,
+            "title": "Has Reefer",
+            "type": "boolean"
+          },
+          "liability_limit": {
+            "default": "",
+            "title": "Liability Limit",
+            "type": "string"
+          },
+          "reefer_deductible": {
+            "default": "",
+            "title": "Reefer Deductible",
+            "type": "string"
+          },
+          "reefer_limit": {
+            "default": "",
+            "title": "Reefer Limit",
+            "type": "string"
+          }
+        },
+        "title": "CoiComposeCoverageInput",
+        "type": "object"
+      },
+      "CoiComposeData": {
+        "additionalProperties": false,
+        "properties": {
+          "cargo_deductible": {
+            "default": "",
+            "title": "Cargo Deductible",
+            "type": "string"
+          },
+          "cargo_disabled": {
+            "default": false,
+            "title": "Cargo Disabled",
+            "type": "boolean"
+          },
+          "cargo_limit": {
+            "default": "",
+            "title": "Cargo Limit",
+            "type": "string"
+          },
+          "carrier_name": {
+            "default": "",
+            "title": "Carrier Name",
+            "type": "string"
+          },
+          "coll_deductible": {
+            "default": "",
+            "title": "Coll Deductible",
+            "type": "string"
+          },
+          "comp_deductible": {
+            "default": "",
+            "title": "Comp Deductible",
+            "type": "string"
+          },
+          "desc_font_size": {
+            "default": 8,
+            "title": "Desc Font Size",
+            "type": "integer"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "description_dirty": {
+            "default": false,
+            "title": "Description Dirty",
+            "type": "boolean"
+          },
+          "extracted_has_auto_liability": {
+            "default": false,
+            "title": "Extracted Has Auto Liability",
+            "type": "boolean"
+          },
+          "extracted_has_cargo": {
+            "default": false,
+            "title": "Extracted Has Cargo",
+            "type": "boolean"
+          },
+          "extracted_has_general_liability": {
+            "default": false,
+            "title": "Extracted Has General Liability",
+            "type": "boolean"
+          },
+          "extracted_has_reefer": {
+            "default": false,
+            "title": "Extracted Has Reefer",
+            "type": "boolean"
+          },
+          "gl_custom_fields": {
+            "items": {
+              "$ref": "#/components/schemas/CoiGlCustomFieldData"
+            },
+            "title": "Gl Custom Fields",
+            "type": "array"
+          },
+          "gl_limits_preset": {
+            "default": "$2,000,000",
+            "title": "Gl Limits Preset",
+            "type": "string"
+          },
+          "has_auto_liability": {
+            "default": false,
+            "title": "Has Auto Liability",
+            "type": "boolean"
+          },
+          "has_cargo": {
+            "default": false,
+            "title": "Has Cargo",
+            "type": "boolean"
+          },
+          "has_general_liability": {
+            "default": false,
+            "title": "Has General Liability",
+            "type": "boolean"
+          },
+          "has_reefer": {
+            "default": false,
+            "title": "Has Reefer",
+            "type": "boolean"
+          },
+          "holder_address": {
+            "default": "",
+            "title": "Holder Address",
+            "type": "string"
+          },
+          "holder_city": {
+            "default": "",
+            "title": "Holder City",
+            "type": "string"
+          },
+          "holder_email": {
+            "default": "",
+            "title": "Holder Email",
+            "type": "string"
+          },
+          "holder_name": {
+            "default": "",
+            "title": "Holder Name",
+            "type": "string"
+          },
+          "holder_state": {
+            "default": "",
+            "title": "Holder State",
+            "type": "string"
+          },
+          "holder_zip": {
+            "default": "",
+            "title": "Holder Zip",
+            "type": "string"
+          },
+          "insured_address": {
+            "default": "",
+            "title": "Insured Address",
+            "type": "string"
+          },
+          "insured_city": {
+            "default": "",
+            "title": "Insured City",
+            "type": "string"
+          },
+          "insured_name": {
+            "default": "",
+            "title": "Insured Name",
+            "type": "string"
+          },
+          "insured_state_code": {
+            "default": "",
+            "title": "Insured State Code",
+            "type": "string"
+          },
+          "insured_zip": {
+            "default": "",
+            "title": "Insured Zip",
+            "type": "string"
+          },
+          "liability_limit": {
+            "default": "",
+            "title": "Liability Limit",
+            "type": "string"
+          },
+          "naic_number": {
+            "default": "",
+            "title": "Naic Number",
+            "type": "string"
+          },
+          "reefer_deductible": {
+            "default": "",
+            "title": "Reefer Deductible",
+            "type": "string"
+          },
+          "reefer_limit": {
+            "default": "",
+            "title": "Reefer Limit",
+            "type": "string"
+          },
+          "vehicles": {
+            "items": {
+              "$ref": "#/components/schemas/CoiVehicleOptionData"
+            },
+            "title": "Vehicles",
+            "type": "array"
+          }
+        },
+        "title": "CoiComposeData",
+        "type": "object"
+      },
+      "CoiComposeRefreshData": {
+        "additionalProperties": false,
+        "properties": {
+          "coi_type": {
+            "title": "Coi Type",
+            "type": "string"
+          },
+          "compose": {
+            "$ref": "#/components/schemas/CoiComposeData"
+          }
+        },
+        "required": [
+          "compose",
+          "coi_type"
+        ],
+        "title": "CoiComposeRefreshData",
+        "type": "object"
+      },
+      "CoiComposeRefreshRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "carrier_name": {
+            "default": "",
+            "title": "Carrier Name",
+            "type": "string"
+          },
+          "coi_type": {
+            "default": "Additional Insured",
+            "title": "Coi Type",
+            "type": "string"
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/CoiComposeCoverageInput"
+          },
+          "desc_font_size": {
+            "default": 8,
+            "title": "Desc Font Size",
+            "type": "integer"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "description_dirty": {
+            "default": false,
+            "title": "Description Dirty",
+            "type": "boolean"
+          },
+          "holder_address": {
+            "default": "",
+            "title": "Holder Address",
+            "type": "string"
+          },
+          "holder_city": {
+            "default": "",
+            "title": "Holder City",
+            "type": "string"
+          },
+          "holder_email": {
+            "default": "",
+            "title": "Holder Email",
+            "type": "string"
+          },
+          "holder_name": {
+            "default": "",
+            "title": "Holder Name",
+            "type": "string"
+          },
+          "holder_state": {
+            "default": "",
+            "title": "Holder State",
+            "type": "string"
+          },
+          "holder_zip": {
+            "default": "",
+            "title": "Holder Zip",
+            "type": "string"
+          },
+          "holders": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Holders",
+            "type": "array"
+          },
+          "insured_address": {
+            "default": "",
+            "title": "Insured Address",
+            "type": "string"
+          },
+          "insured_city": {
+            "default": "",
+            "title": "Insured City",
+            "type": "string"
+          },
+          "insured_name": {
+            "default": "",
+            "title": "Insured Name",
+            "type": "string"
+          },
+          "insured_state_code": {
+            "default": "",
+            "title": "Insured State Code",
+            "type": "string"
+          },
+          "insured_zip": {
+            "default": "",
+            "title": "Insured Zip",
+            "type": "string"
+          },
+          "mode": {
+            "default": "single",
+            "title": "Mode",
+            "type": "string"
+          },
+          "naic_number": {
+            "default": "",
+            "title": "Naic Number",
+            "type": "string"
+          },
+          "policy_id": {
+            "title": "Policy Id",
+            "type": "integer"
+          },
+          "reset_description": {
+            "default": false,
+            "title": "Reset Description",
+            "type": "boolean"
+          },
+          "vehicle_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Vehicle Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "policy_id"
+        ],
+        "title": "CoiComposeRefreshRequest",
+        "type": "object"
+      },
+      "CoiComposeRefreshResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CoiComposeRefreshData"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "CoiComposeRefreshResponse",
+        "type": "object"
+      },
+      "CoiDriverItem": {
+        "additionalProperties": false,
+        "properties": {
+          "full_name": {
+            "title": "Full Name",
+            "type": "string"
+          },
+          "is_excluded": {
+            "default": false,
+            "title": "Is Excluded",
+            "type": "boolean"
+          },
+          "license_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "License Number"
+          }
+        },
+        "required": [
+          "full_name"
+        ],
+        "title": "CoiDriverItem",
+        "type": "object"
+      },
+      "CoiGlCustomFieldData": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "value"
+        ],
+        "title": "CoiGlCustomFieldData",
+        "type": "object"
+      },
+      "CoiHolderOptionData": {
+        "additionalProperties": false,
+        "properties": {
+          "address_summary": {
+            "title": "Address Summary",
+            "type": "string"
+          },
+          "email": {
+            "default": "",
+            "title": "Email",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "selected": {
+            "default": false,
+            "title": "Selected",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "address_summary"
+        ],
+        "title": "CoiHolderOptionData",
+        "type": "object"
+      },
+      "CoiHolderSearchData": {
+        "additionalProperties": false,
+        "properties": {
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "match_count": {
+            "title": "Match Count",
+            "type": "integer"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/CoiHolderOptionData"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "query": {
+            "title": "Query",
+            "type": "string"
+          },
+          "result_limit": {
+            "title": "Result Limit",
+            "type": "integer"
+          },
+          "selected_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Selected Names",
+            "type": "array"
+          }
+        },
+        "required": [
+          "query",
+          "options",
+          "selected_names",
+          "match_count",
+          "has_more",
+          "result_limit"
+        ],
+        "title": "CoiHolderSearchData",
+        "type": "object"
+      },
+      "CoiHolderSearchResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CoiHolderSearchData"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "CoiHolderSearchResponse",
+        "type": "object"
+      },
+      "CoiOption": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ],
+        "title": "CoiOption",
+        "type": "object"
+      },
+      "CoiPolicyContextData": {
+        "additionalProperties": false,
+        "properties": {
+          "business_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Business Name"
+          },
+          "carrier_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Carrier Name"
+          },
+          "driver_count": {
+            "title": "Driver Count",
+            "type": "integer"
+          },
+          "drivers": {
+            "items": {
+              "$ref": "#/components/schemas/CoiDriverItem"
+            },
+            "title": "Drivers",
+            "type": "array"
+          },
+          "effective_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Date"
+          },
+          "eligible": {
+            "title": "Eligible",
+            "type": "boolean"
+          },
+          "expiration_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiration Date"
+          },
+          "ineligible_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ineligible Reason"
+          },
+          "insured_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Insured Address"
+          },
+          "insured_city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Insured City"
+          },
+          "insured_name": {
+            "title": "Insured Name",
+            "type": "string"
+          },
+          "insured_state_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Insured State Code"
+          },
+          "insured_zip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Insured Zip"
+          },
+          "naic_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Naic Number"
+          },
+          "policy_id": {
+            "title": "Policy Id",
+            "type": "integer"
+          },
+          "policy_number": {
+            "title": "Policy Number",
+            "type": "string"
+          },
+          "policy_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Type"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "underwriter_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Underwriter Name"
+          },
+          "vehicle_count": {
+            "title": "Vehicle Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "policy_id",
+          "policy_number",
+          "insured_name",
+          "status",
+          "vehicle_count",
+          "driver_count",
+          "eligible"
+        ],
+        "title": "CoiPolicyContextData",
+        "type": "object"
+      },
+      "CoiPolicySearchItem": {
+        "additionalProperties": false,
+        "properties": {
+          "carrier_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Carrier Name"
+          },
+          "expiration_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiration Date"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "insured_name": {
+            "title": "Insured Name",
+            "type": "string"
+          },
+          "policy_number": {
+            "title": "Policy Number",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "policy_number",
+          "insured_name",
+          "status"
+        ],
+        "title": "CoiPolicySearchItem",
+        "type": "object"
+      },
+      "CoiValidateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "carrier_name": {
+            "default": "",
+            "title": "Carrier Name",
+            "type": "string"
+          },
+          "coi_type": {
+            "default": "Additional Insured",
+            "title": "Coi Type",
+            "type": "string"
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/CoiComposeCoverageInput"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "holder_address": {
+            "default": "",
+            "title": "Holder Address",
+            "type": "string"
+          },
+          "holder_city": {
+            "default": "",
+            "title": "Holder City",
+            "type": "string"
+          },
+          "holder_email": {
+            "default": "",
+            "title": "Holder Email",
+            "type": "string"
+          },
+          "holder_name": {
+            "default": "",
+            "title": "Holder Name",
+            "type": "string"
+          },
+          "holder_state": {
+            "default": "",
+            "title": "Holder State",
+            "type": "string"
+          },
+          "holder_zip": {
+            "default": "",
+            "title": "Holder Zip",
+            "type": "string"
+          },
+          "holders": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Holders",
+            "type": "array"
+          },
+          "insured_address": {
+            "default": "",
+            "title": "Insured Address",
+            "type": "string"
+          },
+          "insured_city": {
+            "default": "",
+            "title": "Insured City",
+            "type": "string"
+          },
+          "insured_name": {
+            "default": "",
+            "title": "Insured Name",
+            "type": "string"
+          },
+          "insured_state_code": {
+            "default": "",
+            "title": "Insured State Code",
+            "type": "string"
+          },
+          "insured_zip": {
+            "default": "",
+            "title": "Insured Zip",
+            "type": "string"
+          },
+          "naic_number": {
+            "default": "",
+            "title": "Naic Number",
+            "type": "string"
+          },
+          "policy_id": {
+            "title": "Policy Id",
+            "type": "integer"
+          },
+          "vehicle_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Vehicle Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "policy_id"
+        ],
+        "title": "CoiValidateRequest",
+        "type": "object"
+      },
+      "CoiValidationData": {
+        "additionalProperties": false,
+        "properties": {
+          "errors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "CoiValidationData",
+        "type": "object"
+      },
+      "CoiValidationResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CoiValidationData"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "CoiValidationResponse",
+        "type": "object"
+      },
+      "CoiVehicleOptionData": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "selected": {
+            "default": false,
+            "title": "Selected",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "CoiVehicleOptionData",
+        "type": "object"
+      },
+      "CoiWorkspaceData": {
+        "additionalProperties": false,
+        "properties": {
+          "coi_type": {
+            "default": "Additional Insured",
+            "title": "Coi Type",
+            "type": "string"
+          },
+          "coi_type_options": {
+            "items": {
+              "$ref": "#/components/schemas/CoiOption"
+            },
+            "title": "Coi Type Options",
+            "type": "array"
+          },
+          "compose": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CoiComposeData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "desc_font_sizes": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Desc Font Sizes",
+            "type": "array"
+          },
+          "gl_limits_options": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Gl Limits Options",
+            "type": "array"
+          },
+          "holder_has_more": {
+            "default": false,
+            "title": "Holder Has More",
+            "type": "boolean"
+          },
+          "holder_match_count": {
+            "default": 0,
+            "title": "Holder Match Count",
+            "type": "integer"
+          },
+          "holder_result_limit": {
+            "default": 10,
+            "title": "Holder Result Limit",
+            "type": "integer"
+          },
+          "holder_search_query": {
+            "default": "",
+            "title": "Holder Search Query",
+            "type": "string"
+          },
+          "holders": {
+            "items": {
+              "$ref": "#/components/schemas/CoiHolderOptionData"
+            },
+            "title": "Holders",
+            "type": "array"
+          },
+          "max_bulk_holders": {
+            "default": 25,
+            "title": "Max Bulk Holders",
+            "type": "integer"
+          },
+          "missing_policy": {
+            "default": false,
+            "title": "Missing Policy",
+            "type": "boolean"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "mode_options": {
+            "items": {
+              "$ref": "#/components/schemas/CoiOption"
+            },
+            "title": "Mode Options",
+            "type": "array"
+          },
+          "notice": {
+            "default": "",
+            "title": "Notice",
+            "type": "string"
+          },
+          "policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CoiPolicyContextData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "search_query": {
+            "title": "Search Query",
+            "type": "string"
+          },
+          "search_results": {
+            "items": {
+              "$ref": "#/components/schemas/CoiPolicySearchItem"
+            },
+            "title": "Search Results",
+            "type": "array"
+          },
+          "selected_holder_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Holder Name"
+          },
+          "selected_holder_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Selected Holder Names",
+            "type": "array"
+          },
+          "selected_policy_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Policy Id"
+          }
+        },
+        "required": [
+          "mode",
+          "search_query",
+          "selected_policy_id",
+          "selected_holder_name"
+        ],
+        "title": "CoiWorkspaceData",
+        "type": "object"
+      },
+      "CoiWorkspaceResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CoiWorkspaceData"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "CoiWorkspaceResponse",
+        "type": "object"
+      },
       "CoverageCollectionMutationRequest": {
         "additionalProperties": false,
         "properties": {
@@ -6739,6 +7964,649 @@
         "summary": "Get Audit Options",
         "tags": [
           "api-v1-audit"
+        ]
+      }
+    },
+    "/api/v1/coi/compose/refresh": {
+      "post": {
+        "operationId": "refresh_coi_compose_api_v1_coi_compose_refresh_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CoiComposeRefreshRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoiComposeRefreshResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Refresh Coi Compose",
+        "tags": [
+          "api-v1-coi"
+        ]
+      }
+    },
+    "/api/v1/coi/holders": {
+      "post": {
+        "operationId": "add_coi_holder_api_v1_coi_holders_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CoiAddHolderRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoiAddHolderResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Add Coi Holder",
+        "tags": [
+          "api-v1-coi"
+        ]
+      }
+    },
+    "/api/v1/coi/holders/search": {
+      "get": {
+        "operationId": "search_coi_holders_api_v1_coi_holders_search_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "query",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Query",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "selected_holder",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Selected Holder"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoiHolderSearchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Search Coi Holders",
+        "tags": [
+          "api-v1-coi"
+        ]
+      }
+    },
+    "/api/v1/coi/validate": {
+      "post": {
+        "operationId": "validate_coi_compose_api_v1_coi_validate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CoiValidateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoiValidationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Validate Coi Compose",
+        "tags": [
+          "api-v1-coi"
+        ]
+      }
+    },
+    "/api/v1/coi/workspace": {
+      "get": {
+        "operationId": "get_coi_workspace_api_v1_coi_workspace_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "policy_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Policy Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mode",
+            "required": false,
+            "schema": {
+              "default": "single",
+              "title": "Mode",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "query",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Query",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "holder_query",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Holder Query",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "coi_type",
+            "required": false,
+            "schema": {
+              "default": "Additional Insured",
+              "title": "Coi Type",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "holder",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Holder"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoiWorkspaceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Get Coi Workspace",
+        "tags": [
+          "api-v1-coi"
         ]
       }
     },

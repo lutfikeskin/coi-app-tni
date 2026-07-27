@@ -2,6 +2,13 @@ import type {
   AuditEventDetailResponse,
   AuditFilterOptionsResponse,
   AuditPageResponse,
+  CoiAddHolderResponse,
+  CoiComposeRefreshRequest,
+  CoiComposeRefreshResponse,
+  CoiHolderSearchResponse,
+  CoiValidateRequest,
+  CoiValidationResponse,
+  CoiWorkspaceResponse,
   DashboardActivityResponse,
   DashboardAnalyticsResponse,
   DashboardExpirationsResponse,
@@ -59,6 +66,13 @@ export type {
   AuditEventDetailResponse,
   AuditFilterOptionsResponse,
   AuditPageResponse,
+  CoiAddHolderResponse,
+  CoiComposeRefreshRequest,
+  CoiComposeRefreshResponse,
+  CoiHolderSearchResponse,
+  CoiValidateRequest,
+  CoiValidationResponse,
+  CoiWorkspaceResponse,
   DashboardActivityResponse,
   DashboardAnalyticsResponse,
   DashboardExpirationsResponse,
@@ -219,6 +233,69 @@ export async function getSession(signal?: AbortSignal): Promise<SessionResponse>
 
 export function getShell(signal?: AbortSignal): Promise<ShellResponse> {
   return apiRequest<ShellResponse>("/api/v1/shell", { signal });
+}
+
+export function getCoiWorkspace(
+  params: {
+    policyId?: number | null;
+    mode?: string;
+    query?: string;
+    holderQuery?: string;
+    coiType?: string;
+    holders?: string[];
+  } = {},
+  signal?: AbortSignal,
+): Promise<CoiWorkspaceResponse> {
+  const search = new URLSearchParams();
+  if (params.policyId != null) search.set("policy_id", String(params.policyId));
+  if (params.mode) search.set("mode", params.mode);
+  if (params.query) search.set("query", params.query);
+  if (params.holderQuery) search.set("holder_query", params.holderQuery);
+  if (params.coiType) search.set("coi_type", params.coiType);
+  for (const holder of params.holders ?? []) search.append("holder", holder);
+  const suffix = search.toString() ? `?${search.toString()}` : "";
+  return apiRequest<CoiWorkspaceResponse>(`/api/v1/coi/workspace${suffix}`, { signal });
+}
+
+export function searchCoiHolders(
+  params: { query?: string; selectedHolders?: string[] } = {},
+  signal?: AbortSignal,
+): Promise<CoiHolderSearchResponse> {
+  const search = new URLSearchParams();
+  if (params.query) search.set("query", params.query);
+  for (const holder of params.selectedHolders ?? []) search.append("selected_holder", holder);
+  const suffix = search.toString() ? `?${search.toString()}` : "";
+  return apiRequest<CoiHolderSearchResponse>(`/api/v1/coi/holders/search${suffix}`, { signal });
+}
+
+export function refreshCoiCompose(
+  payload: CoiComposeRefreshRequest,
+): Promise<CoiComposeRefreshResponse> {
+  return apiRequest("/api/v1/coi/compose/refresh", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function validateCoiCompose(payload: CoiValidateRequest): Promise<CoiValidationResponse> {
+  return apiRequest("/api/v1/coi/validate", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function addCoiHolder(payload: {
+  name: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  zip?: string;
+  email?: string;
+}): Promise<CoiAddHolderResponse> {
+  return apiRequest("/api/v1/coi/holders", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }
 
 function telemetryQuery(range: string, page?: number): string {

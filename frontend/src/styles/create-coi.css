@@ -1,0 +1,158 @@
+.create-coi-page {
+  display: grid;
+  gap: 1.25rem;
+  padding: 0 0 2rem;
+}
+
+.create-coi-breadcrumb {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  color: var(--text-muted, #5b6b7c);
+  font-size: 0.875rem;
+}
+
+.create-coi-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.create-coi-header h1 {
+  margin: 0 0 0.35rem;
+}
+
+.create-coi-header p,
+.create-coi-help {
+  margin: 0;
+  color: var(--text-muted, #5b6b7c);
+}
+
+.create-coi-mode {
+  display: inline-flex;
+  gap: 0.35rem;
+}
+
+.create-coi-mode button,
+.create-coi-panel button,
+.create-coi-search button {
+  border: 1px solid var(--border, #d7dee7);
+  background: #fff;
+  border-radius: 0.5rem;
+  padding: 0.55rem 0.85rem;
+  cursor: pointer;
+}
+
+.create-coi-mode button.is-active,
+.create-coi-policy-list button.is-selected,
+.create-coi-holder-list button.is-selected,
+.create-coi-panel .primary-action {
+  background: var(--policy-blue, #1f4b99);
+  border-color: var(--policy-blue, #1f4b99);
+  color: #fff;
+}
+
+.create-coi-notice,
+.create-coi-warning {
+  margin: 0;
+  padding: 0.85rem 1rem;
+  border-radius: 0.5rem;
+  background: #fff8e8;
+  border: 1px solid #f0d9a0;
+}
+
+.create-coi-panel {
+  background: #fff;
+  border: 1px solid var(--border, #d7dee7);
+  border-radius: 0.75rem;
+  padding: 1rem 1.15rem;
+  display: grid;
+  gap: 0.85rem;
+}
+
+.create-coi-panel h2,
+.create-coi-panel h3 {
+  margin: 0;
+}
+
+.create-coi-inline,
+.create-coi-grid,
+.create-coi-toggles {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.create-coi-inline {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.create-coi-grid {
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+}
+
+.create-coi-panel label {
+  display: grid;
+  gap: 0.35rem;
+  font-size: 0.925rem;
+}
+
+.create-coi-panel input,
+.create-coi-panel select,
+.create-coi-panel textarea {
+  width: 100%;
+  border: 1px solid var(--border, #d7dee7);
+  border-radius: 0.5rem;
+  padding: 0.55rem 0.7rem;
+  font: inherit;
+}
+
+.create-coi-policy-list,
+.create-coi-holder-list,
+.create-coi-validation ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.create-coi-policy-list button,
+.create-coi-holder-list button {
+  width: 100%;
+  text-align: left;
+  display: grid;
+  gap: 0.2rem;
+}
+
+.create-coi-policy-context {
+  display: grid;
+  gap: 0.25rem;
+  padding-top: 0.35rem;
+  border-top: 1px solid var(--border, #d7dee7);
+}
+
+.create-coi-toggles {
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+}
+
+.create-coi-toggles label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.create-coi-toggles input {
+  width: auto;
+}
+
+.create-coi-warnings {
+  color: #8a5a00;
+}
+
+@media (max-width: 720px) {
+  .create-coi-inline {
+    grid-template-columns: 1fr;
+  }
+}

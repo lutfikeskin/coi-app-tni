@@ -1060,6 +1060,61 @@ class CoiCompositionService:
                 return data
         return None
 
+    def validate_compose(
+        self,
+        *,
+        policy_id: int,
+        holder_name: str,
+        coi_type: str,
+        coverage: CoiCoverageFormInput,
+        description: str = "",
+        selected_vehicle_ids: list[int] | tuple[int, ...] | None = None,
+        insured_overrides: dict | None = None,
+        holder_overrides: dict | None = None,
+    ) -> CoiValidationResult:
+        """Validate a draft composition without generating PDF bytes."""
+
+        cleaned_type = self._clean_coi_type(coi_type)
+        policy = self.portfolio.get_policy_by_id(int(policy_id))
+        if policy is None:
+            raise ResourceNotFoundError("That policy was not found.")
+        name = (holder_name or "").strip()
+        if not name:
+            raise ApplicationValidationError(
+                "Select a certificate holder.",
+                field_errors=(FieldError("holder_name", "Required."),),
+            )
+        holder = self._resolve_holder(name)
+        if holder is None:
+            raise ApplicationValidationError(
+                "That certificate holder was not found.",
+                field_errors=(FieldError("holder_name", "Unknown holder."),),
+            )
+        holder = self._apply_holder_overrides(holder, holder_overrides)
+        selected_vehicles = self._resolve_policy_vehicles(
+            policy,
+            selected_vehicle_ids or (),
+        )
+        payload, holder_out = self._compose_payload_and_holder(
+            policy=policy,
+            holder=holder,
+            coi_type=cleaned_type,
+            coverage=coverage,
+            description=description,
+            selected_vehicles=selected_vehicles,
+            insured_overrides=insured_overrides,
+        )
+        errors, warnings = self.workflow.validate_generation(
+            payload,
+            holder_out,
+            cleaned_type,
+            selected_vehicles,
+        )
+        return CoiValidationResult(
+            errors=tuple(str(item) for item in errors),
+            warnings=tuple(str(item) for item in warnings),
+        )
+
     def _execute_generate_single(
         self,
         job: Job,
