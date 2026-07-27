@@ -20,7 +20,8 @@ After this work, an authenticated operator can open `/app/dashboard`, navigate a
 - [x] (2026-07-26T23:09Z) Completed Milestone 1 on `feat/react-api-foundation` and opened PR #7 into `feat/react-migration`. Local acceptance passed, and both GitHub Actions gates passed: `frontend` in 1m10s and `runtime-image` in 1m11s, including proof that Node and npm are absent from the final FastAPI image.
 - [x] (2026-07-27T02:07Z) Completed Milestone 2 on `feat/react-app-shell-auth` and opened PR #8 into `feat/react-migration`: typed shell bootstrap, responsive capability-filtered navigation, working transitional links/search, Gmail and usage states, user menu, native CSRF logout, session-expiry/forbidden/error states, mobile focus handling, visual QA, and the deterministic suite. Both GitHub Actions gates passed: `frontend` in 1m15s and `runtime-image` in 1m08s.
 - [x] (2026-07-27T06:54Z) Completed Milestone 3 on `feat/react-dashboard` and opened PR #9 into `feat/react-migration`: five typed, capability-protected portfolio regions; feature-flagged `/app/dashboard` routing; parallel section loading/retry/refresh; URL-backed policy lookup; safe transitions to policy detail and Create COI; populated, empty, partial, complete-error, and narrow states; and direct visual QA. Both GitHub Actions gates passed: `frontend` in 1m39s and `runtime-image` in 1m05s.
-- [ ] Milestone 4: implement Database read workflows, followed by policy and customer mutations in a separate PR.
+- [x] (2026-07-27T07:27Z) Completed Milestone 4 read workflows on `feat/react-database-read`: feature-flagged policy/customer search, filters, server pagination, stable detail routes, nested portfolio records, truthful report estimates, and authorized handoffs to the existing audited export/job workflow; Jinja Database routes remain unchanged.
+- [ ] Milestone 4 write workflows: implement policy and customer mutations in a separate `feat/react-database-write` PR after the read PR merges.
 - [ ] Milestone 5: implement Telemetry and Audit Log in separate PRs.
 - [ ] Milestone 6: implement Process Policies submission/job handling, followed by review/save in a separate PR.
 - [ ] Milestone 7: implement Create COI composition, followed by generation/Gmail delivery in a separate PR.
@@ -59,6 +60,9 @@ After this work, an authenticated operator can open `/app/dashboard`, navigate a
 
 - Observation: Several attractive Dashboard values in the approved concept are not supported by the current portfolio contract.
   Evidence: the backend exposes current totals, active policies, upcoming expirations, carrier distribution, a six-month expiration timeline, and recently updated policies. It does not expose historical deltas, lapsed alerts, extraction-health claims, or recent-document confidence. Milestone 3 preserves the concept's layout and hierarchy while omitting those unsupported claims.
+
+- Observation: Database read DTOs were already frontend-neutral and required no business-service rewrite.
+  Evidence: `PortfolioService.list_policy_summaries`, `get_policy_detail_dto`, `list_customer_summaries`, and `get_customer_detail_dto` return detached paginated dataclasses. Milestone 4 added only typed `/api/v1/database/*` serialization and reused the existing report estimator services; no ORM object crosses the API boundary.
 
 ## Decision Log
 
@@ -106,9 +110,13 @@ After this work, an authenticated operator can open `/app/dashboard`, navigate a
   Rationale: Parallel section contracts make partial failure, bounded results, and section-level retry real while keeping calculations, ordering, and authorization in `PortfolioService`. The existing aggregate `dashboard()` method continues to serve Jinja unchanged.
   Date/Author: 2026-07-27 / Codex.
 
+- Decision: Keep Database report generation and tracked-job mutations on the established server-rendered routes during the read-only branch.
+  Rationale: The React page can present typed server estimates and working authorized generation/download handoffs without duplicating audit, CSRF, idempotency, artifact, or retry behavior. Native JSON job commands belong with the mutation branch, where their complete state machine can be implemented and tested together.
+  Date/Author: 2026-07-27 / Codex.
+
 ## Outcomes & Retrospective
 
-The planning and audit increment established a safe branch topology, confirmed that backend services and workers can remain shared, and identified the missing typed HTTP boundary as the first implementation milestone. Milestone 1 proved the intended composition and merged through PR #7. Milestone 2 added the responsive authenticated shell and merged through PR #8. Milestone 3 now implements the first complete React workflow as a feature-flagged, read-only Dashboard backed by independent application-service reads. Jinja `/dashboard` remains intact, no production route changed, and disabling the `dashboard` workflow returns shell navigation and search to Jinja. After the Dashboard PR merges, the next bounded work is Database read workflows.
+The planning and audit increment established a safe branch topology, confirmed that backend services and workers can remain shared, and identified the missing typed HTTP boundary as the first implementation milestone. Milestone 1 proved the intended composition and merged through PR #7. Milestone 2 added the responsive authenticated shell and merged through PR #8. Milestone 3 delivered the first complete React workflow as a feature-flagged Dashboard. Milestone 4 read workflows now provide the same additive rollback shape for Database: disabling `database` restores Jinja navigation while `/database/*` remains the canonical fallback. No production route, schema, worker, or domain rule changed. The next bounded work after this branch merges is `feat/react-database-write`.
 
 ## Context and Orientation
 
@@ -310,6 +318,22 @@ Milestone 3 local verification:
     runtime-image: passed in 1m05s
 
 Direct `view_image` comparison against `docs/design/react/dashboard-shell-baseline.png` confirmed the native-size shell geometry, first-viewport hierarchy, white/cool-blue palette, metric and control typography, warning treatment, analytics/table container model, compact row density, and responsive drawer. Intentional data-truth deviations are five current metrics instead of four trend cards, one supported expiration warning instead of invented lapsed/pipeline alerts, carrier and expiration magnitude displays instead of unsupported historical trends, and recent policy activity instead of recent document confidence.
+
+Milestone 4 read verification:
+
+    .venv/bin/pytest tests/test_web_api_database.py tests/test_web_api_v1.py tests/test_web_api_dashboard.py -q
+    17 passed
+
+    .venv/bin/pytest tests/test_web_database.py tests/test_architecture_boundaries.py tests/test_export_openapi.py -q
+    51 passed
+
+    npm test -- --run; npm run lint; npm run typecheck; npm run build; npm audit --audit-level=high
+    18 tests passed; lint and typecheck exited 0; Vite built 149 modules; 0 vulnerabilities
+
+    .venv/bin/pytest tests/ -v --ignore=tests/test_accuracy.py
+    984 passed, 8 skipped in 78.52s
+
+Playwright Chromium against the real local FastAPI build exercised sign-in, the populated policy table, policy detail, Customers, Reports, and the 390x844 responsive record view. The 1504x1046 and 390x844 captures had zero console errors, zero failed requests, and no horizontal overflow. Direct `view_image` comparison with `docs/design/react/dashboard-shell-baseline.png` confirmed true-white/cool-blue surfaces, shell and header geometry, policy-blue navigation/selection treatment, typography hierarchy, compact table density, status colors, and mobile labeled records. Intentional deviations are Database-specific tabs, filter controls, tables, and detail sections driven by the approved PC-04 contract; no unsupported metrics or decorative concepts were added.
 
 ## Interfaces and Dependencies
 

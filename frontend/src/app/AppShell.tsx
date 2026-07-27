@@ -113,6 +113,7 @@ export function AppShell({ children, session, shell }: AppShellProps) {
   const gmailNotice = GMAIL_NOTICES[new URLSearchParams(location.search).get("gmail") ?? ""];
   const activePath = `/app${location.pathname === "/" ? "" : location.pathname}`;
   const dashboardEnabled = session.enabled_workflows.includes("dashboard");
+  const databaseEnabled = session.enabled_workflows.includes("database");
 
   useEffect(() => {
     if (previousPathRef.current !== location.pathname) {
@@ -262,7 +263,7 @@ export function AppShell({ children, session, shell }: AppShellProps) {
 
       <div className="app-workspace">
         <header className="workspace-header">
-          <form className="policy-search" action={dashboardEnabled ? "/app/dashboard" : "/dashboard"} method="get" role="search">
+          <form className="policy-search" action={databaseEnabled ? "/app/database/policies" : dashboardEnabled ? "/app/dashboard" : "/dashboard"} method="get" role="search">
             <Icon name="search" />
             <label className="sr-only" htmlFor="global-policy-search">Search policies</label>
             <input

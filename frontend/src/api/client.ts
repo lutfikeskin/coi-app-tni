@@ -4,9 +4,14 @@ import type {
   DashboardExpirationsResponse,
   DashboardMetricsResponse,
   DashboardPolicyLookupResponse,
+  CustomerDetailResponse,
+  CustomerListResponse,
+  DatabaseReportsResponse,
   ErrorResponse,
   SessionResponse,
   ShellResponse,
+  PolicyDetailResponse,
+  PolicyListResponse,
 } from "./schema.generated";
 
 export type {
@@ -15,6 +20,11 @@ export type {
   DashboardExpirationsResponse,
   DashboardMetricsResponse,
   DashboardPolicyLookupResponse,
+  CustomerDetailResponse,
+  CustomerListResponse,
+  DatabaseReportsResponse,
+  PolicyDetailResponse,
+  PolicyListResponse,
   SessionResponse,
   ShellResponse,
 };
@@ -112,4 +122,62 @@ export function getDashboardPolicyLookup(
     `/api/v1/dashboard/policy-lookup?${parameters.toString()}`,
     { signal },
   );
+}
+
+export type PolicyListParameters = {
+  query?: string;
+  status?: string;
+  sort?: string;
+  page?: number;
+  pageSize?: number;
+};
+
+export function getDatabasePolicies(
+  parameters: PolicyListParameters,
+  signal?: AbortSignal,
+): Promise<PolicyListResponse> {
+  const query = new URLSearchParams();
+  if (parameters.query) query.set("query", parameters.query);
+  if (parameters.status) query.set("status", parameters.status);
+  if (parameters.sort) query.set("sort", parameters.sort);
+  if (parameters.page && parameters.page !== 1) query.set("page", String(parameters.page));
+  if (parameters.pageSize) query.set("page_size", String(parameters.pageSize));
+  return apiRequest<PolicyListResponse>(`/api/v1/database/policies?${query.toString()}`, { signal });
+}
+
+export function getDatabasePolicy(id: number, signal?: AbortSignal): Promise<PolicyDetailResponse> {
+  return apiRequest<PolicyDetailResponse>(`/api/v1/database/policies/${id}`, { signal });
+}
+
+export type CustomerListParameters = {
+  query?: string;
+  filter?: string;
+  page?: number;
+  pageSize?: number;
+};
+
+export function getDatabaseCustomers(
+  parameters: CustomerListParameters,
+  signal?: AbortSignal,
+): Promise<CustomerListResponse> {
+  const query = new URLSearchParams();
+  if (parameters.query) query.set("query", parameters.query);
+  if (parameters.filter && parameters.filter !== "active") query.set("filter", parameters.filter);
+  if (parameters.page && parameters.page !== 1) query.set("page", String(parameters.page));
+  if (parameters.pageSize) query.set("page_size", String(parameters.pageSize));
+  return apiRequest<CustomerListResponse>(`/api/v1/database/customers?${query.toString()}`, { signal });
+}
+
+export function getDatabaseCustomer(id: number, signal?: AbortSignal): Promise<CustomerDetailResponse> {
+  return apiRequest<CustomerDetailResponse>(`/api/v1/database/customers/${id}`, { signal });
+}
+
+export function getDatabaseReports(
+  days: number,
+  queryValue: string,
+  signal?: AbortSignal,
+): Promise<DatabaseReportsResponse> {
+  const query = new URLSearchParams({ days: String(days) });
+  if (queryValue) query.set("query", queryValue);
+  return apiRequest<DatabaseReportsResponse>(`/api/v1/database/reports?${query.toString()}`, { signal });
 }

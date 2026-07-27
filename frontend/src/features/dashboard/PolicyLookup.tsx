@@ -5,7 +5,7 @@ import { useSearchParams } from "react-router";
 import { getDashboardPolicyLookup } from "../../api/client";
 import { DashboardSection, SectionSkeleton } from "./DashboardSection";
 
-export function PolicyLookup() {
+export function PolicyLookup({ databaseBase = "/database/policies" }: { databaseBase?: string }) {
   const [parameters, setParameters] = useSearchParams();
   const query = parameters.get("query")?.trim() ?? "";
   const [selection, setSelection] = useState<{ id: number | null; query: string }>({ id: null, query: "" });
@@ -58,7 +58,7 @@ export function PolicyLookup() {
         </li>)}</ul></> : null}
       </div>
       <div className="lookup-actions">
-        <a className={selected ? "secondary-action" : "secondary-action is-disabled"} aria-disabled={!selected} href={selected ? `/database/policies/${selected.id}?back=/app/dashboard` : undefined}>Edit policy</a>
+        <a className={selected ? "secondary-action" : "secondary-action is-disabled"} aria-disabled={!selected} href={selected ? `${databaseBase}/${selected.id}${databaseBase.startsWith("/app/") ? "" : "?back=/app/dashboard"}` : undefined}>Edit policy</a>
         <a className={selected ? "primary-action" : "primary-action is-disabled"} aria-disabled={!selected} href={selected ? `/coi/create?policy_id=${selected.id}` : undefined}>Open Create COI</a>
       </div>
     </DashboardSection>

@@ -141,4 +141,21 @@ describe("AppShell", () => {
     expect(dashboardLink.getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("search").getAttribute("action")).toBe("/app/dashboard");
   });
+
+  it("prefers the React Database for global policy search when enabled", () => {
+    const databaseSession = { ...session, enabled_workflows: ["foundation", "dashboard", "database"] };
+    const databaseShell = {
+      ...shell,
+      navigation: shell.navigation.map((item) =>
+        item.key === "database" ? { ...item, href: "/app/database/policies" } : item,
+      ),
+    };
+    render(
+      <MemoryRouter basename="/app" initialEntries={["/app/database/policies"]}>
+        <AppShell session={databaseSession} shell={databaseShell}><h1>Database</h1></AppShell>
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("link", { name: "Database" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("search").getAttribute("action")).toBe("/app/database/policies");
+  });
 });
