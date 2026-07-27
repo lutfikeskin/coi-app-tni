@@ -1,5 +1,10 @@
 """Pydantic response models for API v1."""
 
+from web.api.v1.schemas.audit import (
+    AuditEventDetailResponse,
+    AuditFilterOptionsResponse,
+    AuditPageResponse,
+)
 from web.api.v1.schemas.dashboard import (
     DashboardActivityResponse,
     DashboardAnalyticsResponse,
@@ -17,6 +22,9 @@ from web.api.v1.schemas.telemetry import (
 )
 
 __all__ = [
+    "AuditEventDetailResponse",
+    "AuditFilterOptionsResponse",
+    "AuditPageResponse",
     "DashboardActivityResponse",
     "DashboardAnalyticsResponse",
     "DashboardExpirationsResponse",

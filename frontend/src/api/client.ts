@@ -1,4 +1,7 @@
 import type {
+  AuditEventDetailResponse,
+  AuditFilterOptionsResponse,
+  AuditPageResponse,
   DashboardActivityResponse,
   DashboardAnalyticsResponse,
   DashboardExpirationsResponse,
@@ -33,6 +36,9 @@ import type {
 } from "./schema.generated";
 
 export type {
+  AuditEventDetailResponse,
+  AuditFilterOptionsResponse,
+  AuditPageResponse,
   DashboardActivityResponse,
   DashboardAnalyticsResponse,
   DashboardExpirationsResponse,
@@ -86,6 +92,49 @@ export class ApiError extends Error {
     this.correlationId = payload.correlation_id;
     this.fieldErrors = payload.field_errors;
   }
+}
+
+export type AuditListParameters = {
+  startDate?: string;
+  endDate?: string;
+  actorEmail?: string;
+  action?: string;
+  category?: string;
+  outcome?: string;
+  objectType?: string;
+  page?: number;
+};
+
+function auditQuery(parameters: AuditListParameters): string {
+  const query = new URLSearchParams();
+  if (parameters.startDate) query.set("start_date", parameters.startDate);
+  if (parameters.endDate) query.set("end_date", parameters.endDate);
+  if (parameters.actorEmail) query.set("actor_email", parameters.actorEmail);
+  if (parameters.action) query.set("action", parameters.action);
+  if (parameters.category) query.set("category", parameters.category);
+  if (parameters.outcome) query.set("outcome", parameters.outcome);
+  if (parameters.objectType) query.set("object_type", parameters.objectType);
+  if (parameters.page && parameters.page !== 1) query.set("page", String(parameters.page));
+  return query.toString();
+}
+
+export function getAuditOptions(signal?: AbortSignal): Promise<AuditFilterOptionsResponse> {
+  return apiRequest("/api/v1/audit/options", { signal });
+}
+
+export function getAuditEvents(
+  parameters: AuditListParameters,
+  signal?: AbortSignal,
+): Promise<AuditPageResponse> {
+  return apiRequest(`/api/v1/audit/events?${auditQuery(parameters)}`, { signal });
+}
+
+export function getAuditEvent(eventUuid: string, signal?: AbortSignal): Promise<AuditEventDetailResponse> {
+  return apiRequest(`/api/v1/audit/events/${encodeURIComponent(eventUuid)}`, { signal });
+}
+
+export function auditExportUrl(parameters: AuditListParameters): string {
+  return `/api/v1/audit/export?${auditQuery(parameters)}`;
 }
 
 export async function apiRequest<T>(

@@ -9,6 +9,7 @@ import "./styles/shell.css";
 import "./styles/dashboard.css";
 import "./styles/database.css";
 import "./styles/telemetry.css";
+import "./styles/audit.css";
 
 const queryClient = new QueryClient({
   defaultOptions: {
