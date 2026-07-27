@@ -146,16 +146,64 @@ def test_process_policies_api_upload_queue_job_and_save(monkeypatch, tmp_path):
         assert "SECRET_MODEL_TEXT" not in job.text
         assert job_data["decision"] is not None
         assert job_data["decision"]["review_href"] == (
-            f"/policies/process/jobs/{job_uuid}/review"
+            f"/app/policies/process/jobs/{job_uuid}/review"
         )
         assert job_data["decision"]["can_save_extracted"] is True
 
+        review = client.get(f"/api/v1/process-policies/jobs/{job_uuid}/review")
+        assert review.status_code == 200
+        review_data = review.json()["data"]
+        assert review_data["job_uuid"] == job_uuid
+        assert review_data["available"] is True
+        assert "SECRET_MODEL_TEXT" not in review.text
+        assert review_data["document_href"] in {
+            None,
+            f"/api/v1/process-policies/jobs/{job_uuid}/document",
+        }
+        assert review_data["can_save"] is True
+        assert review_data["save_idempotency_key"]
+        assert review_data["skip_idempotency_key"]
+
+        draft = client.post(
+            f"/api/v1/process-policies/jobs/{job_uuid}/review/draft",
+            json={
+                "expected_draft_version": 0,
+                "policy_overrides": {
+                    "insured_name": "Draft Ada",
+                    "policy_number": "API-PP-1",
+                    "carrier_name": "Example Mutual",
+                },
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        assert draft.status_code == 200
+        assert draft.json()["data"]["draft_version"] == 1
+        assert draft.json()["data"]["has_draft"] is True
+
+        stale = client.post(
+            f"/api/v1/process-policies/jobs/{job_uuid}/review/draft",
+            json={
+                "expected_draft_version": 0,
+                "policy_overrides": {"insured_name": "Stale Ada"},
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        assert stale.status_code == 409
+        assert stale.json()["error_code"] == "resource.stale_version"
+
         saved = client.post(
-            f"/api/v1/process-policies/jobs/{job_uuid}/save-extracted",
-            json={},
+            f"/api/v1/process-policies/jobs/{job_uuid}/save",
+            json={
+                "policy_overrides": {
+                    "insured_name": "Draft Ada",
+                    "policy_number": "API-PP-1",
+                    "carrier_name": "Example Mutual",
+                },
+                "confirm_existing_update": False,
+            },
             headers={
                 "X-CSRF-Token": session.csrf_token,
-                "Idempotency-Key": job_data["decision"]["save_idempotency_key"],
+                "Idempotency-Key": review_data["save_idempotency_key"],
             },
         )
         assert saved.status_code == 200
@@ -165,6 +213,92 @@ def test_process_policies_api_upload_queue_job_and_save(monkeypatch, tmp_path):
         runs = client.get("/api/v1/process-policies/runs")
         assert runs.status_code == 200
         assert runs.json()["data"]["total_items"] >= 1
+
+
+def test_process_policies_api_review_skip_and_flag_off_href(monkeypatch, tmp_path):
+    db_path = tmp_path / "api-pp-review-skip.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    _patch_extraction(monkeypatch)
+    session = _session(init_db(str(db_path)), email="skipper@example.com")
+    pdf = _blank_pdf()
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        upload = client.post(
+            "/api/v1/process-policies/uploads",
+            files={"file": ("skip.pdf", pdf, "application/pdf")},
+            headers={
+                "X-CSRF-Token": session.csrf_token,
+                "Idempotency-Key": "skip-batch-1",
+            },
+        )
+        job_uuid = upload.json()["data"]["job_uuids"][0]
+        review = client.get(f"/api/v1/process-policies/jobs/{job_uuid}/review")
+        skip_key = review.json()["data"]["skip_idempotency_key"]
+        skipped = client.post(
+            f"/api/v1/process-policies/jobs/{job_uuid}/skip",
+            headers={
+                "X-CSRF-Token": session.csrf_token,
+                "Idempotency-Key": skip_key,
+            },
+        )
+        assert skipped.status_code == 200
+        assert skipped.json()["data"]["disposition"] == "discarded"
+
+    session_off = _session(init_db(str(db_path)), email="flag-off@example.com")
+    with TestClient(
+        create_app(
+            _settings(react_enabled_workflows=("foundation",)),
+            rate_limiter=MemoryRateLimiter(),
+        )
+    ) as client:
+        client.cookies.set("coi_session", session_off.raw_token)
+        upload = client.post(
+            "/api/v1/process-policies/uploads",
+            files={"file": ("jinja.pdf", pdf, "application/pdf")},
+            headers={
+                "X-CSRF-Token": session_off.csrf_token,
+                "Idempotency-Key": "flag-off-batch",
+            },
+        )
+        job_uuid = upload.json()["data"]["job_uuids"][0]
+        job = client.get(f"/api/v1/process-policies/jobs/{job_uuid}")
+        assert job.json()["data"]["decision"]["review_href"] == (
+            f"/policies/process/jobs/{job_uuid}/review"
+        )
+
+
+def test_process_policies_api_upload_queue_job_and_save_extracted_only(monkeypatch, tmp_path):
+    """Original save-extracted path still works after review APIs."""
+    db_path = tmp_path / "api-pp-save-extracted.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    _patch_extraction(monkeypatch)
+    session = _session(init_db(str(db_path)), email="extracted@example.com")
+    pdf = _blank_pdf()
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        upload = client.post(
+            "/api/v1/process-policies/uploads",
+            files={"file": ("policy.pdf", pdf, "application/pdf")},
+            headers={
+                "X-CSRF-Token": session.csrf_token,
+                "Idempotency-Key": "extracted-batch",
+            },
+        )
+        job_uuid = upload.json()["data"]["job_uuids"][0]
+        job = client.get(f"/api/v1/process-policies/jobs/{job_uuid}")
+        saved = client.post(
+            f"/api/v1/process-policies/jobs/{job_uuid}/save-extracted",
+            json={},
+            headers={
+                "X-CSRF-Token": session.csrf_token,
+                "Idempotency-Key": job.json()["data"]["decision"]["save_idempotency_key"],
+            },
+        )
+        assert saved.status_code == 200
+        assert saved.json()["data"]["disposition"]
 
 
 def test_process_policies_api_upload_disabled_is_not_found(monkeypatch, tmp_path):

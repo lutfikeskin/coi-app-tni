@@ -635,6 +635,186 @@ export interface ProcessPoliciesRetryResponse {
   data: ProcessPoliciesRetryData;
 }
 
+export interface ProcessPoliciesReviewCollectionEditor {
+  kind: string;
+  rows?: Array<ProcessPoliciesReviewEditableRow>;
+  collection_error?: string;
+  blocked_reason?: string;
+  enabled?: boolean;
+}
+
+export interface ProcessPoliciesReviewCollectionsRequest {
+  vehicles?: Array<Record<string, string>> | null;
+  drivers?: Array<Record<string, string>> | null;
+  coverages?: Array<Record<string, string>> | null;
+  interests?: Array<Record<string, string>> | null;
+}
+
+export interface ProcessPoliciesReviewCustomerMatch {
+  confidence: string;
+  customer_id: number | null;
+  customer_name: string;
+  reason: string;
+  needs_confirm?: boolean;
+  confirmed_customer_id?: number | null;
+  denied?: boolean;
+  commercial_owner_name?: string;
+}
+
+export interface ProcessPoliciesReviewData {
+  job_uuid: string;
+  available: boolean;
+  unavailable_reason: string | null;
+  display_filename: string;
+  extraction_run_id: number | null;
+  document_type: string;
+  policy_type: string;
+  extractable: boolean | null;
+  classification_summary: string;
+  policy_fields?: Array<ProcessPoliciesReviewField>;
+  editable_policy_fields?: Array<ProcessPoliciesReviewEditableField>;
+  coverages?: Array<ProcessPoliciesReviewTableRow>;
+  vehicles?: Array<ProcessPoliciesReviewTableRow>;
+  drivers?: Array<ProcessPoliciesReviewTableRow>;
+  interests?: Array<ProcessPoliciesReviewTableRow>;
+  evidence_fields?: Array<ProcessPoliciesReviewField>;
+  repair_notes?: Array<string>;
+  duplicate?: ProcessPoliciesReviewDuplicate | null;
+  coverage_truncated?: boolean;
+  vehicle_truncated?: boolean;
+  driver_truncated?: boolean;
+  interest_truncated?: boolean;
+  review_disposition?: string | null;
+  review_policy_id?: number | null;
+  can_save?: boolean;
+  can_skip?: boolean;
+  save_idempotency_key?: string;
+  skip_idempotency_key?: string;
+  vehicle_editor?: ProcessPoliciesReviewCollectionEditor | null;
+  driver_editor?: ProcessPoliciesReviewCollectionEditor | null;
+  coverage_editor?: ProcessPoliciesReviewCollectionEditor | null;
+  interest_editor?: ProcessPoliciesReviewCollectionEditor | null;
+  draft_version?: number;
+  has_draft?: boolean;
+  has_source_document?: boolean;
+  document_href?: string | null;
+  is_endorsement?: boolean;
+  endorsement_fields?: Array<ProcessPoliciesReviewField>;
+  unknown_fields?: Array<ProcessPoliciesReviewField>;
+  low_confidence_count?: number;
+  medium_confidence_count?: number;
+  confidence_filter?: string;
+  customer_match?: ProcessPoliciesReviewCustomerMatch | null;
+  diff_rows?: Array<ProcessPoliciesReviewDiffRow>;
+  related_policies?: Array<ProcessPoliciesReviewRelatedPolicy>;
+  selected_duplicate_action?: string;
+  queue_href?: string;
+  job_href?: string;
+  draft_notice?: string;
+  draft_notice_tone?: string;
+}
+
+export interface ProcessPoliciesReviewDiffRow {
+  field: string;
+  label: string;
+  database_value: string;
+  extracted_value: string;
+  edited_value: string;
+  change_kind: string;
+}
+
+export interface ProcessPoliciesReviewDispositionData {
+  disposition: string;
+  job_uuid: string;
+  next_job_uuid?: string | null;
+  policy_id?: number | null;
+  message?: string;
+}
+
+export interface ProcessPoliciesReviewDispositionResponse {
+  data: ProcessPoliciesReviewDispositionData;
+}
+
+export interface ProcessPoliciesReviewDraftRequest {
+  expected_draft_version?: number;
+  policy_overrides?: Record<string, string>;
+  collections?: ProcessPoliciesReviewCollectionsRequest | null;
+  duplicate_action?: string | null;
+  confirm_customer_id?: number | null;
+  customer_match_action?: string | null;
+  deny_customer_match?: boolean;
+  commercial_owner_name?: string;
+}
+
+export interface ProcessPoliciesReviewDuplicate {
+  status: string;
+  action: string;
+  existing_policy_id: number | null;
+  message: string;
+  change_count?: number | null;
+  has_existing_policy?: boolean;
+  outcome_label?: string;
+  create_new_allowed?: boolean;
+  is_noop?: boolean;
+  existing_policy_number?: string;
+}
+
+export interface ProcessPoliciesReviewEditableField {
+  name: string;
+  label: string;
+  input_type: string;
+  value: string;
+  error?: string;
+  confidence?: string | null;
+  evidence_page?: number | null;
+  evidence_snippet?: string;
+  edited?: boolean;
+  extracted_value?: string;
+}
+
+export interface ProcessPoliciesReviewEditableRow {
+  index: number;
+  values?: Record<string, string>;
+  errors?: Record<string, string>;
+}
+
+export interface ProcessPoliciesReviewField {
+  label: string;
+  value: string;
+  confidence?: string | null;
+}
+
+export interface ProcessPoliciesReviewRelatedPolicy {
+  policy_id: number;
+  policy_number: string;
+  insured_name: string;
+  carrier_name: string;
+  relationship_type: string;
+  relationship_label: string;
+  score_percent: string;
+}
+
+export interface ProcessPoliciesReviewResponse {
+  data: ProcessPoliciesReviewData;
+}
+
+export interface ProcessPoliciesReviewSaveRequest {
+  policy_overrides?: Record<string, string>;
+  collections?: ProcessPoliciesReviewCollectionsRequest | null;
+  duplicate_action?: string | null;
+  confirm_existing_update?: boolean;
+  confirm_customer_id?: number | null;
+  customer_match_action?: string | null;
+  deny_customer_match?: boolean;
+  commercial_owner_name?: string;
+  related_policy_id?: number | null;
+  relationship_type?: string | null;
+}
+
+export interface ProcessPoliciesReviewTableRow {
+  cells?: Record<string, string>;
+}
+
 export interface ProcessPoliciesRunDetailData {
   id: number;
   status: string;

@@ -19,6 +19,7 @@ import { AuditLogPage } from "./features/audit/AuditLogPage";
 import { ManualEntryPage } from "./features/process-policies/ManualEntryPage";
 import { ProcessPoliciesJobPage } from "./features/process-policies/ProcessPoliciesJobPage";
 import { ProcessPoliciesPage } from "./features/process-policies/ProcessPoliciesPage";
+import { ProcessPoliciesReviewPage } from "./features/process-policies/ProcessPoliciesReviewPage";
 import { ProcessPoliciesRunPage } from "./features/process-policies/ProcessPoliciesRunPage";
 import { FoundationPage } from "./pages/FoundationPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
@@ -147,6 +148,7 @@ export function App() {
         {processPoliciesEnabled ? <Route path="policies/process" element={<ProcessPoliciesPage />} /> : null}
         {processPoliciesEnabled ? <Route path="policies/process/manual" element={<ManualEntryPage />} /> : null}
         {processPoliciesEnabled ? <Route path="policies/process/jobs/:jobUuid" element={<ProcessPoliciesJobPage />} /> : null}
+        {processPoliciesEnabled ? <Route path="policies/process/jobs/:jobUuid/review" element={<ProcessPoliciesReviewPage />} /> : null}
         {processPoliciesEnabled ? <Route path="policies/process/runs/:runId" element={<ProcessPoliciesRunPage />} /> : null}
         <Route path="*" element={<NotFoundPage />} />
       </Routes>

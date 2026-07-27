@@ -5,9 +5,11 @@ from __future__ import annotations
 import hashlib
 
 from fastapi import APIRouter, Depends, File, Form, Header, Query, Request, UploadFile
+from fastapi.responses import Response
 
 from core.application.authorization import Capability
 from core.application.context import RequestContext
+from core.application.dto.extraction_review import ExtractionReviewRead
 from core.application.errors import (
     ApplicationError,
     ApplicationValidationError,
@@ -20,7 +22,9 @@ from core.application.errors import (
 from core.application.extraction_jobs import SUPPORTED_POLICY_TYPE_OVERRIDES
 from core.application.extraction_review import (
     build_manual_entry_policy_payload,
+    form_items_from_collection_drafts,
     parse_manual_entry_form,
+    parse_review_collection_overrides,
 )
 from core.application.job_operations import JobIdempotencyConflictError
 from core.application.pdf_upload import validate_pdf_magic_and_type
@@ -43,6 +47,22 @@ from web.api.v1.schemas.process_policies import (
     ProcessPoliciesQueueRow,
     ProcessPoliciesRetryData,
     ProcessPoliciesRetryResponse,
+    ProcessPoliciesReviewCollectionEditor,
+    ProcessPoliciesReviewCollectionsRequest,
+    ProcessPoliciesReviewCustomerMatch,
+    ProcessPoliciesReviewData,
+    ProcessPoliciesReviewDiffRow,
+    ProcessPoliciesReviewDispositionData,
+    ProcessPoliciesReviewDispositionResponse,
+    ProcessPoliciesReviewDraftRequest,
+    ProcessPoliciesReviewDuplicate,
+    ProcessPoliciesReviewEditableField,
+    ProcessPoliciesReviewEditableRow,
+    ProcessPoliciesReviewField,
+    ProcessPoliciesReviewRelatedPolicy,
+    ProcessPoliciesReviewResponse,
+    ProcessPoliciesReviewSaveRequest,
+    ProcessPoliciesReviewTableRow,
     ProcessPoliciesRunDetailData,
     ProcessPoliciesRunDetailResponse,
     ProcessPoliciesRunRow,
@@ -77,6 +97,24 @@ def _per_file_idempotency_key(request_key: str, file_sha256: str) -> str:
     return hashlib.sha256(combined).hexdigest()
 
 
+def _process_policies_react_enabled(request: Request) -> bool:
+    return "process-policies" in request.app.state.web_settings.react_enabled_workflows
+
+
+def _remap_review_href(request: Request, job_uuid: str, href: str | None) -> str | None:
+    if href is None:
+        return None
+    if _process_policies_react_enabled(request):
+        return f"/app/policies/process/jobs/{job_uuid}/review"
+    return href
+
+
+def _api_document_href(job_uuid: str, *, has_source_document: bool) -> str | None:
+    if not has_source_document:
+        return None
+    return f"/api/v1/process-policies/jobs/{job_uuid}/document"
+
+
 async def _read_upload_limited(upload: UploadFile, *, max_bytes: int) -> tuple[bytes, str]:
     digest = hashlib.sha256()
     parts: list[bytes] = []
@@ -105,7 +143,7 @@ async def _read_upload_limited(upload: UploadFile, *, max_bytes: int) -> tuple[b
     return b"".join(parts), digest.hexdigest()
 
 
-def _decision_summary(decision) -> ProcessPoliciesDecisionSummary | None:
+def _decision_summary(request: Request, decision) -> ProcessPoliciesDecisionSummary | None:
     if decision is None:
         return None
     return ProcessPoliciesDecisionSummary(
@@ -118,7 +156,7 @@ def _decision_summary(decision) -> ProcessPoliciesDecisionSummary | None:
         completion_message=decision.completion_message,
         completion_warning=decision.completion_warning,
         unavailable_reason=decision.unavailable_reason,
-        review_href=decision.review_href,
+        review_href=_remap_review_href(request, decision.job_uuid, decision.review_href),
         diff_rows=[
             ProcessPoliciesDiffRow(
                 field=row.field,
@@ -132,7 +170,9 @@ def _decision_summary(decision) -> ProcessPoliciesDecisionSummary | None:
     )
 
 
-def _queue_row(row, *, error_code: str | None = None) -> ProcessPoliciesQueueRow:
+def _queue_row(
+    request: Request, row, *, error_code: str | None = None
+) -> ProcessPoliciesQueueRow:
     return ProcessPoliciesQueueRow(
         job_uuid=row.job_uuid,
         filename=row.filename,
@@ -142,11 +182,11 @@ def _queue_row(row, *, error_code: str | None = None) -> ProcessPoliciesQueueRow
         created_at=row.created_at,
         error_message=row.error_message,
         error_code=error_code,
-        review_href=row.review_href,
+        review_href=_remap_review_href(request, row.job_uuid, row.review_href),
         job_href=f"/app/policies/process/jobs/{row.job_uuid}",
         can_cancel=row.can_cancel,
         can_retry=row.can_retry,
-        decision=_decision_summary(row.decision),
+        decision=_decision_summary(request, row.decision),
     )
 
 
@@ -193,7 +233,9 @@ def _job_payload(request: Request, context: RequestContext, job_uuid: str, *, ac
             except ApplicationError:
                 review = None
     view = present_process_policies_job(detail, review=review, action_error=action_error)
-    decision = _decision_summary(present_process_policies_decision(detail, review=review))
+    decision = _decision_summary(
+        request, present_process_policies_decision(detail, review=review)
+    )
     return ProcessPoliciesJobData(
         job_uuid=view.job_uuid,
         status=view.status,
@@ -209,7 +251,7 @@ def _job_payload(request: Request, context: RequestContext, job_uuid: str, *, ac
             if detail.extraction_run_id is not None
             else None
         ),
-        review_href=view.review_href,
+        review_href=_remap_review_href(request, view.job_uuid, view.review_href),
         back_href="/app/policies/process",
         poll=view.poll,
         note=view.note,
@@ -246,6 +288,236 @@ def _manual_options(
         error=view.error,
         back_href="/app/policies/process",
     )
+
+
+def _match_meta_from_payload(
+    *,
+    duplicate_action: str | None,
+    confirm_customer_id: int | None,
+    customer_match_action: str | None,
+    deny_customer_match: bool,
+    commercial_owner_name: str,
+) -> dict[str, object]:
+    meta: dict[str, object] = {}
+    action = (duplicate_action or "").strip()
+    if action in {"update_existing", "create_new"}:
+        meta["duplicate_action"] = action
+    if confirm_customer_id is not None and confirm_customer_id > 0:
+        meta["confirm_customer_id"] = int(confirm_customer_id)
+    customer_action = (customer_match_action or "").strip().lower()
+    if customer_action == "deny" or deny_customer_match:
+        meta["deny_customer_match"] = True
+        meta["confirm_customer_id"] = None
+    elif customer_action == "confirm" and confirm_customer_id is not None:
+        meta["deny_customer_match"] = False
+    owner = (commercial_owner_name or "").strip()
+    if owner:
+        meta["commercial_owner_name"] = owner
+    return meta
+
+
+def _collections_from_payload(
+    collections: ProcessPoliciesReviewCollectionsRequest | None,
+):
+    if collections is None:
+        return None
+    flags = {
+        "vehicles": collections.vehicles is not None,
+        "drivers": collections.drivers is not None,
+        "coverages": collections.coverages is not None,
+        "interests": collections.interests is not None,
+    }
+    if not any(flags.values()):
+        return None
+    items = form_items_from_collection_drafts(
+        vehicle_drafts=list(collections.vehicles or []),
+        driver_drafts=list(collections.drivers or []),
+        coverage_drafts=list(collections.coverages or []),
+        interest_drafts=list(collections.interests or []),
+    )
+    return parse_review_collection_overrides(items, flags=flags)
+
+
+def _serialize_collection_editor(editor) -> ProcessPoliciesReviewCollectionEditor | None:
+    if editor is None:
+        return None
+    return ProcessPoliciesReviewCollectionEditor(
+        kind=editor.kind,
+        rows=[
+            ProcessPoliciesReviewEditableRow(
+                index=row.index,
+                values=dict(row.values),
+                errors=dict(row.errors),
+            )
+            for row in editor.rows
+        ],
+        collection_error=editor.collection_error,
+        blocked_reason=editor.blocked_reason,
+        enabled=editor.enabled,
+    )
+
+
+def _serialize_review(
+    review: ExtractionReviewRead,
+    *,
+    draft_notice: str = "",
+    draft_notice_tone: str = "",
+) -> ProcessPoliciesReviewData:
+    duplicate = None
+    if review.duplicate is not None:
+        duplicate = ProcessPoliciesReviewDuplicate(
+            status=review.duplicate.status,
+            action=review.duplicate.action,
+            existing_policy_id=review.duplicate.existing_policy_id,
+            message=review.duplicate.message,
+            change_count=review.duplicate.change_count,
+            has_existing_policy=review.duplicate.has_existing_policy,
+            outcome_label=review.duplicate.outcome_label,
+            create_new_allowed=review.duplicate.create_new_allowed,
+            is_noop=review.duplicate.is_noop,
+            existing_policy_number=review.duplicate.existing_policy_number,
+        )
+    customer_match = None
+    if review.customer_match is not None:
+        customer_match = ProcessPoliciesReviewCustomerMatch(
+            confidence=review.customer_match.confidence,
+            customer_id=review.customer_match.customer_id,
+            customer_name=review.customer_match.customer_name,
+            reason=review.customer_match.reason,
+            needs_confirm=review.customer_match.needs_confirm,
+            confirmed_customer_id=review.customer_match.confirmed_customer_id,
+            denied=review.customer_match.denied,
+            commercial_owner_name=review.customer_match.commercial_owner_name,
+        )
+    return ProcessPoliciesReviewData(
+        job_uuid=review.job_uuid,
+        available=review.available,
+        unavailable_reason=review.unavailable_reason,
+        display_filename=review.display_filename,
+        extraction_run_id=review.extraction_run_id,
+        document_type=review.document_type,
+        policy_type=review.policy_type,
+        extractable=review.extractable,
+        classification_summary=review.classification_summary,
+        policy_fields=[
+            ProcessPoliciesReviewField(
+                label=field.label, value=field.value, confidence=field.confidence
+            )
+            for field in review.policy_fields
+        ],
+        editable_policy_fields=[
+            ProcessPoliciesReviewEditableField(
+                name=field.name,
+                label=field.label,
+                input_type=field.input_type,
+                value=field.value,
+                error=field.error,
+                confidence=field.confidence,
+                evidence_page=field.evidence_page,
+                evidence_snippet=field.evidence_snippet,
+                edited=field.edited,
+                extracted_value=field.extracted_value,
+            )
+            for field in review.editable_policy_fields
+        ],
+        coverages=[
+            ProcessPoliciesReviewTableRow(cells=dict(row.cells)) for row in review.coverages
+        ],
+        vehicles=[
+            ProcessPoliciesReviewTableRow(cells=dict(row.cells)) for row in review.vehicles
+        ],
+        drivers=[
+            ProcessPoliciesReviewTableRow(cells=dict(row.cells)) for row in review.drivers
+        ],
+        interests=[
+            ProcessPoliciesReviewTableRow(cells=dict(row.cells)) for row in review.interests
+        ],
+        evidence_fields=[
+            ProcessPoliciesReviewField(
+                label=field.label, value=field.value, confidence=field.confidence
+            )
+            for field in review.evidence_fields
+        ],
+        repair_notes=list(review.repair_notes),
+        duplicate=duplicate,
+        coverage_truncated=review.coverage_truncated,
+        vehicle_truncated=review.vehicle_truncated,
+        driver_truncated=review.driver_truncated,
+        interest_truncated=review.interest_truncated,
+        review_disposition=review.review_disposition,
+        review_policy_id=review.review_policy_id,
+        can_save=review.can_save,
+        can_skip=review.can_skip,
+        save_idempotency_key=review.save_idempotency_key,
+        skip_idempotency_key=review.skip_idempotency_key,
+        vehicle_editor=_serialize_collection_editor(review.vehicle_editor),
+        driver_editor=_serialize_collection_editor(review.driver_editor),
+        coverage_editor=_serialize_collection_editor(review.coverage_editor),
+        interest_editor=_serialize_collection_editor(review.interest_editor),
+        draft_version=review.draft_version,
+        has_draft=review.has_draft,
+        has_source_document=review.has_source_document,
+        document_href=_api_document_href(
+            review.job_uuid, has_source_document=review.has_source_document
+        ),
+        is_endorsement=review.is_endorsement,
+        endorsement_fields=[
+            ProcessPoliciesReviewField(
+                label=field.label, value=field.value, confidence=field.confidence
+            )
+            for field in review.endorsement_fields
+        ],
+        unknown_fields=[
+            ProcessPoliciesReviewField(
+                label=field.label, value=field.value, confidence=field.confidence
+            )
+            for field in review.unknown_fields
+        ],
+        low_confidence_count=review.low_confidence_count,
+        medium_confidence_count=review.medium_confidence_count,
+        confidence_filter=review.confidence_filter,
+        customer_match=customer_match,
+        diff_rows=[
+            ProcessPoliciesReviewDiffRow(
+                field=row.field,
+                label=row.label,
+                database_value=row.database_value,
+                extracted_value=row.extracted_value,
+                edited_value=row.edited_value,
+                change_kind=row.change_kind,
+            )
+            for row in review.diff_rows
+        ],
+        related_policies=[
+            ProcessPoliciesReviewRelatedPolicy(
+                policy_id=item.policy_id,
+                policy_number=item.policy_number,
+                insured_name=item.insured_name,
+                carrier_name=item.carrier_name,
+                relationship_type=item.relationship_type,
+                relationship_label=item.relationship_label,
+                score_percent=item.score_percent,
+            )
+            for item in review.related_policies
+        ],
+        selected_duplicate_action=review.selected_duplicate_action,
+        queue_href="/app/policies/process",
+        job_href=f"/app/policies/process/jobs/{review.job_uuid}",
+        draft_notice=draft_notice,
+        draft_notice_tone=draft_notice_tone,
+    )
+
+
+def _require_review(
+    request: Request, context: RequestContext, job_uuid: str, *, confidence: str = ""
+) -> ExtractionReviewRead:
+    with request.app.state.runtime.unit_of_work() as uow:
+        review = request.app.state.runtime.extraction_jobs(
+            uow.session, actor=context.actor
+        ).get_review_for_job(job_uuid, confidence_filter=confidence.strip().lower())
+    if review is None:
+        raise ResourceNotFoundError("Extraction review was not found.")
+    return review
 
 
 @router.get("/options", response_model=ProcessPoliciesOptionsResponse)
@@ -292,15 +564,15 @@ def get_process_policies_queue(
             empty=queue.empty,
             poll=queue.poll,
             inflight=[
-                _queue_row(row, error_code=error_codes.get(row.job_uuid))
+                _queue_row(request, row, error_code=error_codes.get(row.job_uuid))
                 for row in queue.inflight_rows
             ],
             decisions=[
-                _queue_row(row, error_code=error_codes.get(row.job_uuid))
+                _queue_row(request, row, error_code=error_codes.get(row.job_uuid))
                 for row in queue.decision_rows
             ],
             recent=[
-                _queue_row(row, error_code=error_codes.get(row.job_uuid))
+                _queue_row(request, row, error_code=error_codes.get(row.job_uuid))
                 for row in queue.recent_rows
             ],
         )
@@ -501,6 +773,196 @@ def save_extracted_process_policies_job(
             job_uuid=job_uuid,
             next_job_uuid=next_job_uuid,
             policy_id=result.policy_id,
+        )
+    )
+
+
+@router.get("/jobs/{job_uuid}/review", response_model=ProcessPoliciesReviewResponse)
+def get_process_policies_review(
+    job_uuid: str,
+    request: Request,
+    confidence: str = Query(default=""),
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+) -> ProcessPoliciesReviewResponse:
+    review = _require_review(request, context, job_uuid, confidence=confidence)
+    return ProcessPoliciesReviewResponse(data=_serialize_review(review))
+
+
+@router.get("/jobs/{job_uuid}/document")
+def get_process_policies_document(
+    job_uuid: str,
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+):
+    with request.app.state.runtime.unit_of_work() as uow:
+        document = request.app.state.runtime.extraction_jobs(
+            uow.session, actor=context.actor
+        ).get_source_document(job_uuid)
+    if document is None:
+        raise ResourceNotFoundError("The source document is not available.")
+    content, filename, content_type = document
+    safe_name = filename.replace('"', "")
+    return Response(
+        content=content,
+        media_type=content_type,
+        headers={
+            "Content-Disposition": f'inline; filename="{safe_name}"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Length": str(len(content)),
+        },
+    )
+
+
+@router.post("/jobs/{job_uuid}/review/draft", response_model=ProcessPoliciesReviewResponse)
+def upsert_process_policies_review_draft(
+    job_uuid: str,
+    payload: ProcessPoliciesReviewDraftRequest,
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+) -> ProcessPoliciesReviewResponse:
+    collections = _collections_from_payload(payload.collections)
+    match_meta = _match_meta_from_payload(
+        duplicate_action=payload.duplicate_action,
+        confirm_customer_id=payload.confirm_customer_id,
+        customer_match_action=payload.customer_match_action,
+        deny_customer_match=payload.deny_customer_match,
+        commercial_owner_name=payload.commercial_owner_name,
+    )
+    with request.app.state.runtime.unit_of_work() as uow:
+        service = request.app.state.runtime.extraction_jobs(
+            uow.session, actor=context.actor
+        )
+        review = service.upsert_review_draft(
+            job_uuid,
+            expected_draft_version=payload.expected_draft_version,
+            policy_overrides=payload.policy_overrides or None,
+            collection_overrides=collections,
+            match_meta=match_meta or None,
+        )
+        uow.commit()
+    return ProcessPoliciesReviewResponse(
+        data=_serialize_review(review, draft_notice="Draft saved.", draft_notice_tone="success")
+    )
+
+
+@router.post(
+    "/jobs/{job_uuid}/review/draft/discard",
+    response_model=ProcessPoliciesReviewResponse,
+)
+def discard_process_policies_review_draft(
+    job_uuid: str,
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+) -> ProcessPoliciesReviewResponse:
+    with request.app.state.runtime.unit_of_work() as uow:
+        review = request.app.state.runtime.extraction_jobs(
+            uow.session, actor=context.actor
+        ).discard_review_draft(job_uuid)
+        uow.commit()
+    return ProcessPoliciesReviewResponse(
+        data=_serialize_review(
+            review,
+            draft_notice="Draft discarded. Editors restored from the extraction snapshot.",
+            draft_notice_tone="success",
+        )
+    )
+
+
+@router.post(
+    "/jobs/{job_uuid}/save",
+    response_model=ProcessPoliciesReviewDispositionResponse,
+)
+def save_process_policies_review(
+    job_uuid: str,
+    payload: ProcessPoliciesReviewSaveRequest,
+    request: Request,
+    idempotency_key: str = Header(alias="Idempotency-Key"),
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+) -> ProcessPoliciesReviewDispositionResponse:
+    key = idempotency_key.strip()
+    if not key:
+        raise ApplicationValidationError(
+            "A valid idempotency key is required.",
+            field_errors=(FieldError("Idempotency-Key", "Required."),),
+        )
+    collections = _collections_from_payload(payload.collections)
+    match_meta = _match_meta_from_payload(
+        duplicate_action=payload.duplicate_action,
+        confirm_customer_id=payload.confirm_customer_id,
+        customer_match_action=payload.customer_match_action,
+        deny_customer_match=payload.deny_customer_match,
+        commercial_owner_name=payload.commercial_owner_name,
+    )
+    related_policy_id = payload.related_policy_id
+    relationship_type = (payload.relationship_type or "").strip() or None
+    if related_policy_id is not None and related_policy_id < 1:
+        related_policy_id = None
+    if related_policy_id is None:
+        relationship_type = None
+    elif not relationship_type:
+        related_policy_id = None
+    confirm_customer_id = match_meta.get("confirm_customer_id")
+    with request.app.state.runtime.unit_of_work() as uow:
+        service = request.app.state.runtime.extraction_jobs(
+            uow.session, actor=context.actor
+        )
+        result = service.save_review_for_job(
+            job_uuid,
+            idempotency_key=key,
+            policy_overrides=payload.policy_overrides or None,
+            collection_overrides=collections,
+            duplicate_action=str(match_meta.get("duplicate_action") or "") or None,
+            confirm_existing_update=payload.confirm_existing_update,
+            confirm_customer_id=int(confirm_customer_id) if confirm_customer_id is not None else None,
+            deny_customer_match=bool(match_meta.get("deny_customer_match")),
+            commercial_owner_name=str(match_meta.get("commercial_owner_name") or ""),
+            related_policy_id=related_policy_id,
+            relationship_type=relationship_type,
+        )
+        next_job_uuid = service.oldest_pending_review_job_uuid(exclude_job_uuid=job_uuid)
+        uow.commit()
+    return ProcessPoliciesReviewDispositionResponse(
+        data=ProcessPoliciesReviewDispositionData(
+            disposition=result.disposition,
+            job_uuid=job_uuid,
+            next_job_uuid=next_job_uuid,
+            policy_id=result.policy_id,
+            message=result.message,
+        )
+    )
+
+
+@router.post(
+    "/jobs/{job_uuid}/skip",
+    response_model=ProcessPoliciesReviewDispositionResponse,
+)
+def skip_process_policies_review(
+    job_uuid: str,
+    request: Request,
+    idempotency_key: str = Header(alias="Idempotency-Key"),
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+) -> ProcessPoliciesReviewDispositionResponse:
+    key = idempotency_key.strip()
+    if not key:
+        raise ApplicationValidationError(
+            "A valid idempotency key is required.",
+            field_errors=(FieldError("Idempotency-Key", "Required."),),
+        )
+    with request.app.state.runtime.unit_of_work() as uow:
+        service = request.app.state.runtime.extraction_jobs(
+            uow.session, actor=context.actor
+        )
+        result = service.skip_review_for_job(job_uuid, idempotency_key=key)
+        next_job_uuid = service.oldest_pending_review_job_uuid(exclude_job_uuid=job_uuid)
+        uow.commit()
+    return ProcessPoliciesReviewDispositionResponse(
+        data=ProcessPoliciesReviewDispositionData(
+            disposition=result.disposition,
+            job_uuid=job_uuid,
+            next_job_uuid=next_job_uuid,
+            policy_id=result.policy_id,
+            message=result.message,
         )
     )
 

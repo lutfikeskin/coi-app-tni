@@ -15,6 +15,7 @@ import {
 } from "../../api/client";
 import { redirectToSignIn } from "../../app/auth";
 import { RouteState } from "../../app/RouteState";
+import { ProcessPoliciesHref } from "./reviewLinks";
 
 function SectionError({ title, error, retry }: { title: string; error: unknown; retry: () => void }) {
   const reference = error instanceof ApiError ? error.correlationId : undefined;
@@ -86,7 +87,7 @@ function QueueRow({
       ) : null}
       <div className="pp-row-actions">
         <Link className="secondary-action" to={`/policies/process/jobs/${row.job_uuid}`}>Open job</Link>
-        {row.review_href ? <a className="secondary-action" href={row.review_href}>Review before Saving</a> : null}
+        {row.review_href ? <ProcessPoliciesHref className="secondary-action" href={row.review_href}>Review before Saving</ProcessPoliciesHref> : null}
         {row.can_cancel ? (
           <button type="button" className="secondary-action" disabled={busy} onClick={() => onCancel(row.job_uuid)}>
             Cancel

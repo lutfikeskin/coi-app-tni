@@ -11,6 +11,7 @@ import {
 } from "../../api/client";
 import { redirectToSignIn } from "../../app/auth";
 import { RouteState } from "../../app/RouteState";
+import { ProcessPoliciesHref } from "./reviewLinks";
 
 export function ProcessPoliciesJobPage() {
   const { jobUuid = "" } = useParams();
@@ -147,7 +148,7 @@ export function ProcessPoliciesJobPage() {
           ) : null}
           <div className="pp-row-actions">
             <Link className="secondary-action" to="/policies/process">Back to queue</Link>
-            {data.review_href ? <a className="secondary-action" href={data.review_href}>Review before Saving</a> : null}
+            {data.review_href ? <ProcessPoliciesHref className="secondary-action" href={data.review_href}>Review before Saving</ProcessPoliciesHref> : null}
             {data.run_href ? <Link className="secondary-action" to={data.run_href.replace(/^\/app/, "")}>Open extraction run</Link> : null}
             {data.poll || data.status === "queued" || data.status === "running" ? (
               <button type="button" className="secondary-action" disabled={busy} onClick={() => cancel.mutate()}>
