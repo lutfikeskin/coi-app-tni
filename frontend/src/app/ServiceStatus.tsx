@@ -60,13 +60,17 @@ export function ServiceStatus({
         ) : null}
       </details>
 
-      <dialog ref={disconnectDialogRef} className="confirmation-dialog">
+      <dialog
+        ref={disconnectDialogRef}
+        className="confirmation-dialog"
+        aria-labelledby="gmail-disconnect-title"
+      >
         <form method="dialog" className="dialog-close-row">
           <button className="icon-button" type="submit" aria-label="Close confirmation">
             <Icon name="x" />
           </button>
         </form>
-        <h2>Disconnect Gmail?</h2>
+        <h2 id="gmail-disconnect-title">Disconnect Gmail?</h2>
         <p>
           Gmail delivery will remain unavailable until this account is connected again.
         </p>

@@ -68,6 +68,23 @@ describe("Database mutation workflows", () => {
     expect(screen.getByText("This will replace 0 existing rows with 1 rows.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Confirm and save" }));
     await waitFor(() => expect(updateDatabasePolicyVehicles).toHaveBeenCalledWith(41, expect.objectContaining({ expected_version: 3, items: [expect.objectContaining({ vin: "VIN002" })] }), expect.any(String)));
+    const items = vi.mocked(updateDatabasePolicyVehicles).mock.calls[0][1].items as Array<Record<string, string>>;
+    expect(items[0]).not.toHaveProperty("_rowId");
+  });
+
+  it("keeps neighboring row values when a middle collection row is removed", () => {
+    const multiVehiclePolicy = {
+      ...policy,
+      vehicles: [
+        { year: 2023, make: "Ford", model: "Transit", vin: "VIN-A", vehicle_type: "Van", gvw: null, chassis: null, body: null },
+        { year: 2024, make: "Chevy", model: "Express", vin: "VIN-B", vehicle_type: "Van", gvw: null, chassis: null, body: null },
+        { year: 2025, make: "Volvo", model: "VNL", vin: "VIN-C", vehicle_type: "Tractor", gvw: null, chassis: null, body: null },
+      ],
+    };
+    wrapper(<PolicyCollectionEditor kind="vehicles" policy={multiVehiclePolicy} options={{ coverage_codes: [], interest_types: [] }} onDirty={vi.fn()} onSaved={vi.fn()} reloadVersion={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Remove vehicle 2" }));
+    const vins = screen.getAllByLabelText("VIN").map((input) => (input as HTMLInputElement).value);
+    expect(vins).toEqual(["VIN-A", "VIN-C"]);
   });
 
   it("keeps customer identity mutations versioned and refreshes the returned customer", async () => {

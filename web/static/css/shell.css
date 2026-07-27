@@ -494,6 +494,7 @@ progress::-moz-progress-bar { background: var(--navy-2); border-radius: 0 4px 4p
 .review-diff-table tr.diff-changed td { background: color-mix(in srgb, #f59e0b 12%, transparent); }
 .review-diff-table tr.diff-added td { background: color-mix(in srgb, #22c55e 12%, transparent); }
 .review-diff-table tr.diff-removed td { background: color-mix(in srgb, #ef4444 12%, transparent); }
+.review-diff-table td { max-width: 28rem; overflow-wrap: anywhere; white-space: pre-line; vertical-align: top; }
 .duplicate-action-fieldset { display: grid; gap: 8px; margin: 12px 0; }
 .duplicate-action-fieldset label.is-disabled { opacity: 0.6; }
 

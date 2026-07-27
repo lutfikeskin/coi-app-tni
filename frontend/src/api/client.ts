@@ -27,6 +27,12 @@ import type {
   ProcessPoliciesQueueResponse,
   ProcessPoliciesQueueRow,
   ProcessPoliciesRetryResponse,
+  ProcessPoliciesReviewDispositionResponse,
+  ProcessPoliciesReviewDraftRequest,
+  ProcessPoliciesReviewResponse,
+  ProcessPoliciesReviewSaveRequest,
+  ProcessPoliciesReviewData,
+  ProcessPoliciesReviewCollectionEditor,
   ProcessPoliciesRunDetailResponse,
   ProcessPoliciesRunsResponse,
   ProcessPoliciesSaveExtractedRequest,
@@ -77,6 +83,12 @@ export type {
   ProcessPoliciesQueueResponse,
   ProcessPoliciesQueueRow,
   ProcessPoliciesRetryResponse,
+  ProcessPoliciesReviewDispositionResponse,
+  ProcessPoliciesReviewDraftRequest,
+  ProcessPoliciesReviewResponse,
+  ProcessPoliciesReviewSaveRequest,
+  ProcessPoliciesReviewData,
+  ProcessPoliciesReviewCollectionEditor,
   ProcessPoliciesRunDetailResponse,
   ProcessPoliciesRunsResponse,
   ProcessPoliciesSaveExtractedRequest,
@@ -528,4 +540,58 @@ export function getProcessPoliciesRun(
   if (page !== 1) query.set("page", String(page));
   const suffix = query.toString() ? `?${query.toString()}` : "";
   return apiRequest(`/api/v1/process-policies/runs/${runId}${suffix}`, { signal });
+}
+
+export function getProcessPoliciesReview(
+  jobUuid: string,
+  confidence = "",
+  signal?: AbortSignal,
+): Promise<ProcessPoliciesReviewResponse> {
+  const query = new URLSearchParams();
+  if (confidence) query.set("confidence", confidence);
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  return apiRequest(
+    `/api/v1/process-policies/jobs/${encodeURIComponent(jobUuid)}/review${suffix}`,
+    { signal },
+  );
+}
+
+export function upsertProcessPoliciesReviewDraft(
+  jobUuid: string,
+  payload: ProcessPoliciesReviewDraftRequest,
+): Promise<ProcessPoliciesReviewResponse> {
+  return apiRequest(
+    `/api/v1/process-policies/jobs/${encodeURIComponent(jobUuid)}/review/draft`,
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
+export function discardProcessPoliciesReviewDraft(
+  jobUuid: string,
+): Promise<ProcessPoliciesReviewResponse> {
+  return apiRequest(
+    `/api/v1/process-policies/jobs/${encodeURIComponent(jobUuid)}/review/draft/discard`,
+    { method: "POST" },
+  );
+}
+
+export function saveProcessPoliciesReview(
+  jobUuid: string,
+  payload: ProcessPoliciesReviewSaveRequest,
+  idempotencyKey: string,
+): Promise<ProcessPoliciesReviewDispositionResponse> {
+  return apiRequest(
+    `/api/v1/process-policies/jobs/${encodeURIComponent(jobUuid)}/save`,
+    mutationInit("POST", payload, idempotencyKey),
+  );
+}
+
+export function skipProcessPoliciesReview(
+  jobUuid: string,
+  idempotencyKey: string,
+): Promise<ProcessPoliciesReviewDispositionResponse> {
+  return apiRequest(
+    `/api/v1/process-policies/jobs/${encodeURIComponent(jobUuid)}/skip`,
+    { method: "POST", idempotencyKey },
+  );
 }

@@ -46,6 +46,18 @@ def test_safe_return_target_rejects_external_redirect(monkeypatch, tmp_path):
     assert 'name="next" value="/dashboard"' in response.text
 
 
+def test_auth_sign_in_strips_nested_next_params(monkeypatch, tmp_path):
+    monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "auth-sign-in.db"))
+
+    nested = "/app/?next=%2Fapp%2F%3Fnext%3D%252Fapp%252F"
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        response = client.get("/auth/sign-in", params={"next": nested})
+
+    assert response.status_code == 200
+    assert 'name="next" value="/app/"' in response.text
+    assert "Sign in to the operations desk" in response.text
+
+
 def test_local_login_uses_generic_failure_and_issues_session(monkeypatch, tmp_path):
     db_path = tmp_path / "auth-local.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
@@ -66,7 +78,7 @@ def test_local_login_uses_generic_failure_and_issues_session(monkeypatch, tmp_pa
         )
 
     assert failed.status_code == 303
-    assert failed.headers["location"] == "/?error=invalid_login"
+    assert failed.headers["location"] == "/auth/sign-in?error=invalid_login"
     assert success.status_code == 303
     assert success.headers["location"] == "/dashboard"
     cookie = success.headers["set-cookie"]
@@ -108,7 +120,7 @@ def test_logout_requires_csrf_then_revokes_session(monkeypatch, tmp_path):
     assert rejected.status_code == 403
     assert rejected.json()["error_code"] == "csrf.invalid"
     assert logged_out.status_code == 303
-    assert logged_out.headers["location"] == "/"
+    assert logged_out.headers["location"] == "/auth/sign-in"
     assert "Max-Age=0" in logged_out.headers["set-cookie"]
 
     with UnitOfWork(engine) as uow:
@@ -243,4 +255,4 @@ def test_google_login_reports_unconfigured_provider(monkeypatch, tmp_path):
         response = client.get("/auth/login", follow_redirects=False)
 
     assert response.status_code == 303
-    assert response.headers["location"] == "/?error=google_unavailable"
+    assert response.headers["location"] == "/auth/sign-in?error=google_unavailable"

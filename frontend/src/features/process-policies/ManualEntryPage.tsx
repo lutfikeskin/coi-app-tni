@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
   ApiError,
@@ -24,6 +24,7 @@ function valuesFromForm(data: ProcessPoliciesManualOptionsData): Record<string, 
 
 export function ManualEntryPage() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const redirected = useRef(false);
   const [draft, setDraft] = useState<Record<string, string> | null>(null);
   const [formError, setFormError] = useState("");
@@ -39,6 +40,7 @@ export function ManualEntryPage() {
       submitProcessPoliciesManual({ values }),
     onSuccess: (response) => {
       if (response.data.saved) {
+        void queryClient.invalidateQueries({ queryKey: ["process-policies"] });
         void navigate("/policies/process");
         return;
       }

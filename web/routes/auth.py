@@ -5,7 +5,7 @@ from __future__ import annotations
 import hmac
 import secrets
 from datetime import datetime
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlencode
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -30,7 +30,25 @@ def safe_return_target(value: str | None, *, fallback: str = "/dashboard") -> st
     target = (value or "").strip()
     if not target.startswith("/") or target.startswith("//") or "\\" in target:
         return fallback
-    return target
+    # Drop recursive `next` params (Vite/React 401 loops used to nest these).
+    if "?" in target or "#" in target:
+        path, sep, rest = target.partition("?")
+        if sep:
+            query, _, fragment = rest.partition("#")
+        else:
+            path, _, fragment = target.partition("#")
+            query = ""
+        params = parse_qs(query, keep_blank_values=True)
+        params.pop("next", None)
+        query = urlencode(params, doseq=True)
+        target = path
+        if query:
+            target = f"{target}?{query}"
+        if fragment:
+            target = f"{target}#{fragment}"
+    if len(target) > 512:
+        return fallback
+    return target or fallback
 
 
 def _login_csrf(request: Request) -> str:
@@ -49,8 +67,7 @@ def _set_login_csrf(response, token: str, request: Request) -> None:
     )
 
 
-@router.get("/", response_class=HTMLResponse)
-def auth_gate(request: Request, next: str | None = None):
+def _render_auth_gate(request: Request, next: str | None = None):
     context = request.state.context
     if context.user_id is not None:
         return RedirectResponse(safe_return_target(next), status_code=303)
@@ -72,6 +89,17 @@ def auth_gate(request: Request, next: str | None = None):
     return response
 
 
+@router.get("/", response_class=HTMLResponse)
+def auth_gate(request: Request, next: str | None = None):
+    return _render_auth_gate(request, next)
+
+
+@router.get("/auth/sign-in", response_class=HTMLResponse)
+def auth_sign_in(request: Request, next: str | None = None):
+    """Same access gate as ``/``, under ``/auth/*`` so Vite can proxy it in dev."""
+    return _render_auth_gate(request, next)
+
+
 @router.get("/auth/login")
 def google_login(request: Request, next: str | None = None):
     settings = request.app.state.web_settings
@@ -80,7 +108,7 @@ def google_login(request: Request, next: str | None = None):
         and settings.google_client_secret
         and settings.google_redirect_uri
     ):
-        return RedirectResponse("/?error=google_unavailable", status_code=303)
+        return RedirectResponse("/auth/sign-in?error=google_unavailable", status_code=303)
 
     runtime = request.app.state.runtime
     with runtime.unit_of_work() as uow:
@@ -229,7 +257,7 @@ async def google_callback(
 async def local_login(request: Request):
     settings = request.app.state.web_settings
     if settings.is_production or not settings.local_password:
-        return RedirectResponse("/?error=invalid_login", status_code=303)
+        return RedirectResponse("/auth/sign-in?error=invalid_login", status_code=303)
 
     form = parse_qs((await request.body()).decode("utf-8", errors="replace"))
     supplied_csrf = (form.get("_csrf") or [""])[0]
@@ -237,9 +265,9 @@ async def local_login(request: Request):
     supplied_password = (form.get("password") or [""])[0]
     next_target = safe_return_target((form.get("next") or [None])[0])
     if not cookie_csrf or not hmac.compare_digest(cookie_csrf, supplied_csrf):
-        return RedirectResponse("/?error=invalid_login", status_code=303)
+        return RedirectResponse("/auth/sign-in?error=invalid_login", status_code=303)
     if not hmac.compare_digest(settings.local_password, supplied_password):
-        return RedirectResponse("/?error=invalid_login", status_code=303)
+        return RedirectResponse("/auth/sign-in?error=invalid_login", status_code=303)
 
     runtime = request.app.state.runtime
     with runtime.unit_of_work() as uow:
@@ -310,6 +338,6 @@ def logout(request: Request):
                 metadata={"provider": "application"},
             )
             uow.commit()
-    response = RedirectResponse("/", status_code=303)
+    response = RedirectResponse("/auth/sign-in", status_code=303)
     clear_session_cookie(response, settings)
     return response

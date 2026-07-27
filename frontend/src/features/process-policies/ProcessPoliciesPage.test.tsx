@@ -93,7 +93,7 @@ describe("ProcessPoliciesPage", () => {
             created_at: "2026-07-27 12:01",
             error_message: "",
             error_code: null,
-            review_href: "/policies/process/jobs/job-2/review",
+            review_href: "/app/policies/process/jobs/job-2/review",
             job_href: "/app/policies/process/jobs/job-2",
             can_cancel: false,
             can_retry: false,
@@ -108,7 +108,7 @@ describe("ProcessPoliciesPage", () => {
               completion_message: "Extraction is complete.",
               completion_warning: "",
               unavailable_reason: "",
-              review_href: "/policies/process/jobs/job-2/review",
+              review_href: "/app/policies/process/jobs/job-2/review",
               diff_rows: [],
             },
           },
@@ -160,7 +160,7 @@ describe("ProcessPoliciesPage", () => {
     expect(await screen.findByText("policy.pdf")).toBeTruthy();
     expect(screen.getByText("ready.pdf")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Review before Saving" }).getAttribute("href")).toBe(
-      "/policies/process/jobs/job-2/review",
+      "/app/policies/process/jobs/job-2/review",
     );
     expect(screen.getByText("Extraction history")).toBeTruthy();
     expect(screen.getByText("succeeded")).toBeTruthy();

@@ -106,7 +106,7 @@ npm run build
 npm audit
 ```
 
-`npm run api:check` exports the private `/api/v1` OpenAPI schema from FastAPI, generates `src/api/schema.generated.ts` with the repository-owned deterministic generator, and fails if either committed contract file changes. Start FastAPI on port 8080, then run `npm run dev`; Vite serves development assets on port 5173 and proxies `/api` and `/auth` to FastAPI. The production-style Python service uses the compiled `frontend/dist` files under `/app/*`. Build the separate migration preview image with `docker build -f deploy/Dockerfile.web .`; do not use it to repoint the Streamlit production service.
+`npm run api:check` exports the private `/api/v1` OpenAPI schema from FastAPI, generates `src/api/schema.generated.ts` with the repository-owned deterministic generator, and fails if either committed contract file changes. Start FastAPI on port 8080, then run `npm run dev`; Vite serves development assets on port 5173 and proxies `/api`, `/auth`, and `/static` to FastAPI. Sign in through [http://127.0.0.1:5173/auth/sign-in](http://127.0.0.1:5173/auth/sign-in) (not bare `/`, which Vite rewrites into `/app/`). The production-style Python service uses the compiled `frontend/dist` files under `/app/*`. Build the separate migration preview image with `docker build -f deploy/Dockerfile.web .`; do not use it to repoint the Streamlit production service.
 
 ## Browser E2E
 
