@@ -6,7 +6,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
-import { useLocation } from "react-router";
+import { Link, useLocation } from "react-router";
 
 import type { SessionData, ShellData } from "../api/schema.generated";
 import { Icon, type IconName } from "./icons";
@@ -56,9 +56,11 @@ function useDesktopNavigation(): boolean {
 }
 
 function NavigationGroup({
+  activePath,
   label,
   items,
 }: {
+  activePath: string;
   label: string;
   items: ShellData["navigation"];
 }) {
@@ -72,13 +74,16 @@ function NavigationGroup({
       <ul>
         {items.map((item) => (
           <li key={item.key}>
-            <a
-              href={item.href}
-              aria-current={item.key === "dashboard" ? "page" : undefined}
+            {item.href.startsWith("/app/") ? <Link
+              to={item.href.slice(4)}
+              aria-current={item.href === activePath ? "page" : undefined}
             >
               <Icon name={NAV_ICONS[item.key] ?? "dashboard"} />
               <span>{item.label}</span>
-            </a>
+            </Link> : <a href={item.href} aria-current={item.href === activePath ? "page" : undefined}>
+              <Icon name={NAV_ICONS[item.key] ?? "dashboard"} />
+              <span>{item.label}</span>
+            </a>}
           </li>
         ))}
       </ul>
@@ -106,6 +111,8 @@ export function AppShell({ children, session, shell }: AppShellProps) {
     [shell.navigation],
   );
   const gmailNotice = GMAIL_NOTICES[new URLSearchParams(location.search).get("gmail") ?? ""];
+  const activePath = `/app${location.pathname === "/" ? "" : location.pathname}`;
+  const dashboardEnabled = session.enabled_workflows.includes("dashboard");
 
   useEffect(() => {
     if (previousPathRef.current !== location.pathname) {
@@ -235,8 +242,8 @@ export function AppShell({ children, session, shell }: AppShellProps) {
         </div>
 
         <nav className="rail-navigation">
-          <NavigationGroup label="Workspace" items={primaryNavigation} />
-          <NavigationGroup label="Insights" items={adminNavigation} />
+          <NavigationGroup activePath={activePath} label="Workspace" items={primaryNavigation} />
+          <NavigationGroup activePath={activePath} label="Insights" items={adminNavigation} />
         </nav>
 
         <div className="rail-utility">
@@ -255,7 +262,7 @@ export function AppShell({ children, session, shell }: AppShellProps) {
 
       <div className="app-workspace">
         <header className="workspace-header">
-          <form className="policy-search" action="/dashboard" method="get" role="search">
+          <form className="policy-search" action={dashboardEnabled ? "/app/dashboard" : "/dashboard"} method="get" role="search">
             <Icon name="search" />
             <label className="sr-only" htmlFor="global-policy-search">Search policies</label>
             <input

@@ -143,7 +143,12 @@ def policy_detail(
             "The requested policy no longer exists.",
             error_code="policy.not_found",
         )
-    back_href = back if back.startswith("/database/policies") and not back.startswith("//") else "/database/policies"
+    back_href = (
+        back
+        if (back == "/app/dashboard" or back.startswith("/database/policies"))
+        and not back.startswith("//")
+        else "/database/policies"
+    )
     shell = build_shell_context(request, context)
     shell.update(
         {

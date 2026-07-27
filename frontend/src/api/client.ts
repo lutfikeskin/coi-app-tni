@@ -1,10 +1,23 @@
 import type {
+  DashboardActivityResponse,
+  DashboardAnalyticsResponse,
+  DashboardExpirationsResponse,
+  DashboardMetricsResponse,
+  DashboardPolicyLookupResponse,
   ErrorResponse,
   SessionResponse,
   ShellResponse,
 } from "./schema.generated";
 
-export type { SessionResponse, ShellResponse };
+export type {
+  DashboardActivityResponse,
+  DashboardAnalyticsResponse,
+  DashboardExpirationsResponse,
+  DashboardMetricsResponse,
+  DashboardPolicyLookupResponse,
+  SessionResponse,
+  ShellResponse,
+};
 
 type ApiRequestInit = RequestInit & {
   correlationId?: string;
@@ -68,4 +81,35 @@ export async function getSession(signal?: AbortSignal): Promise<SessionResponse>
 
 export function getShell(signal?: AbortSignal): Promise<ShellResponse> {
   return apiRequest<ShellResponse>("/api/v1/shell", { signal });
+}
+
+export function getDashboardMetrics(signal?: AbortSignal): Promise<DashboardMetricsResponse> {
+  return apiRequest<DashboardMetricsResponse>("/api/v1/dashboard/metrics", { signal });
+}
+
+export function getDashboardExpirations(
+  signal?: AbortSignal,
+): Promise<DashboardExpirationsResponse> {
+  return apiRequest<DashboardExpirationsResponse>("/api/v1/dashboard/expirations", { signal });
+}
+
+export function getDashboardAnalytics(
+  signal?: AbortSignal,
+): Promise<DashboardAnalyticsResponse> {
+  return apiRequest<DashboardAnalyticsResponse>("/api/v1/dashboard/analytics", { signal });
+}
+
+export function getDashboardActivity(signal?: AbortSignal): Promise<DashboardActivityResponse> {
+  return apiRequest<DashboardActivityResponse>("/api/v1/dashboard/activity", { signal });
+}
+
+export function getDashboardPolicyLookup(
+  query: string,
+  signal?: AbortSignal,
+): Promise<DashboardPolicyLookupResponse> {
+  const parameters = new URLSearchParams({ query });
+  return apiRequest<DashboardPolicyLookupResponse>(
+    `/api/v1/dashboard/policy-lookup?${parameters.toString()}`,
+    { signal },
+  );
 }

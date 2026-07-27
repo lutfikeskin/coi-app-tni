@@ -27,13 +27,14 @@ def get_shell(
     """Return capability-filtered navigation and safe operational status."""
 
     state = load_shell_state(request, context)
+    dashboard_enabled = "dashboard" in request.app.state.web_settings.react_enabled_workflows
     return ShellResponse(
         data=ShellData(
             navigation=[
                 ShellNavigationItem(
                     key=item.key,
                     label=item.label,
-                    href=item.href,
+                    href=("/app/dashboard" if dashboard_enabled and item.key == "dashboard" else item.href),
                     group=item.group,
                 )
                 for item in state.navigation

@@ -119,4 +119,26 @@ describe("AppShell", () => {
     fireEvent.keyDown(navigation, { key: "Escape" });
     expect(navigation.getAttribute("aria-hidden")).toBe("true");
   });
+
+  it("uses React dashboard navigation and search only when the workflow is enabled", () => {
+    const dashboardSession = { ...session, enabled_workflows: ["foundation", "dashboard"] };
+    const dashboardShell = {
+      ...shell,
+      navigation: shell.navigation.map((item) =>
+        item.key === "dashboard" ? { ...item, href: "/app/dashboard" } : item,
+      ),
+    };
+    render(
+      <MemoryRouter basename="/app" initialEntries={["/app/dashboard"]}>
+        <AppShell session={dashboardSession} shell={dashboardShell}>
+          <h1>Dashboard</h1>
+        </AppShell>
+      </MemoryRouter>,
+    );
+
+    const dashboardLink = screen.getByRole("link", { name: "Dashboard" });
+    expect(dashboardLink.getAttribute("href")).toBe("/app/dashboard");
+    expect(dashboardLink.getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("search").getAttribute("action")).toBe("/app/dashboard");
+  });
 });

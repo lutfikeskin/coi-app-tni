@@ -5,14 +5,10 @@ import { Route, Routes } from "react-router";
 import { ApiError, getSession, getShell } from "./api/client";
 import { AppShell } from "./app/AppShell";
 import { RouteState } from "./app/RouteState";
+import { redirectToSignIn } from "./app/auth";
+import { DashboardPage } from "./features/dashboard/DashboardPage";
 import { FoundationPage } from "./pages/FoundationPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
-
-function redirectToSignIn(): void {
-  const current = `${window.location.pathname}${window.location.search}`;
-  const returnTarget = current.startsWith("/app") ? current : "/app";
-  window.location.assign(`/?next=${encodeURIComponent(returnTarget)}`);
-}
 
 function LoadingState() {
   return (
@@ -113,11 +109,13 @@ export function App() {
 
   const sessionData = session.data.data;
   const shellData = shell.data.data;
+  const dashboardEnabled = sessionData.enabled_workflows.includes("dashboard");
 
   return (
     <AppShell session={sessionData} shell={shellData}>
       <Routes>
-        <Route index element={<FoundationPage session={sessionData} />} />
+        <Route index element={<FoundationPage session={sessionData} dashboardEnabled={dashboardEnabled} />} />
+        {dashboardEnabled ? <Route path="dashboard" element={<DashboardPage session={sessionData} />} /> : null}
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
     </AppShell>

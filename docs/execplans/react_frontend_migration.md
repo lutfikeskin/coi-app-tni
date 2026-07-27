@@ -19,7 +19,7 @@ After this work, an authenticated operator can open `/app/dashboard`, navigate a
 - [x] (2026-07-26T22:40Z) Merged documentation PR #6 into `feat/react-migration` and created `feat/react-api-foundation` from the updated integration branch.
 - [x] (2026-07-26T23:09Z) Completed Milestone 1 on `feat/react-api-foundation` and opened PR #7 into `feat/react-migration`. Local acceptance passed, and both GitHub Actions gates passed: `frontend` in 1m10s and `runtime-image` in 1m11s, including proof that Node and npm are absent from the final FastAPI image.
 - [x] (2026-07-27T02:07Z) Completed Milestone 2 on `feat/react-app-shell-auth` and opened PR #8 into `feat/react-migration`: typed shell bootstrap, responsive capability-filtered navigation, working transitional links/search, Gmail and usage states, user menu, native CSRF logout, session-expiry/forbidden/error states, mobile focus handling, visual QA, and the deterministic suite. Both GitHub Actions gates passed: `frontend` in 1m15s and `runtime-image` in 1m08s.
-- [ ] Milestone 3: implement the Dashboard page.
+- [x] (2026-07-27T06:54Z) Completed Milestone 3 on `feat/react-dashboard` and opened PR #9 into `feat/react-migration`: five typed, capability-protected portfolio regions; feature-flagged `/app/dashboard` routing; parallel section loading/retry/refresh; URL-backed policy lookup; safe transitions to policy detail and Create COI; populated, empty, partial, complete-error, and narrow states; and direct visual QA. Both GitHub Actions gates passed: `frontend` in 1m39s and `runtime-image` in 1m05s.
 - [ ] Milestone 4: implement Database read workflows, followed by policy and customer mutations in a separate PR.
 - [ ] Milestone 5: implement Telemetry and Audit Log in separate PRs.
 - [ ] Milestone 6: implement Process Policies submission/job handling, followed by review/save in a separate PR.
@@ -56,6 +56,9 @@ After this work, an authenticated operator can open `/app/dashboard`, navigate a
 
 - Observation: Transitional shell navigation can remain complete without placeholder React routes.
   Evidence: the typed shell endpoint returns only destinations allowed by resolved backend capabilities. Until each page milestone lands, every item and the global policy search submit to its existing Jinja/HTMX route; direct destination authorization remains server-side.
+
+- Observation: Several attractive Dashboard values in the approved concept are not supported by the current portfolio contract.
+  Evidence: the backend exposes current totals, active policies, upcoming expirations, carrier distribution, a six-month expiration timeline, and recently updated policies. It does not expose historical deltas, lapsed alerts, extraction-health claims, or recent-document confidence. Milestone 3 preserves the concept's layout and hierarchy while omitting those unsupported claims.
 
 ## Decision Log
 
@@ -99,9 +102,13 @@ After this work, an authenticated operator can open `/app/dashboard`, navigate a
   Rationale: Identity/CSRF and operational shell state evolve independently. The shell response contains capability-filtered navigation plus safe Gmail, Gemini, and usage labels; integration failures degrade to explicit unavailable states without blocking navigation.
   Date/Author: 2026-07-27 / Codex.
 
+- Decision: Split the React Dashboard into independently authorized metrics, expirations, analytics, activity, and lookup reads.
+  Rationale: Parallel section contracts make partial failure, bounded results, and section-level retry real while keeping calculations, ordering, and authorization in `PortfolioService`. The existing aggregate `dashboard()` method continues to serve Jinja unchanged.
+  Date/Author: 2026-07-27 / Codex.
+
 ## Outcomes & Retrospective
 
-The planning and audit increment established a safe branch topology, confirmed that backend services and workers can remain shared, and identified the missing typed HTTP boundary as the first implementation milestone. Milestone 1 proved the intended composition and merged through PR #7. Milestone 2 now adds the first production-shaped React surface: one responsive shell driven by server capabilities and safe operational status, while proven server authentication and existing workflow routes remain authoritative. No production workflow or canonical route has changed. After the shell PR merges, the next bounded branch is `feat/react-dashboard`.
+The planning and audit increment established a safe branch topology, confirmed that backend services and workers can remain shared, and identified the missing typed HTTP boundary as the first implementation milestone. Milestone 1 proved the intended composition and merged through PR #7. Milestone 2 added the responsive authenticated shell and merged through PR #8. Milestone 3 now implements the first complete React workflow as a feature-flagged, read-only Dashboard backed by independent application-service reads. Jinja `/dashboard` remains intact, no production route changed, and disabling the `dashboard` workflow returns shell navigation and search to Jinja. After the Dashboard PR merges, the next bounded work is Database read workflows.
 
 ## Context and Orientation
 
@@ -145,7 +152,7 @@ Create `feat/react-app-shell-auth`. Build the approved shell with sidebar, top s
 
 ### Milestone 3: Dashboard
 
-Create `feat/react-dashboard`. Before coding, review `docs/page-contracts/pages/02-dashboard.md`, `views/dashboard.py`, the Jinja dashboard route/template/presenter, current captures, the PolicyParse screenshots, and the approved baseline. Produce and approve complete populated, loading, empty, partially unavailable, error, and narrow concepts. Add typed portfolio-summary endpoints backed by `AppRuntime.portfolio`, telemetry query services, and bounded recent/expiring queries; never invent metrics absent from backend data. Implement the approved metric hierarchy, alerts, portfolio overview, expiring-policy table, and recent processing activity. Refresh and every navigation action must work.
+Create `feat/react-dashboard`. Before coding, review `docs/page-contracts/pages/02-dashboard.md`, `views/dashboard.py`, the Jinja dashboard route/template/presenter, current captures, the PolicyParse screenshots, and the approved baseline. Implement complete populated, loading, empty, partially unavailable, error, and narrow states in the accepted visual system. Add independent typed portfolio metrics, expirations, analytics, activity, and lookup endpoints backed by `AppRuntime.portfolio`; never invent metrics absent from backend data. Implement the approved metric hierarchy, truthful expiration alert, portfolio overview, expiring-policy table, recent policy activity, refresh, and every navigation action.
 
 ### Milestone 4: Database and policy workflows
 
@@ -283,6 +290,26 @@ Milestone 2 verification:
     runtime-image: passed in 1m08s
 
 Direct `view_image` comparison against `docs/design/react/dashboard-shell-baseline.png` confirmed the PolicyParse mark, rail/header geometry, policy-blue active/navigation treatment, true-white surfaces, cool-blue canvas, typography hierarchy, compact local SVG icon family, user identity placement, search treatment, mobile reflow, and drawer behavior. Dashboard data regions, notification/security icons, and migrated `/app/*` page links remain intentional omissions until their controls have real backend behavior.
+
+Milestone 3 local verification:
+
+    .venv/bin/python -m pytest tests/test_web_api_dashboard.py tests/test_web_api_v1.py tests/test_web_dashboard.py tests/test_application_services.py::test_portfolio_dashboard_data_includes_totals_usage_and_buckets tests/test_architecture_boundaries.py -q
+    23 passed, 2 warnings in 5.54s
+
+    npm run api:check; npm run lint; npm run typecheck; npm test -- --run; npm run build; npm audit --audit-level=high
+    API contract stable; lint and typecheck exited 0; 12 tests passed; Vite built 139 modules; 0 vulnerabilities
+
+    Playwright Chromium with mocked typed Dashboard responses
+    1504x1046 and 390x844 passed; refresh, expiration switch, lookup selection, transition URLs, settled mobile drawer, Escape close, 0 console errors, and 0 unexpected failed requests
+
+    .venv/bin/python -m pytest tests/ -v --ignore=tests/test_accuracy.py
+    979 passed, 8 skipped, 9 warnings in 103.68s
+
+    PR #9: https://github.com/lutfikeskin/coi-app-tni/pull/9
+    frontend: passed in 1m39s
+    runtime-image: passed in 1m05s
+
+Direct `view_image` comparison against `docs/design/react/dashboard-shell-baseline.png` confirmed the native-size shell geometry, first-viewport hierarchy, white/cool-blue palette, metric and control typography, warning treatment, analytics/table container model, compact row density, and responsive drawer. Intentional data-truth deviations are five current metrics instead of four trend cards, one supported expiration warning instead of invented lapsed/pipeline alerts, carrier and expiration magnitude displays instead of unsupported historical trends, and recent policy activity instead of recent document confidence.
 
 ## Interfaces and Dependencies
 
