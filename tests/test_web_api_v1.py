@@ -176,6 +176,42 @@ def test_shell_bootstrap_maps_database_only_when_react_workflow_is_enabled(
     assert dashboard["href"] == "/dashboard"
 
 
+def test_shell_bootstrap_maps_telemetry_only_when_react_workflow_is_enabled(
+    monkeypatch, tmp_path
+):
+    enabled_app, enabled_session, _ = _authenticated_client(
+        monkeypatch,
+        tmp_path,
+        role="admin",
+        workflows=("foundation", "telemetry"),
+    )
+    with TestClient(enabled_app) as client:
+        client.cookies.set("coi_session", enabled_session.raw_token)
+        enabled = client.get("/api/v1/shell")
+
+    telemetry = next(
+        item for item in enabled.json()["data"]["navigation"] if item["key"] == "telemetry"
+    )
+    assert telemetry["href"] == "/app/telemetry"
+
+    disabled_app = create_app(
+        WebSettings(
+            environment="development",
+            public_origin="http://testserver",
+            allowed_hosts=("testserver",),
+            react_enabled_workflows=("foundation",),
+        )
+    )
+    with TestClient(disabled_app) as client:
+        client.cookies.set("coi_session", enabled_session.raw_token)
+        disabled = client.get("/api/v1/shell")
+
+    telemetry = next(
+        item for item in disabled.json()["data"]["navigation"] if item["key"] == "telemetry"
+    )
+    assert telemetry["href"] == "/admin/telemetry"
+
+
 def test_openapi_describes_v1_session_but_is_not_public(monkeypatch, tmp_path):
     monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "api-v1-openapi.db"))
     app = create_app()

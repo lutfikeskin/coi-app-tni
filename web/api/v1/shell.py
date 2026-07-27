@@ -29,6 +29,7 @@ def get_shell(
     state = load_shell_state(request, context)
     dashboard_enabled = "dashboard" in request.app.state.web_settings.react_enabled_workflows
     database_enabled = "database" in request.app.state.web_settings.react_enabled_workflows
+    telemetry_enabled = "telemetry" in request.app.state.web_settings.react_enabled_workflows
     return ShellResponse(
         data=ShellData(
             navigation=[
@@ -38,6 +39,7 @@ def get_shell(
                     href=(
                         "/app/dashboard" if dashboard_enabled and item.key == "dashboard"
                         else "/app/database/policies" if database_enabled and item.key == "database"
+                        else "/app/telemetry" if telemetry_enabled and item.key == "telemetry"
                         else item.href
                     ),
                     group=item.group,

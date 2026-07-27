@@ -497,6 +497,146 @@ export interface ShellUsageStatus {
   daily_calls: number | null;
 }
 
+export interface TelemetryBreakdownItem {
+  label: string;
+  status: string;
+  count: number;
+  cost: number;
+  avg_latency_ms: number;
+  aggregate_value: number;
+}
+
+export interface TelemetryCoiMetrics {
+  single: number;
+  bulk: number;
+  failures: number;
+  total: number;
+}
+
+export interface TelemetryEventItem {
+  timestamp: string;
+  event: string;
+  category: string | null;
+  status: string | null;
+  correlation_id: string | null;
+  count: number | null;
+  duration_ms: number | null;
+}
+
+export interface TelemetryEventsData {
+  range_label: string;
+  refreshed_at: string;
+  summary: Array<TelemetryBreakdownItem>;
+  rows: Array<TelemetryEventItem>;
+  page: TelemetryPageMeta;
+}
+
+export interface TelemetryEventsResponse {
+  data: TelemetryEventsData;
+}
+
+export interface TelemetryExtractionMetrics {
+  started: number;
+  completed_success: number;
+  completed_cache: number;
+  completed_non_extractable: number;
+  completed_total: number;
+  failed: number;
+  total: number;
+  failure_rate: number;
+  cache_hits: number;
+  avg_duration_ms: number;
+}
+
+export interface TelemetryHealth {
+  label: string;
+  tone: string;
+  note: string;
+}
+
+export interface TelemetryIncidentItem {
+  timestamp: string;
+  source: string;
+  event: string;
+  status: string;
+  detail: string;
+  correlation_id: string | null;
+}
+
+export interface TelemetryIncidentsData {
+  range_label: string;
+  refreshed_at: string;
+  items: Array<TelemetryIncidentItem>;
+}
+
+export interface TelemetryIncidentsResponse {
+  data: TelemetryIncidentsData;
+}
+
+export interface TelemetryOverviewData {
+  range_label: string;
+  range_options: Array<string>;
+  retention_days: number;
+  refreshed_at: string;
+  health: TelemetryHealth;
+  usage: TelemetryUsageAggregate;
+  previous_usage: TelemetryUsageAggregate;
+  extraction: TelemetryExtractionMetrics;
+  previous_extraction: TelemetryExtractionMetrics;
+  coi: TelemetryCoiMetrics;
+  previous_coi: TelemetryCoiMetrics;
+  retries: number;
+  previous_retries: number;
+}
+
+export interface TelemetryOverviewResponse {
+  data: TelemetryOverviewData;
+}
+
+export interface TelemetryPageMeta {
+  page: number;
+  page_size: number;
+  total_items: number;
+  total_pages: number;
+  has_previous: boolean;
+  has_next: boolean;
+}
+
+export interface TelemetryUsageAggregate {
+  calls: number;
+  success: number;
+  issues: number;
+  spend: number;
+  input_tokens: number;
+  output_tokens: number;
+  avg_latency_ms: number;
+}
+
+export interface TelemetryUsageData {
+  range_label: string;
+  refreshed_at: string;
+  aggregate: TelemetryUsageAggregate;
+  breakdown: Array<TelemetryBreakdownItem>;
+  rows: Array<TelemetryUsageItem>;
+  page: TelemetryPageMeta;
+}
+
+export interface TelemetryUsageItem {
+  timestamp: string;
+  model: string;
+  request_type: string;
+  status: string;
+  input_tokens: number;
+  output_tokens: number;
+  cost: number;
+  latency_ms: number;
+  correlation_id: string | null;
+}
+
+export interface TelemetryUsageResponse {
+  data: TelemetryUsageData;
+}
+
 export interface VehicleCollectionMutationRequest {
   expected_version: number;
   items: Array<VehicleMutationItem>;

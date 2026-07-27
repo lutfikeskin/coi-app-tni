@@ -2728,6 +2728,664 @@
         "title": "ShellUsageStatus",
         "type": "object"
       },
+      "TelemetryBreakdownItem": {
+        "additionalProperties": false,
+        "properties": {
+          "aggregate_value": {
+            "title": "Aggregate Value",
+            "type": "integer"
+          },
+          "avg_latency_ms": {
+            "title": "Avg Latency Ms",
+            "type": "integer"
+          },
+          "cost": {
+            "title": "Cost",
+            "type": "number"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "status",
+          "count",
+          "cost",
+          "avg_latency_ms",
+          "aggregate_value"
+        ],
+        "title": "TelemetryBreakdownItem",
+        "type": "object"
+      },
+      "TelemetryCoiMetrics": {
+        "additionalProperties": false,
+        "properties": {
+          "bulk": {
+            "title": "Bulk",
+            "type": "integer"
+          },
+          "failures": {
+            "title": "Failures",
+            "type": "integer"
+          },
+          "single": {
+            "title": "Single",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "single",
+          "bulk",
+          "failures",
+          "total"
+        ],
+        "title": "TelemetryCoiMetrics",
+        "type": "object"
+      },
+      "TelemetryEventItem": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "correlation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correlation Id"
+          },
+          "count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "event": {
+            "title": "Event",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "timestamp",
+          "event",
+          "category",
+          "status",
+          "correlation_id",
+          "count",
+          "duration_ms"
+        ],
+        "title": "TelemetryEventItem",
+        "type": "object"
+      },
+      "TelemetryEventsData": {
+        "additionalProperties": false,
+        "properties": {
+          "page": {
+            "$ref": "#/components/schemas/TelemetryPageMeta"
+          },
+          "range_label": {
+            "title": "Range Label",
+            "type": "string"
+          },
+          "refreshed_at": {
+            "format": "date-time",
+            "title": "Refreshed At",
+            "type": "string"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/TelemetryEventItem"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "summary": {
+            "items": {
+              "$ref": "#/components/schemas/TelemetryBreakdownItem"
+            },
+            "title": "Summary",
+            "type": "array"
+          }
+        },
+        "required": [
+          "range_label",
+          "refreshed_at",
+          "summary",
+          "rows",
+          "page"
+        ],
+        "title": "TelemetryEventsData",
+        "type": "object"
+      },
+      "TelemetryEventsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TelemetryEventsData"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "TelemetryEventsResponse",
+        "type": "object"
+      },
+      "TelemetryExtractionMetrics": {
+        "additionalProperties": false,
+        "properties": {
+          "avg_duration_ms": {
+            "title": "Avg Duration Ms",
+            "type": "integer"
+          },
+          "cache_hits": {
+            "title": "Cache Hits",
+            "type": "integer"
+          },
+          "completed_cache": {
+            "title": "Completed Cache",
+            "type": "integer"
+          },
+          "completed_non_extractable": {
+            "title": "Completed Non Extractable",
+            "type": "integer"
+          },
+          "completed_success": {
+            "title": "Completed Success",
+            "type": "integer"
+          },
+          "completed_total": {
+            "title": "Completed Total",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "failure_rate": {
+            "title": "Failure Rate",
+            "type": "number"
+          },
+          "started": {
+            "title": "Started",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "started",
+          "completed_success",
+          "completed_cache",
+          "completed_non_extractable",
+          "completed_total",
+          "failed",
+          "total",
+          "failure_rate",
+          "cache_hits",
+          "avg_duration_ms"
+        ],
+        "title": "TelemetryExtractionMetrics",
+        "type": "object"
+      },
+      "TelemetryHealth": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "tone": {
+            "title": "Tone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "tone",
+          "note"
+        ],
+        "title": "TelemetryHealth",
+        "type": "object"
+      },
+      "TelemetryIncidentItem": {
+        "additionalProperties": false,
+        "properties": {
+          "correlation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correlation Id"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "event": {
+            "title": "Event",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "timestamp",
+          "source",
+          "event",
+          "status",
+          "detail",
+          "correlation_id"
+        ],
+        "title": "TelemetryIncidentItem",
+        "type": "object"
+      },
+      "TelemetryIncidentsData": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TelemetryIncidentItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "range_label": {
+            "title": "Range Label",
+            "type": "string"
+          },
+          "refreshed_at": {
+            "format": "date-time",
+            "title": "Refreshed At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "range_label",
+          "refreshed_at",
+          "items"
+        ],
+        "title": "TelemetryIncidentsData",
+        "type": "object"
+      },
+      "TelemetryIncidentsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TelemetryIncidentsData"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "TelemetryIncidentsResponse",
+        "type": "object"
+      },
+      "TelemetryOverviewData": {
+        "additionalProperties": false,
+        "properties": {
+          "coi": {
+            "$ref": "#/components/schemas/TelemetryCoiMetrics"
+          },
+          "extraction": {
+            "$ref": "#/components/schemas/TelemetryExtractionMetrics"
+          },
+          "health": {
+            "$ref": "#/components/schemas/TelemetryHealth"
+          },
+          "previous_coi": {
+            "$ref": "#/components/schemas/TelemetryCoiMetrics"
+          },
+          "previous_extraction": {
+            "$ref": "#/components/schemas/TelemetryExtractionMetrics"
+          },
+          "previous_retries": {
+            "title": "Previous Retries",
+            "type": "integer"
+          },
+          "previous_usage": {
+            "$ref": "#/components/schemas/TelemetryUsageAggregate"
+          },
+          "range_label": {
+            "title": "Range Label",
+            "type": "string"
+          },
+          "range_options": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Range Options",
+            "type": "array"
+          },
+          "refreshed_at": {
+            "format": "date-time",
+            "title": "Refreshed At",
+            "type": "string"
+          },
+          "retention_days": {
+            "title": "Retention Days",
+            "type": "integer"
+          },
+          "retries": {
+            "title": "Retries",
+            "type": "integer"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/TelemetryUsageAggregate"
+          }
+        },
+        "required": [
+          "range_label",
+          "range_options",
+          "retention_days",
+          "refreshed_at",
+          "health",
+          "usage",
+          "previous_usage",
+          "extraction",
+          "previous_extraction",
+          "coi",
+          "previous_coi",
+          "retries",
+          "previous_retries"
+        ],
+        "title": "TelemetryOverviewData",
+        "type": "object"
+      },
+      "TelemetryOverviewResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TelemetryOverviewData"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "TelemetryOverviewResponse",
+        "type": "object"
+      },
+      "TelemetryPageMeta": {
+        "additionalProperties": false,
+        "properties": {
+          "has_next": {
+            "title": "Has Next",
+            "type": "boolean"
+          },
+          "has_previous": {
+            "title": "Has Previous",
+            "type": "boolean"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "total_items": {
+            "title": "Total Items",
+            "type": "integer"
+          },
+          "total_pages": {
+            "title": "Total Pages",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "page",
+          "page_size",
+          "total_items",
+          "total_pages",
+          "has_previous",
+          "has_next"
+        ],
+        "title": "TelemetryPageMeta",
+        "type": "object"
+      },
+      "TelemetryUsageAggregate": {
+        "additionalProperties": false,
+        "properties": {
+          "avg_latency_ms": {
+            "title": "Avg Latency Ms",
+            "type": "integer"
+          },
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "issues": {
+            "title": "Issues",
+            "type": "integer"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "spend": {
+            "title": "Spend",
+            "type": "number"
+          },
+          "success": {
+            "title": "Success",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "calls",
+          "success",
+          "issues",
+          "spend",
+          "input_tokens",
+          "output_tokens",
+          "avg_latency_ms"
+        ],
+        "title": "TelemetryUsageAggregate",
+        "type": "object"
+      },
+      "TelemetryUsageData": {
+        "additionalProperties": false,
+        "properties": {
+          "aggregate": {
+            "$ref": "#/components/schemas/TelemetryUsageAggregate"
+          },
+          "breakdown": {
+            "items": {
+              "$ref": "#/components/schemas/TelemetryBreakdownItem"
+            },
+            "title": "Breakdown",
+            "type": "array"
+          },
+          "page": {
+            "$ref": "#/components/schemas/TelemetryPageMeta"
+          },
+          "range_label": {
+            "title": "Range Label",
+            "type": "string"
+          },
+          "refreshed_at": {
+            "format": "date-time",
+            "title": "Refreshed At",
+            "type": "string"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/TelemetryUsageItem"
+            },
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "range_label",
+          "refreshed_at",
+          "aggregate",
+          "breakdown",
+          "rows",
+          "page"
+        ],
+        "title": "TelemetryUsageData",
+        "type": "object"
+      },
+      "TelemetryUsageItem": {
+        "additionalProperties": false,
+        "properties": {
+          "correlation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correlation Id"
+          },
+          "cost": {
+            "title": "Cost",
+            "type": "number"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "latency_ms": {
+            "title": "Latency Ms",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "request_type": {
+            "title": "Request Type",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "timestamp",
+          "model",
+          "request_type",
+          "status",
+          "input_tokens",
+          "output_tokens",
+          "cost",
+          "latency_ms",
+          "correlation_id"
+        ],
+        "title": "TelemetryUsageItem",
+        "type": "object"
+      },
+      "TelemetryUsageResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TelemetryUsageData"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "TelemetryUsageResponse",
+        "type": "object"
+      },
       "VehicleCollectionMutationRequest": {
         "additionalProperties": false,
         "properties": {
@@ -5724,6 +6382,508 @@
         "summary": "Get Shell",
         "tags": [
           "api-v1-shell"
+        ]
+      }
+    },
+    "/api/v1/telemetry/events": {
+      "get": {
+        "operationId": "get_telemetry_events_api_v1_telemetry_events_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "default": "Last 30 days",
+              "maxLength": 30,
+              "title": "Range",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 25,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetryEventsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Get Telemetry Events",
+        "tags": [
+          "api-v1-telemetry"
+        ]
+      }
+    },
+    "/api/v1/telemetry/incidents": {
+      "get": {
+        "operationId": "get_telemetry_incidents_api_v1_telemetry_incidents_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "default": "Last 30 days",
+              "maxLength": 30,
+              "title": "Range",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetryIncidentsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Get Telemetry Incidents",
+        "tags": [
+          "api-v1-telemetry"
+        ]
+      }
+    },
+    "/api/v1/telemetry/overview": {
+      "get": {
+        "operationId": "get_telemetry_overview_api_v1_telemetry_overview_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "default": "Last 30 days",
+              "maxLength": 30,
+              "title": "Range",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetryOverviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Get Telemetry Overview",
+        "tags": [
+          "api-v1-telemetry"
+        ]
+      }
+    },
+    "/api/v1/telemetry/usage": {
+      "get": {
+        "operationId": "get_telemetry_usage_api_v1_telemetry_usage_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "default": "Last 30 days",
+              "maxLength": 30,
+              "title": "Range",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 25,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetryUsageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Get Telemetry Usage",
+        "tags": [
+          "api-v1-telemetry"
         ]
       }
     }
