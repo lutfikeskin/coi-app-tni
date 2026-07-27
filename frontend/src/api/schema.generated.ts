@@ -55,6 +55,12 @@ export interface AuditPageResponse {
   data: AuditPageData;
 }
 
+export interface Body_upload_process_policies_documents_api_v1_process_policies_uploads_post {
+  file: Array<string>;
+  requested_policy_type?: string;
+  force_refresh?: string;
+}
+
 export interface CoverageCollectionMutationRequest {
   expected_version: number;
   items: Array<CoverageMutationItem>;
@@ -485,6 +491,249 @@ export interface PolicyScalarMutationRequest {
   insured_city?: string | null;
   insured_state_code?: string | null;
   insured_zip?: string | null;
+}
+
+export interface ProcessPoliciesDecisionSummary {
+  decision_available?: boolean;
+  can_save_extracted?: boolean;
+  save_idempotency_key?: string;
+  has_existing_policy?: boolean;
+  requires_update_confirmation?: boolean;
+  is_noop_match?: boolean;
+  completion_message?: string;
+  completion_warning?: string;
+  unavailable_reason?: string;
+  review_href?: string | null;
+  diff_rows?: Array<ProcessPoliciesDiffRow>;
+}
+
+export interface ProcessPoliciesDiffRow {
+  field: string;
+  label: string;
+  database_value: string;
+  extracted_value: string;
+  change_kind: string;
+}
+
+export interface ProcessPoliciesJobData {
+  job_uuid: string;
+  status: string;
+  status_label: string;
+  attempt_count: number;
+  finished_at: string;
+  filename: string;
+  error_message: string;
+  error_code?: string | null;
+  action_error?: string;
+  run_href: string | null;
+  review_href: string | null;
+  back_href?: string;
+  poll: boolean;
+  note: string;
+  can_retry: boolean;
+  retry_unavailable_reason?: string;
+  decision?: ProcessPoliciesDecisionSummary | null;
+}
+
+export interface ProcessPoliciesJobResponse {
+  data: ProcessPoliciesJobData;
+}
+
+export interface ProcessPoliciesManualField {
+  name: string;
+  label: string;
+  input_type: string;
+  value?: string;
+  error?: string;
+}
+
+export interface ProcessPoliciesManualOptionsData {
+  fields: Array<ProcessPoliciesManualField>;
+  policy_type: string;
+  policy_type_options: Array<string>;
+  classification_confidence: string;
+  confidence_options: Array<string>;
+  error?: string;
+  back_href?: string;
+}
+
+export interface ProcessPoliciesManualOptionsResponse {
+  data: ProcessPoliciesManualOptionsData;
+}
+
+export interface ProcessPoliciesManualSubmitData {
+  saved: boolean;
+  message?: string;
+  form?: ProcessPoliciesManualOptionsData | null;
+}
+
+export interface ProcessPoliciesManualSubmitRequest {
+  values: Record<string, string>;
+}
+
+export interface ProcessPoliciesManualSubmitResponse {
+  data: ProcessPoliciesManualSubmitData;
+}
+
+export interface ProcessPoliciesOptionsData {
+  extraction_enabled: boolean;
+  max_files: number;
+  max_bytes: number;
+  max_bytes_label: string;
+  note: string;
+  policy_type_options: Array<ProcessPoliciesPolicyTypeOption>;
+  gemini_state: string;
+  gemini_label: string;
+  manual_entry_href?: string;
+}
+
+export interface ProcessPoliciesOptionsResponse {
+  data: ProcessPoliciesOptionsData;
+}
+
+export interface ProcessPoliciesPolicyTypeOption {
+  value: string;
+  label: string;
+  selected?: boolean;
+}
+
+export interface ProcessPoliciesQueueData {
+  empty: boolean;
+  poll: boolean;
+  inflight: Array<ProcessPoliciesQueueRow>;
+  decisions: Array<ProcessPoliciesQueueRow>;
+  recent: Array<ProcessPoliciesQueueRow>;
+}
+
+export interface ProcessPoliciesQueueResponse {
+  data: ProcessPoliciesQueueData;
+}
+
+export interface ProcessPoliciesQueueRow {
+  job_uuid: string;
+  filename: string;
+  status: string;
+  status_label: string;
+  attempt_count: number;
+  created_at: string;
+  error_message: string;
+  error_code?: string | null;
+  review_href: string | null;
+  job_href: string;
+  can_cancel: boolean;
+  can_retry: boolean;
+  retry_unavailable_reason?: string;
+  decision?: ProcessPoliciesDecisionSummary | null;
+}
+
+export interface ProcessPoliciesRetryData {
+  job_uuid: string;
+  created: boolean;
+}
+
+export interface ProcessPoliciesRetryResponse {
+  data: ProcessPoliciesRetryData;
+}
+
+export interface ProcessPoliciesRunDetailData {
+  id: number;
+  status: string;
+  correlation_id: string;
+  document_sha256: string;
+  document_sha256_short: string;
+  started_at: string;
+  completed_at: string;
+  duration_label: string;
+  requested_policy_type: string;
+  resolved_policy_type: string;
+  document_type: string;
+  extraction_goal: string;
+  routing_source: string;
+  source: string;
+  contract_version: string;
+  routing_model: string;
+  extraction_model: string;
+  config_fingerprint: string;
+  input_tokens: string;
+  cached_input_tokens: string;
+  output_tokens: string;
+  total_tokens: string;
+  cost_label: string;
+  retry_count: string;
+  error_class: string;
+  policy_id_label: string;
+  document_id_label: string;
+  step_count: string;
+  quality_flag_count: string;
+  back_href: string;
+  policy_href: string | null;
+}
+
+export interface ProcessPoliciesRunDetailResponse {
+  data: ProcessPoliciesRunDetailData;
+}
+
+export interface ProcessPoliciesRunRow {
+  id: number;
+  status: string;
+  correlation_id: string;
+  document_sha256_short: string;
+  started_at: string;
+  completed_at: string;
+  duration_label: string;
+  document_type: string;
+  policy_type: string;
+  model: string;
+  policy_id_label: string;
+  detail_href: string;
+}
+
+export interface ProcessPoliciesRunsData {
+  page: number;
+  page_size: number;
+  total_items: number;
+  total_pages: number;
+  has_previous: boolean;
+  has_next: boolean;
+  empty: boolean;
+  items: Array<ProcessPoliciesRunRow>;
+  migration_note: string;
+}
+
+export interface ProcessPoliciesRunsResponse {
+  data: ProcessPoliciesRunsData;
+}
+
+export interface ProcessPoliciesSaveExtractedData {
+  disposition: string;
+  job_uuid: string;
+  next_job_uuid?: string | null;
+  policy_id?: number | null;
+}
+
+export interface ProcessPoliciesSaveExtractedRequest {
+  duplicate_action?: string | null;
+  confirm_existing_update?: boolean;
+}
+
+export interface ProcessPoliciesSaveExtractedResponse {
+  data: ProcessPoliciesSaveExtractedData;
+}
+
+export interface ProcessPoliciesUploadData {
+  job_uuids: Array<string>;
+  errors: Array<ProcessPoliciesUploadError>;
+  uploaded_count: number;
+  error_count: number;
+}
+
+export interface ProcessPoliciesUploadError {
+  filename: string;
+  message: string;
+}
+
+export interface ProcessPoliciesUploadResponse {
+  data: ProcessPoliciesUploadData;
 }
 
 export interface ReportEstimateItem {

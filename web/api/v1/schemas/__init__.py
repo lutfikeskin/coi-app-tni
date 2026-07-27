@@ -12,6 +12,18 @@ from web.api.v1.schemas.dashboard import (
     DashboardMetricsResponse,
     DashboardPolicyLookupResponse,
 )
+from web.api.v1.schemas.process_policies import (
+    ProcessPoliciesJobResponse,
+    ProcessPoliciesManualOptionsResponse,
+    ProcessPoliciesManualSubmitResponse,
+    ProcessPoliciesOptionsResponse,
+    ProcessPoliciesQueueResponse,
+    ProcessPoliciesRetryResponse,
+    ProcessPoliciesRunDetailResponse,
+    ProcessPoliciesRunsResponse,
+    ProcessPoliciesSaveExtractedResponse,
+    ProcessPoliciesUploadResponse,
+)
 from web.api.v1.schemas.session import SessionData, SessionResponse
 from web.api.v1.schemas.shell import ShellData, ShellResponse
 from web.api.v1.schemas.telemetry import (
@@ -30,6 +42,16 @@ __all__ = [
     "DashboardExpirationsResponse",
     "DashboardMetricsResponse",
     "DashboardPolicyLookupResponse",
+    "ProcessPoliciesJobResponse",
+    "ProcessPoliciesManualOptionsResponse",
+    "ProcessPoliciesManualSubmitResponse",
+    "ProcessPoliciesOptionsResponse",
+    "ProcessPoliciesQueueResponse",
+    "ProcessPoliciesRetryResponse",
+    "ProcessPoliciesRunDetailResponse",
+    "ProcessPoliciesRunsResponse",
+    "ProcessPoliciesSaveExtractedResponse",
+    "ProcessPoliciesUploadResponse",
     "SessionData",
     "SessionResponse",
     "ShellData",

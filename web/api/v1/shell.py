@@ -31,6 +31,9 @@ def get_shell(
     database_enabled = "database" in request.app.state.web_settings.react_enabled_workflows
     telemetry_enabled = "telemetry" in request.app.state.web_settings.react_enabled_workflows
     audit_enabled = "audit-log" in request.app.state.web_settings.react_enabled_workflows
+    process_policies_enabled = (
+        "process-policies" in request.app.state.web_settings.react_enabled_workflows
+    )
     return ShellResponse(
         data=ShellData(
             navigation=[
@@ -42,7 +45,11 @@ def get_shell(
                         else "/app/database/policies" if database_enabled and item.key == "database"
                         else "/app/telemetry" if telemetry_enabled and item.key == "telemetry"
                         else "/app/audit-log" if audit_enabled and item.key == "audit-log"
-                        else item.href
+                        else (
+                            "/app/policies/process"
+                            if process_policies_enabled and item.key == "process-policies"
+                            else item.href
+                        )
                     ),
                     group=item.group,
                 )

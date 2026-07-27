@@ -229,6 +229,54 @@ def test_shell_bootstrap_maps_audit_only_when_react_workflow_is_enabled(
     assert audit["href"] == "/app/audit-log"
 
 
+def test_shell_bootstrap_maps_process_policies_only_when_react_workflow_is_enabled(
+    monkeypatch, tmp_path
+):
+    enabled_app, enabled_session, _ = _authenticated_client(
+        monkeypatch,
+        tmp_path,
+        role="admin",
+        workflows=("foundation", "process-policies"),
+    )
+    with TestClient(enabled_app) as client:
+        client.cookies.set("coi_session", enabled_session.raw_token)
+        enabled = client.get("/api/v1/shell")
+
+    item = next(
+        entry
+        for entry in enabled.json()["data"]["navigation"]
+        if entry["key"] == "process-policies"
+    )
+    assert item["href"] == "/app/policies/process"
+
+    monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "api-v1-pp-disabled.db"))
+    engine = init_db(str(tmp_path / "api-v1-pp-disabled.db"))
+    with UnitOfWork(engine) as uow:
+        user = AppUser(email="pp-disabled@example.com", role="admin", status="approved")
+        uow.session.add(user)
+        uow.session.flush()
+        disabled_session = WebSessionService(uow.session).create(int(user.id))
+        uow.commit()
+    disabled_app = create_app(
+        WebSettings(
+            environment="development",
+            public_origin="http://testserver",
+            allowed_hosts=("testserver",),
+            react_enabled_workflows=("foundation",),
+        )
+    )
+    with TestClient(disabled_app) as client:
+        client.cookies.set("coi_session", disabled_session.raw_token)
+        disabled = client.get("/api/v1/shell")
+
+    fallback = next(
+        entry
+        for entry in disabled.json()["data"]["navigation"]
+        if entry["key"] == "process-policies"
+    )
+    assert fallback["href"] == "/policies/process"
+
+
 def test_openapi_describes_v1_session_but_is_not_public(monkeypatch, tmp_path):
     monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "api-v1-openapi.db"))
     app = create_app()

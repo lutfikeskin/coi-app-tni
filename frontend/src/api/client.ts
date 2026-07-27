@@ -18,6 +18,20 @@ import type {
   ErrorResponse,
   DriverCollectionMutationRequest,
   InterestCollectionMutationRequest,
+  ProcessPoliciesJobResponse,
+  ProcessPoliciesManualOptionsData,
+  ProcessPoliciesManualOptionsResponse,
+  ProcessPoliciesManualSubmitRequest,
+  ProcessPoliciesManualSubmitResponse,
+  ProcessPoliciesOptionsResponse,
+  ProcessPoliciesQueueResponse,
+  ProcessPoliciesQueueRow,
+  ProcessPoliciesRetryResponse,
+  ProcessPoliciesRunDetailResponse,
+  ProcessPoliciesRunsResponse,
+  ProcessPoliciesSaveExtractedRequest,
+  ProcessPoliciesSaveExtractedResponse,
+  ProcessPoliciesUploadResponse,
   SessionResponse,
   ShellResponse,
   TelemetryEventsResponse,
@@ -54,6 +68,20 @@ export type {
   DatabaseEditorOptionsResponse,
   DriverCollectionMutationRequest,
   InterestCollectionMutationRequest,
+  ProcessPoliciesJobResponse,
+  ProcessPoliciesManualOptionsData,
+  ProcessPoliciesManualOptionsResponse,
+  ProcessPoliciesManualSubmitRequest,
+  ProcessPoliciesManualSubmitResponse,
+  ProcessPoliciesOptionsResponse,
+  ProcessPoliciesQueueResponse,
+  ProcessPoliciesQueueRow,
+  ProcessPoliciesRetryResponse,
+  ProcessPoliciesRunDetailResponse,
+  ProcessPoliciesRunsResponse,
+  ProcessPoliciesSaveExtractedRequest,
+  ProcessPoliciesSaveExtractedResponse,
+  ProcessPoliciesUploadResponse,
   PolicyDeleteRequest,
   PolicyDeleteResponse,
   PolicyDeletionImpactResponse,
@@ -391,4 +419,113 @@ export function addDatabaseCustomerEntity(
   idempotencyKey: string,
 ): Promise<CustomerMutationResponse> {
   return apiRequest(`/api/v1/database/customers/${id}/entities`, mutationInit("POST", payload, idempotencyKey));
+}
+
+export function getProcessPoliciesOptions(
+  signal?: AbortSignal,
+): Promise<ProcessPoliciesOptionsResponse> {
+  return apiRequest("/api/v1/process-policies/options", { signal });
+}
+
+export function getProcessPoliciesQueue(
+  signal?: AbortSignal,
+): Promise<ProcessPoliciesQueueResponse> {
+  return apiRequest("/api/v1/process-policies/queue", { signal });
+}
+
+export function getProcessPoliciesJob(
+  jobUuid: string,
+  signal?: AbortSignal,
+): Promise<ProcessPoliciesJobResponse> {
+  return apiRequest(`/api/v1/process-policies/jobs/${encodeURIComponent(jobUuid)}`, { signal });
+}
+
+export function uploadProcessPoliciesDocuments(
+  files: File[],
+  options: {
+    requestedPolicyType?: string;
+    forceRefresh?: boolean;
+    idempotencyKey: string;
+  },
+): Promise<ProcessPoliciesUploadResponse> {
+  const body = new FormData();
+  for (const file of files) {
+    body.append("file", file);
+  }
+  if (options.requestedPolicyType) {
+    body.append("requested_policy_type", options.requestedPolicyType);
+  }
+  if (options.forceRefresh) {
+    body.append("force_refresh", "1");
+  }
+  return apiRequest("/api/v1/process-policies/uploads", {
+    method: "POST",
+    body,
+    idempotencyKey: options.idempotencyKey,
+  });
+}
+
+export function cancelProcessPoliciesJob(
+  jobUuid: string,
+): Promise<ProcessPoliciesQueueResponse> {
+  return apiRequest(`/api/v1/process-policies/jobs/${encodeURIComponent(jobUuid)}/cancel`, {
+    method: "POST",
+  });
+}
+
+export function retryProcessPoliciesJob(
+  jobUuid: string,
+  idempotencyKey: string,
+): Promise<ProcessPoliciesRetryResponse> {
+  return apiRequest(`/api/v1/process-policies/jobs/${encodeURIComponent(jobUuid)}/retry`, {
+    method: "POST",
+    idempotencyKey,
+  });
+}
+
+export function saveExtractedProcessPoliciesJob(
+  jobUuid: string,
+  payload: ProcessPoliciesSaveExtractedRequest,
+  idempotencyKey: string,
+): Promise<ProcessPoliciesSaveExtractedResponse> {
+  return apiRequest(
+    `/api/v1/process-policies/jobs/${encodeURIComponent(jobUuid)}/save-extracted`,
+    mutationInit("POST", payload, idempotencyKey),
+  );
+}
+
+export function getProcessPoliciesManual(
+  signal?: AbortSignal,
+): Promise<ProcessPoliciesManualOptionsResponse> {
+  return apiRequest("/api/v1/process-policies/manual", { signal });
+}
+
+export function submitProcessPoliciesManual(
+  payload: ProcessPoliciesManualSubmitRequest,
+): Promise<ProcessPoliciesManualSubmitResponse> {
+  return apiRequest("/api/v1/process-policies/manual", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getProcessPoliciesRuns(
+  page = 1,
+  signal?: AbortSignal,
+): Promise<ProcessPoliciesRunsResponse> {
+  const query = new URLSearchParams();
+  if (page !== 1) query.set("page", String(page));
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  return apiRequest(`/api/v1/process-policies/runs${suffix}`, { signal });
+}
+
+export function getProcessPoliciesRun(
+  runId: number,
+  page = 1,
+  signal?: AbortSignal,
+): Promise<ProcessPoliciesRunDetailResponse> {
+  const query = new URLSearchParams();
+  if (page !== 1) query.set("page", String(page));
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  return apiRequest(`/api/v1/process-policies/runs/${runId}${suffix}`, { signal });
 }

@@ -316,6 +316,33 @@
         "title": "AuditPageResponse",
         "type": "object"
       },
+      "Body_upload_process_policies_documents_api_v1_process_policies_uploads_post": {
+        "properties": {
+          "file": {
+            "items": {
+              "contentMediaType": "application/octet-stream",
+              "type": "string"
+            },
+            "title": "File",
+            "type": "array"
+          },
+          "force_refresh": {
+            "default": "",
+            "title": "Force Refresh",
+            "type": "string"
+          },
+          "requested_policy_type": {
+            "default": "",
+            "title": "Requested Policy Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_process_policies_documents_api_v1_process_policies_uploads_post",
+        "type": "object"
+      },
       "CoverageCollectionMutationRequest": {
         "additionalProperties": false,
         "properties": {
@@ -2722,6 +2749,1147 @@
           "expected_version"
         ],
         "title": "PolicyScalarMutationRequest",
+        "type": "object"
+      },
+      "ProcessPoliciesDecisionSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "can_save_extracted": {
+            "default": false,
+            "title": "Can Save Extracted",
+            "type": "boolean"
+          },
+          "completion_message": {
+            "default": "",
+            "title": "Completion Message",
+            "type": "string"
+          },
+          "completion_warning": {
+            "default": "",
+            "title": "Completion Warning",
+            "type": "string"
+          },
+          "decision_available": {
+            "default": false,
+            "title": "Decision Available",
+            "type": "boolean"
+          },
+          "diff_rows": {
+            "items": {
+              "$ref": "#/components/schemas/ProcessPoliciesDiffRow"
+            },
+            "title": "Diff Rows",
+            "type": "array"
+          },
+          "has_existing_policy": {
+            "default": false,
+            "title": "Has Existing Policy",
+            "type": "boolean"
+          },
+          "is_noop_match": {
+            "default": false,
+            "title": "Is Noop Match",
+            "type": "boolean"
+          },
+          "requires_update_confirmation": {
+            "default": false,
+            "title": "Requires Update Confirmation",
+            "type": "boolean"
+          },
+          "review_href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Href"
+          },
+          "save_idempotency_key": {
+            "default": "",
+            "title": "Save Idempotency Key",
+            "type": "string"
+          },
+          "unavailable_reason": {
+            "default": "",
+            "title": "Unavailable Reason",
+            "type": "string"
+          }
+        },
+        "title": "ProcessPoliciesDecisionSummary",
+        "type": "object"
+      },
+      "ProcessPoliciesDiffRow": {
+        "additionalProperties": false,
+        "properties": {
+          "change_kind": {
+            "title": "Change Kind",
+            "type": "string"
+          },
+          "database_value": {
+            "title": "Database Value",
+            "type": "string"
+          },
+          "extracted_value": {
+            "title": "Extracted Value",
+            "type": "string"
+          },
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "label",
+          "database_value",
+          "extracted_value",
+          "change_kind"
+        ],
+        "title": "ProcessPoliciesDiffRow",
+        "type": "object"
+      },
+      "ProcessPoliciesJobData": {
+        "additionalProperties": false,
+        "properties": {
+          "action_error": {
+            "default": "",
+            "title": "Action Error",
+            "type": "string"
+          },
+          "attempt_count": {
+            "title": "Attempt Count",
+            "type": "integer"
+          },
+          "back_href": {
+            "default": "/app/policies/process",
+            "title": "Back Href",
+            "type": "string"
+          },
+          "can_retry": {
+            "title": "Can Retry",
+            "type": "boolean"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProcessPoliciesDecisionSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "error_message": {
+            "title": "Error Message",
+            "type": "string"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "finished_at": {
+            "title": "Finished At",
+            "type": "string"
+          },
+          "job_uuid": {
+            "title": "Job Uuid",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "poll": {
+            "title": "Poll",
+            "type": "boolean"
+          },
+          "retry_unavailable_reason": {
+            "default": "",
+            "title": "Retry Unavailable Reason",
+            "type": "string"
+          },
+          "review_href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Href"
+          },
+          "run_href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Href"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "status_label": {
+            "title": "Status Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_uuid",
+          "status",
+          "status_label",
+          "attempt_count",
+          "finished_at",
+          "filename",
+          "error_message",
+          "run_href",
+          "review_href",
+          "poll",
+          "note",
+          "can_retry"
+        ],
+        "title": "ProcessPoliciesJobData",
+        "type": "object"
+      },
+      "ProcessPoliciesJobResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ProcessPoliciesJobData"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ProcessPoliciesJobResponse",
+        "type": "object"
+      },
+      "ProcessPoliciesManualField": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "default": "",
+            "title": "Error",
+            "type": "string"
+          },
+          "input_type": {
+            "title": "Input Type",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "value": {
+            "default": "",
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "input_type"
+        ],
+        "title": "ProcessPoliciesManualField",
+        "type": "object"
+      },
+      "ProcessPoliciesManualOptionsData": {
+        "additionalProperties": false,
+        "properties": {
+          "back_href": {
+            "default": "/app/policies/process",
+            "title": "Back Href",
+            "type": "string"
+          },
+          "classification_confidence": {
+            "title": "Classification Confidence",
+            "type": "string"
+          },
+          "confidence_options": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Confidence Options",
+            "type": "array"
+          },
+          "error": {
+            "default": "",
+            "title": "Error",
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/ProcessPoliciesManualField"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "policy_type": {
+            "title": "Policy Type",
+            "type": "string"
+          },
+          "policy_type_options": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Policy Type Options",
+            "type": "array"
+          }
+        },
+        "required": [
+          "fields",
+          "policy_type",
+          "policy_type_options",
+          "classification_confidence",
+          "confidence_options"
+        ],
+        "title": "ProcessPoliciesManualOptionsData",
+        "type": "object"
+      },
+      "ProcessPoliciesManualOptionsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ProcessPoliciesManualOptionsData"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ProcessPoliciesManualOptionsResponse",
+        "type": "object"
+      },
+      "ProcessPoliciesManualSubmitData": {
+        "additionalProperties": false,
+        "properties": {
+          "form": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProcessPoliciesManualOptionsData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "default": "",
+            "title": "Message",
+            "type": "string"
+          },
+          "saved": {
+            "title": "Saved",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "saved"
+        ],
+        "title": "ProcessPoliciesManualSubmitData",
+        "type": "object"
+      },
+      "ProcessPoliciesManualSubmitRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "values": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "required": [
+          "values"
+        ],
+        "title": "ProcessPoliciesManualSubmitRequest",
+        "type": "object"
+      },
+      "ProcessPoliciesManualSubmitResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ProcessPoliciesManualSubmitData"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ProcessPoliciesManualSubmitResponse",
+        "type": "object"
+      },
+      "ProcessPoliciesOptionsData": {
+        "additionalProperties": false,
+        "properties": {
+          "extraction_enabled": {
+            "title": "Extraction Enabled",
+            "type": "boolean"
+          },
+          "gemini_label": {
+            "title": "Gemini Label",
+            "type": "string"
+          },
+          "gemini_state": {
+            "title": "Gemini State",
+            "type": "string"
+          },
+          "manual_entry_href": {
+            "default": "/app/policies/process/manual",
+            "title": "Manual Entry Href",
+            "type": "string"
+          },
+          "max_bytes": {
+            "title": "Max Bytes",
+            "type": "integer"
+          },
+          "max_bytes_label": {
+            "title": "Max Bytes Label",
+            "type": "string"
+          },
+          "max_files": {
+            "title": "Max Files",
+            "type": "integer"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "policy_type_options": {
+            "items": {
+              "$ref": "#/components/schemas/ProcessPoliciesPolicyTypeOption"
+            },
+            "title": "Policy Type Options",
+            "type": "array"
+          }
+        },
+        "required": [
+          "extraction_enabled",
+          "max_files",
+          "max_bytes",
+          "max_bytes_label",
+          "note",
+          "policy_type_options",
+          "gemini_state",
+          "gemini_label"
+        ],
+        "title": "ProcessPoliciesOptionsData",
+        "type": "object"
+      },
+      "ProcessPoliciesOptionsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ProcessPoliciesOptionsData"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ProcessPoliciesOptionsResponse",
+        "type": "object"
+      },
+      "ProcessPoliciesPolicyTypeOption": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "selected": {
+            "default": false,
+            "title": "Selected",
+            "type": "boolean"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ],
+        "title": "ProcessPoliciesPolicyTypeOption",
+        "type": "object"
+      },
+      "ProcessPoliciesQueueData": {
+        "additionalProperties": false,
+        "properties": {
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/ProcessPoliciesQueueRow"
+            },
+            "title": "Decisions",
+            "type": "array"
+          },
+          "empty": {
+            "title": "Empty",
+            "type": "boolean"
+          },
+          "inflight": {
+            "items": {
+              "$ref": "#/components/schemas/ProcessPoliciesQueueRow"
+            },
+            "title": "Inflight",
+            "type": "array"
+          },
+          "poll": {
+            "title": "Poll",
+            "type": "boolean"
+          },
+          "recent": {
+            "items": {
+              "$ref": "#/components/schemas/ProcessPoliciesQueueRow"
+            },
+            "title": "Recent",
+            "type": "array"
+          }
+        },
+        "required": [
+          "empty",
+          "poll",
+          "inflight",
+          "decisions",
+          "recent"
+        ],
+        "title": "ProcessPoliciesQueueData",
+        "type": "object"
+      },
+      "ProcessPoliciesQueueResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ProcessPoliciesQueueData"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ProcessPoliciesQueueResponse",
+        "type": "object"
+      },
+      "ProcessPoliciesQueueRow": {
+        "additionalProperties": false,
+        "properties": {
+          "attempt_count": {
+            "title": "Attempt Count",
+            "type": "integer"
+          },
+          "can_cancel": {
+            "title": "Can Cancel",
+            "type": "boolean"
+          },
+          "can_retry": {
+            "title": "Can Retry",
+            "type": "boolean"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProcessPoliciesDecisionSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "error_message": {
+            "title": "Error Message",
+            "type": "string"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "job_href": {
+            "title": "Job Href",
+            "type": "string"
+          },
+          "job_uuid": {
+            "title": "Job Uuid",
+            "type": "string"
+          },
+          "retry_unavailable_reason": {
+            "default": "",
+            "title": "Retry Unavailable Reason",
+            "type": "string"
+          },
+          "review_href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Href"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "status_label": {
+            "title": "Status Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_uuid",
+          "filename",
+          "status",
+          "status_label",
+          "attempt_count",
+          "created_at",
+          "error_message",
+          "review_href",
+          "job_href",
+          "can_cancel",
+          "can_retry"
+        ],
+        "title": "ProcessPoliciesQueueRow",
+        "type": "object"
+      },
+      "ProcessPoliciesRetryData": {
+        "additionalProperties": false,
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "job_uuid": {
+            "title": "Job Uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_uuid",
+          "created"
+        ],
+        "title": "ProcessPoliciesRetryData",
+        "type": "object"
+      },
+      "ProcessPoliciesRetryResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ProcessPoliciesRetryData"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ProcessPoliciesRetryResponse",
+        "type": "object"
+      },
+      "ProcessPoliciesRunDetailData": {
+        "additionalProperties": false,
+        "properties": {
+          "back_href": {
+            "title": "Back Href",
+            "type": "string"
+          },
+          "cached_input_tokens": {
+            "title": "Cached Input Tokens",
+            "type": "string"
+          },
+          "completed_at": {
+            "title": "Completed At",
+            "type": "string"
+          },
+          "config_fingerprint": {
+            "title": "Config Fingerprint",
+            "type": "string"
+          },
+          "contract_version": {
+            "title": "Contract Version",
+            "type": "string"
+          },
+          "correlation_id": {
+            "title": "Correlation Id",
+            "type": "string"
+          },
+          "cost_label": {
+            "title": "Cost Label",
+            "type": "string"
+          },
+          "document_id_label": {
+            "title": "Document Id Label",
+            "type": "string"
+          },
+          "document_sha256": {
+            "title": "Document Sha256",
+            "type": "string"
+          },
+          "document_sha256_short": {
+            "title": "Document Sha256 Short",
+            "type": "string"
+          },
+          "document_type": {
+            "title": "Document Type",
+            "type": "string"
+          },
+          "duration_label": {
+            "title": "Duration Label",
+            "type": "string"
+          },
+          "error_class": {
+            "title": "Error Class",
+            "type": "string"
+          },
+          "extraction_goal": {
+            "title": "Extraction Goal",
+            "type": "string"
+          },
+          "extraction_model": {
+            "title": "Extraction Model",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "string"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "string"
+          },
+          "policy_href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Href"
+          },
+          "policy_id_label": {
+            "title": "Policy Id Label",
+            "type": "string"
+          },
+          "quality_flag_count": {
+            "title": "Quality Flag Count",
+            "type": "string"
+          },
+          "requested_policy_type": {
+            "title": "Requested Policy Type",
+            "type": "string"
+          },
+          "resolved_policy_type": {
+            "title": "Resolved Policy Type",
+            "type": "string"
+          },
+          "retry_count": {
+            "title": "Retry Count",
+            "type": "string"
+          },
+          "routing_model": {
+            "title": "Routing Model",
+            "type": "string"
+          },
+          "routing_source": {
+            "title": "Routing Source",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "step_count": {
+            "title": "Step Count",
+            "type": "string"
+          },
+          "total_tokens": {
+            "title": "Total Tokens",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "correlation_id",
+          "document_sha256",
+          "document_sha256_short",
+          "started_at",
+          "completed_at",
+          "duration_label",
+          "requested_policy_type",
+          "resolved_policy_type",
+          "document_type",
+          "extraction_goal",
+          "routing_source",
+          "source",
+          "contract_version",
+          "routing_model",
+          "extraction_model",
+          "config_fingerprint",
+          "input_tokens",
+          "cached_input_tokens",
+          "output_tokens",
+          "total_tokens",
+          "cost_label",
+          "retry_count",
+          "error_class",
+          "policy_id_label",
+          "document_id_label",
+          "step_count",
+          "quality_flag_count",
+          "back_href",
+          "policy_href"
+        ],
+        "title": "ProcessPoliciesRunDetailData",
+        "type": "object"
+      },
+      "ProcessPoliciesRunDetailResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ProcessPoliciesRunDetailData"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ProcessPoliciesRunDetailResponse",
+        "type": "object"
+      },
+      "ProcessPoliciesRunRow": {
+        "additionalProperties": false,
+        "properties": {
+          "completed_at": {
+            "title": "Completed At",
+            "type": "string"
+          },
+          "correlation_id": {
+            "title": "Correlation Id",
+            "type": "string"
+          },
+          "detail_href": {
+            "title": "Detail Href",
+            "type": "string"
+          },
+          "document_sha256_short": {
+            "title": "Document Sha256 Short",
+            "type": "string"
+          },
+          "document_type": {
+            "title": "Document Type",
+            "type": "string"
+          },
+          "duration_label": {
+            "title": "Duration Label",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "policy_id_label": {
+            "title": "Policy Id Label",
+            "type": "string"
+          },
+          "policy_type": {
+            "title": "Policy Type",
+            "type": "string"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "correlation_id",
+          "document_sha256_short",
+          "started_at",
+          "completed_at",
+          "duration_label",
+          "document_type",
+          "policy_type",
+          "model",
+          "policy_id_label",
+          "detail_href"
+        ],
+        "title": "ProcessPoliciesRunRow",
+        "type": "object"
+      },
+      "ProcessPoliciesRunsData": {
+        "additionalProperties": false,
+        "properties": {
+          "empty": {
+            "title": "Empty",
+            "type": "boolean"
+          },
+          "has_next": {
+            "title": "Has Next",
+            "type": "boolean"
+          },
+          "has_previous": {
+            "title": "Has Previous",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProcessPoliciesRunRow"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "migration_note": {
+            "title": "Migration Note",
+            "type": "string"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "total_items": {
+            "title": "Total Items",
+            "type": "integer"
+          },
+          "total_pages": {
+            "title": "Total Pages",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "page",
+          "page_size",
+          "total_items",
+          "total_pages",
+          "has_previous",
+          "has_next",
+          "empty",
+          "items",
+          "migration_note"
+        ],
+        "title": "ProcessPoliciesRunsData",
+        "type": "object"
+      },
+      "ProcessPoliciesRunsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ProcessPoliciesRunsData"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ProcessPoliciesRunsResponse",
+        "type": "object"
+      },
+      "ProcessPoliciesSaveExtractedData": {
+        "additionalProperties": false,
+        "properties": {
+          "disposition": {
+            "title": "Disposition",
+            "type": "string"
+          },
+          "job_uuid": {
+            "title": "Job Uuid",
+            "type": "string"
+          },
+          "next_job_uuid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Job Uuid"
+          },
+          "policy_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Id"
+          }
+        },
+        "required": [
+          "disposition",
+          "job_uuid"
+        ],
+        "title": "ProcessPoliciesSaveExtractedData",
+        "type": "object"
+      },
+      "ProcessPoliciesSaveExtractedRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "confirm_existing_update": {
+            "default": false,
+            "title": "Confirm Existing Update",
+            "type": "boolean"
+          },
+          "duplicate_action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duplicate Action"
+          }
+        },
+        "title": "ProcessPoliciesSaveExtractedRequest",
+        "type": "object"
+      },
+      "ProcessPoliciesSaveExtractedResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ProcessPoliciesSaveExtractedData"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ProcessPoliciesSaveExtractedResponse",
+        "type": "object"
+      },
+      "ProcessPoliciesUploadData": {
+        "additionalProperties": false,
+        "properties": {
+          "error_count": {
+            "title": "Error Count",
+            "type": "integer"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/ProcessPoliciesUploadError"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "job_uuids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Job Uuids",
+            "type": "array"
+          },
+          "uploaded_count": {
+            "title": "Uploaded Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "job_uuids",
+          "errors",
+          "uploaded_count",
+          "error_count"
+        ],
+        "title": "ProcessPoliciesUploadData",
+        "type": "object"
+      },
+      "ProcessPoliciesUploadError": {
+        "additionalProperties": false,
+        "properties": {
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "filename",
+          "message"
+        ],
+        "title": "ProcessPoliciesUploadError",
+        "type": "object"
+      },
+      "ProcessPoliciesUploadResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ProcessPoliciesUploadData"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ProcessPoliciesUploadResponse",
         "type": "object"
       },
       "ReportEstimateItem": {
@@ -7075,6 +8243,1253 @@
         "summary": "Get Reports",
         "tags": [
           "api-v1-database"
+        ]
+      }
+    },
+    "/api/v1/process-policies/jobs/{job_uuid}": {
+      "get": {
+        "operationId": "get_process_policies_job_api_v1_process_policies_jobs__job_uuid__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_uuid",
+            "required": true,
+            "schema": {
+              "title": "Job Uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProcessPoliciesJobResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Get Process Policies Job",
+        "tags": [
+          "api-v1-process-policies"
+        ]
+      }
+    },
+    "/api/v1/process-policies/jobs/{job_uuid}/cancel": {
+      "post": {
+        "operationId": "cancel_process_policies_job_api_v1_process_policies_jobs__job_uuid__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_uuid",
+            "required": true,
+            "schema": {
+              "title": "Job Uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProcessPoliciesQueueResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Cancel Process Policies Job",
+        "tags": [
+          "api-v1-process-policies"
+        ]
+      }
+    },
+    "/api/v1/process-policies/jobs/{job_uuid}/retry": {
+      "post": {
+        "operationId": "retry_process_policies_job_api_v1_process_policies_jobs__job_uuid__retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_uuid",
+            "required": true,
+            "schema": {
+              "title": "Job Uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProcessPoliciesRetryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Retry Process Policies Job",
+        "tags": [
+          "api-v1-process-policies"
+        ]
+      }
+    },
+    "/api/v1/process-policies/jobs/{job_uuid}/save-extracted": {
+      "post": {
+        "operationId": "save_extracted_process_policies_job_api_v1_process_policies_jobs__job_uuid__save_extracted_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_uuid",
+            "required": true,
+            "schema": {
+              "title": "Job Uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProcessPoliciesSaveExtractedRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProcessPoliciesSaveExtractedResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Save Extracted Process Policies Job",
+        "tags": [
+          "api-v1-process-policies"
+        ]
+      }
+    },
+    "/api/v1/process-policies/manual": {
+      "get": {
+        "operationId": "get_process_policies_manual_api_v1_process_policies_manual_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProcessPoliciesManualOptionsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Get Process Policies Manual",
+        "tags": [
+          "api-v1-process-policies"
+        ]
+      },
+      "post": {
+        "operationId": "submit_process_policies_manual_api_v1_process_policies_manual_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProcessPoliciesManualSubmitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProcessPoliciesManualSubmitResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Submit Process Policies Manual",
+        "tags": [
+          "api-v1-process-policies"
+        ]
+      }
+    },
+    "/api/v1/process-policies/options": {
+      "get": {
+        "operationId": "get_process_policies_options_api_v1_process_policies_options_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProcessPoliciesOptionsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Get Process Policies Options",
+        "tags": [
+          "api-v1-process-policies"
+        ]
+      }
+    },
+    "/api/v1/process-policies/queue": {
+      "get": {
+        "operationId": "get_process_policies_queue_api_v1_process_policies_queue_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProcessPoliciesQueueResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Get Process Policies Queue",
+        "tags": [
+          "api-v1-process-policies"
+        ]
+      }
+    },
+    "/api/v1/process-policies/runs": {
+      "get": {
+        "operationId": "list_process_policies_runs_api_v1_process_policies_runs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProcessPoliciesRunsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "List Process Policies Runs",
+        "tags": [
+          "api-v1-process-policies"
+        ]
+      }
+    },
+    "/api/v1/process-policies/runs/{run_id}": {
+      "get": {
+        "operationId": "get_process_policies_run_api_v1_process_policies_runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProcessPoliciesRunDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Get Process Policies Run",
+        "tags": [
+          "api-v1-process-policies"
+        ]
+      }
+    },
+    "/api/v1/process-policies/uploads": {
+      "post": {
+        "operationId": "upload_process_policies_documents_api_v1_process_policies_uploads_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_process_policies_documents_api_v1_process_policies_uploads_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProcessPoliciesUploadResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Upload Process Policies Documents",
+        "tags": [
+          "api-v1-process-policies"
         ]
       }
     },
