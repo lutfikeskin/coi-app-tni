@@ -110,6 +110,34 @@ class WebSession(Base):
     app_user = relationship("AppUser", back_populates="web_sessions")
 
 
+class ApiMutationReceipt(Base):
+    """Durable replay receipt for bounded same-origin API mutations."""
+
+    __tablename__ = "api_mutation_receipts"
+    __table_args__ = (
+        UniqueConstraint(
+            "actor_user_id",
+            "scope",
+            "idempotency_key",
+            name="uq_api_mutation_actor_scope_key",
+        ),
+        Index("ix_api_mutation_receipts_created", "created_at"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    actor_user_id = Column(
+        Integer,
+        ForeignKey("app_users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    scope = Column(String(100), nullable=False)
+    idempotency_key = Column(String(128), nullable=False)
+    request_fingerprint = Column(String(64), nullable=False)
+    result_json = Column(JSON, nullable=False, default=dict)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
 class WebAuthAttempt(Base):
     __tablename__ = "web_auth_attempts"
 

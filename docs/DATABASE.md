@@ -58,6 +58,8 @@ Generic job schema (`jobs`, `job_outbox`, `artifacts`) holds authoritative opera
 
 Web session and authentication state tables (`web_sessions`, `web_auth_attempts`, extended `oauth_states`) support server-side sessions bound to OIDC and Gmail OAuth flows.
 
+Synchronous JSON mutations use `api_mutation_receipts` for durable idempotency. The unique actor/scope/key tuple and request fingerprint distinguish a safe replay from key reuse with different input. A receipt is committed in the same unit-of-work transaction as the domain mutation, and its result stores only stable resource identifiers and safe outcome labels—never policy/customer payloads, names, policy numbers, VINs, license numbers, or provider content.
+
 ## PostgreSQL promotion gates
 
 Do not promote production PostgreSQL or cut over write workflows until:

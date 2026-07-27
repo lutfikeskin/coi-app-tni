@@ -1,6 +1,11 @@
 // This file is generated from frontend/openapi.json.
 // Run `npm run api:generate` from frontend/; do not edit by hand.
 
+export interface CoverageCollectionMutationRequest {
+  expected_version: number;
+  items: Array<CoverageMutationItem>;
+}
+
 export interface CoverageItem {
   name: string;
   code: string | null;
@@ -13,6 +18,18 @@ export interface CoverageItem {
   descriptor: string | null;
   family: string | null;
   vehicle_vin: string | null;
+}
+
+export interface CoverageMutationItem {
+  coverage_code?: string | null;
+  vehicle_vin?: string | null;
+  per_person?: string | null;
+  per_accident?: string | null;
+  per_occurrence?: string | null;
+  combined_single_limit?: string | null;
+  aggregate?: string | null;
+  deductible?: string | null;
+  limit_descriptor?: string | null;
 }
 
 export interface CustomerAliasItem {
@@ -54,6 +71,12 @@ export interface CustomerEntityItem {
   source: string | null;
 }
 
+export interface CustomerEntityMutationRequest {
+  expected_version: number;
+  entity_name: string;
+  entity_type?: string;
+}
+
 export interface CustomerListData {
   page: number;
   page_size: number;
@@ -82,6 +105,21 @@ export interface CustomerListItem {
 
 export interface CustomerListResponse {
   data: CustomerListData;
+}
+
+export interface CustomerMutationData {
+  customer: CustomerDetailData;
+  message: string;
+  replayed: boolean;
+}
+
+export interface CustomerMutationResponse {
+  data: CustomerMutationData;
+}
+
+export interface CustomerNameMutationRequest {
+  expected_version: number;
+  full_name: string;
 }
 
 export interface CustomerPolicyItem {
@@ -164,6 +202,15 @@ export interface DashboardPolicyLookupResponse {
   data: DashboardPolicyLookupData;
 }
 
+export interface DatabaseEditorOptionsData {
+  coverage_codes: Array<EditorOptionItem>;
+  interest_types: Array<string>;
+}
+
+export interface DatabaseEditorOptionsResponse {
+  data: DatabaseEditorOptionsData;
+}
+
 export interface DatabaseReportsData {
   days: number;
   query: string;
@@ -176,10 +223,26 @@ export interface DatabaseReportsResponse {
   data: DatabaseReportsData;
 }
 
+export interface DriverCollectionMutationRequest {
+  expected_version: number;
+  items: Array<DriverMutationItem>;
+}
+
 export interface DriverItem {
   full_name: string;
   is_excluded: boolean;
   license_number: string | null;
+}
+
+export interface DriverMutationItem {
+  full_name?: string | null;
+  license_number?: string | null;
+  is_excluded?: boolean;
+}
+
+export interface EditorOptionItem {
+  value: string;
+  label: string;
 }
 
 export interface ErrorResponse {
@@ -195,10 +258,75 @@ export interface FieldErrorResponse {
   code: string;
 }
 
+export interface HistoryChangeItem {
+  field: string;
+  old_value: unknown;
+  new_value: unknown;
+}
+
+export interface HistoryEntryItem {
+  id: number;
+  timestamp: string;
+  source: string | null;
+  event_type: string;
+  policy_version: number;
+  display_kind: string;
+  changes: Array<HistoryChangeItem>;
+}
+
+export interface InterestCollectionMutationRequest {
+  expected_version: number;
+  items: Array<InterestMutationItem>;
+}
+
 export interface InterestItem {
   name: string;
   address: string | null;
   interest_type: string | null;
+}
+
+export interface InterestMutationItem {
+  name?: string | null;
+  address?: string | null;
+  interest_type?: string | null;
+}
+
+export interface PolicyDeleteData {
+  policy_id: number;
+  customer_cleanup: string;
+  replayed: boolean;
+}
+
+export interface PolicyDeleteRequest {
+  expected_version: number;
+  confirmation: string;
+}
+
+export interface PolicyDeleteResponse {
+  data: PolicyDeleteData;
+}
+
+export interface PolicyDeletionImpactData {
+  policy_id: number;
+  version: number;
+  policy_number: string;
+  vehicles: number;
+  drivers: number;
+  coverages: number;
+  additional_interests: number;
+  history_entries: number;
+  endorsements: number;
+  relationships: number;
+  premium_snapshots: number;
+  documents: number;
+  extraction_runs: number;
+  coi_email_operations: number;
+  inbound_replacements: number;
+  customer_cleanup_reason: string;
+}
+
+export interface PolicyDeletionImpactResponse {
+  data: PolicyDeletionImpactData;
 }
 
 export interface PolicyDetailData {
@@ -231,6 +359,21 @@ export interface PolicyDetailResponse {
   data: PolicyDetailData;
 }
 
+export interface PolicyHistoryData {
+  page: number;
+  page_size: number;
+  total_items: number;
+  total_pages: number;
+  has_previous: boolean;
+  has_next: boolean;
+  policy_id: number;
+  items: Array<HistoryEntryItem>;
+}
+
+export interface PolicyHistoryResponse {
+  data: PolicyHistoryData;
+}
+
 export interface PolicyListData {
   page: number;
   page_size: number;
@@ -261,6 +404,33 @@ export interface PolicyListItem {
 
 export interface PolicyListResponse {
   data: PolicyListData;
+}
+
+export interface PolicyMutationData {
+  policy: PolicyDetailData;
+  message: string;
+  replayed: boolean;
+}
+
+export interface PolicyMutationResponse {
+  data: PolicyMutationData;
+}
+
+export interface PolicyScalarMutationRequest {
+  expected_version: number;
+  insured_name?: string | null;
+  business_name?: string | null;
+  carrier_name?: string | null;
+  underwriter_name?: string | null;
+  naic_number?: string | null;
+  effective_date?: string | null;
+  expiration_date?: string | null;
+  premium?: string | null;
+  financial_responsibility_name?: string | null;
+  insured_address?: string | null;
+  insured_city?: string | null;
+  insured_state_code?: string | null;
+  insured_zip?: string | null;
 }
 
 export interface ReportEstimateItem {
@@ -327,6 +497,11 @@ export interface ShellUsageStatus {
   daily_calls: number | null;
 }
 
+export interface VehicleCollectionMutationRequest {
+  expected_version: number;
+  items: Array<VehicleMutationItem>;
+}
+
 export interface VehicleItem {
   year: number | null;
   make: string | null;
@@ -336,4 +511,15 @@ export interface VehicleItem {
   gvw: number | null;
   chassis: string | null;
   body: string | null;
+}
+
+export interface VehicleMutationItem {
+  year?: string | null;
+  make?: string | null;
+  model?: string | null;
+  vin?: string | null;
+  gvw?: string | null;
+  type?: string | null;
+  chassis?: string | null;
+  body?: string | null;
 }
