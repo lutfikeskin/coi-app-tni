@@ -22,7 +22,7 @@ After this work, an authenticated operator can open `/app/dashboard`, navigate a
 - [x] (2026-07-27T06:54Z) Completed Milestone 3 on `feat/react-dashboard` and opened PR #9 into `feat/react-migration`: five typed, capability-protected portfolio regions; feature-flagged `/app/dashboard` routing; parallel section loading/retry/refresh; URL-backed policy lookup; safe transitions to policy detail and Create COI; populated, empty, partial, complete-error, and narrow states; and direct visual QA. Both GitHub Actions gates passed: `frontend` in 1m39s and `runtime-image` in 1m05s.
 - [x] (2026-07-27T07:27Z) Completed Milestone 4 read workflows on `feat/react-database-read`: feature-flagged policy/customer search, filters, server pagination, stable detail routes, nested portfolio records, truthful report estimates, and authorized handoffs to the existing audited export/job workflow; Jinja Database routes remain unchanged.
 - [x] (2026-07-27T07:31Z) Opened Milestone 4 read PR #10 into `feat/react-migration`; both React CI gates passed (`frontend` in 1m44s and `runtime-image` in 1m15s).
-- [x] (2026-07-27T08:43Z) Completed Milestone 4 write workflows on `feat/react-database-write`: typed, CSRF/capability/idempotency-protected policy and customer commands; optimistic concurrency; scalar and collection review screens; history; deletion impact and exact confirmation; customer identity updates; dirty-leave protection; and the unchanged Jinja fallback. Real-browser acceptance passed at 1504x1046 and 390x844, and the full deterministic suite passed with 990 tests and 8 environment-dependent skips. The focused PR remains to be opened into `feat/react-migration`.
+- [x] (2026-07-27T08:48Z) Completed Milestone 4 write workflows and opened PR #11 from `feat/react-database-write` into `feat/react-migration`: typed, CSRF/capability/idempotency-protected policy and customer commands; optimistic concurrency; scalar and collection review screens; history; deletion impact and exact confirmation; customer identity updates; dirty-leave protection; and the unchanged Jinja fallback. Real-browser acceptance passed at 1504x1046 and 390x844, the full deterministic suite passed with 990 tests and 8 environment-dependent skips, and both React CI gates passed (`frontend` in 1m33s and `runtime-image` in 1m07s).
 - [ ] Milestone 5: implement Telemetry and Audit Log in separate PRs.
 - [ ] Milestone 6: implement Process Policies submission/job handling, followed by review/save in a separate PR.
 - [ ] Milestone 7: implement Create COI composition, followed by generation/Gmail delivery in a separate PR.
@@ -362,6 +362,10 @@ Milestone 4 write verification:
     990 passed, 8 skipped in 84.46s
 
 The in-app Chromium browser exercised local sign-in, scalar review/save with persistent completion status, URL-backed section switching, collection rendering, readable policy history, and customer entity creation against a disposable real FastAPI/SQLite runtime. Captures at 1504x1046 and 390x844 had zero console warnings/errors and no page-level horizontal overflow. Direct `view_image` comparison with the approved baseline confirmed the established shell geometry, cool-blue canvas, white bordered panels, policy-blue selection/action hierarchy, compact record density, and narrow single-column editor. Database-specific editor tabs, field groups, change review, history records, and destructive-action treatment are intentional workflow-driven deviations; no unsupported business data is shown.
+
+    PR #11: https://github.com/lutfikeskin/coi-app-tni/pull/11
+    frontend: passed in 1m33s
+    runtime-image: passed in 1m07s
 
 ## Interfaces and Dependencies
 
