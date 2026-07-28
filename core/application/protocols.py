@@ -15,7 +15,6 @@ class PolicyUpdatePort(Protocol):
         *,
         expected_version: int | None = None,
     ) -> tuple[bool, str]: ...
-    def promote_application_to_active(self, policy_id: int, evidence_type: str) -> tuple[bool, str]: ...
 
 
 class PolicyQueryPort(Protocol):

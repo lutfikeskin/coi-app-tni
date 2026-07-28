@@ -30,7 +30,7 @@ Application callers obtain sessions through `get_db_engine()` / `AppRuntime.sess
 
 ## Lifecycle semantics
 
-Application-sourced policies remain pending until explicit bound-evidence promotion through `PolicyReviewService.promote_application_to_active`.
+Application documents are bound evidence and save as Active policies, same as declaration pages. Quotes remain non-extractable.
 
 Enterprise identity bridges legacy `customers` to normalized `parties`, `accounts`, and role tables. Policy master/term tables model stable identity and effective windows across renewals. New saves dual-write through application services; legacy rows require documented backfill before promotion gates.
 

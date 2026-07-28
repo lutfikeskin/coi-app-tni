@@ -229,9 +229,6 @@ class PortfolioService:
             commit=commit,
         )
 
-    def promote_application_to_active(self, policy_id: int, evidence_type: str):
-        return self.persistence.promote_application_to_active(policy_id, evidence_type)
-
     def get_policy_relationships(self, policy_id: int):
         return self.query.get_policy_relationships(policy_id)
 

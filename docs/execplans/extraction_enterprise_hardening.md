@@ -61,6 +61,6 @@ The Alembic migration is additive. Cache and layout JSON are disposable operatio
 
 ## Interfaces and Dependencies
 
-`ExtractionRunService` starts, records, finishes, fails, and links pipeline runs. `PolicyReviewService.promote_application_to_active(policy_id, evidence_type)` is the only active-promotion path for application-sourced policies. `ExtractionProductProfile` defines the minimum module surface for future insurance products.
+`ExtractionRunService` starts, records, finishes, fails, and links pipeline runs. Application documents are bound evidence and save Active through normal review persistence; quotes remain non-extractable. `ExtractionProductProfile` defines the minimum module surface for future insurance products.
 
 Revised 2026-07-09: recorded migration deployment, deterministic validation, and the provider-backed accounting smoke. Fixture population remains deferred because representative private documents are intentionally not stored in the repository.

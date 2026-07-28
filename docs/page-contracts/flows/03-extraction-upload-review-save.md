@@ -10,7 +10,7 @@
 | Status | Approved |
 | Backend sources | `views/process_policies_extraction.py`, `views/process_policies_review*.py`, `views/process_policies_endorsement.py`, `core/application/extraction_jobs.py`, `core/application/extraction_review.py`, `web/routes/process_policies.py`, extraction/application services |
 
-> **Progress note (2026-07-20):** Wave 3 upload/job, review with scalar/collection editors, owner-scoped durable drafts, and per-document Save/Review decisions are live in the migration implementation. The operator page now prioritizes upload and actionable jobs, collapses settled activity, and uses a PDF-left/data-right review workbench with locally vendored PDF.js enhancement. Existing-policy updates show a collapsed changed-only comparison and require the server form flag `confirm_existing_update=True` (see `EXTRACTION.md` re-extraction semantics). Relationships/endorsement mutations remain incomplete; status remains Approved (not Implemented).
+> **Progress note (reconciled 2026-07-28):** Wave 3 upload/job, bounded multi-file queue/cancel/retry, PDF/evidence/confidence review, scalar/collection/flat-limit editors, owner-scoped drafts, manual/endorsement paths, customer and duplicate decisions, full update diff, explicit update-versus-create, relationship actions, and per-document save/skip continuation are present. Existing-policy updates require `confirm_existing_update=True` (see `EXTRACTION.md` re-extraction semantics). Status remains Approved (not Implemented) pending focused scenario coverage, operator parity, staging telemetry, per-workflow flags, rollback, platform soak/recovery, and cutover evidence.
 
 ## Goal and boundaries
 
@@ -42,7 +42,7 @@ Focused upload panel; semantic active-job list; collapsed settled activity and t
 
 ## User flows
 
-Primary: batch upload → per-item extraction → per-item Save/Review decision → optional review/evidence → duplicate preview → save → next. Each file keeps an independent decision even when uploaded in one batch. Changed existing policies require the operator to view/affirm the update comparison before persistence. Branches: retry failure; skip non-extractable; select one policy from multi-policy doc; application Pending; endorsement; exact duplicate no-op link; renewal/replacement/same-customer; cancel/resume batch.
+Primary: batch upload → per-item extraction → per-item Save/Review decision → optional review/evidence → duplicate preview → save → next. Each file keeps an independent decision even when uploaded in one batch. Changed existing policies require the operator to view/affirm the update comparison before persistence. Branches: retry failure; skip non-extractable quote; select one policy from multi-policy doc; application saves Active; endorsement; exact duplicate no-op link; renewal/replacement/same-customer; cancel/resume batch.
 
 ## State model
 
@@ -71,7 +71,7 @@ Textual progress and statuses, accessible file selection/removal, native disclos
 - [ ] Batch and item state machines cover partial completion and resume.
 - [ ] All review branches and relationship outcomes are represented.
 - [ ] Exact duplicate no-op creates no prohibited history/document/field rows.
-- [ ] Applications stay Pending until explicit backend promotion.
+- [x] Applications are bound evidence and save Active; quotes remain non-extractable.
 - [ ] Human correction semantics are preserved.
 - [ ] Idempotent save reconciliation prevents duplicate mutations.
 - [x] Successful web extraction stops at a per-document Save/Review decision instead of redirecting automatically.

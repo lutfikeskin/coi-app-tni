@@ -406,9 +406,16 @@
     if (output) output.value = slider.value;
   });
 
-  document.body.addEventListener('htmx:responseError', () => {
+  document.body.addEventListener('htmx:responseError', (event) => {
     const announcement = document.querySelector('.global-status');
-    if (announcement) announcement.textContent = 'The page could not be refreshed. Your search options are unchanged.';
+    if (!announcement) return;
+    if (reviewDraftForm?.(event.detail?.elt)) {
+      announcement.dataset.statusSource = 'review-draft-autosave-error';
+      announcement.textContent = 'Draft autosave could not be completed. Retrying your edits.';
+      return;
+    }
+    delete announcement.dataset.statusSource;
+    announcement.textContent = 'The page could not be refreshed. Your search options are unchanged.';
   });
 
   document.body.addEventListener('input', (event) => {
@@ -474,53 +481,163 @@
     event.returnValue = '';
   });
 
+  const REVIEW_DRAFT_AUTOSAVE_RETRY_DELAYS = [700, 1400, 2800];
   let draftAutosaveTimer = null;
-  const scheduleReviewDraftAutosave = (form) => {
-    if (!(form instanceof HTMLFormElement) || !form.hasAttribute('data-review-draft-autosave')) {
-      return;
-    }
-    if (typeof htmx === 'undefined') return;
-    const action = form.dataset.reviewDraftAction;
-    if (!action) return;
-    if (draftAutosaveTimer) window.clearTimeout(draftAutosaveTimer);
-    draftAutosaveTimer = window.setTimeout(() => {
-      if (!isDirtyLeaveForm(form)) return;
-      htmx.ajax('POST', action, {
-        source: form,
-        target: '#process-policies-review',
-        swap: 'outerHTML',
-        values: form,
-      });
-    }, 700);
+  let draftAutosaveInFlight = false;
+  let draftAutosaveRetryCount = 0;
+  let queuedReviewDraftValues = null;
+  let activeReviewDraftAutosaveForm = null;
+
+  const reviewDraftForm = (form) => (
+    form instanceof HTMLFormElement && form.hasAttribute('data-review-draft-autosave')
+  );
+
+  const clearReviewDraftAutosaveRetryNotice = (form) => {
+    form?.querySelector('[data-review-draft-autosave-retry-notice]')?.remove();
   };
 
-  document.body.addEventListener('input', (event) => {
-    const form = event.target?.closest?.('form[data-review-draft-autosave]');
-    if (form) scheduleReviewDraftAutosave(form);
-  });
-  document.body.addEventListener('change', (event) => {
-    const form = event.target?.closest?.('form[data-review-draft-autosave]');
-    if (form) scheduleReviewDraftAutosave(form);
-  });
-  document.body.addEventListener('focusout', (event) => {
-    const form = event.target?.closest?.('form[data-review-draft-autosave]');
-    if (!(form instanceof HTMLFormElement)) return;
-    if (!isDirtyLeaveForm(form)) return;
-    if (draftAutosaveTimer) window.clearTimeout(draftAutosaveTimer);
-    draftAutosaveTimer = null;
-    if (typeof htmx === 'undefined') return;
+  const resetReviewDraftAutosaveRetries = (form) => {
+    draftAutosaveRetryCount = 0;
+    clearReviewDraftAutosaveRetryNotice(form);
+  };
+
+  const announceReviewDraftAutosaveRecovery = () => {
+    const announcement = document.querySelector('.global-status');
+    if (announcement?.dataset.statusSource !== 'review-draft-autosave-error') return;
+    announcement.textContent = 'Draft autosave recovered.';
+    delete announcement.dataset.statusSource;
+  };
+
+  const showReviewDraftAutosaveRetryNotice = (form) => {
+    if (!reviewDraftForm(form)
+      || form.querySelector('[data-review-draft-autosave-retry-notice]')) return;
+    const announcement = document.querySelector('.global-status');
+    if (announcement?.dataset.statusSource === 'review-draft-autosave-error') {
+      announcement.textContent = 'Draft autosave could not be completed. Your edits remain on this page; try again or save to the database.';
+      delete announcement.dataset.statusSource;
+    }
+    const notice = document.createElement('p');
+    notice.className = 'form-notice notice-error review-draft-status';
+    notice.setAttribute('role', 'alert');
+    notice.setAttribute('data-review-draft-autosave-retry-notice', '');
+    notice.textContent = 'Draft autosave could not be completed. Your edits remain on this page; try again or save to the database.';
+    form.prepend(notice);
+  };
+
+  const queueReviewDraftValues = (form) => {
+    if (reviewDraftForm(form)) queuedReviewDraftValues = new FormData(form);
+  };
+
+  const applyQueuedReviewDraftValues = (form, values) => {
+    if (!reviewDraftForm(form) || !(values instanceof FormData)) return;
+    for (const control of form.elements) {
+      if (!(control instanceof HTMLInputElement)
+        && !(control instanceof HTMLSelectElement)
+        && !(control instanceof HTMLTextAreaElement)) continue;
+      if (!control.name || control.name === '_csrf' || control.name === 'expected_draft_version') {
+        continue;
+      }
+      const saved = values.getAll(control.name);
+      if (control instanceof HTMLInputElement && ['checkbox', 'radio'].includes(control.type)) {
+        control.checked = saved.includes(control.value);
+      } else if (control instanceof HTMLSelectElement && control.multiple) {
+        for (const option of control.options) option.selected = saved.includes(option.value);
+      } else if (saved.length) {
+        control.value = saved[0];
+      }
+    }
+  };
+
+  const sendReviewDraftAutosave = (form) => {
+    if (!reviewDraftForm(form) || typeof htmx === 'undefined' || !isDirtyLeaveForm(form)) return;
+    if (draftAutosaveInFlight) {
+      queueReviewDraftValues(form);
+      return;
+    }
     const action = form.dataset.reviewDraftAction;
     if (!action) return;
+    draftAutosaveInFlight = true;
+    activeReviewDraftAutosaveForm = form;
+    form.addEventListener('htmx:afterRequest', (event) => {
+      finishReviewDraftAutosave(form, event.detail.xhr?.status ?? 0);
+    }, { once: true });
     htmx.ajax('POST', action, {
       source: form,
       target: '#process-policies-review',
       swap: 'outerHTML',
-      values: form,
     });
+  };
+
+  const scheduleReviewDraftAutosave = (form, delay = 700) => {
+    if (!reviewDraftForm(form) || typeof htmx === 'undefined') return;
+    if (draftAutosaveInFlight) {
+      queueReviewDraftValues(form);
+      return;
+    }
+    if (draftAutosaveTimer) window.clearTimeout(draftAutosaveTimer);
+    draftAutosaveTimer = window.setTimeout(() => {
+      draftAutosaveTimer = null;
+      sendReviewDraftAutosave(form);
+    }, delay);
+  };
+
+  const finishReviewDraftAutosave = (form, status) => {
+    if (form !== activeReviewDraftAutosaveForm) return;
+    activeReviewDraftAutosaveForm = null;
+    draftAutosaveInFlight = false;
+    const current = document.querySelector('form[data-review-draft-autosave]');
+    const retryable = status === 0 || status >= 500;
+    if (status >= 200 && status < 300) {
+      resetReviewDraftAutosaveRetries(current);
+      announceReviewDraftAutosaveRecovery();
+    }
+    if (queuedReviewDraftValues) {
+      const values = queuedReviewDraftValues;
+      queuedReviewDraftValues = null;
+      applyQueuedReviewDraftValues(current, values);
+      scheduleReviewDraftAutosave(current, 0);
+    } else if (retryable && current) {
+      const retryDelay = REVIEW_DRAFT_AUTOSAVE_RETRY_DELAYS[draftAutosaveRetryCount];
+      if (retryDelay === undefined) {
+        showReviewDraftAutosaveRetryNotice(current);
+      } else {
+        draftAutosaveRetryCount += 1;
+        scheduleReviewDraftAutosave(current, retryDelay);
+      }
+    }
+  };
+
+  const scheduleChangedReviewDraftAutosave = (form) => {
+    resetReviewDraftAutosaveRetries(form);
+    scheduleReviewDraftAutosave(form);
+  };
+
+  document.body.addEventListener('input', (event) => {
+    const form = event.target?.closest?.('form[data-review-draft-autosave]');
+    if (form) scheduleChangedReviewDraftAutosave(form);
+  });
+  document.body.addEventListener('change', (event) => {
+    const form = event.target?.closest?.('form[data-review-draft-autosave]');
+    if (form) scheduleChangedReviewDraftAutosave(form);
+  });
+  document.body.addEventListener('focusout', (event) => {
+    const form = event.target?.closest?.('form[data-review-draft-autosave]');
+    if (!reviewDraftForm(form) || !isDirtyLeaveForm(form)) return;
+    if (draftAutosaveTimer) window.clearTimeout(draftAutosaveTimer);
+    draftAutosaveTimer = null;
+    sendReviewDraftAutosave(form);
   }, true);
 
+  // Pointer activation keeps focus in the edited field. Keyboard activation does
+  // not move focus, so both paths send only the restored value.
+  const preserveRestoreFocus = (event) => {
+    if (event.target?.closest?.('[data-restore-field]')) event.preventDefault();
+  };
+  document.body.addEventListener('pointerdown', preserveRestoreFocus);
+  document.body.addEventListener('mousedown', preserveRestoreFocus);
+
   // Restore extracted: reset an editor field to its as-extracted value and let the
-  // existing draft-autosave / dirty-leave wiring above pick up the change.
+  // existing draft-autosave / dirty-leave wiring above persist it.
   document.body.addEventListener('click', (event) => {
     const restore = event.target?.closest?.('[data-restore-field]');
     if (!restore) return;
@@ -534,6 +651,7 @@
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new Event('change', { bubbles: true }));
   });
+
 
   // Create COI: after generate, trigger the authorized artifact download once.
   const autoDownload = document.querySelector('[data-coi-auto-download]');

@@ -39,10 +39,11 @@ class E2ESeed:
     review_job_uuid: str
 
 
-def blank_pdf(*, width: int = 72, height: int = 72) -> bytes:
+def blank_pdf(*, width: int = 72, height: int = 72, pages: int = 1) -> bytes:
     buffer = BytesIO()
     writer = PdfWriter()
-    writer.add_blank_page(width=width, height=height)
+    for _ in range(pages):
+        writer.add_blank_page(width=width, height=height)
     writer.write(buffer)
     return buffer.getvalue()
 
@@ -130,7 +131,7 @@ def seed_e2e_database(*, db_path: Path, artifact_dir: Path) -> E2ESeed:
         name="Local administrator",
     )
 
-    pdf = blank_pdf()
+    pdf = blank_pdf(pages=2)
     sha = hashlib.sha256(pdf).hexdigest()
     # Own the review job as the local-admin user so password login can open it.
     with UnitOfWork(engine) as uow:
@@ -174,7 +175,10 @@ def seed_e2e_database(*, db_path: Path, artifact_dir: Path) -> E2ESeed:
                 "effective_date": "2026-01-01",
                 "expiration_date": "2027-01-01",
             },
-            "coverages": [{"coverage_type": "AL", "limit_amount": 1000000}],
+            "field_evidence": {
+                "insured_name": [{"page_number": 2, "matched_text": "Ada Lovelace"}],
+            },
+            "coverages": [],
             "vehicles": [],
             "drivers": [],
             "_extraction_run_id": int(run.id),

@@ -49,6 +49,10 @@ templates = Jinja2Templates(directory="web/templates")
 EXTRACTION_UPLOAD_MAX_FILES = 10
 EXTRACTION_QUEUE_LIMIT = 25
 
+# HTMX serializes these keys when `htmx.ajax` submits a review form. They carry
+# no review state and are ignored only by the draft-autosave route.
+_HTMX_AUTOSAVE_INTERNAL_KEYS = frozenset({"0", "htmx-internal-data"})
+
 _COLLECTION_MARKERS = frozenset(
     {
         "vehicles_present",
@@ -116,13 +120,20 @@ def _relationship_from_form(form) -> tuple[int | None, str | None]:
     return related_id, relationship_type
 
 
-def _policy_overrides_from_form(form) -> dict[str, str]:
+def _policy_overrides_from_form(
+    form, *, ignore_htmx_autosave_internal_keys: bool = False
+) -> dict[str, str]:
     """Collect editable policy scalars; reject unexpected field names."""
     reserved = _FORM_RESERVED
     overrides: dict[str, str] = {}
     unknown: list[str] = []
     for key in form.keys():
         name = str(key)
+        if (
+            ignore_htmx_autosave_internal_keys
+            and name in _HTMX_AUTOSAVE_INTERNAL_KEYS
+        ):
+            continue
         if name in reserved or name.startswith(_COLLECTION_PREFIXES):
             continue
         if name not in ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS:
@@ -644,7 +655,9 @@ async def process_policies_job_review_draft(
     expected_version = 0
     try:
         expected_version = _parse_expected_draft_version(form.get("expected_draft_version"))
-        overrides = _policy_overrides_from_form(form)
+        overrides = _policy_overrides_from_form(
+            form, ignore_htmx_autosave_internal_keys=True
+        )
         collections = _collection_overrides_from_form(form)
         match_meta = _match_meta_from_form(form)
         with request.app.state.runtime.unit_of_work() as uow:

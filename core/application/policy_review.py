@@ -165,11 +165,6 @@ class PolicyReviewService:
             document_id=document.id if document is not None else None,
         )
 
-    def promote_application_to_active(
-        self, policy_id: int, evidence_type: str
-    ) -> tuple[bool, str]:
-        return self.persistence.promote_application_to_active(policy_id, evidence_type)
-
     def save_manual_policy(self, policy_payload: dict[str, Any]) -> tuple[bool, str]:
         return self.persistence.save_manual_policy_from_payload(copy.deepcopy(policy_payload))
 

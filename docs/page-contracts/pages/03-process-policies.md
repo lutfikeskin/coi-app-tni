@@ -10,7 +10,7 @@
 | Status | Approved |
 | Backend sources | `views/process_policies*.py`, `views/process_policy_limit_fields.py`, `core/application/policy_review.py`, `core/application/extraction_runs.py`, `web/routes/process_policies.py` |
 
-> **Progress note (2026-07-15):** Wave 3 Increments 1–7 landed ExtractionRun history, secure one-PDF upload / durable `extraction.process_pdf` jobs, review with scalar/collection editors, Confirm & Save / Discard, and owner-scoped durable review drafts (refresh survival). Relationships/endorsement and multi-file batch are not migrated; status remains Approved (not Implemented).
+> **Progress note (reconciled 2026-07-28):** Wave 3 code now includes ExtractionRun history, bounded multi-file upload, durable queue/cancel/retry, PDF/evidence/confidence review, scalar/collection/flat-limit editors, restore controls, owner-scoped durable drafts, manual and endorsement paths, customer/duplicate decisions, full update diff, explicit update-versus-create, relationship actions, and save/skip continuation. Status remains Approved (not Implemented) until focused scenario coverage, operator parity, staging telemetry, feature flags, rollback, PostgreSQL/object-storage gates, and cutover evidence are complete.
 >
 > **UX remediation note (2026-07-17):** Failed-job status now prioritizes safe failure guidance, derives retry availability from the source artifact, and offers replay-safe retry actions for native and HTMX requests. The upload form exposes only canonical policy-type routing choices with Commercial Auto as the Streamlit-parity default. Live tester-document memorandum reproduction remains blocked; deterministic memorandum routing tests remain green.
 >
@@ -26,7 +26,7 @@ Create or update policies from uploaded insurance documents or manual entry whil
 - Accept multiple PDFs, classify/extract with bounded parallelism, show per-file progress/errors, and retain successful items when others fail.
 - Review document type, policy details, confidence indicators, coverages/limits, vehicles, drivers, interests, and extraction repair notes.
 - Handle non-extractable documents, multi-policy selection, duplicates/no-op updates, endorsements, renewals, replacements, same-customer links, and new policy saves.
-- Application-sourced policies remain Pending; exact duplicate re-extraction must not create history/document/field rows.
+- Application documents are bound evidence and save Active; quotes remain non-extractable. Exact duplicate re-extraction must not create history/document/field rows.
 - Manual entry validates required identity/policy fields and saves through `PolicyReviewService`.
 
 ## Server-rendered UX improvements
@@ -51,7 +51,7 @@ Page-level mode switch; upload zone/manual form; queue rail; selected-document p
 
 ## User flows
 
-Primary upload: add PDFs → extraction jobs → review first result → resolve duplicate/relationship → save → continue queue. Alternatives: partial batch failure; non-extractable skip; application forced Pending; endorsement path; no-op duplicate link; manual entry; navigation with unsaved edits.
+Primary upload: add PDFs → extraction jobs → review first result → resolve duplicate/relationship → save → continue queue. Alternatives: partial batch failure; non-extractable quote skip; application Active save; endorsement path; no-op duplicate link; manual entry; navigation with unsaved edits.
 
 ## State model
 
@@ -78,7 +78,7 @@ Upload supports keyboard file selection. Progress includes text and announcement
 ## Acceptance criteria and parity checklist
 
 - [ ] Upload, partial failure, retry, manual entry, review, duplicate, relationship, save, skip, and completion are testable.
-- [ ] Application Pending and no-op duplicate invariants are explicit and server-owned.
+- [x] Application-bound and quote-skip invariants are explicit and server-owned; no-op duplicate invariant remains explicit and server-owned.
 - [ ] Coverage ontology and canonical limits are never reimplemented client-side.
 - [ ] Refresh-safe job state and idempotent mutations are specified.
 - [ ] Unsaved edits and validation errors survive recoverable failures.

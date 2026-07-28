@@ -120,7 +120,11 @@ def infer_document_type_hint(processor: PdfProcessor) -> Optional[str]:
         or "indication of coverage" in text
     ):
         matches.append("quote")
-    if "application for insurance" in text or "applicant signature" in text:
+    if (
+        "application for insurance" in text
+        or "applicant signature" in text
+        or re.search(r"\bapplication\b", text)
+    ):
         matches.append("application")
 
     has_dec_marker = (
@@ -145,6 +149,10 @@ def infer_document_type_hint(processor: PdfProcessor) -> Optional[str]:
     matches = list(dict.fromkeys(matches))
     if not matches:
         return None
+    # A document that declares itself a quote is never extractable, even when
+    # generic Application or other document labels also occur in its text.
+    if "quote" in matches:
+        return "quote"
     if len(matches) == 1:
         return matches[0]
     if set(matches) == {"declarations_page", "renewal_declarations"}:

@@ -8,17 +8,20 @@ Decision-oriented view of current direction for the TNI COI deployment copy. Ver
 
 **Data contracts (Phase 1)** are largely settled: coverage limits persist as integer-backed rows, VIN/NHTSA normalization and vehicle display rules are active, NAIC resolution is centralized, and legacy production rows were backfilled on a verified backup copy before the next platform phase. Re-run backfill scripts only after Settings backup imports that restore pre-migration strings.
 
-**Migration branch** (`feat/htmx-jinja-migration`; child branches such as `htmx-extraction-improvement` merge back) builds FastAPI/Jinja/HTMX presentation wired through `AppRuntime` and shared application services. Waves 0–2 (auth, shell, read-only pages, policy/customer writes, Bitrix admin) are substantially implemented on that line. Wave 3 (extraction upload, jobs, review, save) is partial. Wave 4 (COI composition, generation, Gmail) has substantial implementation but lacks production cutover evidence. Wave 5, PostgreSQL production readiness, async worker enablement outside development, and Streamlit retirement remain open. Wave numbers follow page-contract numbering (0–5); [`ARCHITECTURE.md`](ARCHITECTURE.md) lists the same cutover sequence as items 1–6.
+**Migration branch** (`feat/htmx-jinja-migration`; reviewed child branches merge back) builds FastAPI/Jinja/HTMX presentation wired through `AppRuntime` and shared application services. Waves 0–2 (auth, shell, read-only pages, policy/customer writes, Bitrix admin) are substantially implemented. Wave 3 now includes bounded multi-file upload, durable queue/cancel/retry, PDF review, evidence navigation, confidence and restore controls, manual entry, endorsement handling, customer/duplicate matching, full update diff, explicit update-versus-create, relationships, and save/skip. Wave 4 (COI composition, preview, single/bulk generation, coverage/operations editing, and Gmail delivery) is also substantially implemented. Waves 3–4 still lack production cutover evidence. Wave 5, PostgreSQL production readiness, async worker enablement outside development, and Streamlit retirement remain open. Wave numbers follow page-contract numbering (0–5); [`ARCHITECTURE.md`](ARCHITECTURE.md) lists the same cutover sequence as items 1–6.
 
 **Bitrix premium import** MVP is operational in Streamlit: read-only fetch, policy-number matching, review screen, apply with audit, and scheduled auto-sync. Ranked multi-signal matching and memorandum upload automation remain future work.
 
 ## Near-term outcomes
 
-- Close remaining Process Policies parity on the migration branch: multi-file upload and queue, relationship/matching comparison UI, and operator-validated review workbench behavior. Active detail: [`execplans/streamlit_parity_web_workflows_2026-07.md`](execplans/streamlit_parity_web_workflows_2026-07.md).
-- Collect Wave 4 COI cutover evidence (feature flags, browser/accessibility checks, operator parity, rollback) before retiring Streamlit COI workflows.
-- Complete Milestone 3 production gates for durable jobs: live object-storage recovery exercises and PostgreSQL soak before enabling asynchronous reports outside development mode. See [`execplans/htmx_jinja_migration.md`](execplans/htmx_jinja_migration.md).
+The next logical migration step is production-readiness evidence, not another presentation rewrite. Existing execution detail remains in [`execplans/htmx_jinja_migration.md`](execplans/htmx_jinja_migration.md), so no separate migration plan is required.
+
+- Close Process Policies hardening: add focused HTTP/E2E coverage for manual entry, endorsement save, evidence/restore behavior, and matching decisions; perform and record operator parity against Streamlit. Active detail: [`execplans/streamlit_parity_web_workflows_2026-07.md`](execplans/streamlit_parity_web_workflows_2026-07.md).
+- Complete Milestone 3 production gates for durable jobs: rehearse PostgreSQL migration and shared-database operation, run live MinIO/S3 recovery exercises, and complete the PostgreSQL soak before enabling asynchronous reports or extraction outside development mode.
+- Add per-workflow production feature flags, test rollback to Streamlit, and record telemetry, browser/accessibility, and operator evidence for Process Policies and Create COI.
 - Finish shared service extraction so Streamlit, web routes, and workers call the same policy, customer, extraction, and COI services without behavior drift.
 - Build the extraction evaluation corpus required for protected accuracy baselines. See [`execplans/extraction_enterprise_hardening.md`](execplans/extraction_enterprise_hardening.md).
+- Start Wave 5 administration only after the first workflow passes the platform and cutover gates.
 
 ## Open gates
 
@@ -29,7 +32,7 @@ These block production PostgreSQL promotion, web write cutover, or Streamlit wor
 - **Platform readiness:** PostgreSQL migration rehearsal, shared-database soak, backup and object-storage recovery drills, and production async worker enablement before the first web write cutover.
 - **Wave 3–4 cutover:** Operator parity validation for Process Policies and Create COI, plus per-workflow feature flags and tested rollback.
 - **Schema follow-up:** Deferred `policy_term_id` foreign keys on vehicle, driver, and coverage rows when production PostgreSQL migration is scheduled; PostgreSQL contention coverage for customer identity writes.
-- **Known verification gap:** Pre-existing Create COI browser-preview verification failure remains open before closing the documentation information-architecture plan.
+- **Browser and operator evidence:** The full Chromium E2E suite passed on 2026-07-28 (35 tests), including the previously failing Create COI auto-preview check. Production cutover still requires recorded operator parity, supported-browser/accessibility evidence in staging, per-workflow flags, and tested rollback.
 
 Cutover requirements and observable contracts are defined in [`page-contracts/README.md`](page-contracts/README.md). Promotion gates and data invariants live in [`DATABASE.md`](DATABASE.md); executable deploy, backfill, cutover, and recovery procedures live in [`OPERATIONS.md`](OPERATIONS.md).
 

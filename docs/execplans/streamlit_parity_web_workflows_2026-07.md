@@ -20,10 +20,10 @@ Hard framing decisions, confirmed with the user on 2026-07-16:
 - [x] (2026-07-16) Phase A: COI form parity — policy search, editable insured/holder, holder library quick-fill + add holder, Comp/Coll, reactive defaults, coverage warnings; Streamlit-matching section layout/CSS. Customer-first search deliberately removed (Streamlit uses a single policy search box).
 - [x] (2026-07-16) Phase B: COI live preview — debounced HTMX regenerate, sticky Preview & deliver panel, optional PDF.js; short-lived Job/Artifact storage (10 min TTL). COI History list deliberately removed (not needed for Streamlit parity).
 - [x] (2026-07-16) Phase C: Gmail drafts on web (single prepare/confirm, bulk batch, reconcile).
-- [ ] Phase D: Multi-file upload and queue (drag-and-drop, N jobs, queue page, cancel/retry, stage-based progress).
-- [~] Phase E: Review workbench parity — **partial 2026-07-20:** PDF-left/form-right workbench with same-origin PDF iframe + optional vendored PDF.js landed (`process_policies_ux_overhaul.md`). Still open: evidence page-jump, confidence badges on editors, flat-limits editor parity, endorsement, manual entry.
-- [ ] Phase F: Matching and comparison UI (customer match, full update diff, explicit update-vs-create, relationships).
-- [ ] Phase G: Hardening and parity validation.
+- [x] (2026-07-20) Phase D: bounded multi-file drag-and-drop upload, one durable job per PDF, queue persistence/polling, per-file validation, cancel/retry, and stage-based status.
+- [x] (2026-07-20) Phase E baseline: PDF-left/form-right review, same-origin PDF.js, evidence page-jump, confidence filtering/badges, restore-extracted controls, flat-limit editors, endorsement presentation/save path, manual entry, and save/skip continuation.
+- [x] (2026-07-20) Phase F baseline: customer confirmation/denial, duplicate outcome guidance, database-versus-review diff, explicit update-versus-create, update confirmation, and related-policy relationship actions.
+- [~] Phase G: automated hardening is substantially present. Focused architecture/web/job tests passed 115 tests and the full Chromium E2E suite passed 35 tests on 2026-07-28, including Create COI auto-preview. Focused HTTP coverage proves manual-entry validation/persistence, endorsement review-save parent linkage/transaction persistence, and evidence-control rendering (24 focused Process Policies tests passed). Chromium E2E now proves evidence page-jump plus restore-extracted/autosave persistence and recovered-autosave status (8 focused Process Policies tests passed); autosave filters HTMX-internal form keys, prevents duplicate stale writes, and preserves unrelated HTMX errors during draft recovery. Still open: focused E2E coverage for manual entry and endorsement save; focused HTTP/E2E coverage for matching decisions; operator parity; long-document/performance review; staging telemetry; per-workflow feature flags; rollback evidence.
 
 ## Surprises & Discoveries
 
@@ -37,6 +37,8 @@ Hard framing decisions, confirmed with the user on 2026-07-16:
   Evidence: Streamlit-parity restyle plan; removed `/coi/history` nav/route and customer search step; `DEFAULT_COI_ARTIFACT_TTL` / `DEFAULT_COI_PREVIEW_TTL` = 10 minutes.
 - Observation: Streamlit has no per-field selective change acceptance either; the reviewer edits the form and the whole payload saves, with the diff shown informationally. "Selectively accept individual changes" is therefore a beyond-parity enhancement, not a parity gap.
   Evidence: `views/process_policies_review_form.py`, `core/history_service.py` (diff is computed on save, `PolicyHistory.changes`).
+- Observation: The plan ledger lagged the merged implementation after 2026-07-20 and continued to list Phases D–F as open.
+  Evidence: `web/routes/process_policies.py` accepts `list[UploadFile]` and exposes queue/cancel/retry/manual routes; `web/templates/fragments/process_policies_review.html` renders evidence, confidence, restore, diff, customer decision, update-versus-create, relationship, and endorsement states; focused and browser suites passed on 2026-07-28.
 
 ## Decision Log
 
@@ -69,7 +71,8 @@ Hard framing decisions, confirmed with the user on 2026-07-16:
 
 - (2026-07-16) Phases A–C shipped in one session (commit `91cc349`). The COI workflow now has Streamlit parity on the web: single policy search box (customer-first search removed by user decision), editable insured/holder fields with holder-library quick-fill, Comp/Coll deductibles, reactive `coi_type` defaults, coverage "not extracted" warnings, debounced live PDF preview with a sticky deliver panel and optional locally vendored PDF.js, and Gmail single/bulk prepare-confirm-reconcile reusing `COIEmailOperation` idempotency. Short-lived Job/Artifact plumbing (10 min TTL) replaced any COI history concept.
 - (2026-07-16) The same commit added the Playwright E2E scaffold (`tests/e2e/`) with auth, shell/nav, dashboard, database, COI-create, process-policies, admin, and accessibility specs — Phase G groundwork landed early.
-- Remaining phases D–G were open as of 2026-07-16. **Update 2026-07-20:** Phase E workbench/PDF viewer is partially complete on `htmx-extraction-improvement`; multi-file queue (D), matching/diff UI, and hardening (G) remain open.
+- (2026-07-20, reconciled 2026-07-28) Phases D–F shipped on the migration line: bounded multi-file queue/cancel/retry, full review workbench controls, manual/endorsement paths, customer and duplicate decisions, update diff, explicit update-versus-create, and relationship actions.
+- (2026-07-28) Verification passed 115 focused architecture/web/job tests and 35 Chromium E2E tests. The previously recorded Create COI auto-preview failure did not reproduce. Phase G remains open for missing focused scenario coverage, operator parity, long-document/performance checks, staging telemetry, per-workflow feature flags, and rollback evidence.
 
 ## Context and Orientation
 
@@ -89,7 +92,7 @@ Term definitions used below. "Fragment endpoint": a FastAPI route that returns a
 
 Confirmed DONE on web (do not rebuild): policy search with 400ms HTMX debounce (`GET /coi/create/search`), policy/holder selection, bulk mode, coverage toggles + GL presets + Custom GL + Lienholder vehicles, single PDF and bulk ZIP generation with CSRF + idempotency + owner-scoped download + audit; one-PDF secure upload with server-side validation and malware gating, durable extraction jobs with HTMX polling, review page with editable scalars (13 allowed keys) and vehicles/drivers/coverages/interests row editors, durable autosaved drafts with optimistic versioning, Confirm & Save / Discard with noop acknowledgement, ExtractionRun history list/detail.
 
-Confirmed MISSING or PARTIAL on web (this plan's scope, as audited 2026-07-16 morning; items struck through were closed by Phases A–C, commit `91cc349`): ~~recent-policy default~~; customer-first selection (superseded — deliberately dropped, see Decision Log); ~~editable insured/holder overlay fields~~; ~~add-holder form~~; ~~Comp/Coll deductible inputs~~; ~~description/coverage reactivity when `coi_type` changes~~; ~~description font size~~; ~~"coverage not extracted" warnings as a pre-generate banner~~; ~~live PDF preview while composing~~; ~~Gmail drafts (single and bulk)~~; multi-file upload and drag-and-drop; upload queue page; extraction job cancel/retry routes; PDF.js split-screen viewer with page nav/zoom and evidence page-jump; confidence badges on editable fields; flat-limits editor parity; endorsement review; manual policy entry; customer match confirm/deny UI; full before/after update diff (web shows change count only); explicit "Update existing vs Create new" choice; related-policy relationship actions; "Save & Next" queue flow.
+Confirmed DONE on web after the 2026-07-20 implementation and 2026-07-28 reconciliation: bounded multi-file drag-and-drop; durable upload queue; extraction cancel/retry; PDF.js split review with evidence page-jump; confidence badges/filter; restore-extracted controls; flat-limit editors; endorsement handling; manual policy entry; customer confirm/deny; full database-versus-review diff; explicit update-versus-create; related-policy relationships; and continuation to the next pending review. Phase G evidence remains incomplete even though routes and templates exist.
 
 Confirmed absent everywhere (not parity; approval-gated or out of scope): durable saved-COI registry; DB-backed holder library; per-field selective change acceptance; Workers Compensation as a COI checkbox; numeric confidence; bounding boxes; live extraction progress percentage; raw LLM wire-text retention.
 
@@ -152,7 +155,7 @@ Files: `web/routes/coi.py` or new `web/routes/coi_gmail.py`, fragments `create_c
 
 Acceptance: from a succeeded COI job, an operator with Gmail connected creates a draft that appears in Gmail with the PDF attached; repeating the action does not create a duplicate; bulk creates one draft per holder with a resumable batch; audit rows `gmail.draft_created` recorded.
 
-### Phase D — Multi-file upload and queue (size: M; no pipeline; no schema; no approval gate)
+### Phase D — Multi-file upload and queue (COMPLETE 2026-07-20; size: M; no pipeline; no schema; no approval gate)
 
 Scope: parity with Streamlit's multi-file uploader on top of durable jobs.
 
@@ -166,7 +169,7 @@ Files: `web/routes/process_policies.py`, `web/presenters/process_policies.py`, f
 
 Acceptance: dropping 3 PDFs creates 3 jobs visible in the queue; one invalid file errors individually while the other two proceed; refresh preserves the queue; a queued job cancels; a failed job retries without duplicating `ExtractionRun` semantics; statuses transition queued → running → succeeded and the review link appears.
 
-### Phase E — Review workbench parity (size: L; no pipeline; no schema; no approval gate)
+### Phase E — Review workbench parity (BASELINE COMPLETE 2026-07-20; size: L; no pipeline; no schema; no approval gate)
 
 Scope: the split-screen reviewer.
 
@@ -181,7 +184,7 @@ Files: `web/routes/process_policies.py`, `web/presenters/process_policies.py`, `
 
 Acceptance: reviewer sees PDF left / fields right; clicking "Page 3" on `policy_number` scrolls the viewer to page 3 and highlights the snippet; low-confidence fields carry visible badges and the filter shows only them; editing then "restore extracted value" round-trips correctly; flat limits edits persist through save and appear in the policy record and update diff; an endorsement document routes to the endorsement save path; manual entry creates a policy without any upload.
 
-### Phase F — Matching and comparison UI (size: L; no pipeline; no schema; no approval gate)
+### Phase F — Matching and comparison UI (BASELINE COMPLETE 2026-07-20; size: L; no pipeline; no schema; no approval gate)
 
 Scope: expose the existing matching/diff services in the web reviewer.
 
@@ -195,7 +198,7 @@ Files: `web/routes/process_policies.py`, `web/presenters/process_policies.py`, n
 
 Acceptance: uploading a document for an existing policy shows the exact-match panel and a field-level before/after diff including collection rows; editing a field in the form updates the diff after autosave; a suggested customer match requires an explicit Confirm before save links the customer; choosing Create-new with a conflicting number is blocked with guidance; a related policy can be saved with a relationship record (`policy_relationship_saved` audit).
 
-### Phase G — Hardening and parity validation (size: M; gate check only)
+### Phase G — Hardening and parity validation (IN PROGRESS; size: M; gate check only)
 
 Scope: keyboard/focus/ARIA passes on all new fragments (live regions for preview and queue updates already have precedent in `app.js`); responsive stacking for split views; performance checks (preview debounce under load, PDF.js on 200+ page documents); telemetry events for new actions via existing application services; error-recovery review (every mutation idempotent, every poll endpoint safe); a side-by-side parity walkthrough against Streamlit for both workflows recorded in this plan's `Outcomes & Retrospective`; confirmation that `modules/extraction/*` has zero diffs.
 
@@ -231,3 +234,5 @@ No new third-party services. New vendored asset: PDF.js under `web/static/vendor
 ---
 
 Revision note (2026-07-16): Initial version, authored from the four-audit current-state analysis; scope confirmed with the user (extend HTMX branch, parity-first, pipeline frozen).
+
+Revision note (2026-07-28): Reconciled Phases D–F with merged code and fresh focused/E2E verification. Kept Phase G open for scenario coverage, operator/staging evidence, feature flags, rollback, and performance checks.
