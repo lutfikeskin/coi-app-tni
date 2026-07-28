@@ -42,6 +42,8 @@ class DashboardView:
     total_policies: str
     active_policies: str
     expiring_soon_count: str
+    needs_customer_assignment_count: str
+    has_needs_customer_assignment: bool
     total_vehicles: str
     total_premium: str
     refreshed_label: str
@@ -98,6 +100,8 @@ def present_dashboard(
         total_policies=f"{data.total_policies:,}",
         active_policies=f"{data.active_policies:,}",
         expiring_soon_count=f"{data.expiring_soon_count:,}",
+        needs_customer_assignment_count=f"{data.needs_customer_assignment_count:,}",
+        has_needs_customer_assignment=data.needs_customer_assignment_count > 0,
         total_vehicles=f"{data.total_vehicles:,}",
         total_premium=f"${data.total_premium:,.0f}",
         refreshed_label=data.refreshed_at.strftime("%b %d, %Y · %I:%M %p"),

@@ -6,6 +6,8 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from core.application.dto.policies import PolicySearchQuery
+from core.application.portfolio import PortfolioService
 from core.application.web_sessions import WebSessionService
 from core.database import (
     AdditionalInterest,
@@ -118,6 +120,111 @@ def _seed_customer_directory(engine, *, orphan_count: int = 26):
             orphans.append(customer)
         uow.commit()
         return int(active.id), tuple(int(customer.id) for customer in orphans)
+
+
+def test_needs_customer_assignment_query_uses_only_null_customer_id(monkeypatch, tmp_path):
+    db_path = tmp_path / "needs-customer-query.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    _seed(engine, count=3)
+    with UnitOfWork(engine) as uow:
+        assigned = uow.session.query(Policy).filter_by(policy_number="TNI-0001").one()
+        customer = Customer(full_name="Assigned Person")
+        uow.session.add(customer)
+        uow.session.flush()
+        assigned.customer_id = customer.id
+        uow.commit()
+
+    with UnitOfWork(engine) as uow:
+        result = PortfolioService(uow.session).list_needs_customer_assignment(
+            PolicySearchQuery(page=1, page_size=25)
+        )
+
+    assert result.total_items == 2
+    assert {item.policy_number for item in result.items} == {"TNI-0002", "TNI-0003"}
+
+
+def test_dashboard_and_database_assignment_queue_have_full_page_and_htmx_parity(monkeypatch, tmp_path):
+    db_path = tmp_path / "needs-customer-web.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=3)
+    with UnitOfWork(engine) as uow:
+        assigned = uow.session.query(Policy).filter_by(policy_number="TNI-0001").one()
+        customer = Customer(full_name="Assigned Person")
+        uow.session.add(customer)
+        uow.session.flush()
+        assigned.customer_id = customer.id
+        uow.commit()
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        dashboard = client.get("/dashboard")
+        full_page = client.get("/database/needs-customer-assignment")
+        fragment = client.get(
+            "/database/needs-customer-assignment", headers={"HX-Request": "true"}
+        )
+
+    assert dashboard.status_code == 200
+    assert "Customer assignment needed" in dashboard.text
+    assert "2 policies need a confirmed servicing customer" in dashboard.text
+    assert 'href="/database/needs-customer-assignment"' in dashboard.text
+    assert full_page.status_code == 200
+    assert 'aria-current="page">Needs customer assignment' in full_page.text
+    policies_tab = full_page.text.index('href="/database/policies"')
+    customers_tab = full_page.text.index('href="/database/customers"')
+    assignment_tab = full_page.text.index('href="/database/needs-customer-assignment"')
+    reports_tab = full_page.text.index('href="/database/reports"')
+    assert policies_tab < customers_tab < assignment_tab < reports_tab
+    assert "TNI-0002" in full_page.text and "TNI-0003" in full_page.text
+    assert "TNI-0001" not in full_page.text
+    assert fragment.status_code == 200
+    assert 'id="policy-results"' in fragment.text
+    assert "TNI-0002" in fragment.text and "TNI-0001" not in fragment.text
+    assert "Database areas" not in fragment.text
+
+
+def test_needs_customer_assignment_page_two_preserves_safe_return_url(monkeypatch, tmp_path):
+    db_path = tmp_path / "needs-customer-page-two.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=27)
+    with UnitOfWork(engine) as uow:
+        assigned = uow.session.query(Policy).filter_by(policy_number="TNI-0001").one()
+        customer = Customer(full_name="Assigned Person")
+        uow.session.add(customer)
+        uow.session.flush()
+        assigned.customer_id = customer.id
+        uow.commit()
+
+    queue_url = "/database/needs-customer-assignment?page=2"
+    encoded_queue_url = "/database/needs-customer-assignment%3Fpage%3D2"
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        full_page = client.get(queue_url)
+        fragment = client.get(queue_url, headers={"HX-Request": "true"})
+        detail = client.get(
+            f"/database/policies/2?back={encoded_queue_url}"
+        )
+        unsafe_detail = client.get(
+            "/database/policies/2?back=https%3A%2F%2Fevil.example%2Fqueue"
+        )
+
+    assert full_page.status_code == 200
+    assert "Showing <strong>26–26</strong> of <strong>26</strong> policies" in full_page.text
+    assert "TNI-0002" in full_page.text
+    assert full_page.text.count(
+        f"/database/policies/2?back={encoded_queue_url}"
+    ) == 2
+    assert fragment.status_code == 200
+    assert "TNI-0002" in fragment.text
+    assert fragment.text.count(
+        f"/database/policies/2?back={encoded_queue_url}"
+    ) == 2
+    assert detail.status_code == 200
+    assert 'href="/database/needs-customer-assignment?page=2"' in detail.text
+    assert unsafe_detail.status_code == 200
+    assert 'href="/database/policies"' in unsafe_detail.text
 
 
 def test_database_list_is_authenticated_and_server_paginated(monkeypatch, tmp_path):

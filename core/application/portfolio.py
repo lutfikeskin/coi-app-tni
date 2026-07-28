@@ -38,6 +38,7 @@ class PortfolioDashboardData:
     recent_policies: tuple[DashboardPolicySummary, ...]
     active_policies: int = 0
     expiring_soon_count: int = 0
+    needs_customer_assignment_count: int = 0
     refreshed_at: datetime = field(default_factory=datetime.utcnow)
 
 
@@ -84,6 +85,7 @@ class PortfolioService:
             total_policies=total_policies,
             active_policies=self.query.count_policies_by_status("active"),
             expiring_soon_count=len(expiring_soon_all),
+            needs_customer_assignment_count=self.query.count_needs_customer_assignment(),
             total_vehicles=total_vehicles,
             total_premium=total_premium,
             daily_spend=self.usage.get_daily_usage(),
@@ -100,6 +102,11 @@ class PortfolioService:
         query: PolicySearchQuery,
     ) -> PageResult[PolicySummary]:
         return self.query.list_policy_summaries(query)
+
+    def list_needs_customer_assignment(
+        self, query: PolicySearchQuery
+    ) -> PageResult[PolicySummary]:
+        return self.query.list_needs_customer_assignment(query)
 
     def get_policy_detail_dto(self, policy_id: int) -> PolicyDetail | None:
         return self.query.get_policy_detail_dto(policy_id)

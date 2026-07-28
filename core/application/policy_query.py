@@ -205,6 +205,50 @@ class PolicyQueryService:
             .count()
         )
 
+    def count_needs_customer_assignment(self) -> int:
+        """Count policies with no persisted servicing Customer.
+
+        A null foreign key is the only signal used here. Names, drivers, VINs,
+        addresses, and extracted suggestions are not identity proof.
+        """
+        return self.session.query(Policy).filter(Policy.customer_id.is_(None)).count()
+
+    def list_needs_customer_assignment(
+        self, query: PolicySearchQuery
+    ) -> PageResult[PolicySummary]:
+        """Return detached policies structurally known to lack a Customer."""
+        policies = (
+            self.session.query(Policy)
+            .filter(Policy.customer_id.is_(None))
+            .order_by(Policy.updated_at.desc(), Policy.id.desc())
+        )
+        total = policies.count()
+        page_items = (
+            policies.offset((query.page - 1) * query.page_size)
+            .limit(query.page_size)
+            .all()
+        )
+        return PageResult(
+            items=tuple(
+                PolicySummary(
+                    id=int(policy.id),
+                    policy_number=str(policy.policy_number or ""),
+                    insured_name=str(policy.insured_name or policy.business_name or "Unknown insured"),
+                    carrier_name=str(policy.carrier_name) if policy.carrier_name else None,
+                    underwriter_name=str(policy.underwriter_name) if policy.underwriter_name else None,
+                    policy_type=str(policy.policy_type) if policy.policy_type else None,
+                    effective_date=policy.effective_date,
+                    expiration_date=policy.expiration_date,
+                    status=resolve_policy_status(policy),
+                    updated_at=policy.updated_at,
+                )
+                for policy in page_items
+            ),
+            page=query.page,
+            page_size=query.page_size,
+            total_items=total,
+        )
+
     def list_policy_summaries(self, query: PolicySearchQuery) -> PageResult[PolicySummary]:
         q = self.session.query(Policy)
         search_term = str(query.query or "").strip()

@@ -13,6 +13,14 @@
   <div><dt>Recorded premium</dt><dd>{{ dashboard.total_premium }}</dd><span>Parsed from policy records</span></div>
 </dl>
 
+{% if dashboard.has_needs_customer_assignment %}
+<aside class="read-only-note" aria-labelledby="customer-assignment-title">
+  <strong id="customer-assignment-title">Customer assignment needed</strong>
+  <span>{{ dashboard.needs_customer_assignment_count }} {% if dashboard.needs_customer_assignment_count == '1' %}policy needs{% else %}policies need{% endif %} a confirmed servicing customer.</span>
+  <a href="/database/needs-customer-assignment">Open assignment queue</a>
+</aside>
+{% endif %}
+
 <section class="dashboard-section expiration-section" aria-labelledby="expiration-title">
   <div class="dashboard-section-heading"><div><p class="page-kicker">Work queue</p><h2 id="expiration-title">Upcoming expirations</h2></div><a href="/database/policies?sort=expiration_asc">Open expiration-sorted Database</a></div>
   <div class="expiration-columns">

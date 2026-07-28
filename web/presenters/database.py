@@ -364,19 +364,25 @@ def _status_label(value: str) -> str:
     return value.replace("_", " ").title()
 
 
-def _query_href(query: PolicySearchQuery, *, page: int) -> str:
+def _query_href(
+    query: PolicySearchQuery, *, page: int, base_path: str = "/database/policies"
+) -> str:
     params = {
         "query": query.query,
         "status": query.status,
         "sort": query.sort,
         "page": page,
     }
-    return "/database/policies?" + urlencode({key: value for key, value in params.items() if value not in {"", 1}})
+    return base_path + "?" + urlencode({key: value for key, value in params.items() if value not in {"", 1}})
 
 
 def present_policy_results(
     result: PageResult[PolicySummary],
     query: PolicySearchQuery,
+    *,
+    base_path: str = "/database/policies",
+    empty_title: str | None = None,
+    empty_message: str | None = None,
 ) -> PolicyResultsView:
     rows = tuple(
         PolicyRowView(
@@ -403,8 +409,8 @@ def present_policy_results(
             "Try a policy number, insured name, VIN, or Additional Interest."
         )
     elif result.total_items == 0:
-        empty_title = "No policy records yet"
-        empty_message = "Policies will appear here after they are added through the production workflow."
+        empty_title = empty_title or "No policy records yet"
+        empty_message = empty_message or "Policies will appear here after they are added through the production workflow."
     else:
         empty_title = empty_message = None
     show_interest_columns = bool(query.query) and any(
@@ -420,8 +426,8 @@ def present_policy_results(
         total_items=result.total_items,
         start_item=start_item,
         end_item=end_item,
-        previous_href=_query_href(query, page=result.page - 1) if result.has_previous else None,
-        next_href=_query_href(query, page=result.page + 1) if result.has_next else None,
+        previous_href=_query_href(query, page=result.page - 1, base_path=base_path) if result.has_previous else None,
+        next_href=_query_href(query, page=result.page + 1, base_path=base_path) if result.has_next else None,
         empty_title=empty_title,
         empty_message=empty_message,
         show_interest_columns=show_interest_columns,

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -45,10 +45,92 @@ from web.security.authorization import require_http_capability
 router = APIRouter(tags=["policy-database"])
 templates = Jinja2Templates(directory="web/templates")
 
+_POLICY_DETAIL_BACK_QUERY_KEYS = {
+    "/database/policies": frozenset({"query", "status", "sort", "page"}),
+    "/database/needs-customer-assignment": frozenset({"page"}),
+}
+
+
+def _safe_policy_detail_back_href(back: str) -> str:
+    """Allow local database-list return URLs only, preserving allowed filters."""
+    default = "/database/policies"
+    parsed = urlsplit(back)
+    if parsed.scheme or parsed.netloc or parsed.fragment:
+        return default
+    allowed_keys = _POLICY_DETAIL_BACK_QUERY_KEYS.get(parsed.path)
+    if allowed_keys is None:
+        return default
+    pairs = parse_qsl(parsed.query, keep_blank_values=True)
+    if any(key not in allowed_keys for key, _ in pairs):
+        return default
+    if parsed.path == "/database/needs-customer-assignment":
+        if len(pairs) > 1 or (pairs and pairs[0][0] != "page"):
+            return default
+        if pairs:
+            try:
+                if int(pairs[0][1]) < 1:
+                    return default
+            except ValueError:
+                return default
+    return parsed.path + (f"?{urlencode(pairs)}" if pairs else "")
+
 
 @router.get("/database")
 def database_root():
     return RedirectResponse("/database/policies", status_code=303)
+
+
+@router.get("/database/needs-customer-assignment", response_class=HTMLResponse)
+def needs_customer_assignment_list(
+    request: Request,
+    page: int = 1,
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
+):
+    try:
+        search = PolicySearchQuery(page=page, page_size=25)
+    except ValueError as exc:
+        raise ApplicationValidationError(
+            "The assignment queue page is invalid.",
+            field_errors=(FieldError("page", str(exc)),),
+        ) from exc
+
+    with request.app.state.runtime.unit_of_work() as uow:
+        result = request.app.state.runtime.portfolio(
+            uow.session, actor=context.actor
+        ).list_needs_customer_assignment(search)
+    view = present_policy_results(
+        result,
+        search,
+        base_path="/database/needs-customer-assignment",
+        empty_title="No policies need customer assignment",
+        empty_message="Policies saved without a confirmed servicing customer appear here.",
+    )
+    if request.headers.get("HX-Request", "").lower() == "true":
+        return templates.TemplateResponse(
+            request=request,
+            name="fragments/policy_results.html",
+            context={
+                "results": view,
+                "results_url": "/database/needs-customer-assignment"
+                + (f"?page={page}" if page > 1 else ""),
+            },
+        )
+
+    shell = build_shell_context(request, context)
+    shell.update(
+        {
+            "page_title": "Needs customer assignment",
+            "results": view,
+            "results_url": "/database/needs-customer-assignment"
+            + (f"?page={page}" if page > 1 else ""),
+            "active_database_tab": "needs_customer_assignment",
+        }
+    )
+    return templates.TemplateResponse(
+        request=request,
+        name="pages/database_needs_customer_assignment.html",
+        context=shell,
+    )
 
 
 @router.get("/database/policies", response_class=HTMLResponse)
@@ -143,7 +225,7 @@ def policy_detail(
             "The requested policy no longer exists.",
             error_code="policy.not_found",
         )
-    back_href = back if back.startswith("/database/policies") and not back.startswith("//") else "/database/policies"
+    back_href = _safe_policy_detail_back_href(back)
     shell = build_shell_context(request, context)
     shell.update(
         {

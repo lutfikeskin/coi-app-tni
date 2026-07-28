@@ -20,7 +20,7 @@ This scope intentionally excludes external trusted identifiers and automatic nam
 - [~] Document-fact commercial account resolution retains same-policy account context, creates separate same-name organizations, and permits explicit duplicate assignment without policy-history/document/field writes. Durable assignment decision record remains.
 - [~] Added typed route/job/persistence create-person flow (required first/last name), explicit existing-person confirmation, business-customer rejection, and final save-without-Customer behavior. Existing-company picker and explicit create-separate-account action remain.
 - [x] (2026-07-28) Milestone 1 verification passed: 81 focused identity/web/migration tests, then 993 deterministic tests with 8 skipped. FastAPI review remains one Unit of Work; direct/Streamlit saves retain durable default commits.
-- [ ] Implement Needs customer assignment queue and diagnostic-only legacy reconciliation.
+- [~] Added read-only Needs customer assignment count/reminder and Database tab for policies whose `customer_id` is null; focused Database tests passed 43 and deterministic suite passed 996 with 8 skipped. Diagnostic-only legacy reconciliation remains.
 - [ ] Add Chromium assignment workflows and PostgreSQL migration/concurrency rehearsal; PostgreSQL tests remain skipped without `DATABASE_URL`.
 
 ## Surprises & Discoveries

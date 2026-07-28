@@ -4,7 +4,7 @@
 |---|---|
 | Contract ID | `PC-04` |
 | Surface type | Data workspace page |
-| Route or entry point | Conceptual `/database` with policies/customers/reports subroutes |
+| Route or entry point | Conceptual `/database` with policies/customers/needs-customer-assignment/reports subroutes |
 | Roles | Operator, admin |
 | Migration wave | 1 read-only, 2 mutations |
 | Status | Approved |
@@ -16,7 +16,7 @@ Search, inspect, export, and maintain policy/customer records. Entry is navigati
 
 ## Parity baseline
 
-- Policies, Customers, and Reports areas.
+- Policies, Customers, Needs customer assignment, and Reports areas. Needs customer assignment is a read-only queue for policies with null `customer_id`; it uses no name, driver, VIN, address, or extracted-suggestion heuristic.
 - Policy search/filter, column selection, paginated table, selected-policy summary, related policies, endorsements, edit action, Create COI handoff, and confirmed deletion danger zone.
 - Customer search/filter (active/all/orphans), paging, customer identity updates, alternate entity management, and clear empty states.
 - Report selection, expiring-window choice, matching-policy export, size warning, generation, CSV/XLSX download, and export audit.
@@ -29,7 +29,7 @@ Use URL-backed tabs, filters, pagination, selected record, and detail routes. Se
 
 ## Information architecture and visual elements
 
-Workspace header with search/filter/actions; primary policies/customers/reports navigation; data table/list; selected record detail; related records; action rail. Desktop preserves table density and configurable columns. Reusable candidates: `DataWorkspace`, `FilterBar`, `ColumnChooser`, `PaginatedTable`, `PolicyDetail`, `CustomerDetail`, `RelatedPolicies`, `ReportBuilder`, `ConfirmationDialog`.
+Workspace header with search/filter/actions; primary policies/customers/needs-customer-assignment/reports navigation; data table/list; selected record detail; related records; action rail. Dashboard shows a compact assignment reminder only when the count is nonzero. Desktop preserves table density and configurable columns. Reusable candidates: `DataWorkspace`, `FilterBar`, `ColumnChooser`, `PaginatedTable`, `PolicyDetail`, `CustomerDetail`, `RelatedPolicies`, `ReportBuilder`, `ConfirmationDialog`.
 
 ## Interactions and results
 
@@ -42,6 +42,7 @@ Workspace header with search/filter/actions; primary policies/customers/reports 
 | Delete policy | Explicit typed/strong confirmation | Remove policy and report customer cleanup | Audited portfolio mutation | Conflict/dependency error leaves record intact |
 | Generate/download report | Valid report parameters | Prepared download | Export generation and audit on download | Job/retry state; no duplicate audit from rerender |
 | Update customer/entity | Valid identity input | Refresh detail/list | Identity service mutation | Inline conflict/validation response |
+| Open Needs customer assignment | Authenticated; policy has null `customer_id` | Paginated read-only follow-up queue | Read query only | Empty state explains that confirmed servicing-customer assignment occurs in policy review |
 
 ## User flows
 
@@ -71,7 +72,7 @@ Tables require headers, captions/accessible names, sort state, row/action keyboa
 
 ## Acceptance criteria and parity checklist
 
-- [ ] Policies, Customers, and Reports behavior is accounted for.
+- [ ] Policies, Customers, Needs customer assignment, and Reports behavior is accounted for.
 - [ ] Search/filter/page/selection is deep-linkable and backend-paginated.
 - [ ] Edit/history/delete behavior is delegated to FC-02.
 - [ ] Customer identity and orphan states remain available.
