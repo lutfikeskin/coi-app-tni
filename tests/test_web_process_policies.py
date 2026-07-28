@@ -16,7 +16,9 @@ from core.application.web_sessions import WebSessionService
 from core.audit import AuditActor
 from core.database import (
     AppUser,
+    Customer,
     ExtractionRun,
+    Party,
     Policy,
     PolicyEndorsement,
     PolicyTransaction,
@@ -1549,6 +1551,18 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     engine = init_db(str(db_path))
     with UnitOfWork(engine) as uow:
+        legacy_party = Party(
+            tenant_id=1,
+            party_type="organization",
+            legal_name="Ada Lovelace LLC",
+            display_name="Ada Lovelace LLC",
+            status="active",
+        )
+        uow.session.add(legacy_party)
+        uow.session.flush()
+        legacy_customer = Customer(full_name="Ada Lovelace LLC", party_id=legacy_party.id)
+        uow.session.add(legacy_customer)
+        uow.session.flush()
         uow.session.add(
             Policy(
                 policy_number="MATCH-EXACT-1",
@@ -1557,6 +1571,7 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
                 effective_date=datetime(2026, 1, 1).date(),
                 expiration_date=datetime(2027, 1, 1).date(),
                 status="active",
+                customer_id=legacy_customer.id,
             )
         )
         uow.commit()
@@ -1639,6 +1654,11 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
         assert "Create as new policy" in review.text
         assert "disabled" in review.text
         assert "Customer match" in review.text
+        assert "No customer match — needs assignment" in review.text
+        assert "Create new customer and save" in review.text
+        assert review.text.count("Save without customer") >= 1
+        assert 'name="new_customer_first_name"' in review.text
+        assert 'name="new_customer_last_name"' in review.text
 
         blocked = client.post(
             f"{job_path}/save",
@@ -1674,9 +1694,14 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
                 "idempotency_key": "match-update-confirmed",
                 "duplicate_action": "update_existing",
                 "confirm_existing_update": "1",
+                "deny_customer_match": "1",
             },
             headers={"X-CSRF-Token": session.csrf_token},
             follow_redirects=False,
         )
         assert confirmed_update.status_code == 303
+
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.query(Policy).filter_by(policy_number="MATCH-EXACT-1").one()
+        assert policy.customer_id is None
 

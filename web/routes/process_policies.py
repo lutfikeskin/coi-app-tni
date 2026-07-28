@@ -75,6 +75,8 @@ _FORM_RESERVED = frozenset(
         "related_policy_id",
         "relationship_type",
         "customer_match_action",
+        "new_customer_first_name",
+        "new_customer_last_name",
         *_COLLECTION_MARKERS,
     }
 )
@@ -97,6 +99,18 @@ def _match_meta_from_form(form) -> dict[str, object]:
         meta["confirm_customer_id"] = None
     elif customer_action == "confirm" and confirm_raw:
         meta["deny_customer_match"] = False
+    elif customer_action == "create":
+        first_name = str(form.get("new_customer_first_name") or "").strip()
+        last_name = str(form.get("new_customer_last_name") or "").strip()
+        if not first_name or not last_name:
+            raise ApplicationValidationError(
+                "Enter both first and last name for a new servicing customer.",
+                field_errors=(
+                    FieldError("new_customer_first_name", "Required."),
+                    FieldError("new_customer_last_name", "Required."),
+                ),
+            )
+        meta["create_customer_name"] = f"{first_name} {last_name}"
     elif str(form.get("deny_customer_match") or "").strip().lower() in {"1", "true", "on", "yes"}:
         meta["deny_customer_match"] = True
         meta["confirm_customer_id"] = None
@@ -776,6 +790,7 @@ async def process_policies_job_save(
     confirm_customer_id = match_meta.get("confirm_customer_id")
     deny_customer_match = bool(match_meta.get("deny_customer_match"))
     commercial_owner_name = str(match_meta.get("commercial_owner_name") or "")
+    create_customer_name = str(match_meta.get("create_customer_name") or "")
     duplicate_action = str(match_meta.get("duplicate_action") or "") or None
     confirm_existing_update = str(form.get("confirm_existing_update") or "").strip().lower() in {
         "1", "true", "yes", "on"
@@ -793,6 +808,7 @@ async def process_policies_job_save(
             confirm_customer_id=int(confirm_customer_id) if confirm_customer_id is not None else None,
             deny_customer_match=deny_customer_match,
             commercial_owner_name=commercial_owner_name,
+            create_customer_name=create_customer_name,
             related_policy_id=related_policy_id,
             relationship_type=relationship_type,
         )

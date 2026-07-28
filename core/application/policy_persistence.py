@@ -59,6 +59,7 @@ from core.database import (
     PolicyRelationship,
 )
 from core.history_service import HistoryService
+from core.insured_entity import is_organization_name
 from core.premium_metadata import PREMIUM_SOURCE_MANUAL, parse_premium_parts
 from core.telemetry import TelemetryService, private_hash
 from utils.naic_utils import normalize_policy_naic_fields
@@ -135,6 +136,14 @@ class PolicyPersistenceService:
         policy_block = extraction_result.get("policy") or {}
         return (policy.business_name or policy_block.get("business_name") or "").strip()
 
+    def _is_commercial_payload(self, policy: Policy, extraction_result: dict) -> bool:
+        policy_type = (
+            policy.policy_type
+            or (extraction_result.get("classification") or {}).get("policy_type")
+            or ""
+        ).strip()
+        return bool(policy_type and policy_type != "personal_auto")
+
     def _link_customer_from_extraction(
         self,
         policy: Policy,
@@ -149,14 +158,50 @@ class PolicyPersistenceService:
                 "Cannot save policy without a named insured. Enter the insured name before saving.",
             )
 
+        is_commercial = self._is_commercial_payload(policy, extraction_result)
+        if extraction_result.get("_review_deny_customer_match"):
+            policy.customer_id = None
+            return True, None
+        existing_customer = self.session.get(Customer, policy.customer_id) if policy.customer_id else None
+        existing_party = (
+            self.session.get(Party, existing_customer.party_id)
+            if existing_customer is not None and existing_customer.party_id
+            else None
+        )
+        if is_commercial and existing_customer is not None and (
+            is_organization_name(existing_customer.full_name or "")
+            or (existing_party is not None and existing_party.party_type != "person")
+        ):
+            return (
+                False,
+                "This commercial policy is linked to a legacy organization-backed Customer. "
+                "Keep the policy unassigned or choose a person/contact before saving.",
+            )
         override_customer_id = extraction_result.get("_review_confirm_customer_id")
-        owner_name_override = (extraction_result.get("_review_commercial_owner_name") or "").strip()
-        business_name = self._business_name_from_payload(policy, extraction_result)
+        create_customer_name = str(extraction_result.get("_review_create_customer_name") or "").strip()
+        if create_customer_name:
+            if is_organization_name(create_customer_name):
+                return False, "New servicing customer must be a person/contact, not a business name."
+            customer = resolver.create_customer(
+                full_name=create_customer_name,
+                entity_name=create_customer_name,
+                entity_type="personal",
+            )
+            policy.customer_id = customer.id
+            return True, None
 
         if override_customer_id:
             customer = self.session.get(Customer, int(override_customer_id))
-            if customer:
-                policy.customer_id = customer.id
+            if customer is None:
+                return False, "Selected servicing customer was not found."
+            customer_party = self.session.get(Party, customer.party_id) if customer.party_id else None
+            if is_commercial and (
+                is_organization_name(customer.full_name or "")
+                or (customer_party is not None and customer_party.party_type != "person")
+            ):
+                return False, "Servicing customer must be a person/contact, not a business name."
+            policy.customer_id = customer.id
+            if not is_commercial:
                 resolver.add_entity(
                     customer,
                     insured_name,
@@ -166,6 +211,16 @@ class PolicyPersistenceService:
             return True, None
 
         resolution = resolver.resolve(extraction_result)
+        if is_commercial:
+            if resolution["confidence"] in {"confirmed", "suggested"}:
+                extraction_result["_customer_suggestion"] = {
+                    "customer_id": resolution["customer"].id,
+                    "reason": resolution["match_reason"],
+                }
+            # Named-insured text is document evidence, not proof of a servicing
+            # person. Commercial saves stay unassigned until operator confirms.
+            return True, None
+
         if resolution["confidence"] == "confirmed":
             customer = resolution["customer"]
             policy.customer_id = customer.id
@@ -184,39 +239,26 @@ class PolicyPersistenceService:
             }
             return True, None
 
-        policy_type = (
-            policy.policy_type
-            or (extraction_result.get("classification") or {}).get("policy_type")
-            or ""
-        ).strip()
-        if policy_type == "personal_auto":
-            customer = resolver.create_customer(
-                full_name=insured_name,
-                entity_name=insured_name,
-                entity_type="personal",
-            )
-            policy.customer_id = customer.id
-            return True, None
-
-        customer = resolver.create_customer_for_commercial(
-            insured_name,
-            business_name=business_name,
-            owner_name_override=owner_name_override,
-        )
-        policy.customer_id = customer.id
+        # No extracted name, driver, VIN, or address match proves servicing
+        # identity. An operator must confirm an existing person, create one,
+        # or explicitly save without a Customer.
         return True, None
 
     def _sync_identity_bridge(self, policy: Policy, extraction_result: dict) -> None:
-        if not policy.customer_id:
+        customer = self.session.get(Customer, policy.customer_id) if policy.customer_id else None
+        if self._is_commercial_payload(policy, extraction_result):
+            self._identity.sync_commercial_named_insured(
+                policy,
+                extraction_result,
+                customer=customer,
+            )
             return
-        customer = self.session.get(Customer, policy.customer_id)
-        if not customer:
-            return
-        self._identity.sync_after_customer_link(
-            policy,
-            extraction_result,
-            customer=customer,
-        )
+        if customer is not None:
+            self._identity.sync_after_customer_link(
+                policy,
+                extraction_result,
+                customer=customer,
+            )
 
     def _sync_policy_lifecycle(self, policy: Policy) -> None:
         self._lifecycle.ensure_master_and_term(policy)
@@ -259,8 +301,7 @@ class PolicyPersistenceService:
         source: str,
         changes: list[dict] | None = None,
     ) -> None:
-        if policy.customer_id:
-            self._sync_identity_bridge(policy, extraction_result)
+        self._sync_identity_bridge(policy, extraction_result)
         self._sync_policy_lifecycle(policy)
         self.session.flush()
         self._sync_document_provenance(
@@ -292,8 +333,7 @@ class PolicyPersistenceService:
             if not ok:
                 return False, error_message or "Could not link customer."
 
-        if policy.customer_id:
-            self._sync_identity_bridge(policy, ctx.extraction_result)
+        self._sync_identity_bridge(policy, ctx.extraction_result)
         self._sync_policy_lifecycle(policy)
 
         if persist_attached:
@@ -309,14 +349,13 @@ class PolicyPersistenceService:
             change_summary=f"Policy saved from {ctx.source}",
         )
 
-        self.session.commit()
-
         success_message = (
             "Saved successfully" if ctx.source == "extraction" else "Saved policy manually."
         )
         self._record_policy_event(
             "policy_saved",
             policy=policy,
+            commit=False,
             metadata={
                 "source": ctx.source,
                 "vehicles": len(ctx.extraction_result.get("vehicles") or []),
@@ -342,6 +381,7 @@ class PolicyPersistenceService:
                     "policy_save_skipped_duplicate",
                     status="skipped",
                     policy=existing,
+                    commit=False,
                     metadata={
                         "reason": "create_new_conflict",
                         "duplicate_action": duplicate_action,
@@ -363,12 +403,24 @@ class PolicyPersistenceService:
         is_changed, changes, collection_changes = history_svc.compare_and_record(
             existing, normalized, source="AI_Re-Extraction", event_type="AI_EXTRACTION"
         )
+        resolver = CustomerResolver(self.session)
         if not is_changed:
+            customer_before = existing.customer_id
+            ok, error_message = self._link_customer_from_extraction(
+                existing,
+                extraction_result,
+                resolver=resolver,
+            )
+            if not ok:
+                return False, error_message
+            self._sync_identity_bridge(existing, extraction_result)
+            if existing.customer_id != customer_before:
+                self.session.flush()
+                return True, "Updated customer assignment without policy changes."
             return False, "No changes detected."
 
         sync_policy_collections_from_orm(existing, new_policy, collection_changes)
 
-        resolver = CustomerResolver(self.session)
         ok, error_message = self._link_customer_from_extraction(
             existing,
             extraction_result,
@@ -377,8 +429,7 @@ class PolicyPersistenceService:
         if not ok:
             return False, error_message
 
-        if existing.customer_id:
-            self._sync_identity_bridge(existing, extraction_result)
+        self._sync_identity_bridge(existing, extraction_result)
         self._sync_policy_lifecycle(existing)
 
         update_type = classify_update(existing, new_policy)
@@ -390,10 +441,10 @@ class PolicyPersistenceService:
             extraction_result,
             source_channel="extraction",
         )
-        self.session.commit()
         self._record_policy_event(
             "policy_updated",
             policy=existing,
+            commit=False,
             metadata={
                 "changes": len(changes),
                 "changed_fields": [change.get("field") for change in changes],
@@ -403,28 +454,33 @@ class PolicyPersistenceService:
         )
         return True, f"Updated existing policy. {len(changes)} changes logged (Version updated)."
 
-    def save_policy_from_extraction(self, extraction_result):
+    def save_policy_from_extraction(self, extraction_result, *, commit: bool = True):
+        """Save extraction data; direct callers commit, UoW callers own transaction."""
         try:
-            return self._save_policy_from_extraction_impl(extraction_result)
+            result = self._save_policy_from_extraction_impl(extraction_result)
+            if commit:
+                self.session.commit()
+            return result
         except Exception as exc:
-            self.session.rollback()
-            self._record_policy_event(
-                "policy_save_failed",
-                status="failure",
-                metadata={"source": "extraction", "error_class": type(exc).__name__},
-            )
+            if commit:
+                self.session.rollback()
+                self._record_policy_event(
+                    "policy_save_failed",
+                    status="failure",
+                    metadata={"source": "extraction", "error_class": type(exc).__name__},
+                )
             raise
 
     def _save_policy_from_extraction_impl(self, extraction_result):
         self._enforce_application_active_status(extraction_result)
         if extraction_result.get("policy_data_source") == "endorsement_summary":
-            return self.save_endorsement_from_extraction(extraction_result)
+            return self.save_endorsement_from_extraction(extraction_result, commit=False)
         extraction_result["_related_policy_candidates"] = self._queries.find_related_policies(extraction_result)
         if extraction_result.get("policy_data_source") == "coi_summary" and extraction_result.get("coi_summary", {}).get("policies"):
             return self._save_policies_from_coi_summary(extraction_result)
         return self._save_single_extraction_payload(extraction_result)
 
-    def save_endorsement_from_extraction(self, extraction_result):
+    def save_endorsement_from_extraction(self, extraction_result, *, commit: bool = True):
         endorsement = extraction_result.get("endorsement") or {}
         parent_policy_number = clean_text(endorsement.get("parent_policy_number"))
         if not parent_policy_number:
@@ -452,15 +508,17 @@ class PolicyPersistenceService:
                 change_summary=endorsement_row.changes_summary,
             )
             parent.updated_at = datetime.utcnow()
-        self.session.commit()
         self._record_policy_event(
             "endorsement_saved",
+            commit=False,
             metadata={
                 "has_parent": bool(parent),
                 "parent_policy_id": parent.id if parent else None,
                 "parent_policy_hash": private_hash(parent_policy_number, length=8),
             },
         )
+        if commit:
+            self.session.commit()
         if parent:
             return True, f"Saved endorsement linked to {parent.policy_number}."
         return True, "Saved endorsement without parent match (manual reconciliation needed)."
@@ -489,6 +547,7 @@ class PolicyPersistenceService:
 
         self._record_policy_event(
             "policy_coi_summary_saved",
+            commit=False,
             metadata={
                 "saved_count": saved_count,
                 "updated_count": updated_count,
@@ -502,7 +561,9 @@ class PolicyPersistenceService:
             f"COI summary processed: {saved_count} new, {updated_count} updated, {skipped_count} skipped."
         )
 
-    def save_manual_policy_from_payload(self, policy_payload: dict) -> tuple[bool, str]:
+    def save_manual_policy_from_payload(
+        self, policy_payload: dict, *, commit: bool = True
+    ) -> tuple[bool, str]:
         policy_number = (policy_payload.get("policy_number") or "").strip()
         if not policy_number:
             return False, "Policy number is required."
@@ -523,17 +584,21 @@ class PolicyPersistenceService:
                 source="manual",
                 extraction_result=build_manual_extraction_result(policy_payload),
             )
-            return self._finalize_new_policy(policy, ctx)
+            result = self._finalize_new_policy(policy, ctx)
+            if commit:
+                self.session.commit()
+            return result
         except Exception as exc:
-            self.session.rollback()
-            self._record_policy_event(
-                "policy_save_failed",
-                status="failure",
-                metadata={"source": "manual", "error_class": type(exc).__name__},
-            )
+            if commit:
+                self.session.rollback()
+                self._record_policy_event(
+                    "policy_save_failed",
+                    status="failure",
+                    metadata={"source": "manual", "error_class": type(exc).__name__},
+                )
             raise
 
-    def save_policy_object(self, policy: Policy):
+    def save_policy_object(self, policy: Policy, *, commit: bool = True):
         """Low-level save; prefer save_manual_policy_from_payload for UI manual entry."""
         existing = self._queries.get_policy_by_number(policy.policy_number)
         if existing:
@@ -570,14 +635,18 @@ class PolicyPersistenceService:
             link_customer=not policy.customer_id,
         )
         try:
-            return self._finalize_new_policy(policy, ctx, persist_attached=True)
+            result = self._finalize_new_policy(policy, ctx, persist_attached=True)
+            if commit:
+                self.session.commit()
+            return result
         except Exception as exc:
-            self.session.rollback()
-            self._record_policy_event(
-                "policy_save_failed",
-                status="failure",
-                metadata={"source": "manual", "error_class": type(exc).__name__},
-            )
+            if commit:
+                self.session.rollback()
+                self._record_policy_event(
+                    "policy_save_failed",
+                    status="failure",
+                    metadata={"source": "manual", "error_class": type(exc).__name__},
+                )
             raise
 
     def confirm_customer_match(self, policy_id, customer_id):
@@ -605,8 +674,10 @@ class PolicyPersistenceService:
             metadata={"customer_id": customer_id},
         )
 
-    def save_with_relationship(self, extraction_result, related_policy_id, relationship_type):
-        saved_result = self.save_policy_from_extraction(extraction_result)
+    def save_with_relationship(
+        self, extraction_result, related_policy_id, relationship_type, *, commit: bool = True
+    ):
+        saved_result = self.save_policy_from_extraction(extraction_result, commit=False)
         new_policy = self._queries.get_policy_by_number(extraction_result["policy"]["policy_number"])
         if not new_policy:
             return saved_result
@@ -627,15 +698,17 @@ class PolicyPersistenceService:
 
         self.session.flush()
         self._transactions.record_relationship_link(relationship)
-        self.session.commit()
         self._record_policy_event(
             "policy_relationship_saved",
             policy=new_policy,
+            commit=False,
             metadata={
                 "related_policy_id": related_policy_id,
                 "relationship_type": relationship_type,
             },
         )
+        if commit:
+            self.session.commit()
         return saved_result
 
     def update_policy(

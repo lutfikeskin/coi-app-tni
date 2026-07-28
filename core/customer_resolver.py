@@ -40,7 +40,7 @@ class CustomerResolver:
     def _resolve_personal(self, insured_name: str) -> dict:
         exact = self.session.query(Customer).filter(Customer.full_name.ilike(insured_name)).first()
         if exact:
-            return self._matched(exact, "confirmed", f"Exact name match: '{insured_name}'")
+            return self._matched(exact, "suggested", f"Exact name match: '{insured_name}'")
 
         entity_match = (
             self.session.query(Customer)
@@ -52,7 +52,7 @@ class CustomerResolver:
             .first()
         )
         if entity_match:
-            return self._matched(entity_match, "confirmed", f"Known name variant: '{insured_name}'")
+            return self._matched(entity_match, "suggested", f"Known name variant: '{insured_name}'")
 
         fuzzy = self._fuzzy_name_match(insured_name, entity_type="personal")
         if fuzzy:
@@ -68,7 +68,7 @@ class CustomerResolver:
             .first()
         )
         if entity_match:
-            return self._matched(entity_match, "confirmed", f"Known business entity: '{insured_name}'")
+            return self._matched(entity_match, "suggested", f"Known business entity: '{insured_name}'")
 
         embedded_owner = self.extract_embedded_owner_name(insured_name)
         if embedded_owner:
@@ -77,7 +77,7 @@ class CustomerResolver:
             if owner_match:
                 return self._matched(
                     owner_match,
-                    "confirmed",
+                    "suggested",
                     f"DBA owner match: '{owner_name}' from '{insured_name}'",
                 )
             fuzzy_owner = self._fuzzy_name_match(owner_name, entity_type="personal")

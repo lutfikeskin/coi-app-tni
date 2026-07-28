@@ -415,6 +415,18 @@ class Account(Base):
 
 class AccountPartyRole(Base):
     __tablename__ = 'account_party_roles'
+    __table_args__ = (
+        Index(
+            "uq_account_party_role_active",
+            "tenant_id",
+            "account_id",
+            "party_id",
+            "role_code",
+            unique=True,
+            sqlite_where=text("ended_at IS NULL"),
+            postgresql_where=text("ended_at IS NULL"),
+        ),
+    )
 
     id = Column(Integer, primary_key=True)
     tenant_id = Column(Integer, nullable=False, default=1)

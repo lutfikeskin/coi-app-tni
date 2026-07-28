@@ -98,6 +98,7 @@ class PolicyReviewService:
         original_extraction_result: dict[str, Any] | None = None,
         has_existing_policy: bool | None = None,
         duplicate_action: str | None = None,
+        commit: bool = True,
     ) -> PolicyReviewSaveResult:
         preview = self.preview(extraction_result)
         if has_existing_policy is None:
@@ -107,6 +108,17 @@ class PolicyReviewService:
         )
         if action not in {"update_existing", "create_new"}:
             action = "update_existing" if has_existing_policy else "create_new"
+        payload = copy.deepcopy(extraction_result)
+        if original_extraction_result is not None:
+            payload["_original_extraction_result"] = copy.deepcopy(original_extraction_result)
+        payload["_duplicate_action"] = action
+        has_assignment_decision = any(
+            (
+                payload.get("_review_confirm_customer_id") is not None,
+                bool(str(payload.get("_review_create_customer_name") or "").strip()),
+                bool(payload.get("_review_deny_customer_match")),
+            )
+        )
         if (
             has_existing_policy
             and preview.duplicate_info.get("status") == "exact_policy_match"
@@ -114,20 +126,32 @@ class PolicyReviewService:
             and not preview.diff_preview.get("is_changed")
             and action == "update_existing"
         ):
+            if has_assignment_decision:
+                success, message = self.persistence.save_policy_from_extraction(
+                    payload, commit=commit
+                )
+                return PolicyReviewSaveResult(
+                    success=bool(success),
+                    message=message or "",
+                    duplicate_action=action,
+                    updated_existing=bool(success),
+                )
             policy_id = preview.duplicate_info.get("existing_policy_id")
             if policy_id:
-                self.record_noop_match(extraction_result, int(policy_id))
+                self.record_noop_match(
+                    extraction_result,
+                    int(policy_id),
+                    commit=commit,
+                )
             return PolicyReviewSaveResult(
                 success=True,
                 message="No changes detected — the extracted document matches the current policy.",
                 duplicate_action=action,
                 updated_existing=False,
             )
-        payload = copy.deepcopy(extraction_result)
-        if original_extraction_result is not None:
-            payload["_original_extraction_result"] = copy.deepcopy(original_extraction_result)
-        payload["_duplicate_action"] = action
-        success, message = self.persistence.save_policy_from_extraction(payload)
+        success, message = self.persistence.save_policy_from_extraction(
+            payload, commit=commit
+        )
         return PolicyReviewSaveResult(
             success=bool(success),
             message=message or "",
@@ -135,7 +159,13 @@ class PolicyReviewService:
             updated_existing=bool(has_existing_policy and success and action == "update_existing"),
         )
 
-    def record_noop_match(self, extraction_result: dict[str, Any], policy_id: int) -> None:
+    def record_noop_match(
+        self,
+        extraction_result: dict[str, Any],
+        policy_id: int,
+        *,
+        commit: bool = True,
+    ) -> None:
         """Record a traceable exact re-extraction match without mutating policy data."""
         duplicate_info = self.queries.detect_duplicate_for_extraction(extraction_result)
         if (
@@ -163,13 +193,22 @@ class PolicyReviewService:
             extraction_result.get("_extraction_run_id"),
             policy_id=policy_id,
             document_id=document.id if document is not None else None,
+            commit=commit,
         )
 
-    def save_manual_policy(self, policy_payload: dict[str, Any]) -> tuple[bool, str]:
-        return self.persistence.save_manual_policy_from_payload(copy.deepcopy(policy_payload))
+    def save_manual_policy(
+        self, policy_payload: dict[str, Any], *, commit: bool = True
+    ) -> tuple[bool, str]:
+        return self.persistence.save_manual_policy_from_payload(
+            copy.deepcopy(policy_payload), commit=commit
+        )
 
-    def save_endorsement(self, payload: dict[str, Any]) -> tuple[bool, str]:
-        return self.persistence.save_endorsement_from_extraction(copy.deepcopy(payload))
+    def save_endorsement(
+        self, payload: dict[str, Any], *, commit: bool = True
+    ) -> tuple[bool, str]:
+        return self.persistence.save_endorsement_from_extraction(
+            copy.deepcopy(payload), commit=commit
+        )
 
     def search_policies(
         self,
@@ -188,11 +227,14 @@ class PolicyReviewService:
         extraction_result: dict[str, Any],
         related_policy_id: int,
         relationship_type: str,
+        *,
+        commit: bool = True,
     ) -> tuple[bool, str]:
         return self.persistence.save_with_relationship(
             copy.deepcopy(extraction_result),
             related_policy_id,
             relationship_type,
+            commit=commit,
         )
 
     def completeness_score(self, policy_data, document_type) -> int:

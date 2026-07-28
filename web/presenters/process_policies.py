@@ -739,15 +739,13 @@ def present_process_policies_review(
     if review.customer_match is not None:
         match = review.customer_match
         if match.denied:
-            status_label = "Create new customer"
+            status_label = "Needs customer assignment"
         elif match.confirmed_customer_id is not None:
-            status_label = f"Confirmed: {match.customer_name}"
-        elif match.confidence == "confirmed":
-            status_label = f"Auto-linked: {match.customer_name}"
-        elif match.confidence == "suggested":
-            status_label = f"Suggested: {match.customer_name}"
+            status_label = f"Servicing customer confirmed: {match.customer_name}"
+        elif match.customer_id is not None:
+            status_label = f"Suggested servicing customer: {match.customer_name}"
         else:
-            status_label = "No match — a new customer will be created"
+            status_label = "No customer match — needs assignment"
         customer_view = ProcessPoliciesReviewCustomerMatchView(
             confidence=match.confidence,
             customer_id=match.customer_id,

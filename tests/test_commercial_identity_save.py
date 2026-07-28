@@ -1,7 +1,7 @@
 import core.history_model  # noqa: F401 - registers PolicyHistory for SQLAlchemy mappers
 
 from core.customer_resolver import CustomerResolver
-from core.database import Customer, Policy
+from core.database import Account, AccountPartyRole, Customer, Party, Policy
 from core.services import PolicyService
 
 
@@ -24,20 +24,27 @@ def _commercial_extraction(policy_number: str, insured_name: str, business_name:
     }
 
 
-def test_commercial_organization_save_links_customer_without_real_name_flag(mock_db_session):
+def test_commercial_organization_save_creates_unassigned_named_insured_account(mock_db_session):
     svc = PolicyService(mock_db_session)
     payload = _commercial_extraction("ORG-1001", "2U EXPRESS INC", "2U EXPRESS INC")
 
     success, message = svc.save_policy_from_extraction(payload)
 
     assert success is True, message
-    customer = mock_db_session.query(Customer).one()
     saved_policy = mock_db_session.query(Policy).filter_by(policy_number="ORG-1001").one()
+    account = mock_db_session.get(Account, saved_policy.account_id)
+    party = mock_db_session.query(Party).filter_by(legal_name="2U EXPRESS INC").one()
 
-    assert customer.full_name == "2U EXPRESS INC"
-    assert customer.needs_real_name_entry is False
-    assert saved_policy.customer_id == customer.id
-    assert any(entity.entity_type == "organization" for entity in customer.entities)
+    assert saved_policy.customer_id is None
+    assert account is not None
+    assert account.display_name == "2U EXPRESS INC"
+    assert party.party_type == "organization"
+    assert mock_db_session.query(AccountPartyRole).filter_by(
+        account_id=account.id,
+        party_id=party.id,
+        role_code="named_insured",
+    ).one()
+    assert mock_db_session.query(Customer).count() == 0
 
 
 def test_save_without_insured_name_is_blocked(mock_db_session):

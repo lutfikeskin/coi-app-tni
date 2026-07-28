@@ -676,6 +676,7 @@ class ExtractionJobService:
         confirm_customer_id: int | None = None,
         deny_customer_match: bool = False,
         commercial_owner_name: str = "",
+        create_customer_name: str = "",
         related_policy_id: int | None = None,
         relationship_type: str | None = None,
     ) -> ReviewDispositionResult:
@@ -742,6 +743,23 @@ class ExtractionJobService:
                 confirm_id = None
         deny = deny_customer_match or bool(match_meta.get("deny_customer_match"))
         owner = (commercial_owner_name or str(match_meta.get("commercial_owner_name") or "")).strip()
+        create_name = (create_customer_name or str(match_meta.get("create_customer_name") or "")).strip()
+        if create_name:
+            name_parts = create_name.split()
+            if len(name_parts) < 2:
+                raise ApplicationValidationError(
+                    "New servicing customer requires first and last name.",
+                    field_errors=(
+                        FieldError("new_customer_first_name", "First name and last name are required."),
+                        FieldError("new_customer_last_name", "First name and last name are required."),
+                    ),
+                )
+            create_name = " ".join(name_parts)
+        selected_customer_actions = sum((confirm_id is not None, deny, bool(create_name)))
+        if selected_customer_actions > 1:
+            raise ApplicationValidationError(
+                "Choose one customer action: existing customer, new servicing customer, or save without customer."
+            )
         if confirm_id is not None:
             reviewed["_review_confirm_customer_id"] = int(confirm_id)
         if deny:
@@ -749,6 +767,8 @@ class ExtractionJobService:
             reviewed["_review_deny_customer_match"] = True
         if owner:
             reviewed["_review_commercial_owner_name"] = owner
+        if create_name:
+            reviewed["_review_create_customer_name"] = create_name
 
         review = PolicyReviewService(self.session, actor=self.actor)
         preview = review.preview(reviewed)
@@ -758,6 +778,7 @@ class ExtractionJobService:
                 reviewed,
                 int(related_policy_id),
                 str(relationship_type),
+                commit=False,
             )
             if not success:
                 raise ApplicationValidationError(message or "Related policy save failed.")
@@ -822,6 +843,7 @@ class ExtractionJobService:
             original_extraction_result=original,
             has_existing_policy=preview.has_existing_policy,
             duplicate_action=action,
+            commit=False,
         )
         if not result.success:
             raise ApplicationValidationError(
@@ -835,9 +857,12 @@ class ExtractionJobService:
             and preview.diff_preview is not None
             and not preview.diff_preview.get("is_changed")
             and (action or "update_existing") == "update_existing"
+            and "customer assignment" not in (result.message or "").casefold()
         ):
             disposition = "noop_acknowledged"
 
+        if disposition == "noop_acknowledged":
+            self._after_noop_match_recorded(job, reviewed)
         policy_id = self._resolve_policy_id_after_save(
             job,
             reviewed,
@@ -864,6 +889,10 @@ class ExtractionJobService:
             created=True,
             success=True,
         )
+
+    def _after_noop_match_recorded(self, job: Job, reviewed: Mapping[str, object]) -> None:
+        """Failure-injection seam; caller UnitOfWork owns no-op persistence."""
+        return None
 
     def skip_review_for_job(
         self,

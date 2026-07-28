@@ -130,6 +130,126 @@ class IdentityService:
             match_reason=f"Created {account_type} account for {display_name}",
         )
 
+    def sync_commercial_named_insured(
+        self,
+        policy: Policy,
+        extraction_result: dict,
+        *,
+        customer: Customer | None,
+    ) -> AccountResolution:
+        """Link commercial policy to its named-insured account, not Customer account."""
+        policy_block = extraction_result.get("policy") or {}
+        named_insured = (
+            policy.insured_name
+            or policy.business_name
+            or policy_block.get("insured_name")
+            or policy_block.get("business_name")
+            or ""
+        ).strip()
+        if not named_insured:
+            raise ApplicationValidationError("Commercial policy requires a named insured.")
+
+        # An account ID already linked to this policy is durable policy context.
+        # A matching name on another policy is only a candidate and must never
+        # select an account without an explicit operator choice.
+        account = self.session.get(Account, policy.account_id) if policy.account_id else None
+        role = None
+        if account is not None:
+            role = (
+                self.session.query(AccountPartyRole)
+                .filter_by(
+                    account_id=account.id,
+                    role_code="named_insured",
+                    ended_at=None,
+                )
+                .first()
+            )
+        if account is not None and role is None and account.status != "active":
+            raise ApplicationValidationError(
+                "The linked commercial account is inactive and needs remediation before saving."
+            )
+        if role is None:
+            named_party = Party(
+                tenant_id=DEFAULT_TENANT_ID,
+                party_type="organization",
+                legal_name=named_insured,
+                display_name=named_insured,
+                status="active",
+            )
+            self.session.add(named_party)
+            self.session.flush()
+            if account is None:
+                account = Account(
+                    tenant_id=DEFAULT_TENANT_ID,
+                    account_type="commercial",
+                    display_name=named_insured,
+                    status="active",
+                )
+                self.session.add(account)
+                self.session.flush()
+            self.session.add(
+                AccountPartyRole(
+                    tenant_id=DEFAULT_TENANT_ID,
+                    account_id=account.id,
+                    party_id=named_party.id,
+                    role_code="named_insured",
+                    is_primary=True,
+                )
+            )
+            self.session.flush()
+        else:
+            named_party = role.party
+
+        policy.account_id = account.id
+        if customer is not None:
+            contact_party = self._ensure_customer_person_party(customer)
+            contact_role = (
+                self.session.query(AccountPartyRole)
+                .filter_by(
+                    account_id=account.id,
+                    party_id=contact_party.id,
+                    role_code="servicing_contact",
+                    ended_at=None,
+                )
+                .first()
+            )
+            if contact_role is None:
+                self.session.add(
+                    AccountPartyRole(
+                        tenant_id=DEFAULT_TENANT_ID,
+                        account_id=account.id,
+                        party_id=contact_party.id,
+                        role_code="servicing_contact",
+                        is_primary=False,
+                    )
+                )
+        return AccountResolution(
+            account_id=account.id,
+            party_id=named_party.id,
+            customer_id=customer.id if customer else None,
+            confidence="confirmed" if customer else "unassigned",
+            match_reason="Commercial named insured account linked",
+        )
+
+    def _ensure_customer_person_party(self, customer: Customer) -> Party:
+        party = self.session.get(Party, customer.party_id) if customer.party_id else None
+        if party is not None and party.party_type == "person":
+            return party
+        display_name = (customer.full_name or "").strip()
+        if not display_name:
+            raise ApplicationValidationError("Servicing contact requires a personal name.")
+        party = Party(
+            tenant_id=DEFAULT_TENANT_ID,
+            party_type="person",
+            legal_name=display_name,
+            display_name=display_name,
+            status="active",
+        )
+        self.session.add(party)
+        self.session.flush()
+        customer.party_id = party.id
+        return party
+
     def add_party_alias(
         self,
         party_id: int,
