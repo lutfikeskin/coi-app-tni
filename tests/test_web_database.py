@@ -461,7 +461,7 @@ def test_htmx_request_returns_only_matching_results_fragment(monkeypatch, tmp_pa
     assert '<section id="policy-results"' in fragment.text
     assert "/static/vendor/htmx/htmx-2.0.9.min.js" in full.text
     assert 'name="htmx-config" content=\'{"includeIndicatorStyles": false}\'' in full.text
-    assert 'rel="icon" href="http://testserver/static/favicon.svg"' in full.text
+    assert 'rel="icon" href="http://testserver/static/brand/logo.png"' in full.text
     assert "/static/js/app.js" in full.text
     assert 'hx-trigger="submit, input changed delay:350ms' in full.text
     assert "<html" not in fragment.text
