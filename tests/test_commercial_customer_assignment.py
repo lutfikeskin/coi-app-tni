@@ -2,8 +2,11 @@ import core.history_model  # noqa: F401
 
 from datetime import datetime
 
+import pytest
+
 from core.application.identity_service import IdentityService
-from core.database import AccountPartyRole, Customer, Party, Policy
+from core.application.policy_persistence import PolicyPersistenceService
+from core.database import AccountAssignmentDecision, AccountPartyRole, Customer, Party, Policy
 from core.services import PolicyService
 
 
@@ -44,6 +47,96 @@ def test_exact_duplicate_can_apply_confirmed_customer_without_history(mock_db_se
     policy = mock_db_session.query(Policy).filter_by(policy_number="ASSIGN-EXACT-1").one()
     assert policy.customer_id == customer.id
     assert policy.history == history_before
+
+
+def test_explicit_queue_assignment_uses_ids_and_records_decision(mock_db_session):
+    service = PolicyService(mock_db_session)
+    assert service.save_policy_from_extraction(_commercial_payload("QUEUE-ASSIGN-1"))[0] is True
+    policy = mock_db_session.query(Policy).filter_by(policy_number="QUEUE-ASSIGN-1").one()
+    person = Party(tenant_id=1, party_type="person", legal_name="Ari Galli", display_name="Ari Galli", status="active")
+    customer = Customer(full_name="Ari Galli", party=person)
+    mock_db_session.add(customer)
+    mock_db_session.commit()
+
+    decision = PolicyPersistenceService(mock_db_session).resolve_customer_assignment(
+        policy_id=policy.id,
+        customer_id=customer.id,
+        account_id=None,
+        expected_version=policy.version,
+        idempotency_key="queue-assignment-1",
+        tenant_id=1,
+    )
+    mock_db_session.commit()
+
+    assert decision.customer_id == customer.id
+    assert decision.account_id == policy.account_id
+    assert mock_db_session.get(Policy, policy.id).customer_id == customer.id
+    assert mock_db_session.query(AccountPartyRole).filter_by(
+        account_id=policy.account_id,
+        party_id=customer.party_id,
+        role_code="servicing_contact",
+        ended_at=None,
+    ).count() == 1
+
+    # Replay checks idempotency before stale policy version validation.
+    replay = PolicyPersistenceService(mock_db_session).resolve_customer_assignment(
+        policy_id=policy.id,
+        customer_id=customer.id,
+        account_id=policy.account_id,
+        expected_version=policy.version - 1,
+        idempotency_key="queue-assignment-1",
+        tenant_id=1,
+    )
+    assert replay.id == decision.id
+
+    with pytest.raises(ValueError, match="Idempotency key"):
+        PolicyPersistenceService(mock_db_session).resolve_customer_assignment(
+            policy_id=policy.id,
+            customer_id=None,
+            account_id=policy.account_id,
+            expected_version=policy.version,
+            idempotency_key="queue-assignment-1",
+            tenant_id=1,
+        )
+    with pytest.raises(Exception, match="changed after"):
+        PolicyPersistenceService(mock_db_session).resolve_customer_assignment(
+            policy_id=policy.id,
+            customer_id=customer.id,
+            account_id=policy.account_id,
+            expected_version=policy.version - 1,
+            idempotency_key="queue-assignment-different-key",
+            tenant_id=1,
+        )
+
+
+def test_assignment_failure_rolls_back_decision_role_and_policy(mock_db_session, monkeypatch):
+    service = PolicyService(mock_db_session)
+    assert service.save_policy_from_extraction(_commercial_payload("ROLLBACK-ASSIGN-1"))[0] is True
+    policy = mock_db_session.query(Policy).filter_by(policy_number="ROLLBACK-ASSIGN-1").one()
+    original_version = policy.version
+    person = Party(tenant_id=1, party_type="person", legal_name="Ari Galli", display_name="Ari Galli", status="active")
+    customer = Customer(full_name="Ari Galli", party=person)
+    mock_db_session.add(customer)
+    mock_db_session.commit()
+
+    persistence = PolicyPersistenceService(mock_db_session)
+    monkeypatch.setattr(persistence, "_record_policy_event", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("injected audit failure")))
+    with pytest.raises(RuntimeError, match="injected audit failure"):
+        persistence.resolve_customer_assignment(
+            policy_id=policy.id, customer_id=customer.id, account_id=policy.account_id,
+            expected_version=original_version, idempotency_key="rollback-assignment-1", tenant_id=1,
+        )
+    mock_db_session.rollback()
+    mock_db_session.expire_all()
+
+    restored = mock_db_session.get(Policy, policy.id)
+    assert restored.customer_id is None
+    assert restored.version == original_version
+    assert mock_db_session.query(AccountAssignmentDecision).filter_by(policy_id=policy.id).count() == 0
+    assert mock_db_session.query(AccountPartyRole).filter_by(
+        account_id=policy.account_id, party_id=customer.party_id,
+        role_code="servicing_contact", ended_at=None,
+    ).count() == 0
 
 
 def test_same_named_commercial_policies_create_separate_accounts(mock_db_session):
@@ -89,6 +182,23 @@ def test_missing_named_insured_role_repairs_within_existing_policy_account(mock_
     assert mock_db_session.query(AccountPartyRole).filter_by(
         account_id=original_account_id, role_code="named_insured", ended_at=None
     ).count() == 1
+
+
+def test_assignment_rejects_untrusted_or_mismatched_tenant(mock_db_session):
+    service = PolicyService(mock_db_session)
+    assert service.save_policy_from_extraction(_commercial_payload("TENANT-ASSIGN-1"))[0] is True
+    policy = mock_db_session.query(Policy).filter_by(policy_number="TENANT-ASSIGN-1").one()
+
+    with pytest.raises(ValueError, match="trusted tenant"):
+        PolicyPersistenceService(mock_db_session).resolve_customer_assignment(
+            policy_id=policy.id, customer_id=None, account_id=policy.account_id,
+            expected_version=policy.version, idempotency_key="tenant-none", tenant_id=None,
+        )
+    with pytest.raises(ValueError, match="outside the active tenant"):
+        PolicyPersistenceService(mock_db_session).resolve_customer_assignment(
+            policy_id=policy.id, customer_id=None, account_id=policy.account_id,
+            expected_version=policy.version, idempotency_key="tenant-wrong", tenant_id=2,
+        )
 
 
 def test_same_named_people_can_be_stored(mock_db_session):

@@ -411,6 +411,7 @@ class Account(Base):
 
     roles = relationship("AccountPartyRole", back_populates="account", cascade="all, delete-orphan")
     policies = relationship("Policy", back_populates="account", foreign_keys="Policy.account_id")
+    assignment_decisions = relationship("AccountAssignmentDecision", back_populates="account")
 
 
 class AccountPartyRole(Base):
@@ -439,6 +440,37 @@ class AccountPartyRole(Base):
 
     account = relationship("Account", back_populates="roles")
     party = relationship("Party", back_populates="roles")
+
+
+class AccountAssignmentDecision(Base):
+    """Operator-confirmed servicing-customer/account resolution for a policy."""
+
+    __tablename__ = "account_assignment_decisions"
+    __table_args__ = (
+        Index("uq_assignment_decision_tenant_idempotency", "tenant_id", "idempotency_key", unique=True),
+        Index("ix_assignment_decisions_policy", "policy_id"),
+        Index("ix_assignment_decisions_account", "account_id"),
+        Index("ix_assignment_decisions_customer", "customer_id"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1)
+    policy_id = Column(Integer, ForeignKey("policies.id"), nullable=False)
+    account_id = Column(Integer, ForeignKey("accounts.id"), nullable=True)
+    customer_id = Column(Integer, ForeignKey("customers.id"), nullable=True)
+    action = Column(String, nullable=False)
+    evidence_categories = Column(JSON, nullable=False, default=list)
+    actor_id = Column(Integer, nullable=True)
+    correlation_id = Column(String, nullable=True)
+    idempotency_key = Column(String, nullable=False)
+    request_fingerprint = Column(String(64), nullable=False)
+    supersedes_id = Column(Integer, ForeignKey("account_assignment_decisions.id"), nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    account = relationship("Account", back_populates="assignment_decisions")
+    policy = relationship("Policy", foreign_keys=[policy_id])
+    customer = relationship("Customer", foreign_keys=[customer_id])
+    supersedes = relationship("AccountAssignmentDecision", remote_side=[id])
 
 
 class PolicyMaster(Base):

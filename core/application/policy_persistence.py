@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime
+import hashlib
+import json
 from typing import cast
 
 import pandas as pd
+from sqlalchemy import update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -48,6 +52,8 @@ from core.customer_resolver import CustomerResolver
 from core.database import (
     AdditionalInterest,
     Account,
+    AccountAssignmentDecision,
+    AccountPartyRole,
     COIEmailOperation,
     Customer,
     Document,
@@ -57,6 +63,7 @@ from core.database import (
     Policy,
     PolicyEndorsement,
     PolicyRelationship,
+    PolicyMaster,
 )
 from core.history_service import HistoryService
 from core.insured_entity import is_organization_name
@@ -117,6 +124,144 @@ class PolicyPersistenceService:
             event_name,
             **kwargs,
         )
+
+    def _assignment_tenant_id(self, policy: Policy, tenant_id: int | None) -> int:
+        """Require trusted caller tenant and reject inconsistent persisted context."""
+        if tenant_id is None or int(tenant_id) < 1:
+            raise ValueError("Assignment requires trusted tenant context.")
+        resolved = int(tenant_id)
+        if policy.policy_master is not None and int(policy.policy_master.tenant_id) != resolved:
+            raise ValueError("Policy is outside the active tenant.")
+        if policy.account_id is not None:
+            account = self.session.get(Account, policy.account_id)
+            if account is not None and int(account.tenant_id) != resolved:
+                raise ValueError("Policy is outside the active tenant.")
+        return resolved
+
+    @staticmethod
+    def _assignment_fingerprint(*, policy_id: int, customer_id: int | None, account_id: int | None, actor_id: int | None) -> str:
+        payload = {"policy_id": policy_id, "customer_id": customer_id, "account_id": account_id, "actor_id": actor_id, "command": "explicit_assignment"}
+        return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+    def resolve_customer_assignment(
+        self,
+        *,
+        policy_id: int,
+        customer_id: int | None,
+        account_id: int | None,
+        expected_version: int,
+        idempotency_key: str,
+        tenant_id: int | None,
+        correlation_id: str | None = None,
+    ) -> AccountAssignmentDecision:
+        """Apply an explicit operator assignment; names never select identity."""
+        if not idempotency_key:
+            raise ValueError("An idempotency key is required.")
+        policy = self.session.get(Policy, policy_id)
+        if policy is None:
+            raise ValueError("Policy not found.")
+        tenant_id = self._assignment_tenant_id(policy, tenant_id)
+        # Retaining the current account is semantically identical to selecting it.
+        resolved_account_id = account_id if account_id is not None else policy.account_id
+        actor_id = getattr(self.actor, "user_id", None)
+        fingerprint = self._assignment_fingerprint(
+            policy_id=policy.id,
+            customer_id=customer_id,
+            account_id=resolved_account_id,
+            actor_id=actor_id,
+        )
+        existing = self.session.query(AccountAssignmentDecision).filter_by(
+            tenant_id=tenant_id, idempotency_key=idempotency_key
+        ).one_or_none()
+        if existing is not None:
+            if existing.request_fingerprint != fingerprint:
+                raise ValueError("Idempotency key was already used for a different assignment.")
+            return existing
+        if int(policy.version) != int(expected_version):
+            raise StaleVersionError("This policy changed after you opened it. Reload and try again.")
+        customer = self.session.get(Customer, customer_id) if customer_id is not None else None
+        # Customer-only assignment retains and validates the policy's existing
+        # commercial account; it must not bypass named-insured/role checks.
+        account = self.session.get(Account, resolved_account_id) if resolved_account_id is not None else None
+        if customer_id is not None and (
+            customer is None or customer.party is None or customer.party.party_type != "person"
+            or customer.party.status != "active" or int(customer.party.tenant_id) != tenant_id
+        ):
+            raise ValueError("Selected servicing customer must be an active person in this tenant.")
+        if resolved_account_id is not None:
+            active_named_insured = self.session.query(AccountPartyRole).join(Party).filter(
+                AccountPartyRole.account_id == resolved_account_id,
+                AccountPartyRole.tenant_id == tenant_id,
+                AccountPartyRole.role_code == "named_insured",
+                AccountPartyRole.ended_at.is_(None),
+                Party.party_type == "organization",
+                Party.status == "active",
+                Party.tenant_id == tenant_id,
+            ).first()
+            if (
+                account is None or account.status != "active" or account.account_type != "commercial"
+                or int(account.tenant_id) != tenant_id
+                or active_named_insured is None or int(active_named_insured.party.tenant_id) != tenant_id
+            ):
+                raise ValueError("Selected commercial account is not active named-insured account.")
+        if policy.policy_master_id is not None and resolved_account_id is not None:
+            master_account_id = policy.policy_master.account_id if policy.policy_master else None
+            if master_account_id is not None and master_account_id != resolved_account_id:
+                raise ValueError("Selected account conflicts with policy master.")
+        prior = self.session.query(AccountAssignmentDecision).filter_by(policy_id=policy.id).order_by(AccountAssignmentDecision.id.desc()).first()
+        decision = AccountAssignmentDecision(
+            tenant_id=tenant_id,
+            policy_id=policy.id,
+            account_id=resolved_account_id,
+            customer_id=customer_id,
+            action="explicit_assignment",
+            evidence_categories=["operator_selected_ids"],
+            actor_id=actor_id,
+            correlation_id=correlation_id,
+            idempotency_key=idempotency_key,
+            request_fingerprint=fingerprint,
+            supersedes_id=prior.id if prior else None,
+        )
+        # Keep idempotency claim in caller transaction. A savepoint can commit a
+        # SQLite outer transaction when no explicit UoW transaction exists.
+        self.session.add(decision)
+        if customer is not None and account is not None:
+            contact_role = self.session.query(AccountPartyRole).filter_by(
+                tenant_id=tenant_id, account_id=account.id, party_id=customer.party_id,
+                role_code="servicing_contact", ended_at=None,
+            ).one_or_none()
+            if contact_role is None:
+                contact_role = AccountPartyRole(
+                    tenant_id=tenant_id, account_id=account.id, party_id=customer.party_id,
+                    role_code="servicing_contact",
+                )
+                self.session.add(contact_role)
+        if policy.policy_master_id is not None and policy.policy_master.account_id is None and resolved_account_id is not None:
+            claimed = self.session.execute(
+                update(PolicyMaster)
+                .where(PolicyMaster.id == policy.policy_master_id)
+                .where(PolicyMaster.account_id.is_(None))
+                .values(account_id=resolved_account_id)
+            ).rowcount
+            if not claimed:
+                self.session.refresh(policy.policy_master)
+                if policy.policy_master.account_id != resolved_account_id:
+                    raise ValueError("Selected account conflicts with policy master.")
+        policy.customer_id = customer_id
+        if account_id is not None:
+            policy.account_id = resolved_account_id
+        policy.version += 1
+        try:
+            self.session.flush()
+        except StaleDataError as exc:
+            raise StaleVersionError("This policy changed after you opened it. Reload and try again.") from exc
+        self._record_policy_event(
+            "policy_customer_assignment_resolved", policy=policy,
+            correlation_id=correlation_id,
+            metadata={"decision_id": decision.id, "customer_id": customer_id, "account_id": resolved_account_id},
+            commit=False,
+        )
+        return decision
 
     def create_policy_from_dict(self, data: dict) -> Policy:
         return create_policy_from_dict(data)

@@ -21,6 +21,7 @@ This scope intentionally excludes external trusted identifiers and automatic nam
 - [~] Added typed route/job/persistence create-person flow (required first/last name), explicit existing-person confirmation, business-customer rejection, and final save-without-Customer behavior. Existing-company picker and explicit create-separate-account action remain.
 - [x] (2026-07-28) Milestone 1 verification passed: 81 focused identity/web/migration tests, then 993 deterministic tests with 8 skipped. FastAPI review remains one Unit of Work; direct/Streamlit saves retain durable default commits.
 - [~] Added read-only Needs customer assignment count/reminder and Database tab for policies whose `customer_id` is null; focused Database tests passed 43 and deterministic suite passed 996 with 8 skipped. Diagnostic-only legacy reconciliation remains.
+- [~] Started uncommitted durable assignment-decision foundation (`AccountAssignmentDecision` and `resolve_customer_assignment`), but it has unresolved idempotency replay/race, tenant/role-graph, master-consistency, migration-index, and UoW-atomicity blockers. Do not commit or wire UI until `docs/handoffs/document_identity_account_assignment_handoff_2026-07-28.md` requirements are complete.
 - [ ] Add Chromium assignment workflows and PostgreSQL migration/concurrency rehearsal; PostgreSQL tests remain skipped without `DATABASE_URL`.
 
 ## Surprises & Discoveries

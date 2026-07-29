@@ -8,6 +8,20 @@ from alembic.operations import Operations
 from sqlalchemy import create_engine, inspect, text
 
 
+def _assignment_migration():
+    migration_path = (
+        Path(__file__).parents[1]
+        / "alembic"
+        / "versions"
+        / "m9n0o1p2q3r4_add_account_assignment_decisions.py"
+    )
+    spec = spec_from_file_location("assignment_decision_migration", migration_path)
+    assert spec is not None and spec.loader is not None
+    migration = module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    return migration
+
+
 def _migration():
     migration_path = (
         Path(__file__).parents[1]
@@ -38,6 +52,26 @@ def _create_schema(connection):
             object_type TEXT, object_id TEXT, metadata_json JSON
         )
     """))
+
+
+def test_assignment_decision_migration_indexes_match_orm(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'assignment.db'}")
+    migration = _assignment_migration()
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE policies (id INTEGER PRIMARY KEY)"))
+        connection.execute(text("CREATE TABLE accounts (id INTEGER PRIMARY KEY)"))
+        connection.execute(text("CREATE TABLE customers (id INTEGER PRIMARY KEY)"))
+        migration.op = Operations(MigrationContext.configure(connection))
+        migration.upgrade()
+        indexes = {item["name"] for item in inspect(connection).get_indexes("account_assignment_decisions")}
+        assert indexes == {
+            "ix_assignment_decisions_account",
+            "ix_assignment_decisions_customer",
+            "ix_assignment_decisions_policy",
+            "uq_assignment_decision_tenant_idempotency",
+        }
+        migration.downgrade()
+        assert not inspect(connection).has_table("account_assignment_decisions")
 
 
 def test_active_role_migration_remediates_duplicates_and_downgrades(tmp_path):
