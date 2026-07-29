@@ -3,5 +3,8 @@ builder = "DOCKERFILE"
 dockerfilePath = "Dockerfile"
 
 [deploy]
+startCommand = "celery -A worker.celery_app worker --loglevel=INFO --concurrency=1 --max-tasks-per-child=1"
+
+[deploy]
 restartPolicyType = "ON_FAILURE"
 restartPolicyMaxRetries = 5
