@@ -101,6 +101,9 @@ class CustomerAssignmentView:
     account_query: str
     selected_customer_id: str
     selected_account_id: str
+    create_first_name: str = ""
+    create_last_name: str = ""
+    create_separate_account: bool = False
     message: str | None = None
     message_tone: str = "danger"
     errors: dict[str, str] | None = None
@@ -479,6 +482,9 @@ def present_customer_assignment(
     account_query: str = "",
     selected_customer_id: str = "",
     selected_account_id: str = "",
+    create_first_name: str = "",
+    create_last_name: str = "",
+    create_separate_account: bool = False,
     message: str | None = None,
     message_tone: str = "danger",
     errors: dict[str, str] | None = None,
@@ -517,6 +523,9 @@ def present_customer_assignment(
         selected_account_id=selected_account_id or (
             str(context.account_id) if context.account_id is not None else ""
         ),
+        create_first_name=create_first_name,
+        create_last_name=create_last_name,
+        create_separate_account=create_separate_account,
         message=message,
         message_tone=message_tone,
         errors=errors or {},

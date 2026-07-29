@@ -139,9 +139,95 @@ class PolicyPersistenceService:
         return resolved
 
     @staticmethod
-    def _assignment_fingerprint(*, policy_id: int, customer_id: int | None, account_id: int | None, actor_id: int | None) -> str:
-        payload = {"policy_id": policy_id, "customer_id": customer_id, "account_id": account_id, "actor_id": actor_id, "command": "explicit_assignment"}
+    def _assignment_fingerprint(
+        *,
+        policy_id: int,
+        customer_id: int | None,
+        account_id: int | None,
+        actor_id: int | None,
+        action: str,
+        create_first_name: str = "",
+        create_last_name: str = "",
+        create_separate_account: bool = False,
+    ) -> str:
+        payload = {
+            "policy_id": policy_id,
+            "customer_id": customer_id,
+            "account_id": account_id,
+            "actor_id": actor_id,
+            "command": action,
+            "create_first_name": create_first_name,
+            "create_last_name": create_last_name,
+            "create_separate_account": bool(create_separate_account),
+        }
         return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+    def _create_assignment_person(
+        self,
+        *,
+        tenant_id: int,
+        first_name: str,
+        last_name: str,
+    ) -> Customer:
+        first = first_name.strip()
+        last = last_name.strip()
+        if not first or not last:
+            raise ValueError("New servicing customer requires first and last name.")
+        full_name = f"{first} {last}"
+        if is_organization_name(full_name):
+            raise ValueError("New servicing customer must be a person/contact, not a business name.")
+        customer = Customer(full_name=full_name)
+        self.session.add(customer)
+        self.session.flush()
+        party = Party(
+            tenant_id=tenant_id,
+            party_type="person",
+            legal_name=full_name,
+            display_name=full_name,
+            status="active",
+        )
+        self.session.add(party)
+        self.session.flush()
+        customer.party_id = party.id
+        return customer
+
+    def _create_separate_commercial_account(
+        self,
+        *,
+        tenant_id: int,
+        policy: Policy,
+    ) -> Account:
+        named_insured = (policy.insured_name or policy.business_name or "").strip()
+        if not named_insured:
+            raise ValueError("Creating a separate account requires named insured text on the policy.")
+        party = Party(
+            tenant_id=tenant_id,
+            party_type="organization",
+            legal_name=named_insured,
+            display_name=named_insured,
+            status="active",
+        )
+        self.session.add(party)
+        self.session.flush()
+        account = Account(
+            tenant_id=tenant_id,
+            account_type="commercial",
+            display_name=named_insured,
+            status="active",
+        )
+        self.session.add(account)
+        self.session.flush()
+        self.session.add(
+            AccountPartyRole(
+                tenant_id=tenant_id,
+                account_id=account.id,
+                party_id=party.id,
+                role_code="named_insured",
+                is_primary=True,
+            )
+        )
+        self.session.flush()
+        return account
 
     def resolve_customer_assignment(
         self,
@@ -153,22 +239,52 @@ class PolicyPersistenceService:
         idempotency_key: str,
         tenant_id: int | None,
         correlation_id: str | None = None,
+        create_first_name: str = "",
+        create_last_name: str = "",
+        create_separate_account: bool = False,
     ) -> AccountAssignmentDecision:
         """Apply an explicit operator assignment; names never select identity."""
         if not idempotency_key:
             raise ValueError("An idempotency key is required.")
+        first_name = (create_first_name or "").strip()
+        last_name = (create_last_name or "").strip()
+        creating_person = bool(first_name or last_name)
+        if creating_person and customer_id is not None:
+            raise ValueError("Choose either an existing customer or create a new person.")
+        if create_separate_account and account_id is not None:
+            raise ValueError("Choose either an existing account or create a separate account.")
+        if creating_person and (not first_name or not last_name):
+            raise ValueError("New servicing customer requires first and last name.")
+        if not creating_person and customer_id is None and account_id is None and not create_separate_account:
+            raise ValueError("Select a servicing customer, a commercial account, or an explicit create action.")
+
         policy = self.session.get(Policy, policy_id)
         if policy is None:
             raise ValueError("Policy not found.")
         tenant_id = self._assignment_tenant_id(policy, tenant_id)
-        # Retaining the current account is semantically identical to selecting it.
-        resolved_account_id = account_id if account_id is not None else policy.account_id
         actor_id = getattr(self.actor, "user_id", None)
+        action = (
+            "create_person_and_separate_account"
+            if creating_person and create_separate_account
+            else "create_person"
+            if creating_person
+            else "create_separate_account"
+            if create_separate_account
+            else "explicit_assignment"
+        )
+        # Fingerprint uses requested inputs, not post-create IDs, so replays match.
+        fingerprint_account_id = None if create_separate_account else (
+            account_id if account_id is not None else policy.account_id
+        )
         fingerprint = self._assignment_fingerprint(
             policy_id=policy.id,
-            customer_id=customer_id,
-            account_id=resolved_account_id,
+            customer_id=None if creating_person else customer_id,
+            account_id=fingerprint_account_id,
             actor_id=actor_id,
+            action=action,
+            create_first_name=first_name.lower(),
+            create_last_name=last_name.lower(),
+            create_separate_account=create_separate_account,
         )
         existing = self.session.query(AccountAssignmentDecision).filter_by(
             tenant_id=tenant_id, idempotency_key=idempotency_key
@@ -179,9 +295,15 @@ class PolicyPersistenceService:
             return existing
         if int(policy.version) != int(expected_version):
             raise StaleVersionError("This policy changed after you opened it. Reload and try again.")
+
+        # Retaining the current account is semantically identical to selecting it
+        # unless the operator asked to create a separate commercial account.
+        resolved_account_id = (
+            None
+            if create_separate_account
+            else (account_id if account_id is not None else policy.account_id)
+        )
         customer = self.session.get(Customer, customer_id) if customer_id is not None else None
-        # Customer-only assignment retains and validates the policy's existing
-        # commercial account; it must not bypass named-insured/role checks.
         account = self.session.get(Account, resolved_account_id) if resolved_account_id is not None else None
         if customer_id is not None and (
             customer is None or customer.party is None or customer.party.party_type != "person"
@@ -204,18 +326,42 @@ class PolicyPersistenceService:
                 or active_named_insured is None or int(active_named_insured.party.tenant_id) != tenant_id
             ):
                 raise ValueError("Selected commercial account is not active named-insured account.")
-        if policy.policy_master_id is not None and resolved_account_id is not None:
+        if policy.policy_master_id is not None:
             master_account_id = policy.policy_master.account_id if policy.policy_master else None
-            if master_account_id is not None and master_account_id != resolved_account_id:
+            shared_master = (
+                self.session.query(Policy)
+                .filter(Policy.policy_master_id == policy.policy_master_id)
+                .count()
+                > 1
+            )
+            if create_separate_account and master_account_id is not None and shared_master:
+                raise ValueError(
+                    "Cannot create a separate account while other policies share this policy master."
+                )
+            if (
+                resolved_account_id is not None
+                and master_account_id is not None
+                and master_account_id != resolved_account_id
+                and not create_separate_account
+            ):
                 raise ValueError("Selected account conflicts with policy master.")
+
         prior = self.session.query(AccountAssignmentDecision).filter_by(policy_id=policy.id).order_by(AccountAssignmentDecision.id.desc()).first()
         decision = AccountAssignmentDecision(
             tenant_id=tenant_id,
             policy_id=policy.id,
             account_id=resolved_account_id,
             customer_id=customer_id,
-            action="explicit_assignment",
-            evidence_categories=["operator_selected_ids"],
+            action=action,
+            evidence_categories=(
+                ["operator_created_person", "operator_created_separate_account"]
+                if creating_person and create_separate_account
+                else ["operator_created_person"]
+                if creating_person
+                else ["operator_created_separate_account"]
+                if create_separate_account
+                else ["operator_selected_ids"]
+            ),
             actor_id=actor_id,
             correlation_id=correlation_id,
             idempotency_key=idempotency_key,
@@ -228,35 +374,61 @@ class PolicyPersistenceService:
         # that lack an explicit outer transaction.
         try:
             with self.session.begin_nested():
+                if creating_person:
+                    customer = self._create_assignment_person(
+                        tenant_id=tenant_id,
+                        first_name=first_name,
+                        last_name=last_name,
+                    )
+                    customer_id = customer.id
+                    decision.customer_id = customer_id
+                if create_separate_account:
+                    account = self._create_separate_commercial_account(
+                        tenant_id=tenant_id,
+                        policy=policy,
+                    )
+                    resolved_account_id = account.id
+                    decision.account_id = resolved_account_id
                 self.session.add(decision)
                 if customer is not None and account is not None:
+                    party_id = customer.party_id
+                    if party_id is None:
+                        raise ValueError("Selected servicing customer must be an active person in this tenant.")
                     contact_role = self.session.query(AccountPartyRole).filter_by(
-                        tenant_id=tenant_id, account_id=account.id, party_id=customer.party_id,
+                        tenant_id=tenant_id, account_id=account.id, party_id=party_id,
                         role_code="servicing_contact", ended_at=None,
                     ).one_or_none()
                     if contact_role is None:
                         contact_role = AccountPartyRole(
-                            tenant_id=tenant_id, account_id=account.id, party_id=customer.party_id,
+                            tenant_id=tenant_id, account_id=account.id, party_id=party_id,
                             role_code="servicing_contact",
                         )
                         self.session.add(contact_role)
                 if (
                     policy.policy_master_id is not None
-                    and policy.policy_master.account_id is None
                     and resolved_account_id is not None
                 ):
-                    claimed = self.session.execute(
-                        update(PolicyMaster)
-                        .where(PolicyMaster.id == policy.policy_master_id)
-                        .where(PolicyMaster.account_id.is_(None))
-                        .values(account_id=resolved_account_id)
-                    ).rowcount
-                    if not claimed:
-                        self.session.refresh(policy.policy_master)
-                        if policy.policy_master.account_id != resolved_account_id:
-                            raise ValueError("Selected account conflicts with policy master.")
-                policy.customer_id = customer_id
-                if account_id is not None:
+                    if policy.policy_master.account_id is None:
+                        claimed = self.session.execute(
+                            update(PolicyMaster)
+                            .where(PolicyMaster.id == policy.policy_master_id)
+                            .where(PolicyMaster.account_id.is_(None))
+                            .values(account_id=resolved_account_id)
+                        ).rowcount
+                        if not claimed:
+                            self.session.refresh(policy.policy_master)
+                            if policy.policy_master.account_id != resolved_account_id:
+                                raise ValueError("Selected account conflicts with policy master.")
+                    elif create_separate_account:
+                        # Explicit single-policy remastering: replace the master's account.
+                        self.session.execute(
+                            update(PolicyMaster)
+                            .where(PolicyMaster.id == policy.policy_master_id)
+                            .values(account_id=resolved_account_id)
+                        )
+                if customer_id is not None or creating_person:
+                    policy.customer_id = customer_id
+                if account_id is not None or create_separate_account:
                     policy.account_id = resolved_account_id
                 policy.version += 1
                 self.session.flush()

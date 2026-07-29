@@ -249,6 +249,9 @@ def needs_customer_assignment_resolve(
     account_id: str = Form(""),
     customer_q: str = Form(""),
     account_q: str = Form(""),
+    new_customer_first_name: str = Form(""),
+    new_customer_last_name: str = Form(""),
+    create_separate_account: str = Form(""),
     back: str = Form("/database/needs-customer-assignment"),
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
@@ -267,12 +270,28 @@ def needs_customer_assignment_resolve(
         key = str(uuid4())
     selected_customer_id, customer_error = _parse_optional_id(customer_id, field="customer")
     selected_account_id, account_error = _parse_optional_id(account_id, field="account")
+    first_name = new_customer_first_name.strip()
+    last_name = new_customer_last_name.strip()
+    creating_person = bool(first_name or last_name)
+    create_separate = create_separate_account.strip().lower() in {"1", "true", "on", "yes"}
     if customer_error:
         errors["customer_id"] = customer_error
     if account_error:
         errors["account_id"] = account_error
-    if selected_customer_id is None:
-        errors["customer_id"] = "Select a servicing customer before resolving this policy."
+    if creating_person and selected_customer_id is not None:
+        errors["customer_id"] = "Choose either an existing customer or create a new person."
+    if create_separate and selected_account_id is not None:
+        errors["account_id"] = "Choose either an existing account or create a separate account."
+    if creating_person and (not first_name or not last_name):
+        errors["new_customer_first_name"] = "First name and last name are required."
+        errors["new_customer_last_name"] = "First name and last name are required."
+    if (
+        not creating_person
+        and selected_customer_id is None
+        and selected_account_id is None
+        and not create_separate
+    ):
+        errors["customer_id"] = "Select a servicing customer, a commercial account, or an explicit create action."
 
     tenant_id = context.tenant_id
     if tenant_id is None or int(tenant_id) < 1:
@@ -282,7 +301,7 @@ def needs_customer_assignment_resolve(
         with request.app.state.runtime.unit_of_work() as uow:
             portfolio = request.app.state.runtime.portfolio(uow.session, actor=context.actor)
             assignment_context = portfolio.get_customer_assignment_context(
-                policy_id, tenant_id=int(tenant_id)
+                policy_id, tenant_id=int(tenant_id) if tenant_id is not None else 0
             )
             if assignment_context is None:
                 raise ResourceNotFoundError(
@@ -314,6 +333,9 @@ def needs_customer_assignment_resolve(
             account_query=account_q.strip(),
             selected_customer_id=str(selected_customer_id or ""),
             selected_account_id=str(selected_account_id or ""),
+            create_first_name=first_name,
+            create_last_name=last_name,
+            create_separate_account=create_separate,
             message=message,
             errors=errors,
         )
@@ -335,6 +357,9 @@ def needs_customer_assignment_resolve(
                 idempotency_key=key,
                 tenant_id=int(tenant_id),
                 correlation_id=context.correlation_id,
+                create_first_name=first_name,
+                create_last_name=last_name,
+                create_separate_account=create_separate,
             )
             uow.commit()
     except ResourceNotFoundError:
@@ -347,11 +372,15 @@ def needs_customer_assignment_resolve(
         )
     except ValueError as exc:
         message = str(exc)
+        lowered = message.lower()
         if "Idempotency" in message:
             errors["idempotency_key"] = message
-        elif "customer" in message.lower():
+        elif "first and last" in lowered or "person/contact" in lowered:
+            errors["new_customer_first_name"] = message
+            errors["new_customer_last_name"] = message
+        elif "customer" in lowered:
             errors["customer_id"] = message
-        elif "account" in message.lower() or "master" in message.lower():
+        elif "account" in lowered or "master" in lowered:
             errors["account_id"] = message
         else:
             errors["form"] = message

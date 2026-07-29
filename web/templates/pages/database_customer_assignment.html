@@ -70,15 +70,27 @@
       </table>
     </div>
     {% else %}
-    <p class="read-only-note">Search for an existing person customer. Names never auto-select identity.</p>
+    <p class="read-only-note">Search for an existing person customer, or create a new person below. Names never auto-select identity.</p>
     {% endif %}
+    <div class="form-grid" aria-label="Create new servicing contact">
+      <label for="new-customer-first-name">First name
+        <input id="new-customer-first-name" type="text" name="new_customer_first_name"
+               value="{{ assignment.create_first_name }}" autocomplete="given-name">
+      </label>
+      <label for="new-customer-last-name">Last name
+        <input id="new-customer-last-name" type="text" name="new_customer_last_name"
+               value="{{ assignment.create_last_name }}" autocomplete="family-name">
+      </label>
+    </div>
+    {% if assignment.errors.new_customer_first_name %}<p class="field-error">{{ assignment.errors.new_customer_first_name }}</p>{% endif %}
+    {% if assignment.errors.new_customer_last_name %}<p class="field-error">{{ assignment.errors.new_customer_last_name }}</p>{% endif %}
   </fieldset>
 
   <fieldset>
     <legend>Commercial account</legend>
     {% if assignment.errors.account_id %}<p class="field-error">{{ assignment.errors.account_id }}</p>{% endif %}
     {% if assignment.account_id and not assignment.account_candidates %}
-    <p>Retain linked account <strong>#{{ assignment.account_id }}</strong> ({{ assignment.account_display_name }}) unless you select a different candidate below.</p>
+    <p>Retain linked account <strong>#{{ assignment.account_id }}</strong> ({{ assignment.account_display_name }}) unless you select a different candidate or create a separate account.</p>
     {% endif %}
     {% if assignment.account_candidates %}
     <div class="policy-table-wrap">
@@ -100,9 +112,13 @@
         </tbody>
       </table>
     </div>
-    {% else %}
-    <p class="read-only-note">Search only when changing the commercial account. Leaving account blank retains the linked account.</p>
     {% endif %}
+    <label>
+      <input type="checkbox" name="create_separate_account" value="1"
+             {% if assignment.create_separate_account %}checked{% endif %}>
+      Create a separate commercial account from named insured “{{ assignment.named_insured }}”
+    </label>
+    <p class="read-only-note">Do not select an existing account when creating a separate account. Same-name companies stay separate unless an operator selects an existing account ID.</p>
   </fieldset>
 
   {% if assignment.errors.version %}<p class="field-error">{{ assignment.errors.version }}</p>{% endif %}

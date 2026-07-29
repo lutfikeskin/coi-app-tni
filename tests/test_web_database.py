@@ -336,6 +336,74 @@ def test_assignment_queue_detail_and_post_resolve_customer(monkeypatch, tmp_path
         assert uow.session.query(AccountAssignmentDecision).filter_by(policy_id=policy_id).count() == 1
 
 
+def test_assignment_queue_can_create_person_for_policy(monkeypatch, tmp_path):
+    db_path = tmp_path / "assignment-create-person.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=1)
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.query(Policy).one()
+        org = Party(
+            tenant_id=1,
+            party_type="organization",
+            legal_name="Fleet 1 LLC",
+            display_name="Fleet 1 LLC",
+            status="active",
+        )
+        account = Account(
+            tenant_id=1,
+            account_type="commercial",
+            display_name="Fleet 1 LLC",
+            status="active",
+        )
+        uow.session.add_all([org, account])
+        uow.session.flush()
+        uow.session.add(
+            AccountPartyRole(
+                tenant_id=1,
+                account_id=account.id,
+                party_id=org.id,
+                role_code="named_insured",
+            )
+        )
+        policy.account_id = account.id
+        policy.insured_name = "Fleet 1 LLC"
+        uow.commit()
+        policy_id = int(policy.id)
+        policy_version = int(policy.version)
+        account_id = int(account.id)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        detail = client.get(f"/database/needs-customer-assignment/{policy_id}")
+        assert detail.status_code == 200
+        assert 'name="new_customer_first_name"' in detail.text
+        assert 'name="create_separate_account"' in detail.text
+
+        created = client.post(
+            f"/database/needs-customer-assignment/{policy_id}",
+            data={
+                "_csrf": session.csrf_token,
+                "version": str(policy_version),
+                "idempotency_key": "web-create-person-1",
+                "new_customer_first_name": "Ari",
+                "new_customer_last_name": "Galli",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert created.status_code == 303
+
+    with UnitOfWork(engine) as uow:
+        saved = uow.session.get(Policy, policy_id)
+        customer = uow.session.get(Customer, saved.customer_id)
+        assert customer is not None
+        assert customer.full_name == "Ari Galli"
+        assert saved.account_id == account_id
+        decision = uow.session.query(AccountAssignmentDecision).filter_by(policy_id=policy_id).one()
+        assert decision.action == "create_person"
+
+
 def test_database_list_is_authenticated_and_server_paginated(monkeypatch, tmp_path):
     db_path = tmp_path / "web-database.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))

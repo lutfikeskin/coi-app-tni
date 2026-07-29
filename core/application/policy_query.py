@@ -265,7 +265,7 @@ class PolicyQueryService:
         if policy is None:
             return None
         account = policy.account
-        if account is None or int(account.tenant_id) != int(tenant_id):
+        if account is not None and int(account.tenant_id) != int(tenant_id):
             return None
         return CustomerAssignmentContext(
             policy_id=int(policy.id),

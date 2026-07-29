@@ -262,6 +262,71 @@ def test_assignment_idempotency_race_returns_matching_decision(mock_db_session, 
     assert replay.id == first.id
 
 
+def test_assignment_creates_person_and_separate_account(mock_db_session):
+    service = PolicyService(mock_db_session)
+    assert service.save_policy_from_extraction(_commercial_payload("CREATE-ASSIGN-1"))[0] is True
+    policy = mock_db_session.query(Policy).filter_by(policy_number="CREATE-ASSIGN-1").one()
+    original_account_id = policy.account_id
+
+    decision = PolicyPersistenceService(mock_db_session).resolve_customer_assignment(
+        policy_id=policy.id,
+        customer_id=None,
+        account_id=None,
+        expected_version=policy.version,
+        idempotency_key="create-person-account-1",
+        tenant_id=1,
+        create_first_name="Ari",
+        create_last_name="Galli",
+        create_separate_account=True,
+    )
+    mock_db_session.commit()
+
+    policy = mock_db_session.get(Policy, policy.id)
+    customer = mock_db_session.get(Customer, decision.customer_id)
+    assert customer is not None
+    assert customer.full_name == "Ari Galli"
+    assert customer.party is not None
+    assert customer.party.party_type == "person"
+    assert policy.customer_id == customer.id
+    assert policy.account_id != original_account_id
+    assert decision.account_id == policy.account_id
+    assert decision.action == "create_person_and_separate_account"
+    assert mock_db_session.query(AccountPartyRole).filter_by(
+        account_id=policy.account_id,
+        role_code="named_insured",
+        ended_at=None,
+    ).count() == 1
+    assert mock_db_session.query(AccountPartyRole).filter_by(
+        account_id=policy.account_id,
+        party_id=customer.party_id,
+        role_code="servicing_contact",
+        ended_at=None,
+    ).count() == 1
+
+    with pytest.raises(ValueError, match="first and last"):
+        PolicyPersistenceService(mock_db_session).resolve_customer_assignment(
+            policy_id=policy.id,
+            customer_id=None,
+            account_id=policy.account_id,
+            expected_version=policy.version,
+            idempotency_key="create-person-incomplete",
+            tenant_id=1,
+            create_first_name="Ari",
+            create_last_name="",
+        )
+    with pytest.raises(ValueError, match="person/contact"):
+        PolicyPersistenceService(mock_db_session).resolve_customer_assignment(
+            policy_id=policy.id,
+            customer_id=None,
+            account_id=policy.account_id,
+            expected_version=policy.version,
+            idempotency_key="create-person-org",
+            tenant_id=1,
+            create_first_name="Ayaz",
+            create_last_name="LLC",
+        )
+
+
 def test_same_named_people_can_be_stored(mock_db_session):
     mock_db_session.add_all(
         [
