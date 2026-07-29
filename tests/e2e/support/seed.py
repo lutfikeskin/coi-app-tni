@@ -16,7 +16,17 @@ from core.application.extraction_jobs import ExtractionJobExecutor, ExtractionJo
 from core.application.malware_scan import AllowAllMalwareScanner
 from core.application.web_sessions import WebSessionService
 from core.audit import AuditActor
-from core.database import AppUser, Customer, ExtractionRun, Policy, Vehicle, init_db
+from core.database import (
+    Account,
+    AccountPartyRole,
+    AppUser,
+    Customer,
+    ExtractionRun,
+    Party,
+    Policy,
+    Vehicle,
+    init_db,
+)
 from core.platform.unit_of_work import UnitOfWork
 
 LOCAL_PASSWORD = "development-secret"
@@ -32,6 +42,9 @@ class E2ESeed:
     artifact_dir: Path
     policy_id: int
     customer_id: int
+    assignment_select_policy_id: int
+    assignment_create_policy_id: int
+    assignment_create_original_account_id: int
     operator_session_token: str
     operator_csrf_token: str
     admin_session_token: str
@@ -80,10 +93,18 @@ def seed_e2e_database(*, db_path: Path, artifact_dir: Path) -> E2ESeed:
     store = FileSystemArtifactStore(artifact_dir)
 
     with UnitOfWork(engine) as uow:
+        customer_party = Party(
+            tenant_id=1,
+            party_type="person",
+            legal_name="Ada Lovelace",
+            display_name="Ada Lovelace",
+            status="active",
+        )
         customer = Customer(
             full_name="Ada Lovelace",
             primary_email="ada@example.com",
             primary_phone="555-0100",
+            party=customer_party,
         )
         uow.session.add(customer)
         uow.session.flush()
@@ -115,6 +136,52 @@ def seed_e2e_database(*, db_path: Path, artifact_dir: Path) -> E2ESeed:
         uow.session.add(policy)
         uow.session.flush()
         policy_id = int(policy.id)
+
+        assignment_policy_ids = []
+        assignment_account_ids = []
+        for suffix, named_insured in (
+            ("SELECT", "Selection Example LLC"),
+            ("CREATE", "Creation Example LLC"),
+        ):
+            organization = Party(
+                tenant_id=1,
+                party_type="organization",
+                legal_name=named_insured,
+                display_name=named_insured,
+                status="active",
+            )
+            account = Account(
+                tenant_id=1,
+                account_type="commercial",
+                display_name=named_insured,
+                status="active",
+            )
+            account.roles.append(
+                AccountPartyRole(
+                    tenant_id=1,
+                    party=organization,
+                    role_code="named_insured",
+                    is_primary=True,
+                )
+            )
+            assignment_policy = Policy(
+                policy_number=f"E2E-ASSIGN-{suffix}",
+                insured_name=named_insured,
+                business_name=named_insured,
+                carrier_name="Example Mutual",
+                policy_type="commercial_auto",
+                account_type="commercial",
+                status="active",
+                effective_date=today - timedelta(days=10),
+                expiration_date=today + timedelta(days=355),
+                customer_id=None,
+                account=account,
+                updated_at=datetime(2026, 7, 16, 12, 0),
+            )
+            uow.session.add(assignment_policy)
+            uow.session.flush()
+            assignment_policy_ids.append(int(assignment_policy.id))
+            assignment_account_ids.append(int(account.id))
         uow.commit()
 
     operator = _create_session(
@@ -209,6 +276,9 @@ def seed_e2e_database(*, db_path: Path, artifact_dir: Path) -> E2ESeed:
         artifact_dir=artifact_dir,
         policy_id=policy_id,
         customer_id=customer_id,
+        assignment_select_policy_id=assignment_policy_ids[0],
+        assignment_create_policy_id=assignment_policy_ids[1],
+        assignment_create_original_account_id=assignment_account_ids[1],
         operator_session_token=operator.raw_token,
         operator_csrf_token=operator.csrf_token,
         admin_session_token=admin.raw_token,
@@ -223,6 +293,8 @@ def dump_seed_meta(seed: E2ESeed, path: Path) -> None:
             {
                 "policy_id": seed.policy_id,
                 "customer_id": seed.customer_id,
+                "assignment_select_policy_id": seed.assignment_select_policy_id,
+                "assignment_create_policy_id": seed.assignment_create_policy_id,
                 "review_job_uuid": seed.review_job_uuid,
                 "policy_number": POLICY_NUMBER,
             },
