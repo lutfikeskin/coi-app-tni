@@ -199,40 +199,7 @@ button, input { font: inherit; }
   background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--brand) 22%, transparent) 30%, color-mix(in srgb, var(--brand) 22%, transparent) 70%, transparent);
   pointer-events: none;
 }
-.searchbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: min(360px, 48vw);
-  height: 32px;
-  padding: 0 10px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  background: var(--surface-sunken);
-  color: var(--ink-muted);
-}
-.searchbar:focus-within { background: var(--surface); border-color: var(--border-strong); }
-.searchbar-icon { display: grid; place-items: center; color: var(--ink-muted); }
-.searchbar input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  background: transparent;
-  color: var(--ink);
-  font-size: 12.5px;
-  outline: none;
-}
-.searchbar kbd {
-  margin-left: auto;
-  font: 500 10px/1 var(--font-mono);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  padding: 3px 5px;
-  border-radius: 4px;
-  color: var(--ink-muted);
-}
-.topbar-spacer { flex: 1; }
-.topbar-meta { color: var(--ink-muted); font-size: 12px; white-space: nowrap; }
+.topbar-meta { margin-left: auto; color: var(--ink-muted); font-size: 12px; white-space: nowrap; }
 .content {
   min-width: 0;
   flex: 1;
@@ -329,7 +296,6 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px soli
   .nav-open .rail { transform: translateX(0); }
   .nav-open .nav-scrim { display: block; }
   .topbar { padding: 0 16px; }
-  .searchbar { min-width: 0; flex: 1; }
   .topbar-meta { display: none; }
   .content { padding: 18px 16px 48px; }
   .migration-card { grid-template-columns: 1fr; margin-top: 38px; padding: 24px; }

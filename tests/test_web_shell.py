@@ -114,6 +114,8 @@ def test_shell_contains_accessible_navigation_and_logout(monkeypatch, tmp_path):
     assert 'href="/database" aria-current="page"' in response.text
     assert "Gmail" in response.text and "Not configured" in response.text
     assert "Usage" in response.text
+    assert 'role="search"' not in response.text
+    assert "Search policies, insureds, VINs" not in response.text
 
 
 def test_streamlit_visual_tokens_have_one_stable_source_of_truth():
