@@ -2,11 +2,32 @@
 
 from __future__ import annotations
 
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
 from sqlalchemy import text
 
-from core.database import Customer, Policy, PolicyEndorsement, PolicyTransaction, Vehicle, get_session, init_db
+from core.database import (
+    Account,
+    AccountPartyRole,
+    Customer,
+    Party,
+    Policy,
+    PolicyEndorsement,
+    PolicyMaster,
+    PolicyTransaction,
+    Vehicle,
+    get_session,
+    init_db,
+)
 from core.premium_metadata import PREMIUM_SOURCE_EXTRACTION, PREMIUM_SOURCE_LEGACY
-from scripts.backfill_party_account_from_customers import backfill_party_accounts
+from scripts.backfill_party_account_from_customers import (
+    backfill_party_accounts,
+    diagnose_party_accounts,
+)
 from scripts.backfill_policy_master_term import backfill_policy_master_term
 from scripts.backfill_policy_naic import backfill_policy_naic
 from scripts.backfill_policy_transactions import backfill_policy_transactions
@@ -164,28 +185,134 @@ def test_migrate_policy_script_runs_on_temp_db(tmp_path):
         session.close()
 
 
-def test_backfill_party_account_dry_run(mock_db_session):
-    customer = Customer(full_name="Jane Doe")
-    mock_db_session.add(customer)
-    mock_db_session.commit()
-
-    policy = Policy(
-        customer_id=customer.id,
-        policy_number="PARTY-1",
-        insured_name="Jane Doe",
-        carrier_name="Carrier",
-        policy_type="personal_auto",
+def test_party_account_diagnostic_is_deterministic_id_only_and_read_only(mock_db_session):
+    person_1 = Party(
+        tenant_id=1,
+        party_type="person",
+        legal_name="Same Person",
+        display_name="Same Person",
+        status="active",
     )
-    mock_db_session.add(policy)
+    person_2 = Party(
+        tenant_id=1,
+        party_type="person",
+        legal_name=" same   person ",
+        display_name="Same Person",
+        status="active",
+    )
+    organization = Party(
+        tenant_id=2,
+        party_type="organization",
+        legal_name="Example Organization",
+        display_name="Example Organization",
+        status="active",
+    )
+    account_1 = Account(
+        tenant_id=1,
+        account_type="commercial",
+        display_name="Duplicate Account",
+        status="active",
+    )
+    account_2 = Account(
+        tenant_id=1,
+        account_type="commercial",
+        display_name=" duplicate account ",
+        status="active",
+    )
+    missing_party_customer = Customer(full_name="Missing Party")
+    organization_customer = Customer(full_name="Organization Contact", party=organization)
+    mock_db_session.add_all(
+        [
+            person_1,
+            person_2,
+            organization,
+            account_1,
+            account_2,
+            missing_party_customer,
+            organization_customer,
+        ]
+    )
     mock_db_session.commit()
 
-    summary = backfill_party_accounts(mock_db_session, apply=False)
+    mismatched_master = PolicyMaster(
+        tenant_id=1,
+        account_id=account_2.id,
+        carrier_name="Carrier",
+        policy_number_raw="DIAGNOSTIC-1",
+        policy_number_normalized="DIAGNOSTIC1",
+        lob_code="commercial_auto",
+    )
+    policy = Policy(
+        customer_id=None,
+        account_id=account_1.id,
+        policy_master=mismatched_master,
+        policy_number="DIAGNOSTIC-1",
+        insured_name="Source Value Must Not Be Reported",
+        policy_type="personal_auto",
+        account_type="commercial",
+    )
+    cross_tenant_role = AccountPartyRole(
+        tenant_id=1,
+        account=account_1,
+        party=organization,
+        role_code="servicing_contact",
+    )
+    mock_db_session.add_all([policy, cross_tenant_role])
+    mock_db_session.commit()
 
-    assert summary["customers_total"] == 1
-    assert summary["customers_linked"] == 1
-    assert summary["policies_linked"] == 1
-    assert customer.party_id is None
-    assert customer.account_id is None
+    before = {
+        "customers": mock_db_session.query(Customer).count(),
+        "parties": mock_db_session.query(Party).count(),
+        "accounts": mock_db_session.query(Account).count(),
+        "roles": mock_db_session.query(AccountPartyRole).count(),
+    }
+    first = diagnose_party_accounts(mock_db_session)
+    second = backfill_party_accounts(mock_db_session, apply=False)
+    after = {
+        "customers": mock_db_session.query(Customer).count(),
+        "parties": mock_db_session.query(Party).count(),
+        "accounts": mock_db_session.query(Account).count(),
+        "roles": mock_db_session.query(AccountPartyRole).count(),
+    }
+
+    assert first == second
+    assert first["read_only"] is True
+    assert first["finding_count"] == sum(first["counts"].values())
+    assert before == after
+    codes = {finding["code"] for finding in first["findings"]}
+    assert {
+        "customer_missing_party",
+        "customer_party_not_active_person",
+        "commercial_policy_missing_customer",
+        "commercial_account_missing_named_insured_role",
+        "policy_master_account_mismatch",
+        "cross_tenant_account_party_role",
+        "same_name_person_party_candidates",
+        "same_name_account_candidates",
+    } <= codes
+    serialized = json.dumps(first)
+    assert "Source Value Must Not Be Reported" not in serialized
+    assert "Duplicate Account" not in serialized
+    assert "Same Person" not in serialized
+
+
+def test_party_account_diagnostic_rejects_apply(mock_db_session):
+    with pytest.raises(ValueError, match="read-only"):
+        backfill_party_accounts(mock_db_session, apply=True)
+
+
+def test_party_account_diagnostic_cli_rejects_apply(tmp_path):
+    script = Path(__file__).resolve().parents[1] / "scripts" / "backfill_party_account_from_customers.py"
+    result = subprocess.run(
+        [sys.executable, str(script), "--db", str(tmp_path / "identity.db"), "--apply"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 2
+    assert "read-only" in result.stderr
+    assert not (tmp_path / "identity.db").exists()
 
 
 def test_backfill_policy_master_term_apply(mock_db_session):

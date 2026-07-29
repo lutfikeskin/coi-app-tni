@@ -47,10 +47,14 @@ def run_backfill_main(
     backfill_fn: Callable,
     *,
     emit: Callable[[dict, bool, bool], None] | None = None,
+    allow_apply: bool = True,
 ) -> None:
     parser = argparse.ArgumentParser(description=description)
     add_common_arguments(parser)
     args = parser.parse_args()
+
+    if args.apply and not allow_apply:
+        parser.error("This diagnostic is read-only; --apply is not supported.")
 
     engine, _ = resolve_engine(args.db)
     session = sessionmaker(bind=engine)()
