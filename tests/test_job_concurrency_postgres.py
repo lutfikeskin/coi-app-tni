@@ -5,10 +5,8 @@ from __future__ import annotations
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import create_engine
 
-from core.database import AppUser, Artifact, Base, Job, JobOutbox
-from core.db_config import engine_kwargs, is_postgres_url, resolve_database_url
+from core.database import AppUser, Artifact, Job, JobOutbox
 from core.platform.unit_of_work import UnitOfWork
 from job_concurrency_support import (
     assert_concurrent_same_actor_creation,
@@ -21,17 +19,6 @@ from job_concurrency_support import (
 
 
 pytestmark = [pytest.mark.postgres, pytest.mark.concurrency]
-
-
-@pytest.fixture
-def postgres_engine():
-    url = resolve_database_url()
-    if not is_postgres_url(url):
-        pytest.skip("DATABASE_URL not set to PostgreSQL")
-    engine = create_engine(url, **engine_kwargs(url))
-    Base.metadata.create_all(engine)
-    yield engine
-    engine.dispose()
 
 
 @pytest.fixture

@@ -63,7 +63,7 @@ Documentation records architectural intent, decisions, and operational context. 
 
 ### Lifecycle semantics
 
-- Application-sourced policies remain pending until explicit bound-evidence promotion through `PolicyReviewService.promote_application_to_active`.
+- Application documents are bound evidence: extract and save them as Active policies, same as declaration pages. Quotes remain non-extractable.
 - Personal name is the customer anchor, document type is classified before policy type, customer resolution remains confirmed/suggested/none, and confidence remains per-field.
 
 ## Verification

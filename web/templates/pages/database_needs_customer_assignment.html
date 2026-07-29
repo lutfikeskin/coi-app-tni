@@ -1,0 +1,17 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<header class="workspace-heading">
+  <div>
+    <p class="page-kicker">Follow-up queue</p>
+    <h1>Needs customer assignment</h1>
+    <p>Policies shown here have no saved servicing customer. Named insured, drivers, VINs, and names remain suggestions until an operator confirms an assignment.</p>
+  </div>
+  {% include "fragments/database_tabs.html" %}
+</header>
+
+<div class="read-only-note" role="status">
+  Open a queue item to assign an existing servicing customer and optional commercial account by ID. Names never prove identity.
+</div>
+
+{% include "fragments/policy_results.html" %}
+{% endblock %}

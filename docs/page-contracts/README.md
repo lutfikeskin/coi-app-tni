@@ -31,7 +31,7 @@ Server-side authorization is mandatory even when navigation hides an unavailable
 | PC-00 | [Authentication and access](pages/00-authentication-access.md) | Public/pending/operator/admin | 0 | Approved |
 | PC-01 | [Application shell and navigation](pages/01-app-shell-navigation.md) | Operator/admin | 0 | Approved |
 | PC-02 | [Dashboard](pages/02-dashboard.md) | Operator/admin | 1 | Approved |
-| PC-03 | [Process Policies](pages/03-process-policies.md) | Operator/admin + extraction API | 3 | Approved (history + upload/job + review workbench/PDF iframe + scalar/collection edit/save/skip + durable drafts progressed; relationships/multi-file not Implemented) |
+| PC-03 | [Process Policies](pages/03-process-policies.md) | Operator/admin + extraction API | 3 | Approved (multi-file queue/cancel/retry + PDF review/evidence/confidence + scalar/collection/limit edit + manual/endorsement + matching/diff/relationships + save/skip implemented; cutover evidence not Implemented) |
 | PC-04 | [Database](pages/04-database.md) | Operator/admin | 1-2 | Approved |
 | PC-05 | [Create COI](pages/05-create-coi.md) | Operator/admin | 4 | Approved (single + bulk ZIP + coverage/ops + Lienholder + Custom GL + Gmail prepare/confirm/reconcile + post-generation on compose progressed; cutover evidence not Implemented) |
 | PC-06 | [Bitrix Premiums](pages/06-bitrix-premiums.md) | Admin | 2 | Approved |
@@ -45,7 +45,7 @@ Server-side authorization is mandatory even when navigation hides an unavailable
 |---|---|---|---:|---|
 | FC-01 | [Policy search and selection](flows/01-policy-search-selection.md) | Dashboard, Database, Create COI, Process Policies | 1 | Approved |
 | FC-02 | [Policy edit, history, and deletion](flows/02-policy-edit-history-deletion.md) | Database, Dashboard | 2 | Approved |
-| FC-03 | [Extraction upload, review, and save](flows/03-extraction-upload-review-save.md) | Process Policies | 3 | Approved (upload/job + review workbench/PDF iframe + scalar/collection edit/save/skip + durable drafts progressed; relationships/multi-file not Implemented) |
+| FC-03 | [Extraction upload, review, and save](flows/03-extraction-upload-review-save.md) | Process Policies | 3 | Approved (multi-file queue/cancel/retry + PDF review/evidence/confidence + scalar/collection/limit edit + manual/endorsement + matching/diff/relationships + save/skip implemented; cutover evidence not Implemented) |
 | FC-04 | [COI compose, preview, and delivery](flows/04-coi-compose-preview-delivery.md) | Create COI | 4 | Approved (single + bulk ZIP + coverage/ops + Lienholder + Custom GL + Gmail + post-generation on compose progressed; cutover evidence not Implemented) |
 | FC-05 | [Gmail connection](flows/05-gmail-connection.md) | Shell, Create COI | 0/4 | Approved |
 | FC-06 | [Backup and restore](flows/06-backup-restore.md) | Admin Settings | 5 | Approved |
@@ -55,7 +55,7 @@ Server-side authorization is mandatory even when navigation hides an unavailable
 1. **Wave 0 — foundation:** authentication, access status, shell, navigation, permissions, Gmail connection boundary, and shared feedback/error behavior.
 2. **Wave 1 — read-only:** Database portfolio/detail/coverage views, Dashboard, Telemetry, and Audit Log.
 3. **Wave 2 — controlled writes:** policy edits/history/deletion, customer identity actions (web forms live per [`customer_identity_web_writes.md`](../execplans/completed/customer_identity_web_writes.md)), and Bitrix sync/preview/export/confirm-apply on `/admin/bitrix-premiums` (durable preview ids and large-preview pagination deferred).
-4. **Wave 3 — extraction:** upload, job progress, duplicate/relationship decisions, review, and save.
+4. **Wave 3 — extraction:** bounded multi-file upload, durable queue/cancel/retry, duplicate/customer/relationship decisions, PDF/evidence/confidence review, manual/endorsement paths, diff, and save (code baseline complete; hardening and cutover evidence remain open).
 5. **Wave 4 — COI:** single/bulk composition, preview, PDF generation, coverage/ops editors, Lienholder vehicles, and Gmail prepare/confirm/reconcile (code-complete; cutover evidence remains open).
 6. **Wave 5 — administration:** users, API-key/usage controls, retention, and backup/restore.
 

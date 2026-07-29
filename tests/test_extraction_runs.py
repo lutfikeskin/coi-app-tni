@@ -94,7 +94,7 @@ def test_successful_completion_clears_prior_error_class(mock_db_session):
     assert recovered.error_class is None
 
 
-def test_application_save_is_pending_and_promotion_is_explicit(mock_db_session):
+def test_application_save_is_active_bound_policy(mock_db_session):
     runs = ExtractionRunService(mock_db_session)
     run = runs.start_pipeline_run(
         correlation_id="extract_application",
@@ -103,17 +103,41 @@ def test_application_save_is_pending_and_promotion_is_explicit(mock_db_session):
     )
     payload = _application_payload()
     payload["_extraction_run_id"] = run.id
+    payload["policy"]["status"] = "Pending"
+    payload["policy"]["policy_status"] = "pending"
 
     success, _ = PolicyPersistenceService(mock_db_session).save_policy_from_extraction(payload)
     assert success is True
     policy = mock_db_session.query(Policy).one()
-    assert policy.status == "Pending"
-    assert policy.policy_status == "pending"
+    assert policy.status == "Active"
+    assert policy.policy_status == "active"
+    assert payload["policy"]["status"] == "Active"
+    assert payload["policy"]["policy_status"] == "active"
+    assert policy.document_type == "application"
     assert mock_db_session.get(ExtractionRun, run.id).policy_id == policy.id
 
-    service = PolicyPersistenceService(mock_db_session)
-    assert service.promote_application_to_active(policy.id, "bad")[0] is False
-    assert service.promote_application_to_active(policy.id, "declaration_page")[0] is True
+
+def test_legacy_pending_application_can_be_edited_to_active(mock_db_session):
+    policy = Policy(
+        policy_number="APP-LEGACY-100",
+        carrier_name="GEICO",
+        insured_name="Acme Logistics LLC",
+        policy_type="commercial_auto",
+        document_type="application",
+        status="Pending",
+        policy_status="pending",
+    )
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+
+    success, message = PolicyPersistenceService(mock_db_session).update_policy(
+        policy,
+        {"policy": {"status": "Active", "policy_status": "active"}},
+    )
+
+    mock_db_session.refresh(policy)
+    assert success is True
+    assert "Updated" in message
     assert policy.status == "Active"
     assert policy.policy_status == "active"
 

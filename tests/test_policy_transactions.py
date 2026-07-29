@@ -1,5 +1,7 @@
 import core.history_model  # noqa: F401
 
+import pytest
+
 from core.database import Policy, PolicyEndorsement, PolicyLink, PolicyRelationship, PolicyTransaction
 from core.services import PolicyService
 
@@ -74,3 +76,41 @@ def test_save_with_relationship_creates_policy_link(mock_db_session):
     assert link.to_master_id == old_policy.policy_master_id
     assert link.link_type == "renewal"
     assert mock_db_session.query(PolicyRelationship).count() == 1
+
+
+def test_relationship_save_rolls_back_policy_and_relationship_on_late_failure(
+    mock_db_session, monkeypatch
+):
+    svc = PolicyService(mock_db_session)
+    old_policy = Policy(
+        policy_number="REL-ROLLBACK-OLD",
+        carrier_name="GEICO",
+        insured_name="Rel Insured LLC",
+        policy_type="commercial_auto",
+    )
+    mock_db_session.add(old_policy)
+    mock_db_session.commit()
+    payload = {
+        "classification": {"policy_type": "commercial_auto"},
+        "policy": {
+            "policy_number": "REL-ROLLBACK-NEW",
+            "carrier_name": "GEICO",
+            "insured_name": "Rel Insured LLC",
+            "effective_date": "2027-01-01",
+            "expiration_date": "2028-01-01",
+        },
+        "vehicles": [],
+        "drivers": [],
+        "coverages": [],
+    }
+
+    def _raise_after_link(*args, **kwargs):
+        raise RuntimeError("injected relationship failure")
+
+    monkeypatch.setattr(svc._persistence._transactions, "record_relationship_link", _raise_after_link)
+    with pytest.raises(RuntimeError, match="injected relationship failure"):
+        svc.save_with_relationship(payload, old_policy.id, "renewal")
+    mock_db_session.rollback()
+
+    assert mock_db_session.query(Policy).filter_by(policy_number="REL-ROLLBACK-NEW").count() == 0
+    assert mock_db_session.query(PolicyRelationship).count() == 0

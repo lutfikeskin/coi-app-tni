@@ -50,6 +50,143 @@ def test_seeded_review_page_shows_editors_and_actions(admin_page, base_url, e2e_
     assert_no_forbidden_markers(admin_page)
 
 
+def test_review_evidence_jump_and_restore_autosave(admin_page, base_url, e2e_seed):
+    errors = attach_console_collector(admin_page)
+    admin_page.goto(
+        f"{base_url}/policies/process/jobs/{e2e_seed.review_job_uuid}/review"
+    )
+
+    evidence = admin_page.locator('[data-pdf-jump="2"]')
+    expect(evidence).to_be_visible()
+    evidence.click()
+    expect(admin_page.locator("[data-pdf-page-label]")).to_have_text("Page 2 / 2")
+
+    insured_name = admin_page.locator('input[name="insured_name"]')
+    with admin_page.expect_response(re.compile(r"/review/draft$"), timeout=10_000) as draft_info:
+        insured_name.fill("Edited Ada")
+    assert draft_info.value.status == 200
+    expect(admin_page.get_by_text("Draft saved.")).to_be_visible(timeout=10_000)
+    expect(admin_page.locator('input[name="expected_draft_version"]')).to_have_value("1")
+    restore = admin_page.get_by_role("button", name="Restore", exact=True)
+    expect(restore).to_be_visible()
+
+    with admin_page.expect_response(re.compile(r"/review/draft$"), timeout=10_000) as restore_info:
+        restore.click()
+    assert restore_info.value.status == 200
+    expect(insured_name).to_have_value("Ada Lovelace", timeout=10_000)
+    expect(admin_page.get_by_text("Draft saved.")).to_be_visible()
+    expect(admin_page.get_by_role("button", name="Restore", exact=True)).to_have_count(0)
+    admin_page.reload()
+    expect(admin_page.locator('input[name="insured_name"]')).to_have_value("Ada Lovelace")
+
+    # Establish a persisted override, then change it again and activate Restore
+    # by keyboard while focusout submits the older value. The queued restored
+    # value must win after the first request completes.
+    with admin_page.expect_response(re.compile(r"/review/draft$"), timeout=10_000) as keyboard_draft_info:
+        insured_name.fill("Keyboard Ada")
+    assert keyboard_draft_info.value.status == 200
+    restore = admin_page.get_by_role("button", name="Restore", exact=True)
+    expect(restore).to_be_visible()
+    insured_name.fill("Keyboard Pending")
+    with admin_page.expect_response(re.compile(r"/review/draft$"), timeout=10_000) as keyboard_pending_info:
+        restore.focus()
+        admin_page.keyboard.press("Enter")
+    assert keyboard_pending_info.value.status == 200
+    expect(insured_name).to_have_value("Ada Lovelace", timeout=10_000)
+    admin_page.wait_for_timeout(1_000)  # wait for queued restored-value autosave
+    admin_page.reload()
+    expect(admin_page.locator('input[name="insured_name"]')).to_have_value("Ada Lovelace")
+    assert_no_console_errors(errors)
+    assert_no_csrf_json_error(admin_page)
+
+
+def test_review_draft_autosave_uses_bounded_retry_after_failure(
+    admin_page, base_url, e2e_seed
+):
+    attempts = 0
+
+    def intercept_draft_post(route):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 2:
+            route.continue_()
+        else:
+            route.fulfill(
+                status=503,
+                content_type="text/html",
+                body="Draft service temporarily unavailable",
+            )
+
+    admin_page.goto(
+        f"{base_url}/policies/process/jobs/{e2e_seed.review_job_uuid}/review"
+    )
+    admin_page.route(re.compile(r".*/review/draft$"), intercept_draft_post)
+    insured_name = admin_page.locator('input[name="insured_name"]')
+
+    # First failure retries successfully. A later failure must still receive all
+    # bounded retries, proving success reset the retry count.
+    insured_name.fill("Retry reset proof")
+    expect(admin_page.get_by_text("Draft saved.")).to_be_visible(timeout=10_000)
+    expect(admin_page.locator(".global-status")).to_have_text(
+        "Draft autosave recovered.", timeout=10_000
+    )
+    assert attempts == 2
+
+    insured_name.fill("Retry exhaustion proof")
+    retry_notice = admin_page.locator("[data-review-draft-autosave-retry-notice]")
+    expect(retry_notice).to_be_visible(timeout=12_000)
+    assert attempts == 6
+    admin_page.wait_for_timeout(1000)
+    assert attempts == 6
+
+
+def test_review_draft_recovery_preserves_unrelated_htmx_error(
+    admin_page, base_url, e2e_seed
+):
+    attempts = 0
+
+    def intercept_first_draft_post(route):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            route.fulfill(
+                status=503,
+                content_type="text/html",
+                body="Draft service temporarily unavailable",
+            )
+        else:
+            route.continue_()
+
+    admin_page.goto(
+        f"{base_url}/policies/process/jobs/{e2e_seed.review_job_uuid}/review"
+    )
+    admin_page.route(re.compile(r".*/review/draft$"), intercept_first_draft_post)
+    admin_page.locator('input[name="insured_name"]').fill("Recovery proof")
+    expect(admin_page.locator(".global-status")).to_have_text(
+        "Draft autosave could not be completed. Retrying your edits.", timeout=10_000
+    )
+
+    # A non-review HTMX failure replaces the draft status and clears its marker.
+    admin_page.evaluate(
+        """() => {
+          const source = document.createElement('button');
+          document.body.append(source);
+          htmx.ajax('GET', '/not-found', { source, target: '#process-policies-review' });
+        }"""
+    )
+    unrelated_error = "The page could not be refreshed. Your search options are unchanged."
+    expect(admin_page.locator(".global-status")).to_have_text(
+        unrelated_error, timeout=10_000
+    )
+    assert admin_page.locator(".global-status").evaluate(
+        "element => !element.hasAttribute('data-status-source')"
+    )
+
+    expect(admin_page.get_by_text("Draft saved.")).to_be_visible(timeout=10_000)
+    expect(admin_page.locator(".global-status")).to_have_text(unrelated_error)
+    assert attempts == 2
+
+
 def test_selected_upload_files_can_be_removed_and_cleared(
     admin_page, base_url, tmp_path
 ):

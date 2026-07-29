@@ -33,8 +33,11 @@ from core.application.pdf_upload import validate_pdf_structure
 from core.audit import AuditActor
 from core.database import (
     ApiUsage,
+    AppEvent,
     AppUser,
+    AuditEvent,
     Artifact,
+    Customer,
     Document,
     ExtractedField,
     ExtractionRun,
@@ -492,6 +495,106 @@ def test_save_review_exact_noop_leaves_no_prohibited_rows(tmp_path):
         assert uow.session.query(ExtractedField).filter_by(extraction_run_id=run_id).count() == 0
         job = JobOperationsService(uow.session).get(job2)
         assert job.result_summary_json["review_disposition"] == "noop_acknowledged"
+
+
+def test_noop_review_failure_before_disposition_rolls_back_link_audit_and_telemetry(tmp_path, monkeypatch):
+    engine = init_db(str(tmp_path / "extract-noop-atomic.db"))
+    store = InMemoryArtifactStore()
+    payload = _saveable_payload(policy_number="POL-NOOP-ATOMIC-1")
+
+    first_job, _ = _seed_user_and_job(engine, store, idempotency_key="noop-atomic-first")
+    _execute_with_payload(engine, store, first_job, payload)
+    with UnitOfWork(engine) as uow:
+        ExtractionJobService(uow.session, store, actor=_actor()).save_review_for_job(
+            first_job, idempotency_key="noop-atomic-first-save"
+        )
+        uow.commit()
+
+    retry_job, _ = _seed_user_and_job(engine, store, idempotency_key="noop-atomic-retry")
+    _execute_with_payload(engine, store, retry_job, payload)
+    with pytest.raises(RuntimeError, match="injected noop failure"):
+        with UnitOfWork(engine) as uow:
+            service = ExtractionJobService(uow.session, store, actor=_actor())
+            monkeypatch.setattr(
+                service,
+                "_after_noop_match_recorded",
+                lambda *_args: (_ for _ in ()).throw(RuntimeError("injected noop failure")),
+            )
+            service.save_review_for_job(retry_job, idempotency_key="noop-atomic-retry-save")
+
+    with UnitOfWork(engine) as uow:
+        job = JobOperationsService(uow.session).get(retry_job)
+        run_id = int(job.result_summary_json["extraction_run_id"])
+        run = uow.session.get(ExtractionRun, run_id)
+        assert run.policy_id is None
+        assert run.document_id is None
+        assert "review_disposition" not in job.result_summary_json
+        assert uow.session.query(AuditEvent).filter_by(
+            action="extraction.noop_matched", correlation_id=run.correlation_id
+        ).count() == 0
+        assert uow.session.query(AppEvent).filter_by(
+            event_name="extraction_noop_matched", correlation_id=run.correlation_id
+        ).count() == 0
+
+
+def test_exact_duplicate_review_actions_apply_customer_assignment_before_noop(tmp_path):
+    engine = init_db(str(tmp_path / "extract-assignment-actions.db"))
+    store = InMemoryArtifactStore()
+    payload = _saveable_payload(policy_number="POL-ASSIGN-ACTION-1")
+
+    first_job, _ = _seed_user_and_job(engine, store, idempotency_key="assign-first")
+    _execute_with_payload(engine, store, first_job, payload)
+    with UnitOfWork(engine) as uow:
+        created = ExtractionJobService(uow.session, store, actor=_actor()).save_review_for_job(
+            first_job, idempotency_key="assign-first-save"
+        )
+        customer = Customer(full_name="Ari Galli")
+        uow.session.add(customer)
+        uow.session.flush()
+        customer_id = int(customer.id)
+        uow.commit()
+    assert created.disposition == "saved"
+
+    confirm_job, _ = _seed_user_and_job(engine, store, idempotency_key="assign-confirm")
+    _execute_with_payload(engine, store, confirm_job, payload)
+    with UnitOfWork(engine) as uow:
+        confirmed = ExtractionJobService(uow.session, store, actor=_actor()).save_review_for_job(
+            confirm_job,
+            idempotency_key="assign-confirm-save",
+            confirm_customer_id=customer_id,
+        )
+        uow.commit()
+    assert confirmed.disposition == "saved"
+
+    unassign_job, _ = _seed_user_and_job(engine, store, idempotency_key="assign-unassign")
+    _execute_with_payload(engine, store, unassign_job, payload)
+    with UnitOfWork(engine) as uow:
+        unassigned = ExtractionJobService(uow.session, store, actor=_actor()).save_review_for_job(
+            unassign_job,
+            idempotency_key="assign-unassign-save",
+            deny_customer_match=True,
+        )
+        uow.commit()
+    assert unassigned.disposition == "saved"
+
+    create_job, _ = _seed_user_and_job(engine, store, idempotency_key="assign-create")
+    _execute_with_payload(engine, store, create_job, payload)
+    with UnitOfWork(engine) as uow:
+        created_person = ExtractionJobService(uow.session, store, actor=_actor()).save_review_for_job(
+            create_job,
+            idempotency_key="assign-create-save",
+            create_customer_name="Grace Hopper",
+        )
+        uow.commit()
+    assert created_person.disposition == "saved"
+
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.query(Policy).filter_by(policy_number="POL-ASSIGN-ACTION-1").one()
+        assert policy.customer_id is not None
+        assert uow.session.get(Customer, policy.customer_id).full_name == "Grace Hopper"
+        for job_uuid in (confirm_job, unassign_job, create_job):
+            job = JobOperationsService(uow.session).get(job_uuid)
+            assert job.result_summary_json["review_disposition"] == "saved"
 
 
 def test_skip_review_for_job_stamps_discarded(tmp_path):

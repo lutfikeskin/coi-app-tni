@@ -286,7 +286,11 @@ class AppRuntime:
         session,
         actor: AuditActor | None = None,
     ) -> CoiQueryService:
-        return CoiQueryService(session, actor=actor)
+        return CoiQueryService(
+            session,
+            actor=actor,
+            holders_path=self.settings.coi_holders_path,
+        )
 
     def coi_composition(
         self,
@@ -297,6 +301,7 @@ class AppRuntime:
             session,
             self._artifact_store,
             actor=actor,
+            holders_path=self.settings.coi_holders_path,
         )
 
     def gmail_credentials(

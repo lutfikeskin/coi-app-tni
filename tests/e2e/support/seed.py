@@ -10,13 +10,27 @@ from io import BytesIO
 from pathlib import Path
 
 from pypdf import PdfWriter
+from sqlalchemy import create_engine, func, select
 
 from core.application.artifact_storage_fs import FileSystemArtifactStore
 from core.application.extraction_jobs import ExtractionJobExecutor, ExtractionJobService
 from core.application.malware_scan import AllowAllMalwareScanner
 from core.application.web_sessions import WebSessionService
 from core.audit import AuditActor
-from core.database import AppUser, Customer, ExtractionRun, Policy, Vehicle, init_db
+from core.database import (
+    Account,
+    AccountPartyRole,
+    AppUser,
+    Base,
+    Customer,
+    ExtractionRun,
+    Party,
+    Policy,
+    Vehicle,
+    init_db,
+)
+from core.db_config import engine_kwargs
+from core.postgres_schema import verify_postgres_schema
 from core.platform.unit_of_work import UnitOfWork
 
 LOCAL_PASSWORD = "development-secret"
@@ -32,6 +46,9 @@ class E2ESeed:
     artifact_dir: Path
     policy_id: int
     customer_id: int
+    assignment_select_policy_id: int
+    assignment_create_policy_id: int
+    assignment_create_original_account_id: int
     operator_session_token: str
     operator_csrf_token: str
     admin_session_token: str
@@ -39,10 +56,11 @@ class E2ESeed:
     review_job_uuid: str
 
 
-def blank_pdf(*, width: int = 72, height: int = 72) -> bytes:
+def blank_pdf(*, width: int = 72, height: int = 72, pages: int = 1) -> bytes:
     buffer = BytesIO()
     writer = PdfWriter()
-    writer.add_blank_page(width=width, height=height)
+    for _ in range(pages):
+        writer.add_blank_page(width=width, height=height)
     writer.write(buffer)
     return buffer.getvalue()
 
@@ -72,17 +90,48 @@ def _create_session(engine, *, email: str, role: str, name: str):
         return created
 
 
-def seed_e2e_database(*, db_path: Path, artifact_dir: Path) -> E2ESeed:
+def seed_e2e_database(
+    *,
+    db_path: Path,
+    artifact_dir: Path,
+    database_url: str | None = None,
+) -> E2ESeed:
     """Create users, a sample policy/customer, and a succeeded extraction job."""
     artifact_dir.mkdir(parents=True, exist_ok=True)
-    engine = init_db(str(db_path))
+    if database_url:
+        engine = create_engine(database_url, **engine_kwargs(database_url))
+        verify_postgres_schema(engine)
+        with engine.connect() as connection:
+            populated = [
+                table.name
+                for table in Base.metadata.sorted_tables
+                if table.name not in {"data_migration_runs", "data_migration_row_maps"}
+                and connection.execute(
+                    select(func.count()).select_from(table)
+                ).scalar_one()
+            ]
+        if populated:
+            engine.dispose()
+            raise RuntimeError(
+                f"E2E_DATABASE_URL must reference a fresh database; populated tables: {populated}"
+            )
+    else:
+        engine = init_db(str(db_path))
     store = FileSystemArtifactStore(artifact_dir)
 
     with UnitOfWork(engine) as uow:
+        customer_party = Party(
+            tenant_id=1,
+            party_type="person",
+            legal_name="Ada Lovelace",
+            display_name="Ada Lovelace",
+            status="active",
+        )
         customer = Customer(
             full_name="Ada Lovelace",
             primary_email="ada@example.com",
             primary_phone="555-0100",
+            party=customer_party,
         )
         uow.session.add(customer)
         uow.session.flush()
@@ -114,6 +163,52 @@ def seed_e2e_database(*, db_path: Path, artifact_dir: Path) -> E2ESeed:
         uow.session.add(policy)
         uow.session.flush()
         policy_id = int(policy.id)
+
+        assignment_policy_ids = []
+        assignment_account_ids = []
+        for suffix, named_insured in (
+            ("SELECT", "Selection Example LLC"),
+            ("CREATE", "Creation Example LLC"),
+        ):
+            organization = Party(
+                tenant_id=1,
+                party_type="organization",
+                legal_name=named_insured,
+                display_name=named_insured,
+                status="active",
+            )
+            account = Account(
+                tenant_id=1,
+                account_type="commercial",
+                display_name=named_insured,
+                status="active",
+            )
+            account.roles.append(
+                AccountPartyRole(
+                    tenant_id=1,
+                    party=organization,
+                    role_code="named_insured",
+                    is_primary=True,
+                )
+            )
+            assignment_policy = Policy(
+                policy_number=f"E2E-ASSIGN-{suffix}",
+                insured_name=named_insured,
+                business_name=named_insured,
+                carrier_name="Example Mutual",
+                policy_type="commercial_auto",
+                account_type="commercial",
+                status="active",
+                effective_date=today - timedelta(days=10),
+                expiration_date=today + timedelta(days=355),
+                customer_id=None,
+                account=account,
+                updated_at=datetime(2026, 7, 16, 12, 0),
+            )
+            uow.session.add(assignment_policy)
+            uow.session.flush()
+            assignment_policy_ids.append(int(assignment_policy.id))
+            assignment_account_ids.append(int(account.id))
         uow.commit()
 
     operator = _create_session(
@@ -130,7 +225,7 @@ def seed_e2e_database(*, db_path: Path, artifact_dir: Path) -> E2ESeed:
         name="Local administrator",
     )
 
-    pdf = blank_pdf()
+    pdf = blank_pdf(pages=2)
     sha = hashlib.sha256(pdf).hexdigest()
     # Own the review job as the local-admin user so password login can open it.
     with UnitOfWork(engine) as uow:
@@ -174,7 +269,10 @@ def seed_e2e_database(*, db_path: Path, artifact_dir: Path) -> E2ESeed:
                 "effective_date": "2026-01-01",
                 "expiration_date": "2027-01-01",
             },
-            "coverages": [{"coverage_type": "AL", "limit_amount": 1000000}],
+            "field_evidence": {
+                "insured_name": [{"page_number": 2, "matched_text": "Ada Lovelace"}],
+            },
+            "coverages": [],
             "vehicles": [],
             "drivers": [],
             "_extraction_run_id": int(run.id),
@@ -195,9 +293,10 @@ def seed_e2e_database(*, db_path: Path, artifact_dir: Path) -> E2ESeed:
     assert store.get(f"extractions/{job_uuid}/result.json")
 
     # Release this process's SQLite handles so uvicorn is not blocked by locks.
-    with engine.begin() as connection:
-        connection.exec_driver_sql("PRAGMA journal_mode=WAL")
-        connection.exec_driver_sql("PRAGMA busy_timeout = 60000")
+    if engine.dialect.name == "sqlite":
+        with engine.begin() as connection:
+            connection.exec_driver_sql("PRAGMA journal_mode=WAL")
+            connection.exec_driver_sql("PRAGMA busy_timeout = 60000")
     engine.dispose()
 
     return E2ESeed(
@@ -205,6 +304,9 @@ def seed_e2e_database(*, db_path: Path, artifact_dir: Path) -> E2ESeed:
         artifact_dir=artifact_dir,
         policy_id=policy_id,
         customer_id=customer_id,
+        assignment_select_policy_id=assignment_policy_ids[0],
+        assignment_create_policy_id=assignment_policy_ids[1],
+        assignment_create_original_account_id=assignment_account_ids[1],
         operator_session_token=operator.raw_token,
         operator_csrf_token=operator.csrf_token,
         admin_session_token=admin.raw_token,
@@ -219,6 +321,8 @@ def dump_seed_meta(seed: E2ESeed, path: Path) -> None:
             {
                 "policy_id": seed.policy_id,
                 "customer_id": seed.customer_id,
+                "assignment_select_policy_id": seed.assignment_select_policy_id,
+                "assignment_create_policy_id": seed.assignment_create_policy_id,
                 "review_job_uuid": seed.review_job_uuid,
                 "policy_number": POLICY_NUMBER,
             },

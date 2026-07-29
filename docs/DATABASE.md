@@ -8,7 +8,7 @@ This document states durable data invariants. Current schema truth lives in ORM 
 
 Production Streamlit uses SQLite through SQLAlchemy. PostgreSQL is the target shared durable database for Streamlit and FastAPI; production remains on SQLite until documented cutover gates pass. Both presentations must share managed PostgreSQL before a new-web write workflow is cut over.
 
-Existing Alembic migration files are immutable; schema changes require a new migration. `init_db()` remains the compatibility bootstrap for direct SQLite deployments: create missing tables, apply additive legacy column upgrades, and serialize initialization with an exclusive lock.
+Existing Alembic migration files are immutable; schema changes require a new migration. `init_db()` remains the compatibility bootstrap for direct SQLite deployments: create missing tables, apply additive legacy column upgrades, and serialize initialization with an exclusive lock. On PostgreSQL, `init_db()` never creates tables: it requires the database to be stamped at the sole repository Alembic head and tells the operator to run `python -m alembic upgrade head` otherwise.
 
 Application callers obtain sessions through `get_db_engine()` / `AppRuntime.session_scope()`; this boundary does not change schema history.
 
@@ -30,11 +30,21 @@ Application callers obtain sessions through `get_db_engine()` / `AppRuntime.sess
 
 ## Lifecycle semantics
 
-Application-sourced policies remain pending until explicit bound-evidence promotion through `PolicyReviewService.promote_application_to_active`.
+Application documents are bound evidence and save as Active policies, same as declaration pages. Quotes remain non-extractable.
 
 Enterprise identity bridges legacy `customers` to normalized `parties`, `accounts`, and role tables. Policy master/term tables model stable identity and effective windows across renewals. New saves dual-write through application services; legacy rows require documented backfill before promotion gates.
 
 Personal name is the customer anchor. Optimistic concurrency on web writes uses `policies.version` and `customers.version` on the migration branch.
+
+### Servicing-customer assignment
+
+`Customer` remains the compatibility model for a servicing person/contact; it is not the commercial named insured. Commercial named-insured identity is an organization `Party` related to a commercial `Account`. Names and other document facts may produce bounded suggestions, but only an operator-selected durable ID or an explicit create action may establish identity.
+
+The Needs customer assignment queue is intentionally scoped to policies with `Policy.customer_id IS NULL`. Other legacy party/account inconsistencies do not enter this mutation workflow. Operators resolve a queued policy through `GET/POST /database/needs-customer-assignment/{policy_id}` by selecting an existing person, creating a person with explicit first/last names, retaining/selecting a commercial account, or explicitly creating a separate account.
+
+`AccountAssignmentDecision` records the tenant-scoped, idempotent decision. Decision, servicing role, policy version, and redacted audit writes share one Unit of Work. Assignment-only changes on an exact duplicate do not create `Document`, `ExtractedField`, `PolicyHistory`, or extraction-provenance rows.
+
+`scripts/backfill_party_account_from_customers.py` is a read-only diagnostic despite its compatibility filename. It emits deterministic counts and durable row IDs only; `--apply` and `backfill_party_accounts(..., apply=True)` are rejected. It must never output names, policy numbers, contacts, VINs, or addresses, and it never repairs or merges records.
 
 ## Provenance and audit boundaries
 
@@ -50,7 +60,11 @@ Personal name is the customer anchor. Optimistic concurrency on web writes uses 
 
 ## Import safety
 
-Database and bundle imports run compatibility upgrades on a temporary copy before ORM reads. Policy merge and import null enterprise foreign keys from source installations so IDs cannot point at wrong rows; re-run documented enterprise backfills after import when counts look correct.
+The Settings merge importer remains a compatibility workflow for SQLite and runs additive upgrades only on its temporary uploaded copy. It is not the PostgreSQL cutover tool.
+
+One-time PostgreSQL conversion uses `scripts/migrate_sqlite_to_postgres.py`. It reads a version-2 unified bundle or raw SQLite through an immutable temporary copy, verifies SHA-256 and SQLite integrity, requires an empty Alembic-current target, preserves source IDs, and records every source row in `data_migration_runs` / `data_migration_row_maps`. Names never merge identities. A clearly personal legacy Customer receives a unique person Party and Account; ambiguous or organization-shaped Customer links become `Policy.customer_id IS NULL` assignment work. Commercial policies receive separate named-insured accounts when source facts permit it.
+
+Credentials, OAuth state, sessions, authentication attempts, nonterminal jobs/outbox rows, artifact bytes, and obsolete mutation receipts are excluded from the active target and counted in the ID-only report. Terminal job history is retained; its artifact metadata is marked expired with a non-routable legacy storage key so unavailable source bytes cannot be served or deleted from the active artifact store. Legacy overflow GVW values are normalized with `parse_gvw_pounds`; the unchanged source remains the forensic record. COI holder data is copied to the ignored path configured by `COI_HOLDERS_PATH`.
 
 ## Durable jobs and artifacts (migration branch)
 
@@ -65,6 +79,8 @@ Do not promote production PostgreSQL or cut over write workflows until:
 1. Legacy coverage, vehicle, NAIC, and enterprise backfill gates are finished and verified on production data copies.
 2. A rehearsed SQLite export/import, row-count and referential-integrity verification, application smoke tests, backup/restore rehearsal, and explicit rollback decision point have passed.
 
+The local-beta converter and strict reconciler satisfy the implementation portion of this gate. Promotion still requires a rehearsal of the newest authoritative bundle, manual sample review, hosted recovery evidence, and the documented soak.
+
 Executable cutover, rollback, migration script order, and Alembic stamping procedures belong in [`OPERATIONS.md`](OPERATIONS.md) and completed ExecPlans—not here.
 
 ## Evidence
@@ -77,5 +93,6 @@ Executable cutover, rollback, migration script order, and Alembic stamping proce
 | COI payload limits | `core/coi_payload.py`, `core/policy_limits.py` |
 | COI-generated interests | `core/application/coi_workflow.py` (`record_generated_interest`) |
 | Additional Interests report | `core/application/database_reports.py`, `utils/exporter.py` |
-| Identity and lifecycle | `core/application/identity_service.py`, `core/application/policy_lifecycle.py` |
-| Backfill scripts | `scripts/backfill_*.py`, `scripts/migrate_*.py` |
+| Identity and lifecycle | `core/application/identity_service.py`, `core/application/policy_persistence.py`, `core/application/policy_lifecycle.py` |
+| Identity diagnostics | `scripts/backfill_party_account_from_customers.py` (read-only) |
+| Other backfill scripts | `scripts/backfill_*.py`, `scripts/migrate_*.py` |

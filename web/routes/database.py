@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from datetime import date
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode, urlsplit
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -29,6 +30,7 @@ from core.application.policy_collection_edits import (
 )
 from web.presenters.database import (
     present_coverage_editor,
+    present_customer_assignment,
     present_policy_delete,
     present_policy_delete_link,
     present_policy_detail,
@@ -45,10 +47,349 @@ from web.security.authorization import require_http_capability
 router = APIRouter(tags=["policy-database"])
 templates = Jinja2Templates(directory="web/templates")
 
+_POLICY_DETAIL_BACK_QUERY_KEYS = {
+    "/database/policies": frozenset({"query", "status", "sort", "page"}),
+    "/database/needs-customer-assignment": frozenset({"page"}),
+}
+
+
+def _safe_policy_detail_back_href(back: str) -> str:
+    """Allow local database-list return URLs only, preserving allowed filters."""
+    default = "/database/policies"
+    parsed = urlsplit(back)
+    if parsed.scheme or parsed.netloc or parsed.fragment:
+        return default
+    allowed_keys = _POLICY_DETAIL_BACK_QUERY_KEYS.get(parsed.path)
+    if allowed_keys is None:
+        return default
+    pairs = parse_qsl(parsed.query, keep_blank_values=True)
+    if any(key not in allowed_keys for key, _ in pairs):
+        return default
+    if parsed.path == "/database/needs-customer-assignment":
+        if len(pairs) > 1 or (pairs and pairs[0][0] != "page"):
+            return default
+        if pairs:
+            try:
+                if int(pairs[0][1]) < 1:
+                    return default
+            except ValueError:
+                return default
+    return parsed.path + (f"?{urlencode(pairs)}" if pairs else "")
+
+
+def _safe_assignment_back_href(back: str) -> str:
+    """Allow return only to the assignment queue list."""
+    default = "/database/needs-customer-assignment"
+    parsed = urlsplit(back)
+    if parsed.scheme or parsed.netloc or parsed.fragment:
+        return default
+    if parsed.path != "/database/needs-customer-assignment":
+        return default
+    pairs = parse_qsl(parsed.query, keep_blank_values=True)
+    if len(pairs) > 1 or (pairs and pairs[0][0] != "page"):
+        return default
+    if pairs:
+        try:
+            if int(pairs[0][1]) < 1:
+                return default
+        except ValueError:
+            return default
+    return parsed.path + (f"?{urlencode(pairs)}" if pairs else "")
+
+
+def _parse_optional_id(raw: str, *, field: str) -> tuple[int | None, str | None]:
+    value = (raw or "").strip()
+    if not value:
+        return None, None
+    try:
+        parsed = int(value)
+    except ValueError:
+        return None, f"Choose a valid {field}."
+    if parsed < 1:
+        return None, f"Choose a valid {field}."
+    return parsed, None
+
 
 @router.get("/database")
 def database_root():
     return RedirectResponse("/database/policies", status_code=303)
+
+
+@router.get("/database/needs-customer-assignment", response_class=HTMLResponse)
+def needs_customer_assignment_list(
+    request: Request,
+    page: int = 1,
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
+):
+    try:
+        search = PolicySearchQuery(page=page, page_size=25)
+    except ValueError as exc:
+        raise ApplicationValidationError(
+            "The assignment queue page is invalid.",
+            field_errors=(FieldError("page", str(exc)),),
+        ) from exc
+
+    with request.app.state.runtime.unit_of_work() as uow:
+        result = request.app.state.runtime.portfolio(
+            uow.session, actor=context.actor
+        ).list_needs_customer_assignment(search)
+    view = present_policy_results(
+        result,
+        search,
+        base_path="/database/needs-customer-assignment",
+        detail_base_path="/database/needs-customer-assignment",
+        empty_title="No policies need customer assignment",
+        empty_message="Policies saved without a confirmed servicing customer appear here.",
+    )
+    if request.headers.get("HX-Request", "").lower() == "true":
+        return templates.TemplateResponse(
+            request=request,
+            name="fragments/policy_results.html",
+            context={
+                "results": view,
+                "results_url": "/database/needs-customer-assignment"
+                + (f"?page={page}" if page > 1 else ""),
+            },
+        )
+
+    shell = build_shell_context(request, context)
+    shell.update(
+        {
+            "page_title": "Needs customer assignment",
+            "results": view,
+            "results_url": "/database/needs-customer-assignment"
+            + (f"?page={page}" if page > 1 else ""),
+            "active_database_tab": "needs_customer_assignment",
+        }
+    )
+    return templates.TemplateResponse(
+        request=request,
+        name="pages/database_needs_customer_assignment.html",
+        context=shell,
+    )
+
+
+def _render_customer_assignment(
+    request: Request,
+    context: RequestContext,
+    assignment,
+    *,
+    status_code: int = 200,
+):
+    shell = build_shell_context(request, context)
+    shell.update(
+        {
+            "page_title": f"Assign customer · {assignment.policy_number}",
+            "assignment": assignment,
+            "active_database_tab": "needs_customer_assignment",
+            "csrf_token": request.state.web_session.csrf_token,
+        }
+    )
+    return templates.TemplateResponse(
+        request=request,
+        name="pages/database_customer_assignment.html",
+        context=shell,
+        status_code=status_code,
+    )
+
+
+@router.get("/database/needs-customer-assignment/{policy_id}", response_class=HTMLResponse)
+def needs_customer_assignment_detail(
+    policy_id: int,
+    request: Request,
+    back: str = "/database/needs-customer-assignment",
+    customer_q: str = "",
+    account_q: str = "",
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+):
+    back_href = _safe_assignment_back_href(back)
+    tenant_id = context.tenant_id
+    if tenant_id is None or int(tenant_id) < 1:
+        raise ApplicationValidationError(
+            "Assignment requires trusted tenant context.",
+            field_errors=(FieldError("tenant", "Trusted tenant context is required."),),
+        )
+    with request.app.state.runtime.unit_of_work() as uow:
+        portfolio = request.app.state.runtime.portfolio(uow.session, actor=context.actor)
+        assignment_context = portfolio.get_customer_assignment_context(
+            policy_id, tenant_id=int(tenant_id)
+        )
+        if assignment_context is None:
+            raise ResourceNotFoundError(
+                "The requested policy no longer exists.",
+                error_code="policy.not_found",
+            )
+        if assignment_context.customer_id is not None:
+            return RedirectResponse(f"/database/policies/{policy_id}", status_code=303)
+        customer_candidates = portfolio.search_assignment_customer_candidates(
+            customer_q, tenant_id=int(tenant_id), limit=10
+        )
+        account_candidates = portfolio.search_assignment_account_candidates(
+            account_q, tenant_id=int(tenant_id), limit=10
+        )
+    view = present_customer_assignment(
+        assignment_context,
+        back_href=back_href,
+        idempotency_key=str(uuid4()),
+        customer_candidates=customer_candidates,
+        account_candidates=account_candidates,
+        customer_query=customer_q.strip(),
+        account_query=account_q.strip(),
+    )
+    return _render_customer_assignment(request, context, view)
+
+
+@router.post("/database/needs-customer-assignment/{policy_id}", response_class=HTMLResponse)
+def needs_customer_assignment_resolve(
+    policy_id: int,
+    request: Request,
+    version: str = Form(...),
+    idempotency_key: str = Form(...),
+    customer_id: str = Form(""),
+    account_id: str = Form(""),
+    customer_q: str = Form(""),
+    account_q: str = Form(""),
+    new_customer_first_name: str = Form(""),
+    new_customer_last_name: str = Form(""),
+    create_separate_account: str = Form(""),
+    back: str = Form("/database/needs-customer-assignment"),
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+):
+    back_href = _safe_assignment_back_href(back)
+    errors: dict[str, str] = {}
+    try:
+        expected_version = int(version)
+        if expected_version < 1:
+            raise ValueError
+    except ValueError:
+        expected_version = 0
+        errors["version"] = "The policy version is invalid. Reload and try again."
+    key = (idempotency_key or "").strip()
+    if not key or len(key) > 128:
+        errors["idempotency_key"] = "A valid idempotency key is required."
+        key = str(uuid4())
+    selected_customer_id, customer_error = _parse_optional_id(customer_id, field="customer")
+    selected_account_id, account_error = _parse_optional_id(account_id, field="account")
+    first_name = new_customer_first_name.strip()
+    last_name = new_customer_last_name.strip()
+    creating_person = bool(first_name or last_name)
+    create_separate = create_separate_account.strip().lower() in {"1", "true", "on", "yes"}
+    if customer_error:
+        errors["customer_id"] = customer_error
+    if account_error:
+        errors["account_id"] = account_error
+    if creating_person and selected_customer_id is not None:
+        errors["customer_id"] = "Choose either an existing customer or create a new person."
+    if create_separate and selected_account_id is not None:
+        errors["account_id"] = "Choose either an existing account or create a separate account."
+    if creating_person and (not first_name or not last_name):
+        errors["new_customer_first_name"] = "First name and last name are required."
+        errors["new_customer_last_name"] = "First name and last name are required."
+    if (
+        not creating_person
+        and selected_customer_id is None
+        and selected_account_id is None
+        and not create_separate
+    ):
+        errors["customer_id"] = "Select a servicing customer, a commercial account, or an explicit create action."
+
+    tenant_id = context.tenant_id
+    if tenant_id is None or int(tenant_id) < 1:
+        errors["tenant"] = "Assignment requires trusted tenant context."
+
+    def _reload_view(*, message: str | None = None, status_code: int = 422):
+        with request.app.state.runtime.unit_of_work() as uow:
+            portfolio = request.app.state.runtime.portfolio(uow.session, actor=context.actor)
+            assignment_context = portfolio.get_customer_assignment_context(
+                policy_id, tenant_id=int(tenant_id) if tenant_id is not None else 0
+            )
+            if assignment_context is None:
+                raise ResourceNotFoundError(
+                    "The requested policy no longer exists.",
+                    error_code="policy.not_found",
+                )
+            reload_tenant = int(tenant_id) if tenant_id is not None and int(tenant_id) >= 1 else None
+            customer_candidates = (
+                portfolio.search_assignment_customer_candidates(
+                    customer_q, tenant_id=reload_tenant, limit=10
+                )
+                if reload_tenant is not None
+                else ()
+            )
+            account_candidates = (
+                portfolio.search_assignment_account_candidates(
+                    account_q, tenant_id=reload_tenant, limit=10
+                )
+                if reload_tenant is not None
+                else ()
+            )
+        view = present_customer_assignment(
+            assignment_context,
+            back_href=back_href,
+            idempotency_key=key,
+            customer_candidates=customer_candidates,
+            account_candidates=account_candidates,
+            customer_query=customer_q.strip(),
+            account_query=account_q.strip(),
+            selected_customer_id=str(selected_customer_id or ""),
+            selected_account_id=str(selected_account_id or ""),
+            create_first_name=first_name,
+            create_last_name=last_name,
+            create_separate_account=create_separate,
+            message=message,
+            errors=errors,
+        )
+        return _render_customer_assignment(request, context, view, status_code=status_code)
+
+    if errors:
+        return _reload_view(message="Correct the highlighted fields.")
+
+    try:
+        with request.app.state.runtime.unit_of_work() as uow:
+            request.app.state.runtime.policy_persistence(
+                uow.session,
+                actor=context.actor,
+            ).resolve_customer_assignment(
+                policy_id=policy_id,
+                customer_id=selected_customer_id,
+                account_id=selected_account_id,
+                expected_version=expected_version,
+                idempotency_key=key,
+                tenant_id=int(tenant_id),
+                correlation_id=context.correlation_id,
+                create_first_name=first_name,
+                create_last_name=last_name,
+                create_separate_account=create_separate,
+            )
+            uow.commit()
+    except ResourceNotFoundError:
+        raise
+    except StaleVersionError as exc:
+        errors["version"] = str(exc)
+        return _reload_view(
+            message="This policy changed after you opened it. Reload and try again.",
+            status_code=409,
+        )
+    except ValueError as exc:
+        message = str(exc)
+        lowered = message.lower()
+        if "Idempotency" in message:
+            errors["idempotency_key"] = message
+        elif "first and last" in lowered or "person/contact" in lowered:
+            errors["new_customer_first_name"] = message
+            errors["new_customer_last_name"] = message
+        elif "customer" in lowered:
+            errors["customer_id"] = message
+        elif "account" in lowered or "master" in lowered:
+            errors["account_id"] = message
+        else:
+            errors["form"] = message
+        return _reload_view(message=message)
+
+    return RedirectResponse(
+        "/database/needs-customer-assignment?assigned=1",
+        status_code=303,
+    )
 
 
 @router.get("/database/policies", response_class=HTMLResponse)
@@ -143,7 +484,7 @@ def policy_detail(
             "The requested policy no longer exists.",
             error_code="policy.not_found",
         )
-    back_href = back if back.startswith("/database/policies") and not back.startswith("//") else "/database/policies"
+    back_href = _safe_policy_detail_back_href(back)
     shell = build_shell_context(request, context)
     shell.update(
         {

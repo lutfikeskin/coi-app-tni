@@ -137,16 +137,19 @@ The first production web write cannot occur while Streamlit remains on SQLite al
 2. Produce and verify a fresh SQLite backup.
 3. Apply all expected SQLite compatibility/backfill steps.
 4. Provision managed PostgreSQL in the approved region.
-5. Apply Alembic: `python -m alembic upgrade head`.
-6. Migrate data: `python scripts/migrate_sqlite_to_postgres.py --sqlite insurance_data.db`.
-7. Reconcile: `python scripts/reconcile_sqlite_postgres.py --sqlite insurance_data.db --json`.
-8. Run PostgreSQL integration tests against the target profile.
-9. Configure Streamlit to use PostgreSQL; run deterministic tests and manual smoke (login, upload/review, Database, COI, Gmail status, Telemetry, Audit, backup preparation).
-10. Soak Streamlit on PostgreSQL for at least one business week.
-11. Confirm managed snapshot/PITR and object-storage recovery behavior.
-12. Only then enable the first web mutation feature flag.
+5. Apply Alembic to an exactly empty target: `python -m alembic upgrade head`. The command applies the reviewed PostgreSQL baseline and later revisions; it refuses nonempty unversioned databases.
+6. Inventory the copied unified backup and retain its printed SHA-256: `python scripts/migrate_sqlite_to_postgres.py inventory --bundle <backup.zip> --json-out <private-inventory.json>`.
+7. Migrate only after reviewing the inventory: `python scripts/migrate_sqlite_to_postgres.py migrate --bundle <backup.zip> --target-url "$DATABASE_URL" --expected-sha256 <sha256> --require-empty --json-out <private-migration.json>`.
+8. Reconcile: `python scripts/reconcile_sqlite_postgres.py --bundle <backup.zip> --target-url "$DATABASE_URL" --strict --json`.
+9. Run PostgreSQL integration tests against the target profile.
+10. Configure both presentations to use PostgreSQL; run deterministic tests and manual smoke (login, upload/review, Database, assignment queue, COI, Gmail status, Telemetry, Audit, backup preparation).
+11. Soak PostgreSQL for at least one business week.
+12. Confirm managed snapshot/PITR and object-storage recovery behavior.
+13. Only then enable the first web mutation feature flag.
 
-For SQLite already upgraded by `init_db()`, stamp rather than replay: `python scripts/stamp_alembic_head_if_current.py --db insurance_data.db`.
+For SQLite already upgraded by `init_db()`, stamp rather than replay: `python scripts/stamp_alembic_head_if_current.py --db insurance_data.db`. This compatibility command accepts SQLite paths only and resolves the repository head dynamically. Never use it on PostgreSQL.
+
+Local beta configuration may keep jobs inline and artifacts on ignored local disk. Set `COI_HOLDERS_PATH=.migration_work/runtime/coi_holders.json` so bundle holder data is not written into tracked application data. Gmail and Bitrix may remain unconfigured; Gemini requires `GEMINI_API_KEY` in the local process environment.
 
 Before either presentation writes new production data to PostgreSQL, a verified failure may roll back to SQLite. After a new PostgreSQL production write, the old SQLite file is stale and must not be used as a rollback target. Recovery then uses managed snapshots or point-in-time recovery, not portable backup SQLite copies.
 

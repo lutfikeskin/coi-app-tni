@@ -304,15 +304,21 @@ class ExtractionRunService:
         *,
         policy_id: int,
         document_id: int | None = None,
+        commit: bool = True,
     ) -> bool:
-        """Link an exact no-op run once and emit bounded operational audit events."""
+        """Link an exact no-op run and optionally commit standalone callers."""
         if not run_id:
             return False
         run = self.session.get(ExtractionRun, int(run_id))
         if run is None:
             return False
         correlation_id = run.correlation_id
-        linked = self.link_saved_entities(run.id, document_id, policy_id)
+        linked = self.apply_run_entity_links(
+            run.id,
+            document_id,
+            policy_id,
+            commit=False,
+        )
 
         audit_exists = (
             self.session.query(AuditEvent.id)
@@ -336,6 +342,7 @@ class ExtractionRunService:
                 object_type="policy",
                 object_id=policy_id,
                 metadata={"source": "exact_policy_match"},
+                commit=False,
             )
 
         telemetry_exists = (
@@ -359,8 +366,12 @@ class ExtractionRunService:
                 object_type="policy",
                 object_id=str(policy_id),
                 metadata={"source": "exact_policy_match"},
+                commit=False,
             )
-        return linked or not audit_exists or not telemetry_exists
+        changed = linked or not audit_exists or not telemetry_exists
+        if commit:
+            self.session.commit()
+        return changed
 
     @staticmethod
     def new_correlation_id(prefix: str) -> str:

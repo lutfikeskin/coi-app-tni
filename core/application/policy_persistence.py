@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime
+import hashlib
+import json
 from typing import cast
 
 import pandas as pd
+from sqlalchemy import update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -48,6 +52,8 @@ from core.customer_resolver import CustomerResolver
 from core.database import (
     AdditionalInterest,
     Account,
+    AccountAssignmentDecision,
+    AccountPartyRole,
     COIEmailOperation,
     Customer,
     Document,
@@ -57,8 +63,10 @@ from core.database import (
     Policy,
     PolicyEndorsement,
     PolicyRelationship,
+    PolicyMaster,
 )
 from core.history_service import HistoryService
+from core.insured_entity import is_organization_name
 from core.premium_metadata import PREMIUM_SOURCE_MANUAL, parse_premium_parts
 from core.telemetry import TelemetryService, private_hash
 from utils.naic_utils import normalize_policy_naic_fields
@@ -117,6 +125,332 @@ class PolicyPersistenceService:
             **kwargs,
         )
 
+    def _assignment_tenant_id(self, policy: Policy, tenant_id: int | None) -> int:
+        """Require trusted caller tenant and reject inconsistent persisted context."""
+        if tenant_id is None or int(tenant_id) < 1:
+            raise ValueError("Assignment requires trusted tenant context.")
+        resolved = int(tenant_id)
+        if policy.policy_master is not None and int(policy.policy_master.tenant_id) != resolved:
+            raise ValueError("Policy is outside the active tenant.")
+        if policy.account_id is not None:
+            account = self.session.get(Account, policy.account_id)
+            if account is not None and int(account.tenant_id) != resolved:
+                raise ValueError("Policy is outside the active tenant.")
+        return resolved
+
+    @staticmethod
+    def _assignment_fingerprint(
+        *,
+        policy_id: int,
+        customer_id: int | None,
+        account_id: int | None,
+        actor_id: int | None,
+        action: str,
+        create_first_name: str = "",
+        create_last_name: str = "",
+        create_separate_account: bool = False,
+    ) -> str:
+        payload = {
+            "policy_id": policy_id,
+            "customer_id": customer_id,
+            "account_id": account_id,
+            "actor_id": actor_id,
+            "command": action,
+            "create_first_name": create_first_name,
+            "create_last_name": create_last_name,
+            "create_separate_account": bool(create_separate_account),
+        }
+        return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+    def _create_assignment_person(
+        self,
+        *,
+        tenant_id: int,
+        first_name: str,
+        last_name: str,
+    ) -> Customer:
+        first = first_name.strip()
+        last = last_name.strip()
+        if not first or not last:
+            raise ValueError("New servicing customer requires first and last name.")
+        full_name = f"{first} {last}"
+        if is_organization_name(full_name):
+            raise ValueError("New servicing customer must be a person/contact, not a business name.")
+        customer = Customer(full_name=full_name)
+        self.session.add(customer)
+        self.session.flush()
+        party = Party(
+            tenant_id=tenant_id,
+            party_type="person",
+            legal_name=full_name,
+            display_name=full_name,
+            status="active",
+        )
+        self.session.add(party)
+        self.session.flush()
+        customer.party_id = party.id
+        return customer
+
+    def _create_separate_commercial_account(
+        self,
+        *,
+        tenant_id: int,
+        policy: Policy,
+    ) -> Account:
+        named_insured = (policy.insured_name or policy.business_name or "").strip()
+        if not named_insured:
+            raise ValueError("Creating a separate account requires named insured text on the policy.")
+        party = Party(
+            tenant_id=tenant_id,
+            party_type="organization",
+            legal_name=named_insured,
+            display_name=named_insured,
+            status="active",
+        )
+        self.session.add(party)
+        self.session.flush()
+        account = Account(
+            tenant_id=tenant_id,
+            account_type="commercial",
+            display_name=named_insured,
+            status="active",
+        )
+        self.session.add(account)
+        self.session.flush()
+        self.session.add(
+            AccountPartyRole(
+                tenant_id=tenant_id,
+                account_id=account.id,
+                party_id=party.id,
+                role_code="named_insured",
+                is_primary=True,
+            )
+        )
+        self.session.flush()
+        return account
+
+    def resolve_customer_assignment(
+        self,
+        *,
+        policy_id: int,
+        customer_id: int | None,
+        account_id: int | None,
+        expected_version: int,
+        idempotency_key: str,
+        tenant_id: int | None,
+        correlation_id: str | None = None,
+        create_first_name: str = "",
+        create_last_name: str = "",
+        create_separate_account: bool = False,
+    ) -> AccountAssignmentDecision:
+        """Apply an explicit operator assignment; names never select identity."""
+        if not idempotency_key:
+            raise ValueError("An idempotency key is required.")
+        first_name = (create_first_name or "").strip()
+        last_name = (create_last_name or "").strip()
+        creating_person = bool(first_name or last_name)
+        if creating_person and customer_id is not None:
+            raise ValueError("Choose either an existing customer or create a new person.")
+        if create_separate_account and account_id is not None:
+            raise ValueError("Choose either an existing account or create a separate account.")
+        if creating_person and (not first_name or not last_name):
+            raise ValueError("New servicing customer requires first and last name.")
+        if not creating_person and customer_id is None and account_id is None and not create_separate_account:
+            raise ValueError("Select a servicing customer, a commercial account, or an explicit create action.")
+
+        policy = self.session.get(Policy, policy_id)
+        if policy is None:
+            raise ValueError("Policy not found.")
+        tenant_id = self._assignment_tenant_id(policy, tenant_id)
+        actor_id = getattr(self.actor, "user_id", None)
+        action = (
+            "create_person_and_separate_account"
+            if creating_person and create_separate_account
+            else "create_person"
+            if creating_person
+            else "create_separate_account"
+            if create_separate_account
+            else "explicit_assignment"
+        )
+        # Fingerprint uses requested inputs, not post-create IDs, so replays match.
+        fingerprint_account_id = None if create_separate_account else (
+            account_id if account_id is not None else policy.account_id
+        )
+        fingerprint = self._assignment_fingerprint(
+            policy_id=policy.id,
+            customer_id=None if creating_person else customer_id,
+            account_id=fingerprint_account_id,
+            actor_id=actor_id,
+            action=action,
+            create_first_name=first_name.lower(),
+            create_last_name=last_name.lower(),
+            create_separate_account=create_separate_account,
+        )
+        existing = self.session.query(AccountAssignmentDecision).filter_by(
+            tenant_id=tenant_id, idempotency_key=idempotency_key
+        ).one_or_none()
+        if existing is not None:
+            if existing.request_fingerprint != fingerprint:
+                raise ValueError("Idempotency key was already used for a different assignment.")
+            return existing
+        if int(policy.version) != int(expected_version):
+            raise StaleVersionError("This policy changed after you opened it. Reload and try again.")
+
+        # Retaining the current account is semantically identical to selecting it
+        # unless the operator asked to create a separate commercial account.
+        resolved_account_id = (
+            None
+            if create_separate_account
+            else (account_id if account_id is not None else policy.account_id)
+        )
+        customer = self.session.get(Customer, customer_id) if customer_id is not None else None
+        account = self.session.get(Account, resolved_account_id) if resolved_account_id is not None else None
+        if customer_id is not None and (
+            customer is None or customer.party is None or customer.party.party_type != "person"
+            or customer.party.status != "active" or int(customer.party.tenant_id) != tenant_id
+        ):
+            raise ValueError("Selected servicing customer must be an active person in this tenant.")
+        if resolved_account_id is not None:
+            active_named_insured = self.session.query(AccountPartyRole).join(Party).filter(
+                AccountPartyRole.account_id == resolved_account_id,
+                AccountPartyRole.tenant_id == tenant_id,
+                AccountPartyRole.role_code == "named_insured",
+                AccountPartyRole.ended_at.is_(None),
+                Party.party_type == "organization",
+                Party.status == "active",
+                Party.tenant_id == tenant_id,
+            ).first()
+            if (
+                account is None or account.status != "active" or account.account_type != "commercial"
+                or int(account.tenant_id) != tenant_id
+                or active_named_insured is None or int(active_named_insured.party.tenant_id) != tenant_id
+            ):
+                raise ValueError("Selected commercial account is not active named-insured account.")
+        if policy.policy_master_id is not None:
+            master_account_id = policy.policy_master.account_id if policy.policy_master else None
+            shared_master = (
+                self.session.query(Policy)
+                .filter(Policy.policy_master_id == policy.policy_master_id)
+                .count()
+                > 1
+            )
+            if create_separate_account and master_account_id is not None and shared_master:
+                raise ValueError(
+                    "Cannot create a separate account while other policies share this policy master."
+                )
+            if (
+                resolved_account_id is not None
+                and master_account_id is not None
+                and master_account_id != resolved_account_id
+                and not create_separate_account
+            ):
+                raise ValueError("Selected account conflicts with policy master.")
+
+        prior = self.session.query(AccountAssignmentDecision).filter_by(policy_id=policy.id).order_by(AccountAssignmentDecision.id.desc()).first()
+        decision = AccountAssignmentDecision(
+            tenant_id=tenant_id,
+            policy_id=policy.id,
+            account_id=resolved_account_id,
+            customer_id=customer_id,
+            action=action,
+            evidence_categories=(
+                ["operator_created_person", "operator_created_separate_account"]
+                if creating_person and create_separate_account
+                else ["operator_created_person"]
+                if creating_person
+                else ["operator_created_separate_account"]
+                if create_separate_account
+                else ["operator_selected_ids"]
+            ),
+            actor_id=actor_id,
+            correlation_id=correlation_id,
+            idempotency_key=idempotency_key,
+            request_fingerprint=fingerprint,
+            supersedes_id=prior.id if prior else None,
+        )
+        # Use a savepoint so an idempotency unique-key race can reload without
+        # rolling back the caller-owned Unit of Work. Keep audit inside the
+        # savepoint so injected failures undo the assignment on SQLite paths
+        # that lack an explicit outer transaction.
+        try:
+            with self.session.begin_nested():
+                if creating_person:
+                    customer = self._create_assignment_person(
+                        tenant_id=tenant_id,
+                        first_name=first_name,
+                        last_name=last_name,
+                    )
+                    customer_id = customer.id
+                    decision.customer_id = customer_id
+                if create_separate_account:
+                    account = self._create_separate_commercial_account(
+                        tenant_id=tenant_id,
+                        policy=policy,
+                    )
+                    resolved_account_id = account.id
+                    decision.account_id = resolved_account_id
+                self.session.add(decision)
+                if customer is not None and account is not None:
+                    party_id = customer.party_id
+                    if party_id is None:
+                        raise ValueError("Selected servicing customer must be an active person in this tenant.")
+                    contact_role = self.session.query(AccountPartyRole).filter_by(
+                        tenant_id=tenant_id, account_id=account.id, party_id=party_id,
+                        role_code="servicing_contact", ended_at=None,
+                    ).one_or_none()
+                    if contact_role is None:
+                        contact_role = AccountPartyRole(
+                            tenant_id=tenant_id, account_id=account.id, party_id=party_id,
+                            role_code="servicing_contact",
+                        )
+                        self.session.add(contact_role)
+                if (
+                    policy.policy_master_id is not None
+                    and resolved_account_id is not None
+                ):
+                    if policy.policy_master.account_id is None:
+                        claimed = self.session.execute(
+                            update(PolicyMaster)
+                            .where(PolicyMaster.id == policy.policy_master_id)
+                            .where(PolicyMaster.account_id.is_(None))
+                            .values(account_id=resolved_account_id)
+                        ).rowcount
+                        if not claimed:
+                            self.session.refresh(policy.policy_master)
+                            if policy.policy_master.account_id != resolved_account_id:
+                                raise ValueError("Selected account conflicts with policy master.")
+                    elif create_separate_account:
+                        # Explicit single-policy remastering: replace the master's account.
+                        self.session.execute(
+                            update(PolicyMaster)
+                            .where(PolicyMaster.id == policy.policy_master_id)
+                            .values(account_id=resolved_account_id)
+                        )
+                if customer_id is not None or creating_person:
+                    policy.customer_id = customer_id
+                if account_id is not None or create_separate_account:
+                    policy.account_id = resolved_account_id
+                policy.version += 1
+                self.session.flush()
+                self._record_policy_event(
+                    "policy_customer_assignment_resolved", policy=policy,
+                    correlation_id=correlation_id,
+                    metadata={"decision_id": decision.id, "customer_id": customer_id, "account_id": resolved_account_id},
+                    commit=False,
+                )
+        except IntegrityError:
+            raced = self.session.query(AccountAssignmentDecision).filter_by(
+                tenant_id=tenant_id, idempotency_key=idempotency_key
+            ).one_or_none()
+            if raced is None:
+                raise
+            if raced.request_fingerprint != fingerprint:
+                raise ValueError("Idempotency key was already used for a different assignment.")
+            return raced
+        except StaleDataError as exc:
+            raise StaleVersionError("This policy changed after you opened it. Reload and try again.") from exc
+        return decision
+
     def create_policy_from_dict(self, data: dict) -> Policy:
         return create_policy_from_dict(data)
 
@@ -135,6 +469,14 @@ class PolicyPersistenceService:
         policy_block = extraction_result.get("policy") or {}
         return (policy.business_name or policy_block.get("business_name") or "").strip()
 
+    def _is_commercial_payload(self, policy: Policy, extraction_result: dict) -> bool:
+        policy_type = (
+            policy.policy_type
+            or (extraction_result.get("classification") or {}).get("policy_type")
+            or ""
+        ).strip()
+        return bool(policy_type and policy_type != "personal_auto")
+
     def _link_customer_from_extraction(
         self,
         policy: Policy,
@@ -149,14 +491,50 @@ class PolicyPersistenceService:
                 "Cannot save policy without a named insured. Enter the insured name before saving.",
             )
 
+        is_commercial = self._is_commercial_payload(policy, extraction_result)
+        if extraction_result.get("_review_deny_customer_match"):
+            policy.customer_id = None
+            return True, None
+        existing_customer = self.session.get(Customer, policy.customer_id) if policy.customer_id else None
+        existing_party = (
+            self.session.get(Party, existing_customer.party_id)
+            if existing_customer is not None and existing_customer.party_id
+            else None
+        )
+        if is_commercial and existing_customer is not None and (
+            is_organization_name(existing_customer.full_name or "")
+            or (existing_party is not None and existing_party.party_type != "person")
+        ):
+            return (
+                False,
+                "This commercial policy is linked to a legacy organization-backed Customer. "
+                "Keep the policy unassigned or choose a person/contact before saving.",
+            )
         override_customer_id = extraction_result.get("_review_confirm_customer_id")
-        owner_name_override = (extraction_result.get("_review_commercial_owner_name") or "").strip()
-        business_name = self._business_name_from_payload(policy, extraction_result)
+        create_customer_name = str(extraction_result.get("_review_create_customer_name") or "").strip()
+        if create_customer_name:
+            if is_organization_name(create_customer_name):
+                return False, "New servicing customer must be a person/contact, not a business name."
+            customer = resolver.create_customer(
+                full_name=create_customer_name,
+                entity_name=create_customer_name,
+                entity_type="personal",
+            )
+            policy.customer_id = customer.id
+            return True, None
 
         if override_customer_id:
             customer = self.session.get(Customer, int(override_customer_id))
-            if customer:
-                policy.customer_id = customer.id
+            if customer is None:
+                return False, "Selected servicing customer was not found."
+            customer_party = self.session.get(Party, customer.party_id) if customer.party_id else None
+            if is_commercial and (
+                is_organization_name(customer.full_name or "")
+                or (customer_party is not None and customer_party.party_type != "person")
+            ):
+                return False, "Servicing customer must be a person/contact, not a business name."
+            policy.customer_id = customer.id
+            if not is_commercial:
                 resolver.add_entity(
                     customer,
                     insured_name,
@@ -166,6 +544,16 @@ class PolicyPersistenceService:
             return True, None
 
         resolution = resolver.resolve(extraction_result)
+        if is_commercial:
+            if resolution["confidence"] in {"confirmed", "suggested"}:
+                extraction_result["_customer_suggestion"] = {
+                    "customer_id": resolution["customer"].id,
+                    "reason": resolution["match_reason"],
+                }
+            # Named-insured text is document evidence, not proof of a servicing
+            # person. Commercial saves stay unassigned until operator confirms.
+            return True, None
+
         if resolution["confidence"] == "confirmed":
             customer = resolution["customer"]
             policy.customer_id = customer.id
@@ -184,39 +572,26 @@ class PolicyPersistenceService:
             }
             return True, None
 
-        policy_type = (
-            policy.policy_type
-            or (extraction_result.get("classification") or {}).get("policy_type")
-            or ""
-        ).strip()
-        if policy_type == "personal_auto":
-            customer = resolver.create_customer(
-                full_name=insured_name,
-                entity_name=insured_name,
-                entity_type="personal",
-            )
-            policy.customer_id = customer.id
-            return True, None
-
-        customer = resolver.create_customer_for_commercial(
-            insured_name,
-            business_name=business_name,
-            owner_name_override=owner_name_override,
-        )
-        policy.customer_id = customer.id
+        # No extracted name, driver, VIN, or address match proves servicing
+        # identity. An operator must confirm an existing person, create one,
+        # or explicitly save without a Customer.
         return True, None
 
     def _sync_identity_bridge(self, policy: Policy, extraction_result: dict) -> None:
-        if not policy.customer_id:
+        customer = self.session.get(Customer, policy.customer_id) if policy.customer_id else None
+        if self._is_commercial_payload(policy, extraction_result):
+            self._identity.sync_commercial_named_insured(
+                policy,
+                extraction_result,
+                customer=customer,
+            )
             return
-        customer = self.session.get(Customer, policy.customer_id)
-        if not customer:
-            return
-        self._identity.sync_after_customer_link(
-            policy,
-            extraction_result,
-            customer=customer,
-        )
+        if customer is not None:
+            self._identity.sync_after_customer_link(
+                policy,
+                extraction_result,
+                customer=customer,
+            )
 
     def _sync_policy_lifecycle(self, policy: Policy) -> None:
         self._lifecycle.ensure_master_and_term(policy)
@@ -243,12 +618,13 @@ class PolicyPersistenceService:
             or policy.get("document_type") == "application"
         )
 
-    def _enforce_application_pending_gate(self, extraction_result: dict) -> None:
+    def _enforce_application_active_status(self, extraction_result: dict) -> None:
+        """Application documents are bound evidence and always save Active."""
         if not self._is_application_payload(extraction_result):
             return
         policy = extraction_result.setdefault("policy", {})
-        policy["status"] = "Pending"
-        policy["policy_status"] = "pending"
+        policy["status"] = "Active"
+        policy["policy_status"] = "active"
 
     def _sync_enterprise_after_policy_change(
         self,
@@ -258,8 +634,7 @@ class PolicyPersistenceService:
         source: str,
         changes: list[dict] | None = None,
     ) -> None:
-        if policy.customer_id:
-            self._sync_identity_bridge(policy, extraction_result)
+        self._sync_identity_bridge(policy, extraction_result)
         self._sync_policy_lifecycle(policy)
         self.session.flush()
         self._sync_document_provenance(
@@ -291,8 +666,7 @@ class PolicyPersistenceService:
             if not ok:
                 return False, error_message or "Could not link customer."
 
-        if policy.customer_id:
-            self._sync_identity_bridge(policy, ctx.extraction_result)
+        self._sync_identity_bridge(policy, ctx.extraction_result)
         self._sync_policy_lifecycle(policy)
 
         if persist_attached:
@@ -308,14 +682,13 @@ class PolicyPersistenceService:
             change_summary=f"Policy saved from {ctx.source}",
         )
 
-        self.session.commit()
-
         success_message = (
             "Saved successfully" if ctx.source == "extraction" else "Saved policy manually."
         )
         self._record_policy_event(
             "policy_saved",
             policy=policy,
+            commit=False,
             metadata={
                 "source": ctx.source,
                 "vehicles": len(ctx.extraction_result.get("vehicles") or []),
@@ -341,6 +714,7 @@ class PolicyPersistenceService:
                     "policy_save_skipped_duplicate",
                     status="skipped",
                     policy=existing,
+                    commit=False,
                     metadata={
                         "reason": "create_new_conflict",
                         "duplicate_action": duplicate_action,
@@ -362,12 +736,24 @@ class PolicyPersistenceService:
         is_changed, changes, collection_changes = history_svc.compare_and_record(
             existing, normalized, source="AI_Re-Extraction", event_type="AI_EXTRACTION"
         )
+        resolver = CustomerResolver(self.session)
         if not is_changed:
+            customer_before = existing.customer_id
+            ok, error_message = self._link_customer_from_extraction(
+                existing,
+                extraction_result,
+                resolver=resolver,
+            )
+            if not ok:
+                return False, error_message
+            self._sync_identity_bridge(existing, extraction_result)
+            if existing.customer_id != customer_before:
+                self.session.flush()
+                return True, "Updated customer assignment without policy changes."
             return False, "No changes detected."
 
         sync_policy_collections_from_orm(existing, new_policy, collection_changes)
 
-        resolver = CustomerResolver(self.session)
         ok, error_message = self._link_customer_from_extraction(
             existing,
             extraction_result,
@@ -376,8 +762,7 @@ class PolicyPersistenceService:
         if not ok:
             return False, error_message
 
-        if existing.customer_id:
-            self._sync_identity_bridge(existing, extraction_result)
+        self._sync_identity_bridge(existing, extraction_result)
         self._sync_policy_lifecycle(existing)
 
         update_type = classify_update(existing, new_policy)
@@ -389,10 +774,10 @@ class PolicyPersistenceService:
             extraction_result,
             source_channel="extraction",
         )
-        self.session.commit()
         self._record_policy_event(
             "policy_updated",
             policy=existing,
+            commit=False,
             metadata={
                 "changes": len(changes),
                 "changed_fields": [change.get("field") for change in changes],
@@ -402,28 +787,33 @@ class PolicyPersistenceService:
         )
         return True, f"Updated existing policy. {len(changes)} changes logged (Version updated)."
 
-    def save_policy_from_extraction(self, extraction_result):
+    def save_policy_from_extraction(self, extraction_result, *, commit: bool = True):
+        """Save extraction data; direct callers commit, UoW callers own transaction."""
         try:
-            return self._save_policy_from_extraction_impl(extraction_result)
+            result = self._save_policy_from_extraction_impl(extraction_result)
+            if commit:
+                self.session.commit()
+            return result
         except Exception as exc:
-            self.session.rollback()
-            self._record_policy_event(
-                "policy_save_failed",
-                status="failure",
-                metadata={"source": "extraction", "error_class": type(exc).__name__},
-            )
+            if commit:
+                self.session.rollback()
+                self._record_policy_event(
+                    "policy_save_failed",
+                    status="failure",
+                    metadata={"source": "extraction", "error_class": type(exc).__name__},
+                )
             raise
 
     def _save_policy_from_extraction_impl(self, extraction_result):
-        self._enforce_application_pending_gate(extraction_result)
+        self._enforce_application_active_status(extraction_result)
         if extraction_result.get("policy_data_source") == "endorsement_summary":
-            return self.save_endorsement_from_extraction(extraction_result)
+            return self.save_endorsement_from_extraction(extraction_result, commit=False)
         extraction_result["_related_policy_candidates"] = self._queries.find_related_policies(extraction_result)
         if extraction_result.get("policy_data_source") == "coi_summary" and extraction_result.get("coi_summary", {}).get("policies"):
             return self._save_policies_from_coi_summary(extraction_result)
         return self._save_single_extraction_payload(extraction_result)
 
-    def save_endorsement_from_extraction(self, extraction_result):
+    def save_endorsement_from_extraction(self, extraction_result, *, commit: bool = True):
         endorsement = extraction_result.get("endorsement") or {}
         parent_policy_number = clean_text(endorsement.get("parent_policy_number"))
         if not parent_policy_number:
@@ -451,15 +841,17 @@ class PolicyPersistenceService:
                 change_summary=endorsement_row.changes_summary,
             )
             parent.updated_at = datetime.utcnow()
-        self.session.commit()
         self._record_policy_event(
             "endorsement_saved",
+            commit=False,
             metadata={
                 "has_parent": bool(parent),
                 "parent_policy_id": parent.id if parent else None,
                 "parent_policy_hash": private_hash(parent_policy_number, length=8),
             },
         )
+        if commit:
+            self.session.commit()
         if parent:
             return True, f"Saved endorsement linked to {parent.policy_number}."
         return True, "Saved endorsement without parent match (manual reconciliation needed)."
@@ -488,6 +880,7 @@ class PolicyPersistenceService:
 
         self._record_policy_event(
             "policy_coi_summary_saved",
+            commit=False,
             metadata={
                 "saved_count": saved_count,
                 "updated_count": updated_count,
@@ -501,7 +894,9 @@ class PolicyPersistenceService:
             f"COI summary processed: {saved_count} new, {updated_count} updated, {skipped_count} skipped."
         )
 
-    def save_manual_policy_from_payload(self, policy_payload: dict) -> tuple[bool, str]:
+    def save_manual_policy_from_payload(
+        self, policy_payload: dict, *, commit: bool = True
+    ) -> tuple[bool, str]:
         policy_number = (policy_payload.get("policy_number") or "").strip()
         if not policy_number:
             return False, "Policy number is required."
@@ -522,17 +917,21 @@ class PolicyPersistenceService:
                 source="manual",
                 extraction_result=build_manual_extraction_result(policy_payload),
             )
-            return self._finalize_new_policy(policy, ctx)
+            result = self._finalize_new_policy(policy, ctx)
+            if commit:
+                self.session.commit()
+            return result
         except Exception as exc:
-            self.session.rollback()
-            self._record_policy_event(
-                "policy_save_failed",
-                status="failure",
-                metadata={"source": "manual", "error_class": type(exc).__name__},
-            )
+            if commit:
+                self.session.rollback()
+                self._record_policy_event(
+                    "policy_save_failed",
+                    status="failure",
+                    metadata={"source": "manual", "error_class": type(exc).__name__},
+                )
             raise
 
-    def save_policy_object(self, policy: Policy):
+    def save_policy_object(self, policy: Policy, *, commit: bool = True):
         """Low-level save; prefer save_manual_policy_from_payload for UI manual entry."""
         existing = self._queries.get_policy_by_number(policy.policy_number)
         if existing:
@@ -569,14 +968,18 @@ class PolicyPersistenceService:
             link_customer=not policy.customer_id,
         )
         try:
-            return self._finalize_new_policy(policy, ctx, persist_attached=True)
+            result = self._finalize_new_policy(policy, ctx, persist_attached=True)
+            if commit:
+                self.session.commit()
+            return result
         except Exception as exc:
-            self.session.rollback()
-            self._record_policy_event(
-                "policy_save_failed",
-                status="failure",
-                metadata={"source": "manual", "error_class": type(exc).__name__},
-            )
+            if commit:
+                self.session.rollback()
+                self._record_policy_event(
+                    "policy_save_failed",
+                    status="failure",
+                    metadata={"source": "manual", "error_class": type(exc).__name__},
+                )
             raise
 
     def confirm_customer_match(self, policy_id, customer_id):
@@ -604,8 +1007,10 @@ class PolicyPersistenceService:
             metadata={"customer_id": customer_id},
         )
 
-    def save_with_relationship(self, extraction_result, related_policy_id, relationship_type):
-        saved_result = self.save_policy_from_extraction(extraction_result)
+    def save_with_relationship(
+        self, extraction_result, related_policy_id, relationship_type, *, commit: bool = True
+    ):
+        saved_result = self.save_policy_from_extraction(extraction_result, commit=False)
         new_policy = self._queries.get_policy_by_number(extraction_result["policy"]["policy_number"])
         if not new_policy:
             return saved_result
@@ -626,15 +1031,17 @@ class PolicyPersistenceService:
 
         self.session.flush()
         self._transactions.record_relationship_link(relationship)
-        self.session.commit()
         self._record_policy_event(
             "policy_relationship_saved",
             policy=new_policy,
+            commit=False,
             metadata={
                 "related_policy_id": related_policy_id,
                 "relationship_type": relationship_type,
             },
         )
+        if commit:
+            self.session.commit()
         return saved_result
 
     def update_policy(
@@ -697,13 +1104,6 @@ class PolicyPersistenceService:
         else:
             final_payload = {"policy": updated_data}
 
-        proposed_status = (final_payload.get("policy") or {}).get("status")
-        if (
-            policy.document_type == "application"
-            and str(proposed_status or "").casefold() == "active"
-        ):
-            return False, "Application policies require explicit bound-evidence promotion before becoming Active."
-
         normalize_policy_naic_fields(final_payload.setdefault("policy", {}), policy)
 
         is_changed, changes, collection_changes = history_svc.compare_and_record(
@@ -711,6 +1111,11 @@ class PolicyPersistenceService:
         )
 
         if is_changed:
+            if (
+                policy.document_type == "application"
+                and "status" in (final_payload.get("policy") or {})
+            ):
+                policy.policy_status = str(policy.status or "").casefold()
             policy.version = current_version + 1
             premium_changed = any(change.get("field") == "premium" for change in changes)
             if premium_changed:
@@ -816,32 +1221,6 @@ class PolicyPersistenceService:
             expected_version=expected_version,
             commit=commit,
         )
-
-    def promote_application_to_active(self, policy_id: int, evidence_type: str) -> tuple[bool, str]:
-        """Promote a Pending application only after a reviewer confirms bound evidence."""
-        allowed = {
-            "declaration_page",
-            "certificate_of_insurance",
-            "carrier_confirmation",
-            "other",
-        }
-        if evidence_type not in allowed:
-            return False, "Select a valid bound-coverage evidence type."
-        policy = self.session.get(Policy, policy_id)
-        if policy is None:
-            return False, "Policy not found."
-        if policy.document_type != "application":
-            return False, "Only application-sourced policies use bound-evidence promotion."
-        policy.status = "Active"
-        policy.policy_status = "active"
-        policy.updated_at = datetime.utcnow()
-        self.session.commit()
-        self._record_policy_event(
-            "policy_application_promoted",
-            policy=policy,
-            metadata={"evidence_type": evidence_type, "source": "bound_evidence_confirmation"},
-        )
-        return True, "Application policy promoted to Active."
 
     def delete_policy(
         self,

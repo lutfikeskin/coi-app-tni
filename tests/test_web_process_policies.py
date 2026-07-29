@@ -14,7 +14,16 @@ from core.application.job_operations import JobOperationsService
 from core.application.malware_scan import AllowAllMalwareScanner
 from core.application.web_sessions import WebSessionService
 from core.audit import AuditActor
-from core.database import AppUser, ExtractionRun, Policy, init_db
+from core.database import (
+    AppUser,
+    Customer,
+    ExtractionRun,
+    Party,
+    Policy,
+    PolicyEndorsement,
+    PolicyTransaction,
+    init_db,
+)
 from core.platform.unit_of_work import UnitOfWork
 from web.app import create_app
 from web.security.rate_limit import MemoryRateLimiter
@@ -147,6 +156,163 @@ def test_operator_empty_process_policies_list(monkeypatch, tmp_path):
     assert "Durable web upload is disabled" in response.text
     for marker in FORBIDDEN_PAYLOAD_MARKERS:
         assert marker not in response.text
+
+
+def test_manual_policy_entry_validates_and_persists(monkeypatch, tmp_path):
+    db_path = tmp_path / "process-manual-entry.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _session(engine, role="user", email="operator@example.com")
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get("/policies/process/manual")
+        assert page.status_code == 200
+        assert "Manual policy entry" in page.text
+        assert 'name="policy_number"' in page.text
+        assert 'name="insured_name"' in page.text
+
+        invalid = client.post(
+            "/policies/process/manual",
+            data={"_csrf": session.csrf_token, "policy_number": ""},
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        assert invalid.status_code == 422
+        assert "Policy number and insured name are required." in invalid.text
+        assert 'name="policy_number"' in invalid.text
+        assert 'name="insured_name"' in invalid.text
+
+        saved = client.post(
+            "/policies/process/manual",
+            data={
+                "_csrf": session.csrf_token,
+                "policy_number": "MANUAL-HTTP-1",
+                "insured_name": "Manual HTTP Insured",
+                "carrier_name": "Manual Carrier",
+                "effective_date": "2026-01-01",
+                "expiration_date": "2027-01-01",
+                "policy_type": "commercial_auto",
+                "classification_confidence": "high",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert saved.status_code == 303
+        assert saved.headers["location"] == "/policies/process?manual_saved=1"
+
+        completed = client.get(saved.headers["location"])
+        assert completed.status_code == 200
+        assert "Manual policy saved." in completed.text
+
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.query(Policy).filter_by(policy_number="MANUAL-HTTP-1").one()
+        assert policy.insured_name == "Manual HTTP Insured"
+        assert policy.carrier_name == "Manual Carrier"
+        assert policy.effective_date.isoformat() == "2026-01-01"
+        assert policy.expiration_date.isoformat() == "2027-01-01"
+        assert policy.policy_type == "commercial_auto"
+        assert policy.classification_confidence == "high"
+
+
+def test_endorsement_review_save_creates_parent_linked_transaction(monkeypatch, tmp_path):
+    db_path = tmp_path / "process-endorsement-save.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    engine = init_db(str(db_path))
+    session = _session(engine, role="user", email="operator@example.com")
+    with UnitOfWork(engine) as uow:
+        parent = Policy(
+            policy_number="ENDORSE-HTTP-PARENT",
+            insured_name="Endorsement Parent LLC",
+            carrier_name="Parent Carrier",
+        )
+        uow.session.add(parent)
+        uow.commit()
+        parent_id = int(parent.id)
+
+    def _patched(self, file_bytes, api_key, status_callback=None, force_refresh=False,
+                 user_policy_type=None, correlation_id=None):
+        sha = hashlib.sha256(file_bytes).hexdigest()
+        run = ExtractionRun(
+            correlation_id=correlation_id or "extract-endorsement",
+            document_sha256=sha,
+            status="succeeded",
+            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            steps_json=[],
+        )
+        self.session.add(run)
+        self.session.flush()
+        return (
+            {
+                "document_type": "endorsement",
+                "policy_data_source": "endorsement_summary",
+                "classification": {
+                    "policy_type": "commercial_auto",
+                    "document_type": "endorsement",
+                },
+                "endorsement": {
+                    "parent_policy_number": "ENDORSE-HTTP-PARENT",
+                    "endorsement_type": "vehicle_add",
+                    "endorsement_form_number": "CA 20 01",
+                    "effective_date": "2026-02-01",
+                    "changes_summary": "Added vehicle 42.",
+                },
+                "_extraction_run_id": int(run.id),
+                "_source_document_sha256": sha,
+            },
+            {"source": "test"},
+            None,
+        )
+
+    monkeypatch.setattr(
+        "core.extraction_service.ExtractionService.process_pdf", _patched,
+    )
+
+    settings = _settings(extraction_jobs_inline_enabled=True)
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get("/policies/process")
+        _, upload_idem = _csrf_and_idempotency(page.text)
+        upload = client.post(
+            "/policies/process/uploads",
+            data={"_csrf": session.csrf_token, "idempotency_key": upload_idem},
+            files={"file": ("endorsement.pdf", _blank_pdf(), "application/pdf")},
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert upload.status_code == 303
+        job_path = upload.headers["location"]
+
+        review = client.get(f"{job_path}/review")
+        assert review.status_code == 200
+        assert "Endorsement" in review.text
+        assert "Endorsements are saved read-only and linked to their parent policy." in review.text
+        assert "ENDORSE-HTTP-PARENT" in review.text
+        assert 'name="insured_name"' not in review.text
+        _, save_idem = _csrf_and_idempotency(review.text)
+        assert save_idem
+
+        saved = client.post(
+            f"{job_path}/save",
+            data={"_csrf": session.csrf_token, "idempotency_key": save_idem},
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert saved.status_code == 303
+        assert saved.headers["location"] == f"{job_path}/review?saved=1"
+
+    with UnitOfWork(engine) as uow:
+        parent = uow.session.query(Policy).filter_by(id=parent_id).one()
+        assert uow.session.query(Policy).count() == 1
+        endorsement = uow.session.query(PolicyEndorsement).one()
+        transaction = uow.session.query(PolicyTransaction).one()
+        assert endorsement.parent_policy_id == parent_id
+        assert endorsement.parent_policy_number == "ENDORSE-HTTP-PARENT"
+        assert endorsement.endorsement_type == "vehicle_add"
+        assert transaction.transaction_type == "endorsement"
+        assert transaction.policy_term_id == parent.policy_term_id
+        assert transaction.raw_payload["endorsement_id"] == endorsement.id
 
 
 def test_upload_policy_type_is_constrained_and_validated(monkeypatch, tmp_path):
@@ -640,6 +806,11 @@ def test_save_with_edited_scalars_persists_overrides(monkeypatch, tmp_path):
                     "effective_date": "2026-01-01",
                     "expiration_date": "2027-01-01",
                 },
+                "field_evidence": {
+                    "insured_name": [
+                        {"page_number": 2, "matched_text": "Original Name"},
+                    ],
+                },
                 "coverages": [{"coverage_type": "AL", "limit_amount": 1000000}],
                 "vehicles": [],
                 "drivers": [],
@@ -675,6 +846,9 @@ def test_save_with_edited_scalars_persists_overrides(monkeypatch, tmp_path):
         review = client.get(f"{job_path}/review")
         assert 'data-dirty-leave' in review.text
         assert 'name="insured_name"' in review.text
+        assert 'data-pdf-jump="2"' in review.text
+        assert 'data-pdf-jump-target="review-pdf-viewer"' in review.text
+        assert 'title="Original Name"' in review.text
         _, save_idem = _csrf_and_idempotency(review.text)
         saved = client.post(
             f"{job_path}/save",
@@ -918,6 +1092,8 @@ def test_review_draft_refresh_survival_and_csrf(monkeypatch, tmp_path):
             data={
                 "_csrf": session.csrf_token,
                 "expected_draft_version": "0",
+                "0": "{}",
+                "htmx-internal-data": "{}",
                 "insured_name": "Draft Ada",
                 "business_name": "",
                 "policy_number": "WEB-DRAFT-1",
@@ -941,6 +1117,23 @@ def test_review_draft_refresh_survival_and_csrf(monkeypatch, tmp_path):
         assert "Draft saved." in draft.text
         assert 'name="expected_draft_version" value="1"' in draft.text
         assert 'value="Draft Ada"' in draft.text
+
+        unknown_decimal = client.post(
+            f"{job_path}/review/draft",
+            data={
+                "_csrf": session.csrf_token,
+                "expected_draft_version": "1",
+                "123": "unexpected",
+                "insured_name": "Draft Ada",
+                "policy_number": "WEB-DRAFT-1",
+            },
+            headers={
+                "X-CSRF-Token": session.csrf_token,
+                "HX-Request": "true",
+            },
+        )
+        assert unknown_decimal.status_code == 422
+        assert "One or more review fields are not editable." in unknown_decimal.text
 
         stale = client.post(
             f"{job_path}/review/draft",
@@ -1358,6 +1551,18 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     engine = init_db(str(db_path))
     with UnitOfWork(engine) as uow:
+        legacy_party = Party(
+            tenant_id=1,
+            party_type="organization",
+            legal_name="Ada Lovelace LLC",
+            display_name="Ada Lovelace LLC",
+            status="active",
+        )
+        uow.session.add(legacy_party)
+        uow.session.flush()
+        legacy_customer = Customer(full_name="Ada Lovelace LLC", party_id=legacy_party.id)
+        uow.session.add(legacy_customer)
+        uow.session.flush()
         uow.session.add(
             Policy(
                 policy_number="MATCH-EXACT-1",
@@ -1366,6 +1571,7 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
                 effective_date=datetime(2026, 1, 1).date(),
                 expiration_date=datetime(2027, 1, 1).date(),
                 status="active",
+                customer_id=legacy_customer.id,
             )
         )
         uow.commit()
@@ -1448,6 +1654,11 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
         assert "Create as new policy" in review.text
         assert "disabled" in review.text
         assert "Customer match" in review.text
+        assert "No customer match — needs assignment" in review.text
+        assert "Create new customer and save" in review.text
+        assert review.text.count("Save without customer") >= 1
+        assert 'name="new_customer_first_name"' in review.text
+        assert 'name="new_customer_last_name"' in review.text
 
         blocked = client.post(
             f"{job_path}/save",
@@ -1483,9 +1694,14 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
                 "idempotency_key": "match-update-confirmed",
                 "duplicate_action": "update_existing",
                 "confirm_existing_update": "1",
+                "deny_customer_match": "1",
             },
             headers={"X-CSRF-Token": session.csrf_token},
             follow_redirects=False,
         )
         assert confirmed_update.status_code == 303
+
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.query(Policy).filter_by(policy_number="MATCH-EXACT-1").one()
+        assert policy.customer_id is None
 

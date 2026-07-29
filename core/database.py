@@ -411,10 +411,23 @@ class Account(Base):
 
     roles = relationship("AccountPartyRole", back_populates="account", cascade="all, delete-orphan")
     policies = relationship("Policy", back_populates="account", foreign_keys="Policy.account_id")
+    assignment_decisions = relationship("AccountAssignmentDecision", back_populates="account")
 
 
 class AccountPartyRole(Base):
     __tablename__ = 'account_party_roles'
+    __table_args__ = (
+        Index(
+            "uq_account_party_role_active",
+            "tenant_id",
+            "account_id",
+            "party_id",
+            "role_code",
+            unique=True,
+            sqlite_where=text("ended_at IS NULL"),
+            postgresql_where=text("ended_at IS NULL"),
+        ),
+    )
 
     id = Column(Integer, primary_key=True)
     tenant_id = Column(Integer, nullable=False, default=1)
@@ -427,6 +440,96 @@ class AccountPartyRole(Base):
 
     account = relationship("Account", back_populates="roles")
     party = relationship("Party", back_populates="roles")
+
+
+class AccountAssignmentDecision(Base):
+    """Operator-confirmed servicing-customer/account resolution for a policy."""
+
+    __tablename__ = "account_assignment_decisions"
+    __table_args__ = (
+        Index("uq_assignment_decision_tenant_idempotency", "tenant_id", "idempotency_key", unique=True),
+        Index("ix_assignment_decisions_policy", "policy_id"),
+        Index("ix_assignment_decisions_account", "account_id"),
+        Index("ix_assignment_decisions_customer", "customer_id"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1)
+    policy_id = Column(Integer, ForeignKey("policies.id"), nullable=False)
+    account_id = Column(Integer, ForeignKey("accounts.id"), nullable=True)
+    customer_id = Column(Integer, ForeignKey("customers.id"), nullable=True)
+    action = Column(String, nullable=False)
+    evidence_categories = Column(JSON, nullable=False, default=list)
+    actor_id = Column(Integer, nullable=True)
+    correlation_id = Column(String, nullable=True)
+    idempotency_key = Column(String, nullable=False)
+    request_fingerprint = Column(String(64), nullable=False)
+    supersedes_id = Column(Integer, ForeignKey("account_assignment_decisions.id"), nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    account = relationship("Account", back_populates="assignment_decisions")
+    policy = relationship("Policy", foreign_keys=[policy_id])
+    customer = relationship("Customer", foreign_keys=[customer_id])
+    supersedes = relationship("AccountAssignmentDecision", remote_side=[id])
+
+
+class DataMigrationRun(Base):
+    """ID-only ledger for one authoritative legacy-data conversion."""
+
+    __tablename__ = "data_migration_runs"
+    __table_args__ = (
+        UniqueConstraint(
+            "source_sha256",
+            "target_revision",
+            name="uq_data_migration_source_revision",
+        ),
+    )
+
+    id = Column(String(36), primary_key=True)
+    source_sha256 = Column(String(64), nullable=False, index=True)
+    source_format = Column(String(64), nullable=False)
+    source_schema = Column(String(64), nullable=True)
+    target_revision = Column(String(64), nullable=False)
+    status = Column(String(32), nullable=False, index=True)
+    started_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    finished_at = Column(DateTime, nullable=True)
+    report_json = Column(JSON, nullable=False, default=dict)
+
+    row_maps = relationship(
+        "DataMigrationRowMap",
+        back_populates="run",
+        cascade="all, delete-orphan",
+    )
+
+
+class DataMigrationRowMap(Base):
+    """Durable source-ID to target-ID accounting for a migration run."""
+
+    __tablename__ = "data_migration_row_maps"
+    __table_args__ = (
+        UniqueConstraint(
+            "run_id",
+            "source_table",
+            "source_id",
+            name="uq_data_migration_source_row",
+        ),
+        Index("ix_data_migration_row_target", "target_table", "target_id"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    run_id = Column(
+        String(36),
+        ForeignKey("data_migration_runs.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    source_table = Column(String(100), nullable=False)
+    source_id = Column(String(100), nullable=False)
+    target_table = Column(String(100), nullable=True)
+    target_id = Column(String(100), nullable=True)
+    action = Column(String(32), nullable=False)
+
+    run = relationship("DataMigrationRun", back_populates="row_maps")
 
 
 class PolicyMaster(Base):
@@ -1032,7 +1135,9 @@ def init_db(db_name="insurance_data.db"):
     url = resolve_database_url(db_name)
     if is_postgres_url(url):
         engine = create_engine(url, **engine_kwargs(url))
-        Base.metadata.create_all(engine)
+        from core.postgres_schema import verify_postgres_schema
+
+        verify_postgres_schema(engine)
         return engine
 
     sqlite_db_name = _sqlite_db_name_from_url(url)

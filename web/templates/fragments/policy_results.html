@@ -31,7 +31,7 @@
           <td data-label="Additional Interest">{{ row.matched_interest_names or "—" }}</td>
           <td data-label="Interest Type">{{ row.matched_interest_types or "—" }}</td>
           {% endif %}
-          <td><a class="row-action" href="{{ row.detail_href }}">View<span class="visually-hidden"> {{ row.policy_number }}</span></a></td>
+          <td><a class="row-action" href="{{ row.detail_href }}?back={{ results_url | urlencode }}">View<span class="visually-hidden"> {{ row.policy_number }}</span></a></td>
         </tr>
       {% endfor %}
       </tbody>

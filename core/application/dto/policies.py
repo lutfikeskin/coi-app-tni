@@ -167,3 +167,25 @@ class PolicyDetail:
     insured_state_code: str | None = None
     insured_zip: str | None = None
     additional_interests: tuple[AdditionalInterestSummary, ...] = ()
+
+
+@dataclass(frozen=True)
+class AssignmentCandidate:
+    """Operator-selectable identity candidate identified only by durable ID."""
+
+    id: int
+    label: str
+    secondary: str | None = None
+
+
+@dataclass(frozen=True)
+class CustomerAssignmentContext:
+    """Detached facts needed to resolve a Needs customer assignment item."""
+
+    policy_id: int
+    version: int
+    policy_number: str
+    named_insured: str
+    account_id: int | None
+    account_display_name: str | None
+    customer_id: int | None

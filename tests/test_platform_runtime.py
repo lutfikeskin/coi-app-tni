@@ -37,6 +37,7 @@ def test_runtime_settings_parse_env_values():
             "AUTO_APPROVED_DOMAINS": "example.com,agency.test",
             "AUDIT_RETENTION_DAYS": "14",
             "EVENT_RETENTION_DAYS": "7",
+            "COI_HOLDERS_PATH": ".migration_work/runtime/holders.json",
         }
     )
 
@@ -49,6 +50,7 @@ def test_runtime_settings_parse_env_values():
     assert settings.auto_approved_domains == ("example.com", "agency.test")
     assert settings.audit_retention_days == 14
     assert settings.event_retention_days == 7
+    assert str(settings.coi_holders_path) == ".migration_work/runtime/holders.json"
 
 
 def test_runtime_settings_falls_back_to_app_event_retention_days():
@@ -112,16 +114,19 @@ def test_runtime_service_factories(mock_db_session):
     assert isinstance(runtime.bitrix_sync(mock_db_session), BitrixSyncService)
 
 
-def test_runtime_bitrix_client_prefers_settings_over_session_override():
+def test_runtime_bitrix_client_prefers_settings_over_session_override(mock_db_session):
     settings = RuntimeSettings.from_env(
         {"BITRIX_WEBHOOK_URL": "https://configured.example/rest/1/token/"}
     )
-    runtime = AppRuntime(settings=settings)
+    runtime = AppRuntime(engine=mock_db_session.get_bind(), settings=settings)
     client = runtime.bitrix_client(session_override="https://session.example/rest/1/token/")
     assert client.webhook_url == "https://configured.example/rest/1/token"
 
 
-def test_runtime_bitrix_client_uses_session_override_when_unconfigured():
-    runtime = AppRuntime(settings=RuntimeSettings())
+def test_runtime_bitrix_client_uses_session_override_when_unconfigured(mock_db_session):
+    runtime = AppRuntime(
+        engine=mock_db_session.get_bind(),
+        settings=RuntimeSettings(),
+    )
     client = runtime.bitrix_client(session_override="https://session.example/rest/1/token/")
     assert client.webhook_url == "https://session.example/rest/1/token"

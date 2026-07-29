@@ -119,9 +119,6 @@ class PolicyService:
     def update_policy(self, *args, **kwargs):
         return self._persistence.update_policy(*args, **kwargs)
 
-    def promote_application_to_active(self, *args, **kwargs):
-        return self._persistence.promote_application_to_active(*args, **kwargs)
-
     def delete_policy(self, *args, **kwargs):
         return self._persistence.delete_policy(*args, **kwargs)
 

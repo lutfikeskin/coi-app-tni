@@ -92,16 +92,25 @@
           <div class="button-row">
             <button type="submit" class="primary-button" form="process-policies-review-form" name="customer_match_action" value="confirm"
               formaction="{{ review.draft_action }}"
-              onclick="this.form.confirm_customer_id.value='{{ review.customer_match.customer_id }}'; this.form.expected_draft_version && (this.form.expected_draft_version.value='{{ review.draft_version }}');">Confirm customer</button>
-            <button type="submit" class="secondary-button" form="process-policies-review-form" name="customer_match_action" value="deny" formaction="{{ review.draft_action }}">Different person</button>
+              onclick="this.form.confirm_customer_id.value='{{ review.customer_match.customer_id }}'; this.form.expected_draft_version && (this.form.expected_draft_version.value='{{ review.draft_version }}');">Add to existing customer</button>
+            <button type="submit" class="secondary-button" form="process-policies-review-form" name="customer_match_action" value="deny" formaction="{{ review.save_action }}">Save without customer</button>
           </div>
           {% endif %}
           {% if review.can_save %}
-          <label for="commercial-owner-name">Commercial owner name <span>(optional)</span>
-            <input id="commercial-owner-name" form="process-policies-review-form" type="text" name="commercial_owner_name" value="{{ review.customer_match.commercial_owner_name }}">
-          </label>
+          <div class="form-grid" aria-label="New servicing contact">
+            <label for="new-customer-first-name">First name
+              <input id="new-customer-first-name" form="process-policies-review-form" type="text" name="new_customer_first_name" autocomplete="given-name">
+            </label>
+            <label for="new-customer-last-name">Last name
+              <input id="new-customer-last-name" form="process-policies-review-form" type="text" name="new_customer_last_name" autocomplete="family-name">
+            </label>
+          </div>
+          <div class="button-row">
+            <button type="submit" class="secondary-button" form="process-policies-review-form" name="customer_match_action" value="create" formaction="{{ review.save_action }}">Create new customer and save</button>
+            <button type="submit" class="quiet-button" form="process-policies-review-form" name="customer_match_action" value="deny" formaction="{{ review.save_action }}">Save without customer</button>
+          </div>
           <input form="process-policies-review-form" type="hidden" name="confirm_customer_id"
-            value="{% if review.customer_match.confirmed_customer_id %}{{ review.customer_match.confirmed_customer_id }}{% elif review.customer_match.confidence == 'confirmed' and review.customer_match.customer_id %}{{ review.customer_match.customer_id }}{% endif %}">
+            value="{% if review.customer_match.confirmed_customer_id %}{{ review.customer_match.confirmed_customer_id }}{% endif %}">
           {% endif %}
         </div>
         {% endif %}

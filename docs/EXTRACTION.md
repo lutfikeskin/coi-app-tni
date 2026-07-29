@@ -25,7 +25,7 @@ Three complementary layers:
 2. **Optional LLM classifier** — lightweight routing when hints are insufficient.
 3. **Extraction-time refinement** — one-shot extraction emits a `classification` block merged with user-pinned types.
 
-Taxonomy maps document types to extraction goals (`full_policy`, `coi_summary`, `endorsement_summary`). Quotes and non-extractable documents exit early. Use `effective_extraction_goal(decision)` for the canonical goal on extractable paths.
+Taxonomy maps document types to extraction goals (`full_policy`, `coi_summary`, `endorsement_summary`). Application documents use `full_policy` and are bound evidence: reviewed saves are Active, same as declaration pages. Quotes and non-extractable documents exit early. Use `effective_extraction_goal(decision)` for the canonical goal on extractable paths.
 
 ## Null preservation and extraction truth
 

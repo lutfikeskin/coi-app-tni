@@ -51,12 +51,19 @@ class TestInferDocumentTypeHint:
             "declarations_page"
         )
 
-    def test_ambiguous_coi_and_quote_returns_none(self, stub_pdf_processor):
+    def test_quote_is_not_confused_with_an_extractable_document(self, stub_pdf_processor):
+        assert infer_document_type_hint(stub_pdf_processor("this is a quote quotation")) == "quote"
+
+    def test_quote_takes_precedence_over_other_document_signals(self, stub_pdf_processor):
         text = (
             "certificate holder certificate of liability insurance "
             "this is a quote quotation"
         )
-        assert infer_document_type_hint(stub_pdf_processor(text)) is None
+        assert infer_document_type_hint(stub_pdf_processor(text)) == "quote"
+
+    def test_quote_takes_precedence_over_generic_application(self, stub_pdf_processor):
+        text = "APPLICATION commercial auto this is a quote quotation"
+        assert infer_document_type_hint(stub_pdf_processor(text)) == "quote"
 
     def test_empty_text_returns_none(self, stub_pdf_processor):
         assert infer_document_type_hint(stub_pdf_processor("")) is None
@@ -168,7 +175,7 @@ class TestEffectiveExtractionGoal:
     def test_application_routes_to_full_policy_extraction(self):
         decision = resolve_routing(
             processor=StubPdfProcessor(
-                "Application for Insurance commercial auto policy number "
+                "APPLICATION\nCommercial auto policy number "
                 "outline of coverage"
             ),
             user_policy_type=None,
@@ -183,3 +190,17 @@ class TestEffectiveExtractionGoal:
         assert decision.classification["document_type"] == "application"
         assert decision.extraction_goal == "full_policy"
         assert effective_extraction_goal(decision) == "full_policy"
+
+    def test_pinned_policy_type_cannot_extract_application_quote_conflict(self):
+        decision = resolve_routing(
+            processor=StubPdfProcessor(
+                "APPLICATION commercial auto this is a quote quotation"
+            ),
+            user_policy_type="commercial_auto",
+            classify_fn=lambda: pytest.fail("quote routing must not call classifier"),
+        )
+
+        assert decision.classification["document_type"] == "quote"
+        assert decision.extractable is False
+        assert decision.extraction_goal is None
+        assert decision.skip_reason == "user_pinned"

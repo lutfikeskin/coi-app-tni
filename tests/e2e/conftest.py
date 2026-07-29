@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -66,7 +67,14 @@ def e2e_env(tmp_path_factory: pytest.TempPathFactory):
     work = tmp_path_factory.mktemp("web-e2e")
     db_path = work / "e2e.db"
     artifact_dir = work / "artifacts"
-    seed = seed_e2e_database(db_path=db_path, artifact_dir=artifact_dir)
+    holders_path = work / "coi_holders.json"
+    shutil.copyfile(REPO_ROOT / "data" / "coi_holders.json", holders_path)
+    e2e_database_url = (os.environ.get("E2E_DATABASE_URL") or "").strip() or None
+    seed = seed_e2e_database(
+        db_path=db_path,
+        artifact_dir=artifact_dir,
+        database_url=e2e_database_url,
+    )
     port = _free_port()
     base_url = f"http://127.0.0.1:{port}"
     env = os.environ.copy()
@@ -78,13 +86,18 @@ def e2e_env(tmp_path_factory: pytest.TempPathFactory):
             "WEB_EXTRACTION_JOBS_INLINE": "1",
             "WEB_REPORT_JOBS_INLINE": "1",
             "WEB_ARTIFACT_DIR": str(artifact_dir),
-            "SQLITE_DB_PATH": str(db_path),
+            "COI_HOLDERS_PATH": str(holders_path),
             "WEB_LOCAL_ADMIN_EMAIL": "local-admin@localhost",
             "WEB_MUTATION_RATE_LIMIT": "1000",
         }
     )
     # Avoid inheriting a production-like APP_ENV from the developer shell.
-    env.pop("DATABASE_URL", None)
+    if e2e_database_url:
+        env["DATABASE_URL"] = e2e_database_url
+        env.pop("SQLITE_DB_PATH", None)
+    else:
+        env["SQLITE_DB_PATH"] = str(db_path)
+        env.pop("DATABASE_URL", None)
 
     python = sys.executable
     log_path = work / "uvicorn.log"
@@ -122,6 +135,7 @@ def e2e_env(tmp_path_factory: pytest.TempPathFactory):
         "seed": seed,
         "process": process,
         "db_path": db_path,
+        "database_url": e2e_database_url or f"sqlite:///{db_path}",
         "artifact_dir": artifact_dir,
         "log_path": log_path,
     }

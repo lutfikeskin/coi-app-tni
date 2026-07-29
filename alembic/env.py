@@ -26,6 +26,7 @@ from core.database import Base
 # Import all models to register them with Base.metadata
 from core.history_model import PolicyHistory
 from core.db_config import resolve_database_url
+from core.postgres_schema import bootstrap_empty_postgres
 
 target_metadata = Base.metadata
 
@@ -75,14 +76,19 @@ def run_migrations_online() -> None:
     )
 
     with connectable.connect() as connection:
+        if bootstrap_empty_postgres(connection):
+            connection.commit()
         context.configure(
-            connection=connection, 
+            connection=connection,
             target_metadata=target_metadata,
             render_as_batch=connection.dialect.name == "sqlite",
         )
 
         with context.begin_transaction():
             context.run_migrations()
+        # SQLAlchemy 2.x connections autobegin; explicitly retain Alembic's
+        # transactional DDL before the connection context closes.
+        connection.commit()
 
 
 if context.is_offline_mode():

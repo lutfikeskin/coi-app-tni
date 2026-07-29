@@ -45,6 +45,7 @@ The commands below are starting points—adjust them after inspecting the affect
 | Durable jobs/artifacts | `pytest tests/test_job_dispatch.py tests/test_job_maintenance.py tests/test_report_jobs.py tests/test_artifact_storage_fs.py tests/test_artifact_storage_s3.py -v` |
 | Bitrix | `pytest tests/test_bitrix_sync.py tests/test_web_bitrix.py tests/test_bitrix_premium_import.py tests/test_policy_history_query.py tests/test_web_database.py -v` |
 | Backfill scripts | `pytest tests/test_backfill_scripts.py -v` |
+| PostgreSQL bootstrap and legacy conversion | `pytest tests/test_legacy_postgres_migration.py tests/test_stamp_alembic_head.py tests/test_postgres_integration.py -v` |
 | Documentation contracts | `pytest tests/test_documentation_contracts.py -v` |
 
 ## Extraction accuracy
@@ -124,6 +125,22 @@ When Create COI policy/holder search, responsive selection controls, or keyboard
 ## PostgreSQL, workers, and deployment checks
 
 Schema, cutover, worker, object-storage, and recovery changes require the focused checks and local service commands in [`OPERATIONS.md`](OPERATIONS.md). Do not claim these checks ran when optional services or credentials were unavailable; state exactly what was skipped.
+
+Set `DATABASE_URL` to an isolated, Alembic-current PostgreSQL test database before running the integration and contention suite. Set `POSTGRES_ADMIN_URL` to a PostgreSQL administration database when running lifecycle tests; those tests create UUID-named databases owned by the application role and force-drop only those generated databases during fixture cleanup. Omit the admin URL to skip lifecycle creation explicitly.
+
+```bash
+DATABASE_URL="postgresql+psycopg2://coi_app@127.0.0.1:5432/<test_db>" \
+POSTGRES_ADMIN_URL="postgresql+psycopg2:///postgres" \
+pytest -m postgres tests/test_postgres_lifecycle.py tests/test_postgres_integration.py tests/test_identity_assignment_postgres.py tests/test_job_concurrency_postgres.py -v
+```
+
+The browser suite remains SQLite by default. To exercise the same FastAPI/Jinja/HTMX workflows on PostgreSQL, create a fresh empty test database, run `alembic upgrade head`, and set `E2E_DATABASE_URL` for the test process. The E2E seed owns that disposable database and expects no pre-existing business rows:
+
+```bash
+PLAYWRIGHT_BROWSER_CHANNEL=none \
+E2E_DATABASE_URL="postgresql+psycopg2://coi_app@127.0.0.1:5432/<fresh_e2e_db>" \
+pytest -m e2e tests/e2e -v --browser chromium
+```
 
 ## Documentation-only changes
 

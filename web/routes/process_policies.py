@@ -49,6 +49,10 @@ templates = Jinja2Templates(directory="web/templates")
 EXTRACTION_UPLOAD_MAX_FILES = 10
 EXTRACTION_QUEUE_LIMIT = 25
 
+# HTMX serializes these keys when `htmx.ajax` submits a review form. They carry
+# no review state and are ignored only by the draft-autosave route.
+_HTMX_AUTOSAVE_INTERNAL_KEYS = frozenset({"0", "htmx-internal-data"})
+
 _COLLECTION_MARKERS = frozenset(
     {
         "vehicles_present",
@@ -71,6 +75,8 @@ _FORM_RESERVED = frozenset(
         "related_policy_id",
         "relationship_type",
         "customer_match_action",
+        "new_customer_first_name",
+        "new_customer_last_name",
         *_COLLECTION_MARKERS,
     }
 )
@@ -93,6 +99,18 @@ def _match_meta_from_form(form) -> dict[str, object]:
         meta["confirm_customer_id"] = None
     elif customer_action == "confirm" and confirm_raw:
         meta["deny_customer_match"] = False
+    elif customer_action == "create":
+        first_name = str(form.get("new_customer_first_name") or "").strip()
+        last_name = str(form.get("new_customer_last_name") or "").strip()
+        if not first_name or not last_name:
+            raise ApplicationValidationError(
+                "Enter both first and last name for a new servicing customer.",
+                field_errors=(
+                    FieldError("new_customer_first_name", "Required."),
+                    FieldError("new_customer_last_name", "Required."),
+                ),
+            )
+        meta["create_customer_name"] = f"{first_name} {last_name}"
     elif str(form.get("deny_customer_match") or "").strip().lower() in {"1", "true", "on", "yes"}:
         meta["deny_customer_match"] = True
         meta["confirm_customer_id"] = None
@@ -116,13 +134,20 @@ def _relationship_from_form(form) -> tuple[int | None, str | None]:
     return related_id, relationship_type
 
 
-def _policy_overrides_from_form(form) -> dict[str, str]:
+def _policy_overrides_from_form(
+    form, *, ignore_htmx_autosave_internal_keys: bool = False
+) -> dict[str, str]:
     """Collect editable policy scalars; reject unexpected field names."""
     reserved = _FORM_RESERVED
     overrides: dict[str, str] = {}
     unknown: list[str] = []
     for key in form.keys():
         name = str(key)
+        if (
+            ignore_htmx_autosave_internal_keys
+            and name in _HTMX_AUTOSAVE_INTERNAL_KEYS
+        ):
+            continue
         if name in reserved or name.startswith(_COLLECTION_PREFIXES):
             continue
         if name not in ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS:
@@ -644,7 +669,9 @@ async def process_policies_job_review_draft(
     expected_version = 0
     try:
         expected_version = _parse_expected_draft_version(form.get("expected_draft_version"))
-        overrides = _policy_overrides_from_form(form)
+        overrides = _policy_overrides_from_form(
+            form, ignore_htmx_autosave_internal_keys=True
+        )
         collections = _collection_overrides_from_form(form)
         match_meta = _match_meta_from_form(form)
         with request.app.state.runtime.unit_of_work() as uow:
@@ -763,6 +790,7 @@ async def process_policies_job_save(
     confirm_customer_id = match_meta.get("confirm_customer_id")
     deny_customer_match = bool(match_meta.get("deny_customer_match"))
     commercial_owner_name = str(match_meta.get("commercial_owner_name") or "")
+    create_customer_name = str(match_meta.get("create_customer_name") or "")
     duplicate_action = str(match_meta.get("duplicate_action") or "") or None
     confirm_existing_update = str(form.get("confirm_existing_update") or "").strip().lower() in {
         "1", "true", "yes", "on"
@@ -780,6 +808,7 @@ async def process_policies_job_save(
             confirm_customer_id=int(confirm_customer_id) if confirm_customer_id is not None else None,
             deny_customer_match=deny_customer_match,
             commercial_owner_name=commercial_owner_name,
+            create_customer_name=create_customer_name,
             related_policy_id=related_policy_id,
             relationship_type=relationship_type,
         )

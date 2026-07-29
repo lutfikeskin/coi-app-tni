@@ -495,11 +495,10 @@ def render_review_form_column(app_runtime, current_item, fname) -> None:
         r_ins_state = ic2.text_input("State", value=p.get('insured_state_code', ''))
         r_ins_zip = ic3.text_input("Zip", value=p.get('insured_zip', ''))
 
-        is_application_document = document_type == "application"
-        if is_application_document:
-            st.warning("Applications are not bound coverage and must be saved as Pending.")
-            r_status = "Pending"
-            st.selectbox("Status", ["Pending"], disabled=True, key=f"application_status_{fname}")
+        if document_type == "application":
+            st.caption("Applications are bound policy evidence and save as Active.")
+            r_status = "Active"
+            st.selectbox("Status", ["Active"], disabled=True, key=f"application_status_{fname}")
         else:
             r_status = st.selectbox("Status", ["Active", "Pending", "Quote", "Expired"], index=0)
 

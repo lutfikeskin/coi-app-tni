@@ -1,3 +1,8 @@
+from datetime import datetime
+
+import pytest
+from sqlalchemy.exc import IntegrityError
+
 import core.history_model  # noqa: F401
 
 from core.application.identity_service import IdentityService
@@ -5,7 +10,7 @@ from core.database import Account, AccountPartyRole, Customer, CustomerEntity, P
 from core.services import PolicyService
 
 
-def test_identity_service_creates_organization_account_on_save(mock_db_session):
+def test_commercial_save_creates_named_insured_account_without_customer(mock_db_session):
     svc = PolicyService(mock_db_session)
     payload = {
         "classification": {"policy_type": "commercial_auto"},
@@ -25,16 +30,141 @@ def test_identity_service_creates_organization_account_on_save(mock_db_session):
     success, _ = svc.save_policy_from_extraction(payload)
     assert success is True
 
-    customer = mock_db_session.query(Customer).one()
+    assert mock_db_session.query(Customer).count() == 0
     account = mock_db_session.query(Account).one()
     party = mock_db_session.query(Party).one()
     policy = mock_db_session.query(Policy).one()
 
-    assert customer.account_id == account.id
-    assert customer.party_id == party.id
+    assert policy.customer_id is None
     assert policy.account_id == account.id
     assert account.account_type == "commercial"
     assert party.party_type == "organization"
+    assert mock_db_session.query(AccountPartyRole).filter_by(
+        account_id=account.id, party_id=party.id, role_code="named_insured"
+    ).one()
+
+
+def test_confirmed_customer_is_servicing_contact_on_commercial_account(mock_db_session):
+    svc = PolicyService(mock_db_session)
+    ari = Customer(full_name="Ari Galli")
+    mock_db_session.add(ari)
+    mock_db_session.commit()
+    payload = {
+        "classification": {"policy_type": "commercial_auto"},
+        "policy": {
+            "policy_number": "ARI-AYAZ-1",
+            "carrier_name": "GEICO",
+            "insured_name": "Ayaz LLC",
+            "effective_date": "2026-03-04",
+            "expiration_date": "2027-03-04",
+        },
+        "_review_confirm_customer_id": ari.id,
+        "vehicles": [],
+        "drivers": [],
+        "coverages": [],
+    }
+
+    success, _ = svc.save_policy_from_extraction(payload)
+    assert success is True
+
+    policy = mock_db_session.query(Policy).filter_by(policy_number="ARI-AYAZ-1").one()
+    account = mock_db_session.get(Account, policy.account_id)
+    assert policy.customer_id == ari.id
+    assert account is not None and account.display_name == "Ayaz LLC"
+    assert ari.account_id is None
+    contact_party = mock_db_session.get(Party, ari.party_id)
+    assert contact_party is not None and contact_party.party_type == "person"
+    assert mock_db_session.query(AccountPartyRole).filter_by(
+        account_id=account.id,
+        party_id=contact_party.id,
+        role_code="servicing_contact",
+    ).one()
+
+
+def test_commercial_save_rejects_business_as_new_servicing_customer(mock_db_session):
+    svc = PolicyService(mock_db_session)
+    payload = {
+        "classification": {"policy_type": "commercial_auto"},
+        "policy": {
+            "policy_number": "REJECT-BUSINESS-1",
+            "carrier_name": "GEICO",
+            "insured_name": "Ayaz LLC",
+            "effective_date": "2026-03-04",
+            "expiration_date": "2027-03-04",
+        },
+        "_review_create_customer_name": "Ayaz LLC",
+        "vehicles": [],
+        "drivers": [],
+        "coverages": [],
+    }
+
+    success, message = svc.save_policy_from_extraction(payload)
+
+    assert success is False
+    assert "person/contact" in message
+    assert mock_db_session.query(Customer).count() == 0
+
+
+def test_unmatched_personal_policy_stays_unassigned_without_explicit_create(mock_db_session):
+    svc = PolicyService(mock_db_session)
+    success, _ = svc.save_policy_from_extraction(
+        {
+            "classification": {"policy_type": "personal_auto"},
+            "policy": {
+                "policy_number": "UNASSIGNED-PERSON-1",
+                "carrier_name": "GEICO",
+                "insured_name": "Unknown Person",
+                "effective_date": "2026-03-04",
+                "expiration_date": "2027-03-04",
+            },
+            "vehicles": [],
+            "drivers": [],
+            "coverages": [],
+        }
+    )
+
+    assert success is True
+    policy = mock_db_session.query(Policy).filter_by(policy_number="UNASSIGNED-PERSON-1").one()
+    assert policy.customer_id is None
+    assert mock_db_session.query(Customer).count() == 0
+
+
+def test_active_account_party_role_is_unique_but_ended_role_is_retained(mock_db_session):
+    party = Party(tenant_id=1, party_type="person", legal_name="Ari Galli", display_name="Ari Galli")
+    account = Account(tenant_id=1, account_type="commercial", display_name="Ayaz LLC", status="active")
+    mock_db_session.add_all([party, account])
+    mock_db_session.flush()
+    role = AccountPartyRole(
+        tenant_id=1,
+        account_id=account.id,
+        party_id=party.id,
+        role_code="servicing_contact",
+    )
+    mock_db_session.add(role)
+    mock_db_session.commit()
+
+    mock_db_session.add(
+        AccountPartyRole(
+            tenant_id=1,
+            account_id=account.id,
+            party_id=party.id,
+            role_code="servicing_contact",
+        )
+    )
+    with pytest.raises(IntegrityError):
+        mock_db_session.commit()
+    mock_db_session.rollback()
+
+    role.ended_at = datetime.utcnow()
+    mock_db_session.add(
+        AccountPartyRole(
+            tenant_id=1,
+            account_id=account.id,
+            party_id=party.id,
+            role_code="servicing_contact",
+        )
+    )
+    mock_db_session.commit()
 
 
 def test_identity_service_add_party_alias_dedupes(mock_db_session):

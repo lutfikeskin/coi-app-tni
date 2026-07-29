@@ -23,7 +23,9 @@ from core.application.dto.customers import (
 )
 from core.application.dto.policies import (
     AdditionalInterestSummary,
+    AssignmentCandidate,
     CoverageSummary,
+    CustomerAssignmentContext,
     DriverSummary,
     PolicyDeletionImpact,
     PolicyDetail,
@@ -47,6 +49,7 @@ from core.application.usage_service import UsageService
 from core.audit import AuditActor
 from core.database import (
     Account,
+    AccountPartyRole,
     AdditionalInterest,
     COIEmailOperation,
     Coverage,
@@ -203,6 +206,158 @@ class PolicyQueryService:
             self.session.query(Policy)
             .filter(self._policy_status_expression() == status)
             .count()
+        )
+
+    def count_needs_customer_assignment(self) -> int:
+        """Count policies with no persisted servicing Customer.
+
+        A null foreign key is the only signal used here. Names, drivers, VINs,
+        addresses, and extracted suggestions are not identity proof.
+        """
+        return self.session.query(Policy).filter(Policy.customer_id.is_(None)).count()
+
+    def list_needs_customer_assignment(
+        self, query: PolicySearchQuery
+    ) -> PageResult[PolicySummary]:
+        """Return detached policies structurally known to lack a Customer."""
+        policies = (
+            self.session.query(Policy)
+            .filter(Policy.customer_id.is_(None))
+            .order_by(Policy.updated_at.desc(), Policy.id.desc())
+        )
+        total = policies.count()
+        page_items = (
+            policies.offset((query.page - 1) * query.page_size)
+            .limit(query.page_size)
+            .all()
+        )
+        return PageResult(
+            items=tuple(
+                PolicySummary(
+                    id=int(policy.id),
+                    policy_number=str(policy.policy_number or ""),
+                    insured_name=str(policy.insured_name or policy.business_name or "Unknown insured"),
+                    carrier_name=str(policy.carrier_name) if policy.carrier_name else None,
+                    underwriter_name=str(policy.underwriter_name) if policy.underwriter_name else None,
+                    policy_type=str(policy.policy_type) if policy.policy_type else None,
+                    effective_date=policy.effective_date,
+                    expiration_date=policy.expiration_date,
+                    status=resolve_policy_status(policy),
+                    updated_at=policy.updated_at,
+                )
+                for policy in page_items
+            ),
+            page=query.page,
+            page_size=query.page_size,
+            total_items=total,
+        )
+
+    def get_customer_assignment_context(
+        self, policy_id: int, *, tenant_id: int
+    ) -> CustomerAssignmentContext | None:
+        """Return detached assignment facts only for trusted account tenant."""
+        policy = (
+            self.session.query(Policy)
+            .options(selectinload(Policy.account))
+            .filter(Policy.id == policy_id)
+            .one_or_none()
+        )
+        if policy is None:
+            return None
+        account = policy.account
+        if account is not None and int(account.tenant_id) != int(tenant_id):
+            return None
+        return CustomerAssignmentContext(
+            policy_id=int(policy.id),
+            version=int(policy.version),
+            policy_number=str(policy.policy_number or ""),
+            named_insured=str(policy.insured_name or policy.business_name or "Unknown insured"),
+            account_id=int(account.id) if account is not None else None,
+            account_display_name=str(account.display_name) if account is not None else None,
+            customer_id=int(policy.customer_id) if policy.customer_id is not None else None,
+        )
+
+    def search_assignment_customer_candidates(
+        self,
+        term: str,
+        *,
+        tenant_id: int,
+        limit: int = 10,
+    ) -> tuple[AssignmentCandidate, ...]:
+        """Suggest active person Customers by name; selection remains ID-only."""
+        clean = (term or "").strip()
+        if not clean or limit < 1:
+            return ()
+        pattern = f"%{clean}%"
+        rows = (
+            self.session.query(Customer)
+            .join(Party, Customer.party_id == Party.id)
+            .filter(
+                Party.party_type == "person",
+                Party.status == "active",
+                Party.tenant_id == tenant_id,
+                or_(
+                    Customer.full_name.ilike(pattern, escape="\\"),
+                    Party.legal_name.ilike(pattern, escape="\\"),
+                    Party.display_name.ilike(pattern, escape="\\"),
+                ),
+            )
+            .order_by(Customer.full_name.asc(), Customer.id.asc())
+            .limit(min(limit, 25))
+            .all()
+        )
+        return tuple(
+            AssignmentCandidate(
+                id=int(customer.id),
+                label=str(customer.full_name or customer.party.display_name or "Person"),
+                secondary=f"Customer #{customer.id}",
+            )
+            for customer in rows
+        )
+
+    def search_assignment_account_candidates(
+        self,
+        term: str,
+        *,
+        tenant_id: int,
+        limit: int = 10,
+    ) -> tuple[AssignmentCandidate, ...]:
+        """Suggest active commercial accounts with an organization named insured."""
+        clean = (term or "").strip()
+        if not clean or limit < 1:
+            return ()
+        pattern = f"%{clean}%"
+        rows = (
+            self.session.query(Account)
+            .join(AccountPartyRole, AccountPartyRole.account_id == Account.id)
+            .join(Party, Party.id == AccountPartyRole.party_id)
+            .filter(
+                Account.status == "active",
+                Account.account_type == "commercial",
+                Account.tenant_id == tenant_id,
+                AccountPartyRole.tenant_id == tenant_id,
+                AccountPartyRole.role_code == "named_insured",
+                AccountPartyRole.ended_at.is_(None),
+                Party.party_type == "organization",
+                Party.status == "active",
+                Party.tenant_id == tenant_id,
+                or_(
+                    Account.display_name.ilike(pattern, escape="\\"),
+                    Party.legal_name.ilike(pattern, escape="\\"),
+                    Party.display_name.ilike(pattern, escape="\\"),
+                ),
+            )
+            .order_by(Account.display_name.asc(), Account.id.asc())
+            .limit(min(limit, 25))
+            .all()
+        )
+        return tuple(
+            AssignmentCandidate(
+                id=int(account.id),
+                label=str(account.display_name or "Commercial account"),
+                secondary=f"Account #{account.id}",
+            )
+            for account in rows
         )
 
     def list_policy_summaries(self, query: PolicySearchQuery) -> PageResult[PolicySummary]:

@@ -1010,8 +1010,8 @@ def build_customer_match_summary(
             customer_id = int(raw_id) if raw_id is not None else None
         except (TypeError, ValueError):
             customer_id = None
-    reason = str(resolved.get("reason") or "").strip()
-    needs_confirm = confidence == "suggested" and not denied and confirmed_customer_id is None
+    reason = str(resolved.get("match_reason") or resolved.get("reason") or "").strip()
+    needs_confirm = customer_id is not None and not denied and confirmed_customer_id is None
     return ExtractionReviewCustomerMatch(
         confidence=confidence,
         customer_id=customer_id,
