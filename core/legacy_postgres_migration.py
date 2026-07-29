@@ -59,6 +59,10 @@ EXCLUDED_TABLES = frozenset(
     }
 )
 LINEAGE_TABLES = frozenset({"data_migration_runs", "data_migration_row_maps"})
+# Artifact metadata is deliberately expired and can be maintained after import.
+# Its row map and count remain reconciliation evidence, but its mutable fields
+# cannot be used as an immutable target hash baseline.
+MUTABLE_TARGET_HASH_TABLES = frozenset({"artifacts"})
 TRANSFORMED_TABLES = frozenset(
     {
         "customers",
@@ -657,7 +661,7 @@ def _target_counts(connection) -> dict[str, int]:
 def _target_hashes(connection) -> dict[str, str]:
     hashes: dict[str, str] = {}
     for name, table in sorted(Base.metadata.tables.items()):
-        if name in LINEAGE_TABLES:
+        if name in LINEAGE_TABLES or name in MUTABLE_TARGET_HASH_TABLES:
             continue
         statement = select(table)
         if "id" in table.c:

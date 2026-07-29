@@ -11,6 +11,7 @@ import pytest
 from core.database import Customer, Policy, get_session, init_db
 from core.legacy_postgres_migration import (
     LegacyMigrationError,
+    MUTABLE_TARGET_HASH_TABLES,
     _normalize_identity_and_lifecycle,
     inventory_source,
 )
@@ -70,6 +71,10 @@ def test_raw_inventory_is_read_only_and_id_only(tmp_path):
     assert report["counts"]["policies"] == 1
     assert "Same Name" not in json.dumps(report)
     assert "TEST-1" not in json.dumps(report)
+
+
+def test_artifact_metadata_is_excluded_from_immutable_target_hashes():
+    assert MUTABLE_TARGET_HASH_TABLES == frozenset({"artifacts"})
 
 
 def test_bundle_inventory_validates_version_and_preserves_bundle(tmp_path):
