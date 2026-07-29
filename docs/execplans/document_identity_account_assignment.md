@@ -17,14 +17,17 @@ This scope intentionally excludes external trusted identifiers and automatic nam
 - [x] (2026-07-28) Reviewed `docs/db-report.md`, current schema, and commercial identity changes with oracle.
 - [x] (2026-07-28) Removed uncommitted Party legal-name uniqueness migration/ORM constraint and name-based commercial account reuse/retry. Existing-policy account IDs remain retention context; new same-name organization saves create separate accounts. Focused identity/resolver tests passed 17; Process Policies HTTP tests passed 24.
 - [x] (2026-07-28) Added active-role integrity: partial unique index and Alembic migration remediate duplicate active AccountPartyRole rows, preserve history, audit remediation, and restore only migration-ended rows on downgrade. Durable assignment decision record remains.
-- [~] Document-fact commercial account resolution retains same-policy account context, creates separate same-name organizations, and permits explicit duplicate assignment without policy-history/document/field writes. Durable assignment decision record remains.
-- [~] Added typed route/job/persistence create-person flow (required first/last name), explicit existing-person confirmation, business-customer rejection, and final save-without-Customer behavior. Existing-company picker and explicit create-separate-account action remain.
+- [x] (2026-07-29) Document-fact commercial account resolution retains same-policy account context, creates separate same-name organizations, and permits explicit duplicate assignment without policy-history/document/field writes. Durable assignment decision record remains.
+- [x] (2026-07-29) Added typed route/job/persistence create-person flow (required first/last name), explicit existing-person confirmation, organization-shaped Customer rejection, final save-without-Customer behavior, existing-account selection, and explicit create-separate-account action.
 - [x] (2026-07-28) Milestone 1 verification passed: 81 focused identity/web/migration tests, then 993 deterministic tests with 8 skipped. FastAPI review remains one Unit of Work; direct/Streamlit saves retain durable default commits.
-- [~] Added read-only Needs customer assignment count/reminder and Database tab for policies whose `customer_id` is null; focused Database tests passed 43 and deterministic suite passed 996 with 8 skipped. Diagnostic-only legacy reconciliation remains.
+- [x] (2026-07-29) Added read-only Needs customer assignment count/reminder and Database tab scoped to policies whose `customer_id` is null. Other legacy inconsistencies remain outside the mutation queue and appear only in diagnostics.
 - [x] (2026-07-29) Finished durable assignment-decision command: tenant-scoped validation, idempotency-before-version replay, IntegrityError savepoint race reload, PolicyMaster consistency, audit-inside-savepoint atomicity, and migrated index parity tests.
 - [x] (2026-07-29) Wired authorized queue detail + POST resolver under `/database/needs-customer-assignment/{policy_id}` with CSRF, expected version, idempotency key, and bounded ID-only customer/account candidate search. Focused assignment/web/migration tests passed 15.
-- [ ] Add create-new-person and create-separate-account actions on the assignment page; Chromium E2E and PostgreSQL migration/concurrency rehearsal remain. PostgreSQL tests remain skipped without `DATABASE_URL`.
-- [ ] Add Chromium assignment workflows and PostgreSQL migration/concurrency rehearsal; PostgreSQL tests remain skipped without `DATABASE_URL`.
+- [x] (2026-07-29) Added create-new-person (required first/last) and create-separate-account actions on the assignment command and queue page. Shared PolicyMaster blocks separate-account creation; single-policy masters can remaster. Focused create/select tests passed 12.
+- [x] (2026-07-29) Added Chromium E2E for existing-person selection and new-person plus separate-account creation; the workflow passed once and each action removed only its resolved policy from the queue.
+- [~] (2026-07-29) Added two PostgreSQL-marked contention tests for identical replay and conflicting assignments. Both collect and skip explicitly without a PostgreSQL `DATABASE_URL`; execution against real PostgreSQL remains an external release gate.
+- [x] (2026-07-29) Replaced the legacy name/latest-policy identity backfill with deterministic ID-only diagnostics. The compatibility entry point and CLI reject apply mode before opening a database; 12 focused backfill tests passed.
+- [x] (2026-07-29) Closure evidence: focused acceptance 80 passed; assignment Chromium E2E 1 passed; PostgreSQL contention 2 skipped; deterministic suite 1,007 passed, 10 skipped, 9 warnings; documentation contracts 11 passed; `git diff --check` passed.
 
 ## Surprises & Discoveries
 
@@ -36,6 +39,8 @@ This scope intentionally excludes external trusted identifiers and automatic nam
   Evidence: Internal IDs identify existing rows, not external organization identity.
 - Observation: `docs/db-report.md` describes Party/Account/PolicyMaster/Term structures as future design, but this branch already implements portions.
   Evidence: `core/database.py` already defines Party, Account, AccountPartyRole, PolicyMaster, PolicyTerm, Document, and transactions. Do not duplicate them.
+- Observation: The legacy party/account script could not run directly because it imported `core` before adding the repository root to `sys.path`.
+  Evidence: The new CLI rejection test initially exited with `ModuleNotFoundError`; moving path bootstrap ahead of project imports makes both dry-run and rejection behavior observable.
 
 ## Decision Log
 
@@ -57,10 +62,23 @@ This scope intentionally excludes external trusted identifiers and automatic nam
 - Decision: This phase uses extracted-document facts and existing IDs only; external identifiers are deferred.
   Rationale: Bitrix deal ID, NAIC, Customer ID, Policy ID, VIN, driver data, and names do not prove company identity across unrelated policies.
   Date/Author: 2026-07-28 / user
+- Decision: The mutation queue means only “missing confirmed servicing customer” (`Policy.customer_id IS NULL`).
+  Rationale: Missing accounts, cross-tenant roles, and other legacy anomalies require investigation, not an overloaded assignment workflow.
+  Date/Author: 2026-07-29 / user
+- Decision: Legacy party/account reconciliation is permanently read-only in this milestone; `--apply` and `apply=True` are rejected.
+  Rationale: Existing names and latest-policy ordering cannot safely prove identity or justify automatic repair.
+  Date/Author: 2026-07-29 / user
+- Decision: PostgreSQL contention coverage is implemented now, but a real PostgreSQL run remains an external release gate.
+  Rationale: No PostgreSQL `DATABASE_URL` is configured locally, so explicit skips are evidence of test availability, not concurrency validation.
+  Date/Author: 2026-07-29 / user
 
 ## Outcomes & Retrospective
 
-Not started. At each milestone, record observed test counts, migration evidence, completed behavior, open risks, and any changed product decision. Completion must state that no name-only automatic reuse or merge remains.
+The local identity and account-assignment milestone is complete. Operators can confirm an existing person, create a person from explicit first/last input, retain or select a commercial account, or explicitly create a separate account. Mutually exclusive inputs, organization-shaped servicing customers, cross-tenant IDs, stale versions, and unsafe shared-master changes are rejected. Decision, role, policy, and redacted audit writes share one transaction; idempotent replay precedes stale-version rejection; assignment-only exact duplicates do not create extraction or policy-history artifacts.
+
+No name-only automatic reuse, repair, or merge remains. The former identity backfill now emits deterministic ID-only diagnostics and refuses apply mode. The queue remains intentionally narrow at `Policy.customer_id IS NULL`.
+
+Local evidence is 80 focused tests passed, 1 assignment Chromium E2E passed, 2 PostgreSQL contention tests explicitly skipped without a configured URL, and 1,007 deterministic tests passed with 10 skipped and 9 warnings. The real-PostgreSQL contention run and the known empty-database Alembic bootstrap repair remain open release gates outside this milestone.
 
 ## Context and Orientation
 
@@ -80,7 +98,7 @@ Then add one typed application command for commercial identity resolution. It mu
 
 Build review UI from that command. Show named insured, suggested Customer, and account separately. Offer typed, CSRF-protected actions: select existing Customer; create a new person using required first/last name; select existing company account; create separate company account; save without Customer. Default a same-name company result to create separate account. Final Save without customer must save policy now and show Needs customer assignment; it cannot be a draft-only action. All action fields must be mutually exclusive at route and service boundaries. Full-page and HTMX paths use same command.
 
-Add an authorized assignment queue for policies with `customer_id` null, missing account linkage, legacy organization-shaped Customer, or unresolved same-name account candidates. Queue resolution uses same command and creates superseding decision record. Do not silently rewrite legacy rows. Replace current name/latest-policy backfill scripts with dry-run diagnostics. Apply mode can repair only records supported by existing internal IDs or prior decision records; name-only data creates review items.
+Add an authorized assignment queue only for policies with `customer_id` null. Queue resolution uses the same command and creates a superseding decision record. Do not silently rewrite legacy rows or overload the queue with other anomalies. Replace current name/latest-policy backfill scripts with deterministic, ID-only, read-only diagnostics; apply mode is unsupported.
 
 Finally reconcile docs, page contracts, and migration evidence. Do not implement report-driven policy-key changes, external identifier storage, automatic merging, carrier registry, term migration, or license encryption inside this plan; list those separately after identity path is safe.
 
@@ -104,13 +122,13 @@ When no person is confirmed, policy saves with `customer_id = null`, named insur
 
 Re-extracting same policy preserves its current account. Explicit Customer/account change on an exact duplicate creates only assignment decision and audit record. Injected failure before terminal extraction disposition leaves no partial policy/account/role/decision/audit mutation.
 
-Migration allows duplicate organization/person names. It prevents duplicate active role rows. Existing name-only duplicates are not merged; diagnostic report flags them for review. PostgreSQL and SQLite tests demonstrate intended behavior.
+Migration allows duplicate organization/person names. It prevents duplicate active role rows. Existing name-only duplicates are not merged; the diagnostic report flags ID-only candidate clusters for review. SQLite tests pass locally; PostgreSQL contention tests are present but require the external release-gate run.
 
 ## Idempotence and Recovery
 
 Use review save idempotency key and existing optimistic draft version. The same final request must not duplicate Party, Account, AccountPartyRole, or decision record. Assignment command must share Unit of Work with terminal job disposition; no internal commits. On conflict, return safe retry/stale response, never select by name.
 
-Before dropping any locally applied unsafe constraint, back up test/dev database and document whether migration is managed. For production rehearsal, run migration against copy, execute diagnostics, and retain rollback migration. Backfill scripts are dry-run by default; apply requires explicit flag, correlation ID, and audit actor. No automatic name-only merge or delete exists, so recovery is review/reassignment rather than reverse merge.
+Before dropping any locally applied unsafe constraint, back up test/dev database and document whether migration is managed. For production rehearsal, run migration against a copy, execute the read-only diagnostics, and retain rollback migration. The identity diagnostic has no apply mode. No automatic name-only merge or delete exists, so recovery is review/reassignment rather than reverse merge.
 
 ## Artifacts and Notes
 

@@ -6,44 +6,40 @@ Worktree: `/Users/lutfikeskin/Documents/GitHub/coi-app-tni`
 
 Branch: `feat/document-identity-account-assignment`
 
-Latest committed history before this continuation:
+Milestone implementation commits:
 
 ```text
-925b55f feat(identity): Persist explicit account assignment decisions
-85ef8ea feat(web): add customer assignment queue
-e752c7e feat(identity): separate customer and named insured
+61de4d1 feat(identity): Complete customer assignment actions
+3436225 fix(identity): Make legacy identity reconciliation read-only
+597c46d test(identity): Cover assignment workflows and contention
 ```
 
 Primary living plan: `docs/execplans/document_identity_account_assignment.md`.
 
-## Product decisions (unchanged)
+## Product decisions
 
-Customer is servicing person/contact. Named insured organization + commercial account are distinct. Names/VIN/driver/address are suggestions only. Same-name entities coexist. Null `customer_id` enters Needs customer assignment. No automatic name-based merge.
+Customer is the servicing person/contact. Named-insured organization and commercial account are distinct. Names, VINs, driver data, addresses, policy numbers, hashes, and DBA text are suggestions only. Same-name entities coexist. Only `customer_id = NULL` enters Needs customer assignment; other legacy anomalies are read-only diagnostic findings. No automatic name-based repair or merge exists.
 
-## Completed in this continuation
+## Completed
 
-1. Core `resolve_customer_assignment` blockers closed:
-   - Idempotency replay before stale-version check
-   - IntegrityError race via savepoint reload + fingerprint match
-   - Tenant/role-graph/PolicyMaster validation
-   - Audit event inside savepoint for SQLite/UoW atomicity
-2. Authorized queue detail + POST:
-   - `GET/POST /database/needs-customer-assignment/{policy_id}`
-   - `POLICY_WRITE`, CSRF, expected version, idempotency key
-   - Bounded customer/account candidate search; selection by ID only
-3. Focused tests: commercial assignment, migration indexes, web queue detail/POST (15 passed)
+1. Durable `resolve_customer_assignment` with tenant, version, idempotency, contention, and atomicity guards.
+2. Canonical `GET/POST /database/needs-customer-assignment/{policy_id}` workflow.
+3. Existing-person selection, new-person creation with required first/last names, account retention/selection, and explicit separate-account creation.
+4. Rejection of mutually exclusive inputs, organization-shaped servicing customers, cross-tenant IDs, stale versions, and separate-account changes on shared policy masters.
+5. Deterministic ID-only party/account diagnostics; both compatibility apply mode and CLI `--apply` are rejected.
+6. Chromium E2E for two independent queued policies and PostgreSQL-marked contention coverage.
+
+## Verification
+
+- Focused identity/assignment/diagnostic set: **80 passed, 2 warnings**.
+- Assignment Chromium E2E: **1 passed**.
+- PostgreSQL contention tests without a configured URL: **2 skipped explicitly**.
+- Deterministic suite: **1,007 passed, 10 skipped, 9 warnings**.
+- Documentation contracts: **11 passed**; `git diff --check` passed.
+- No extraction-accuracy run was required because extraction behavior did not change.
 
 ## Still open
 
-1. Create-new-person (explicit first/last) and create-separate-account actions on assignment page
-2. Chromium E2E: queue item → select IDs → save → leaves queue / dashboard count refreshes
-3. PostgreSQL migration/concurrency rehearsal when `DATABASE_URL` is available
-4. Diagnostic-only legacy reconciliation (no name/latest-policy backfills)
-
-## Useful commands
-
-```bash
-.venv/bin/python3.14 -m pytest tests/test_commercial_customer_assignment.py tests/test_web_database.py tests/test_account_party_role_migration.py -v
-.venv/bin/python3.14 -m pytest tests/ -q --ignore=tests/test_accuracy.py
-PLAYWRIGHT_BROWSER_CHANNEL=none .venv/bin/python3.14 -m pytest -q -m e2e --browser chromium tests/e2e
-```
+1. Run `tests/test_identity_assignment_postgres.py` against a real PostgreSQL `DATABASE_URL` as an external release gate.
+2. Repair and rehearse the known empty-database Alembic bootstrap path in a separate milestone; do not edit existing migration history.
+3. Continue the broader policy master/term and provenance redesign described in the database design review only after these release gates are planned.

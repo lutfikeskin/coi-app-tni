@@ -36,6 +36,16 @@ Enterprise identity bridges legacy `customers` to normalized `parties`, `account
 
 Personal name is the customer anchor. Optimistic concurrency on web writes uses `policies.version` and `customers.version` on the migration branch.
 
+### Servicing-customer assignment
+
+`Customer` remains the compatibility model for a servicing person/contact; it is not the commercial named insured. Commercial named-insured identity is an organization `Party` related to a commercial `Account`. Names and other document facts may produce bounded suggestions, but only an operator-selected durable ID or an explicit create action may establish identity.
+
+The Needs customer assignment queue is intentionally scoped to policies with `Policy.customer_id IS NULL`. Other legacy party/account inconsistencies do not enter this mutation workflow. Operators resolve a queued policy through `GET/POST /database/needs-customer-assignment/{policy_id}` by selecting an existing person, creating a person with explicit first/last names, retaining/selecting a commercial account, or explicitly creating a separate account.
+
+`AccountAssignmentDecision` records the tenant-scoped, idempotent decision. Decision, servicing role, policy version, and redacted audit writes share one Unit of Work. Assignment-only changes on an exact duplicate do not create `Document`, `ExtractedField`, `PolicyHistory`, or extraction-provenance rows.
+
+`scripts/backfill_party_account_from_customers.py` is a read-only diagnostic despite its compatibility filename. It emits deterministic counts and durable row IDs only; `--apply` and `backfill_party_accounts(..., apply=True)` are rejected. It must never output names, policy numbers, contacts, VINs, or addresses, and it never repairs or merges records.
+
 ## Provenance and audit boundaries
 
 **Audit events** (`audit_events`) are append-only, user-attributed records of critical actions—separate from operational telemetry and detailed policy diffs in `policy_history`. Metadata must never contain OAuth credentials, API keys, email bodies, complete policy payloads, policy numbers, VINs, driver license numbers, or raw edit values. Policy edits store changed field names only; detailed values remain in `policy_history`.
@@ -77,5 +87,6 @@ Executable cutover, rollback, migration script order, and Alembic stamping proce
 | COI payload limits | `core/coi_payload.py`, `core/policy_limits.py` |
 | COI-generated interests | `core/application/coi_workflow.py` (`record_generated_interest`) |
 | Additional Interests report | `core/application/database_reports.py`, `utils/exporter.py` |
-| Identity and lifecycle | `core/application/identity_service.py`, `core/application/policy_lifecycle.py` |
-| Backfill scripts | `scripts/backfill_*.py`, `scripts/migrate_*.py` |
+| Identity and lifecycle | `core/application/identity_service.py`, `core/application/policy_persistence.py`, `core/application/policy_lifecycle.py` |
+| Identity diagnostics | `scripts/backfill_party_account_from_customers.py` (read-only) |
+| Other backfill scripts | `scripts/backfill_*.py`, `scripts/migrate_*.py` |
