@@ -1,10 +1,18 @@
 import sys
 from loguru import logger
 import os
+import tempfile
 
-LOG_DIR = "logs"
-if not os.path.exists(LOG_DIR):
-    os.makedirs(LOG_DIR)
+
+def resolve_log_dir() -> str:
+    """Return a writable, ephemeral log directory for container runtimes."""
+    return os.environ.get("APP_LOG_DIR") or os.path.join(
+        tempfile.gettempdir(), "coi-app-logs"
+    )
+
+
+LOG_DIR = resolve_log_dir()
+os.makedirs(LOG_DIR, exist_ok=True)
 
 logger.remove()
 
