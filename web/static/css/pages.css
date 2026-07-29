@@ -10,7 +10,7 @@
   border-right: 1px solid var(--border);
 }
 .rail-brand { justify-content: center; padding: 4px 8px 18px; border-bottom-color: var(--border-soft); }
-.rail-mark, .mobile-brand { border-radius: var(--radius-sm); background: var(--brand); box-shadow: none; }
+.rail-mark, .mobile-brand { border-radius: var(--radius-sm); background: transparent; box-shadow: none; }
 .rail-brand > div { min-width: 0; }
 .rail-brand div span, .nav-label { color: var(--ink-muted); }
 .nav-label { margin: 0 10px 7px; font-size: .64rem; }
@@ -45,23 +45,25 @@
   .rail { box-shadow: var(--shadow-float); }
 }
 
-/* Final Streamlit-parity layer. These selectors intentionally outrank the
-   migration-era shell rules while keeping the same semantic HTML. */
+/* Page headers stay on the light canvas (PolicyParse shell). */
 .dashboard-heading {
-  align-items: center;
-  margin-bottom: 26px;
-  padding: clamp(24px, 3vw, 34px);
-  color: #fff;
-  background: linear-gradient(115deg, #0868b9, #004887);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-quiet);
+  align-items: flex-end;
+  margin-bottom: 18px;
+  padding: 0;
+  color: var(--ink-strong);
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
 }
-.dashboard-heading h1,
+.dashboard-heading h1 { color: var(--ink-strong); }
 .dashboard-heading .page-kicker,
-.dashboard-heading > div > p:last-child,
-.dashboard-heading .refresh-label { color: #fff; }
-.dashboard-heading .page-kicker,
-.dashboard-heading .refresh-label { opacity: .86; }
+.dashboard-heading > div > p:last-child { color: var(--ink-secondary); opacity: 1; }
+.dashboard-heading .refresh-label {
+  color: var(--ink-secondary);
+  opacity: 1;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+}
 
 .workspace-tabs,
 .database-tabs,
@@ -106,13 +108,51 @@
 .carrier-bars progress, .timeline-bars progress { accent-color: var(--brand); }
 
 /* Database and reporting: compact document-led records. */
-.policy-filters, .customer-filters { padding: 16px; background: var(--surface-raised); }
-.policy-filters label, .customer-filters label { color: var(--ink-secondary); font-family: var(--font-mono); font-size: .68rem; letter-spacing: .04em; text-transform: uppercase; }
-.policy-table { font-size: .82rem; }
-.policy-table th { padding-block: 10px; }
-.policy-table td { padding-block: 12px; }
-.policy-table tbody tr:hover { background: var(--brand-soft); }
-.result-summary { color: var(--ink-secondary); }
+.policy-filters, .customer-filters {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.policy-filters label, .customer-filters label { color: var(--ink-secondary); font-family: var(--font-mono); font-size: .62rem; letter-spacing: .04em; text-transform: uppercase; }
+.policy-filters input,
+.policy-filters select,
+.customer-filters input,
+.customer-filters select {
+  min-height: 32px;
+  font-size: .78rem;
+}
+.policy-filters button,
+.customer-filters button {
+  min-height: 32px;
+  height: 32px;
+  padding: 0 14px;
+  font-size: .78rem;
+  font-weight: 700;
+}
+/* Compact operational tables (Database, Audit, Telemetry). */
+.policy-table,
+.audit-table,
+.telemetry-table {
+  font-size: .78rem;
+  line-height: 1.35;
+}
+.policy-table th,
+.audit-table th,
+.telemetry-table th {
+  padding: 7px 10px;
+  font-size: .62rem;
+}
+.policy-table td,
+.audit-table td,
+.telemetry-table td {
+  padding: 7px 10px;
+  vertical-align: middle;
+}
+.policy-table td small {
+  margin-top: 1px;
+  font-size: .58rem;
+}
 .database-empty, .audit-empty { border-color: var(--border); border-radius: var(--radius-md); background: var(--surface-raised); }
 
 /* Administration follows the same tables, filters, and state surfaces. */

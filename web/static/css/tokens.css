@@ -1,21 +1,21 @@
 :root {
   color-scheme: light;
 
-  /* Streamlit-inspired TNI foundations. Keep these semantic names stable. */
+  /* PolicyParse-inspired foundations. Keep Streamlit-compatible semantic names stable. */
   --canvas: #f8f9fa;
   --canvas-grid: transparent;
   --surface: #ffffff;
   --surface-raised: #ffffff;
-  --surface-sunken: #f4f6f8;
-  --surface-hover: #f1f5f8;
-  --surface-selected: #eaf3fb;
-  --ink: #26333d;
+  --surface-sunken: #f3f5f8;
+  --surface-hover: #eef2f6;
+  --surface-selected: #e8f1fa;
+  --ink: #24303a;
   --ink-strong: #17222b;
-  --ink-secondary: #4f5d68;
-  --ink-muted: #6f7b85;
-  --border-soft: #e6e9ec;
-  --border: #d9dee2;
-  --border-strong: #aeb8c0;
+  --ink-secondary: #4a5963;
+  --ink-muted: #6b7782;
+  --border-soft: #e8ecef;
+  --border: #dce2e7;
+  --border-strong: #b5c0c9;
 
   --brand: #005aa9;
   --brand-dark: #004887;
@@ -33,46 +33,56 @@
   --info-soft: #eef6fc;
   --focus: #005aa9;
 
-  --shadow-quiet: 0 1px 2px rgba(23, 34, 43, 0.04), 0 4px 10px rgba(23, 34, 43, 0.045);
-  --shadow-float: 0 12px 28px rgba(23, 34, 43, 0.16);
+  --shadow-quiet: 0 1px 0 rgba(17, 24, 39, 0.02), 0 1px 2px rgba(17, 24, 39, 0.04);
+  --shadow-float: 0 1px 0 rgba(17, 24, 39, 0.02), 0 16px 40px -12px rgba(17, 24, 39, 0.14);
   --elevation: var(--shadow-quiet);
-  --radius-sm: 6px;
+  --radius-sm: 4px;
   --radius-md: 8px;
   --radius-lg: 10px;
-  --rail: 272px;
-  --page-gutter: clamp(24px, 4vw, 56px);
-  --section-gap: clamp(24px, 3vw, 40px);
-  --compact-row: 40px;
-  --control-height: 42px;
+  --rail: 236px;
+  --page-gutter: clamp(20px, 3vw, 28px);
+  --section-gap: clamp(18px, 2.5vw, 28px);
+  --compact-row: 36px;
+  --control-height: 32px;
+  --topbar-height: 56px;
 
   --font-sans: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
   --font-body: var(--font-sans);
   --font-display: var(--font-sans);
-  --font-mono: var(--font-sans);
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
   /* Compatibility aliases for existing feature CSS. */
-  --navy: #26333d;
+  --navy: var(--ink-strong);
   --navy-2: #344550;
   --paper: var(--canvas);
   --line: var(--border);
   --hairline: var(--border-soft);
   --muted: var(--ink-secondary);
   --control-line: var(--border-strong);
+  --bg-panel: #fbfcfd;
+  --bg-elev: #ffffff;
 }
 
 * { box-sizing: border-box; }
 html { background: var(--canvas); }
 body {
+  margin: 0;
   color: var(--ink);
   background-color: var(--canvas);
   background-image: none;
+  font-family: var(--font-body);
+  font-size: 13.5px;
+  line-height: 1.45;
+  letter-spacing: -0.005em;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 :where(button, input, select, textarea) { font: inherit; }
 :where(input, select, textarea) { border-radius: var(--radius-sm); }
 :where(a, button, input, select, textarea, summary):focus-visible {
-  outline: 3px solid var(--focus);
-  outline-offset: 3px;
+  outline: 3px solid color-mix(in srgb, var(--focus) 35%, transparent);
+  outline-offset: 2px;
 }
 
 :where(.status-badge, .role-chip, .record-code, .page-kicker, .card-label, .refresh-label, .result-summary, .section-heading > span) {

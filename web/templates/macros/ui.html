@@ -1,11 +1,16 @@
-{% macro page_header(class_name, kicker, title, description, title_id='') -%}
-<header class="{{ class_name }}">
+{% macro page_header(class_name, kicker, title, description, title_id='', crumb_root='Workspace') -%}
+<header class="{{ class_name }} page-h">
   <div>
-    {% if kicker %}<p class="page-kicker">{{ kicker }}</p>{% endif %}
+    {% if kicker %}
+    <div class="crumbs" aria-label="Breadcrumb">
+      <span>{{ crumb_root }}</span>
+      <span>{{ kicker }}</span>
+    </div>
+    {% endif %}
     <h1{% if title_id %} id="{{ title_id }}"{% endif %}>{{ title }}</h1>
-    {% if description %}<p>{{ description }}</p>{% endif %}
+    {% if description %}<p class="page-lede">{{ description }}</p>{% endif %}
   </div>
-  {% if caller is defined %}<div class="page-heading-actions">{{ caller() }}</div>{% endif %}
+  {% if caller is defined %}<div class="page-heading-actions h-actions">{{ caller() }}</div>{% endif %}
 </header>
 {%- endmacro %}
 

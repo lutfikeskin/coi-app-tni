@@ -468,6 +468,48 @@ def test_htmx_request_returns_only_matching_results_fragment(monkeypatch, tmp_pa
     assert "Application navigation" not in fragment.text
     assert "TNI-0030" in full.text and "TNI-0030" in fragment.text
     assert 'hx-target="#policy-results"' in fragment.text
+    assert "policy-columns" in full.text
+    assert 'class="policy-sort-link' in fragment.text
+
+
+def test_policy_column_visibility_and_sort_headers_are_url_backed(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-database-cols.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    session = _seed(init_db(str(db_path)), count=30)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        default = client.get("/database/policies")
+        narrowed = client.get(
+            "/database/policies?cols=policy&cols=insured&cols=status"
+        )
+        comma = client.get("/database/policies?cols=policy,insured,status")
+        invalid = client.get("/database/policies?cols=premium,vehicles")
+        sorted_cols = client.get(
+            "/database/policies?cols=policy,insured&sort=insured_name_asc",
+            headers={"HX-Request": "true"},
+        )
+        page_two = client.get(
+            "/database/policies?cols=policy,insured&page=2"
+        )
+
+    assert default.status_code == 200
+    assert "data-label=\"Carrier\"" in default.text
+    assert "data-label=\"Updated\"" not in default.text
+    assert 'name="cols" value="policy"' in narrowed.text
+    assert "data-label=\"Carrier\"" not in narrowed.text
+    assert "data-label=\"Insured\"" in narrowed.text
+    assert "data-label=\"Status\"" in narrowed.text
+    assert "data-label=\"Carrier\"" not in comma.text
+    assert "data-label=\"Carrier\"" in invalid.text
+    assert '<section id="policy-results"' in sorted_cols.text
+    assert "cols=policy%2Cinsured" in sorted_cols.text
+    assert "sort=insured_name_asc" in sorted_cols.text
+    assert "aria-sort=\"ascending\"" in sorted_cols.text
+    assert page_two.status_code == 200
+    assert "Showing <strong>26–30</strong>" in page_two.text
+    assert "cols=policy%2Cinsured" in page_two.text
+    assert 'hx-target="#policy-results"' in sorted_cols.text
 
 
 def test_customer_directory_is_url_backed_paginated_and_htmx_addressable(monkeypatch, tmp_path):

@@ -204,10 +204,12 @@
 
   document.body.addEventListener('htmx:afterSwap', (event) => {
     if (event.detail.target?.id !== 'policy-results') return;
-    const summary = event.detail.target.querySelector('.result-summary p');
-    if (summary) {
-      const announcement = document.querySelector('.global-status');
-      if (announcement) announcement.textContent = summary.textContent.trim();
+    // Result counts already live in #policy-results (aria-live). Clear any
+    // prior search-error announcement so it does not linger as a duplicate line.
+    const announcement = document.querySelector('.global-status');
+    if (announcement && announcement.dataset.statusSource !== 'review-draft-autosave-error') {
+      announcement.textContent = '';
+      delete announcement.dataset.statusSource;
     }
   });
 

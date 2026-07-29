@@ -80,12 +80,23 @@ def build_shell_context(request: Request, context: RequestContext) -> dict:
         request.app.state.web_settings,
         context,
     )
+    email = context.user_email or ""
+    local = email.split("@", 1)[0]
+    parts = [part for part in local.replace(".", " ").replace("_", " ").split() if part]
+    if len(parts) >= 2:
+        initials = (parts[0][0] + parts[1][0]).upper()
+    elif local:
+        initials = local[:2].upper()
+    else:
+        initials = "OP"
+
     return {
         "nav_items": visible,
         "settings_visible": settings_visible,
         "active_path": request.url.path,
         "page_title": PAGE_TITLES.get(request.url.path, "TNI COI Platform"),
         "identity_email": context.user_email,
+        "identity_initials": initials,
         "role_label": "Admin" if context.is_admin else "Operator",
         "csrf_token": request.state.web_session.csrf_token,
         "gmail": gmail,

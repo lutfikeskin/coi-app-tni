@@ -1,9 +1,32 @@
 <section id="policy-results" class="policy-results" aria-live="polite" aria-busy="false">
   <div class="result-summary">
-    {% if results.total_items %}
-    <p>Showing <strong>{{ results.start_item }}–{{ results.end_item }}</strong> of <strong>{{ results.total_items }}</strong> policies</p>
-    {% else %}<p>0 policies</p>{% endif %}
-    <span>Page {{ results.page }}{% if results.total_pages %} of {{ results.total_pages }}{% endif %}</span>
+    <div class="result-summary-copy">
+      {% if results.total_items %}
+      <p>Showing <strong>{{ results.start_item }}–{{ results.end_item }}</strong> of <strong>{{ results.total_items }}</strong> policies</p>
+      {% else %}<p>0 policies</p>{% endif %}
+      <span>Page {{ results.page }}{% if results.total_pages %} of {{ results.total_pages }}{% endif %}</span>
+    </div>
+    {% if results.table_controls_enabled %}
+    <details class="policy-columns">
+      <summary>Columns</summary>
+      <form class="policy-columns-form" method="get" action="/database/policies"
+            hx-get="/database/policies" hx-target="#policy-results" hx-swap="outerHTML" hx-push-url="true">
+        {% if results.query %}<input type="hidden" name="query" value="{{ results.query }}">{% endif %}
+        {% if results.status %}<input type="hidden" name="status" value="{{ results.status }}">{% endif %}
+        {% if results.sort %}<input type="hidden" name="sort" value="{{ results.sort }}">{% endif %}
+        <fieldset>
+          <legend class="visually-hidden">Visible columns</legend>
+          {% for column in results.column_options %}
+          <label>
+            <input type="checkbox" name="cols" value="{{ column.key }}" {% if column.selected %}checked{% endif %}>
+            {{ column.label }}
+          </label>
+          {% endfor %}
+        </fieldset>
+        <button type="submit">Apply</button>
+      </form>
+    </details>
+    {% endif %}
   </div>
 
   {% if results.rows %}
@@ -11,26 +34,46 @@
     <table class="policy-table">
       <caption class="visually-hidden">Policy search results</caption>
       <thead><tr>
-        <th scope="col">Policy</th><th scope="col">Insured</th><th scope="col">Carrier</th>
-        <th scope="col">Type</th><th scope="col">Term</th><th scope="col">Status</th>
-        {% if results.show_interest_columns %}
-        <th scope="col">Additional Interest</th><th scope="col">Interest Type</th>
-        {% endif %}
+        {% for column in results.column_options if column.selected %}
+        <th scope="col"{% if column.aria_sort %} aria-sort="{{ column.aria_sort }}"{% endif %}>
+          {% if column.sort_href %}
+          <a class="policy-sort-link{% if column.aria_sort == 'ascending' %} is-active{% endif %}"
+             href="{{ column.sort_href }}"
+             hx-get="{{ column.sort_href }}"
+             hx-target="#policy-results"
+             hx-swap="outerHTML"
+             hx-push-url="true">{{ column.label }}</a>
+          {% else %}
+          {{ column.label }}
+          {% endif %}
+        </th>
+        {% endfor %}
         <th scope="col"><span class="visually-hidden">Open</span></th>
       </tr></thead>
       <tbody>
       {% for row in results.rows %}
         <tr>
+          {% for column in results.column_options if column.selected %}
+          {% if column.key == "policy" %}
           <td data-label="Policy"><a href="{{ row.detail_href }}?back={{ results_url | urlencode }}">{{ row.policy_number }}</a><small>Record #{{ row.id }}</small></td>
+          {% elif column.key == "insured" %}
           <td data-label="Insured">{{ row.insured_name }}</td>
+          {% elif column.key == "carrier" %}
           <td data-label="Carrier">{{ row.carrier }}</td>
+          {% elif column.key == "type" %}
           <td data-label="Type">{{ row.policy_type }}</td>
+          {% elif column.key == "term" %}
           <td data-label="Term">{{ row.term }}</td>
+          {% elif column.key == "status" %}
           <td data-label="Status"><span class="status-badge status-{{ row.status_key }}">{{ row.status_label }}</span></td>
-          {% if results.show_interest_columns %}
+          {% elif column.key == "updated" %}
+          <td data-label="Updated">{{ row.updated_label }}</td>
+          {% elif column.key == "interest_name" %}
           <td data-label="Additional Interest">{{ row.matched_interest_names or "—" }}</td>
+          {% elif column.key == "interest_type" %}
           <td data-label="Interest Type">{{ row.matched_interest_types or "—" }}</td>
           {% endif %}
+          {% endfor %}
           <td><a class="row-action" href="{{ row.detail_href }}?back={{ results_url | urlencode }}">View<span class="visually-hidden"> {{ row.policy_number }}</span></a></td>
         </tr>
       {% endfor %}

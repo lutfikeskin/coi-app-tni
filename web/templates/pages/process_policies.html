@@ -1,12 +1,17 @@
 {% extends "shell/base.html" %}
 {% block content %}
-<header class="process-page-heading">
+<header class="process-page-heading page-h">
   <div>
-    <p class="page-kicker">Policies</p>
+    <div class="crumbs" aria-label="Breadcrumb">
+      <span>Workspace</span>
+      <span>Process Policies</span>
+    </div>
     <h1>Process Policies</h1>
-    <p>Upload policy PDFs, extract their details, then save immediately or review each document first.</p>
+    <p class="page-lede">Upload policy PDFs, extract their details, then save immediately or review each document first.</p>
   </div>
-  <a class="process-manual-link" href="/policies/process/manual">Enter a policy manually</a>
+  <div class="h-actions">
+    <a class="process-manual-link refresh-label" href="/policies/process/manual">Enter a policy manually</a>
+  </div>
 </header>
 
 {% if request.query_params.get('discarded') == '1' %}

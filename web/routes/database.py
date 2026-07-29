@@ -6,7 +6,7 @@ from datetime import date
 from urllib.parse import parse_qsl, urlencode, urlsplit
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
@@ -48,7 +48,7 @@ router = APIRouter(tags=["policy-database"])
 templates = Jinja2Templates(directory="web/templates")
 
 _POLICY_DETAIL_BACK_QUERY_KEYS = {
-    "/database/policies": frozenset({"query", "status", "sort", "page"}),
+    "/database/policies": frozenset({"query", "status", "sort", "page", "cols"}),
     "/database/needs-customer-assignment": frozenset({"page"}),
 }
 
@@ -399,6 +399,7 @@ def policy_list(
     status: str = "",
     sort: str = "updated_desc",
     page: int = 1,
+    cols: list[str] = Query(default=[]),
     deleted: str = "",
     cleanup: str = "",
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
@@ -419,7 +420,12 @@ def policy_list(
 
     with request.app.state.runtime.unit_of_work() as uow:
         result = request.app.state.runtime.portfolio(uow.session).list_policy_summaries(search)
-    view = present_policy_results(result, search)
+    view = present_policy_results(
+        result,
+        search,
+        cols=cols or None,
+        table_controls_enabled=True,
+    )
     results_url = request.url.path + (f"?{request.url.query}" if request.url.query else "")
     list_notice = None
     if deleted:

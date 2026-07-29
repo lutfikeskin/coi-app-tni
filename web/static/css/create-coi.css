@@ -54,7 +54,7 @@
 .coi-top-search { min-width: 0; max-width: none; }
 .coi-mode-toggle { gap: 4px; padding: 3px; border: 0; border-radius: 9px; background: #e7edf3; }
 .coi-mode-toggle a { min-width: 78px; min-height: 38px; border: 0; border-radius: 7px; }
-.coi-mode-toggle .primary-button { color: #fff; background: #005aa9; }
+.coi-mode-toggle .primary-button { color: #fff; background: var(--brand); }
 .coi-mode-toggle .secondary-button { color: #173a59; background: transparent; }
 .coi-mode-toggle .secondary-button:hover { background: #d7e2ec; }
 .create-coi-split { grid-template-columns: minmax(420px, .92fr) minmax(480px, 1.08fr); gap: 24px; }
@@ -85,10 +85,22 @@
 .coi-holder-popover .coi-add-holder-form { padding: 20px 22px 22px; }
 .coi-holder-popover-actions { justify-content: flex-end; margin-top: 4px; }
 .coi-holder-popover-actions .primary-button,
-.coi-holder-popover-actions .secondary-button { min-height: 42px; padding: 9px 16px; border: 0; border-radius: 8px; box-shadow: none; }
-.coi-holder-popover-actions .primary-button { color: #fff; background: #005aa9; }
-.coi-holder-popover-actions .secondary-button { color: #173a59; background: #e7edf3; }
-.coi-holder-popover-actions .primary-button:hover { background: #004b8d; }
+.coi-holder-popover-actions .secondary-button {
+  min-height: 32px;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--radius-md);
+  box-shadow: none;
+  font-size: .78rem;
+  font-weight: 700;
+}
+.coi-holder-popover-actions .primary-button {
+  border: 1px solid var(--brand);
+  color: #fff;
+  background: var(--brand);
+}
+.coi-holder-popover-actions .secondary-button { color: #173a59; background: #e7edf3; border: 0; }
+.coi-holder-popover-actions .primary-button:hover { background: var(--brand-dark); border-color: var(--brand-dark); }
 .coi-holder-popover-actions .secondary-button:hover { background: #d8e2eb; }
 .coi-holder-popover-actions .primary-button:focus-visible,
 .coi-holder-popover-actions .secondary-button:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
@@ -100,7 +112,13 @@
 .coi-coverage-nested, .vehicle-select { border-left: 0; border-radius: 0; background: transparent; }
 .coi-generate-actions { padding: 4px 0 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .coi-generate-actions .primary-button,
-.coi-generate-actions .secondary-button { min-width: 140px; border-radius: 7px; }
+.coi-generate-actions .secondary-button {
+  min-width: 140px;
+  min-height: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  font-size: .78rem;
+}
 .coi-gmail-banner { border-color: #d6dde4; background: rgba(255,255,255,.72); }
 .coi-preview-panel { min-height: 270px; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .coi-preview-panel .section-heading { margin-bottom: 12px; border-bottom: 1px solid #e7e9ed; }

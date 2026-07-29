@@ -3,10 +3,12 @@
     <div><p class="page-kicker">Available now</p><h2>All matching search results</h2></div>
     <span class="status-badge {% if search_results_report.can_generate %}status-active{% elif search_results_report.jobs_available %}status-expired{% else %}status-expired{% endif %}">{{ search_results_report.status_label }}</span>
   </div>
-  <form method="get" action="/database/reports" class="report-builder">
+  <form method="get" action="/database/reports" class="report-filters report-builder">
     <input type="hidden" name="days" value="{{ report.days }}">
-    <label for="report-search-term">Search term</label>
-    <input id="report-search-term" type="search" name="q" value="{{ search_results_report.search_term }}" placeholder="Policy number, insured, VIN, or Additional Interest…">
+    <div>
+      <label for="report-search-term">Search term</label>
+      <input id="report-search-term" type="search" name="q" value="{{ search_results_report.search_term }}" placeholder="Policy number, insured, VIN, or Additional Interest…">
+    </div>
     <button type="submit">Update estimate</button>
   </form>
   <dl class="report-metrics">

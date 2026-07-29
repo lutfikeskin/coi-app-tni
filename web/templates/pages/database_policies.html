@@ -32,6 +32,7 @@
       {% for value, label in sort_options %}<option value="{{ value }}" {% if value == results.sort %}selected{% endif %}>{{ label }}</option>{% endfor %}
     </select>
   </div>
+  {% if results.cols_param %}<input type="hidden" name="cols" value="{{ results.cols_param }}">{% endif %}
   <button type="submit">Search</button>
   <a class="clear-filters" href="/database/policies">Clear</a>
   <span id="policy-loading" class="htmx-indicator" role="status">Refreshing policies…</span>

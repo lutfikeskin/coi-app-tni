@@ -1,16 +1,17 @@
 {% extends "shell/base.html" %}
 {% import "macros/ui.html" as ui %}
 {% block content %}
-{% call ui.page_header("dashboard-heading", "Portfolio health", "Dashboard", "Review urgent expirations, portfolio composition, and recently updated policies.") %}
+{% call ui.page_header("dashboard-heading", "Dashboard", "Portfolio health", "Review urgent expirations, portfolio composition, and recently updated policies.") %}
   <p class="refresh-label">Refreshed {{ dashboard.refreshed_label }}</p>
+  <a class="button-primary process-primary-action" href="/policies/process">+ Process policies</a>
 {% endcall %}
 
 <dl class="metric-grid" aria-label="Portfolio summary">
   <div><dt>Total policies</dt><dd>{{ dashboard.total_policies }}</dd><a href="/database/policies">Browse all policies</a></div>
   <div><dt>Active policies</dt><dd>{{ dashboard.active_policies }}</dd><a href="/database/policies?status=active">View active policies</a></div>
-  <div class="metric-urgent"><dt>Expiring in 30 days</dt><dd>{{ dashboard.expiring_soon_count }}</dd><span>Immediate review queue</span></div>
-  <div><dt>Covered vehicles</dt><dd>{{ dashboard.total_vehicles }}</dd><span>Across the portfolio</span></div>
-  <div><dt>Recorded premium</dt><dd>{{ dashboard.total_premium }}</dd><span>Parsed from policy records</span></div>
+  <div class="metric-urgent"><dt>Expiring ≤ 30 d</dt><dd>{{ dashboard.expiring_soon_count }}</dd><span>Immediate review queue</span></div>
+  <div><dt>Vehicles insured</dt><dd>{{ dashboard.total_vehicles }}</dd><span>Across the portfolio</span></div>
+  <div class="metric-highlight"><dt>Recorded premium</dt><dd>{{ dashboard.total_premium }}</dd><span>Parsed from policy records</span></div>
 </dl>
 
 {% if dashboard.has_needs_customer_assignment %}

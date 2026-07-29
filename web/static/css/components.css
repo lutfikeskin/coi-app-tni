@@ -1,55 +1,185 @@
 /* Shared operational primitives. Existing feature selectors opt in without changing route or HTMX contracts. */
 
-:where(.page-heading, .workspace-heading, .dashboard-heading, .telemetry-heading, .audit-heading, .coi-page-heading, .policy-detail-heading, .process-page-heading, .review-page-heading) { position: relative; }
+:where(.page-heading, .workspace-heading, .dashboard-heading, .telemetry-heading, .audit-heading, .coi-page-heading, .policy-detail-heading, .process-page-heading, .review-page-heading) {
+  position: relative;
+}
 
 :where(.page-kicker, .card-label) {
   color: var(--brand-dark);
-  font: 700 .68rem/1.2 var(--font-mono);
-  letter-spacing: .09em;
+  font: 600 .68rem/1.2 var(--font-mono);
+  letter-spacing: .08em;
 }
+
 :where(.workspace-heading, .dashboard-heading, .telemetry-heading, .audit-heading, .coi-page-heading, .policy-detail-heading, .process-page-heading, .review-page-heading) h1,
 :where(.page-heading) h1 {
   color: var(--ink-strong);
-  font-size: clamp(1.85rem, 3vw, 2.35rem);
-  font-weight: 700;
+  font-size: 24px;
+  font-weight: 600;
   letter-spacing: -.025em;
 }
-:where(.workspace-heading, .dashboard-heading, .telemetry-heading, .audit-heading, .coi-page-heading, .policy-detail-heading, .process-page-heading, .review-page-heading, .page-heading) > div > p:last-child,
-:where(.page-heading) > p:last-child {
+
+:where(.workspace-heading, .dashboard-heading, .telemetry-heading, .audit-heading, .coi-page-heading, .policy-detail-heading, .process-page-heading, .review-page-heading, .page-heading)>div>p:last-child,
+:where(.page-heading)>p:last-child,
+.page-lede {
   color: var(--ink-secondary);
+  font-size: 13px;
 }
 
-:where(.migration-card, .policy-filters, .customer-filters, .policy-table-wrap, .report-builder, .report-estimate, .detail-grid, .record-list, .coverage-grid article, .deferred-report-grid article, .expiration-group, .analytics-panel, .recent-panel, .lookup-panel, .process-upload, .process-queue, .review-workspace, .coi-workspace, .coi-panel, .coi-preview, .telemetry-card, .audit-results, .bitrix-card) {
+:where(.migration-card, .policy-table-wrap, .report-builder, .report-estimate, .detail-grid, .record-list, .coverage-grid article, .deferred-report-grid article, .expiration-group, .analytics-panel, .recent-panel, .lookup-panel, .process-upload, .process-queue, .review-workspace, .coi-workspace, .coi-panel, .coi-preview, .telemetry-card, .audit-results, .bitrix-card) {
   border-color: var(--border-soft);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-quiet);
+}
+.policy-filters,
+.customer-filters {
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 :where(.form-notice, .read-only-note, .alert) {
   border-radius: var(--radius-sm);
   box-shadow: none;
 }
-.form-notice { border-color: var(--border); background: var(--info-soft); color: var(--ink); }
-.notice-success { border-color: #9cceb9; background: var(--success-soft); color: #125b47; }
+
+.form-notice {
+  border-color: var(--border);
+  background: var(--info-soft);
+  color: var(--ink);
+}
+
+.notice-success {
+  border-color: #9cceb9;
+  background: var(--success-soft);
+  color: #125b47;
+}
 
 :where(.policy-filters input, .policy-filters select, .customer-filters input, .customer-filters select, .dashboard-lookup input, .report-builder select, .report-builder input, .report-builder textarea, .policy-editor input, .policy-editor select, .policy-editor textarea, .coi-workspace input, .coi-workspace select, .coi-workspace textarea, .review-workspace input, .review-workspace select, .review-workspace textarea) {
   border-color: var(--border-strong);
   background: var(--surface-raised);
   box-shadow: inset 0 1px 1px rgba(24, 37, 51, .03);
 }
-:where(.policy-filters input, .policy-filters select, .customer-filters input, .customer-filters select, .dashboard-lookup input, .report-builder select, .report-builder input, .report-builder textarea, .policy-editor input, .policy-editor select, .policy-editor textarea, .coi-workspace input, .coi-workspace select, .coi-workspace textarea, .review-workspace input, .review-workspace select, .review-workspace textarea):hover { border-color: var(--brand); }
 
-:where(.policy-filters button, .report-builder button, .dashboard-lookup button, .report-primary-action, .coi-primary-action, .process-primary-action, .button-primary) {
+:where(.policy-filters input, .policy-filters select, .customer-filters input, .customer-filters select, .dashboard-lookup input, .report-builder select, .report-builder input, .report-builder textarea, .policy-editor input, .policy-editor select, .policy-editor textarea, .coi-workspace input, .coi-workspace select, .coi-workspace textarea, .review-workspace input, .review-workspace select, .review-workspace textarea):hover {
   border-color: var(--brand);
-  border-radius: var(--radius-sm);
-  background: var(--brand);
-  box-shadow: none;
 }
-:where(.policy-filters button, .report-builder button, .dashboard-lookup button, .report-primary-action, .coi-primary-action, .process-primary-action, .button-primary):not(:disabled):hover {
+
+/* Canonical primary (blue) button — match Database Search. */
+:where(
+  .policy-filters button,
+  .customer-filters button,
+  .report-builder button,
+  .report-filters button,
+  .dashboard-lookup button,
+  .report-primary-action,
+  .coi-primary-action,
+  .process-primary-action,
+  .button-primary,
+  .primary-button,
+  .report-actions .report-primary-action,
+  .report-actions .danger-action.report-primary-action,
+  .process-job-status-actions .primary-button,
+  .completion-actions .primary-button,
+  .coi-holder-popover-actions .primary-button,
+  .coi-generate-actions .primary-button,
+  .coi-policy-search-row button,
+  .coi-mode-toggle .primary-button
+) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 32px;
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--brand);
+  border-radius: var(--radius-md);
+  background: var(--brand);
+  color: #fff;
+  font-size: .78rem;
+  font-weight: 700;
+  line-height: 1;
+  text-decoration: none;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, .18) inset, 0 1px 2px rgba(15, 23, 42, .1);
+  cursor: pointer;
+}
+
+.policy-filters button,
+.customer-filters button,
+.report-builder button,
+.report-filters button,
+.dashboard-lookup button,
+.button-primary,
+.process-primary-action,
+.coi-primary-action,
+.report-primary-action,
+.primary-button,
+.report-actions .report-primary-action,
+.report-actions .danger-action.report-primary-action,
+.process-job-status-actions .primary-button,
+.completion-actions .primary-button,
+.coi-holder-popover-actions .primary-button,
+.coi-generate-actions .primary-button,
+.coi-policy-search-row button,
+.coi-mode-toggle .primary-button {
+  color: #fff;
+  font-size: .78rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.policy-filters button:hover,
+.customer-filters button:hover,
+.report-builder button:hover,
+.report-filters button:hover,
+.dashboard-lookup button:hover,
+.button-primary:hover,
+.process-primary-action:hover,
+.coi-primary-action:hover,
+.report-primary-action:hover,
+.primary-button:hover,
+.report-actions .report-primary-action:hover,
+.report-actions .danger-action.report-primary-action:hover,
+.process-job-status-actions .primary-button:hover,
+.completion-actions .primary-button:hover,
+.coi-holder-popover-actions .primary-button:hover,
+.coi-generate-actions .primary-button:hover,
+.coi-policy-search-row button:hover,
+.coi-mode-toggle .primary-button:hover,
+:where(
+  .policy-filters button,
+  .customer-filters button,
+  .report-builder button,
+  .report-filters button,
+  .dashboard-lookup button,
+  .report-primary-action,
+  .coi-primary-action,
+  .process-primary-action,
+  .button-primary,
+  .primary-button
+):not(:disabled):hover {
   border-color: var(--brand-dark);
   background: var(--brand-dark);
+  color: #fff;
 }
-:where(.policy-filters button, .report-builder button, .dashboard-lookup button, .report-primary-action, .coi-primary-action, .process-primary-action, .button-primary):not(:disabled):active { background: var(--brand-pressed); }
+
+:where(
+  .policy-filters button,
+  .customer-filters button,
+  .report-builder button,
+  .report-filters button,
+  .dashboard-lookup button,
+  .report-primary-action,
+  .coi-primary-action,
+  .process-primary-action,
+  .button-primary,
+  .primary-button
+):not(:disabled):active {
+  background: var(--brand-pressed);
+  border-color: var(--brand-pressed);
+  color: #fff;
+}
 
 :where(.workspace-tabs, .database-tabs, .coi-tabs) {
   gap: 18px;
@@ -59,57 +189,159 @@
   border-radius: 0;
   background: transparent;
 }
-:where(.workspace-tabs a, .database-tabs a, .coi-tabs a, .workspace-tabs span, .database-tabs span, .coi-tabs span) { margin-bottom: -1px; border-bottom: 3px solid transparent; border-radius: 0; }
-:where(.workspace-tabs a, .database-tabs a, .coi-tabs a)[aria-current="page"] { color: var(--brand-dark); background: transparent; border-bottom-color: var(--brand); box-shadow: none; }
+
+:where(.workspace-tabs a, .database-tabs a, .coi-tabs a, .workspace-tabs span, .database-tabs span, .coi-tabs span) {
+  margin-bottom: -1px;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+}
+
+:where(.workspace-tabs a, .database-tabs a, .coi-tabs a)[aria-current="page"] {
+  color: var(--brand-dark);
+  background: transparent;
+  border-bottom-color: var(--brand);
+  box-shadow: none;
+}
 
 .status-badge {
-  min-height: 23px;
+  min-height: 20px;
+  padding: 2px 6px;
   border-color: var(--border);
   border-radius: 999px;
   color: var(--ink-secondary);
   background: var(--surface-sunken);
   letter-spacing: .035em;
+  font-size: .58rem;
 }
-.status-active { border-color: #a7d5c0; color: #126048; background: var(--success-soft); }
-.status-expired, .status-canceled, .status-rescinded { border-color: #efb4ad; color: var(--signal-dark); background: var(--signal-soft); }
-.status-future { border-color: #b8d2e9; color: var(--brand-dark); background: var(--brand-soft); }
+
+.status-active {
+  border-color: #a7d5c0;
+  color: #126048;
+  background: var(--success-soft);
+}
+
+.status-expired,
+.status-canceled,
+.status-rescinded {
+  border-color: #efb4ad;
+  color: var(--signal-dark);
+  background: var(--signal-soft);
+}
+
+.status-future {
+  border-color: #b8d2e9;
+  color: var(--brand-dark);
+  background: var(--brand-soft);
+}
 
 :where(.policy-table th, .audit-table th, .telemetry-table th) {
   color: var(--ink-secondary);
   background: var(--surface-sunken);
   border-bottom: 1px solid var(--border);
 }
-:where(.policy-table td, .audit-table td, .telemetry-table td) { border-color: var(--border-soft); }
-:where(.policy-table tbody tr:hover, .audit-table tbody tr:hover, .telemetry-table tbody tr:hover) { background: var(--brand-soft); }
-:where(.policy-table td:first-child a, .audit-table td:first-child a) { color: var(--ink-strong); }
 
-:where(.metric-grid > div, .report-metrics div) { border-color: var(--border-soft); background: var(--surface-raised); }
+:where(.policy-table td, .audit-table td, .telemetry-table td) {
+  border-color: var(--border-soft);
+}
+
+:where(.policy-table tbody tr:hover, .audit-table tbody tr:hover, .telemetry-table tbody tr:hover) {
+  background: var(--brand-soft);
+}
+
+:where(.policy-table td:first-child a, .audit-table td:first-child a, .lookup-results a, .expiration-group li a) {
+  color: var(--brand);
+  text-decoration: none;
+}
+
+:where(.policy-table td:first-child a, .audit-table td:first-child a, .lookup-results a, .expiration-group li a):hover {
+  color: var(--brand-dark);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+:where(.metric-grid > div, .report-metrics div) {
+  border-color: var(--border-soft);
+  background: var(--surface-raised);
+}
+
 .metric-grid .metric-urgent {
   border-color: #efb4ad;
   background: var(--signal-soft);
 }
+
 .metric-grid .metric-urgent dt,
-.metric-grid .metric-urgent span { color: var(--signal-dark); }
-.metric-grid .metric-urgent dd { color: var(--signal-dark); }
-.metric-grid dt, .report-metrics dt { color: var(--ink-muted); font-family: var(--font-mono); letter-spacing: .055em; }
-.metric-grid dd, .report-metrics dd { color: var(--ink-strong); font-variant-numeric: tabular-nums; }
+.metric-grid .metric-urgent span {
+  color: var(--signal-dark);
+}
 
-:where(.pagination a, .report-actions button, .clear-filters, .row-action) { border-radius: var(--radius-sm); }
-:where(.pagination a, .report-actions button):hover { border-color: var(--brand); color: var(--brand-dark); background: var(--brand-soft); }
+.metric-grid .metric-urgent dd {
+  color: var(--signal-dark);
+}
 
-:where(.section-heading, .dashboard-section-heading) { border-bottom-color: var(--border); }
-:where(.section-heading h2, .dashboard-section-heading h2) { color: var(--ink-strong); letter-spacing: -.02em; }
+.metric-grid dt,
+.report-metrics dt {
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  letter-spacing: .055em;
+}
 
-.page-heading-actions { flex: 0 0 auto; }
-.page-heading-actions > :first-child { margin-top: 0; }
-.page-heading-actions > :last-child { margin-bottom: 0; }
-.surface-card { border: 1px solid var(--border-soft); border-radius: var(--radius-md); padding: 20px; background: var(--surface-raised); box-shadow: var(--shadow-quiet); }
-.disclosure-body { padding: 0 16px 16px; }
+.metric-grid dd,
+.report-metrics dd {
+  color: var(--ink-strong);
+  font-variant-numeric: tabular-nums;
+}
 
-:where(.record-code, .policy-table td small, .refresh-label, .result-summary, .expiration-date, .carrier-bars strong, .timeline-bars strong) { font-variant-numeric: tabular-nums; }
+:where(.pagination a, .report-actions button, .clear-filters, .row-action) {
+  border-radius: var(--radius-sm);
+}
+
+:where(.pagination a, .report-actions button):hover {
+  border-color: var(--brand);
+  color: var(--brand-dark);
+  background: var(--brand-soft);
+}
+
+:where(.section-heading, .dashboard-section-heading) {
+  border-bottom-color: var(--border);
+}
+
+:where(.section-heading h2, .dashboard-section-heading h2) {
+  color: var(--ink-strong);
+  letter-spacing: -.02em;
+}
+
+.page-heading-actions {
+  flex: 0 0 auto;
+}
+
+.page-heading-actions> :first-child {
+  margin-top: 0;
+}
+
+.page-heading-actions> :last-child {
+  margin-bottom: 0;
+}
+
+.surface-card {
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  padding: 20px;
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-quiet);
+}
+
+.disclosure-body {
+  padding: 0 16px 16px;
+}
+
+:where(.record-code, .policy-table td small, .refresh-label, .result-summary, .expiration-date, .carrier-bars strong, .timeline-bars strong) {
+  font-variant-numeric: tabular-nums;
+}
 
 @media (max-width: 820px) {
-  :where(.workspace-tabs, .database-tabs, .coi-tabs) { gap: 12px; }
+  :where(.workspace-tabs, .database-tabs, .coi-tabs) {
+    gap: 12px;
+  }
 }
 
 /* Native details read like Streamlit expanders and keep a no-JavaScript baseline. */
@@ -118,7 +350,8 @@
   border-radius: var(--radius-md);
   background: var(--surface);
 }
-:where(details.service-status, details.process-recent-activity, details.completion-differences, details.record-disclosure) > summary {
+
+:where(details.service-status, details.process-recent-activity, details.completion-differences, details.record-disclosure)>summary {
   color: var(--brand-dark);
   font-weight: 650;
 }

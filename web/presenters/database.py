@@ -42,6 +42,45 @@ from web.presenters.history_display import (
 )
 
 
+POLICY_COLUMN_KEYS = (
+    "policy",
+    "insured",
+    "carrier",
+    "type",
+    "term",
+    "status",
+    "updated",
+    "interest_name",
+    "interest_type",
+)
+DEFAULT_POLICY_COLUMNS = (
+    "policy",
+    "insured",
+    "carrier",
+    "type",
+    "term",
+    "status",
+)
+_POLICY_COLUMN_LABELS = {
+    "policy": "Policy",
+    "insured": "Insured",
+    "carrier": "Carrier",
+    "type": "Type",
+    "term": "Term",
+    "status": "Status",
+    "updated": "Updated",
+    "interest_name": "Additional Interest",
+    "interest_type": "Interest Type",
+}
+_POLICY_COLUMN_SORTS = {
+    "policy": "policy_number_asc",
+    "insured": "insured_name_asc",
+    "term": "expiration_asc",
+    "updated": "updated_desc",
+}
+_POLICY_COLUMN_KEY_SET = frozenset(POLICY_COLUMN_KEYS)
+
+
 @dataclass(frozen=True)
 class PolicyRowView:
     id: int
@@ -56,6 +95,17 @@ class PolicyRowView:
     updated_label: str
     matched_interest_names: str = ""
     matched_interest_types: str = ""
+
+
+@dataclass(frozen=True)
+class PolicyColumnOptionView:
+    key: str
+    label: str
+    selected: bool
+    sortable: bool
+    sort_key: str | None
+    sort_href: str | None
+    aria_sort: str | None
 
 
 @dataclass(frozen=True)
@@ -74,6 +124,10 @@ class PolicyResultsView:
     empty_title: str | None
     empty_message: str | None
     show_interest_columns: bool = False
+    visible_columns: tuple[str, ...] = DEFAULT_POLICY_COLUMNS
+    column_options: tuple[PolicyColumnOptionView, ...] = ()
+    cols_param: str = ""
+    table_controls_enabled: bool = False
 
 
 @dataclass(frozen=True)
@@ -399,16 +453,46 @@ def _status_label(value: str) -> str:
     return value.replace("_", " ").title()
 
 
+def parse_policy_columns(raw_cols: list[str] | str | None) -> tuple[str, ...] | None:
+    """Return an allowlisted column tuple, or None when the caller did not set cols."""
+    if raw_cols is None:
+        return None
+    if isinstance(raw_cols, str):
+        tokens = raw_cols.split(",")
+    else:
+        tokens = []
+        for item in raw_cols:
+            tokens.extend(str(item).split(","))
+    if not tokens:
+        return None
+    seen: list[str] = []
+    for part in tokens:
+        key = part.strip().lower()
+        if key in _POLICY_COLUMN_KEY_SET and key not in seen:
+            seen.append(key)
+    if not seen:
+        return None
+    return tuple(seen)
+
+
 def _query_href(
-    query: PolicySearchQuery, *, page: int, base_path: str = "/database/policies"
+    query: PolicySearchQuery,
+    *,
+    page: int,
+    base_path: str = "/database/policies",
+    cols_param: str = "",
+    sort: str | None = None,
 ) -> str:
     params = {
         "query": query.query,
         "status": query.status,
-        "sort": query.sort,
+        "sort": sort if sort is not None else query.sort,
         "page": page,
+        "cols": cols_param,
     }
-    return base_path + "?" + urlencode({key: value for key, value in params.items() if value not in {"", 1}})
+    return base_path + "?" + urlencode(
+        {key: value for key, value in params.items() if value not in {"", 1}}
+    )
 
 
 def present_policy_results(
@@ -419,6 +503,8 @@ def present_policy_results(
     detail_base_path: str | None = None,
     empty_title: str | None = None,
     empty_message: str | None = None,
+    cols: list[str] | str | None = None,
+    table_controls_enabled: bool = False,
 ) -> PolicyResultsView:
     detail_root = detail_base_path or "/database/policies"
     rows = tuple(
@@ -450,8 +536,54 @@ def present_policy_results(
         empty_message = empty_message or "Policies will appear here after they are added through the production workflow."
     else:
         empty_title = empty_message = None
-    show_interest_columns = bool(query.query) and any(
+
+    explicit_columns = parse_policy_columns(cols)
+    auto_interest = bool(query.query) and any(
         row.matched_interest_names or row.matched_interest_types for row in rows
+    )
+    if explicit_columns is None:
+        visible_columns = list(DEFAULT_POLICY_COLUMNS)
+        if auto_interest:
+            visible_columns.extend(("interest_name", "interest_type"))
+        cols_param = ""
+    else:
+        visible_columns = list(explicit_columns)
+        cols_param = ",".join(visible_columns)
+
+    show_interest_columns = (
+        "interest_name" in visible_columns or "interest_type" in visible_columns
+    )
+    column_options = tuple(
+        PolicyColumnOptionView(
+            key=key,
+            label=_POLICY_COLUMN_LABELS[key],
+            selected=key in visible_columns,
+            sortable=key in _POLICY_COLUMN_SORTS and table_controls_enabled,
+            sort_key=_POLICY_COLUMN_SORTS.get(key),
+            sort_href=(
+                _query_href(
+                    query,
+                    page=1,
+                    base_path=base_path,
+                    cols_param=cols_param,
+                    sort=_POLICY_COLUMN_SORTS[key],
+                )
+                if key in _POLICY_COLUMN_SORTS and table_controls_enabled
+                else None
+            ),
+            aria_sort=(
+                (
+                    "descending"
+                    if query.sort.endswith("_desc")
+                    else "ascending"
+                )
+                if _POLICY_COLUMN_SORTS.get(key) == query.sort
+                else "none"
+                if key in _POLICY_COLUMN_SORTS and table_controls_enabled
+                else None
+            ),
+        )
+        for key in POLICY_COLUMN_KEYS
     )
     return PolicyResultsView(
         rows=rows,
@@ -463,11 +595,27 @@ def present_policy_results(
         total_items=result.total_items,
         start_item=start_item,
         end_item=end_item,
-        previous_href=_query_href(query, page=result.page - 1, base_path=base_path) if result.has_previous else None,
-        next_href=_query_href(query, page=result.page + 1, base_path=base_path) if result.has_next else None,
+        previous_href=(
+            _query_href(
+                query, page=result.page - 1, base_path=base_path, cols_param=cols_param
+            )
+            if result.has_previous
+            else None
+        ),
+        next_href=(
+            _query_href(
+                query, page=result.page + 1, base_path=base_path, cols_param=cols_param
+            )
+            if result.has_next
+            else None
+        ),
         empty_title=empty_title,
         empty_message=empty_message,
         show_interest_columns=show_interest_columns,
+        visible_columns=tuple(visible_columns),
+        column_options=column_options,
+        cols_param=cols_param,
+        table_controls_enabled=table_controls_enabled,
     )
 
 
