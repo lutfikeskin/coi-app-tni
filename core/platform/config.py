@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Mapping
 
 from core.audit import DEFAULT_AUDIT_RETENTION_DAYS
@@ -55,6 +56,7 @@ class RuntimeSettings:
     auto_approved_domains: tuple[str, ...] = field(default_factory=tuple)
     audit_retention_days: int = DEFAULT_AUDIT_RETENTION_DAYS
     event_retention_days: int = DEFAULT_EVENT_RETENTION_DAYS
+    coi_holders_path: Path | None = None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "RuntimeSettings":
@@ -79,6 +81,11 @@ class RuntimeSettings:
                 DEFAULT_AUDIT_RETENTION_DAYS,
             ),
             event_retention_days=resolve_event_retention_days(source),
+            coi_holders_path=(
+                Path(source["COI_HOLDERS_PATH"].strip())
+                if source.get("COI_HOLDERS_PATH", "").strip()
+                else None
+            ),
         )
 
 
