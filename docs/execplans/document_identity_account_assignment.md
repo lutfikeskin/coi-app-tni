@@ -21,7 +21,9 @@ This scope intentionally excludes external trusted identifiers and automatic nam
 - [~] Added typed route/job/persistence create-person flow (required first/last name), explicit existing-person confirmation, business-customer rejection, and final save-without-Customer behavior. Existing-company picker and explicit create-separate-account action remain.
 - [x] (2026-07-28) Milestone 1 verification passed: 81 focused identity/web/migration tests, then 993 deterministic tests with 8 skipped. FastAPI review remains one Unit of Work; direct/Streamlit saves retain durable default commits.
 - [~] Added read-only Needs customer assignment count/reminder and Database tab for policies whose `customer_id` is null; focused Database tests passed 43 and deterministic suite passed 996 with 8 skipped. Diagnostic-only legacy reconciliation remains.
-- [~] Started uncommitted durable assignment-decision foundation (`AccountAssignmentDecision` and `resolve_customer_assignment`), but it has unresolved idempotency replay/race, tenant/role-graph, master-consistency, migration-index, and UoW-atomicity blockers. Do not commit or wire UI until `docs/handoffs/document_identity_account_assignment_handoff_2026-07-28.md` requirements are complete.
+- [x] (2026-07-29) Finished durable assignment-decision command: tenant-scoped validation, idempotency-before-version replay, IntegrityError savepoint race reload, PolicyMaster consistency, audit-inside-savepoint atomicity, and migrated index parity tests.
+- [x] (2026-07-29) Wired authorized queue detail + POST resolver under `/database/needs-customer-assignment/{policy_id}` with CSRF, expected version, idempotency key, and bounded ID-only customer/account candidate search. Focused assignment/web/migration tests passed 15.
+- [ ] Add create-new-person and create-separate-account actions on the assignment page; Chromium E2E and PostgreSQL migration/concurrency rehearsal remain. PostgreSQL tests remain skipped without `DATABASE_URL`.
 - [ ] Add Chromium assignment workflows and PostgreSQL migration/concurrency rehearsal; PostgreSQL tests remain skipped without `DATABASE_URL`.
 
 ## Surprises & Discoveries

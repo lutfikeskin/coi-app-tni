@@ -222,45 +222,61 @@ class PolicyPersistenceService:
             request_fingerprint=fingerprint,
             supersedes_id=prior.id if prior else None,
         )
-        # Keep idempotency claim in caller transaction. A savepoint can commit a
-        # SQLite outer transaction when no explicit UoW transaction exists.
-        self.session.add(decision)
-        if customer is not None and account is not None:
-            contact_role = self.session.query(AccountPartyRole).filter_by(
-                tenant_id=tenant_id, account_id=account.id, party_id=customer.party_id,
-                role_code="servicing_contact", ended_at=None,
-            ).one_or_none()
-            if contact_role is None:
-                contact_role = AccountPartyRole(
-                    tenant_id=tenant_id, account_id=account.id, party_id=customer.party_id,
-                    role_code="servicing_contact",
-                )
-                self.session.add(contact_role)
-        if policy.policy_master_id is not None and policy.policy_master.account_id is None and resolved_account_id is not None:
-            claimed = self.session.execute(
-                update(PolicyMaster)
-                .where(PolicyMaster.id == policy.policy_master_id)
-                .where(PolicyMaster.account_id.is_(None))
-                .values(account_id=resolved_account_id)
-            ).rowcount
-            if not claimed:
-                self.session.refresh(policy.policy_master)
-                if policy.policy_master.account_id != resolved_account_id:
-                    raise ValueError("Selected account conflicts with policy master.")
-        policy.customer_id = customer_id
-        if account_id is not None:
-            policy.account_id = resolved_account_id
-        policy.version += 1
+        # Use a savepoint so an idempotency unique-key race can reload without
+        # rolling back the caller-owned Unit of Work. Keep audit inside the
+        # savepoint so injected failures undo the assignment on SQLite paths
+        # that lack an explicit outer transaction.
         try:
-            self.session.flush()
+            with self.session.begin_nested():
+                self.session.add(decision)
+                if customer is not None and account is not None:
+                    contact_role = self.session.query(AccountPartyRole).filter_by(
+                        tenant_id=tenant_id, account_id=account.id, party_id=customer.party_id,
+                        role_code="servicing_contact", ended_at=None,
+                    ).one_or_none()
+                    if contact_role is None:
+                        contact_role = AccountPartyRole(
+                            tenant_id=tenant_id, account_id=account.id, party_id=customer.party_id,
+                            role_code="servicing_contact",
+                        )
+                        self.session.add(contact_role)
+                if (
+                    policy.policy_master_id is not None
+                    and policy.policy_master.account_id is None
+                    and resolved_account_id is not None
+                ):
+                    claimed = self.session.execute(
+                        update(PolicyMaster)
+                        .where(PolicyMaster.id == policy.policy_master_id)
+                        .where(PolicyMaster.account_id.is_(None))
+                        .values(account_id=resolved_account_id)
+                    ).rowcount
+                    if not claimed:
+                        self.session.refresh(policy.policy_master)
+                        if policy.policy_master.account_id != resolved_account_id:
+                            raise ValueError("Selected account conflicts with policy master.")
+                policy.customer_id = customer_id
+                if account_id is not None:
+                    policy.account_id = resolved_account_id
+                policy.version += 1
+                self.session.flush()
+                self._record_policy_event(
+                    "policy_customer_assignment_resolved", policy=policy,
+                    correlation_id=correlation_id,
+                    metadata={"decision_id": decision.id, "customer_id": customer_id, "account_id": resolved_account_id},
+                    commit=False,
+                )
+        except IntegrityError:
+            raced = self.session.query(AccountAssignmentDecision).filter_by(
+                tenant_id=tenant_id, idempotency_key=idempotency_key
+            ).one_or_none()
+            if raced is None:
+                raise
+            if raced.request_fingerprint != fingerprint:
+                raise ValueError("Idempotency key was already used for a different assignment.")
+            return raced
         except StaleDataError as exc:
             raise StaleVersionError("This policy changed after you opened it. Reload and try again.") from exc
-        self._record_policy_event(
-            "policy_customer_assignment_resolved", policy=policy,
-            correlation_id=correlation_id,
-            metadata={"decision_id": decision.id, "customer_id": customer_id, "account_id": resolved_account_id},
-            commit=False,
-        )
         return decision
 
     def create_policy_from_dict(self, data: dict) -> Policy:

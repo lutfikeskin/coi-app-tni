@@ -201,6 +201,67 @@ def test_assignment_rejects_untrusted_or_mismatched_tenant(mock_db_session):
         )
 
 
+def test_assignment_idempotency_race_returns_matching_decision(mock_db_session, monkeypatch):
+    service = PolicyService(mock_db_session)
+    assert service.save_policy_from_extraction(_commercial_payload("RACE-ASSIGN-1"))[0] is True
+    policy = mock_db_session.query(Policy).filter_by(policy_number="RACE-ASSIGN-1").one()
+    person = Party(tenant_id=1, party_type="person", legal_name="Ari Galli", display_name="Ari Galli", status="active")
+    customer = Customer(full_name="Ari Galli", party=person)
+    mock_db_session.add(customer)
+    mock_db_session.commit()
+
+    persistence = PolicyPersistenceService(mock_db_session)
+    first = persistence.resolve_customer_assignment(
+        policy_id=policy.id,
+        customer_id=customer.id,
+        account_id=policy.account_id,
+        expected_version=policy.version,
+        idempotency_key="race-assignment-1",
+        tenant_id=1,
+    )
+    mock_db_session.commit()
+    policy = mock_db_session.get(Policy, policy.id)
+
+    real_query = mock_db_session.query
+    state = {"skipped": False}
+
+    class _MissThenReal:
+        def __init__(self, query):
+            self._query = query
+
+        def filter_by(self, **kwargs):
+            filtered = self._query.filter_by(**kwargs)
+            if (
+                not state["skipped"]
+                and kwargs.get("idempotency_key") == "race-assignment-1"
+            ):
+                state["skipped"] = True
+
+                class _Empty:
+                    def one_or_none(self_inner):
+                        return None
+
+                return _Empty()
+            return filtered
+
+    def selective_query(model):
+        query = real_query(model)
+        if model is AccountAssignmentDecision:
+            return _MissThenReal(query)
+        return query
+
+    monkeypatch.setattr(mock_db_session, "query", selective_query)
+    replay = PolicyPersistenceService(mock_db_session).resolve_customer_assignment(
+        policy_id=policy.id,
+        customer_id=customer.id,
+        account_id=policy.account_id,
+        expected_version=policy.version,
+        idempotency_key="race-assignment-1",
+        tenant_id=1,
+    )
+    assert replay.id == first.id
+
+
 def test_same_named_people_can_be_stored(mock_db_session):
     mock_db_session.add_all(
         [

@@ -15,6 +15,8 @@ from core.database import (
     AppUser,
     AuditEvent,
     Account,
+    AccountAssignmentDecision,
+    AccountPartyRole,
     Coverage,
     Customer,
     CustomerEntity,
@@ -195,6 +197,16 @@ def test_needs_customer_assignment_page_two_preserves_safe_return_url(monkeypatc
         uow.session.add(customer)
         uow.session.flush()
         assigned.customer_id = customer.id
+        account = Account(
+            tenant_id=1,
+            account_type="commercial",
+            display_name="Queue Account",
+            status="active",
+        )
+        uow.session.add(account)
+        uow.session.flush()
+        for queued_policy in uow.session.query(Policy).filter(Policy.customer_id.is_(None)).all():
+            queued_policy.account_id = account.id
         uow.commit()
 
     queue_url = "/database/needs-customer-assignment?page=2"
@@ -204,27 +216,124 @@ def test_needs_customer_assignment_page_two_preserves_safe_return_url(monkeypatc
         full_page = client.get(queue_url)
         fragment = client.get(queue_url, headers={"HX-Request": "true"})
         detail = client.get(
-            f"/database/policies/2?back={encoded_queue_url}"
+            f"/database/needs-customer-assignment/2?back={encoded_queue_url}"
         )
         unsafe_detail = client.get(
-            "/database/policies/2?back=https%3A%2F%2Fevil.example%2Fqueue"
+            "/database/needs-customer-assignment/2?back=https%3A%2F%2Fevil.example%2Fqueue"
         )
 
     assert full_page.status_code == 200
     assert "Showing <strong>26–26</strong> of <strong>26</strong> policies" in full_page.text
     assert "TNI-0002" in full_page.text
     assert full_page.text.count(
-        f"/database/policies/2?back={encoded_queue_url}"
+        f"/database/needs-customer-assignment/2?back={encoded_queue_url}"
     ) == 2
     assert fragment.status_code == 200
     assert "TNI-0002" in fragment.text
     assert fragment.text.count(
-        f"/database/policies/2?back={encoded_queue_url}"
+        f"/database/needs-customer-assignment/2?back={encoded_queue_url}"
     ) == 2
     assert detail.status_code == 200
     assert 'href="/database/needs-customer-assignment?page=2"' in detail.text
     assert unsafe_detail.status_code == 200
-    assert 'href="/database/policies"' in unsafe_detail.text
+    assert 'href="/database/needs-customer-assignment"' in unsafe_detail.text
+
+
+def test_assignment_queue_detail_and_post_resolve_customer(monkeypatch, tmp_path):
+    db_path = tmp_path / "assignment-resolve.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=1)
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.query(Policy).one()
+        org = Party(
+            tenant_id=1,
+            party_type="organization",
+            legal_name="Fleet 1 LLC",
+            display_name="Fleet 1 LLC",
+            status="active",
+        )
+        account = Account(
+            tenant_id=1,
+            account_type="commercial",
+            display_name="Fleet 1 LLC",
+            status="active",
+        )
+        person = Party(
+            tenant_id=1,
+            party_type="person",
+            legal_name="Ari Galli",
+            display_name="Ari Galli",
+            status="active",
+        )
+        customer = Customer(full_name="Ari Galli", party=person)
+        uow.session.add_all([org, account, person, customer])
+        uow.session.flush()
+        uow.session.add(
+            AccountPartyRole(
+                tenant_id=1,
+                account_id=account.id,
+                party_id=org.id,
+                role_code="named_insured",
+            )
+        )
+        policy.account_id = account.id
+        policy.insured_name = "Fleet 1 LLC"
+        uow.commit()
+        policy_id = int(policy.id)
+        policy_version = int(policy.version)
+        customer_id = int(customer.id)
+        account_id = int(account.id)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        detail = client.get(f"/database/needs-customer-assignment/{policy_id}")
+        assert detail.status_code == 200
+        assert "Fleet 1 LLC" in detail.text
+        assert "Confirm servicing customer" in detail.text
+
+        searched = client.get(
+            f"/database/needs-customer-assignment/{policy_id}?customer_q=Ari"
+        )
+        assert searched.status_code == 200
+        assert "Ari Galli" in searched.text
+        assert f'value="{customer_id}"' in searched.text
+
+        missing_csrf = client.post(
+            f"/database/needs-customer-assignment/{policy_id}",
+            data={
+                "version": str(policy_version),
+                "idempotency_key": "web-assign-1",
+                "customer_id": str(customer_id),
+                "account_id": str(account_id),
+            },
+        )
+        assert missing_csrf.status_code == 403
+
+        resolved = client.post(
+            f"/database/needs-customer-assignment/{policy_id}",
+            data={
+                "_csrf": session.csrf_token,
+                "version": str(policy_version),
+                "idempotency_key": "web-assign-1",
+                "customer_id": str(customer_id),
+                "account_id": str(account_id),
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert resolved.status_code == 303
+        assert resolved.headers["location"] == "/database/needs-customer-assignment?assigned=1"
+
+        queue = client.get("/database/needs-customer-assignment")
+        assert queue.status_code == 200
+        assert "No policies need customer assignment" in queue.text
+
+    with UnitOfWork(engine) as uow:
+        saved = uow.session.get(Policy, policy_id)
+        assert saved.customer_id == customer_id
+        assert saved.account_id == account_id
+        assert uow.session.query(AccountAssignmentDecision).filter_by(policy_id=policy_id).count() == 1
 
 
 def test_database_list_is_authenticated_and_server_paginated(monkeypatch, tmp_path):

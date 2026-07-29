@@ -15,6 +15,8 @@ from core.application.dto.policies import (
     PolicyDetail,
     PolicySearchQuery,
     PolicySummary,
+    CustomerAssignmentContext,
+    AssignmentCandidate,
 )
 from core.application.errors import StaleVersionError
 from core.application.policy_lifecycle import resolve_policy_status
@@ -107,6 +109,33 @@ class PortfolioService:
         self, query: PolicySearchQuery
     ) -> PageResult[PolicySummary]:
         return self.query.list_needs_customer_assignment(query)
+
+    def get_customer_assignment_context(
+        self, policy_id: int, *, tenant_id: int
+    ) -> CustomerAssignmentContext | None:
+        return self.query.get_customer_assignment_context(policy_id, tenant_id=tenant_id)
+
+    def search_assignment_customer_candidates(
+        self,
+        term: str,
+        *,
+        tenant_id: int,
+        limit: int = 10,
+    ) -> tuple[AssignmentCandidate, ...]:
+        return self.query.search_assignment_customer_candidates(
+            term, tenant_id=tenant_id, limit=limit
+        )
+
+    def search_assignment_account_candidates(
+        self,
+        term: str,
+        *,
+        tenant_id: int,
+        limit: int = 10,
+    ) -> tuple[AssignmentCandidate, ...]:
+        return self.query.search_assignment_account_candidates(
+            term, tenant_id=tenant_id, limit=limit
+        )
 
     def get_policy_detail_dto(self, policy_id: int) -> PolicyDetail | None:
         return self.query.get_policy_detail_dto(policy_id)

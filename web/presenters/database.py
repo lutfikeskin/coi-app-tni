@@ -22,6 +22,8 @@ from core.application.policy_collection_edits import (
 )
 
 from core.application.dto.policies import (
+    AssignmentCandidate,
+    CustomerAssignmentContext,
     PolicyDetail,
     PolicyHistoryEntry,
     PolicySearchQuery,
@@ -72,6 +74,36 @@ class PolicyResultsView:
     empty_title: str | None
     empty_message: str | None
     show_interest_columns: bool = False
+
+
+@dataclass(frozen=True)
+class AssignmentCandidateView:
+    id: int
+    label: str
+    secondary: str
+    select_value: str
+
+
+@dataclass(frozen=True)
+class CustomerAssignmentView:
+    policy_id: int
+    version: int
+    policy_number: str
+    named_insured: str
+    account_id: int | None
+    account_display_name: str
+    back_href: str
+    form_action: str
+    idempotency_key: str
+    customer_candidates: tuple[AssignmentCandidateView, ...]
+    account_candidates: tuple[AssignmentCandidateView, ...]
+    customer_query: str
+    account_query: str
+    selected_customer_id: str
+    selected_account_id: str
+    message: str | None = None
+    message_tone: str = "danger"
+    errors: dict[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -381,13 +413,15 @@ def present_policy_results(
     query: PolicySearchQuery,
     *,
     base_path: str = "/database/policies",
+    detail_base_path: str | None = None,
     empty_title: str | None = None,
     empty_message: str | None = None,
 ) -> PolicyResultsView:
+    detail_root = detail_base_path or "/database/policies"
     rows = tuple(
         PolicyRowView(
             id=item.id,
-            detail_href=f"/database/policies/{item.id}",
+            detail_href=f"{detail_root}/{item.id}",
             policy_number=item.policy_number or "No policy number",
             insured_name=item.insured_name,
             carrier=item.carrier_name or item.underwriter_name or "Carrier not recorded",
@@ -431,6 +465,61 @@ def present_policy_results(
         empty_title=empty_title,
         empty_message=empty_message,
         show_interest_columns=show_interest_columns,
+    )
+
+
+def present_customer_assignment(
+    context: CustomerAssignmentContext,
+    *,
+    back_href: str,
+    idempotency_key: str,
+    customer_candidates: tuple[AssignmentCandidate, ...] = (),
+    account_candidates: tuple[AssignmentCandidate, ...] = (),
+    customer_query: str = "",
+    account_query: str = "",
+    selected_customer_id: str = "",
+    selected_account_id: str = "",
+    message: str | None = None,
+    message_tone: str = "danger",
+    errors: dict[str, str] | None = None,
+) -> CustomerAssignmentView:
+    return CustomerAssignmentView(
+        policy_id=context.policy_id,
+        version=context.version,
+        policy_number=context.policy_number or "No policy number",
+        named_insured=context.named_insured,
+        account_id=context.account_id,
+        account_display_name=context.account_display_name or "No commercial account linked",
+        back_href=back_href,
+        form_action=f"/database/needs-customer-assignment/{context.policy_id}",
+        idempotency_key=idempotency_key,
+        customer_candidates=tuple(
+            AssignmentCandidateView(
+                id=item.id,
+                label=item.label,
+                secondary=item.secondary or f"Customer #{item.id}",
+                select_value=str(item.id),
+            )
+            for item in customer_candidates
+        ),
+        account_candidates=tuple(
+            AssignmentCandidateView(
+                id=item.id,
+                label=item.label,
+                secondary=item.secondary or f"Account #{item.id}",
+                select_value=str(item.id),
+            )
+            for item in account_candidates
+        ),
+        customer_query=customer_query,
+        account_query=account_query,
+        selected_customer_id=selected_customer_id,
+        selected_account_id=selected_account_id or (
+            str(context.account_id) if context.account_id is not None else ""
+        ),
+        message=message,
+        message_tone=message_tone,
+        errors=errors or {},
     )
 
 
