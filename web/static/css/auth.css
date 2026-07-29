@@ -85,6 +85,7 @@ body { background-color: var(--canvas); background-image: none; }
 .auth-main { width: min(100%, 680px); padding-inline: clamp(20px, 6vw, 56px); }
 .brand-lockup { justify-content: center; margin-bottom: 28px; text-align: left; }
 .brand-mark { border-radius: var(--radius-sm); background: var(--brand); box-shadow: none; }
+.brand-logo { width: 72px; height: 72px; flex: 0 0 auto; object-fit: contain; }
 .eyebrow { color: var(--brand-dark); }
 .product-name { color: var(--ink-secondary); }
 .auth-panel { padding: clamp(28px, 5vw, 42px); border-color: var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-quiet); }
@@ -100,3 +101,7 @@ input { border-color: var(--border-strong); border-radius: var(--radius-sm); }
 input:hover { border-color: var(--brand); }
 .local-divider::before, .local-divider::after, .access-note { border-color: var(--border-soft); }
 .alert { border-left-color: var(--signal); background: var(--signal-soft); color: var(--signal-dark); }
+
+@media (max-width: 620px) {
+  .brand-logo { width: 60px; height: 60px; }
+}
