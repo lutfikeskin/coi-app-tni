@@ -4,7 +4,9 @@
       <p class="page-kicker">Step 2</p>
       <h2>Extraction queue</h2>
     </div>
-    {% if queue.active_rows %}<span>{{ queue.active_rows|length }} active</span>{% endif %}
+    {% if queue.waiting_count %}
+    <span class="status-badge status-queued" role="status">{{ queue.waiting_count }} waiting for a worker</span>
+    {% elif queue.active_rows %}<span>{{ queue.active_rows|length }} active</span>{% endif %}
   </div>
 
   {% include "fragments/process_policies_queue_inflight.html" %}

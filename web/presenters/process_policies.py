@@ -95,6 +95,7 @@ class ProcessPoliciesQueueView:
     inflight_rows: tuple[ProcessPoliciesQueueRowView, ...]
     decision_rows: tuple[ProcessPoliciesQueueRowView, ...]
     recent_rows: tuple[ProcessPoliciesQueueRowView, ...]
+    waiting_count: int
     empty: bool
     poll: bool
     status_href: str
@@ -437,6 +438,7 @@ def present_process_policies_queue(
     inflight_rows: list[ProcessPoliciesQueueRowView] = []
     decision_rows: list[ProcessPoliciesQueueRowView] = []
     recent_rows: list[ProcessPoliciesQueueRowView] = []
+    waiting_count = 0
     poll = False
     reviews = reviews or {}
     for detail in details:
@@ -444,6 +446,8 @@ def present_process_policies_queue(
         status_key, status_label = _queue_status(detail)
         if status_key in {"queued", "processing"}:
             poll = True
+        if status_key == "queued":
+            waiting_count += 1
         review_href = (
             f"/policies/process/jobs/{snapshot.job_id}/review"
             if detail.has_review_payload and snapshot.status == JobStatus.SUCCEEDED
@@ -491,6 +495,7 @@ def present_process_policies_queue(
         inflight_rows=tuple(inflight_rows),
         decision_rows=tuple(decision_rows),
         recent_rows=tuple(recent_rows),
+        waiting_count=waiting_count,
         empty=not rows,
         poll=poll,
         status_href=status_href,

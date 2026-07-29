@@ -34,7 +34,9 @@
               <td data-label="Added">{{ row.created_at }}</td>
               <td data-label="Status"><span class="status-badge status-{{ row.status }}">{{ row.status_label }}</span></td>
               <td data-label="Details">
-                {% if row.status in ['queued', 'processing'] %}
+                {% if row.status == 'queued' %}
+                  Waiting for the next available worker. This list updates automatically.
+                {% elif row.status == 'processing' %}
                   Extracting…
                 {% elif row.error_message %}
                   <span class="inline-error">{{ row.error_message }}</span>

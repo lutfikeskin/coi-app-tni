@@ -11,7 +11,9 @@ case "${SERVICE_ROLE:-web}" in
       --forwarded-allow-ips='*'
     ;;
   worker)
-    exec celery -A worker.celery_app worker --loglevel=INFO
+    exec celery -A worker.celery_app worker \
+      --loglevel=INFO \
+      --concurrency "${CELERY_WORKER_CONCURRENCY:-2}"
     ;;
   scheduler)
     exec celery -A worker.celery_app beat \
