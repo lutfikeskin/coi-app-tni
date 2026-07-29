@@ -1,6 +1,7 @@
 FROM python:3.11-slim
 
 ENV APP_HOME=/app \
+    PYTHONPATH=/app \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
