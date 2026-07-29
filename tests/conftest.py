@@ -1,12 +1,18 @@
 import os
 import sys
+from uuid import uuid4
 
 import pytest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 sys.path.insert(0, os.path.dirname(__file__))
 
-from core.database import Base, create_engine, get_session
+from sqlalchemy import func
+from sqlalchemy.engine import make_url
+
+from core.database import AppEvent, AuditEvent, Base, create_engine, get_session
+from core.db_config import engine_kwargs, is_postgres_url, resolve_database_url
+from core.postgres_schema import verify_postgres_schema
 from modules.extraction.extraction_types import ExtractionContext
 
 
@@ -34,6 +40,74 @@ def mock_db_session():
     session = get_session(engine)
     yield session
     session.close()
+
+
+@pytest.fixture(scope="session")
+def postgres_engine():
+    """Connect to an explicitly configured, Alembic-current PostgreSQL test DB."""
+    url = resolve_database_url()
+    if not is_postgres_url(url):
+        pytest.skip("DATABASE_URL not set to PostgreSQL")
+    engine = create_engine(url, **engine_kwargs(url))
+    verify_postgres_schema(engine)
+    with engine.connect() as connection:
+        baseline_event_id = connection.execute(func.max(AppEvent.id).select()).scalar_one()
+        baseline_audit_id = connection.execute(func.max(AuditEvent.id).select()).scalar_one()
+    try:
+        yield engine
+    finally:
+        with engine.begin() as connection:
+            if baseline_event_id is None:
+                connection.execute(AppEvent.__table__.delete())
+            else:
+                connection.execute(
+                    AppEvent.__table__.delete().where(AppEvent.id > baseline_event_id)
+                )
+            if baseline_audit_id is None:
+                connection.execute(AuditEvent.__table__.delete())
+            else:
+                connection.execute(
+                    AuditEvent.__table__.delete().where(AuditEvent.id > baseline_audit_id)
+                )
+        engine.dispose()
+
+
+@pytest.fixture
+def postgres_database_factory():
+    """Create Alembic lifecycle databases through an explicit admin URL."""
+    target_url_text = (os.getenv("DATABASE_URL") or "").strip()
+    admin_url_text = (os.getenv("POSTGRES_ADMIN_URL") or "").strip()
+    if not target_url_text or not is_postgres_url(target_url_text):
+        pytest.skip("DATABASE_URL not set to PostgreSQL")
+    if not admin_url_text or not is_postgres_url(admin_url_text):
+        pytest.skip("POSTGRES_ADMIN_URL not set to a PostgreSQL administration database")
+
+    target_url = make_url(target_url_text)
+    if not target_url.username:
+        pytest.skip("DATABASE_URL must identify the application role")
+    admin_engine = create_engine(admin_url_text, isolation_level="AUTOCOMMIT")
+    created: list[str] = []
+
+    def create_database() -> str:
+        database_name = f"coi_pytest_{uuid4().hex}"
+        quote = admin_engine.dialect.identifier_preparer.quote_identifier
+        with admin_engine.connect() as connection:
+            connection.exec_driver_sql(
+                f"CREATE DATABASE {quote(database_name)} OWNER {quote(target_url.username)}"
+            )
+        created.append(database_name)
+        return target_url.set(database=database_name).render_as_string(hide_password=False)
+
+    try:
+        yield create_database
+    finally:
+        quote = admin_engine.dialect.identifier_preparer.quote_identifier
+        with admin_engine.connect() as connection:
+            for database_name in reversed(created):
+                connection.exec_driver_sql(
+                    f"DROP DATABASE IF EXISTS {quote(database_name)} WITH (FORCE)"
+                )
+        admin_engine.dispose()
 
 
 @pytest.fixture

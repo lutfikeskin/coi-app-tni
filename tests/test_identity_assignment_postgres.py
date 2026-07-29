@@ -8,7 +8,6 @@ from threading import Barrier
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import create_engine
 
 from core.application.errors import StaleVersionError
 from core.application.policy_persistence import PolicyPersistenceService
@@ -17,12 +16,10 @@ from core.database import (
     AccountAssignmentDecision,
     AccountPartyRole,
     AuditEvent,
-    Base,
     Customer,
     Party,
     Policy,
 )
-from core.db_config import engine_kwargs, is_postgres_url, resolve_database_url
 from core.platform.unit_of_work import UnitOfWork
 
 
@@ -36,17 +33,6 @@ class AssignmentSeed:
     account_id: int
     customer_ids: tuple[int, ...]
     party_ids: tuple[int, ...]
-
-
-@pytest.fixture
-def postgres_engine():
-    url = resolve_database_url()
-    if not is_postgres_url(url):
-        pytest.skip("DATABASE_URL not set to PostgreSQL")
-    engine = create_engine(url, **engine_kwargs(url))
-    Base.metadata.create_all(engine)
-    yield engine
-    engine.dispose()
 
 
 def _seed_assignment(postgres_engine, *, customer_count: int) -> AssignmentSeed:

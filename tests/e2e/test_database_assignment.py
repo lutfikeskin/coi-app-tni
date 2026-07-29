@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import re
-import sqlite3
-
 import pytest
 from playwright.sync_api import expect
+from sqlalchemy import create_engine, text
 
 from support.assertions import assert_no_csrf_json_error, attach_console_collector
 
@@ -63,23 +62,27 @@ def test_operator_resolves_existing_and_new_customer_assignments(
     expect(page).to_have_url(re.compile(r"/database/needs-customer-assignment\?assigned=1$"))
     expect(page.get_by_text("No policies need customer assignment")).to_be_visible()
 
-    with sqlite3.connect(e2e_env["db_path"]) as connection:
-        customer_id, account_id = connection.execute(
-            "SELECT customer_id, account_id FROM policies WHERE id = ?",
-            (e2e_seed.assignment_create_policy_id,),
-        ).fetchone()
-        full_name, party_id = connection.execute(
-            "SELECT full_name, party_id FROM customers WHERE id = ?",
-            (customer_id,),
-        ).fetchone()
-        party_type = connection.execute(
-            "SELECT party_type FROM parties WHERE id = ?",
-            (party_id,),
-        ).fetchone()[0]
-        account_type = connection.execute(
-            "SELECT account_type FROM accounts WHERE id = ?",
-            (account_id,),
-        ).fetchone()[0]
+    engine = create_engine(e2e_env["database_url"])
+    try:
+        with engine.connect() as connection:
+            customer_id, account_id = connection.execute(
+                text("SELECT customer_id, account_id FROM policies WHERE id = :policy_id"),
+                {"policy_id": e2e_seed.assignment_create_policy_id},
+            ).one()
+            full_name, party_id = connection.execute(
+                text("SELECT full_name, party_id FROM customers WHERE id = :customer_id"),
+                {"customer_id": customer_id},
+            ).one()
+            party_type = connection.execute(
+                text("SELECT party_type FROM parties WHERE id = :party_id"),
+                {"party_id": party_id},
+            ).scalar_one()
+            account_type = connection.execute(
+                text("SELECT account_type FROM accounts WHERE id = :account_id"),
+                {"account_id": account_id},
+            ).scalar_one()
+    finally:
+        engine.dispose()
 
     assert full_name == "Grace Hopper"
     assert party_type == "person"

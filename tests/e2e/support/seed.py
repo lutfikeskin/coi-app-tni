@@ -10,6 +10,7 @@ from io import BytesIO
 from pathlib import Path
 
 from pypdf import PdfWriter
+from sqlalchemy import create_engine, func, select
 
 from core.application.artifact_storage_fs import FileSystemArtifactStore
 from core.application.extraction_jobs import ExtractionJobExecutor, ExtractionJobService
@@ -20,6 +21,7 @@ from core.database import (
     Account,
     AccountPartyRole,
     AppUser,
+    Base,
     Customer,
     ExtractionRun,
     Party,
@@ -27,6 +29,8 @@ from core.database import (
     Vehicle,
     init_db,
 )
+from core.db_config import engine_kwargs
+from core.postgres_schema import verify_postgres_schema
 from core.platform.unit_of_work import UnitOfWork
 
 LOCAL_PASSWORD = "development-secret"
@@ -86,10 +90,33 @@ def _create_session(engine, *, email: str, role: str, name: str):
         return created
 
 
-def seed_e2e_database(*, db_path: Path, artifact_dir: Path) -> E2ESeed:
+def seed_e2e_database(
+    *,
+    db_path: Path,
+    artifact_dir: Path,
+    database_url: str | None = None,
+) -> E2ESeed:
     """Create users, a sample policy/customer, and a succeeded extraction job."""
     artifact_dir.mkdir(parents=True, exist_ok=True)
-    engine = init_db(str(db_path))
+    if database_url:
+        engine = create_engine(database_url, **engine_kwargs(database_url))
+        verify_postgres_schema(engine)
+        with engine.connect() as connection:
+            populated = [
+                table.name
+                for table in Base.metadata.sorted_tables
+                if table.name not in {"data_migration_runs", "data_migration_row_maps"}
+                and connection.execute(
+                    select(func.count()).select_from(table)
+                ).scalar_one()
+            ]
+        if populated:
+            engine.dispose()
+            raise RuntimeError(
+                f"E2E_DATABASE_URL must reference a fresh database; populated tables: {populated}"
+            )
+    else:
+        engine = init_db(str(db_path))
     store = FileSystemArtifactStore(artifact_dir)
 
     with UnitOfWork(engine) as uow:
@@ -266,9 +293,10 @@ def seed_e2e_database(*, db_path: Path, artifact_dir: Path) -> E2ESeed:
     assert store.get(f"extractions/{job_uuid}/result.json")
 
     # Release this process's SQLite handles so uvicorn is not blocked by locks.
-    with engine.begin() as connection:
-        connection.exec_driver_sql("PRAGMA journal_mode=WAL")
-        connection.exec_driver_sql("PRAGMA busy_timeout = 60000")
+    if engine.dialect.name == "sqlite":
+        with engine.begin() as connection:
+            connection.exec_driver_sql("PRAGMA journal_mode=WAL")
+            connection.exec_driver_sql("PRAGMA busy_timeout = 60000")
     engine.dispose()
 
     return E2ESeed(

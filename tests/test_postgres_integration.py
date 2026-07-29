@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import os
-
 import pytest
+from sqlalchemy.orm import Session
+from uuid import uuid4
 
-from core.db_config import is_postgres_url, resolve_database_url
-from core.database import Document, Policy, PolicyTransaction, get_session, init_db
+from core.database import Document, Policy, PolicyTransaction
 from core.services import PolicyService
 
 
@@ -15,17 +14,17 @@ pytestmark = pytest.mark.postgres
 
 
 @pytest.fixture
-def postgres_session():
-    url = resolve_database_url()
-    if not is_postgres_url(url):
-        pytest.skip("DATABASE_URL not set to PostgreSQL")
-    engine = init_db()
-    session = get_session(engine)
+def postgres_session(postgres_engine):
+    connection = postgres_engine.connect()
+    transaction = connection.begin()
+    session = Session(bind=connection, join_transaction_mode="create_savepoint")
     try:
         yield session
     finally:
         session.rollback()
         session.close()
+        transaction.rollback()
+        connection.close()
 
 
 def test_postgres_engine_connects(postgres_session):
@@ -33,9 +32,7 @@ def test_postgres_engine_connects(postgres_session):
 
 
 def test_postgres_policy_roundtrip(postgres_session):
-    policy_number = "PG-ROUNDTRIP-TEST"
-    postgres_session.query(Policy).filter_by(policy_number=policy_number).delete()
-    postgres_session.commit()
+    policy_number = f"PG-ROUNDTRIP-{uuid4().hex}"
 
     svc = PolicyService(postgres_session)
     payload = {
@@ -64,6 +61,3 @@ def test_postgres_policy_roundtrip(postgres_session):
         .count()
         >= 1
     )
-
-    postgres_session.query(Policy).filter_by(policy_number=policy_number).delete()
-    postgres_session.commit()
