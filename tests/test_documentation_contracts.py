@@ -41,7 +41,6 @@ RETIRED_AUTHORITIES = {
 ACTIVE_INDEXES = (
     DOCS_INDEX,
     ROOT / "docs" / "execplans" / "README.md",
-    ROOT / "docs" / "execplans" / "completed" / "README.md",
     ROOT / "docs" / "page-contracts" / "README.md",
 )
 LINK = re.compile(r"(?<!!)\[[^]]*\]\(([^)#]+)(?:#[^)]+)?\)")
@@ -109,24 +108,6 @@ def test_every_active_execplan_is_indexed():
         if path.name != "README.md" and f"]({path.name})" not in index
     )
     assert missing == []
-
-
-def test_completed_execplans_are_indexed_only_in_completed_index():
-    completed = ROOT / "docs" / "execplans" / "completed"
-    completed_index = (completed / "README.md").read_text(encoding="utf-8")
-    active_index = (ROOT / "docs" / "execplans" / "README.md").read_text(encoding="utf-8")
-    missing = sorted(
-        path.name
-        for path in completed.glob("*.md")
-        if path.name != "README.md" and f"]({path.name})" not in completed_index
-    )
-    leaked = sorted(
-        path.name
-        for path in completed.glob("*.md")
-        if path.name != "README.md" and f"]({path.name})" in active_index
-    )
-    assert missing == []
-    assert leaked == []
 
 
 def test_active_documentation_links_resolve():

@@ -20,12 +20,10 @@ These documents explain intent, decisions, and operating context. Current runtim
 | Local services, workers, storage, deployment, cutover, recovery | [`OPERATIONS.md`](OPERATIONS.md) |
 | Observable workflow and parity contracts | [`page-contracts/README.md`](page-contracts/README.md) |
 | Living implementation plans | [`execplans/README.md`](execplans/README.md) |
-| Completed plan evidence | [`execplans/completed/README.md`](execplans/completed/README.md) |
 | ExecPlan lifecycle and authoring | [`.agent/PLANS.md`](../.agent/PLANS.md) |
-| Historical handoffs, reports, and reviews | [`archive/README.md`](archive/README.md) |
 
 ## Ownership rules
 
-The eight active authorities are this router plus [`ARCHITECTURE.md`](ARCHITECTURE.md), [`ROADMAP.md`](ROADMAP.md), [`DEVELOPMENT.md`](DEVELOPMENT.md), [`EXTRACTION.md`](EXTRACTION.md), [`DATABASE.md`](DATABASE.md), [`SECURITY.md`](SECURITY.md), and [`OPERATIONS.md`](OPERATIONS.md). `ARCHITECTURE.md` owns technical boundaries; page contracts own observable behavior and cutover evidence. `ROADMAP.md` owns current work and gates; living ExecPlans own implementation detail until completed. `OPERATIONS.md` owns executable deployment and recovery procedure. Archives are evidence only, never current instruction.
+The eight active authorities are this router plus [`ARCHITECTURE.md`](ARCHITECTURE.md), [`ROADMAP.md`](ROADMAP.md), [`DEVELOPMENT.md`](DEVELOPMENT.md), [`EXTRACTION.md`](EXTRACTION.md), [`DATABASE.md`](DATABASE.md), [`SECURITY.md`](SECURITY.md), and [`OPERATIONS.md`](OPERATIONS.md). `ARCHITECTURE.md` owns technical boundaries; page contracts own observable behavior and cutover evidence. `ROADMAP.md` owns current work and gates; living ExecPlans own implementation detail. `OPERATIONS.md` owns executable deployment and recovery procedure.
 
-Use code search and language-server references after choosing an entry point; do not treat historical paths or completed plans as current policy.
+Use code search and language-server references after choosing an entry point.

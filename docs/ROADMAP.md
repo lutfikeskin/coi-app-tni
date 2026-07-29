@@ -47,5 +47,3 @@ Explicitly not committed until prerequisites or credentials exist:
 - **Bitrix memorandum automation:** Webhook-driven PDF fetch, background extraction, status fields on CRM records, and idempotent reconciliation.
 - **Data model extensions:** Multi-insurer NAIC letter slots (A–F), expanded carrier registry beyond current deterministic local map, durable COI certificate registry, DB-backed certificate holders.
 - **Audit taxonomy:** Formal enum/registry for `AppEvent.category` and integration job structured events.
-
-Completed phase ledgers and historical evidence live in [`execplans/completed/README.md`](execplans/completed/README.md)—not in this roadmap.

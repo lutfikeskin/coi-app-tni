@@ -54,7 +54,7 @@ Server-side authorization is mandatory even when navigation hides an unavailable
 
 1. **Wave 0 — foundation:** authentication, access status, shell, navigation, permissions, Gmail connection boundary, and shared feedback/error behavior.
 2. **Wave 1 — read-only:** Database portfolio/detail/coverage views, Dashboard, Telemetry, and Audit Log.
-3. **Wave 2 — controlled writes:** policy edits/history/deletion, customer identity actions (web forms live per [`customer_identity_web_writes.md`](../execplans/completed/customer_identity_web_writes.md)), and Bitrix sync/preview/export/confirm-apply on `/admin/bitrix-premiums` (durable preview ids and large-preview pagination deferred).
+3. **Wave 2 — controlled writes:** policy edits/history/deletion, customer identity actions through web forms, and Bitrix sync/preview/export/confirm-apply on `/admin/bitrix-premiums` (durable preview ids and large-preview pagination deferred).
 4. **Wave 3 — extraction:** bounded multi-file upload, durable queue/cancel/retry, duplicate/customer/relationship decisions, PDF/evidence/confidence review, manual/endorsement paths, diff, and save (code baseline complete; hardening and cutover evidence remain open).
 5. **Wave 4 — COI:** single/bulk composition, preview, PDF generation, coverage/ops editors, Lienholder vehicles, and Gmail prepare/confirm/reconcile (code-complete; cutover evidence remains open).
 6. **Wave 5 — administration:** users, API-key/usage controls, retention, and backup/restore.

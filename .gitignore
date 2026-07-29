@@ -44,3 +44,15 @@ AIzaSy*
 .cursor-review-diff-part1.txt
 .cursor-review-diff-part2.txt
 .thermos-diff-9cd87d9.txt
+
+# Retired prototypes, planning history, and local development settings
+/assets/PolicyParse/
+/docs/archive/
+/docs/execplans/completed/
+/.devcontainer/
+/.vscode/
+/.todo-branch.txt
+/.todo-diff.txt
+/assets/insurance_database.xlsx
+/data/Additionalinsuredcomps.xlsx
+/Commercial Viability of an Insurance Document Extraction Platform.pdf

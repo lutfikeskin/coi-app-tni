@@ -115,7 +115,6 @@ Existing migration plans already define future work; no replacement planning doc
   Rationale: This plan already owns PostgreSQL/object-storage soak, feature flags, rollback, operator evidence, Wave 5, and workflow-by-workflow cutover. A new plan would split status authority.
   Date/Author: 2026-07-28 / coding agent.
 
-- **2026-07-20 — Use Streamlit-inspired visual parity across the web presentation.** The focused living plan at `docs/execplans/completed/streamlit_visual_parity_2026-07.md` governs shared tokens, shell, workflow composition, responsive evidence, and visual acceptance while this migration plan continues to govern functional cutover and operational safety.
 
 - Decision: Treat `docs/ARCHITECTURE.md`, `docs/ARCHITECTURE.md`, current page/flow contracts, active ExecPlans, and this plan as a single governance chain.
   Rationale: Strategy defines ordering, architecture defines boundaries, page contracts define behavior, active domain ExecPlans protect cross-cutting invariants, and this plan records actual execution and deviations.
