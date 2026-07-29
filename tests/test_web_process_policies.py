@@ -1428,6 +1428,51 @@ def test_queue_retry_creates_new_job_from_failed_upload(monkeypatch, tmp_path):
         assert new_status.status_code == 200
 
 
+def test_failed_job_can_be_discarded(monkeypatch, tmp_path):
+    db_path = tmp_path / "process-queue-discard.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    session = _session(init_db(str(db_path)), role="user", email="operator@example.com")
+    pdf = _blank_pdf()
+    sha = hashlib.sha256(pdf).hexdigest()
+
+    with TestClient(create_app(_settings(extraction_jobs_inline_enabled=True), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        runtime = client.app.state.runtime
+        with UnitOfWork(runtime.engine) as uow:
+            user = uow.session.query(AppUser).filter_by(email="operator@example.com").one()
+            actor = AuditActor(user_id=int(user.id), email=user.email, role=user.role)
+            created = ExtractionJobService(
+                uow.session, runtime.artifact_store(), actor=actor
+            ).create_process_pdf_job(
+                content=pdf,
+                filename="discard-me.pdf",
+                content_type="application/pdf",
+                sha256=sha,
+                idempotency_key="queue-discard-1",
+            )
+            job = JobOperationsService(uow.session).get(str(created.snapshot.job_id))
+            job.status = "failed"
+            job.error_code = "test_failure"
+            job.error_detail = "Test failure."
+            uow.commit()
+            job_uuid = str(created.snapshot.job_id)
+
+        page = client.get(f"/policies/process/jobs/{job_uuid}")
+        assert "Discard failed extraction" in page.text
+        discarded = client.post(
+            f"/policies/process/jobs/{job_uuid}/discard",
+            data={"_csrf": session.csrf_token},
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert discarded.status_code == 303
+
+        with UnitOfWork(runtime.engine) as uow:
+            job = JobOperationsService(uow.session).get(job_uuid)
+            assert job.status == "cancelled"
+            assert job.error_code == "discarded_by_user"
+
+
 def test_failed_job_with_extraction_run_still_shows_failure(monkeypatch, tmp_path):
     db_path = tmp_path / "process-failed-linked-run.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
@@ -1704,4 +1749,3 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
     with UnitOfWork(engine) as uow:
         policy = uow.session.query(Policy).filter_by(policy_number="MATCH-EXACT-1").one()
         assert policy.customer_id is None
-

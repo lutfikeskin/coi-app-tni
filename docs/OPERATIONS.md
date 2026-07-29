@@ -25,7 +25,7 @@ This document owns verified deployment, worker, storage, configuration, observab
 | **PostgreSQL** | Managed durable database and job truth |
 | **Redis** | Celery broker, rate limits, ephemeral coordination |
 | **object storage** | Private S3-compatible bucket for quarantined uploads and authorized artifacts |
-| **malware scanner** | Private pre-preview scan service (mandatory in production when configured) |
+| **malware scanner** | Deferred integration; uploads retain structural validation and currently use the allow-all scanner until a real private scan service is introduced |
 | **observability** | Platform logs plus approved OpenTelemetry endpoint and alert destination |
 | **legacy Streamlit** | Separate service/hostname during migration |
 
@@ -211,7 +211,9 @@ Track object-store errors, upload rejection, quarantine age, malware scan durati
 
 On object-store outage: readiness fails when the affected workflow requires storage; new upload/generation jobs fail safely or remain queued per policy; metadata stays in PostgreSQL; do not fall back to untracked local disk.
 
-On malware-scanner outage in production, new user uploads fail closed when scanning is mandatory. Do not bypass scanning without a separately approved emergency procedure.
+The current migration deployment has no malware-scanner integration. Uploads retain size, PDF-structure, MIME, hash, authorization, and quarantine checks, then use the allow-all scanner. Reintroduce fail-closed promotion only with a real scanner service and a tested rollout.
+
+Extraction source PDFs, result snapshots, and review drafts are transient: they remain available while a job is pending or under review, then are deleted immediately when the operator saves or discards the intake. This does not apply to COI or report artifacts, whose download lifecycles remain unchanged.
 
 Artifact cleanup is idempotent. Missing storage content is recorded and metadata moves to a safe terminal state.
 

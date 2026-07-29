@@ -7,7 +7,7 @@ from io import BytesIO
 import pytest
 from pypdf import PdfWriter
 
-from core.application.artifact_storage import InMemoryArtifactStore
+from core.application.artifact_storage import ArtifactNotFoundError, InMemoryArtifactStore
 from core.application.dto.operations import ArtifactStatus, JobStatus
 from core.application.errors import (
     ApplicationValidationError,
@@ -134,10 +134,10 @@ def _execute_with_payload(engine, store, job_uuid: str, payload: dict) -> None:
     assert executor.execute(job_uuid) is True
 
 
-def test_build_malware_scanner_allow_all_outside_production():
+def test_build_malware_scanner_allows_all_until_scanner_wired():
     assert isinstance(build_malware_scanner(environment="development"), AllowAllMalwareScanner)
     assert isinstance(build_malware_scanner(environment="test"), AllowAllMalwareScanner)
-    assert isinstance(build_malware_scanner(environment="production"), FailClosedMalwareScanner)
+    assert isinstance(build_malware_scanner(environment="production"), AllowAllMalwareScanner)
 
 
 def test_create_process_pdf_job_idempotent(tmp_path):
@@ -381,6 +381,40 @@ def test_executor_fail_closed_malware_scan(tmp_path):
         job = JobOperationsService(uow.session).get(job_uuid)
         assert job.status == JobStatus.FAILED.value
         assert job.error_code == "malware_scan_unavailable"
+
+
+def test_discard_failed_job_deletes_transient_artifacts_and_is_idempotent(tmp_path):
+    engine = init_db(str(tmp_path / "extract-discard-failed.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="discard-failed")
+
+    executor = ExtractionJobExecutor(
+        engine,
+        store,
+        malware_scanner=AllowAllMalwareScanner(),
+        api_key="test-key",
+        process_pdf=lambda *a, **k: ({}, {}, "provider failed"),
+    )
+    assert executor.execute(job_uuid) is False
+
+    with UnitOfWork(engine) as uow:
+        service = ExtractionJobService(uow.session, store, actor=_actor())
+        first = service.discard_failed_job(job_uuid)
+        second = service.discard_failed_job(job_uuid)
+        assert first.status == JobStatus.CANCELLED
+        assert second.status == JobStatus.CANCELLED
+        uow.commit()
+
+    with UnitOfWork(engine) as uow:
+        job = JobOperationsService(uow.session).get(job_uuid)
+        assert job.status == JobStatus.CANCELLED.value
+        assert job.error_code == "discarded_by_user"
+        artifacts = uow.session.query(Artifact).filter(Artifact.job_id == job.id).all()
+        assert artifacts
+        assert all(artifact.status == ArtifactStatus.DELETED.value for artifact in artifacts)
+        for artifact in artifacts:
+            with pytest.raises(ArtifactNotFoundError):
+                store.get(artifact.storage_key)
 
 
 def test_routed_executor_sends_extraction_jobs_to_extraction_executor(tmp_path):
@@ -916,7 +950,9 @@ def test_save_review_applies_server_draft_then_clears(tmp_path):
         assert "review_draft_version" not in (job.result_summary_json or {})
         assert JobOperationsService(uow.session).draft_artifact_for_job(job) is None
         result_art = JobOperationsService(uow.session).result_artifact_for_job(job)
-        assert b"Ada Lovelace" in store.get(result_art.storage_key)
+        assert result_art.status == ArtifactStatus.DELETED.value
+        with pytest.raises(ArtifactNotFoundError):
+            store.get(result_art.storage_key)
 
 
 def test_skip_review_clears_draft(tmp_path):
@@ -1168,4 +1204,3 @@ def test_retry_rejects_succeeded_or_running_job(tmp_path):
                 job_uuid,
                 idempotency_key="retry-action-invalid",
             )
-

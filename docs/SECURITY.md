@@ -61,7 +61,7 @@ Use a strict Content Security Policy: same-origin HTMX and locally hosted PDF.js
 
 ## Upload and artifact security
 
-Stream uploads to quarantine; enforce configured limits before reading complete bodies. For each file: server artifact ID, display-only sanitized name, SHA-256 while streaming, magic-byte and MIME validation, resource-bounded parsing, malware scan before preview/extraction, promote only after checks pass. Production fails closed if mandatory scanning is unavailable. Content identity is artifact ID plus hash—not filename. Malformed PDFs must reach a terminal failed state for associated runs/jobs.
+Stream uploads to quarantine; enforce configured limits before reading complete bodies. For each file: server artifact ID, display-only sanitized name, SHA-256 while streaming, magic-byte and MIME validation, resource-bounded parsing, malware scan before preview/extraction, promote only after checks pass. A real malware scanner is not wired yet, so uploads currently use allow-all in every environment; restore production fail-closed when a scanner service is configured. Content identity is artifact ID plus hash—not filename. Malformed PDFs must reach a terminal failed state for associated runs/jobs.
 
 Artifacts live in private storage; browser routes authorize before streaming. Default is application-proxied streaming, not public presigned URLs. Set `Cache-Control: private, no-store` for sensitive documents. Never accept a storage key or filesystem path from a browser request.
 

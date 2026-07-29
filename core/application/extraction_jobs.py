@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from typing import Callable, Mapping
 from uuid import uuid4
 
-from core.application.artifact_storage import ArtifactStore
+from core.application.artifact_storage import ArtifactNotFoundError, ArtifactStore
 from core.application.dto.extraction_review import (
     TERMINAL_REVIEW_DISPOSITIONS,
     ExtractionReviewRead,
@@ -260,6 +260,41 @@ class ExtractionJobService:
         if job is None:
             raise ResourceNotFoundError("Extraction job was not found.")
         return self.operations.request_cancel(job_uuid)
+
+    def discard_failed_job(self, job_uuid: str) -> JobSnapshot:
+        """Remove a failed intake's transient bytes while retaining its audit trail."""
+        job = self._visible_extraction_job(job_uuid)
+        if job is None:
+            raise ResourceNotFoundError("Extraction job was not found.")
+        status = JobStatus(job.status)
+        if status == JobStatus.CANCELLED and job.error_code == "discarded_by_user":
+            return self.operations.snapshot(job)
+        if status != JobStatus.FAILED:
+            raise OperationNotRetryableError("Only failed extraction jobs can be discarded.")
+
+        now = datetime.utcnow()
+        job.status = JobStatus.CANCELLED.value
+        job.cancellation_requested = True
+        job.error_code = "discarded_by_user"
+        job.error_detail = "Discarded by user."
+        job.finished_at = now
+        job.updated_at = now
+        job.lease_owner = None
+        job.lease_token = None
+        job.lease_expires_at = None
+        AuditService(self.session).record(
+            "extraction.job_discarded",
+            category="extraction",
+            outcome="success",
+            actor=self.actor,
+            object_type="job",
+            object_id=str(job.job_uuid),
+            metadata={"prior_status": JobStatus.FAILED.value},
+            commit=False,
+        )
+        self._dispose_extraction_artifacts(job)
+        self.session.flush()
+        return self.operations.snapshot(job)
 
     def retry_failed_job(
         self,
@@ -881,6 +916,7 @@ class ExtractionJobService:
             policy_id=policy_id,
             message=message,
         )
+        self._dispose_extraction_artifacts(job)
         return ReviewDispositionResult(
             job_uuid=str(job.job_uuid),
             disposition=disposition,
@@ -920,6 +956,7 @@ class ExtractionJobService:
             policy_id=None,
             message=message,
         )
+        self._dispose_extraction_artifacts(job)
         return ReviewDispositionResult(
             job_uuid=str(job.job_uuid),
             disposition="discarded",
@@ -928,6 +965,39 @@ class ExtractionJobService:
             created=True,
             success=True,
         )
+
+    def _dispose_extraction_artifacts(self, job: Job) -> None:
+        """Delete every transient artifact associated with one extraction job.
+
+        This service is invoked only after a terminal review decision or an
+        explicit failed-job discard. It intentionally does not touch artifacts
+        belonging to reports, COIs, or any other job type.
+        """
+        artifacts = (
+            self.session.query(Artifact)
+            .filter(Artifact.job_id == job.id)
+            .order_by(Artifact.id.asc())
+            .all()
+        )
+        for artifact in artifacts:
+            if artifact.status == ArtifactStatus.DELETED.value:
+                continue
+            self.operations.mark_artifact_expired(int(artifact.id))
+            try:
+                self.artifact_store.delete(str(artifact.storage_key))
+            except ArtifactNotFoundError:
+                pass
+            except Exception:
+                logger.exception(
+                    "Failed to delete extraction artifact job_uuid=%s artifact_id=%s",
+                    job.job_uuid,
+                    artifact.id,
+                )
+                self.operations.record_artifact_delete_error(
+                    int(artifact.id), error_code="store_delete_failed"
+                )
+                continue
+            self.operations.mark_artifact_deleted(int(artifact.id))
 
     def _require_idempotency_key(self, idempotency_key: str) -> str:
         key = (idempotency_key or "").strip()

@@ -561,6 +561,20 @@ def process_policies_job_cancel(
     return _queue_status_response(request, context)
 
 
+@router.post("/policies/process/jobs/{job_uuid}/discard", response_class=HTMLResponse)
+def process_policies_job_discard_failed(
+    job_uuid: str,
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+):
+    with request.app.state.runtime.unit_of_work() as uow:
+        request.app.state.runtime.extraction_jobs(
+            uow.session, actor=context.actor
+        ).discard_failed_job(job_uuid)
+        uow.commit()
+    return _queue_status_response(request, context)
+
+
 @router.post("/policies/process/jobs/{job_uuid}/retry")
 def process_policies_job_retry(
     job_uuid: str,

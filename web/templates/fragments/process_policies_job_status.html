@@ -49,6 +49,12 @@
       {% elif job.retry_unavailable_reason %}
       <p class="form-notice" role="status">{{ job.retry_unavailable_reason }}</p>
       {% endif %}
+      {% if job.can_discard %}
+      <form method="post" action="{{ job.discard_href }}" hx-post="{{ job.discard_href }}" hx-target="#process-policies-job-status" hx-swap="outerHTML">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <button type="submit" class="secondary-button">Discard failed extraction</button>
+      </form>
+      {% endif %}
       <a class="secondary-button" href="{{ job.back_href }}">Return to extraction queue</a>
     </div>
 

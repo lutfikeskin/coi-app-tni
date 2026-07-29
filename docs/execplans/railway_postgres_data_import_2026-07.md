@@ -13,8 +13,9 @@ The HTMX staging service currently has a schema-only PostgreSQL database plus sm
 - [x] (2026-07-29) Paused web, worker, and scheduler. Cleared the four identified disposable staging tables in one transaction while retaining `alembic_version`; the converter empty-target check passed.
 - [x] (2026-07-29) Converted the verified source into the existing Railway PostgreSQL target. The completed migration recorded 7,137 row maps, 301 policies, 297 customers, 369 vehicles, and 2 documents.
 - [x] (2026-07-29) Corrected the immutable-target hash policy to exclude deliberately mutable expired artifact metadata, updated the completed migration baseline, and obtained strict reconciliation with zero findings.
-- [ ] Restore web, worker, and scheduler, then verify application readiness and the worker maintenance heartbeat.
-- [ ] Record the final service-health evidence.
+- [x] (2026-07-29) Restored web, worker, and scheduler. Railway reports one running replica and a successful deployment for web, worker, scheduler, Postgres, and Redis.
+- [x] (2026-07-29) Verified the public readiness endpoint returns HTTP 200, the scheduler dispatches `jobs.reconcile`, and the worker completes it successfully with no jobs requeued or failed.
+- [ ] Complete the signed-in HTMX Database and Process Policies smoke test in an authenticated browser session.
 
 ## Surprises & Discoveries
 
@@ -34,7 +35,7 @@ The HTMX staging service currently has a schema-only PostgreSQL database plus sm
 
 ## Outcomes & Retrospective
 
-The source imported successfully with 7,137 row maps and strict reconciliation returned zero findings. The temporary staging login/session/audit records were removed before import; users must sign in again. The remaining step is restoring the paused services and recording their health checks.
+The source imported successfully with 7,137 row maps and strict reconciliation returned zero findings. The temporary staging login/session/audit records were removed before import; users must sign in again. Web, worker, scheduler, Postgres, and Redis are restored with successful deployments and one running replica each. PostgreSQL remains at Alembic head `n0o1p2q3r4s5` with 301 policies, 297 customers, 369 vehicles, and 2 documents. The public readiness endpoint returns HTTP 200, and scheduled `jobs.reconcile` tasks complete successfully with no jobs requeued or failed. The remaining acceptance step is the signed-in HTMX Database and Process Policies smoke test.
 
 ## Context and Orientation
 
@@ -83,4 +84,4 @@ The converter imports `core.legacy_postgres_migration` and connects to PostgreSQ
 
 ## Change Note
 
-Created on 2026-07-29 to record the approved Railway staging data import after source and target preflight inspection. Updated on 2026-07-29 with conversion and strict-reconciliation evidence; service restoration remains pending.
+Created on 2026-07-29 to record the approved Railway staging data import after source and target preflight inspection. Updated on 2026-07-29 with conversion, strict-reconciliation, restored-service, database-count, public-readiness, and worker-heartbeat evidence; the authenticated UI smoke remains pending.

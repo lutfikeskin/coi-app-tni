@@ -166,6 +166,8 @@ class ProcessPoliciesJobView:
     retry_unavailable_reason: str
     retry_href: str
     retry_idempotency_key: str
+    can_discard: bool = False
+    discard_href: str = ""
     decision_available: bool = False
     can_save_extracted: bool = False
     save_action: str = ""
@@ -626,6 +628,8 @@ def present_process_policies_job(
         retry_unavailable_reason=detail.retry_unavailable_reason,
         retry_href=f"/policies/process/jobs/{snapshot.job_id}/retry",
         retry_idempotency_key=str(uuid4()),
+        can_discard=status == JobStatus.FAILED,
+        discard_href=f"/policies/process/jobs/{snapshot.job_id}/discard",
         decision_available=decision.decision_available,
         can_save_extracted=decision.can_save_extracted,
         save_action=decision.save_action,
