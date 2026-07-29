@@ -23,13 +23,15 @@ Branch: `codex/postgres-htmx-local-beta`, child of the completed document-identi
 - The newer 301-policy local SQLite copy converted transactionally with all 7,137 source rows classified, 301 policies retained, 393 independent Party/Account pairs, and 208 customer-assignment backlog items. Strict reconciliation returned zero findings after the final transaction fix.
 - Terminal execution history was handled conservatively: 17 terminal jobs and 6 dispatched/failed outbox rows were retained, 20 artifact metadata rows were made expired and non-routable, and 23 sessions were excluded. A repeated conversion exited nonzero because the target was populated.
 - The raw SQLite source checksum remained `ac1f69c23f9e764f980c2f69e50f87a614da1c6101a389603cf1a5f6f1be3019` after migration and the closure suite.
-- No existing named PostgreSQL database from before this task was dropped, reset, or used as a migration target. Disposable databases created for this work are named with the `coi_app_codex_` prefix.
+- No existing named PostgreSQL database from before this task was dropped, reset, or used as a migration target. Earlier disposable databases use the `coi_app_codex_` prefix; the accepted beta target and its isolated Gemini clone are named explicitly below.
+- The operator-approved authoritative ZIP (SHA-256 `4edfdedf6f1c4b4522a53a86e3cfd4e14ba062ab357e8867a8540545e0da1245`) migrated into `coi_app_beta_20260729_131629`: 13,427 row maps, 381 policies, 499 Party/Account rows, 262 assignment-queue policies, and zero strict reconciliation findings.
+- Twelve ID-only samples covered commercial, legacy-unknown, relationship, provenance, coverage, vehicle, and history cases. Aggregate classification proved the source contains 342 commercial-auto and 39 legacy-unknown commercial policies and no personal policies.
+- Authenticated runtime smoke passed every core screen and both Database/assignment HTMX fragments. A forced fresh Gemini extraction, review, save, cached duplicate replay, and no-op acknowledgement passed in disposable clone `coi_app_beta_gemini_20260729_131629`; the duplicate added no policy, document, extracted-field, or history row.
 
-## Remaining before local-beta acceptance
+## Remaining after local-beta acceptance
 
-1. Receive a copy of the newest authoritative unified backup, inventory it, obtain operator approval, migrate it into another fresh timestamped database, and review at least ten representative policies.
-2. Configure a local `APP_PASSWORD` and Gemini key, then exercise representative live extraction with a local policy PDF. Gmail and Bitrix remain optional.
+The local-beta acceptance gates are complete. To make this database the default local target, update only the database-name suffix in the ignored `.env` `DATABASE_URL` to `coi_app_beta_20260729_131629`; do not copy credentials into documentation or commits. Keep `COI_HOLDERS_PATH=.migration_work/runtime/coi_holders.json` for the imported holder library. Gmail and Bitrix remain optional.
 
 When creating the authoritative target, use `createdb -O coi_app <new_database>` so the application role owns the PostgreSQL 15 public schema. Do not reuse or overwrite a rehearsal database.
 
-Production worker, object-storage, malware scanning, hosted staging, recovery, feature rollback, Wave 5 administration, and one-week soak remain separate release gates.
+Production worker, object-storage, malware scanning, hosted staging, recovery, feature rollback, Wave 5 administration, and one-week soak remain separate release gates. The Gemini clone is test-only and must not become the default application database.

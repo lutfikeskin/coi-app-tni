@@ -18,7 +18,9 @@ The observable result is a local Uvicorn server whose core policy, extraction, r
 - [x] (2026-07-29 18:50Z) Added conservative identity normalization, terminal-job-history handling, artifact-byte exclusion, and configurable COI-holder storage.
 - [x] (2026-07-29 20:50Z) Added centralized PostgreSQL lifecycle/test and browser profiles. The complete default suite passed with 1,013 tests, the separately configured PostgreSQL lifecycle/integration/contention profile passed 13 tests, and strict reconciliation remained green after those tests.
 - [x] (2026-07-29 20:10Z) Rehearsed the available version-2 bundle into a fresh database: 6,547 source rows and 296 policies were accounted for with zero strict findings. Rehearsed the newer local raw SQLite copy separately: 7,137 rows and 301 policies were accounted for, 208 uncertain policies remained queued, and a repeated import was refused.
-- [ ] Rehearse the user-designated newest authoritative bundle into a new timestamped database, inspect ten representative records, and perform a live Gemini extraction. This remains operator-input work because that ZIP, approval, key, and local PDFs were not supplied to this task.
+- [x] (2026-07-29 13:24+03:00) Inventoried and converted the operator-approved authoritative bundle into `coi_app_beta_20260729_131629`. Strict reconciliation accounted for all 13,427 source rows and 381 policies with zero findings; 262 policies remain intentionally queued for servicing-customer review.
+- [x] (2026-07-29 13:24+03:00) Inspected 12 ID-only policy samples spanning commercial, legacy-unknown, renewal/relationship, document/provenance, coverage, vehicle, and history cases. The source contains no personal policies, so a personal-policy sample was impossible without manufacturing data.
+- [x] (2026-07-29 13:24+03:00) Exercised login and every core FastAPI/Jinja/HTMX surface against the authoritative database, then used a disposable clone for a fresh Gemini upload, review, save, and exact-duplicate replay. Duplicate replay returned `noop=1`; policy, document, extracted-field, and history counts did not grow.
 
 ## Surprises & Discoveries
 
@@ -38,6 +40,8 @@ The observable result is a local Uvicorn server whose core policy, extraction, r
   Evidence: the converter initially rejected one such row. Reusing the application's bounded vehicle-year and GVW parsers transformed invalid values to null instead of inventing a value.
 - Observation: E2E COI-holder writes and default `AppRuntime` construction could mutate tracked/runtime source files during tests.
   Evidence: the E2E fixture now copies the holder library into its temporary work directory, and runtime tests inject their own engine; the source SQLite SHA-256 remains `ac1f69c23f9e764f980c2f69e50f87a614da1c6101a389603cf1a5f6f1be3019` after the closure suite.
+- Observation: the authoritative bundle is commercial-only at its durable policy-classification boundary.
+  Evidence: aggregate inspection found 342 `commercial_auto` and 39 legacy `unknown` policies, all with commercial account type, and no personal-policy rows. Acceptance therefore used 12 varied commercial/unknown records rather than inventing a personal sample.
 
 ## Decision Log
 
@@ -66,7 +70,13 @@ The implementation is complete for a local PostgreSQL-backed HTMX beta. Empty Po
 
 The available version-2 bundle reconciled with 6,547 mapped rows, 296 policies, and zero findings. The newer raw SQLite rehearsal reconciled with 7,137 mapped rows, 301 policies, 393 independent Party/Account pairs, and 208 intentionally unassigned policies. Its 17 terminal jobs were retained, six terminal outbox entries remained, all 20 artifact metadata rows became expired/non-routable, and all 23 web sessions were excluded. A second migration attempt exited 2 because the target contained business data.
 
-The remaining gap is operational rather than an unimplemented code path: the user must designate a copy of the newest authoritative unified ZIP and approve its ID/count/hash inventory, then inspect ten varied records and exercise one live Gemini extraction with locally configured credentials and PDFs. Until those actions occur this outcome is a tested local-beta candidate, not a production-readiness claim.
+The operator-designated authoritative ZIP has now completed local-beta acceptance. Its SHA-256 is `4edfdedf6f1c4b4522a53a86e3cfd4e14ba062ab357e8867a8540545e0da1245`. The migration into `coi_app_beta_20260729_131629` retained 381 policies, created complete master/term bridges, accounted for every one of 13,427 rows, and left 262 uncertain policies in the assignment queue. The private inventory, migration, and reconciliation reports live under ignored `.migration_work/reports/`.
+
+Twelve ID-only samples confirmed commercial, legacy-unknown, relationship, provenance, coverage, vehicle, and history structure. The source has no personal policy records, so that requested sample category was documented as unavailable rather than synthesized. Authenticated HTTP smoke passed for dashboard, Database, assignment queue, reports, Process Policies, Create COI, Bitrix's safe state, telemetry, audit, and HTMX fragments.
+
+A disposable clone, `coi_app_beta_gemini_20260729_131629`, isolated provider testing from the reconciled target. A forced fresh Gemini extraction of a sanitized fixture completed with high confidence, passed through review and save, and created one test policy only in the clone. Replaying the exact PDF used the cache and produced a no-op; policy, document, extracted-field, and history counts stayed unchanged while the expected extraction execution record was retained.
+
+This completes the local-beta milestone, not production readiness. The remaining work is the separate managed staging, worker, object-storage, malware, recovery, rollback, and soak milestone.
 
 ## Milestones
 
@@ -74,7 +84,7 @@ The schema-lifecycle milestone is complete. Running Alembic against an empty Pos
 
 The conversion milestone is complete. Inventory proves ZIP safety, SQLite integrity, schema support, and source checksum before writes. Migration performs one target transaction, records a row map for every source row, preserves compatible IDs, transforms conservative identity and lifecycle relationships, excludes replayable state, and resets sequences. Strict reconciliation independently verifies the recorded source and target hashes, counts, maps, foreign keys, and sequences.
 
-The local-web milestone is complete. The same E2E seed and 36 Chromium scenarios run with SQLite or an Alembic-current PostgreSQL URL. Full-page and HTMX requests still share canonical routes and backend validation. The remaining authoritative-data inspection and live Gemini call are operator acceptance steps, not additional feature development.
+The local-web milestone is complete. The same E2E seed and 36 Chromium scenarios run with SQLite or an Alembic-current PostgreSQL URL. Full-page and HTMX requests still share canonical routes and backend validation. Authoritative-data inspection, authenticated runtime smoke, and the live Gemini save/duplicate workflow are now also complete.
 
 ## Context and Orientation
 
@@ -139,3 +149,5 @@ The implementation uses existing SQLAlchemy, Alembic, ZIP, SQLite, and hashing d
 Revision note (2026-07-29): created this focused child ExecPlan after environment and legacy-data inspection so implementation can proceed without treating the broader production cutover as local-beta acceptance.
 
 Revision note (2026-07-29): updated all living sections after implementation and fresh conversion rehearsals. The note distinguishes completed code/test acceptance from the newest-backup and live-provider actions that require operator-supplied inputs.
+
+Revision note (2026-07-29): closed local-beta acceptance after the operator supplied and approved the authoritative bundle and local secrets. Recorded strict reconciliation, the commercial-only sample exception, core HTTP smoke, and isolated live Gemini duplicate evidence.
