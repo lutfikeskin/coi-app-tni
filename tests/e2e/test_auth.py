@@ -17,7 +17,7 @@ pytestmark = pytest.mark.e2e
 
 def test_sign_in_page_shows_development_password(fresh_page, base_url):
     errors = attach_console_collector(fresh_page)
-    expect(fresh_page.get_by_role("heading", name="Sign in to the operations desk")).to_be_visible()
+    expect(fresh_page.get_by_text("Customer Account Hub", exact=True)).to_be_visible()
     expect(fresh_page.locator("#password")).to_be_visible()
     expect(fresh_page.get_by_role("button", name="Sign in locally")).to_be_visible()
     assert_no_console_errors(errors)

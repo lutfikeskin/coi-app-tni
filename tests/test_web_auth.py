@@ -30,9 +30,9 @@ def test_anonymous_root_renders_access_gate(monkeypatch, tmp_path):
 
     assert response.status_code == 200
     assert '<main class="auth-main"' in response.text
-    assert "Sign in to the operations desk" in response.text
+    assert "Customer Account Hub" in response.text
     assert "Development password" in response.text
-    assert "Gmail" in response.text
+    assert "ayaz@truckersnational.com" in response.text
     assert "Dashboard" not in response.text
     assert response.cookies.get("coi_login_csrf")
 
