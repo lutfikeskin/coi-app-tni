@@ -6,7 +6,10 @@ ENV APP_HOME=/app \
 
 WORKDIR $APP_HOME
 
-RUN addgroup --system app && adduser --system --ingroup app app
+RUN addgroup --system app \
+    && adduser --system --ingroup app app \
+    && mkdir -p /app/logs \
+    && chown app:app /app/logs
 
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
