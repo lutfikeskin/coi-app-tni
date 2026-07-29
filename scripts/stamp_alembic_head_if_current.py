@@ -11,6 +11,7 @@ from pathlib import Path
 from sqlalchemy import create_engine, inspect
 
 from core.database import init_db
+from core.postgres_schema import repository_heads
 
 ENTERPRISE_TABLES = (
     "parties",
@@ -31,7 +32,7 @@ ENTERPRISE_TABLES = (
     "artifacts",
 )
 
-ALEMBIC_HEAD_REVISION = "k7f8g9h0i1j2"
+ALEMBIC_HEAD_REVISION = repository_heads()[0]
 
 
 def schema_matches_head(engine) -> bool:
@@ -42,6 +43,8 @@ def schema_matches_head(engine) -> bool:
 
 def stamp_head_if_current(db_path: str | Path, *, dry_run: bool = False) -> bool:
     """Stamp Alembic head when schema already matches; return True if stamped."""
+    if "://" in str(db_path):
+        raise ValueError("This compatibility stamp command accepts SQLite files only.")
     db_path = Path(db_path)
     engine = init_db(str(db_path))
     try:

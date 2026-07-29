@@ -473,6 +473,65 @@ class AccountAssignmentDecision(Base):
     supersedes = relationship("AccountAssignmentDecision", remote_side=[id])
 
 
+class DataMigrationRun(Base):
+    """ID-only ledger for one authoritative legacy-data conversion."""
+
+    __tablename__ = "data_migration_runs"
+    __table_args__ = (
+        UniqueConstraint(
+            "source_sha256",
+            "target_revision",
+            name="uq_data_migration_source_revision",
+        ),
+    )
+
+    id = Column(String(36), primary_key=True)
+    source_sha256 = Column(String(64), nullable=False, index=True)
+    source_format = Column(String(64), nullable=False)
+    source_schema = Column(String(64), nullable=True)
+    target_revision = Column(String(64), nullable=False)
+    status = Column(String(32), nullable=False, index=True)
+    started_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    finished_at = Column(DateTime, nullable=True)
+    report_json = Column(JSON, nullable=False, default=dict)
+
+    row_maps = relationship(
+        "DataMigrationRowMap",
+        back_populates="run",
+        cascade="all, delete-orphan",
+    )
+
+
+class DataMigrationRowMap(Base):
+    """Durable source-ID to target-ID accounting for a migration run."""
+
+    __tablename__ = "data_migration_row_maps"
+    __table_args__ = (
+        UniqueConstraint(
+            "run_id",
+            "source_table",
+            "source_id",
+            name="uq_data_migration_source_row",
+        ),
+        Index("ix_data_migration_row_target", "target_table", "target_id"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    run_id = Column(
+        String(36),
+        ForeignKey("data_migration_runs.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    source_table = Column(String(100), nullable=False)
+    source_id = Column(String(100), nullable=False)
+    target_table = Column(String(100), nullable=True)
+    target_id = Column(String(100), nullable=True)
+    action = Column(String(32), nullable=False)
+
+    run = relationship("DataMigrationRun", back_populates="row_maps")
+
+
 class PolicyMaster(Base):
     __tablename__ = 'policy_masters'
     __table_args__ = (
@@ -1076,7 +1135,9 @@ def init_db(db_name="insurance_data.db"):
     url = resolve_database_url(db_name)
     if is_postgres_url(url):
         engine = create_engine(url, **engine_kwargs(url))
-        Base.metadata.create_all(engine)
+        from core.postgres_schema import verify_postgres_schema
+
+        verify_postgres_schema(engine)
         return engine
 
     sqlite_db_name = _sqlite_db_name_from_url(url)
