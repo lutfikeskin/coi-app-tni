@@ -20,9 +20,15 @@ def extraction_result_cache_scope(user_policy_type: Optional[str]) -> str:
 
 
 class ExtractionCache:
-    def __init__(self, cache_dir=".cache/extraction_cache"):
-        self.cache_dir = cache_dir
-        self.index_file = os.path.join(cache_dir, "index.json")
+    def __init__(self, cache_dir: str | None = None):
+        # Railway runs application code from a read-only image layer. Keep this
+        # opportunistic cache in the writable temporary filesystem instead of
+        # beside the deployed source. It is deliberately ephemeral: extraction
+        # artifacts and review data remain in their durable stores.
+        self.cache_dir = cache_dir or os.environ.get("EXTRACTION_CACHE_DIR") or os.path.join(
+            tempfile.gettempdir(), "coi-extraction-cache"
+        )
+        self.index_file = os.path.join(self.cache_dir, "index.json")
         self._lock_file = f"{self.index_file}.lock"
         self._ensure_cache_exists()
 
