@@ -14,7 +14,10 @@ case "${SERVICE_ROLE:-web}" in
     exec celery -A worker.celery_app worker --loglevel=INFO
     ;;
   scheduler)
-    exec celery -A worker.celery_app beat --loglevel=INFO
+    exec celery -A worker.celery_app beat \
+      --loglevel=INFO \
+      --schedule /tmp/celerybeat-schedule \
+      --pidfile /tmp/celerybeat.pid
     ;;
   *)
     echo "Unsupported SERVICE_ROLE: ${SERVICE_ROLE}" >&2
