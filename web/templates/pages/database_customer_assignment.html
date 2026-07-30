@@ -1,5 +1,6 @@
 {% extends "shell/base.html" %}
 {% block content %}
+<div class="database-page">
 <a class="back-link" href="{{ assignment.back_href }}">← Back to assignment queue</a>
 <header class="workspace-heading">
   <div>
@@ -7,8 +8,8 @@
     <h1>{{ assignment.policy_number }}</h1>
     <p>Confirm servicing customer and commercial account by selecting durable IDs. Names are suggestions only.</p>
   </div>
-  {% include "fragments/database_tabs.html" %}
 </header>
+{% include "fragments/database_tabs.html" %}
 
 {% if assignment.message %}
 <p class="form-notice notice-{{ assignment.message_tone }}" role="alert">{{ assignment.message }}</p>
@@ -130,4 +131,5 @@
     <a href="{{ assignment.back_href }}">Cancel</a>
   </div>
 </form>
+</div>
 {% endblock %}

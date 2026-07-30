@@ -1,10 +1,9 @@
-"""Optional local PDF.js vendoring lookup for enhanced (zoom/page-nav) PDF viewing.
+"""Optional local PDF.js vendoring lookup for legacy PDF viewing.
 
 PDF.js is not bundled by default: this repo does not fetch third-party binaries as
-part of routine app changes. Operators who want the enhanced viewer can vendor it
-manually per ``web/static/vendor/pdfjs/README.md``. Every PDF surface always renders
-a same-origin ``<iframe>`` fallback first, so the app functions identically
-with or without PDF.js present.
+part of routine app changes. The native browser PDF viewer is the default for the
+Create COI and extraction-review surfaces. This lookup remains for any explicitly
+opted-in legacy surface.
 """
 
 from __future__ import annotations

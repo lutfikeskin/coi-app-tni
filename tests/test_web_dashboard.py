@@ -70,6 +70,9 @@ def test_dashboard_renders_portfolio_metrics_and_work_queues(monkeypatch, tmp_pa
         response = client.get("/dashboard")
 
     assert response.status_code == 200
+    assert 'class="dashboard-page"' in response.text
+    assert 'class="expiration-group urgent-group"' in response.text
+    assert 'class="expiration-group warning-group"' in response.text
     assert "Portfolio health" in response.text
     assert "<dd>3</dd>" in response.text
     assert "<dd>1</dd>" in response.text

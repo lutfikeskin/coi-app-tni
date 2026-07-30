@@ -40,6 +40,7 @@
   --radius-md: 8px;
   --radius-lg: 10px;
   --rail: 236px;
+  --rail-collapsed: 68px;
   --page-gutter: clamp(20px, 3vw, 28px);
   --section-gap: clamp(18px, 2.5vw, 28px);
   --compact-row: 36px;

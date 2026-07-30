@@ -59,7 +59,13 @@
                     <button type="submit" class="row-action">Cancel</button>
                   </form>
                   {% endif %}
-                  {% if not row.can_retry and not row.can_cancel %}
+                  {% if row.can_discard %}
+                  <form method="post" action="{{ row.discard_href }}" hx-post="{{ row.discard_href }}" hx-target="#process-policies-queue" hx-swap="outerHTML">
+                    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                    <button type="submit" class="row-action">Discard</button>
+                  </form>
+                  {% endif %}
+                  {% if not row.can_retry and not row.can_cancel and not row.can_discard %}
                   <a class="row-action" href="{{ row.job_href }}">Open</a>
                   {% endif %}
                 </div>

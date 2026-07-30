@@ -1,6 +1,7 @@
 {% extends "shell/base.html" %}
 {% import "macros/ui.html" as ui %}
 {% block content %}
+<div class="dashboard-page">
 {% call ui.page_header("dashboard-heading", "Dashboard", "Portfolio health", "Review urgent expirations, portfolio composition, and recently updated policies.") %}
   <p class="refresh-label">Refreshed {{ dashboard.refreshed_label }}</p>
   <a class="button-primary process-primary-action" href="/policies/process">+ Process policies</a>
@@ -64,5 +65,6 @@
     {% else %}<p class="dashboard-empty" aria-live="polite">No policies match “{{ dashboard.lookup_query }}”.</p>{% endif %}
   {% endif %}
 </section>
+</div>
 </div>
 {% endblock %}

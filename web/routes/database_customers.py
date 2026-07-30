@@ -155,6 +155,26 @@ def customer_list(
     with request.app.state.runtime.unit_of_work() as uow:
         result = request.app.state.runtime.portfolio(uow.session).list_customer_summaries(search)
     view = present_customer_results(result, search)
+    if (
+        request.headers.get("HX-Request", "").lower() == "true"
+        and request.headers.get("HX-Target", "").lower() == "database-page-content"
+    ):
+        return templates.TemplateResponse(
+            request=request,
+            name="fragments/database_tab_response.html",
+            context={
+                "database_content_template": "fragments/database_customers_content.html",
+                "database_tab_oob": True,
+                "database_tab_target": True,
+                "active_database_tab": "customers",
+                "results": view,
+                "customer_filter_options": (
+                    ("active", "Active customers"),
+                    ("all", "All customers"),
+                    ("orphans", "Orphans only"),
+                ),
+            },
+        )
     if request.headers.get("HX-Request", "").lower() == "true":
         return templates.TemplateResponse(
             request=request,
@@ -167,6 +187,7 @@ def customer_list(
             "page_title": "Customers",
             "results": view,
             "active_database_tab": "customers",
+            "database_tab_target": True,
             "customer_filter_options": (
                 ("active", "Active customers"),
                 ("all", "All customers"),

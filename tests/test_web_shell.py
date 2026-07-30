@@ -108,6 +108,17 @@ def test_shell_contains_accessible_navigation_and_logout(monkeypatch, tmp_path):
     assert '<nav aria-label="Primary"' in response.text
     assert '<main class="content" id="main-content"' in response.text
     assert 'aria-controls="shell-nav" aria-expanded="false"' in response.text
+    assert 'class="rail-collapse-toggle"' in response.text
+    assert 'class="rail-brand-toggle"' in response.text
+    assert 'class="rail-popover" role="tooltip"' in response.text
+    assert 'aria-label="Open Sidebar"' in response.text
+    assert "tni.nav.collapsed" in response.text
+    assert 'class="nav-icon"' in response.text
+    assert 'title="{{ item.label }}"' not in response.text
+    assert 'aria-controls="shell-nav" aria-expanded="true" aria-label="Collapse navigation"' in response.text
+    assert response.text.count('class="nav-icon"') >= 7
+    assert 'class="nav-link-label">Dashboard</span>' in response.text
+    assert 'class="nav-link-label">Audit Log</span>' in response.text
     assert 'aria-label="Close navigation"' in response.text
     assert 'action="/auth/logout"' in response.text
     assert 'name="_csrf"' in response.text

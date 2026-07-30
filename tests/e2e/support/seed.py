@@ -30,6 +30,7 @@ from core.database import (
     init_db,
 )
 from core.db_config import engine_kwargs
+from core.history_model import PolicyHistory
 from core.postgres_schema import verify_postgres_schema
 from core.platform.unit_of_work import UnitOfWork
 
@@ -163,6 +164,30 @@ def seed_e2e_database(
         uow.session.add(policy)
         uow.session.flush()
         policy_id = int(policy.id)
+        uow.session.add_all(
+            [
+                PolicyHistory(
+                    policy_id=policy_id,
+                    timestamp=datetime(2026, 7, 17, 12, 0),
+                    source="Manual_Edit",
+                    event_type="MANUAL_EDIT",
+                    policy_version=2,
+                    changes=[
+                        {"field": "premium", "old_value": "$900.00", "new_value": "$1,000.00"}
+                    ],
+                ),
+                PolicyHistory(
+                    policy_id=policy_id,
+                    timestamp=datetime(2026, 7, 16, 12, 0),
+                    source="Extraction",
+                    event_type="POLICY_UPDATED",
+                    policy_version=1,
+                    changes=[
+                        {"field": "carrier_name", "old_value": "Old Mutual", "new_value": "Example Mutual"}
+                    ],
+                ),
+            ]
+        )
 
         assignment_policy_ids = []
         assignment_account_ids = []

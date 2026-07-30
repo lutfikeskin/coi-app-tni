@@ -1,0 +1,21 @@
+<ol id="policy-history-timeline" class="history-timeline" aria-label="Policy history events"{% if timeline_oob %} hx-swap-oob="outerHTML"{% endif %}>
+  {% for entry in history.entries %}
+  <li class="history-timeline-item{% if entry.selected %} is-selected{% endif %}">
+    <a
+      href="/database/policies/{{ history.policy_id }}/history?page={{ history.page }}&entry={{ entry.id }}"
+      hx-get="/database/policies/{{ history.policy_id }}/history?page={{ history.page }}&entry={{ entry.id }}"
+      hx-target="#policy-history-detail"
+      hx-swap="outerHTML"
+      hx-push-url="true"
+      {% if entry.selected %}aria-current="true"{% endif %}
+    >
+      <span class="history-timeline-marker" aria-hidden="true"></span>
+      <span class="history-timeline-content">
+        <strong>{{ entry.event_type }}</strong>
+        <span>{{ entry.source }} · {{ entry.version_label }}</span>
+        <time>{{ entry.timestamp }}</time>
+      </span>
+    </a>
+  </li>
+  {% endfor %}
+</ol>

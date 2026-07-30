@@ -1,17 +1,17 @@
 {% extends "shell/base.html" %}
 {% block content %}
+<div class="database-page">
 <header class="workspace-heading">
   <div>
     <p class="page-kicker">Follow-up queue</p>
-    <h1>Needs customer assignment</h1>
-    <p>Policies shown here have no saved servicing customer. Named insured, drivers, VINs, and names remain suggestions until an operator confirms an assignment.</p>
+    <h1>Database</h1>
+    <p>Search and inspect policies, customers, assignments, and operational reports.</p>
   </div>
-  {% include "fragments/database_tabs.html" %}
 </header>
-
-<div class="read-only-note" role="status">
-  Open a queue item to assign an existing servicing customer and optional commercial account by ID. Names never prove identity.
+{% set database_tab_target = true %}
+{% include "fragments/database_tabs.html" %}
+<div id="database-page-content">
+{% include "fragments/database_assignment_content.html" %}
 </div>
-
-{% include "fragments/policy_results.html" %}
+</div>
 {% endblock %}

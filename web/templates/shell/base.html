@@ -1,4 +1,5 @@
 <!doctype html>
+{% import "macros/ui.html" as ui %}
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -14,6 +15,13 @@
   <link rel="stylesheet" href="{{ url_for('static', path='/css/pages.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', path='/css/process-policies.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', path='/css/create-coi.css') }}">
+  <script>
+    try {
+      if (window.localStorage.getItem('tni.nav.collapsed') === 'true') {
+        document.documentElement.classList.add('nav-collapsed');
+      }
+    } catch (_) { /* Storage may be unavailable. */ }
+  </script>
   <script src="{{ url_for('static', path='/vendor/htmx/htmx-2.0.9.min.js') }}" defer></script>
   {% if pdfjs_available %}
   <script src="{{ url_for('static', path='/vendor/pdfjs/pdf.min.js') }}" defer></script>
@@ -33,30 +41,48 @@
 
     <aside class="rail" id="shell-nav" aria-label="Application navigation">
       <div class="rail-brand">
-        <img class="rail-mark" src="{{ url_for('static', path='/brand/logo.png') }}" alt="" width="40" height="40">
+        <div class="rail-brand-mark">
+          <img class="rail-mark" src="{{ url_for('static', path='/brand/logo.png') }}" alt="" width="40" height="40">
+          <button class="rail-brand-toggle" type="button" aria-controls="shell-nav" aria-expanded="false" aria-label="Open Sidebar" hidden>
+            <img class="rail-brand-logo" src="{{ url_for('static', path='/brand/logo.png') }}" alt="" width="40" height="40">
+            <span class="rail-open-icon" aria-hidden="true">{{ ui.icon('sidebar') }}</span>
+            <span class="rail-popover" role="tooltip" aria-hidden="true">Open Sidebar</span>
+          </button>
+        </div>
         <div class="brand-text">
           <strong>TNI</strong>
           <span>Ops Platform</span>
         </div>
+        <button class="rail-collapse-toggle" type="button" aria-controls="shell-nav" aria-expanded="true" aria-label="Collapse navigation">
+          {{ ui.icon('chevron-left') }}
+        </button>
         <button class="nav-close" type="button" aria-label="Close navigation">Close</button>
       </div>
 
       <nav aria-label="Primary" class="primary-nav">
         <p class="nav-label">Workspace</p>
         {% for item in nav_items if item.group == 'primary' %}
-        <a href="{{ item.href }}" {% if item.href == active_path or (item.href == '/database' and active_path.startswith('/database')) %}aria-current="page"{% endif %}>{{ item.label }}</a>
+        <a href="{{ item.href }}" {% if item.href == active_path or (item.href == '/database' and active_path.startswith('/database')) %}aria-current="page"{% endif %} aria-label="{{ item.label }}">
+          <span class="nav-icon" aria-hidden="true">{{ ui.icon(item.icon) }}</span>
+          <span class="nav-link-label">{{ item.label }}</span>
+          <span class="rail-popover" role="tooltip" aria-hidden="true">{{ item.label }}</span>
+        </a>
         {% endfor %}
         {% if nav_items | selectattr('group', 'equalto', 'admin') | list %}
         <p class="nav-label admin-label">Insights</p>
         {% for item in nav_items if item.group == 'admin' %}
-        <a href="{{ item.href }}" {% if item.href == active_path or (item.href == '/database' and active_path.startswith('/database')) %}aria-current="page"{% endif %}>{{ item.label }}</a>
+        <a href="{{ item.href }}" {% if item.href == active_path or (item.href == '/database' and active_path.startswith('/database')) %}aria-current="page"{% endif %} aria-label="{{ item.label }}">
+          <span class="nav-icon" aria-hidden="true">{{ ui.icon(item.icon) }}</span>
+          <span class="nav-link-label">{{ item.label }}</span>
+          <span class="rail-popover" role="tooltip" aria-hidden="true">{{ item.label }}</span>
+        </a>
         {% endfor %}
         {% endif %}
       </nav>
 
       <div class="rail-utility">
         <details class="service-status">
-          <summary>Service status</summary>
+          <summary><span class="utility-icon" aria-hidden="true">{{ ui.icon('activity') }}</span><span class="utility-label">Service status</span><span class="rail-popover" role="tooltip" aria-hidden="true">Service status</span></summary>
           <dl>
             <div><dt>Gemini</dt><dd>{{ gemini_status }}</dd></div>
             <div class="gmail-row"><dt>Gmail</dt><dd>{% include "fragments/gmail_status.html" %}</dd></div>
@@ -74,10 +100,10 @@
             </div>
           </div>
           <div class="identity-actions">
-            {% if settings_visible %}<a href="/admin/settings">Settings</a>{% endif %}
+            {% if settings_visible %}<a href="/admin/settings" aria-label="Settings"><span class="utility-icon" aria-hidden="true">{{ ui.icon('settings') }}</span><span class="utility-label">Settings</span><span class="rail-popover" role="tooltip" aria-hidden="true">Settings</span></a>{% endif %}
             <form method="post" action="/auth/logout">
               <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-              <button type="submit">Log out</button>
+              <button type="submit" aria-label="Log out"><span class="utility-icon" aria-hidden="true">{{ ui.icon('logout') }}</span><span class="utility-label">Log out</span><span class="rail-popover" role="tooltip" aria-hidden="true">Log out</span></button>
             </form>
           </div>
         </div>
@@ -93,7 +119,7 @@
 
       <main class="content" id="main-content" tabindex="-1">
         <div class="global-status" role="status" aria-live="polite"></div>
-        {% block content %}{% endblock %}
+{% block content %}{% endblock %}
       </main>
     </div>
   </div>

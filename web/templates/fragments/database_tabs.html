@@ -1,6 +1,7 @@
-<nav class="workspace-tabs" aria-label="Database areas">
-  <a href="/database/policies" {% if active_database_tab == 'policies' %}aria-current="page"{% endif %}>Policies</a>
-  <a href="/database/customers" {% if active_database_tab == 'customers' %}aria-current="page"{% endif %}>Customers</a>
-  <a href="/database/needs-customer-assignment" {% if active_database_tab == 'needs_customer_assignment' %}aria-current="page"{% endif %}>Needs customer assignment</a>
-  <a href="/database/reports" {% if active_database_tab == 'reports' %}aria-current="page"{% endif %}>Reports</a>
+<nav id="database-tabs" class="database-tabs database-page-tabs" aria-label="Database areas"
+     {% if database_tab_oob %}hx-swap-oob="outerHTML"{% endif %}>
+  <a href="/database/policies" {% if database_tab_target %}hx-get="/database/policies" hx-target="#database-page-content" hx-swap="innerHTML" hx-push-url="true"{% endif %} {% if active_database_tab == 'policies' %}aria-current="page"{% endif %}>Policies</a>
+  <a href="/database/customers" {% if database_tab_target %}hx-get="/database/customers" hx-target="#database-page-content" hx-swap="innerHTML" hx-push-url="true"{% endif %} {% if active_database_tab == 'customers' %}aria-current="page"{% endif %}>Customers</a>
+  <a href="/database/needs-customer-assignment" {% if database_tab_target %}hx-get="/database/needs-customer-assignment" hx-target="#database-page-content" hx-swap="innerHTML" hx-push-url="true"{% endif %} {% if active_database_tab == 'needs_customer_assignment' %}aria-current="page"{% endif %}>Needs customer assignment</a>
+  <a href="/database/reports" {% if database_tab_target %}hx-get="/database/reports" hx-target="#database-page-content" hx-swap="innerHTML" hx-push-url="true"{% endif %} {% if active_database_tab == 'reports' %}aria-current="page"{% endif %}>Reports</a>
 </nav>

@@ -1,0 +1,30 @@
+<article id="policy-history-detail" class="history-detail-panel{% if entry and entry.compact %} history-entry-compact{% endif %}" aria-labelledby="policy-history-detail-heading">
+  {% if entry %}
+  <header class="history-detail-heading">
+    <div>
+      <p class="page-kicker">Selected change</p>
+      <h3 id="policy-history-detail-heading">{{ entry.event_type }}</h3>
+      <p>{{ entry.source }} · {{ entry.version_label }}</p>
+    </div>
+    <time>{{ entry.timestamp }}</time>
+  </header>
+  {% if entry.compact %}
+  <p class="history-summary">{{ entry.summary }}</p>
+  {% if entry.changes %}
+  <details>
+    <summary>{{ entry.details_label }}</summary>
+    {% include "fragments/policy_history_changes.html" %}
+  </details>
+  {% endif %}
+  {% elif entry.changes %}
+    {% include "fragments/policy_history_changes.html" %}
+  {% else %}
+  <p class="section-empty">No field-level changes were recorded.</p>
+  {% endif %}
+  {% else %}
+  <p class="section-empty">No history entry is available on this page.</p>
+  {% endif %}
+</article>
+{% if timeline_oob and history %}
+{% include "fragments/policy_history_timeline.html" with context %}
+{% endif %}

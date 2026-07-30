@@ -30,6 +30,95 @@ def test_operator_shell_hides_admin_nav(operator_page):
         expect(nav.get_by_role("link", name=label, exact=True)).to_have_count(0)
 
 
+def test_desktop_navigation_collapses_to_persistent_icon_rail(admin_page, base_url):
+    admin_page.set_viewport_size({"width": 1440, "height": 900})
+    admin_page.goto(f"{base_url}/dashboard")
+    admin_page.evaluate("localStorage.removeItem('tni.nav.collapsed')")
+    admin_page.reload()
+
+    collapse = admin_page.get_by_role("button", name="Collapse navigation")
+    expect(collapse).to_have_attribute("aria-expanded", "true")
+    expanded_width = admin_page.locator(".rail").evaluate(
+        "element => getComputedStyle(element).width"
+    )
+    collapse.click()
+    admin_page.wait_for_timeout(250)
+
+    expect(admin_page.get_by_role("button", name="Open Sidebar")).to_have_attribute(
+        "aria-expanded", "false"
+    )
+    expect(admin_page.locator(".rail")).to_be_visible()
+    expect(admin_page.get_by_role("link", name="Dashboard", exact=True)).to_be_visible()
+    assert admin_page.locator(".nav-link-label").first.evaluate(
+        "element => getComputedStyle(element).visibility"
+    ) == "hidden"
+    collapsed_width = admin_page.locator(".rail").evaluate(
+        "element => getComputedStyle(element).width"
+    )
+    assert collapsed_width != expanded_width
+    assert admin_page.locator(".shell").evaluate(
+        "element => getComputedStyle(element).transitionDuration"
+    ) == "0s"
+
+    admin_page.reload()
+    expect(admin_page.locator(".rail-brand-toggle")).to_be_visible()
+    expect(admin_page.get_by_role("button", name="Expand navigation")).to_have_count(0)
+    expect(admin_page.locator(".nav-link-label").first).to_be_hidden()
+
+    dashboard = admin_page.get_by_role("link", name="Dashboard", exact=True)
+    assert dashboard.locator(".nav-icon").evaluate(
+        "element => ({width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height})"
+    ) == {"width": 20, "height": 20}
+    assert dashboard.get_attribute("title") is None
+    assert dashboard.evaluate(
+        "element => getComputedStyle(element, '::before').display"
+    ) == "none"
+    dashboard.hover()
+    expect(dashboard.locator(".rail-popover")).to_be_visible()
+    dashboard.focus()
+    expect(dashboard.locator(".rail-popover")).to_be_visible()
+
+    brand_toggle = admin_page.locator(".rail-brand-toggle")
+    brand_toggle.hover()
+    expect(brand_toggle.locator(".rail-popover")).to_have_text("Open Sidebar")
+    expect(brand_toggle.locator(".rail-popover")).to_be_visible()
+    brand_toggle.click()
+    expect(admin_page.get_by_role("button", name="Collapse navigation")).to_have_attribute(
+        "aria-expanded", "true"
+    )
+    expect(admin_page.locator(".nav-link-label").first).to_be_visible()
+
+
+def test_mobile_navigation_keeps_off_canvas_drawer_behavior(admin_page, base_url):
+    admin_page.set_viewport_size({"width": 375, "height": 812})
+    admin_page.goto(f"{base_url}/dashboard")
+    expect(admin_page.locator(".rail-collapse-toggle")).to_be_hidden()
+
+    admin_page.get_by_role("button", name="Open navigation").click()
+    expect(admin_page.locator("body")).to_have_class("nav-open")
+    expect(admin_page.get_by_role("button", name="Close navigation")).to_be_visible()
+
+    admin_page.get_by_role("button", name="Close navigation").click()
+    expect(admin_page.locator("body")).not_to_have_class("nav-open")
+
+
+def test_collapsed_navigation_stays_collapsed_across_route_navigation(admin_page, base_url):
+    admin_page.set_viewport_size({"width": 1440, "height": 900})
+    admin_page.goto(f"{base_url}/dashboard")
+    admin_page.evaluate("localStorage.removeItem('tni.nav.collapsed')")
+    admin_page.reload()
+    admin_page.get_by_role("button", name="Collapse navigation").click()
+    admin_page.wait_for_timeout(250)
+
+    admin_page.get_by_role("link", name="Database", exact=True).click()
+    admin_page.wait_for_url("**/database**")
+    expect(admin_page.locator("body")).to_have_class("nav-collapsed")
+    expect(admin_page.locator(".rail-brand-toggle")).to_be_visible()
+    assert admin_page.locator(".rail").evaluate(
+        "element => getComputedStyle(element).width"
+    ) == "68px"
+
+
 def test_operator_direct_admin_route_is_forbidden(operator_page, base_url):
     response = operator_page.request.get(f"{base_url}/admin/telemetry")
     assert response.status == 403

@@ -82,9 +82,11 @@ class ProcessPoliciesQueueRowView:
     job_href: str
     can_cancel: bool
     can_retry: bool
+    can_discard: bool
     cancel_href: str
     retry_href: str
     retry_idempotency_key: str
+    discard_href: str
     decision: ProcessPoliciesDecisionView | None = None
 
 
@@ -445,6 +447,13 @@ def present_process_policies_queue(
     reviews = reviews or {}
     for detail in details:
         snapshot = detail.snapshot
+        if (
+            snapshot.status == JobStatus.CANCELLED
+            and snapshot.error_code == "discarded_by_user"
+        ):
+            # Discarded failures remain durable for audit/history, but are no
+            # longer actionable queue work.
+            continue
         status_key, status_label = _queue_status(detail)
         if status_key in {"queued", "processing"}:
             poll = True
@@ -473,9 +482,11 @@ def present_process_policies_queue(
             job_href=f"/policies/process/jobs/{snapshot.job_id}",
             can_cancel=snapshot.status in {JobStatus.QUEUED, JobStatus.RUNNING},
             can_retry=detail.can_retry,
+            can_discard=snapshot.status == JobStatus.FAILED,
             cancel_href=f"/policies/process/jobs/{snapshot.job_id}/cancel",
             retry_href=f"/policies/process/jobs/{snapshot.job_id}/retry",
             retry_idempotency_key=str(uuid4()),
+            discard_href=f"/policies/process/jobs/{snapshot.job_id}/discard",
             decision=decision,
         )
         rows.append(row)

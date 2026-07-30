@@ -141,6 +141,23 @@ def needs_customer_assignment_list(
         empty_title="No policies need customer assignment",
         empty_message="Policies saved without a confirmed servicing customer appear here.",
     )
+    if (
+        request.headers.get("HX-Request", "").lower() == "true"
+        and request.headers.get("HX-Target", "").lower() == "database-page-content"
+    ):
+        return templates.TemplateResponse(
+            request=request,
+            name="fragments/database_tab_response.html",
+            context={
+                "database_content_template": "fragments/database_assignment_content.html",
+                "database_tab_oob": True,
+                "database_tab_target": True,
+                "active_database_tab": "needs_customer_assignment",
+                "results": view,
+                "results_url": "/database/needs-customer-assignment"
+                + (f"?page={page}" if page > 1 else ""),
+            },
+        )
     if request.headers.get("HX-Request", "").lower() == "true":
         return templates.TemplateResponse(
             request=request,
@@ -160,6 +177,7 @@ def needs_customer_assignment_list(
             "results_url": "/database/needs-customer-assignment"
             + (f"?page={page}" if page > 1 else ""),
             "active_database_tab": "needs_customer_assignment",
+            "database_tab_target": True,
         }
     )
     return templates.TemplateResponse(
@@ -435,6 +453,38 @@ def policy_list(
             "none": "",
         }
         list_notice = f"Policy {deleted} was deleted.{cleanup_messages.get(cleanup, '')}"
+    if (
+        request.headers.get("HX-Request", "").lower() == "true"
+        and request.headers.get("HX-Target", "").lower() == "database-page-content"
+    ):
+        return templates.TemplateResponse(
+            request=request,
+            name="fragments/database_tab_response.html",
+            context={
+                "database_content_template": "fragments/database_policies_content.html",
+                "database_tab_oob": True,
+                "database_tab_target": True,
+                "active_database_tab": "policies",
+                "results": view,
+                "results_url": results_url,
+                "list_notice": list_notice,
+                "status_options": (
+                    ("", "All statuses"),
+                    ("active", "Active"),
+                    ("future", "Future"),
+                    ("expired", "Expired"),
+                    ("canceled", "Canceled"),
+                    ("non_renewed", "Non-renewed"),
+                    ("replaced", "Replaced"),
+                ),
+                "sort_options": (
+                    ("updated_desc", "Recently updated"),
+                    ("policy_number_asc", "Policy number"),
+                    ("insured_name_asc", "Insured name"),
+                    ("expiration_asc", "Expiration date"),
+                ),
+            },
+        )
     if request.headers.get("HX-Request", "").lower() == "true":
         return templates.TemplateResponse(
             request=request,
@@ -450,6 +500,7 @@ def policy_list(
             "results_url": results_url,
             "list_notice": list_notice,
             "active_database_tab": "policies",
+            "database_tab_target": True,
             "status_options": (
                 ("", "All statuses"),
                 ("active", "Active"),
@@ -515,6 +566,7 @@ def policy_history(
     policy_id: int,
     request: Request,
     page: int = 1,
+    entry: int | None = None,
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
 ):
     try:
@@ -536,8 +588,22 @@ def policy_history(
             "The requested policy no longer exists.",
             error_code="policy.not_found",
         )
-    history_view = present_policy_history(result, policy_id=policy_id)
+    history_view = present_policy_history(
+        result,
+        policy_id=policy_id,
+        selected_entry_id=entry,
+    )
     if request.headers.get("HX-Request", "").lower() == "true":
+        if request.headers.get("HX-Target") == "policy-history-detail":
+            return templates.TemplateResponse(
+                request=request,
+                name="fragments/policy_history_detail.html",
+                context={
+                    "entry": history_view.selected_entry,
+                    "history": history_view,
+                    "timeline_oob": True,
+                },
+            )
         return templates.TemplateResponse(
             request=request,
             name="fragments/policy_history.html",

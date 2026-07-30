@@ -846,6 +846,7 @@ def test_save_with_edited_scalars_persists_overrides(monkeypatch, tmp_path):
         review = client.get(f"{job_path}/review")
         assert 'data-dirty-leave' in review.text
         assert 'name="insured_name"' in review.text
+        assert 'id="review-pdf-viewer" data-pdf-viewer' not in review.text
         assert 'data-pdf-jump="2"' in review.text
         assert 'data-pdf-jump-target="review-pdf-viewer"' in review.text
         assert 'title="Original Name"' in review.text
@@ -1457,6 +1458,11 @@ def test_failed_job_can_be_discarded(monkeypatch, tmp_path):
             uow.commit()
             job_uuid = str(created.snapshot.job_id)
 
+        queue_page = client.get("/policies/process")
+        assert "discard-me.pdf" in queue_page.text
+        assert f'action="/policies/process/jobs/{job_uuid}/discard"' in queue_page.text
+        assert ">Discard<" in queue_page.text
+
         page = client.get(f"/policies/process/jobs/{job_uuid}")
         assert "Discard failed extraction" in page.text
         discarded = client.post(
@@ -1466,6 +1472,9 @@ def test_failed_job_can_be_discarded(monkeypatch, tmp_path):
             follow_redirects=False,
         )
         assert discarded.status_code == 303
+
+        refreshed_queue = client.get("/policies/process")
+        assert "discard-me.pdf" not in refreshed_queue.text
 
         with UnitOfWork(runtime.engine) as uow:
             job = JobOperationsService(uow.session).get(job_uuid)

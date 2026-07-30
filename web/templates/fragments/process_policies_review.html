@@ -40,7 +40,7 @@
         {% if review.has_source_document %}<a href="{{ review.document_href }}" target="_blank" rel="noopener">Open PDF</a>{% endif %}
       </div>
       {% if review.has_source_document %}
-      <div class="pdf-preview-frame" id="review-pdf-viewer" data-pdf-viewer aria-label="Source document preview">
+      <div class="pdf-preview-frame" id="review-pdf-viewer" aria-label="Source document preview">
         <iframe src="{{ review.document_href }}" title="Uploaded policy PDF" width="100%" height="760"></iframe>
       </div>
       {% else %}

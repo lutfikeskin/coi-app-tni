@@ -25,16 +25,17 @@ class NavItem:
     href: str
     capability: Capability
     group: str = "primary"
+    icon: str = "grid"
 
 
 NAV_ITEMS = (
-    NavItem("Dashboard", "/dashboard", Capability.POLICY_READ),
-    NavItem("Process Policies", "/policies/process", Capability.POLICY_WRITE),
-    NavItem("Database", "/database", Capability.POLICY_READ),
-    NavItem("Create COI", "/coi/create", Capability.COI_COMPOSE),
-    NavItem("Bitrix Premiums", "/admin/bitrix-premiums", Capability.BITRIX_MANAGE, "admin"),
-    NavItem("Telemetry", "/admin/telemetry", Capability.TELEMETRY_READ, "admin"),
-    NavItem("Audit Log", "/admin/audit-log", Capability.AUDIT_READ, "admin"),
+    NavItem("Dashboard", "/dashboard", Capability.POLICY_READ, icon="grid"),
+    NavItem("Process Policies", "/policies/process", Capability.POLICY_WRITE, icon="document"),
+    NavItem("Database", "/database", Capability.POLICY_READ, icon="database"),
+    NavItem("Create COI", "/coi/create", Capability.COI_COMPOSE, icon="document-plus"),
+    NavItem("Bitrix Premiums", "/admin/bitrix-premiums", Capability.BITRIX_MANAGE, "admin", "sync"),
+    NavItem("Telemetry", "/admin/telemetry", Capability.TELEMETRY_READ, "admin", "pulse"),
+    NavItem("Audit Log", "/admin/audit-log", Capability.AUDIT_READ, "admin", "audit"),
 )
 
 

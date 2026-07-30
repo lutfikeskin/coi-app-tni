@@ -1,0 +1,21 @@
+<form class="policy-filters customer-filters" method="get" action="/database/customers"
+      hx-get="/database/customers" hx-target="#customer-results" hx-swap="outerHTML" hx-push-url="true"
+      hx-trigger="submit, input changed delay:350ms from:#customer-query, change from:select"
+      hx-indicator="#customer-loading" hx-disabled-elt="button[type='submit']">
+  <div class="search-field">
+    <label for="customer-query">Search by name or business identity</label>
+    <input id="customer-query" name="query" type="search" value="{{ results.query }}"
+           placeholder="Customer, account, party, or alternate name" autocomplete="off">
+  </div>
+  <div>
+    <label for="customer-filter">Customer set</label>
+    <select id="customer-filter" name="filter">
+      {% for value, label in customer_filter_options %}<option value="{{ value }}" {% if value == results.filter %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+  </div>
+  <button type="submit">Search</button>
+  <a class="clear-filters" href="/database/customers">Clear</a>
+  <span id="customer-loading" class="htmx-indicator" role="status">Refreshing customers…</span>
+</form>
+
+{% include "fragments/customer_results.html" %}

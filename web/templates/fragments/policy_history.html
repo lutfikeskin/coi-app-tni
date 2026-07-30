@@ -16,29 +16,11 @@
     </div>
   </div>
   {% if history.entries %}
-  <ol class="history-list">
-    {% for entry in history.entries %}
-    <li{% if entry.compact %} class="history-entry-compact"{% endif %}>
-      <header>
-        <div><strong>{{ entry.event_type }}</strong><span>{{ entry.source }} · {{ entry.version_label }}</span></div>
-        <time>{{ entry.timestamp }}</time>
-      </header>
-      {% if entry.compact %}
-      <p class="history-summary">{{ entry.summary }}</p>
-      {% if entry.changes %}
-      <details>
-        <summary>{{ entry.details_label }}</summary>
-        {% include "fragments/policy_history_changes.html" %}
-      </details>
-      {% endif %}
-      {% elif entry.changes %}
-      {% include "fragments/policy_history_changes.html" %}
-      {% else %}
-      <p>No field-level changes were recorded.</p>
-      {% endif %}
-    </li>
-    {% endfor %}
-  </ol>
+  <div class="history-workspace">
+    {% include "fragments/policy_history_timeline.html" with context %}
+    {% set entry = history.selected_entry or history.entries[0] %}
+    {% include "fragments/policy_history_detail.html" with context %}
+  </div>
   {% else %}
   <p class="section-empty">No policy changes have been recorded yet.</p>
   {% endif %}

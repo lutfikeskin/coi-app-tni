@@ -172,6 +172,8 @@ def test_dashboard_and_database_assignment_queue_have_full_page_and_htmx_parity(
     assert "2 policies need a confirmed servicing customer" in dashboard.text
     assert 'href="/database/needs-customer-assignment"' in dashboard.text
     assert full_page.status_code == 200
+    assert 'class="database-page"' in full_page.text
+    assert 'class="database-tabs database-page-tabs"' in full_page.text
     assert 'aria-current="page">Needs customer assignment' in full_page.text
     policies_tab = full_page.text.index('href="/database/policies"')
     customers_tab = full_page.text.index('href="/database/customers"')
@@ -417,6 +419,9 @@ def test_database_list_is_authenticated_and_server_paginated(monkeypatch, tmp_pa
 
     assert anonymous.status_code == 401
     assert first.status_code == 200
+    assert 'class="database-page"' in first.text
+    assert 'class="database-tabs database-page-tabs"' in first.text
+    assert 'class="policy-table-wrap"' in first.text
     assert "Showing <strong>1–25</strong> of <strong>30</strong> policies" in first.text
     assert "TNI-0030" in first.text
     assert "TNI-0001" not in first.text
@@ -470,6 +475,35 @@ def test_htmx_request_returns_only_matching_results_fragment(monkeypatch, tmp_pa
     assert 'hx-target="#policy-results"' in fragment.text
     assert "policy-columns" in full.text
     assert 'class="policy-sort-link' in fragment.text
+
+
+def test_database_tabs_swap_workspace_content_without_full_page(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-database-tabs.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    session = _seed(init_db(str(db_path)), count=3)
+    headers = {
+        "HX-Request": "true",
+        "HX-Target": "database-page-content",
+    }
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        customers = client.get("/database/customers", headers=headers)
+        assignment = client.get("/database/needs-customer-assignment", headers=headers)
+        reports = client.get("/database/reports", headers=headers)
+
+    for response in (customers, assignment, reports):
+        assert response.status_code == 200
+        assert "<html" not in response.text
+        assert 'id="database-tabs"' in response.text
+        assert 'hx-swap-oob="outerHTML"' in response.text
+
+    assert 'aria-current="page">Customers' in customers.text
+    assert 'id="customer-results"' in customers.text
+    assert 'aria-current="page">Needs customer assignment' in assignment.text
+    assert 'id="policy-results"' in assignment.text
+    assert 'aria-current="page">Reports' in reports.text
+    assert 'id="report-estimate"' in reports.text
 
 
 def test_policy_column_visibility_and_sort_headers_are_url_backed(monkeypatch, tmp_path):
@@ -533,9 +567,12 @@ def test_customer_directory_is_url_backed_paginated_and_htmx_addressable(monkeyp
 
     assert anonymous.status_code == 401
     assert active.status_code == 200
+    assert 'class="database-page"' in active.text
+    assert 'class="database-tabs database-page-tabs"' in active.text
     assert "Active Customer LLC" in active.text
     assert "Orphan Customer 01" not in active.text
-    assert 'href="/database/customers" aria-current="page"' in active.text
+    assert 'href="/database/customers"' in active.text
+    assert 'aria-current="page">Customers' in active.text
     assert 'href="/database/policies"' in active.text
     assert "Showing <strong>1–25</strong> of <strong>27</strong> customers" in all_customers.text
     assert "Showing <strong>26–27</strong>" in second_page.text
@@ -797,7 +834,10 @@ def test_database_reports_estimate_download_headers_and_audit(monkeypatch, tmp_p
 
     assert anonymous.status_code == 401
     assert page.status_code == 200
-    assert 'href="/database/reports" aria-current="page"' in page.text
+    assert 'class="database-page"' in page.text
+    assert 'class="database-tabs database-page-tabs"' in page.text
+    assert 'href="/database/reports"' in page.text
+    assert 'aria-current="page">Reports' in page.text
     assert "1 policies expire within 30 days" in page.text
     assert "Download CSV" in page.text and "Download Excel" in page.text
     assert estimate.status_code == 200
@@ -2082,6 +2122,14 @@ def test_policy_history_is_paginated_safe_and_htmx_addressable(monkeypatch, tmp_
                 )
             )
         uow.commit()
+        history_ids = [
+            int(row.id)
+            for row in uow.session.query(PolicyHistory)
+            .filter_by(policy_id=policy_id)
+            .order_by(PolicyHistory.timestamp.desc(), PolicyHistory.id.desc())
+            .all()
+        ]
+        selected_history_id = history_ids[1]
 
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
@@ -2091,14 +2139,31 @@ def test_policy_history_is_paginated_safe_and_htmx_addressable(monkeypatch, tmp_
             f"/database/policies/{policy_id}/history?page=2",
             headers={"HX-Request": "true"},
         )
+        selected = client.get(
+            f"/database/policies/{policy_id}/history?entry={selected_history_id}",
+        )
+        selected_fragment = client.get(
+            f"/database/policies/{policy_id}/history?entry={selected_history_id}",
+            headers={
+                "HX-Request": "true",
+                "HX-Target": "policy-history-detail",
+            },
+        )
+        invalid_selection = client.get(
+            f"/database/policies/{policy_id}/history?entry=999999999",
+        )
         missing = client.get("/database/policies/999999/history")
 
-    assert detail.status_code == history_page.status_code == fragment.status_code == 200
+    assert detail.status_code == history_page.status_code == fragment.status_code == selected.status_code == selected_fragment.status_code == 200
     assert f'href="/database/policies/{policy_id}/history"' in detail.text
     assert "View history" in detail.text
     assert '<section id="policy-history"' not in detail.text
     assert "Policy history" in history_page.text
     assert "History version 1" in history_page.text
+    assert 'class="history-timeline"' in history_page.text
+    assert 'class="history-timeline-item is-selected"' in history_page.text
+    assert 'id="policy-history-detail"' in history_page.text
+    assert "hx-target=\"#policy-history-detail\"" in history_page.text
     assert "Minimal" in history_page.text
     assert "Raw JSON" in history_page.text
     assert 'name="history-view"' in history_page.text
@@ -2113,6 +2178,15 @@ def test_policy_history_is_paginated_safe_and_htmx_addressable(monkeypatch, tmp_
     assert "History version 11" in fragment.text
     assert "<html" not in fragment.text
     assert 'hx-target="#policy-history"' in fragment.text
+    assert f"entry={selected_history_id}" in selected.text
+    assert f"aria-current=\"true\"" in selected.text
+    assert '<html' not in selected_fragment.text
+    assert '<article id="policy-history-detail"' in selected_fragment.text
+    assert 'id="policy-history-timeline"' in selected_fragment.text
+    assert 'hx-swap-oob="outerHTML"' in selected_fragment.text
+    assert "History version 2" in selected_fragment.text
+    assert 'class="history-timeline-item is-selected"' in invalid_selection.text
+    assert "History version 1" in invalid_selection.text
     assert missing.status_code == 404
     assert missing.json()["error_code"] == "policy.not_found"
 

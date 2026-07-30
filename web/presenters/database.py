@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from urllib.parse import urlencode
 
@@ -331,11 +331,13 @@ class PolicyHistoryChangeView:
 
 @dataclass(frozen=True)
 class PolicyHistoryEntryView:
+    id: int
     timestamp: str
     source: str
     event_type: str
     version_label: str
     changes: tuple[PolicyHistoryChangeView, ...]
+    selected: bool = False
     compact: bool = False
     summary: str = ""
     details_label: str = ""
@@ -344,7 +346,10 @@ class PolicyHistoryEntryView:
 
 @dataclass(frozen=True)
 class PolicyHistoryView:
+    policy_id: int
+    page: int
     entries: tuple[PolicyHistoryEntryView, ...]
+    selected_entry: PolicyHistoryEntryView | None
     total_items: int
     page_label: str
     previous_href: str | None
@@ -1119,6 +1124,7 @@ def present_policy_history(
     result: PageResult[PolicyHistoryEntry],
     *,
     policy_id: int,
+    selected_entry_id: int | None = None,
 ) -> PolicyHistoryView:
     rendered_entries: list[PolicyHistoryEntryView] = []
     for item in result.items:
@@ -1158,6 +1164,7 @@ def present_policy_history(
         has_minimal_changes = any(change.show_in_minimal for change in changes)
         rendered_entries.append(
             PolicyHistoryEntryView(
+                id=item.id,
                 timestamp=item.timestamp.strftime("%b %d, %Y · %I:%M %p"),
                 source=(
                     "Bitrix"
@@ -1171,6 +1178,7 @@ def present_policy_history(
                 ),
                 version_label=f"History version {item.policy_version}",
                 changes=changes,
+                selected=item.id == selected_entry_id,
                 compact=compact,
                 summary=(
                     "Premium data synchronized successfully."
@@ -1187,9 +1195,19 @@ def present_policy_history(
             )
         )
     entries = tuple(rendered_entries)
+    selected_entry = next((entry for entry in entries if entry.selected), None)
+    if selected_entry is None and entries:
+        selected_entry = replace(entries[0], selected=True)
+        entries = tuple(
+            selected_entry if entry.id == selected_entry.id else entry
+            for entry in entries
+        )
     base = f"/database/policies/{policy_id}/history"
     return PolicyHistoryView(
+        policy_id=policy_id,
+        page=result.page,
         entries=entries,
+        selected_entry=selected_entry,
         total_items=result.total_items,
         page_label=f"Page {result.page} of {max(1, result.total_pages)}",
         previous_href=f"{base}?page={result.page - 1}" if result.has_previous else None,

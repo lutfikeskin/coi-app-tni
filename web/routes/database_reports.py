@@ -103,6 +103,32 @@ def database_reports(
     response_headers = {"Vary": "HX-Request"}
     if request.headers.get("HX-Request", "").lower() == "true":
         target = (request.headers.get("HX-Target") or "").lower()
+        if target == "database-page-content":
+            return templates.TemplateResponse(
+                request=request,
+                name="fragments/database_tab_response.html",
+                context={
+                    "database_content_template": "fragments/database_reports_content.html",
+                    "database_tab_oob": True,
+                    "database_tab_target": True,
+                    "active_database_tab": "reports",
+                    "report": view,
+                    "customer_directory_report": customer_view,
+                    "full_policy_database_report": full_db_view,
+                    "search_results_report": search_view,
+                    "additional_interests_report": additional_interest_view,
+                    "report_error": report_error,
+                    "report_window_options": (30, 60, 90),
+                    "report_jobs_enabled": jobs_enabled,
+                    "report_job_idempotency_key": str(uuid4()),
+                    "customer_directory_job_idempotency_key": str(uuid4()),
+                    "full_policy_database_job_idempotency_key": str(uuid4()),
+                    "search_results_job_idempotency_key": str(uuid4()),
+                    "csrf_token": request.state.web_session.csrf_token,
+                },
+                status_code=status_code,
+                headers=response_headers,
+            )
         if target == "additional-interest-report-estimate":
             return templates.TemplateResponse(
                 request=request,
@@ -134,6 +160,7 @@ def database_reports(
         {
             "page_title": "Database Reports",
             "active_database_tab": "reports",
+            "database_tab_target": True,
             "report": view,
             "customer_directory_report": customer_view,
             "full_policy_database_report": full_db_view,
