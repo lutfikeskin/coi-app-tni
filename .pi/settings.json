@@ -1,0 +1,7 @@
+{
+  "subagents": {
+    "projectRootResolution": "git-root",
+    "disableBuiltins": true,
+    "defaultExtensions": []
+  }
+}
