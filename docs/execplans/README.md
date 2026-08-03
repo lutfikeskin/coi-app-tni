@@ -12,5 +12,6 @@ Living execution plans follow [`.agent/PLANS.md`](../../.agent/PLANS.md). Keep e
 | [`customer_servicing_identity_application_lifecycle.md`](customer_servicing_identity_application_lifecycle.md) | Preserve servicing-customer identity for commercial policies and accept Application documents as bound policies. |
 | [`document_identity_account_assignment.md`](document_identity_account_assignment.md) | Organize named-insured accounts and servicing customers from extracted-document facts without name-based identity claims. |
 | [`postgres_htmx_local_beta.md`](postgres_htmx_local_beta.md) | Bootstrap PostgreSQL safely, convert one authoritative legacy backup, and run the HTMX application as a local beta. |
+| [`insurance_document_intelligence_m02_provider_neutral_contracts.md`](insurance_document_intelligence_m02_provider_neutral_contracts.md) | M02 provider-neutral contracts and an unused Gemini baseline adapter. |
 
 Current architecture and policy remain in the root guides and authoritative documentation.
