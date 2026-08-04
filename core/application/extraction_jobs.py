@@ -1467,6 +1467,7 @@ class ExtractionJobExecutor:
         max_pages: int = DEFAULT_MAX_PDF_PAGES,
         process_pdf: Callable | None = None,
         artifact_ttl: timedelta = DEFAULT_RESULT_ARTIFACT_TTL,
+        document_core_mode: str = "disabled",
     ) -> None:
         self.engine = engine
         self.artifact_store = artifact_store
@@ -1481,6 +1482,7 @@ class ExtractionJobExecutor:
         self.max_pages = max_pages
         self._process_pdf = process_pdf
         self.artifact_ttl = artifact_ttl
+        self.document_core_mode = document_core_mode
 
     def execute(self, job_uuid: str) -> bool:
         with UnitOfWork(self.engine) as uow:
@@ -1701,7 +1703,10 @@ class ExtractionJobExecutor:
                 correlation_id=correlation_id,
                 session=session,
             )
-        return ExtractionService(session).process_pdf(
+        return ExtractionService(
+            session,
+            document_core_mode=self.document_core_mode,
+        ).process_pdf(
             content,
             self.api_key,
             force_refresh=force_refresh,

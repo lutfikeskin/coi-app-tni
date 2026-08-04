@@ -173,7 +173,10 @@ class AppRuntime:
         return ExtractionQualityService(session)
 
     def extraction(self, session) -> ExtractionService:
-        return ExtractionService(session)
+        return ExtractionService(
+            session,
+            document_core_mode=self.settings.document_core_mode,
+        )
 
     def portfolio(
         self,
@@ -232,6 +235,7 @@ class AppRuntime:
             self._artifact_store,
             malware_scanner=self._malware_scanner,
             api_key=self.settings.gemini_api_key,
+            document_core_mode=self.settings.document_core_mode,
         )
 
     def routed_job_executor(self) -> RoutedJobExecutor:

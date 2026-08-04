@@ -1,112 +1,125 @@
-# Prepare M04 document-core shadow execution
+# Run M04 post-baseline document-core shadow observation
 
-This living ExecPlan follows `.agent/PLANS.md` and must be maintained in accordance with that file. Its authority effect is `none`. It records M04 activation governance only; it is not an implementation authorization.
+This ExecPlan is a living document. Maintain it according to [`.agent/PLANS.md`](../../.agent/PLANS.md). M04 has a `shadow` authority effect only: Gemini remains the sole authoritative extraction baseline and rollback path. No document-core representation may affect a canonical policy save, policy revision, extraction run, extracted field, document, page, region, candidate, evidence record, or UI response.
 
 ## Purpose / Big Picture
 
-M04 is intended to provide a provider-neutral, native-PDF representation of an already stored source document for comparison with the current Gemini extraction baseline. When a separately approved implementation is complete, operators and evaluators should be able to measure that disabled or shadow-only representation without changing the policy record that users save. This activation plan makes the boundary and its gates explicit before any such execution is authorized.
+M04 adds a deliberately narrow observation after a successful Gemini extraction. With `DOCUMENT_CORE_MODE=shadow`, the application parses the same PDF once locally into the provider-neutral in-memory representation and logs only a safe aggregate page-count comparison. With the default `disabled` mode, it does not invoke document-core work or emit shadow telemetry. In both modes the caller receives the original Gemini `(data, usage_metadata, error_message)` tuple unchanged.
 
-Gemini remains the authoritative extraction pipeline and rollback path. The activation documentation edit itself adds no runtime behavior, and its authority effect remains `none`. It does not make this branch runtime-clean: commit `84d7eed` already contains unapproved M04-adjacent runtime/configuration artifacts, which remain outside this activation and do not authorize M04 implementation.
+This makes a native-PDF representation observable without authorizing it to save policy data or replace Gemini. A test can demonstrate the boundary by injecting a successful baseline and a local representation with a matching or mismatching page count, then asserting that one log-only aggregate event is emitted and the exact baseline tuple is returned.
 
 ## Progress
 
-- [x] (2026-08-04 14:36Z) Confirmed `extract/04-document-core-shadow` is based on `new-extraction-pipeline`, that this M04 plan and an M04 index row were absent, and created this governance-only ExecPlan and its index entry.
-- [x] (2026-08-04 14:36Z) Recorded the pre-plan M04-adjacent runtime/configuration artifacts in commit `84d7eed`, their verification limitation, the authority boundary, and the prerequisites for any future implementation packet.
-- [ ] M04 runtime implementation is incomplete and blocked. It requires a separately approved implementation packet and the required independent reviews before any shadow execution may be wired or exercised.
-- [ ] Future implementation, after authorization, must validate disabled behavior and a deliberately selected shadow-only comparison path without changing canonical saves.
+- [x] (2026-08-04 14:36Z) Created the M04 governance plan and index row after confirming this milestone branch descends from `new-extraction-pipeline`.
+- [x] (2026-08-04 16:52Z) Preserved pre-governance commit `84d7eed` unchanged. It supplied the provider-neutral input contracts, local processor, and strict mode parser; it was not reverted, amended, reset, rebased, or treated as a promotion.
+- [x] (2026-08-04 15:55Z) Committed the historical governance documents alone as `2ab6951` before runtime work. The historical governance state correctly recorded that `84d7eed` preceded it.
+- [x] (2026-08-04 16:00Z) Implemented the disabled-by-default post-baseline shadow runner, service/runtime/job/Streamlit mode propagation, focused tests, and user-facing documentation in the second reviewable change.
+- [x] (2026-08-04 16:00Z) Ran syntax and whitespace checks. Focused and deterministic pytest invocations are unavailable because the available `python3` interpreter has no `pytest` module.
+- [ ] Obtain independent Reviewer, Security Reviewer, Performance and Cost Analyst, and Documentation Steward review before integration. This Worker plan does not mark the milestone approved or integration-ready.
 
 ## Surprises & Discoveries
 
-- Observation: before this M04 ExecPlan and approved Planner packet, commit `84d7eed` added unapproved M04-adjacent runtime/configuration artifacts: provider-neutral contracts, an in-memory native-PDF processor, and `DOCUMENT_CORE_MODE` parsing.
-  Evidence: `git show --stat 84d7eed` reports changes to `core/document_intelligence_contracts.py`, `core/platform/config.py`, and `modules/extraction/document_core_processor.py`; `core/platform/config.py:resolve_document_core_mode` parses `DOCUMENT_CORE_MODE`; the commit subject is `Add document-core processor and contracts`.
+- Observation: commit `84d7eed` preceded M04 governance and introduced `SourceDocumentInput`, `process_document_core`, and `DOCUMENT_CORE_MODE` parsing.
+  Evidence: `git show --stat 84d7eed` names `core/document_intelligence_contracts.py`, `modules/extraction/document_core_processor.py`, and `core/platform/config.py`; the commit remains intact in history below `2ab6951`.
 
-- Observation: the claimed prior verification is not direct coverage for the contracts, configuration, or in-memory processor added by commit `84d7eed`.
-  Evidence: M03's ExecPlan records schema-focused migration and extraction-regression evidence, while its closure statement says M03 is schema-only with no writer, reader, provider, OCR, or policy-save path wired. That evidence predates and does not test the three files added by `84d7eed`.
+- Observation: the Gemini baseline returns no page count in its public tuple, although its existing `PdfProcessor` supplies the native baseline page fact internally.
+  Evidence: `modules/extraction/pipeline.py:97` calls `PdfProcessor.get_page_count()` for baseline telemetry, while `process_pdf` returns only `(data, usage_metadata, error_message)` at `modules/extraction/pipeline.py:426`.
 
-- Observation: neither the existence of commit `84d7eed` nor claimed prior verification retroactively approves runtime work.
-  Evidence: the approved scope for this activation is limited to this plan and one `docs/execplans/README.md` index row; it expressly excludes runtime implementation and authority changes.
+- Observation: the shell has no `python` or `pytest` executable, but `/opt/homebrew/bin/python3` and `/usr/local/bin/python3` exist without the `pytest` module.
+  Evidence: preflight commands `python --version` and `pytest --version` exited 127; `python3 -m pytest --version` reported `No module named pytest`.
 
 ## Decision Log
 
-- Decision: activate M04 as a blocked, documentation-only ExecPlan with authority effect `none`.
-  Rationale: a living plan is required before M04 implementation, while the approved packet explicitly permits only governance documentation at this point.
+- Decision: retain the exact historical governance wording in commit `2ab6951`, then update this living plan in the implementation commit after the parent-session approval.
+  Rationale: the first commit had to contain only the existing governance files and accurately state that `84d7eed` preceded governance; the approved forward-only packet now authorizes this bounded implementation without rewriting history or implying that `84d7eed` should be reverted.
   Date/Author: 2026-08-04 / Worker.
 
-- Decision: preserve Gemini as the sole authoritative path and describe any future document-core output as disabled or shadow-only comparison data.
-  Rationale: M03 was schema-only and the migration rules prohibit a new runtime from becoming authoritative without controlled-promotion approval.
+- Decision: use `core/application/document_core_shadow.py` as a typed, session-free runner and return `DocumentCoreShadowOutcome` rather than document-core data.
+  Rationale: this confines native parsing, comparison, and log-only aggregate telemetry outside the Gemini contract and prevents representation data from reaching callers or persistence services.
   Date/Author: 2026-08-04 / Worker.
 
-- Decision: do not modify, amend, revert, or rebase commit `84d7eed` in this activation task, and keep M04 implementation blocked despite its existing unapproved artifacts.
-  Rationale: the packet requires the pre-plan discrepancy to be recorded, not repaired or treated as authorization for its runtime/configuration artifacts.
+- Decision: compare only page counts by using the baseline's existing `modules.extraction.pdf_ops.PdfProcessor` and `len(DocumentRepresentation.pages)`.
+  Rationale: baseline field values are authoritative Gemini output and must not be inspected or compared in M04. Page counts are the only approved aggregate fact.
+  Date/Author: 2026-08-04 / Worker.
+
+- Decision: emit `core.telemetry.log_event` directly with a fixed metadata allowlist and catch telemetry errors.
+  Rationale: M04 requires log-only, non-durable observation. No `persist_event`, session, transaction, correlation ID, source identity, text, geometry, provider payload, or exception detail is passed to telemetry.
+  Date/Author: 2026-08-04 / Worker.
+
+- Decision: route the validated setting through `RuntimeSettings`, `AppRuntime.extraction`, `AppRuntime.extraction_job_executor`, and `ExtractionJobExecutor`; Streamlit reads this setting only from secrets/environment.
+  Rationale: direct construction defaults to disabled, while shared runtime construction gives Streamlit and production workers identical explicit mode injection without a browser control or session-state setting.
   Date/Author: 2026-08-04 / Worker.
 
 ## Outcomes & Retrospective
 
-The governance outcome is complete: M04 now has an indexed living ExecPlan that accurately states its blocked state and preserves baseline authority. This activation documentation edit adds no runtime behavior and neither exercises nor promotes the existing artifacts. The branch is not runtime-clean: commit `84d7eed` already contains unapproved M04-adjacent contracts, processor, and `DOCUMENT_CORE_MODE` parsing. Those artifacts are not approved M04 implementation, and M04 runtime implementation remains blocked until the packet and reviews listed below are approved.
+Implementation establishes a one-way, post-baseline observation boundary. Gemini's public call and tuple semantics remain unchanged, and a no-error baseline is the only condition that can start local processing. The local result exists only while the runner calculates aggregate page counts. The runner does not own a database session or transaction and its only output is a typed safe aggregate outcome; `ExtractionService` ignores that outcome and returns the same baseline tuple.
+
+The work intentionally does not establish accuracy metrics beyond page-count agreement, durable telemetry, OCR, retries, candidate generation, page/region persistence, UI evidence, or any authority path. Independent review and executable test results remain required before M04 may move beyond implementation.
 
 ## Context and Orientation
 
-The current baseline is the Gemini extraction pipeline. “Authoritative” means output may affect the canonical policy revision or the normal policy-save workflow. “Shadow-only” means a new path may produce a separate comparison result but cannot alter canonical policy values, policy revisions, extracted-field ownership, or saves. “Disabled” means the document-core path is not invoked at all.
+`core/extraction_service.py` is the shared entry point for callers that need the one-shot Gemini pipeline. It delegates to `modules/extraction.pipeline.process_pdf`, which owns Gemini upload, routing, caching, persistence, and the normal result tuple. “Baseline” means that existing Gemini path. “Authoritative” means a result can alter the canonical saved policy; M04 never has that authority.
 
-M03 is documented in `docs/execplans/insurance_document_intelligence_m03_document_core_schema.md`. It added only additive document-core schema and explicitly did not wire a writer, reader, provider, OCR, or policy-save path. Separately, the current branch contains commit `84d7eed`, which before this plan and approved Planner packet added unapproved M04-adjacent contracts, an in-memory processor, and `DOCUMENT_CORE_MODE` parsing. The activation edit does not alter those artifacts, approve them, or make the branch runtime-clean. They are not an approved M04 execution path, and no verification claim for earlier work is direct coverage for them.
+`core/document_intelligence_contracts.py` contains immutable provider-neutral in-memory document types. `modules/extraction/document_core_processor.py` uses local PyMuPDF parsing to build those types. `core/application/document_core_shadow.py` is the M04 boundary: it has no session argument, calls the existing local `PdfProcessor` only for the aggregate baseline-native page count, calls `process_document_core` once, then emits a safe log-only aggregate event. It catches processing and telemetry failures.
 
-The future bounded target is native PDF parsing into a provider-neutral document representation: page number and dimensions, native text, regions or blocks with normalized geometry and reading order, and text-quality indicators together with processor identity and configuration fingerprint. It must run only after explicit implementation authorization, initially disabled by default and, when deliberately enabled under approved controls, shadow-only. Its outputs must be compared with the Gemini baseline, retain no canonical-save effect, and must not cause automatic OCR, provider escalation, candidate resolution, or policy changes.
-
-This activation does not authorize shadow execution, runtime wiring, persistence, telemetry emission, UI work, schema work, promotion, canonical saves, or feature-flag changes. It does not authorize processing documents, setting `DOCUMENT_CORE_MODE` to `shadow`, provider calls, migrations, or application launch.
+`core/platform/config.py` parses only `disabled` and `shadow`. `core/platform/runtime.py` constructs `ExtractionService` and `ExtractionJobExecutor` with that setting. `core/platform/streamlit_adapter.py` accepts it only from Streamlit secrets or the process environment; no browser session state or UI control selects it. `core/application/extraction_jobs.py` passes the setting through the durable worker's existing baseline service path. That existing job flow has its own durable work, but M04 opens no additional database transaction and performs no persistence.
 
 ## Plan of Work
 
-This completed activation work creates this plan and adds one M04 link to `docs/execplans/README.md`. No code, test, migration, configuration, dependency, UI, runtime, environment, or schema file may be changed.
+The implementation adds `DocumentCoreShadowOutcome`, a frozen typed aggregate outcome. On success it holds only aggregate page counts, their `match` or `mismatch` comparison, duration, and processor identity/version/configuration fingerprint. It always marks field comparison as unavailable in telemetry. On a local processing failure it returns `failure` with only the stable `document_core_processing_failed` code and duration; it does not preserve or log the exception.
 
-Before implementation begins, a future Worker must receive a separately approved implementation packet that names the exact allowed files, behavior, tests, flags, rollback, and authority state. That packet must preserve Gemini baseline authority, leave canonical saves unchanged, and make the disabled path work without requiring document-core processing or a new provider.
+`ExtractionService.process_pdf` first invokes the unchanged baseline exactly once. Only when its exact three-item tuple has `None` in the error position and the injected mode is `shadow` does it call the runner once. The runner is separately contained at the service boundary so an injected or future runner failure cannot alter baseline behavior. `disabled` is the constructor default and does nothing beyond the pre-existing baseline invocation.
 
-Before any future document-core execution, the work must have Security Reviewer review because source documents and native PDF parsing may handle sensitive content; Performance and Cost Analyst review because parsing, routing, cache, latency, and cost boundaries must be measured; Documentation Steward review because the architecture and milestone status change; and an independent Reviewer review. If that packet adds persistence or changes persistence scope, it must also have Database Migration Specialist review and use an additive migration rather than modifying a prior migration.
+Telemetry calls only `core.telemetry.log_event` once per invoked shadow observation. Success metadata is strictly limited to `mode`, `field_comparison`, `baseline_native_page_count`, `document_core_page_count`, `page_count_comparison`, `processor_name`, `processor_version`, `configuration_fingerprint`, `provider_call_count`, `retry_count`, and `estimated_cost_usd`. Its top-level fields are only event name, status, and duration. Failure metadata is only `mode` and `failure_code`; its top-level fields remain status and duration. The runner does not pass correlation IDs. A telemetry exception is ignored.
 
 ## Concrete Steps
 
-Run these commands only from the repository root after the documentation edit:
+From `/private/tmp/coi-app-tni-m04-document-core-shadow`, inspect the two commits and changed paths:
 
-    pytest tests/test_documentation_contracts.py -v
-    git diff --check
-    git diff -- docs/execplans/README.md docs/execplans/insurance_document_intelligence_m04_document_core_shadow.md
-    git diff --no-index -- /dev/null docs/execplans/insurance_document_intelligence_m04_document_core_shadow.md || test $? -eq 1
-    git status --short
+    git log --oneline -3
+    git show --stat 2ab6951
+    git diff 2ab6951..HEAD --check
 
-Because a newly created ExecPlan is untracked, ordinary `git diff -- <path>` does not show it. The `git diff --no-index` command inspects that new plan without staging it; Git returns status `1` when it reports the expected difference, and `|| test $? -eq 1` accepts only that expected status. Do not use `git add -N`, stage files, commit, or alter the index for this activation.
+Run focused M04 coverage with the project interpreter when it has dependencies installed:
 
-Do not run document-core processing, change `DOCUMENT_CORE_MODE`, call a provider, run migrations, or launch the application for this activation. Do not run the broader deterministic suite because the approved packet limits verification to the documentation checks above.
+    python -m pytest tests/test_document_core_shadow.py tests/test_document_intelligence_contracts.py tests/test_platform_runtime.py tests/test_application_services.py tests/test_extraction_jobs.py tests/test_telemetry.py -v
 
-## Validation and Acceptance
+Then run the required deterministic suite:
 
-Acceptance for this activation is documentary and observable: `git diff --check` has no output; the ordinary scoped diff shows exactly one M04 index row; the no-index diff shows the newly untracked plan; and `git status --short` reports only those two documentation files. The plan must state that Gemini remains authoritative, that authority effect is `none`, that the activation edit adds no runtime behavior, that the branch already has unapproved `84d7eed` artifacts, and that M04 runtime implementation is incomplete and blocked. The focused documentation-contract invocation must be reported accurately rather than claimed as passed when unavailable. A passing repository-wide documentation-contract test is not currently available as acceptance evidence because pre-existing index-contract violations remain outside this activation's scope.
+    python -m pytest tests/ -v --ignore=tests/test_accuracy.py
 
-No live/provider, migration, application, shadow-execution, accuracy, latency, or cost check is valid for this activation because no execution is authorized or performed.
+Use `python3 -m py_compile` only as a syntax check when `pytest` is unavailable; it is not a substitute for executing tests. Do not run live accuracy or provider checks: they are unnecessary for this shadow-only behavior and no approved live credential/fixture invocation is part of M04.
 
-Activation validation record (2026-08-04): `pytest tests/test_documentation_contracts.py -v` was unavailable because `pytest` is not installed or on `PATH` (shell exit `127`: `pytest: command not found`). The repository-wide documentation-contract test also has pre-existing index-contract violations outside this activation; M02 records five pre-existing documentation-contract failures, including unindexed historic ExecPlans. Therefore no passing repository-wide documentation-contract result is claimed. `git diff --check` passed with no output. Documentation diff inspection confirmed one new plan and one M04 index row; the new plan must be inspected with `git diff --no-index -- /dev/null docs/execplans/insurance_document_intelligence_m04_document_core_shadow.md || test $? -eq 1` while it remains untracked. `git status --short` listed only `docs/execplans/README.md` and this new plan. The focused test remains unavailable, not passed.
+## Validation
 
-## Idempotence and Recovery
+Focused tests must prove all of the following: disabled mode makes exactly one baseline call and zero shadow calls; shadow mode preserves the exact baseline tuple while making one post-success local observation; baseline errors make no observation; local or telemetry failures do not alter the tuple; matching and mismatching page counts have no field comparison; configuration rejects values other than `disabled`/`shadow`; Streamlit ignores session state for this control; runtime and job executor propagate the setting; local processor geometry remains normalized; and success/failure telemetry has the fixed privacy allowlist.
 
-Creating the plan and index row is safe to repeat only after confirming neither already exists; duplicate rows or plans are not permitted. To roll back this activation, remove `docs/execplans/insurance_document_intelligence_m04_document_core_shadow.md` and its single M04 row from `docs/execplans/README.md`, then rerun `git diff --check` and report the focused documentation-contract command as unavailable if `pytest` remains absent. This rollback has no data, schema, feature-flag, provider, or canonical-policy effect.
+The deterministic suite is the closing gate. This change requires no migration verification because it changes no schema, ORM model, table, index, durable telemetry record, or migration. It requires no browser smoke because it adds no UI workflow or user-facing control. It requires no live/provider or accuracy test because M04 must not call a provider beyond the existing baseline and performs no extraction-authority change.
+
+Validation record (2026-08-04): `python3 -m py_compile core/application/document_core_shadow.py core/extraction_service.py core/platform/runtime.py core/platform/streamlit_adapter.py core/application/extraction_jobs.py tests/test_document_core_shadow.py` passed with no output. `git diff --check` passed with no output. The focused command and `python3 -m pytest tests/ -v --ignore=tests/test_accuracy.py` both exited `1` before collection with `/Library/Frameworks/Python.framework/Versions/3.13/bin/python3: No module named pytest`; neither test suite is claimed as passed. Live/provider and accuracy checks were intentionally skipped: M04 has no approved live provider exercise and must not promote authority.
+
+## Rollback
+
+The runner is per baseline invocation and has no durable state, retry, cache, provider, or OCR side effect. A duplicate delivery follows the existing baseline job's idempotency and retry policy; M04 adds no shadow retry. To stop all document-core activity immediately, set `DOCUMENT_CORE_MODE=disabled` (or remove it, which resolves to disabled) and restart the relevant Streamlit/worker process. The code remains deployed but makes neither a document-core invocation nor shadow telemetry. Rollback of the code change is a normal forward/revert deployment of the second implementation commit only; do not rewrite or revert `84d7eed` or the governance commit merely to disable M04.
 
 ## Artifacts and Notes
 
-Preflight evidence recorded for this activation:
+Preflight recorded this exact worktree and branch:
 
-    branch: extract/04-document-core-shadow
+    /private/tmp/coi-app-tni-m04-document-core-shadow
+    extract/04-document-core-shadow
     git merge-base --is-ancestor new-extraction-pipeline HEAD: exit 0
-    HEAD: 84d7eed41a248ce23ae59c7b8fd8f2400f2076aa
-    before edit: M04 ExecPlan absent; M04 index row absent
+    preserved pre-governance commit: 84d7eed
+    governance-only commit: 2ab6951
 
-The M03 plan's closure evidence is useful only for its schema scope. It must not be presented as passing direct tests for the contracts, configuration, or processor introduced in `84d7eed`.
+No PDF bytes, source text, SHA-256, filename, policy data, identifiers, provider payload, exception class/text, region/dimension detail, correlation ID, credentials, or customer fixture belongs in this plan, source control, or M04 telemetry.
 
 ## Interfaces and Dependencies
 
-No interface is added, modified, invoked, or approved by this activation. The M04-adjacent artifacts introduced by `84d7eed` are recorded solely as a governance discrepancy: `core/document_intelligence_contracts.py`, `core/platform/config.py`, and `modules/extraction/document_core_processor.py`. A future approved packet must independently inspect, specify, and test any interface it intends to exercise.
+`observe_document_core_shadow(file_bytes: bytes, *, process, emit) -> DocumentCoreShadowOutcome` is the narrow M04 interface. Its injected `process` and `emit` arguments make tests deterministic; production defaults are `modules.extraction.document_core_processor.process_document_core` and `core.telemetry.log_event`. It never imports or calls Gemini, OCR, a database session, `persist_event`, an ORM model, or a transaction helper.
 
-Gemini remains the dependency behind the authoritative baseline. A future native-PDF adapter must remain provider-neutral at the document-representation boundary and must not replace, bypass, or silently alter that baseline. No persistence dependency is authorized; if later required, its packet must activate the Database Migration Specialist and preserve the tenant-safe M03 schema rules.
+`ExtractionService(session, *, document_core_mode="disabled", shadow_runner=observe_document_core_shadow)` is explicitly injected with a disabled default. `RuntimeSettings.document_core_mode` accepts only `disabled` or `shadow`; `AppRuntime` passes it to both interactive extraction and the production job executor. No dependency, migration, provider model, Gemini prompt, routing rule, cache behavior, or retry policy is changed.
 
 ## Change Note
 
-2026-08-04: Created this living ExecPlan during the approved M04 governance activation. The change records the pre-plan `84d7eed` discrepancy and deliberately blocks all runtime implementation pending a separate approved packet and required reviews. Recorded the documentation-only validation result: diff checks passed; the focused `pytest` command was unavailable and is explicitly not treated as a pass.
-
-2026-08-04: Revised after final review to distinguish the activation documentation edit from the branch's existing unapproved `84d7eed` runtime/configuration artifacts, to add an unstaged no-index inspection command for the new plan, and to retain the unavailable focused test and pre-existing repository-wide documentation-contract index violations as blockers to a passing test claim. Validation for this repair found `pytest` unavailable, while `git diff --check` and `git diff --check --no-index -- /dev/null docs/execplans/insurance_document_intelligence_m04_document_core_shadow.md` produced no whitespace errors.
+2026-08-04: The governance-only commit `2ab6951` was intentionally made before this implementation work and contains only the M04 plan/index files. It records the factual pre-governance `84d7eed` chronology. This revision records the later parent-session approval, the forward-only bounded M04 implementation, its explicit telemetry allowlist, runtime propagation, test plan, verification limitation, and rollback. It does not rewrite history or imply that `84d7eed` should be reverted.

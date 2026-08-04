@@ -17,6 +17,14 @@ validate → local cache → Gemini upload/context → routing/classification
 
 Routing/extraction model selection and cache fingerprinting are owned by `core/extraction_contract.py`; do not duplicate that logic elsewhere.
 
+## Document-core shadow observation
+
+`DOCUMENT_CORE_MODE` defaults to `disabled`. In that mode `ExtractionService` calls only the existing Gemini baseline and emits no document-core telemetry. The only other accepted value is `shadow`, configured from the process environment or approved Streamlit secret; it is not a browser/session-state or user-facing control.
+
+In `shadow` mode, `ExtractionService` first receives exactly one unchanged Gemini baseline result. Only a no-error baseline result triggers one in-memory local `process_document_core` observation. That observation cannot call a provider or OCR, retry, persist, open a transaction, alter the returned `(data, usage_metadata, error_message)` tuple, create a canonical save, or expose its representation to callers.
+
+The observation compares only the existing baseline-native PDF page count with the document-core page count. Field comparison is explicitly unavailable. It emits one best-effort `core.telemetry.log_event` record with a fixed aggregate allowlist: mode, status, timing, page-count comparison, processor identity/configuration fingerprint, zero provider calls, zero retries, and zero estimated cost. A processing failure emits only `document_core_processing_failed`, mode, status, and timing. It never emits document bytes/text, hashes, filenames, geometry, IDs, policy data, provider payloads, correlation IDs, or exception details. Gemini remains the sole authoritative extraction baseline and rollback path.
+
 ## Classification
 
 Three complementary layers:

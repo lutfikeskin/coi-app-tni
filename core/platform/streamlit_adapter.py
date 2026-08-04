@@ -5,7 +5,13 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from core.platform.config import RuntimeSettings, parse_csv, _bounded_int, _truthy
+from core.platform.config import (
+    RuntimeSettings,
+    _bounded_int,
+    _truthy,
+    parse_csv,
+    resolve_document_core_mode,
+)
 
 
 def _streamlit_secret(st_module: Any, name: str, default: str = "") -> str:
@@ -54,6 +60,17 @@ def runtime_settings_from_streamlit(st_module: Any) -> RuntimeSettings:
             os.getenv("AUTO_APPROVED_DOMAINS", ""),
         )
     )
+    # This runtime control intentionally does not read browser session state.
+    # Only approved Streamlit secrets or process environment can enable shadowing.
+    document_core_mode = resolve_document_core_mode(
+        {
+            "DOCUMENT_CORE_MODE": _streamlit_secret(
+                st_module,
+                "DOCUMENT_CORE_MODE",
+                os.getenv("DOCUMENT_CORE_MODE", ""),
+            )
+        }
+    )
     return RuntimeSettings(
         gemini_api_key=gemini_key,
         gmail_token_encryption_key=gmail_token_key,
@@ -65,4 +82,5 @@ def runtime_settings_from_streamlit(st_module: Any) -> RuntimeSettings:
         or env_settings.auto_approved_domains,
         audit_retention_days=env_settings.audit_retention_days,
         event_retention_days=env_settings.event_retention_days,
+        document_core_mode=document_core_mode,
     )
