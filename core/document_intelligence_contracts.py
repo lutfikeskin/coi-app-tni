@@ -44,6 +44,21 @@ class SourceDocument:
 
 
 @dataclass(frozen=True)
+class SourceDocumentInput:
+    """Immutable supplied bytes paired with identity; validates before local parsing."""
+    source: SourceDocument
+    content: bytes
+    options: ProcessingOptions = field(default_factory=lambda: ProcessingOptions())
+
+    def __post_init__(self):
+        import hashlib
+        if not isinstance(self.content, bytes):
+            raise TypeError("source content must be bytes")
+        if hashlib.sha256(self.content).hexdigest() != self.source.sha256.lower():
+            raise ValueError("source SHA-256 does not match supplied bytes")
+
+
+@dataclass(frozen=True)
 class ProcessingOptions:
     requested_document_type: str | None = None
     requested_policy_type: str | None = None
@@ -55,14 +70,44 @@ class ProcessingOptions:
 
 
 @dataclass(frozen=True)
+class ProcessorIdentity:
+    """Versioned identity for an in-memory document processor."""
+
+    implementation_name: str
+    implementation_version: str
+    configuration_fingerprint: str
+
+
+@dataclass(frozen=True)
+class PageTextQuality:
+    """Aggregate native-text quality facts; it intentionally contains no text."""
+
+    native_character_count: int = 0
+    word_count: int = 0
+    block_count: int = 0
+    text_poor: bool = False
+
+
+@dataclass(frozen=True)
 class DocumentRegion:
     page_number: int
     kind: str
     bounds: tuple[float, float, float, float]
     text: str | None = None
+    reading_order: int = 0
 
     def __post_init__(self):
-        object.__setattr__(self, "bounds", tuple(self.bounds))
+        bounds = tuple(float(value) for value in self.bounds)
+        if len(bounds) != 4:
+            raise ValueError("region bounds must contain left, top, right, and bottom")
+        left, top, right, bottom = bounds
+        if not (0.0 <= left <= right <= 1.0 and 0.0 <= top <= bottom <= 1.0):
+            raise ValueError("region bounds must be normalized to the inclusive 0..1 range")
+        if self.page_number < 1:
+            raise ValueError("region page number must be positive")
+        if self.reading_order < 0:
+            raise ValueError("region reading order must be non-negative")
+        object.__setattr__(self, "bounds", bounds)
 
 
 @dataclass(frozen=True)
@@ -71,8 +116,12 @@ class DocumentPage:
     width: float | None = None
     height: float | None = None
     regions: tuple[DocumentRegion, ...] = ()
+    native_text: str = ""
+    text_quality: PageTextQuality = field(default_factory=PageTextQuality)
 
     def __post_init__(self):
+        if self.number < 1:
+            raise ValueError("page number must be positive")
         object.__setattr__(self, "regions", tuple(self.regions))
 
 
@@ -80,6 +129,7 @@ class DocumentPage:
 class DocumentRepresentation:
     source: SourceDocument
     pages: tuple[DocumentPage, ...] = ()
+    processor: ProcessorIdentity | None = None
     provider_metadata: Mapping[str, Any] = field(default_factory=_frozen_mapping)
 
     def __post_init__(self):
@@ -158,7 +208,7 @@ class BaselineAttempt:
 
 
 class DocumentProcessor(Protocol):
-    def process(self, source: SourceDocument, options: ProcessingOptions) -> DocumentRepresentation: ...
+    def process(self, source_input: SourceDocumentInput) -> DocumentRepresentation: ...
 
 
 class DocumentExtractor(Protocol):

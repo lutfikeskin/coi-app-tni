@@ -43,6 +43,13 @@ def _truthy(value: str | None) -> bool:
     return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
+def resolve_document_core_mode(source: Mapping[str, str]) -> str:
+    mode = (source.get("DOCUMENT_CORE_MODE") or "disabled").strip().lower()
+    if mode not in {"disabled", "shadow"}:
+        raise ValueError("DOCUMENT_CORE_MODE must be disabled or shadow")
+    return mode
+
+
 @dataclass(frozen=True)
 class RuntimeSettings:
     """Framework-neutral runtime settings for application services."""
@@ -57,6 +64,7 @@ class RuntimeSettings:
     audit_retention_days: int = DEFAULT_AUDIT_RETENTION_DAYS
     event_retention_days: int = DEFAULT_EVENT_RETENTION_DAYS
     coi_holders_path: Path | None = None
+    document_core_mode: str = "disabled"
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "RuntimeSettings":
@@ -86,6 +94,7 @@ class RuntimeSettings:
                 if source.get("COI_HOLDERS_PATH", "").strip()
                 else None
             ),
+            document_core_mode=resolve_document_core_mode(source),
         )
 
 
