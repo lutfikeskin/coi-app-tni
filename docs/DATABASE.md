@@ -48,6 +48,8 @@ The Needs customer assignment queue is intentionally scoped to policies with `Po
 
 ## Provenance and audit boundaries
 
+**Document-core metadata.** M03 adds `pipeline_component_runs`, `document_pages`, and `document_regions` as provider-neutral metadata only. Tenant and document lineage is enforced by composite `RESTRICT` foreign keys; pages/regions contain geometry and quality metadata but no text or raw provider payload. Downgrade drops only the new tables and index, retaining parent tenant uniqueness.
+
 **Audit events** (`audit_events`) are append-only, user-attributed records of critical actions—separate from operational telemetry and detailed policy diffs in `policy_history`. Metadata must never contain OAuth credentials, API keys, email bodies, complete policy payloads, policy numbers, VINs, driver license numbers, or raw edit values. Policy edits store changed field names only; detailed values remain in `policy_history`.
 
 **Extraction runs** (`extraction_runs`) record each PDF attempt: SHA-256, contract identity, token/cost/latency, outcome, and nullable document/policy links—not raw PDF bytes or model response text.

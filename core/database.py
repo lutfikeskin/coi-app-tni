@@ -1,4 +1,4 @@
-from sqlalchemy import create_engine, Column, Integer, String, Date, Boolean, ForeignKey, Float, DateTime, Text, JSON, Index, LargeBinary, CheckConstraint, UniqueConstraint, inspect, text
+from sqlalchemy import create_engine, Column, Integer, String, Date, Boolean, ForeignKey, ForeignKeyConstraint, Float, DateTime, Text, JSON, Index, LargeBinary, CheckConstraint, UniqueConstraint, inspect, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import declarative_base, relationship, sessionmaker
 import os
@@ -578,6 +578,7 @@ class PolicyTerm(Base):
 
 class Document(Base):
     __tablename__ = 'documents'
+    __table_args__ = (UniqueConstraint("tenant_id", "id", name="uq_documents_tenant_id"),)
 
     id = Column(Integer, primary_key=True)
     tenant_id = Column(Integer, nullable=False, default=1)
@@ -621,6 +622,8 @@ class ExtractionRun(Base):
     __table_args__ = (
         Index("ix_extraction_runs_document_status", "document_sha256", "status"),
         Index("ix_extraction_runs_completed_status", "completed_at", "status"),
+        UniqueConstraint("tenant_id", "id", name="uq_extraction_runs_tenant_id"),
+        UniqueConstraint("tenant_id", "document_id", "id", name="uq_extraction_runs_tenant_document_id"),
     )
 
     id = Column(Integer, primary_key=True)
@@ -656,6 +659,87 @@ class ExtractionRun(Base):
     document = relationship("Document", back_populates="extraction_runs", foreign_keys=[document_id])
     policy = relationship("Policy", back_populates="extraction_runs", foreign_keys=[policy_id])
     extracted_fields = relationship("ExtractedField", back_populates="extraction_run")
+
+
+class PipelineComponentRun(Base):
+    __tablename__ = "pipeline_component_runs"
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "document_id"], ["documents.tenant_id", "documents.id"], ondelete="RESTRICT"),
+        ForeignKeyConstraint(["tenant_id", "document_id", "extraction_run_id"], ["extraction_runs.tenant_id", "extraction_runs.document_id", "extraction_runs.id"], ondelete="RESTRICT"),
+        UniqueConstraint("tenant_id", "id", name="uq_pipeline_component_runs_tenant_id"),
+        UniqueConstraint("tenant_id", "document_id", "id", name="uq_pipeline_component_runs_tenant_document_id"),
+        CheckConstraint("attempt_number >= 1", name="ck_component_runs_attempt_positive"),
+        Index("ix_component_runs_document_type", "document_id", "component_type"),
+    )
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1)
+    document_id = Column(Integer, nullable=False)
+    extraction_run_id = Column(Integer, nullable=False)
+    component_type = Column(String, nullable=False)
+    implementation_name = Column(String, nullable=False)
+    implementation_version = Column(String, nullable=False)
+    provider_code = Column(String, nullable=True)
+    model_name = Column(String, nullable=True)
+    config_fingerprint = Column(String, nullable=True)
+    status = Column(String, nullable=False, default="started")
+    error_class = Column(String, nullable=True)
+    attempt_number = Column(Integer, nullable=False, default=1)
+    started_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    completed_at = Column(DateTime, nullable=True)
+    duration_ms = Column(Integer, nullable=True)
+    input_tokens = Column(Integer, nullable=True)
+    output_tokens = Column(Integer, nullable=True)
+    total_tokens = Column(Integer, nullable=True)
+    cost = Column(Float, nullable=True)
+
+
+class DocumentPage(Base):
+    __tablename__ = "document_pages"
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "document_id"], ["documents.tenant_id", "documents.id"], ondelete="RESTRICT"),
+        ForeignKeyConstraint(["tenant_id", "document_id", "component_run_id"], ["pipeline_component_runs.tenant_id", "pipeline_component_runs.document_id", "pipeline_component_runs.id"], ondelete="RESTRICT"),
+        UniqueConstraint("document_id", "page_number", name="uq_document_pages_document_page"),
+        UniqueConstraint("tenant_id", "id", name="uq_document_pages_tenant_id"),
+        UniqueConstraint("tenant_id", "document_id", "id", name="uq_document_pages_tenant_document_id"),
+        CheckConstraint("page_number >= 1", name="ck_document_pages_page_positive"),
+    )
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1)
+    document_id = Column(Integer, nullable=False)
+    component_run_id = Column(Integer, nullable=True)
+    page_number = Column(Integer, nullable=False)
+    width = Column(Float, nullable=True)
+    height = Column(Float, nullable=True)
+    rotation_degrees = Column(Integer, nullable=True)
+    quality_status = Column(String, nullable=True)
+    classification = Column(String, nullable=True)
+    artifact_reference = Column(String, nullable=True)
+
+
+class DocumentRegion(Base):
+    __tablename__ = "document_regions"
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "document_id", "page_id"], ["document_pages.tenant_id", "document_pages.document_id", "document_pages.id"], ondelete="RESTRICT"),
+        ForeignKeyConstraint(["tenant_id", "document_id", "component_run_id"], ["pipeline_component_runs.tenant_id", "pipeline_component_runs.document_id", "pipeline_component_runs.id"], ondelete="RESTRICT"),
+        ForeignKeyConstraint(["tenant_id", "document_id", "parent_region_id"], ["document_regions.tenant_id", "document_regions.document_id", "document_regions.id"], ondelete="RESTRICT"),
+        UniqueConstraint("tenant_id", "id", name="uq_document_regions_tenant_id"),
+        UniqueConstraint("tenant_id", "document_id", "id", name="uq_document_regions_tenant_document_id"),
+        CheckConstraint("bbox_left >= 0 AND bbox_left <= bbox_right AND bbox_right <= 1", name="ck_document_regions_horizontal_box"),
+        CheckConstraint("bbox_top >= 0 AND bbox_top <= bbox_bottom AND bbox_bottom <= 1", name="ck_document_regions_vertical_box"),
+    )
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1)
+    document_id = Column(Integer, nullable=False)
+    page_id = Column(Integer, nullable=False)
+    component_run_id = Column(Integer, nullable=False)
+    parent_region_id = Column(Integer, nullable=True)
+    region_type = Column(String, nullable=False)
+    reading_order = Column(Integer, nullable=False, default=0)
+    bbox_left = Column(Float, nullable=False)
+    bbox_top = Column(Float, nullable=False)
+    bbox_right = Column(Float, nullable=False)
+    bbox_bottom = Column(Float, nullable=False)
+    confidence = Column(Float, nullable=True)
 
 
 class PolicyTransaction(Base):
