@@ -6,6 +6,7 @@ Living execution plans follow [`.agent/PLANS.md`](../../.agent/PLANS.md). Keep e
 
 | Plan | Purpose |
 |---|---|
+| [`insurance_document_intelligence_m03_document_core_schema.md`](insurance_document_intelligence_m03_document_core_schema.md) | Add tenant-safe document-core metadata tables without runtime wiring. |
 | [`extraction_enterprise_hardening.md`](extraction_enterprise_hardening.md) | Strengthen extraction provenance, review, evaluation, and product extension boundaries. |
 | [`htmx_jinja_migration.md`](htmx_jinja_migration.md) | Migrate workflows from Streamlit to FastAPI/Jinja/HTMX one production-safe cutover at a time. |
 | [`streamlit_parity_web_workflows_2026-07.md`](streamlit_parity_web_workflows_2026-07.md) | Finish hardening and record parity/cutover evidence after the Wave 3–4 web baseline. |
