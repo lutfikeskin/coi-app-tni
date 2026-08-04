@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import sys
 from types import SimpleNamespace
 
 import pytest
 
 from core.application import document_core_shadow as shadow
+from core.logger import logger
+from core.telemetry import log_event
 from core.document_intelligence_contracts import (
     DocumentPage,
     DocumentRepresentation,
@@ -22,13 +25,18 @@ from modules.extraction.document_core_processor import (
     DocumentCoreProcessorError,
     process_document_core,
 )
+import modules.extraction.document_core_processor as document_core_processor
 
 
-def _representation(source: SourceDocument, page_count: int) -> DocumentRepresentation:
+def _representation(
+    source: SourceDocument,
+    page_count: int,
+    configuration_fingerprint: str = "test-configuration-v1",
+) -> DocumentRepresentation:
     return DocumentRepresentation(
         source=source,
         pages=tuple(DocumentPage(number=index) for index in range(1, page_count + 1)),
-        processor=ProcessorIdentity("local-test", "1.0", "test-configuration-v1"),
+        processor=ProcessorIdentity("local-test", "1.0", configuration_fingerprint),
     )
 
 
@@ -119,6 +127,32 @@ def test_shadow_runner_reports_page_count_mismatch_without_field_comparison(monk
         "retry_count",
         "estimated_cost_usd",
     }
+
+
+def test_shadow_log_event_retains_only_valid_named_configuration_fingerprint(monkeypatch):
+    monkeypatch.setattr(shadow, "PdfProcessor", _BaselinePdfFacts)
+    fingerprint = document_core_processor.CONFIGURATION_FINGERPRINT
+    emitted: list[dict] = []
+    sink_id = logger.add(lambda message: emitted.append(json.loads(str(message))), format="{message}")
+    try:
+        shadow.observe_document_core_shadow(
+            b"safe-test-pdf",
+            process=lambda source: _representation(source.source, 2, fingerprint),
+        )
+    finally:
+        logger.remove(sink_id)
+
+    event = next(payload for payload in emitted if payload.get("event") == "document_core_shadow_observed")
+    assert event["metadata"]["configuration_fingerprint"] == fingerprint
+
+    arbitrary = log_event("telemetry_redaction_probe", metadata={"unapproved_digest": fingerprint})
+    assert arbitrary["metadata"]["unapproved_digest"] == "[REDACTED]"
+
+    invalid = log_event(
+        "telemetry_redaction_probe",
+        metadata={"configuration_fingerprint": "z" * 64},
+    )
+    assert invalid["metadata"]["configuration_fingerprint"] == "[REDACTED]"
 
 
 def test_shadow_runner_contains_processing_and_telemetry_failures(monkeypatch):
@@ -287,8 +321,11 @@ def test_document_core_processor_is_local_and_normalizes_geometry(monkeypatch):
             raise AssertionError(kind)
 
     class FakeDocument:
-        def __iter__(self):
-            return iter((FakePage(),))
+        page_count = 1
+
+        def load_page(self, index):
+            assert index == 0
+            return FakePage()
 
         def close(self):
             self.closed = True
@@ -309,6 +346,98 @@ def test_document_core_processor_is_local_and_normalizes_geometry(monkeypatch):
     assert fake_document.closed is True
 
 
+def test_document_core_processor_rejects_oversize_input_before_opening_pdf(monkeypatch):
+    monkeypatch.setattr(document_core_processor, "MAX_DOCUMENT_CORE_INPUT_BYTES", 4)
+    monkeypatch.setitem(
+        sys.modules,
+        "fitz",
+        SimpleNamespace(open=lambda **_kwargs: pytest.fail("oversize input must not be opened")),
+    )
+
+    with pytest.raises(DocumentCoreProcessorError, match="configured byte limit"):
+        process_document_core(_input(b"12345"))
+
+
+def test_document_core_processor_rejects_oversize_page_count_before_loading_pages(monkeypatch):
+    class FakeDocument:
+        page_count = 2
+        closed = False
+
+        def load_page(self, _index):
+            pytest.fail("oversize document must not load pages")
+
+        def close(self):
+            self.closed = True
+
+    document = FakeDocument()
+    monkeypatch.setattr(document_core_processor, "MAX_DOCUMENT_CORE_PAGES", 1)
+    monkeypatch.setitem(sys.modules, "fitz", SimpleNamespace(open=lambda **_kwargs: document))
+
+    with pytest.raises(DocumentCoreProcessorError, match="configured page limit"):
+        process_document_core(_input())
+    assert document.closed is True
+
+
+def test_document_core_processor_rejects_text_before_word_or_region_retention(monkeypatch):
+    class FakePage:
+        rect = SimpleNamespace(width=100, height=200)
+
+        def get_text(self, kind):
+            if kind == "text":
+                return "too much"
+            pytest.fail(f"text limit must stop before {kind} extraction")
+
+    class FakeDocument:
+        page_count = 1
+        closed = False
+
+        def load_page(self, index):
+            assert index == 0
+            return FakePage()
+
+        def close(self):
+            self.closed = True
+
+    document = FakeDocument()
+    monkeypatch.setattr(document_core_processor, "MAX_DOCUMENT_CORE_NATIVE_TEXT_CHARACTERS_PER_PAGE", 4)
+    monkeypatch.setitem(sys.modules, "fitz", SimpleNamespace(open=lambda **_kwargs: document))
+
+    with pytest.raises(DocumentCoreProcessorError, match="configured native text limit"):
+        process_document_core(_input())
+    assert document.closed is True
+
+
+def test_document_core_processor_rejects_word_regions_before_constructing_regions(monkeypatch):
+    class FakePage:
+        rect = SimpleNamespace(width=100, height=200)
+
+        def get_text(self, kind):
+            if kind == "text":
+                return "safe"
+            if kind == "words":
+                return [(10, 20, 50, 80, "one"), (55, 20, 90, 80, "two")]
+            pytest.fail("word limit must stop before block extraction")
+
+    class FakeDocument:
+        page_count = 1
+        closed = False
+
+        def load_page(self, index):
+            assert index == 0
+            return FakePage()
+
+        def close(self):
+            self.closed = True
+
+    document = FakeDocument()
+    monkeypatch.setattr(document_core_processor, "MAX_DOCUMENT_CORE_WORD_REGIONS_PER_PAGE", 1)
+    monkeypatch.setitem(sys.modules, "fitz", SimpleNamespace(open=lambda **_kwargs: document))
+
+    with pytest.raises(DocumentCoreProcessorError, match="configured word region limit"):
+        process_document_core(_input())
+    assert document.closed is True
+
+
 def test_document_core_processor_contains_malformed_pdf_errors(monkeypatch):
     monkeypatch.setitem(
         sys.modules,
@@ -318,3 +447,52 @@ def test_document_core_processor_contains_malformed_pdf_errors(monkeypatch):
 
     with pytest.raises(DocumentCoreProcessorError, match="unsupported or malformed PDF"):
         process_document_core(_input())
+
+
+def test_bounded_processor_failure_is_contained_by_the_real_shadow_entry_point(monkeypatch):
+    monkeypatch.setattr(shadow, "PdfProcessor", _BaselinePdfFacts)
+    monkeypatch.setitem(
+        sys.modules,
+        "fitz",
+        SimpleNamespace(open=lambda **_kwargs: (_ for _ in ()).throw(RuntimeError("malformed PDF"))),
+    )
+    emitted: list[dict] = []
+
+    outcome = shadow.observe_document_core_shadow(
+        b"safe-test-pdf",
+        process=process_document_core,
+        emit=lambda _name, **kwargs: emitted.append(kwargs),
+    )
+
+    assert outcome.status == "failure"
+    assert outcome.failure_code == shadow.DOCUMENT_CORE_PROCESSING_FAILED
+    assert emitted[0]["metadata"] == {
+        "mode": "shadow",
+        "failure_code": shadow.DOCUMENT_CORE_PROCESSING_FAILED,
+    }
+
+
+def test_extraction_service_default_shadow_uses_bounded_processor(monkeypatch):
+    import core.extraction_service as extraction_service
+
+    class FakeDocument:
+        page_count = 2
+        closed = False
+
+        def load_page(self, _index):
+            pytest.fail("bounded processor must reject before loading pages")
+
+        def close(self):
+            self.closed = True
+
+    document = FakeDocument()
+    baseline_result = ({"baseline": True}, {}, None)
+    monkeypatch.setattr(extraction_service, "process_pdf", lambda *_args, **_kwargs: baseline_result)
+    monkeypatch.setattr(shadow, "PdfProcessor", _BaselinePdfFacts)
+    monkeypatch.setattr(document_core_processor, "MAX_DOCUMENT_CORE_PAGES", 1)
+    monkeypatch.setitem(sys.modules, "fitz", SimpleNamespace(open=lambda **_kwargs: document))
+
+    service = ExtractionService(object(), document_core_mode="shadow")
+
+    assert service.process_pdf(b"safe-test-pdf", "key") is baseline_result
+    assert document.closed is True

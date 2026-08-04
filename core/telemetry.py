@@ -42,6 +42,7 @@ EMAIL_RE = re.compile(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", re.IGNORECASE)
 PHONE_RE = re.compile(r"\b(?:\+?1[-.\s]*)?(?:\(?\d{3}\)?[-.\s]*)\d{3}[-.\s]*\d{4}\b")
 VIN_RE = re.compile(r"\b[A-HJ-NPR-Z0-9]{17}\b", re.IGNORECASE)
 API_KEY_RE = re.compile(r"\b(?:AIza[0-9A-Za-z\-_]{20,}|[A-Za-z0-9_\-]{32,})\b")
+CONFIGURATION_FINGERPRINT_RE = re.compile(r"[0-9a-f]{64}", re.IGNORECASE)
 POLICY_LIKE_RE = re.compile(
     r"\b(?=[A-Z0-9-]*\d)(?=[A-Z0-9-]*[A-Z])[A-Z0-9][A-Z0-9-]{5,}\b",
     re.IGNORECASE,
@@ -99,6 +100,11 @@ def redact_value(value: Any, key: str | None = None) -> Any:
     if k in {"message", "error", "error_message", "detail"}:
         return _redact_free_text(text)
     if k in {"file_hash", "hash", "layout_fingerprint"}:
+        return text
+    # A processor configuration fingerprint is an attributable SHA-256 digest,
+    # not source-document identity. Keep this exception exact: unknown fields
+    # with hash-shaped values still pass through the generic secret redaction.
+    if k == "configuration_fingerprint" and CONFIGURATION_FINGERPRINT_RE.fullmatch(text):
         return text
     if k in {"policy_number", "policy_no"}:
         return f"policy#{private_hash(text, length=8)}"
