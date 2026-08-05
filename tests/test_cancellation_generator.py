@@ -34,7 +34,7 @@ from modules.cancellation.generator import (
     CancellationGenerator,
     agency_code_for_carrier,
     build_cancellation_fields,
-    format_policy_type_label,
+    default_account_type_label,
     safe_cancellation_pdf_filename,
 )
 
@@ -44,14 +44,11 @@ def _field_value(fields: dict, name: str) -> str:
     return "" if value is None else str(value)
 
 
-def test_format_policy_type_label_is_pretty():
-    assert format_policy_type_label("commercial_auto") == "Commercial Auto"
-    assert format_policy_type_label("personal_auto") == "Personal Auto"
-    assert format_policy_type_label("general_liability") == "General Liability"
-    assert format_policy_type_label("motor_truck_cargo") == "Motor Truck Cargo"
-    assert format_policy_type_label("bop") == "BOP"
-    assert format_policy_type_label("unknown") == ""
-    assert format_policy_type_label(None) == ""
+def test_default_account_type_label():
+    assert default_account_type_label("commercial") == "Commercial"
+    assert default_account_type_label("Personal") == "Personal"
+    assert default_account_type_label(None) == "Commercial"
+    assert default_account_type_label("") == "Commercial"
 
 
 def test_agency_code_for_progressive_geico_and_other():
@@ -73,7 +70,7 @@ def test_build_cancellation_fields_maps_payload():
             "display_carrier_name": "Progressive",
             "policy_number": "POL-123",
             "naic_number": "24260",
-            "policy_type": "commercial_auto",
+            "policy_type": "Commercial",
             "effective_date": date(2026, 1, 15),
             "expiration_date": date(2027, 1, 15),
             "cancellation_date": date(2026, 8, 5),
@@ -86,7 +83,7 @@ def test_build_cancellation_fields_maps_payload():
     assert fields[AGENCY_CODE_FIELD] == "03FNB"
     assert fields[INSURER_NAME_FIELD] == "Progressive Southeastern Insurance Company"
     assert fields[NAIC_FIELD] == "24260"
-    assert fields[POLICY_TYPE_FIELD] == "Commercial Auto"
+    assert fields[POLICY_TYPE_FIELD] == "Commercial"
     assert fields[NAMED_INSURED_NAME_FIELD] == "ACME TRUCKING LLC"
     assert fields[NAMED_INSURED_ADDRESS_FIELD] == "100 Main St"
     assert fields[NAMED_INSURED_CITY_FIELD] == "Knoxville"
@@ -114,7 +111,7 @@ def test_generator_fills_variable_fields_and_keeps_producer_block():
             "carrier_name": "GEICO",
             "policy_number": "POL-123",
             "naic_number": "22063",
-            "policy_type": "personal_auto",
+            "policy_type": "Personal",
             "effective_date": "2026-03-01",
             "expiration_date": "2027-03-01",
             "cancellation_date": date(2026, 8, 5),
@@ -126,7 +123,7 @@ def test_generator_fills_variable_fields_and_keeps_producer_block():
     assert _field_value(fields, AGENCY_CODE_FIELD) == "G03557"
     assert _field_value(fields, INSURER_NAME_FIELD) == "GEICO"
     assert _field_value(fields, NAIC_FIELD) == "22063"
-    assert _field_value(fields, POLICY_TYPE_FIELD) == "Personal Auto"
+    assert _field_value(fields, POLICY_TYPE_FIELD) == "Personal"
     assert _field_value(fields, NAMED_INSURED_NAME_FIELD) == "ACME TRUCKING LLC"
     assert _field_value(fields, NAMED_INSURED_ADDRESS_FIELD) == "100 Main St"
     assert _field_value(fields, NAMED_INSURED_CITY_FIELD) == "Knoxville"
@@ -152,13 +149,13 @@ def test_other_carrier_leaves_agency_code_blank():
     fields = build_cancellation_fields(
         {
             "carrier_name": "Coverwell",
-            "policy_type": "commercial_package",
+            "policy_type": "Commercial",
             "cancellation_date": date(2026, 8, 5),
         }
     )
     assert fields[AGENCY_CODE_FIELD] == ""
     assert fields[INSURER_NAME_FIELD] == "Coverwell"
-    assert fields[POLICY_TYPE_FIELD] == "Commercial Package"
+    assert fields[POLICY_TYPE_FIELD] == "Commercial"
 
 
 def test_safe_cancellation_pdf_filename_strips_unsafe_characters():

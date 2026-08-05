@@ -24,6 +24,10 @@ def _cancel_date_key(policy_id: int) -> str:
     return f"nls_cancel_date_{policy_id}"
 
 
+def _removal_key(policy_id: int) -> str:
+    return f"nls_removal_{policy_id}"
+
+
 def _sync_no_loss_policy_change(policy_id: int) -> None:
     prev_id = st.session_state.get(_NLS_ACTIVE_POLICY_KEY)
     if prev_id == policy_id:
@@ -32,8 +36,8 @@ def _sync_no_loss_policy_change(policy_id: int) -> None:
         for field_name in insured_widget_keys(int(prev_id), prefix=NLS_INSURED_PREFIX).values():
             st.session_state.pop(field_name, None)
         st.session_state.pop(_cancel_date_key(int(prev_id)), None)
+        st.session_state.pop(_removal_key(int(prev_id)), None)
     st.session_state[_NLS_ACTIVE_POLICY_KEY] = policy_id
-    st.session_state[_cancel_date_key(policy_id)] = date.today()
 
 
 def _record_no_loss_download(ctx: CreateCOPageContext, policy_id: int) -> None:
@@ -70,8 +74,7 @@ def page_create_no_loss_statement(app_runtime: AppRuntime) -> None:
     _sync_no_loss_policy_change(policy.id)
     base_payload = ctx.coi_workflow.build_generation_payload(policy)
     date_key = _cancel_date_key(policy.id)
-    if date_key not in st.session_state:
-        st.session_state[date_key] = date.today()
+    removal_key = _removal_key(policy.id)
 
     form_col, preview_col = st.columns(2, gap="large")
     with form_col:
@@ -88,9 +91,15 @@ def page_create_no_loss_statement(app_runtime: AppRuntime) -> None:
             disabled=True,
             key=f"nls_policy_number_{policy.id}",
         )
-        st.date_input("Cancellation date", key=date_key)
+        removal = st.checkbox("Removal of Coverage/Vehicle", key=removal_key)
+        if removal:
+            if date_key not in st.session_state:
+                st.session_state[date_key] = date.today()
+            st.date_input("Cancellation date", key=date_key)
 
-    cancellation_date = st.session_state.get(date_key) or date.today()
+    cancellation_date = None
+    if st.session_state.get(removal_key):
+        cancellation_date = st.session_state.get(date_key) or date.today()
     payload = {
         "insured_name": insured.i_name,
         "insured_address": insured.i_addr,

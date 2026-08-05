@@ -60,6 +60,22 @@ def test_build_no_loss_fields_maps_payload_and_formats_date():
     assert fields[CANCELLATION_DATE_FIELD] == "08/05/2026"
 
 
+def test_build_no_loss_fields_leaves_cancellation_date_blank_when_missing():
+    fields = build_no_loss_fields(
+        {
+            "insured_name": "ACME TRUCKING LLC",
+            "insured_address": "100 Main St",
+            "insured_city": "Knoxville",
+            "insured_state_code": "TN",
+            "insured_zip": "37919",
+            "carrier_name": "Progressive",
+            "policy_number": "POL-123",
+            "naic_number": "24260",
+        }
+    )
+    assert fields[CANCELLATION_DATE_FIELD] == ""
+
+
 def test_generator_fills_variable_fields_and_keeps_agency_block():
     pdf = NoLossGenerator().generate(
         {

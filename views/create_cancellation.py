@@ -13,8 +13,8 @@ from core.platform.runtime import AppRuntime
 from modules.cancellation.generator import (
     CancellationGenerator,
     agency_code_for_carrier,
+    default_account_type_label,
     format_form_date,
-    format_policy_type_label,
     safe_cancellation_pdf_filename,
 )
 from views.coi.insured_ui import insured_widget_keys, render_insured_section, render_section_heading
@@ -30,6 +30,10 @@ def _cancel_date_key(policy_id: int) -> str:
     return f"cancel_date_{policy_id}"
 
 
+def _policy_type_key(policy_id: int) -> str:
+    return f"cancel_policy_type_{policy_id}"
+
+
 def _sync_cancellation_policy_change(policy_id: int) -> None:
     prev_id = st.session_state.get(_CANCEL_ACTIVE_POLICY_KEY)
     if prev_id == policy_id:
@@ -38,6 +42,7 @@ def _sync_cancellation_policy_change(policy_id: int) -> None:
         for field_name in insured_widget_keys(int(prev_id), prefix=CANCEL_INSURED_PREFIX).values():
             st.session_state.pop(field_name, None)
         st.session_state.pop(_cancel_date_key(int(prev_id)), None)
+        st.session_state.pop(_policy_type_key(int(prev_id)), None)
     st.session_state[_CANCEL_ACTIVE_POLICY_KEY] = policy_id
     st.session_state[_cancel_date_key(policy_id)] = date.today()
 
@@ -76,8 +81,12 @@ def page_create_cancellation(app_runtime: AppRuntime) -> None:
     date_key = _cancel_date_key(policy.id)
     if date_key not in st.session_state:
         st.session_state[date_key] = date.today()
+    policy_type_key = _policy_type_key(policy.id)
+    if policy_type_key not in st.session_state:
+        st.session_state[policy_type_key] = default_account_type_label(
+            getattr(policy, "account_type", None)
+        )
 
-    product_type_label = format_policy_type_label(getattr(policy, "policy_type", None))
     effective_display = format_form_date(base_payload.get("effective_date"))
     expiration_display = format_form_date(base_payload.get("expiration_date"))
 
@@ -97,12 +106,7 @@ def page_create_cancellation(app_runtime: AppRuntime) -> None:
             disabled=True,
             key=f"cancel_policy_number_{policy.id}",
         )
-        st.text_input(
-            "Product type",
-            value=product_type_label,
-            disabled=True,
-            key=f"cancel_policy_type_{policy.id}",
-        )
+        st.text_input("Policy type", key=policy_type_key)
         term_col, exp_col = st.columns(2)
         with term_col:
             st.text_input(
@@ -140,7 +144,7 @@ def page_create_cancellation(app_runtime: AppRuntime) -> None:
         "underwriter_name": base_payload.get("underwriter_name") or "",
         "policy_number": base_payload.get("policy_number") or "",
         "naic_number": insured.i_naic,
-        "policy_type": getattr(policy, "policy_type", None) or "",
+        "policy_type": st.session_state.get(policy_type_key) or "",
         "effective_date": base_payload.get("effective_date"),
         "expiration_date": base_payload.get("expiration_date"),
         "cancellation_date": cancellation_date,

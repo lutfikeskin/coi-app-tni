@@ -39,10 +39,7 @@ DISTRIBUTION_ZIP_FIELD = "F[0].P1[0].CancelNonRenew_DistributionMailingAddress_P
 DISTRIBUTION_INSURED_INDICATOR_FIELD = "F[0].P1[0].CancelNonRenew_Distribution_InsuredIndicator_A[0]"
 
 CHECKED_STATE = "/1"
-
-_POLICY_TYPE_LABELS = {
-    "bop": "BOP",
-}
+DEFAULT_POLICY_TYPE_LABEL = "Commercial"
 
 _DATE_PARSE_FORMATS = ("%Y-%m-%d", "%m/%d/%Y", "%m-%d-%Y")
 
@@ -83,14 +80,11 @@ def format_form_date(value) -> str:
     return text
 
 
-def format_policy_type_label(policy_type) -> str:
-    cleaned = _clean_text(policy_type).casefold().replace("-", "_").replace(" ", "_")
-    if not cleaned or cleaned == "unknown":
-        return ""
-    special = _POLICY_TYPE_LABELS.get(cleaned)
-    if special:
-        return special
-    return cleaned.replace("_", " ").title()
+def default_account_type_label(account_type) -> str:
+    cleaned = _clean_text(account_type)
+    if not cleaned:
+        return DEFAULT_POLICY_TYPE_LABEL
+    return cleaned.title()
 
 
 def agency_code_for_carrier(*names) -> str:
@@ -114,7 +108,7 @@ def build_cancellation_fields(payload: dict) -> dict[str, str]:
         AGENCY_CODE_FIELD: agency_code_for_carrier(*carrier_names),
         INSURER_NAME_FIELD: _clean_text(payload.get("carrier_name")),
         NAIC_FIELD: _clean_text(payload.get("naic_number")),
-        POLICY_TYPE_FIELD: format_policy_type_label(payload.get("policy_type")),
+        POLICY_TYPE_FIELD: _clean_text(payload.get("policy_type")),
         NAMED_INSURED_NAME_FIELD: _clean_text(payload.get("insured_name")),
         NAMED_INSURED_ADDRESS_FIELD: _clean_text(payload.get("insured_address")),
         NAMED_INSURED_CITY_FIELD: _clean_text(payload.get("insured_city")),
