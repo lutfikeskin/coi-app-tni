@@ -115,6 +115,7 @@ _CUSTOMER_RESOLVER_ALLOWLIST = {
 
 _GET_SESSION_ALLOWLIST = {
     ROOT / "views" / "create_coi.py",
+    ROOT / "views" / "create_no_loss_statement.py",
     ROOT / "views" / "process_policies.py",
     ROOT / "views" / "process_policies_review.py",
     ROOT / "views" / "process_policies_review_form.py",

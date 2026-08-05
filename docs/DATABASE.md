@@ -49,6 +49,8 @@ Each event stores a UUID, UTC timestamp, optional `app_users` reference, normali
 
 Audit metadata must never contain OAuth credentials, API keys, generated files, email bodies or recipients, complete policy payloads, policy numbers, VINs, driver license numbers, or raw policy edit values. Policy edits store only changed field names in audit metadata; detailed values remain in `policy_history`.
 
+Statement of No Loss downloads record `no_loss.downloaded` with category `document` and metadata `source=no_loss_pdf` only. The event references the policy id and never stores insured names, policy numbers, or PDF bytes.
+
 ## Extraction run provenance
 
 `extraction_runs` is the durable operational history for each PDF attempt. It stores the real PDF SHA-256, correlation ID, routing/extraction contract identity, step-status summary, aggregate routing-plus-extraction input/cached-input/output/total token data, cost, latency, outcome, and nullable document/policy links. It complements 90-day operational telemetry and does not contain raw PDF bytes or model response text.

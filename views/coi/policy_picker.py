@@ -52,16 +52,18 @@ def render_coi_policy_picker(
     session_state,
     *,
     mode_toggle: Callable[[], bool] | None = None,
+    search_key: str = _COI_POLICY_SEARCH_KEY,
+    empty_selection_message: str = "Search and select a policy above to create a COI.",
 ) -> CoiPolicyPickerResult | None:
     """Render search UI and resolve the active COI policy."""
     focus_policy_id = _parse_deep_link_policy_id(session_state)
 
     default_policy_id = focus_policy_id
-    if default_policy_id is None and _COI_POLICY_SEARCH_KEY not in session_state:
+    if default_policy_id is None and search_key not in session_state:
         default_policy_id = _default_focus_policy_id(service, session_state)
 
     init_policy_search_widget_state(
-        key=_COI_POLICY_SEARCH_KEY,
+        key=search_key,
         session_state=session_state,
         service=service,
         default_policy_id=default_policy_id,
@@ -76,13 +78,13 @@ def render_coi_policy_picker(
         with col_search:
             selection = render_policy_search_selectbox(
                 service,
-                key=_COI_POLICY_SEARCH_KEY,
+                key=search_key,
                 focus_policy_id=focus_policy_id,
             )
     else:
         selection = render_policy_search_selectbox(
             service,
-            key=_COI_POLICY_SEARCH_KEY,
+            key=search_key,
             focus_policy_id=focus_policy_id,
         )
     term = selection.term
@@ -117,7 +119,7 @@ def render_coi_policy_picker(
         st.info(active.error)
         return None
     if active.policy is None:
-        st.info("Search and select a policy above to create a COI.")
+        st.info(empty_selection_message)
         return None
 
     return CoiPolicyPickerResult(

@@ -184,20 +184,53 @@ button[title="Reset from policy"] [data-testid="stIconMaterial"] {
 }
 
 [data-testid="stSidebar"] div[class*="st-key-sidebar_nav_"] button[kind="primary"] {
-  background-color: #e6f4ff !important;
+  background-color: #c5e4ff !important;
   color: #005aa9 !important;
   font-weight: 600;
-  border-left: 4px solid #005aa9;
-  padding-left: 11px;
+  border: none !important;
+  box-shadow: none !important;
+  outline: none !important;
+}
+
+[data-testid="stSidebar"] div[class*="st-key-sidebar_create_documents_children"] {
+  margin: 2px 0 6px 18px;
+  padding-left: 10px;
+  border-left: 2px solid #d7e4f0;
+}
+
+[data-testid="stSidebar"] div[class*="st-key-sidebar_create_documents_children"] [data-testid="stHorizontalBlock"] {
+  gap: 0.2rem !important;
+  margin-bottom: 0 !important;
+}
+
+[data-testid="stSidebar"] div[class*="st-key-sidebar_create_documents_children"] [data-testid="stElementContainer"] {
+  margin-bottom: 0 !important;
+}
+
+[data-testid="stSidebar"] div[class*="st-key-sidebar_create_documents_children"] [data-testid="stMarkdownContainer"],
+[data-testid="stSidebar"] div[class*="st-key-sidebar_create_documents_children"] [data-testid="stMarkdownContainer"] p {
+  margin: 0 !important;
+  padding: 0 !important;
+  line-height: 28px;
+}
+
+[data-testid="stSidebar"] .tni-nav-icon-child {
+  display: inline-flex;
+  align-items: center;
+  font-size: 13px !important;
+  line-height: 28px !important;
+  height: 28px;
 }
 
 [data-testid="stSidebar"] div[class*="st-key-sidebar_nav_sub_"] {
-  margin-left: 12px;
-  padding-left: 4px;
-  border-left: 1px solid #e6edf5;
+  margin: 0;
 }
 
 [data-testid="stSidebar"] div[class*="st-key-sidebar_nav_sub_"] button {
-  font-size: 14px;
-  padding: 8px 12px 8px 10px;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 3px 10px !important;
+  min-height: 28px !important;
+  height: 28px !important;
+  border-radius: 6px;
 }

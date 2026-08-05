@@ -125,10 +125,11 @@ def _render_nav_row(
     child: bool = False,
 ) -> None:
     selected = current_page == page_id
-    icon_col, button_col = st.columns([0.14, 0.86], gap="small")
+    icon_class = "tni-nav-icon tni-nav-icon-child" if child else "tni-nav-icon"
+    icon_col, button_col = st.columns([0.11, 0.89] if child else [0.14, 0.86], gap="small")
     with icon_col:
         st.markdown(
-            f'<i class="bi bi-{icon} tni-nav-icon"></i>',
+            f'<i class="bi bi-{icon} {icon_class}"></i>',
             unsafe_allow_html=True,
         )
     with button_col:
@@ -173,13 +174,14 @@ def render_sidebar_navigation(
             st.rerun()
 
     if expanded:
-        for page_id in CREATE_DOCUMENTS_SUB_OPTIONS:
-            _render_nav_row(
-                page_id,
-                CREATE_DOCUMENTS_SUB_ICONS[page_id],
-                current_page=current_page,
-                child=True,
-            )
+        with st.container(key="sidebar_create_documents_children"):
+            for page_id in CREATE_DOCUMENTS_SUB_OPTIONS:
+                _render_nav_row(
+                    page_id,
+                    CREATE_DOCUMENTS_SUB_ICONS[page_id],
+                    current_page=current_page,
+                    child=True,
+                )
 
     if is_admin:
         for page_id, icon in ADMIN_NAV_ITEMS:

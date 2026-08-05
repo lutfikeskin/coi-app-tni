@@ -29,7 +29,6 @@ from modules.coi.constants import (
     REEFER_DED_DEFAULT,
     REEFER_LIMIT_DEFAULT,
 )
-from utils.naic_utils import resolve_naic_number
 from views.coi.bulk_ui import render_bulk_compose_column
 from views.coi.form_state import (
     COI_TYPE_OPTIONS,
@@ -47,6 +46,11 @@ from views.coi.gmail_draft_ui import (
 from views.coi.holder_ui import (
     _apply_holder_to_session,
     _render_holder_section,
+)
+from views.coi.insured_ui import (
+    insured_widget_keys as _insured_widget_keys,
+    render_insured_section as _render_insured_section,
+    render_section_heading as _render_section_heading,
 )
 from views.coi.page_context import build_create_coi_context
 from views.coi.policy_picker import render_coi_policy_picker
@@ -197,122 +201,6 @@ def _sync_policy_change(p) -> None:
         for field_name in _insured_widget_keys(prev_id).values():
             st.session_state.pop(field_name, None)
     st.session_state["coi_last_policy_id"] = p.id
-
-
-def _insured_widget_keys(policy_id: int) -> dict[str, str]:
-    return {
-        "name": f"coi_insured_name_{policy_id}",
-        "addr": f"coi_insured_addr_{policy_id}",
-        "city": f"coi_insured_city_{policy_id}",
-        "state": f"coi_insured_state_{policy_id}",
-        "zip": f"coi_insured_zip_{policy_id}",
-        "naic": f"coi_insured_naic_{policy_id}",
-        "insurer": f"coi_insured_insurer_{policy_id}",
-    }
-
-
-def _insured_default_values(p, base_p_data: dict, keys: dict[str, str]) -> dict[str, str]:
-    return {
-        keys["name"]: p.insured_name or "",
-        keys["addr"]: p.insured_address or "",
-        keys["city"]: p.insured_city or "",
-        keys["state"]: p.insured_state_code or "",
-        keys["zip"]: p.insured_zip or "",
-        keys["naic"]: resolve_naic_number(
-            explicit_naic=p.naic_number,
-            carrier_name=p.carrier_name,
-            underwriter_name=getattr(p, "underwriter_name", None),
-        )
-        or "",
-        keys["insurer"]: base_p_data.get("carrier_name") or "",
-    }
-
-
-def _ensure_insured_widgets(p, base_p_data: dict, keys: dict[str, str]) -> None:
-    for widget_key, default_value in _insured_default_values(p, base_p_data, keys).items():
-        if widget_key not in st.session_state:
-            st.session_state[widget_key] = default_value
-
-
-def _apply_insured_defaults(p, base_p_data: dict, keys: dict[str, str]) -> None:
-    for widget_key, default_value in _insured_default_values(p, base_p_data, keys).items():
-        st.session_state[widget_key] = default_value
-
-
-def _policy_reset_button(*, key: str, help_text: str = "Reset from policy") -> bool:
-    return st.button(
-        "",
-        key=key,
-        help=help_text,
-        type="tertiary",
-        icon=":material/restore:",
-        use_container_width=False,
-    )
-
-
-def _render_section_heading(
-    title: str,
-    *,
-    reset_key: str | None = None,
-    use_subheader: bool = True,
-) -> bool:
-    if not reset_key:
-        if use_subheader:
-            st.subheader(title)
-        else:
-            st.markdown(f"**{title}**")
-        return False
-
-    title_col, reset_col = st.columns([1, 0.04], gap="small", vertical_alignment="center")
-    with title_col:
-        if use_subheader:
-            st.subheader(title)
-        else:
-            st.markdown(f"**{title}**")
-    with reset_col:
-        return _policy_reset_button(key=reset_key)
-    return False
-
-
-def _read_insured_form_state(keys: dict[str, str]) -> InsuredFormState:
-    return InsuredFormState(
-        i_name=st.session_state.get(keys["name"], ""),
-        i_addr=st.session_state.get(keys["addr"], ""),
-        i_city=st.session_state.get(keys["city"], ""),
-        i_state=st.session_state.get(keys["state"], ""),
-        i_zip=st.session_state.get(keys["zip"], ""),
-        i_naic=st.session_state.get(keys["naic"], ""),
-        i_insurer_name=st.session_state.get(keys["insurer"], ""),
-    )
-
-
-def _render_insured_fields(keys: dict[str, str]) -> None:
-    ic1, ic2 = st.columns(2)
-    with ic1:
-        st.text_input("Insured Name", key=keys["name"])
-        st.text_input("Insured Address", key=keys["addr"])
-        st.text_input("Insured City", key=keys["city"])
-    with ic2:
-        st.text_input("Insured State", key=keys["state"])
-        st.text_input("Insured Zip", key=keys["zip"])
-        st.text_input("Insurer NAIC #", key=keys["naic"])
-        st.text_input(
-            "Insurer Legal Name",
-            key=keys["insurer"],
-            help="Uses underwriter/legal entity when available; carrier brand remains searchable in the database.",
-        )
-
-
-def _render_insured_section(p, base_p_data: dict) -> InsuredFormState:
-    keys = _insured_widget_keys(p.id)
-    _ensure_insured_widgets(p, base_p_data, keys)
-
-    if _render_section_heading("Insured Details", reset_key=f"reset_insured_{p.id}"):
-        _apply_insured_defaults(p, base_p_data, keys)
-        st.rerun()
-
-    _render_insured_fields(keys)
-    return _read_insured_form_state(keys)
 
 
 def _render_desc_font_control(font_key: str) -> int:
