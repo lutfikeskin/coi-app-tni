@@ -10,6 +10,8 @@ from functools import lru_cache
 import pypdf
 from pypdf.generic import NameObject, TextStringObject
 
+from modules.pdf_form import flatten_filled_pdf
+
 DEFAULT_TEMPLATE_PATH = "data/statement_of_no_loss.pdf"
 
 AGENCY_NAME_FIELD = "F[0].P1[0].Text1[0]"
@@ -145,4 +147,4 @@ class NoLossGenerator:
             pass
         output = io.BytesIO()
         writer.write(output)
-        return output.getvalue()
+        return flatten_filled_pdf(output.getvalue())

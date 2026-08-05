@@ -2,12 +2,10 @@ from __future__ import annotations
 
 import inspect
 from datetime import date
-from io import BytesIO
 
-from pypdf import PdfReader
+import fitz
 
 from modules.no_loss.generator import (
-    AGENCY_NAME_FIELD,
     CANCELLATION_DATE_FIELD,
     CARRIER_FIELD,
     NAIC_FIELD,
@@ -21,9 +19,20 @@ from modules.no_loss.generator import (
 from views.coi.policy_picker import render_coi_policy_picker
 
 
-def _field_value(fields: dict, name: str) -> str:
-    value = fields[name].get("/V")
-    return "" if value is None else str(value)
+def _pdf_text(pdf_bytes: bytes) -> str:
+    doc = fitz.open("pdf", pdf_bytes)
+    try:
+        return "\n".join(page.get_text() for page in doc)
+    finally:
+        doc.close()
+
+
+def _widget_count(pdf_bytes: bytes) -> int:
+    doc = fitz.open("pdf", pdf_bytes)
+    try:
+        return sum(1 for page in doc for _ in (page.widgets() or []))
+    finally:
+        doc.close()
 
 
 def test_layout_named_insured_puts_address_under_short_name():
@@ -90,18 +99,15 @@ def test_generator_fills_variable_fields_and_keeps_agency_block():
             "cancellation_date": date(2026, 8, 5),
         }
     )
-    fields = PdfReader(BytesIO(pdf)).get_fields()
-    assert "Marble City Insurance" in _field_value(fields, AGENCY_NAME_FIELD)
-    assert _field_value(fields, NAMED_INSURED_FIELDS[0]) == "ACME TRUCKING LLC"
-    assert "100 Main St" in _field_value(fields, NAMED_INSURED_FIELDS[1])
-    assert _field_value(fields, CARRIER_FIELD) == "Progressive Southeastern Insurance Company"
-    assert _field_value(fields, POLICY_NUMBER_FIELD) == "POL-123"
-    assert _field_value(fields, NAIC_FIELD) == "24260"
-    assert _field_value(fields, CANCELLATION_DATE_FIELD) == "08/05/2026"
-    approved_by = _field_value(fields, "F[0].P1[0].Text21[0]")
-    signed = _field_value(fields, "F[0].P1[0].Text23[0]")
-    assert approved_by in {"", "None"}
-    assert signed in {"", "None"}
+    text = _pdf_text(pdf)
+    assert "Marble City Insurance" in text
+    assert "ACME TRUCKING LLC" in text
+    assert "100 Main St" in text
+    assert "Progressive Southeastern Insurance Company" in text
+    assert "POL-123" in text
+    assert "24260" in text
+    assert "08/05/2026" in text
+    assert _widget_count(pdf) == 0
 
 
 def test_safe_no_loss_pdf_filename_strips_unsafe_characters():

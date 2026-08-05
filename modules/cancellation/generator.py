@@ -10,6 +10,8 @@ from functools import lru_cache
 import pypdf
 from pypdf.generic import NameObject, TextStringObject
 
+from modules.pdf_form import flatten_filled_pdf
+
 DEFAULT_TEMPLATE_PATH = "data/cancellation_form.pdf"
 
 FORM_DATE_FIELD = "F[0].P1[0].Form_CompletionDate_A[0]"
@@ -162,4 +164,4 @@ class CancellationGenerator:
             pass
         output = io.BytesIO()
         writer.write(output)
-        return output.getvalue()
+        return flatten_filled_pdf(output.getvalue())

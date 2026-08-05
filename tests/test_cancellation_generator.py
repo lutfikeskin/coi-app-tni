@@ -1,16 +1,14 @@
 from __future__ import annotations
 
 from datetime import date
-from io import BytesIO
 
-from pypdf import PdfReader
+import fitz
 
 from modules.cancellation.generator import (
     AGENCY_CODE_FIELD,
     CANCEL_DATE_FIELD,
     CANCEL_TIME_AM_FIELD,
     CANCEL_TIME_FIELD,
-    CANCELLATION_REQUEST_FIELD,
     DISTRIBUTION_ADDRESS_FIELD,
     DISTRIBUTION_CITY_FIELD,
     DISTRIBUTION_INSURED_INDICATOR_FIELD,
@@ -29,8 +27,6 @@ from modules.cancellation.generator import (
     POLICY_EXPIRATION_FIELD,
     POLICY_NUMBER_FIELD,
     POLICY_TYPE_FIELD,
-    PRODUCER_ADDRESS_FIELD,
-    PRODUCER_NAME_FIELD,
     CancellationGenerator,
     agency_code_for_carrier,
     build_cancellation_fields,
@@ -39,9 +35,20 @@ from modules.cancellation.generator import (
 )
 
 
-def _field_value(fields: dict, name: str) -> str:
-    value = fields[name].get("/V")
-    return "" if value is None else str(value)
+def _pdf_text(pdf_bytes: bytes) -> str:
+    doc = fitz.open("pdf", pdf_bytes)
+    try:
+        return "\n".join(page.get_text() for page in doc)
+    finally:
+        doc.close()
+
+
+def _widget_count(pdf_bytes: bytes) -> int:
+    doc = fitz.open("pdf", pdf_bytes)
+    try:
+        return sum(1 for page in doc for _ in (page.widgets() or []))
+    finally:
+        doc.close()
 
 
 def test_default_account_type_label():
@@ -117,32 +124,21 @@ def test_generator_fills_variable_fields_and_keeps_producer_block():
             "cancellation_date": date(2026, 8, 5),
         }
     )
-    fields = PdfReader(BytesIO(pdf)).get_fields()
-    assert "Marble City Insurance" in _field_value(fields, PRODUCER_NAME_FIELD)
-    assert "6700 Baum Drive" in _field_value(fields, PRODUCER_ADDRESS_FIELD)
-    assert _field_value(fields, AGENCY_CODE_FIELD) == "G03557"
-    assert _field_value(fields, INSURER_NAME_FIELD) == "GEICO"
-    assert _field_value(fields, NAIC_FIELD) == "22063"
-    assert _field_value(fields, POLICY_TYPE_FIELD) == "Personal"
-    assert _field_value(fields, NAMED_INSURED_NAME_FIELD) == "ACME TRUCKING LLC"
-    assert _field_value(fields, NAMED_INSURED_ADDRESS_FIELD) == "100 Main St"
-    assert _field_value(fields, NAMED_INSURED_CITY_FIELD) == "Knoxville"
-    assert _field_value(fields, POLICY_NUMBER_FIELD) == "POL-123"
-    assert _field_value(fields, FORM_DATE_FIELD) == "08/05/2026"
-    assert _field_value(fields, CANCEL_DATE_FIELD) == "08/05/2026"
-    assert _field_value(fields, CANCEL_TIME_FIELD) in {"", "None"}
-    assert _field_value(fields, CANCEL_TIME_AM_FIELD) in {"", "None", "/Off", "Off"}
-    assert _field_value(fields, POLICY_EFFECTIVE_FIELD) == "03/01/2026"
-    assert _field_value(fields, POLICY_EXPIRATION_FIELD) == "03/01/2027"
-    assert _field_value(fields, CANCELLATION_REQUEST_FIELD) in {"/1", "1", "/Yes"}
-    assert _field_value(fields, DISTRIBUTION_NAME_FIELD) == "ACME TRUCKING LLC"
-    assert _field_value(fields, DISTRIBUTION_ADDRESS_FIELD) == "100 Main St"
-    assert _field_value(fields, DISTRIBUTION_CITY_FIELD) == "Knoxville"
-    assert _field_value(fields, DISTRIBUTION_STATE_FIELD) == "TN"
-    assert _field_value(fields, DISTRIBUTION_ZIP_FIELD) == "37919"
-    assert _field_value(fields, DISTRIBUTION_INSURED_INDICATOR_FIELD) in {"/1", "1", "/Yes"}
-    assert _field_value(fields, "F[0].P1[0].Insurer_MailingAddress_AddressLineOne_A[0]") in {"", "None"}
-    assert _field_value(fields, "F[0].P1[0].NamedInsured_Signature_A[0]") in {"", "None"}
+    text = _pdf_text(pdf)
+    assert "Marble City Insurance" in text
+    assert "6700 Baum Drive" in text
+    assert "G03557" in text
+    assert "GEICO" in text
+    assert "22063" in text
+    assert "Personal" in text
+    assert "ACME TRUCKING LLC" in text
+    assert "100 Main St" in text
+    assert "Knoxville" in text
+    assert "POL-123" in text
+    assert "08/05/2026" in text
+    assert "03/01/2026" in text
+    assert "03/01/2027" in text
+    assert _widget_count(pdf) == 0
 
 
 def test_other_carrier_leaves_agency_code_blank():
