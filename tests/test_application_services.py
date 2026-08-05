@@ -1069,6 +1069,23 @@ def test_coi_delivery_service_records_no_loss_download_audit(mock_db_session):
     assert event.object_id == "42"
 
 
+def test_coi_delivery_service_records_cancellation_download_audit(mock_db_session):
+    actor = AuditActor(user_id=1, email="agent@example.com", role="user")
+    delivery = COIDeliveryService(mock_db_session, actor=actor)
+    delivery.record_coi_audit(
+        "cancellation.downloaded",
+        "success",
+        policy_id=42,
+        category="document",
+        metadata={"source": "cancellation_pdf"},
+    )
+    mock_db_session.commit()
+    event = mock_db_session.query(AuditEvent).one()
+    assert event.action == "cancellation.downloaded"
+    assert event.category == "document"
+    assert event.object_id == "42"
+
+
 def test_coi_delivery_service_records_gmail_draft_audit(mock_db_session):
     delivery = COIDeliveryService(mock_db_session)
     delivery.record_gmail_draft_audit(

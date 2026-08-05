@@ -1,4 +1,4 @@
-"""Shared Insured Details form used by Create COI and Statement of No Loss."""
+"""Shared Insured Details form used by Create COI, No Loss, and Cancellation."""
 
 from __future__ import annotations
 

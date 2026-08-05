@@ -49,7 +49,7 @@ Each event stores a UUID, UTC timestamp, optional `app_users` reference, normali
 
 Audit metadata must never contain OAuth credentials, API keys, generated files, email bodies or recipients, complete policy payloads, policy numbers, VINs, driver license numbers, or raw policy edit values. Policy edits store only changed field names in audit metadata; detailed values remain in `policy_history`.
 
-Statement of No Loss downloads record `no_loss.downloaded` with category `document` and metadata `source=no_loss_pdf` only. The event references the policy id and never stores insured names, policy numbers, or PDF bytes.
+Statement of No Loss downloads record `no_loss.downloaded` with category `document` and metadata `source=no_loss_pdf` only. Cancellation downloads record `cancellation.downloaded` with category `document` and metadata `source=cancellation_pdf` only. Both events reference the policy id and never store insured names, policy numbers, or PDF bytes.
 
 ## Extraction run provenance
 

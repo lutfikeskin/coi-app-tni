@@ -17,6 +17,7 @@ For agent constraints, module map, and verification steps, see [`AGENTS.md`](AGE
 - Streamlit app entrypoint: `app.py`
 - COI workflow: `views/create_coi.py`, `views/coi/` (holder, preview, bulk, Gmail UI), `views/coi/policy_picker.py`, `modules/coi/`, `data/coi_holders.json`
 - Statement of No Loss: `views/create_no_loss_statement.py`, `modules/no_loss/`, `data/statement_of_no_loss.pdf`
+- Cancellation: `views/create_cancellation.py`, `modules/cancellation/`, `data/cancellation_form.pdf`
 - Policy search UI: `core/policy_search.py`, `views/policy_search_ui.py` (shared by Database and Create COI)
 - Policy extraction: `modules/extraction/`
 - Database and services: `core/`
