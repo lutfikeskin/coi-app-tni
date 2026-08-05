@@ -481,7 +481,8 @@ def _policy_database_workspace(app_runtime):
                         edit_policy_dialog(target_pol.id, app_runtime)
                 with b2:
                     if st.button("📄 Open in Create COI", width="stretch"):
-                        st.session_state["nav_request"] = "Create COI"
+                        st.session_state["nav_request"] = "Create Documents"
+                        st.session_state["nav_sub_request"] = "COI"
                         st.session_state["coi_policy_id"] = target_pol.id
                         st.rerun()
                 st.markdown("#### Endorsements")

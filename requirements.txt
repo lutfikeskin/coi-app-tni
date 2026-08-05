@@ -9,7 +9,6 @@ pandas
 openpyxl
 pypdf
 requests
-streamlit-option-menu
 streamlit-pdf-viewer
 streamlit-aggrid
 loguru

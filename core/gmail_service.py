@@ -270,7 +270,7 @@ def create_oauth_state(
     state: str,
     email: str = "",
     purpose: str = GMAIL_OAUTH_PURPOSE,
-    redirect_after: str | None = "Create COI",
+    redirect_after: str | None = "Create Documents",
     code_verifier: str | None = None,
     ttl_minutes: int = 15,
 ) -> OAuthState:

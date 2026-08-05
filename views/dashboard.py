@@ -172,7 +172,8 @@ def page_dashboard(app_runtime):
                         if st.button("Edit Policy", type="primary", width="stretch"):
                             edit_policy_dialog(policy_map[selected_p_key].id, app_runtime)
                         if st.button("Open in Create COI", width="stretch"):
-                            st.session_state["nav_request"] = "Create COI"
+                            st.session_state["nav_request"] = "Create Documents"
+                            st.session_state["nav_sub_request"] = "COI"
                             st.session_state["coi_policy_id"] = policy_map[selected_p_key].id
                             st.rerun()
             else:

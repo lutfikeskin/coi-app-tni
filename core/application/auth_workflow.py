@@ -97,7 +97,7 @@ class AuthWorkflowService:
         gmail_config: GmailOAuthConfig,
         app_user_email: str = "",
         force_consent: bool = True,
-        redirect_after: str | None = "Create COI",
+        redirect_after: str | None = "Create Documents",
     ) -> str:
         authorization_url, generated_state, code_verifier = build_authorization_url(
             config=gmail_config,

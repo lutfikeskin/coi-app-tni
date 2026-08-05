@@ -42,7 +42,7 @@ class CreateCOIServices:
             gmail_config=self.oauth_config,
             app_user_email=app_user_email,
             force_consent=force_consent,
-            redirect_after="Create COI",
+            redirect_after="Create Documents",
         )
 
     def disconnect_gmail(self, session, *, app_user_id: int) -> bool:

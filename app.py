@@ -23,13 +23,20 @@ from core.audit import (
     AuditActor,
     current_audit_actor,
 )
-from streamlit_option_menu import option_menu
 from core.constants import DEFAULT_DAILY_BUDGET, APP_DISPLAY_TAGLINE
+from views.sidebar_navigation import (
+    DEFAULT_SIDEBAR_PAGE,
+    is_admin_sidebar_page,
+    render_sidebar_navigation,
+    sync_sidebar_navigation_state,
+)
 
 from views.dashboard import page_dashboard
 from views.process_policies import page_process_policies
 from views.database_page import page_database
 from views.create_coi import page_create_coi, render_gmail_sidebar_section
+from views.create_no_loss_statement import page_create_no_loss_statement
+from views.create_cancellation import page_create_cancellation
 from views.telemetry import page_telemetry
 from views.settings_backup import render_unified_backup_section
 from views.admin_users import render_user_approval_section
@@ -401,7 +408,12 @@ def handle_gmail_oauth_callback() -> None:
             metadata={"provider": "google", "scope": "gmail.compose"},
         )
         if authorization.redirect_after:
-            st.session_state["nav_request"] = authorization.redirect_after
+            redirect_after = authorization.redirect_after
+            if redirect_after in ("Create COI", "Create Documents"):
+                st.session_state["nav_request"] = "Create Documents"
+                st.session_state["nav_sub_request"] = "COI"
+            else:
+                st.session_state["nav_request"] = redirect_after
         _clear_query_params()
         st.rerun()
 
@@ -521,46 +533,19 @@ with st.sidebar:
             f'<p style="color: #666; font-size: 0.8rem;">{APP_DISPLAY_TAGLINE}</p></div>',
             unsafe_allow_html=True,
         )
-    
-    is_current_admin = bool(st.session_state.get("current_app_user_is_admin"))
-    MENU_OPTIONS = ["Dashboard", "Process Policies", "Database", "Create COI"]
-    MENU_ICONS = ["house-fill", "cloud-arrow-up-fill", "database-fill", "file-earmark-pdf-fill"]
-    if is_current_admin:
-        MENU_OPTIONS.extend(["Bitrix Premiums", "Telemetry", "Audit Log"])
-        MENU_ICONS.extend(["currency-dollar", "bar-chart-line-fill", "journal-text"])
-    manual_nav = None
-    if st.session_state.get("nav_request"):
-        req = st.session_state.pop("nav_request", None)
-        if req in MENU_OPTIONS:
-            manual_nav = MENU_OPTIONS.index(req)
 
-    selected = option_menu(
-        menu_title=None,
-        options=MENU_OPTIONS,
-        icons=MENU_ICONS,
-        menu_icon="cast",
-        default_index=0,
-        manual_select=manual_nav,
-        key="sidebar_nav_menu",
-        styles={
-            "container": {"padding": "0!important", "background-color": "#fff", "border-radius": "0"},
-            "icon": {"color": "#005AA9", "font-size": "18px"}, 
-            "nav-link": {
-                "font-size": "15px", 
-                "text-align": "left", 
-                "margin": "5px 0px", 
-                "padding": "10px 15px",
-                "color": "#444",
-                "font-weight": "500",
-                "border-radius": "8px"
-            },
-            "nav-link-selected": {
-                "background-color": "#E6F4FF", 
-                "color": "#005AA9",
-                "font-weight": "600",
-                "border-left": "4px solid #005AA9"
-            },
-        }
+    is_current_admin = bool(st.session_state.get("current_app_user_is_admin"))
+    sidebar_page, create_documents_expanded, sidebar_warning = sync_sidebar_navigation_state(
+        st.session_state,
+        is_admin=is_current_admin,
+    )
+    if sidebar_warning:
+        st.warning(sidebar_warning)
+
+    render_sidebar_navigation(
+        current_page=sidebar_page,
+        expanded=create_documents_expanded,
+        is_admin=is_current_admin,
     )
     
     st.spacer = st.empty()
@@ -630,17 +615,27 @@ with st.sidebar:
     else:
         st.warning("API Missing", icon="⚠️")
 
-if selected == "Dashboard":
+if sidebar_page == "Dashboard":
     page_dashboard(app_runtime)
-elif selected == "Process Policies":
+elif sidebar_page == "Process Policies":
     page_process_policies(api_key, app_runtime)
-elif selected == "Database":
+elif sidebar_page == "Database":
     page_database(app_runtime)
-elif selected == "Create COI":
+elif sidebar_page == "COI":
     page_create_coi(app_runtime)
-elif selected == "Bitrix Premiums":
-    page_bitrix_premiums(app_runtime)
-elif selected == "Telemetry":
-    page_telemetry(app_runtime)
-elif selected == "Audit Log":
-    page_audit_log(app_runtime)
+elif sidebar_page == "No Loss Statement":
+    page_create_no_loss_statement(app_runtime)
+elif sidebar_page == "Cancellation":
+    page_create_cancellation(app_runtime)
+elif is_admin_sidebar_page(sidebar_page):
+    if not st.session_state.get("current_app_user_is_admin"):
+        st.error("Admin access is required for that page.")
+    elif sidebar_page == "Bitrix Premiums":
+        page_bitrix_premiums(app_runtime)
+    elif sidebar_page == "Telemetry":
+        page_telemetry(app_runtime)
+    elif sidebar_page == "Audit Log":
+        page_audit_log(app_runtime)
+else:
+    st.warning(f"Unknown page: {sidebar_page}")
+    page_dashboard(app_runtime)
