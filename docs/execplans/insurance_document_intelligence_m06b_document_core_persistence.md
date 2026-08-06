@@ -31,7 +31,7 @@ No candidate/evidence writers (M06c), no `selected_candidate_id` use, no extract
 - [x] Docs updated (`docs/EXTRACTION.md`, ExecPlan Validation)
 - [x] Independent Tester verification (PASS — 1045 passed / 14 skipped)
 - [x] Independent Reviewer approval (ready — MEDIUM: noop disposition test gap; LOW: uncommitted WT)
-- [x] Commit + merge to `new-extraction-pipeline` (human; pending FF at commit time).
+- [x] Commit + merge to `new-extraction-pipeline` (FF-merged at `c60b7f6`, 2026-08-06).
 
 ## Surprises & Discoveries
 
