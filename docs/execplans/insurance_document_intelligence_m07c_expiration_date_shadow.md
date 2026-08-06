@@ -9,14 +9,14 @@ Mirror M07a for `policy.expiration_date`: deterministic in-memory extract/valida
 ## Progress
 
 - [x] Task packet approved (2026-08-07) — Decision Log D-M07C-1 through D-M07C-9
-- [ ] Branch `extract/07c-expiration-date-shadow` from NEP tip `e7fb31f`
-- [ ] `modules/extraction/expiration_date_candidates.py` extractor/normalizer/validator/resolver
-- [ ] `core/application/expiration_date_shadow.py` contained orchestration + allowlisted telemetry
-- [ ] `ExtractionService` third-runner hook inside existing `CANDIDATE_GENERATION_MODE=shadow` gate
-- [ ] Focused tests in `tests/test_expiration_date_shadow.py`; one multi-runner evolution in `test_effective_date_shadow.py`; docs/`EXTRACTION.md` + `.env.example` comments
-- [ ] Independent Tester verification
-- [ ] Independent Reviewer approval
-- [ ] Commit + merge decision on `new-extraction-pipeline`
+- [x] Branch `extract/07c-expiration-date-shadow` from NEP tip `e7fb31f`
+- [x] `modules/extraction/expiration_date_candidates.py` extractor/normalizer/validator/resolver
+- [x] `core/application/expiration_date_shadow.py` contained orchestration + allowlisted telemetry
+- [x] `ExtractionService` third-runner hook inside existing `CANDIDATE_GENERATION_MODE=shadow` gate
+- [x] Focused tests in `tests/test_expiration_date_shadow.py`; one multi-runner evolution in `test_effective_date_shadow.py`; docs/`EXTRACTION.md` + `.env.example` comments
+- [x] Independent Tester verification (PASS — 1115 passed / 14 skipped)
+- [x] Independent Reviewer approval (ready — LOW only: ExecPlan bookkeeping)
+- [x] Commit + merge decision on `new-extraction-pipeline` (pending FF at commit time)
 
 ## Approval record
 

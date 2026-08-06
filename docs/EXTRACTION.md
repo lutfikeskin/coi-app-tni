@@ -27,14 +27,15 @@ The observation compares only the existing baseline-native PDF page count with t
 
 The local PyMuPDF processor is deliberately bounded before it retains a representation: it accepts at most the existing upload gate's 25 MiB and 500 pages, then at most 1,000,000 native-text characters and 1,000,000 word-region-text characters per document (100,000 of each per page), 50,000 word regions (10,000 per page), and 10,000 blocks (2,000 per page). A limit or malformed-PDF failure is contained by the existing stable shadow failure event; it does not change the Gemini tuple or expose parser detail. The emitted configuration fingerprint is the processor's 64-hex SHA-256 of these processing settings, not a document hash. `core.telemetry.log_event` preserves only a syntactically valid value under the exact `configuration_fingerprint` metadata key; generic secret redaction still applies to all other hash-shaped fields and to invalid values.
 
-## Field candidate shadow skeletons (M06a / M07a)
+## Field candidate shadow skeletons (M06a / M07a / M07c)
 
 `CANDIDATE_GENERATION_MODE` and `SHADOW_FIELD_COMPARISON_MODE` each default to `disabled` and accept only `disabled` or `shadow`. They are configured from the process environment or approved Streamlit secrets (never browser session state).
 
-When `CANDIDATE_GENERATION_MODE=shadow` and the Gemini baseline returns a no-error tuple, `ExtractionService` runs two independently contained in-memory observations (each in its own try/except; either failing never suppresses the other or the baseline tuple):
+When `CANDIDATE_GENERATION_MODE=shadow` and the Gemini baseline returns a no-error tuple, `ExtractionService` runs three independently contained in-memory observations (each in its own try/except; any one failing never suppresses the others or the baseline tuple):
 
 * `policy.policy_number` (M06a) — label-anchored candidates → validation → resolution → optional field comparison; event `policy_number_shadow_observed`
 * `policy.effective_date` (M07a) — same shape for effective-date / eff-date labels and `%Y-%m-%d` / `%m/%d/%Y` value tokens; event `effective_date_shadow_observed`
+* `policy.expiration_date` (M07c) — same shape for expiration-date / exp-date labels (bare `expiration` / bare `exp` are not labels) and the same two date formats; event `expiration_date_shadow_observed`
 
 Each observation re-parses via local `process_document_core`, cannot persist, open a transaction, call a provider, alter the returned baseline tuple, or become canonical. Competing candidates are retained through resolution; evidence refs are geometry-only (`page=<n>;word=<reading_order>`).
 
@@ -52,7 +53,7 @@ Persistence runs in the same caller-owned unit of work behind a SAVEPOINT and is
 
 ## Candidate and evidence persistence at save time (M06c / M07b)
 
-`CANDIDATE_PERSISTENCE_MODE` defaults to `disabled` and accepts only `disabled` or `shadow`. Configuration comes from the process environment or approved Streamlit secrets (never browser session state). It is independent of `CANDIDATE_GENERATION_MODE` (M06a / M07a in-memory observation).
+`CANDIDATE_PERSISTENCE_MODE` defaults to `disabled` and accepts only `disabled` or `shadow`. Configuration comes from the process environment or approved Streamlit secrets (never browser session state). It is independent of `CANDIDATE_GENERATION_MODE` (M06a / M07a / M07c in-memory observation).
 
 Hard dependency: shadow candidate persistence runs only when `DOCUMENT_CORE_PERSISTENCE_MODE=shadow` and the document-core writer reports `persisted` in the same job-mediated save. Otherwise each field attempt is skipped with reason `regions_missing` and no candidate rows are written.
 
