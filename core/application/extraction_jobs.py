@@ -6,6 +6,7 @@ import copy
 import hashlib
 import json
 import os
+import time
 from datetime import datetime, timedelta
 from typing import Callable, Mapping
 from uuid import uuid4
@@ -46,6 +47,10 @@ from core.application.extraction_review import (
     normalize_policy_overrides,
     raise_collection_validation_error,
 )
+from core.application.document_core_persistence import (
+    DocumentCorePersistenceOutcome,
+    persist_document_core,
+)
 from core.customer_resolver import CustomerResolver
 from core.application.job_operations import JobIdempotencyConflictError, JobOperationsService
 from core.application.malware_scan import (
@@ -61,10 +66,21 @@ from core.application.pdf_upload import (
 )
 from core.application.policy_review import PolicyReviewService
 from core.audit import AuditActor, AuditService
-from core.database import AppUser, Artifact, ExtractionRun, Job
+from core.database import AppUser, Artifact, Document, ExtractionRun, Job
+from core.document_intelligence_contracts import (
+    DocumentRepresentation,
+    SourceDocument,
+    SourceDocumentInput,
+)
 from core.extraction_service import ExtractionService
 from core.logger import logger
 from core.platform.unit_of_work import UnitOfWork
+from core.telemetry import log_event
+from modules.extraction.document_core_processor import (
+    CONFIGURATION_FINGERPRINT,
+    DocumentCoreProcessorError,
+    process_document_core,
+)
 from modules.extraction.schemas import CLASSIFICATION_SCHEMA
 
 
@@ -96,11 +112,15 @@ class ExtractionJobService:
         artifact_store: ArtifactStore,
         *,
         actor: AuditActor | None = None,
+        document_core_persistence_mode: str = "disabled",
     ) -> None:
         self.session = session
         self.artifact_store = artifact_store
         self.actor = actor
         self.operations = JobOperationsService(session, actor=actor)
+        self.document_core_persistence_mode = (
+            document_core_persistence_mode or "disabled"
+        ).strip().lower() or "disabled"
 
     def create_process_pdf_job(
         self,
@@ -805,6 +825,11 @@ class ExtractionJobService:
         if create_name:
             reviewed["_review_create_customer_name"] = create_name
 
+        representation, prep_outcome, prep_started = self._prepare_document_core_representation(
+            job,
+            reviewed,
+        )
+
         review = PolicyReviewService(self.session, actor=self.actor)
         preview = review.preview(reviewed)
 
@@ -829,6 +854,14 @@ class ExtractionJobService:
                 idempotency_key=key,
                 policy_id=policy_id,
                 message=message or "Saved with relationship.",
+            )
+            self._maybe_persist_document_core_after_save(
+                job,
+                reviewed,
+                disposition="saved",
+                representation=representation,
+                prep_outcome=prep_outcome,
+                prep_started=prep_started,
             )
             return ReviewDispositionResult(
                 job_uuid=str(job.job_uuid),
@@ -915,6 +948,14 @@ class ExtractionJobService:
             idempotency_key=key,
             policy_id=policy_id,
             message=message,
+        )
+        self._maybe_persist_document_core_after_save(
+            job,
+            reviewed,
+            disposition=disposition,
+            representation=representation,
+            prep_outcome=prep_outcome,
+            prep_started=prep_started,
         )
         self._dispose_extraction_artifacts(job)
         return ReviewDispositionResult(
@@ -1430,6 +1471,216 @@ class ExtractionJobService:
             return int(existing) if existing is not None else None
         except (TypeError, ValueError):
             return None
+
+    def _prepare_document_core_representation(
+        self,
+        job: Job,
+        reviewed: Mapping[str, object],
+    ) -> tuple[
+        DocumentRepresentation | None,
+        DocumentCorePersistenceOutcome | None,
+        float | None,
+    ]:
+        """Fetch and re-parse source bytes before the save write path (shadow only)."""
+        if self.document_core_persistence_mode != "shadow":
+            return None, None, None
+
+        started = time.perf_counter()
+        try:
+            source = self.operations.source_artifact_for_job(job)
+            if source is None:
+                return None, DocumentCorePersistenceOutcome(
+                    status="skipped",
+                    reason_code="artifact_unavailable",
+                    duration_ms=max(0, int((time.perf_counter() - started) * 1000)),
+                ), started
+
+            expected_sha = str(reviewed.get("_source_document_sha256") or "").strip().lower()
+            artifact_sha = str(source.sha256 or "").strip().lower()
+            if not expected_sha or artifact_sha != expected_sha:
+                return None, DocumentCorePersistenceOutcome(
+                    status="skipped",
+                    reason_code="sha256_mismatch",
+                    duration_ms=max(0, int((time.perf_counter() - started) * 1000)),
+                ), started
+
+            try:
+                content = self.artifact_store.get(str(source.storage_key))
+            except Exception:
+                return None, DocumentCorePersistenceOutcome(
+                    status="skipped",
+                    reason_code="artifact_unavailable",
+                    duration_ms=max(0, int((time.perf_counter() - started) * 1000)),
+                ), started
+
+            content_sha = hashlib.sha256(content).hexdigest().lower()
+            if content_sha != expected_sha:
+                return None, DocumentCorePersistenceOutcome(
+                    status="skipped",
+                    reason_code="sha256_mismatch",
+                    duration_ms=max(0, int((time.perf_counter() - started) * 1000)),
+                ), started
+
+            representation = process_document_core(
+                SourceDocumentInput(
+                    source=SourceDocument(sha256=expected_sha),
+                    content=content,
+                )
+            )
+            return representation, None, started
+        except DocumentCoreProcessorError:
+            return None, DocumentCorePersistenceOutcome(
+                status="failed",
+                reason_code="parse_failed",
+                duration_ms=max(0, int((time.perf_counter() - started) * 1000)),
+            ), started
+        except Exception:
+            return None, DocumentCorePersistenceOutcome(
+                status="failed",
+                reason_code="parse_failed",
+                duration_ms=max(0, int((time.perf_counter() - started) * 1000)),
+            ), started
+
+    def _maybe_persist_document_core_after_save(
+        self,
+        job: Job,
+        reviewed: Mapping[str, object],
+        *,
+        disposition: str,
+        representation: DocumentRepresentation | None,
+        prep_outcome: DocumentCorePersistenceOutcome | None,
+        prep_started: float | None,
+    ) -> None:
+        """Persist document-core rows after a successful save; never raise to callers."""
+        if self.document_core_persistence_mode != "shadow":
+            return
+        try:
+            outcome = self._document_core_persistence_outcome_after_save(
+                reviewed,
+                disposition=disposition,
+                representation=representation,
+                prep_outcome=prep_outcome,
+                prep_started=prep_started,
+            )
+            self._emit_document_core_persistence_telemetry(outcome, representation)
+        except Exception:
+            logger.debug(
+                "document_core_persistence containment swallowed an unexpected error",
+                exc_info=True,
+            )
+
+    def _document_core_persistence_outcome_after_save(
+        self,
+        reviewed: Mapping[str, object],
+        *,
+        disposition: str,
+        representation: DocumentRepresentation | None,
+        prep_outcome: DocumentCorePersistenceOutcome | None,
+        prep_started: float | None,
+    ) -> DocumentCorePersistenceOutcome:
+        started = prep_started if prep_started is not None else time.perf_counter()
+        if prep_outcome is not None:
+            return DocumentCorePersistenceOutcome(
+                status=prep_outcome.status,
+                reason_code=prep_outcome.reason_code,
+                page_count=prep_outcome.page_count,
+                region_count=prep_outcome.region_count,
+                duration_ms=max(
+                    0,
+                    int((time.perf_counter() - started) * 1000),
+                ),
+            )
+        if disposition != "saved":
+            return DocumentCorePersistenceOutcome(
+                status="skipped",
+                reason_code="disposition_not_saved",
+                duration_ms=max(0, int((time.perf_counter() - started) * 1000)),
+            )
+        if representation is None:
+            return DocumentCorePersistenceOutcome(
+                status="failed",
+                reason_code="parse_failed",
+                duration_ms=max(0, int((time.perf_counter() - started) * 1000)),
+            )
+
+        run_id_raw = reviewed.get("_extraction_run_id")
+        try:
+            run_id = int(run_id_raw) if run_id_raw is not None else None
+        except (TypeError, ValueError):
+            run_id = None
+        if run_id is None:
+            return DocumentCorePersistenceOutcome(
+                status="skipped",
+                reason_code="run_not_linked",
+                duration_ms=max(0, int((time.perf_counter() - started) * 1000)),
+            )
+
+        self.session.flush()
+        run = self.session.get(ExtractionRun, run_id)
+        if run is None or run.document_id is None:
+            return DocumentCorePersistenceOutcome(
+                status="skipped",
+                reason_code="run_not_linked",
+                duration_ms=max(0, int((time.perf_counter() - started) * 1000)),
+            )
+        document = self.session.get(Document, int(run.document_id))
+        if document is None:
+            return DocumentCorePersistenceOutcome(
+                status="skipped",
+                reason_code="run_not_linked",
+                duration_ms=max(0, int((time.perf_counter() - started) * 1000)),
+            )
+
+        write_outcome = persist_document_core(
+            self.session,
+            document=document,
+            extraction_run_id=run_id,
+            representation=representation,
+        )
+        return DocumentCorePersistenceOutcome(
+            status=write_outcome.status,
+            reason_code=write_outcome.reason_code,
+            page_count=write_outcome.page_count,
+            region_count=write_outcome.region_count,
+            duration_ms=max(0, int((time.perf_counter() - started) * 1000)),
+        )
+
+    @staticmethod
+    def _emit_document_core_persistence_telemetry(
+        outcome: DocumentCorePersistenceOutcome,
+        representation: DocumentRepresentation | None,
+    ) -> None:
+        processor = representation.processor if representation is not None else None
+        metadata = {
+            "stage": "document_core_persistence",
+            "mode": "shadow",
+            "reason_code": outcome.reason_code,
+            "page_count": int(outcome.page_count),
+            "region_count": int(outcome.region_count),
+            "implementation_name": (
+                processor.implementation_name if processor is not None else "pymupdf"
+            ),
+            "implementation_version": (
+                processor.implementation_version if processor is not None else None
+            ),
+            "configuration_fingerprint": (
+                processor.configuration_fingerprint
+                if processor is not None
+                else CONFIGURATION_FINGERPRINT
+            ),
+            "provider_call_count": 0,
+            "retry_count": 0,
+            "estimated_cost_usd": 0.0,
+        }
+        try:
+            log_event(
+                "document_core_persistence_observed",
+                status=outcome.status,
+                duration_ms=outcome.duration_ms,
+                metadata=metadata,
+            )
+        except Exception:
+            pass
 
     def _stamp_review_disposition(
         self,

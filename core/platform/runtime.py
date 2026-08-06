@@ -220,7 +220,12 @@ class AppRuntime:
         session,
         actor: AuditActor | None = None,
     ) -> ExtractionJobService:
-        return ExtractionJobService(session, self._artifact_store, actor=actor)
+        return ExtractionJobService(
+            session,
+            self._artifact_store,
+            actor=actor,
+            document_core_persistence_mode=self.settings.document_core_persistence_mode,
+        )
 
     def artifact_store(self) -> ArtifactStore:
         return self._artifact_store

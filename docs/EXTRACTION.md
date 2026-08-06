@@ -37,6 +37,14 @@ When `CANDIDATE_GENERATION_MODE=shadow` and the Gemini baseline returns a no-err
 
 Exactly one best-effort `policy_number_shadow_observed` event is emitted per shadowed run with a fixed metadata allowlist (counts, statuses, reason codes, extractor/processor identities, configuration fingerprint, zero provider/token/cost). It never emits policy numbers, matched text, normalized values, baseline values, snippets, document bytes, or exception detail. Gemini remains the sole authoritative extraction baseline and rollback path.
 
+## Document-core persistence at save time (M06b)
+
+`DOCUMENT_CORE_PERSISTENCE_MODE` defaults to `disabled` and accepts only `disabled` or `shadow`. It is independent of `DOCUMENT_CORE_MODE`: processing observation and persistence are separately controllable. Configuration comes from the process environment or approved Streamlit secrets (never browser session state).
+
+When mode is `shadow`, a successful job-mediated save (`ExtractionJobService.save_review_for_job` with disposition `saved`) re-parses the retained source artifact after SHA-256 verification against `_source_document_sha256`, then writes one `pipeline_component_runs` row (`component_type=document_processor`), one `document_pages` row per page, and geometry-only `document_regions` (reading order and normalized bounding boxes). Native text, region text, page images, and `artifact_reference` are never persisted. The rewrite is idempotent per document (regions → pages → document-processor component runs, then insert).
+
+Persistence runs in the same caller-owned unit of work behind a SAVEPOINT and is fully contained: missing/expired artifacts, SHA mismatches, parse failures, and non-`saved` dispositions leave the save disposition, message, and policy data unchanged and emit reason-coded `document_core_persistence_observed` telemetry without document text, filenames, or PII. Disabled mode performs no artifact read, no parse, no row writes, and no telemetry. Document identity remains save-time (ADR-0001). The Streamlit direct-save path is intentionally uncovered (no durable source bytes). Gemini remains the sole authoritative extraction baseline; these rows are observational until a later promotion decision.
+
 ## Classification
 
 Three complementary layers:
