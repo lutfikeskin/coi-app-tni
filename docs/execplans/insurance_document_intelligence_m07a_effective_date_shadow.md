@@ -16,7 +16,7 @@ Mirror M06a for `policy.effective_date`: deterministic in-memory extract/validat
 - [x] Focused tests in `tests/test_effective_date_shadow.py`; docs/`EXTRACTION.md` + `.env.example` comments
 - [x] Independent Tester verification (PASS — 1079 passed / 14 skipped)
 - [x] Independent Reviewer approval (ready — LOW only)
-- [x] Commit + merge decision on `new-extraction-pipeline` (pending FF at commit time)
+- [x] Commit + merge decision on `new-extraction-pipeline` (FF-merged at `ad56cf4`, 2026-08-07)
 
 ## Approval record
 
