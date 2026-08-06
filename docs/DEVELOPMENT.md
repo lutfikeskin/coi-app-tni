@@ -83,6 +83,35 @@ $env:APP_PASSWORD = "<local-development-password>"
 
 When relevant, click through upload/review, COI creation, database views, telemetry/audit, and backup export/import. Set `GEMINI_API_KEY` only when exercising live extraction.
 
+## Gold fixture labeling (local)
+
+Use the local gold labeler to draft **human-reviewed** accuracy goldens from the current Gemini baseline (not the new shadow runtime). Full workflow: [`tools/gold_labeler/README.md`](../tools/gold_labeler/README.md).
+
+```bash
+set -a && source .env && set +a   # needs GEMINI_API_KEY
+.venv/bin/python -m uvicorn tools.gold_labeler.app:app --host 127.0.0.1 --port 8099
+```
+
+Open http://127.0.0.1:8099
+
+### What it produces (gitignored under `artifacts/gold_labeling/`)
+
+| Artifact | Meaning |
+|----------|---------|
+| `draft.json` | Immutable Gemini extract |
+| `golden.json` | Human-reviewed accuracy golden (Save) |
+| `edit_diff.json` | Paths that differ from the extract baseline |
+| `exports/<doc_id>.*` | PDF + reviewed JSON (+ draft/diff copies) ready to sanitize into `tests/data/` |
+
+### Verification while labeling
+
+1. Review all policy scalars, coverages/vehicles/drivers tables, and other sections beside the source PDF.
+2. Use **Preview generated COI PDF** to sanity-check limits/flags against an ACORD fill (verification aid only — not a certificate).
+3. Prefer clear document types: **Certificate of Insurance (COI)** vs **Memorandum of Insurance** (not interchangeable; memos share a summary pipeline key historically named `coi_summary`).
+4. After Save, inspect `edit_diff.json` to see which fields needed human correction (useful for evaluation focus).
+
+Promote into the suite only after sanitizing PII and adding a row to `tests/accuracy_manifest.json`. Unit coverage for the tool helpers: `pytest tests/test_gold_labeler_golden.py tests/test_gold_labeler_store.py -v`.
+
 ## FastAPI and HTMX runtime smoke
 
 Follow [`OPERATIONS.md`](OPERATIONS.md) for required environment variables and optional PostgreSQL/Redis services. A local app process can be started with:

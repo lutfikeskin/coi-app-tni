@@ -15,13 +15,18 @@ DOCUMENT_TYPES = {
         "display": "Certificate of Insurance (COI)",
         "extractable": True,
         "extraction_goal": "coi_summary",
-        "description": "ACORD 25 or similar certificate, summary only"
+        "description": "ACORD 25 or similar certificate of insurance (not a memorandum)"
     },
     "memorandum": {
         "display": "Memorandum of Insurance",
         "extractable": True,
+        # Shares the summary extraction/save pipeline with COIs today, but remains a
+        # distinct document type (closer to declarations, typically without premium).
         "extraction_goal": "coi_summary",
-        "description": "Similar to COI, issued by some carriers directly"
+        "description": (
+            "Memorandum of insurance — not a COI. Closer to a declarations summary "
+            "(often without premium). Distinct from certificate_of_insurance."
+        ),
     },
     "quote": {
         "display": "Quote / Proposal",
@@ -51,7 +56,18 @@ DOCUMENT_TYPES = {
 
 EXTRACTION_GOAL_GROUPS = {
     "full_policy": ["declarations_page", "renewal_declarations", "application", "unknown"],
+    # Pipeline goal name is historical; document_type still distinguishes COI vs memorandum.
     "coi_summary": ["certificate_of_insurance", "memorandum"],
     "endorsement_summary": ["endorsement"],
     "skip": ["quote"]
 }
+
+
+def document_type_display(document_type: str | None) -> str:
+    """Human-facing label for a taxonomy document type code."""
+    meta = DOCUMENT_TYPES.get(str(document_type or "").strip())
+    if isinstance(meta, dict) and meta.get("display"):
+        return str(meta["display"])
+    if document_type:
+        return str(document_type)
+    return "Unknown"

@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{{ doc.original_filename }}</title>
+  {% if in_flight %}
+  <meta http-equiv="refresh" content="2" />
+  {% endif %}
+  <style>
+    :root { color-scheme: light; font-family: ui-sans-serif, system-ui, sans-serif; }
+    body { margin: 0; color: #1a1a1a; }
+    header { padding: 0.75rem 1rem; border-bottom: 1px solid #ddd; display: flex; gap: 1rem; flex-wrap: wrap; align-items: baseline; }
+    header a { color: #0b57d0; }
+    .flash { background: #e8f5e9; border-bottom: 1px solid #a5d6a7; padding: 0.5rem 1rem; }
+    .flash.bad { background: #fdecea; border-color: #f5c2c0; }
+    .layout { display: grid; grid-template-columns: 1fr 1fr; min-height: calc(100vh - 4rem); }
+    @media (max-width: 960px) { .layout { grid-template-columns: 1fr; } }
+    .pane { padding: 1rem; }
+    .pane.pdf { border-right: 1px solid #ddd; position: sticky; top: 0; align-self: start; }
+    iframe { width: 100%; height: calc(100vh - 6rem); border: 1px solid #ccc; }
+    form { display: grid; gap: 0.75rem; }
+    label { display: grid; gap: 0.25rem; font-size: 0.9rem; }
+    input, textarea, button, select { font: inherit; padding: 0.4rem 0.5rem; }
+    textarea { min-height: 12rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; width: 100%; box-sizing: border-box; }
+    textarea.section { min-height: 10rem; }
+    textarea.full { min-height: 18rem; }
+    .row { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+    .muted { color: #555; font-size: 0.9rem; }
+    fieldset { border: 1px solid #ddd; padding: 0.75rem; }
+    legend { padding: 0 0.35rem; font-weight: 600; }
+    h2 { font-size: 1rem; margin: 0 0 0.5rem; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem 0.75rem; }
+    @media (max-width: 700px) { .grid2 { grid-template-columns: 1fr; } }
+    .critical { border-left: 3px solid #0b57d0; }
+    .table-wrap { overflow: auto; max-height: 16rem; border: 1px solid #e0e0e0; margin: 0.5rem 0; }
+    table.skim { border-collapse: collapse; font-size: 0.78rem; width: 100%; }
+    table.skim th, table.skim td { border: 1px solid #eee; padding: 0.25rem 0.4rem; text-align: left; vertical-align: top; white-space: nowrap; max-width: 14rem; overflow: hidden; text-overflow: ellipsis; }
+    table.skim th { background: #f6f6f6; position: sticky; top: 0; }
+    details.block { border: 1px solid #ddd; padding: 0.5rem 0.75rem; }
+    details.block > summary { cursor: pointer; font-weight: 600; }
+    .sticky-actions { position: sticky; bottom: 0; background: #fff; border-top: 1px solid #ddd; padding: 0.75rem 0; display: flex; gap: 0.5rem; flex-wrap: wrap; z-index: 2; }
+  </style>
+</head>
+<body>
+  <header>
+    <a href="/batch/{{ batch.batch_id }}">← Batch</a>
+    <strong>{{ doc.original_filename }}</strong>
+    <span class="muted">status: {{ doc.status }}{% if doc.draft_model %} · {{ doc.draft_model }}{% endif %}{% if in_flight %} · waiting for Gemini…{% endif %}</span>
+  </header>
+
+  {% if flash == "extracted" or flash == "queued" %}
+  <div class="flash">{% if flash == "queued" %}Queued for Gemini extract.{% else %}Extracted. Review then Save.{% endif %}</div>
+  {% elif flash == "saved" %}
+  <div class="flash">Saved golden + export pair.</div>
+  {% elif flash == "extract_error" or flash == "missing_api_key" %}
+  <div class="flash bad">{% if flash == "missing_api_key" %}GEMINI_API_KEY missing.{% else %}Extraction failed{% if doc.error %}: {{ doc.error }}{% endif %}{% endif %}</div>
+  {% elif flash == "json_invalid" %}
+  <div class="flash bad">JSON in a section editor is invalid. Fix and try again.</div>
+  {% elif flash == "already_queued" %}
+  <div class="flash">Already queued / extracting.</div>
+  {% endif %}
+
+  <div class="layout">
+    <div class="pane pdf">
+      <h2>PDF</h2>
+      <iframe title="source pdf" src="/batch/{{ batch.batch_id }}/doc/{{ doc.doc_id }}/pdf"></iframe>
+    </div>
+    <div class="pane">
+      <div class="row" style="margin-bottom: 0.75rem;">
+        <form action="/batch/{{ batch.batch_id }}/doc/{{ doc.doc_id }}/extract" method="post">
+          <button type="submit" {% if not has_api_key or in_flight %}disabled{% endif %}>
+            {% if doc.status in ["extracted", "saved", "error"] %}Re-queue extract{% else %}Queue Gemini extract{% endif %}
+          </button>
+        </form>
+        <a href="/batch/{{ batch.batch_id }}/doc/{{ doc.doc_id }}/coi-preview" target="_blank" rel="noopener">
+          Preview generated COI PDF
+        </a>
+        {% if next_review_doc_id %}
+        <a href="/batch/{{ batch.batch_id }}/doc/{{ next_review_doc_id }}">Skip to next review</a>
+        {% endif %}
+      </div>
+      <p class="muted">
+        Document type: <strong>{{ document_type_display }}</strong>
+        · {% if has_reviewed_golden %}reviewed golden saved{% else %}editing from extract (draft.json); Save writes golden.json{% endif %}
+      </p>
+      {% if not has_api_key %}
+      <p class="muted">Set GEMINI_API_KEY and restart the labeler.</p>
+      {% endif %}
+      {% if doc.error %}
+      <p class="muted">Last error: {{ doc.error }}</p>
+      {% endif %}
+      {% if edit_diff %}
+      <details class="block" {% if edit_diff.changed_count %}open{% endif %}>
+        <summary>Edit diff vs extract ({{ edit_diff.changed_count }} paths)</summary>
+        {% if edit_diff.changed_paths %}
+        <ul class="muted">
+          {% for path in edit_diff.changed_paths[:40] %}
+          <li><code>{{ path }}</code></li>
+          {% endfor %}
+          {% if edit_diff.changed_paths|length > 40 %}
+          <li>… {{ edit_diff.changed_paths|length - 40 }} more</li>
+          {% endif %}
+        </ul>
+        {% else %}
+        <p class="muted">No content differences from the extract baseline.</p>
+        {% endif %}
+      </details>
+      {% endif %}
+
+      <form action="/batch/{{ batch.batch_id }}/doc/{{ doc.doc_id }}/save" method="post">
+        <fieldset>
+          <legend>_meta</legend>
+          <div class="grid2">
+            {% for field in meta_fields %}
+            <label>
+              {{ field }}
+              <input name="meta_{{ field }}" value="{{ meta_values[field] }}" />
+            </label>
+            {% endfor %}
+          </div>
+        </fieldset>
+
+        <fieldset class="critical">
+          <legend>policy (all extracted scalars)</legend>
+          <p class="muted">Critical fields first. Dates: prefer YYYY-MM-DD when correcting.</p>
+          <div class="grid2">
+            {% for field in policy_fields %}
+            <label>
+              {{ field }}{% if field in critical_policy_fields %} *{% endif %}
+              <input name="policy_{{ field }}" value="{{ policy_values[field] }}" />
+            </label>
+            {% endfor %}
+          </div>
+        </fieldset>
+
+        {% for section in list_sections %}
+        <fieldset>
+          <legend>{{ section.name }} ({{ section.count }})</legend>
+          {% if section.rows %}
+          <div class="table-wrap">
+            <table class="skim">
+              <thead>
+                <tr>
+                  {% for col in section.columns %}
+                  <th>{{ col }}</th>
+                  {% endfor %}
+                </tr>
+              </thead>
+              <tbody>
+                {% for row in section.rows %}
+                <tr>
+                  {% for col in section.columns %}
+                  <td title="{{ row[col] }}">{{ row[col] }}</td>
+                  {% endfor %}
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% else %}
+          <p class="muted">No {{ section.name }} in this extract.</p>
+          {% endif %}
+          <label>
+            Edit {{ section.name }} JSON
+            <textarea class="section" name="section_{{ section.name }}">{{ section.json }}</textarea>
+          </label>
+        </fieldset>
+        {% endfor %}
+
+        {% if other_sections %}
+        <details class="block" open>
+          <summary>Other extracted sections ({{ other_sections|length }})</summary>
+          <p class="muted">classification, evidence, COI summary, audits, etc.</p>
+          {% for section in other_sections %}
+          <label style="margin-top: 0.75rem;">
+            {{ section.label }}
+            <textarea class="section" name="other_{{ section.name }}">{{ section.json }}</textarea>
+          </label>
+          {% endfor %}
+        </details>
+        {% endif %}
+
+        <details class="block">
+          <summary>Original extract JSON (read-only draft.json)</summary>
+          <p class="muted">Machine extract is kept separately. UI Save writes <code>golden.json</code> + <code>edit_diff.json</code>.</p>
+          <textarea class="full" readonly>{{ draft_json }}</textarea>
+        </details>
+
+        <details class="block">
+          <summary>Advanced: replace entire reviewed golden JSON</summary>
+          <p class="muted">Only used when the checkbox below is checked. Otherwise section editors above win. Form edits are applied into golden.json on Save (draft.json stays unchanged).</p>
+          <label>
+            Reviewed golden JSON
+            <textarea class="full" name="raw_json">{{ golden_json }}</textarea>
+          </label>
+          <label class="row" style="display:flex; align-items:center; gap:0.4rem;">
+            <input type="checkbox" name="use_raw_json" value="1" />
+            Save raw JSON only (ignore form / section editors)
+          </label>
+        </details>
+
+        <div class="sticky-actions">
+          <button type="submit" {% if doc.status not in ["extracted", "saved"] %}disabled{% endif %}>Save golden</button>
+          <button type="submit" name="save_and_next" value="1" {% if doc.status not in ["extracted", "saved"] %}disabled{% endif %}>Save + next review</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</body>
+</html>

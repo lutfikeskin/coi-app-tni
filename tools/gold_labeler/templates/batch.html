@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Batch {{ batch.batch_id }}</title>
+  {% if in_flight %}
+  <meta http-equiv="refresh" content="2" />
+  {% endif %}
+  <style>
+    :root { color-scheme: light; font-family: ui-sans-serif, system-ui, sans-serif; }
+    body { margin: 2rem auto; max-width: 56rem; line-height: 1.45; color: #1a1a1a; }
+    h1 { font-size: 1.25rem; }
+    table { width: 100%; border-collapse: collapse; margin-top: 1rem; }
+    th, td { text-align: left; padding: 0.45rem 0.35rem; border-bottom: 1px solid #ddd; vertical-align: top; }
+    a { color: #0b57d0; }
+    .muted { color: #555; }
+    code { font-size: 0.9em; }
+    .row { display: flex; gap: 0.6rem; flex-wrap: wrap; align-items: center; margin-top: 0.75rem; }
+    button, .btn { font: inherit; padding: 0.4rem 0.65rem; cursor: pointer; text-decoration: none; border: 1px solid #bbb; background: #f6f6f6; color: inherit; }
+    .flash { padding: 0.6rem 0.75rem; margin-top: 0.75rem; border: 1px solid #a5d6a7; background: #e8f5e9; }
+    .flash.bad { border-color: #f5c2c0; background: #fdecea; }
+    .pill { display: inline-block; padding: 0.1rem 0.45rem; border-radius: 999px; background: #eee; font-size: 0.85rem; }
+    .pill.extracting, .pill.queued { background: #fff4e5; }
+    .pill.extracted { background: #e3f2fd; }
+    .pill.saved { background: #e8f5e9; }
+    .pill.error { background: #fdecea; }
+  </style>
+</head>
+<body>
+  <p><a href="/">← New batch</a></p>
+  <h1>Batch <code>{{ batch.batch_id }}</code></h1>
+  <p class="muted">
+    Extract queue:
+    queued {{ counts.queued }} · extracting {{ counts.extracting }} ·
+    extracted {{ counts.extracted }} · saved {{ counts.saved }} ·
+    error {{ counts.error }} · pending {{ counts.pending }}
+    {% if in_flight %}· <strong>working…</strong> (auto-refresh){% endif %}
+  </p>
+  {% if flash == "missing_api_key" %}
+  <div class="flash bad">GEMINI_API_KEY missing — restart labeler with <code>source .env</code>.</div>
+  {% elif flash == "nothing_to_review" %}
+  <div class="flash">Nothing ready to review yet (wait for extracts, or re-queue errors).</div>
+  {% elif flash == "review_complete" %}
+  <div class="flash">Review queue finished for extracted docs.</div>
+  {% endif %}
+  <div class="row">
+    <form action="/batch/{{ batch.batch_id }}/extract-all" method="post">
+      <button type="submit" {% if not has_api_key %}disabled{% endif %}>Queue pending / errors</button>
+    </form>
+    {% if review_doc_id %}
+    <a class="btn" href="/batch/{{ batch.batch_id }}/review-next">Review next ({{ counts.extracted }} ready)</a>
+    {% endif %}
+  </div>
+  <p class="muted">Exports: <code>artifacts/gold_labeling/{{ batch.batch_id }}/exports/</code></p>
+  <table>
+    <thead>
+      <tr>
+        <th>#</th>
+        <th>Document</th>
+        <th>Status</th>
+        <th>Error</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for doc in batch.docs %}
+      <tr>
+        <td>{{ loop.index }}</td>
+        <td><a href="/batch/{{ batch.batch_id }}/doc/{{ doc.doc_id }}">{{ doc.original_filename }}</a></td>
+        <td><span class="pill {{ doc.status }}">{{ doc.status }}</span></td>
+        <td class="muted">{{ doc.error or "" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</body>
+</html>

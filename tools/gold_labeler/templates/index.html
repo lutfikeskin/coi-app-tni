@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Gold fixture labeler</title>
+  <style>
+    :root { color-scheme: light; font-family: ui-sans-serif, system-ui, sans-serif; }
+    body { margin: 2rem auto; max-width: 42rem; line-height: 1.45; color: #1a1a1a; }
+    h1 { font-size: 1.35rem; margin-bottom: 0.35rem; }
+    p.muted { color: #555; margin-top: 0; }
+    form { display: grid; gap: 0.85rem; margin-top: 1.5rem; }
+    label { display: grid; gap: 0.35rem; font-size: 0.95rem; }
+    input, select, button { font: inherit; padding: 0.45rem 0.6rem; }
+    button { cursor: pointer; width: fit-content; }
+    .warn { background: #fff4e5; border: 1px solid #f0c36d; padding: 0.75rem; }
+    .ok { background: #e8f5e9; border: 1px solid #a5d6a7; padding: 0.75rem; }
+    code { font-size: 0.9em; }
+    .check { display: flex; align-items: center; gap: 0.45rem; }
+  </style>
+</head>
+<body>
+  <h1>Gold fixture labeler</h1>
+  <p class="muted">
+    Local-only tool. Uploads enqueue a Gemini extract queue (one at a time), then you review
+    and save accuracy-compatible golden JSON under <code>artifacts/gold_labeling/</code>.
+  </p>
+  {% if has_api_key %}
+  <p class="ok"><strong>GEMINI_API_KEY</strong> is set — extracts will run after upload.</p>
+  {% else %}
+  <p class="warn"><strong>GEMINI_API_KEY</strong> is not set in this process. Restart the labeler with the key loaded (e.g. <code>source .env</code>).</p>
+  {% endif %}
+  <form action="/batches" method="post" enctype="multipart/form-data">
+    <label>
+      PDFs (multi-select)
+      <input type="file" name="files" accept="application/pdf,.pdf" multiple required />
+    </label>
+    <label>
+      Policy type hint
+      <select name="policy_type">
+        {% for value, label in policy_type_choices %}
+        <option value="{{ value }}">{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="check">
+      <input type="checkbox" name="auto_extract" value="1" checked />
+      Auto-queue Gemini extract for all uploads
+    </label>
+    <button type="submit">Upload &amp; queue</button>
+  </form>
+</body>
+</html>

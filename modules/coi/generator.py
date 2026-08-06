@@ -1,19 +1,38 @@
 import io
-import textwrap
-import pypdf
 import json
 import os
+import textwrap
 from dataclasses import dataclass
+from datetime import date, datetime
 from functools import lru_cache
-from datetime import datetime, date
-from core.logger import logger
+from pathlib import Path
+
+import pypdf
+
 from core.display_format import format_limit_for_pdf
+from core.logger import logger
 from modules.coi.constants import (
     CARGO_BOX_LABEL,
     CARGO_LIMIT_LABEL,
     REEFER_BOX_SUFFIX,
     REEFER_LIMIT_LABEL,
 )
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_DEFAULT_COI_TEMPLATE = _REPO_ROOT / "data" / "COI Example.pdf"
+
+
+def resolve_coi_template_path(template_path: str | os.PathLike[str] | None = None) -> str:
+    """Resolve the ACORD template to an absolute path (cwd-independent)."""
+    if template_path is None or str(template_path).strip() in {"", "data/COI Example.pdf"}:
+        return str(_DEFAULT_COI_TEMPLATE)
+    path = Path(template_path)
+    if path.is_file():
+        return str(path.resolve())
+    candidate = _REPO_ROOT / path
+    if candidate.is_file():
+        return str(candidate.resolve())
+    return str(path)
 
 
 def _gl_acord_indicators(has_gl: bool) -> dict[str, str]:
@@ -407,8 +426,8 @@ def _resolve_gl_limits(policy_data: dict, clean_limit_fn) -> dict[str, str]:
 
 
 class COIGenerator:
-    def __init__(self, template_path="data/COI Example.pdf"):
-        self.template_path = template_path
+    def __init__(self, template_path: str | os.PathLike[str] | None = None):
+        self.template_path = resolve_coi_template_path(template_path)
 
     def generate_coi(self, policy_data, holder_data, desc_font_size=8):
         """

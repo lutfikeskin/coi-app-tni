@@ -119,6 +119,18 @@ Local extraction cache keys include an auto-derived `CACHE_VERSION` from prompts
 
 Operational telemetry and evaluation reports must not store or emit expected/extracted field values, document text, or customer identifiers. Provider-backed accuracy evaluation is optional and budget-gated; fixture manifests and compare modes are defined in `tests/accuracy_manifest.json`, `tests/accuracy_config.py`, and accuracy tests—not narrated here.
 
+## Authoring accuracy goldens (local labeler)
+
+New sanitized release fixtures should be drafted with the local tool at [`tools/gold_labeler/`](../tools/gold_labeler/README.md) (also summarized in [`DEVELOPMENT.md`](DEVELOPMENT.md)):
+
+1. Run Gemini baseline extract into immutable `draft.json`.
+2. Human-correct fields in the UI; Save writes `golden.json` plus `edit_diff.json` (draft unchanged).
+3. Optionally open **Preview generated COI PDF** to verify how limits/flags render on the ACORD template (cwd-independent template path under `modules/coi/generator.py`).
+4. Keep document-type labels distinct: `certificate_of_insurance` vs `memorandum`. Memoranda are not COIs; they may still use the historical summary extraction goal / `coi_summary` payload key until a later pipeline rename.
+5. Sanitize, copy into `tests/data/`, and register in `tests/accuracy_manifest.json` before live accuracy claims.
+
+Goldens remain Gemini-compatible (`_meta` + `policy` + coverages/vehicles/drivers). New-architecture candidates are predictions scored against these goldens, not a replacement golden schema.
+
 ## Evidence
 
 | Concern | Authority |
@@ -129,3 +141,4 @@ Operational telemetry and evaluation reports must not store or emit expected/ext
 | Coverage ontology | `core/coverage_ontology.py`, `core/coverage_extraction_vocabulary.py` |
 | Contract and models | `core/extraction_contract.py` |
 | Accuracy fixtures and compare | `tests/test_accuracy.py`, `tests/accuracy_manifest.json` |
+| Local golden authoring / COI preview verify | `tools/gold_labeler/`, `modules/coi/generator.py` |
