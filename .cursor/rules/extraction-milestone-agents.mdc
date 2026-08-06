@@ -1,0 +1,22 @@
+---
+description: Extraction milestone agent workflow — Explorer, Migration Planner, Worker, Tester, Reviewer
+alwaysApply: false
+---
+
+# Extraction milestone agents
+
+When the user asks to continue the extraction / document-intelligence migration, plan a milestone, or implement an approved extraction task packet, use the project subagents under `.cursor/agents/`:
+
+```text
+Explorer → Migration Planner → explicit user approval → Worker → Tester → Reviewer
+```
+
+Rules:
+
+- Delegate with the matching subagent (`explorer`, `migration-planner`, `worker`, `tester`, `reviewer`).
+- Canonical role instructions live in `.agent/agents/`.
+- Root `AGENTS.md` is authoritative.
+- Do not start Worker without an approved task packet and recorded approval.
+- Worker and Reviewer must be separate agent instances.
+- Do not merge, promote new-runtime authority, or begin the next milestone from review alone.
+- Do not use this workflow for unrelated HTMX/React/app work outside the extraction migration.

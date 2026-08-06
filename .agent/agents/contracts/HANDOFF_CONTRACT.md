@@ -11,7 +11,7 @@ handoff:
   repository: "lutfikeskin/coi-app-tni"
   branch: "<current branch>"
   base_branch: "new-extraction-pipeline"
-  role: "scout|planner|worker|test_engineer|reviewer|specialist|integrator"
+  role: "explorer|migration_planner|worker|tester|reviewer"
   status: "complete|changes_required|blocked"
   timestamp: "<ISO-8601>"
 objective:

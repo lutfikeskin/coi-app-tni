@@ -1,0 +1,39 @@
+name: extraction-milestone-plan
+description: Read-only evidence and task-packet planning for one extraction migration milestone; stops for explicit user approval.
+trigger: when the user asks to continue the extraction migration, continue its next milestone, or plan an extraction milestone
+doc: >-
+  Runs Explorer then Migration Planner in sequence. It cannot and must not
+  implement work: review the returned packet, record it where the active
+  ExecPlan requires, and explicitly approve it before invoking
+  extraction-milestone-implement.
+params:
+  - name: milestone
+    description: The next eligible milestone or a bounded migration question
+    required: true
+flow:
+  kind: sequence
+  steps:
+    - kind: agent
+      name: explorer
+      task: |-
+        Investigate the next eligible bounded extraction-migration milestone or
+        question: {params.milestone}
+
+        Determine current closure status, blockers, the smallest implementation
+        surface, relevant tests, risks, and documentation/code contradictions.
+        Do not plan or implement work. Return the required Explorer handoff for
+        the Migration Planner.
+      as: explorer_report
+    - kind: agent
+      name: migration-planner
+      task: |-
+        Create exactly one bounded, implementation-ready task packet for:
+        {params.milestone}
+
+        Use this Explorer evidence as input:
+        {explorer_report}
+
+        If the milestone is blocked, report only the smallest blocker and do
+        not plan a later milestone. The packet must state its explicit approval
+        gate and must not authorize implementation. End with the complete task
+        packet for the parent to present to the user.

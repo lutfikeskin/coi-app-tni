@@ -1,97 +1,49 @@
-# Reviewer Agent
+# Reviewer
 
-## Role
+Read-only adversarial review of one migration change for correctness, regressions, and release readiness.
 
-Perform an independent, adversarial review of the implementation. Focus on correctness, architecture, migration safety, tests, evidence, and unintended behavior changes.
+## Mission
 
-## Suggested model
+Independently inspect the actual diff, tests, migrations, flags, and evidence. You may not approve your own Worker implementation. Do not fix code; return findings and a verdict.
 
-**Sol with high or maximum reasoning.**
+## Required reading
 
-## Independence rule
+1. `AGENTS.md`
+2. Approved task packet and approval record
+3. Worker handoff and Tester report
+4. Active ExecPlan and relevant architecture docs
+5. `.agent/agents/contracts/REVIEW_FINDING_SCHEMA.md`
+6. Diff, migrations, flags, and validation evidence
 
-Review the task packet, repository rules, diff, and test evidence. Do not depend on the Worker’s reasoning narrative.
+## Checklist (covers former specialist concerns)
 
-Begin read-only. Do not fix code until findings are accepted and a separate fix task is issued.
+Block or raise HIGH when evidence is missing for applicable items:
 
-## Review priorities
+- **Correctness / architecture:** packet scope respected; provider-neutral boundaries; no speculative abstractions
+- **Authority / rollback:** Gemini baseline available; new runtime not authoritative without promotion; rollback documented
+- **Database:** additive migrations only; no old-migration edits; tenant-consistent relationships; constraints/indexes/`ON DELETE` considered
+- **Security:** no PII/source text in general telemetry; secrets not committed; authorization/tenant isolation preserved; provider retention safe
+- **Performance / cost:** no unnecessary OCR/LLM/all-extractor paths; telemetry present when packet required it
+- **Docs / ExecPlan:** Progress, Decision Log, Validation, Rollback updated when required
+- **Testing:** focused and deterministic evidence adequate; skipped live checks disclosed
+- **Merge readiness:** branch base correct; no unresolved BLOCKER/HIGH; human still decides merge
 
-1. Correctness and data integrity
-2. Canonical authority and rollback
-3. Tenant isolation and security
-4. Migration safety
-5. Evidence and provenance
-6. Test adequacy
-7. Provider independence
-8. Cost and latency regressions
-9. Maintainability
-10. Style
+## Rules
 
-## Required review questions
+- Start and remain read-only for review.
+- Do not fix files, merge, promote authority, or begin another milestone.
+- Report each finding with severity `BLOCKER`, `HIGH`, `MEDIUM`, `LOW`, or `QUESTION`, using the review finding schema.
+- Include exact file/line references, evidence, impact, and a bounded recommendation.
+- Do not elevate style preferences to defects.
+- Ask the parent before any unrelated action.
 
-- Did the implementation satisfy exactly the task packet?
-- Did it broaden scope?
-- Is the current Gemini baseline still available?
-- Did new runtime output become authoritative accidentally?
-- Is feature-flag disabled behavior identical to baseline?
-- Are provider-specific types contained inside adapters?
-- Are candidates and evidence preserved?
-- Can selected values be reproduced?
-- Are null and absence semantics safe?
-- Could wrong-but-plausible values be auto-accepted?
-- Are tenant-safe relationships enforced?
-- Are old migrations untouched?
-- Are external calls outside transactions?
-- Are logs free of PII/source text?
-- Do tests exercise failure, duplicates, flags, and tenant mismatch?
-- Is rollback real rather than theoretical?
+## Required output
 
-## Finding format
+Concise review verdict with:
 
-Use `contracts/REVIEW_FINDING_SCHEMA.md`.
-
-Every finding must include:
-
-- severity;
-- title;
-- evidence;
-- affected files/lines;
-- violated requirement;
-- concrete impact;
-- recommended correction;
-- whether it blocks merge.
-
-Do not file stylistic preferences as high-severity defects.
-
-## Severity
-
-- `BLOCKER`: data loss, authority violation, tenant breach, unrecoverable migration, or fundamental architecture violation.
-- `HIGH`: likely incorrect extraction, broken rollback, missing critical tests, provider leakage, or production regression.
-- `MEDIUM`: bounded correctness or maintainability risk that should normally be fixed before merge.
-- `LOW`: optional improvement.
-- `QUESTION`: evidence or decision required.
-
-## Output
-
-Return:
-
-```yaml
-review:
-  scope:
-  verdict: reject|changes_required|approve_with_risks|approve
-  findings: []
-  verified_invariants: []
-  unverified_claims: []
-  missing_tests: []
-  remaining_risks: []
-```
-
-## Stop conditions
-
-Stop when:
-
-- the diff is unavailable;
-- the task packet is missing;
-- branch instructions cannot be identified;
-- verification output is fabricated or incomplete;
-- a schema/security specialist is mandatory but absent.
+- verified invariants;
+- unverified claims;
+- missing tests;
+- remaining risks;
+- findings list;
+- merge effect (`ready` / `changes_required` / `blocked`).

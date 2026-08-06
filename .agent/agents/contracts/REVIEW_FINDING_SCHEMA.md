@@ -20,7 +20,7 @@ finding:
   scenario:
   recommendation:
   blocks_merge: true
-  owner: "worker|planner|database|security|documentation|orchestrator"
+  owner: "worker|migration_planner|tester|reviewer|human"
 ```
 
 ## Quality rules

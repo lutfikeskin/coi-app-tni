@@ -8,7 +8,7 @@
 - Base branch: `new-extraction-pipeline`
 - Milestone branch:
 - Authority effect: `none | shadow | review_suggestion | authoritative`
-- Required specialists:
+- Checklist coverage required: schema | security | cost/latency | docs/ExecPlan | authority/flags | rollback | merge evidence
 
 ## Required reading
 

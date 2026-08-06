@@ -1,36 +1,39 @@
 # Project extraction subagents
 
-The role files in this directory are the project source of truth for the
-Pi subagent definitions under `.pi/agents/`. The Pi definitions are thin
-runtime wrappers so that the role instructions, handoff contract, review
-schema, and milestone templates remain aligned in one place.
+Canonical role instructions for the insurance document-intelligence migration.
+Cursor subagents under `.cursor/agents/` are the primary runtime interface.
+Thin Pi wrappers under `.pi/agents/` keep Codex/Pi aligned to the same five roles.
+
+## Roles
+
+| Role file | Cursor / Pi name | Cursor model |
+| --- | --- | --- |
+| `EXPLORER.md` | `explorer` | `composer-2.5` (regular) |
+| `MIGRATION_PLANNER.md` | `migration-planner` | `claude-fable-5` (regular) |
+| `WORKER.md` | `worker` | `grok-4.5` (regular) |
+| `TESTER.md` | `tester` | `composer-2.5` (regular) |
+| `REVIEWER.md` | `reviewer` | `claude-fable-5` (regular) |
+
+## Workflow
+
+```text
+Explorer
+  → Migration Planner
+  → explicit user approval
+  → Worker
+  → Tester
+  → Reviewer
+```
+
+Root `AGENTS.md` remains authoritative. Role files supplement it and may not
+override repository, architecture, database, security, testing, or branch rules.
+
+Builtin Pi subagents are disabled for this project in `.pi/settings.json`.
 
 ## Shared materials
 
-- `contracts/HANDOFF_CONTRACT.md` — evidence-based handoffs.
-- `contracts/TASK_PACKET_TEMPLATE.md` — implementation packet required before
-  a Worker starts.
-- `contracts/REVIEW_FINDING_SCHEMA.md` — independent review findings.
-- `templates/MILESTONE_PLAYBOOK.md` — milestone sequencing and gates.
-- `templates/ROOT_AGENTS_ADDENDUM.md` — root instruction addendum.
-
-The root `AGENTS.md` remains authoritative over every role file. Builtin Pi
-subagents are disabled for this project in `.pi/settings.json`.
-
-## Runtime names
-
-Pi exposes the roles with these project-local names:
-
-| Role file | Pi agent |
-| --- | --- |
-| `ORCHESTRATOR.md` | `orchestrator` |
-| `SCOUT.md` | `scout` |
-| `PLANNER.md` | `planner` |
-| `WORKER.md` | `worker` |
-| `TEST_ENGINEER.md` | `test-engineer` |
-| `DATABASE_MIGRATION_SPECIALIST.md` | `database-migration-specialist` |
-| `REVIEWER.md` | `reviewer` |
-| `SECURITY_REVIEWER.md` | `security-reviewer` |
-| `PERFORMANCE_COST_ANALYST.md` | `performance-cost-analyst` |
-| `DOCUMENTATION_STEWARD.md` | `documentation-steward` |
-| `INTEGRATION_RELEASE_MANAGER.md` | `integration-release-manager` |
+- `contracts/HANDOFF_CONTRACT.md` — evidence-based handoffs
+- `contracts/TASK_PACKET_TEMPLATE.md` — required before Worker starts
+- `contracts/REVIEW_FINDING_SCHEMA.md` — independent review findings
+- `templates/MILESTONE_PLAYBOOK.md` — milestone sequencing and gates
+- `templates/ROOT_AGENTS_ADDENDUM.md` — short addendum for root instructions

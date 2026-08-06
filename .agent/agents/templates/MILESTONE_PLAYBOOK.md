@@ -6,52 +6,47 @@
 - Create milestone branch.
 - Confirm branch-level `AGENTS.md`.
 - Create or update ExecPlan.
-- Orchestrator records milestone state as `SCOUTING`.
+- Record milestone state as `SCOUTING`.
 
-## 2. Scout
+## 2. Explore
 
-Scout returns repository map, current behavior, test inventory, schema inventory, contradictions, and unknowns.
+Explorer returns repository map, current behavior, test inventory, schema inventory, contradictions, and unknowns.
 
 Gate: no material unknown blocks planning.
 
 ## 3. Plan
 
-Planner creates one task packet.
+Migration Planner creates one task packet.
 
-Gate: objective fits one PR, rollback exists, tests are defined, authority effect is explicit.
+Gate: objective fits one PR, rollback exists, tests are defined, authority effect is explicit, user approval recorded.
 
 ## 4. Implement
 
-Worker uses Luna XHigh/maximum reasoning.
+Worker implements only the approved packet.
 
 Gate: code, tests, telemetry, docs, and migrations are complete within packet scope.
 
 ## 5. Verify
 
-Test Engineer independently runs focused and deterministic verification.
+Tester independently runs focused and deterministic verification.
 
 Gate: failures are resolved or explicitly classified.
 
 ## 6. Review
 
-Sol Reviewer performs adversarial review.
+Reviewer performs adversarial read-only review, including schema, security, cost/latency, docs, authority, and merge-readiness checklist items that apply.
 
-Conditional gates:
-
-- database;
-- security;
-- performance/cost;
-- documentation.
+Gate: no unresolved BLOCKER or HIGH findings.
 
 ## 7. Fix
 
-Orchestrator accepts or rejects findings. Worker fixes only accepted findings.
+Human accepts or rejects findings. Worker fixes only accepted findings after further direction.
 
 Repeat verification and review as required.
 
 ## 8. Integration
 
-Integration Manager checks branch, tests, migrations, flags, authority, docs, and rollback.
+Human decides merge into `new-extraction-pipeline` using Reviewer verdict plus focused/deterministic/migration evidence, flags, authority, docs, and rollback.
 
 Gate: merge-ready into `new-extraction-pipeline`.
 

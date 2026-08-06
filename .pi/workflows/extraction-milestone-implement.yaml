@@ -1,0 +1,55 @@
+name: extraction-milestone-implement
+description: Implement, independently test, and independently review one explicitly approved extraction-migration task packet.
+trigger: when the user explicitly approves an extraction task packet and asks to execute that exact approved packet
+doc: >-
+  Requires the approved task-packet path and the path or location where the
+  explicit approval was recorded. Runs Worker, Tester, then Reviewer
+  sequentially. It never merges, promotes authority, or starts another
+  milestone. If testing or review finds an accepted defect, stop and send the
+  bounded correction to Worker only after further user direction.
+params:
+  - name: task_packet_path
+    description: Repository-relative path to the exact approved task packet
+    required: true
+  - name: approval_record_path
+    description: Repository-relative path or location recording explicit user approval
+    required: true
+flow:
+  kind: sequence
+  steps:
+    - kind: agent
+      name: worker
+      task: |-
+        Implement only the exact task packet at `{params.task_packet_path}`.
+        The explicit approval is recorded at `{params.approval_record_path}`.
+
+        Verify both records before editing. If either is missing, ambiguous, or
+        does not authorize this exact packet, make no changes and report the
+        smallest blocker. Return the required Worker handoff with focused
+        validation evidence.
+      as: worker_handoff
+    - kind: agent
+      name: tester
+      task: |-
+        Independently validate the exact approved task packet at
+        `{params.task_packet_path}` after this Worker handoff:
+        {worker_handoff}
+
+        The explicit approval is recorded at `{params.approval_record_path}`.
+        Begin read-only and make no repair. Return the required Tester report.
+      as: tester_report
+    - kind: agent
+      name: reviewer
+      task: |-
+        Perform the final independent read-only review of the exact approved
+        task packet at `{params.task_packet_path}`.
+
+        Worker handoff:
+        {worker_handoff}
+
+        Tester report:
+        {tester_report}
+
+        Verify the approval record at `{params.approval_record_path}` and
+        return the required Reviewer verdict. Do not fix, merge, promote
+        authority, or begin another milestone.

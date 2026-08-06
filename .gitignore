@@ -10,7 +10,14 @@ __pycache__/
 .cache/
 backups/
 logs/
-.cursor/
+.cursor/*
+!.cursor/agents/
+!.cursor/agents/**
+!.cursor/rules/
+!.cursor/rules/extraction-milestone-agents.mdc
+!.cursor/skills/
+!.cursor/skills/extraction-milestone-workflow/
+!.cursor/skills/extraction-milestone-workflow/**
 .claude/
 cc-transcript*.txt
 education-site/

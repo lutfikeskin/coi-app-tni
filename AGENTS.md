@@ -1129,49 +1129,49 @@ Do not describe work as complete when required verification is failing or unavai
 
 ## Sub-agent orchestration
 
-Role-specific instructions for the extraction architecture migration live under:
+Canonical role instructions live under:
 
 ```text
 .agent/agents/
 ```
 
-The branch-level `AGENTS.md` remains authoritative. Sub-agent files supplement these rules and may not override repository, architecture, database, security, testing, or branch requirements.
+Cursor is the primary runtime interface:
+
+```text
+.cursor/agents/
+```
+
+Thin Pi wrappers under `.pi/agents/` stay aligned to the same five roles for Codex/Pi continuity.
+
+This `AGENTS.md` remains authoritative. Sub-agent files supplement these rules and may not override repository, architecture, database, security, testing, or branch requirements.
 
 ### Required workflow
 
 For every consequential implementation milestone, use the following sequence:
 
 ```text
-Scout
+Explorer
     ↓
-Planner
+Migration Planner
+    ↓
+explicit user approval
     ↓
 Worker
     ↓
-Test Engineer
+Tester
     ↓
 Reviewer
-    ↓
-Conditional specialists
-    ↓
-Integration and Release Manager
 ```
 
-The Orchestrator owns task sequencing, dispatch, state transitions, and gate enforcement.
+Human owns sequencing, approval, and merge decisions. There is no separate Orchestrator or specialist agent role.
 
 ### Role instructions
 
-* `.agent/agents/ORCHESTRATOR.md`
-* `.agent/agents/SCOUT.md`
-* `.agent/agents/PLANNER.md`
-* `.agent/agents/WORKER.md`
-* `.agent/agents/TEST_ENGINEER.md`
-* `.agent/agents/DATABASE_MIGRATION_SPECIALIST.md`
-* `.agent/agents/REVIEWER.md`
-* `.agent/agents/SECURITY_REVIEWER.md`
-* `.agent/agents/PERFORMANCE_COST_ANALYST.md`
-* `.agent/agents/DOCUMENTATION_STEWARD.md`
-* `.agent/agents/INTEGRATION_RELEASE_MANAGER.md`
+* `.agent/agents/EXPLORER.md` → Cursor/Pi `explorer`
+* `.agent/agents/MIGRATION_PLANNER.md` → Cursor/Pi `migration-planner`
+* `.agent/agents/WORKER.md` → Cursor/Pi `worker`
+* `.agent/agents/TESTER.md` → Cursor/Pi `tester`
+* `.agent/agents/REVIEWER.md` → Cursor/Pi `reviewer`
 
 Shared contracts:
 
@@ -1180,33 +1180,18 @@ Shared contracts:
 * `.agent/agents/contracts/REVIEW_FINDING_SCHEMA.md`
 * `.agent/agents/templates/MILESTONE_PLAYBOOK.md`
 
-### Model allocation
-
-Recommended model profiles:
-
-* **Worker:** GPT-5.6 Luna with XHigh or maximum reasoning.
-* **Test Engineer:** GPT-5.6 Luna with XHigh or maximum reasoning.
-* **Reviewer:** Sol with high or maximum reasoning.
-* **Planner:** Sol with high or maximum reasoning.
-* **Scout:** Luna with high reasoning.
-* **Orchestrator and Integration Manager:** Sol with high reasoning.
-
-Model allocation is an execution preference, not an application-domain invariant. Model names must not be encoded into domain contracts, canonical schemas, or insurance rules.
-
 ### Separation of duties
 
 * The Worker and Reviewer must be separate agent instances.
 * A Worker may not approve its own work.
 * The Reviewer begins read-only and must not modify code until findings are accepted and issued as a separate implementation task.
-* The Test Engineer independently verifies commands and outcomes rather than accepting the Worker’s report.
-* Schema-changing work requires Database Migration Specialist review.
-* Document, PII, provider, storage, retention, or authorization changes require Security Reviewer review.
-* Provider routing, OCR, caching, concurrency, latency, or cost changes require Performance and Cost Analyst review.
-* Significant behavior, schema, or milestone changes require Documentation Steward review.
+* The Tester independently verifies commands and outcomes rather than accepting the Worker’s report.
+* Schema, security, cost/latency, documentation, and merge-readiness concerns are checklist items for Migration Planner and Reviewer, not separate specialist agents.
+* The Reviewer must block on unresolved schema, security, or authority gaps instead of deferring to a missing specialist role.
 
 ### Task packet requirement
 
-No Worker begins implementation until the Planner produces an approved task packet using:
+No Worker begins implementation until the Migration Planner produces a task packet and the user records explicit approval, using:
 
 ```text
 .agent/agents/contracts/TASK_PACKET_TEMPLATE.md
@@ -1220,6 +1205,7 @@ Each task packet must define:
 * architectural invariants;
 * feature flags and authority impact;
 * schema impact;
+* security, cost/latency, and docs/ExecPlan checklist coverage;
 * tests;
 * verification commands;
 * acceptance criteria;
@@ -1302,18 +1288,6 @@ main
 
 Milestone branches must not merge directly into `feat/htmx-jinja-migration` or `main`.
 
-### Specialist activation
-
-The Orchestrator must activate specialists based on the change, not merely when requested by the Worker.
-
-| Change type                                                        | Required specialist             |
-| ------------------------------------------------------------------ | ------------------------------- |
-| ORM, Alembic, constraints, indexes, persistence                    | Database Migration Specialist   |
-| PDFs, OCR, providers, PII, storage, authorization, retention       | Security Reviewer               |
-| Models, OCR routing, caching, concurrency, latency, provider costs | Performance and Cost Analyst    |
-| Architecture contracts, schema behavior, milestone status          | Documentation Steward           |
-| Merge or promotion decision                                        | Integration and Release Manager |
-
 ### Completion gate
 
 A milestone cannot be marked complete or integration-ready until:
@@ -1322,24 +1296,24 @@ A milestone cannot be marked complete or integration-ready until:
 * the deterministic suite passes;
 * migration verification passes when applicable;
 * the independent Reviewer has no unresolved blocker or high finding;
-* required specialist reviews are complete;
 * feature-flag and authority behavior are verified;
 * rollback is documented;
 * the active ExecPlan and documentation are updated;
-* skipped checks and remaining risks are reported accurately.
+* skipped checks and remaining risks are reported accurately;
+* a human decides merge into `new-extraction-pipeline`.
 
 ### Small-task exception
 
-Scout and Planner duties may be combined for a very small documentation-only task.
+Explorer and Migration Planner duties may be combined for a very small documentation-only task.
 
 The following separations remain mandatory:
 
 * Worker and Reviewer;
-* schema implementation and independent schema review;
-* authority changes and release approval;
-* security-sensitive implementation and security review.
+* plan/approval before implementation;
+* authority changes and human release approval.
 
 ---
+
 
 ## Definition of architectural success
 
