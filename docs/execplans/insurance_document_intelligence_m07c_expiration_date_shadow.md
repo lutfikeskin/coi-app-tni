@@ -16,7 +16,7 @@ Mirror M07a for `policy.expiration_date`: deterministic in-memory extract/valida
 - [x] Focused tests in `tests/test_expiration_date_shadow.py`; one multi-runner evolution in `test_effective_date_shadow.py`; docs/`EXTRACTION.md` + `.env.example` comments
 - [x] Independent Tester verification (PASS — 1115 passed / 14 skipped)
 - [x] Independent Reviewer approval (ready — LOW only: ExecPlan bookkeeping)
-- [x] Commit + merge decision on `new-extraction-pipeline` (pending FF at commit time)
+- [x] Commit + merge decision on `new-extraction-pipeline` (FF-merged at `ea78084`, 2026-08-07)
 
 ## Approval record
 
