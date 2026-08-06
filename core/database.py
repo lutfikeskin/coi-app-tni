@@ -600,6 +600,15 @@ class Document(Base):
 
 class ExtractedField(Base):
     __tablename__ = 'extracted_fields'
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["selected_candidate_id"],
+            ["extraction_candidates.id"],
+            name="fk_extracted_fields_selected_candidate",
+            ondelete="RESTRICT",
+        ),
+        Index("ix_extracted_fields_selected_candidate_id", "selected_candidate_id"),
+    )
 
     id = Column(Integer, primary_key=True)
     document_id = Column(Integer, ForeignKey('documents.id'), nullable=False)
@@ -610,6 +619,13 @@ class ExtractedField(Base):
     confidence = Column(String, nullable=True)
     provenance = Column(JSON, nullable=True)
     human_corrected = Column(Boolean, default=False)
+    selected_candidate_id = Column(Integer, nullable=True)
+    resolution_method = Column(String, nullable=True)
+    resolver_name = Column(String, nullable=True)
+    resolver_version = Column(String, nullable=True)
+    system_confidence = Column(Float, nullable=True)
+    review_required = Column(Boolean, nullable=True)
+    reason_codes_json = Column(JSON, nullable=True)
 
     document = relationship("Document", back_populates="extracted_fields")
     extraction_run = relationship("ExtractionRun", back_populates="extracted_fields")
@@ -740,6 +756,86 @@ class DocumentRegion(Base):
     bbox_right = Column(Float, nullable=False)
     bbox_bottom = Column(Float, nullable=False)
     confidence = Column(Float, nullable=True)
+
+
+class ExtractionCandidate(Base):
+    __tablename__ = "extraction_candidates"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "document_id"],
+            ["documents.tenant_id", "documents.id"],
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "document_id", "component_run_id"],
+            [
+                "pipeline_component_runs.tenant_id",
+                "pipeline_component_runs.document_id",
+                "pipeline_component_runs.id",
+            ],
+            ondelete="RESTRICT",
+        ),
+        UniqueConstraint("tenant_id", "id", name="uq_extraction_candidates_tenant_id"),
+        UniqueConstraint(
+            "tenant_id",
+            "document_id",
+            "id",
+            name="uq_extraction_candidates_tenant_document_id",
+        ),
+        Index("ix_extraction_candidates_document_field", "document_id", "field_name"),
+    )
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1)
+    document_id = Column(Integer, nullable=False)
+    component_run_id = Column(Integer, nullable=False)
+    field_name = Column(String, nullable=False)
+    raw_value = Column(JSON, nullable=True)
+    normalized_value = Column(JSON, nullable=True)
+    producer_confidence = Column(Float, nullable=True)
+    validation_status = Column(String, nullable=True)
+    validation_reason_code = Column(String, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class ExtractionCandidateEvidence(Base):
+    __tablename__ = "extraction_candidate_evidence"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "document_id", "candidate_id"],
+            [
+                "extraction_candidates.tenant_id",
+                "extraction_candidates.document_id",
+                "extraction_candidates.id",
+            ],
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "document_id", "region_id"],
+            [
+                "document_regions.tenant_id",
+                "document_regions.document_id",
+                "document_regions.id",
+            ],
+            ondelete="RESTRICT",
+        ),
+        UniqueConstraint("tenant_id", "id", name="uq_candidate_evidence_tenant_id"),
+        UniqueConstraint(
+            "candidate_id",
+            "region_id",
+            name="uq_candidate_evidence_candidate_region",
+        ),
+        CheckConstraint(
+            "page_number IS NULL OR page_number >= 1",
+            name="ck_candidate_evidence_page_positive",
+        ),
+    )
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1)
+    document_id = Column(Integer, nullable=False)
+    candidate_id = Column(Integer, nullable=False)
+    region_id = Column(Integer, nullable=False)
+    page_number = Column(Integer, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 
 class PolicyTransaction(Base):
@@ -1156,6 +1252,40 @@ def _apply_sqlite_compatibility_upgrades(connection) -> None:
                     "CREATE INDEX IF NOT EXISTS ix_extracted_fields_extraction_run_id "
                     "ON extracted_fields (extraction_run_id)"
                 )
+            )
+        if "selected_candidate_id" not in extracted_field_cols:
+            connection.execute(
+                text("ALTER TABLE extracted_fields ADD COLUMN selected_candidate_id INTEGER")
+            )
+            connection.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_extracted_fields_selected_candidate_id "
+                    "ON extracted_fields (selected_candidate_id)"
+                )
+            )
+        if "resolution_method" not in extracted_field_cols:
+            connection.execute(
+                text("ALTER TABLE extracted_fields ADD COLUMN resolution_method VARCHAR")
+            )
+        if "resolver_name" not in extracted_field_cols:
+            connection.execute(
+                text("ALTER TABLE extracted_fields ADD COLUMN resolver_name VARCHAR")
+            )
+        if "resolver_version" not in extracted_field_cols:
+            connection.execute(
+                text("ALTER TABLE extracted_fields ADD COLUMN resolver_version VARCHAR")
+            )
+        if "system_confidence" not in extracted_field_cols:
+            connection.execute(
+                text("ALTER TABLE extracted_fields ADD COLUMN system_confidence FLOAT")
+            )
+        if "review_required" not in extracted_field_cols:
+            connection.execute(
+                text("ALTER TABLE extracted_fields ADD COLUMN review_required BOOLEAN")
+            )
+        if "reason_codes_json" not in extracted_field_cols:
+            connection.execute(
+                text("ALTER TABLE extracted_fields ADD COLUMN reason_codes_json TEXT")
             )
     if "oauth_states" in table_names:
         oauth_state_cols = {c["name"] for c in insp.get_columns("oauth_states")}
