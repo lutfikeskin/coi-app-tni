@@ -47,6 +47,10 @@ from core.application.extraction_review import (
     normalize_policy_overrides,
     raise_collection_validation_error,
 )
+from core.application.candidate_persistence import (
+    CandidatePersistenceOutcome,
+    persist_policy_number_candidates,
+)
 from core.application.document_core_persistence import (
     DocumentCorePersistenceOutcome,
     persist_document_core,
@@ -81,6 +85,12 @@ from modules.extraction.document_core_processor import (
     DocumentCoreProcessorError,
     process_document_core,
 )
+from modules.extraction.policy_number_candidates import (
+    CONFIGURATION_FINGERPRINT as POLICY_NUMBER_CONFIGURATION_FINGERPRINT,
+    POLICY_NUMBER_EXTRACTOR_NAME,
+    POLICY_NUMBER_EXTRACTOR_VERSION,
+    POLICY_NUMBER_FIELD,
+)
 from modules.extraction.schemas import CLASSIFICATION_SCHEMA
 
 
@@ -113,6 +123,7 @@ class ExtractionJobService:
         *,
         actor: AuditActor | None = None,
         document_core_persistence_mode: str = "disabled",
+        candidate_persistence_mode: str = "disabled",
     ) -> None:
         self.session = session
         self.artifact_store = artifact_store
@@ -120,6 +131,9 @@ class ExtractionJobService:
         self.operations = JobOperationsService(session, actor=actor)
         self.document_core_persistence_mode = (
             document_core_persistence_mode or "disabled"
+        ).strip().lower() or "disabled"
+        self.candidate_persistence_mode = (
+            candidate_persistence_mode or "disabled"
         ).strip().lower() or "disabled"
 
     def create_process_pdf_job(
@@ -855,13 +869,18 @@ class ExtractionJobService:
                 policy_id=policy_id,
                 message=message or "Saved with relationship.",
             )
-            self._maybe_persist_document_core_after_save(
+            core_outcome = self._maybe_persist_document_core_after_save(
                 job,
                 reviewed,
                 disposition="saved",
                 representation=representation,
                 prep_outcome=prep_outcome,
                 prep_started=prep_started,
+            )
+            self._maybe_persist_candidates_after_save(
+                reviewed,
+                core_outcome=core_outcome,
+                representation=representation,
             )
             return ReviewDispositionResult(
                 job_uuid=str(job.job_uuid),
@@ -949,13 +968,18 @@ class ExtractionJobService:
             policy_id=policy_id,
             message=message,
         )
-        self._maybe_persist_document_core_after_save(
+        core_outcome = self._maybe_persist_document_core_after_save(
             job,
             reviewed,
             disposition=disposition,
             representation=representation,
             prep_outcome=prep_outcome,
             prep_started=prep_started,
+        )
+        self._maybe_persist_candidates_after_save(
+            reviewed,
+            core_outcome=core_outcome,
+            representation=representation,
         )
         self._dispose_extraction_artifacts(job)
         return ReviewDispositionResult(
@@ -1550,10 +1574,10 @@ class ExtractionJobService:
         representation: DocumentRepresentation | None,
         prep_outcome: DocumentCorePersistenceOutcome | None,
         prep_started: float | None,
-    ) -> None:
+    ) -> DocumentCorePersistenceOutcome | None:
         """Persist document-core rows after a successful save; never raise to callers."""
         if self.document_core_persistence_mode != "shadow":
-            return
+            return None
         try:
             outcome = self._document_core_persistence_outcome_after_save(
                 reviewed,
@@ -1563,11 +1587,115 @@ class ExtractionJobService:
                 prep_started=prep_started,
             )
             self._emit_document_core_persistence_telemetry(outcome, representation)
+            return outcome
         except Exception:
             logger.debug(
                 "document_core_persistence containment swallowed an unexpected error",
                 exc_info=True,
             )
+            return None
+
+    def _maybe_persist_candidates_after_save(
+        self,
+        reviewed: Mapping[str, object],
+        *,
+        core_outcome: DocumentCorePersistenceOutcome | None,
+        representation: DocumentRepresentation | None,
+    ) -> None:
+        """Persist policy-number candidates after document-core persist; never raise."""
+        if self.candidate_persistence_mode != "shadow":
+            return
+        try:
+            outcome = self._candidate_persistence_outcome_after_save(
+                reviewed,
+                core_outcome=core_outcome,
+                representation=representation,
+            )
+            self._emit_candidate_persistence_telemetry(outcome)
+        except Exception:
+            logger.debug(
+                "candidate_persistence containment swallowed an unexpected error",
+                exc_info=True,
+            )
+
+    def _candidate_persistence_outcome_after_save(
+        self,
+        reviewed: Mapping[str, object],
+        *,
+        core_outcome: DocumentCorePersistenceOutcome | None,
+        representation: DocumentRepresentation | None,
+    ) -> CandidatePersistenceOutcome:
+        if (
+            core_outcome is None
+            or core_outcome.status != "persisted"
+            or representation is None
+        ):
+            return CandidatePersistenceOutcome(
+                status="skipped",
+                reason_code="regions_missing",
+            )
+
+        run_id_raw = reviewed.get("_extraction_run_id")
+        try:
+            run_id = int(run_id_raw) if run_id_raw is not None else None
+        except (TypeError, ValueError):
+            run_id = None
+        if run_id is None:
+            return CandidatePersistenceOutcome(
+                status="skipped",
+                reason_code="run_not_linked",
+            )
+
+        self.session.flush()
+        run = self.session.get(ExtractionRun, run_id)
+        if run is None or run.document_id is None:
+            return CandidatePersistenceOutcome(
+                status="skipped",
+                reason_code="run_not_linked",
+            )
+        document = self.session.get(Document, int(run.document_id))
+        if document is None:
+            return CandidatePersistenceOutcome(
+                status="skipped",
+                reason_code="run_not_linked",
+            )
+
+        return persist_policy_number_candidates(
+            self.session,
+            document=document,
+            extraction_run_id=run_id,
+            representation=representation,
+        )
+
+    @staticmethod
+    def _emit_candidate_persistence_telemetry(
+        outcome: CandidatePersistenceOutcome,
+    ) -> None:
+        metadata = {
+            "stage": "candidate_persistence",
+            "mode": "shadow",
+            "reason_code": outcome.reason_code,
+            "field_name": POLICY_NUMBER_FIELD,
+            "candidate_count": int(outcome.candidate_count),
+            "valid_candidate_count": int(outcome.valid_candidate_count),
+            "evidence_link_count": int(outcome.evidence_link_count),
+            "unresolved_evidence_count": int(outcome.unresolved_evidence_count),
+            "extractor_name": POLICY_NUMBER_EXTRACTOR_NAME,
+            "extractor_version": POLICY_NUMBER_EXTRACTOR_VERSION,
+            "configuration_fingerprint": POLICY_NUMBER_CONFIGURATION_FINGERPRINT,
+            "provider_call_count": 0,
+            "retry_count": 0,
+            "estimated_cost_usd": 0.0,
+        }
+        try:
+            log_event(
+                "candidate_persistence_observed",
+                status=outcome.status,
+                duration_ms=outcome.duration_ms,
+                metadata=metadata,
+            )
+        except Exception:
+            pass
 
     def _document_core_persistence_outcome_after_save(
         self,

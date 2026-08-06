@@ -41,9 +41,27 @@ Exactly one best-effort `policy_number_shadow_observed` event is emitted per sha
 
 `DOCUMENT_CORE_PERSISTENCE_MODE` defaults to `disabled` and accepts only `disabled` or `shadow`. It is independent of `DOCUMENT_CORE_MODE`: processing observation and persistence are separately controllable. Configuration comes from the process environment or approved Streamlit secrets (never browser session state).
 
-When mode is `shadow`, a successful job-mediated save (`ExtractionJobService.save_review_for_job` with disposition `saved`) re-parses the retained source artifact after SHA-256 verification against `_source_document_sha256`, then writes one `pipeline_component_runs` row (`component_type=document_processor`), one `document_pages` row per page, and geometry-only `document_regions` (reading order and normalized bounding boxes). Native text, region text, page images, and `artifact_reference` are never persisted. The rewrite is idempotent per document (regions → pages → document-processor component runs, then insert).
+When mode is `shadow`, a successful job-mediated save (`ExtractionJobService.save_review_for_job` with disposition `saved`) re-parses the retained source artifact after SHA-256 verification against `_source_document_sha256`, then writes one `pipeline_component_runs` row (`component_type=document_processor`), one `document_pages` row per page, and geometry-only `document_regions` (reading order and normalized bounding boxes). Native text, region text, page images, and `artifact_reference` are never persisted. The rewrite is idempotent per document: dependent candidate/evidence/`field_extractor` rows are cleared first (when present), then regions → pages → document-processor component runs, then insert.
 
 Persistence runs in the same caller-owned unit of work behind a SAVEPOINT and is fully contained: missing/expired artifacts, SHA mismatches, parse failures, and non-`saved` dispositions leave the save disposition, message, and policy data unchanged and emit reason-coded `document_core_persistence_observed` telemetry without document text, filenames, or PII. Disabled mode performs no artifact read, no parse, no row writes, and no telemetry. Document identity remains save-time (ADR-0001). The Streamlit direct-save path is intentionally uncovered (no durable source bytes). Gemini remains the sole authoritative extraction baseline; these rows are observational until a later promotion decision.
+
+## Candidate and evidence persistence at save time (M06c)
+
+`CANDIDATE_PERSISTENCE_MODE` defaults to `disabled` and accepts only `disabled` or `shadow`. Configuration comes from the process environment or approved Streamlit secrets (never browser session state). It is independent of `CANDIDATE_GENERATION_MODE` (M06a in-memory observation).
+
+Hard dependency: shadow candidate persistence runs only when `DOCUMENT_CORE_PERSISTENCE_MODE=shadow` and the document-core writer reports `persisted` in the same job-mediated save. Otherwise the attempt is skipped with reason `regions_missing` and no candidate rows are written.
+
+When both flags are `shadow` and document-core persistence succeeds, the save reuses the already-parsed `DocumentRepresentation` (no second parse) and writes:
+
+* one `pipeline_component_runs` row with `component_type=field_extractor` and M06a extractor identity (`policy_number_label_extractor`);
+* one `extraction_candidates` row per `policy.policy_number` candidate (valid and invalid), including validation columns; competing values are preserved;
+* one `extraction_candidate_evidence` row per resolvable evidence ref linked to a just-written word `document_regions` row via `(page_number, region_type=word, reading_order)`.
+
+Unresolved evidence refs are skipped and counted; `region_id` is never invented. A candidate with zero resolvable refs is still persisted. `extracted_fields` resolution columns (`selected_candidate_id` and companions) are never written.
+
+The shared document-core rewrite deletes in FK-safe order unconditionally before rewriting regions: evidence → candidates → `field_extractor` component runs → regions → pages → `document_processor` component runs. That prefix runs whenever document-core persistence rewrites, even if `CANDIDATE_PERSISTENCE_MODE` is disabled, so disabling candidate persistence after a shadow write cannot break region rewrite.
+
+Persistence is SAVEPOINT-contained and cannot change save disposition, message, or policy data. Telemetry event `candidate_persistence_observed` is value-free (counts, statuses, identities, durations only). Disabled mode emits no candidate event and writes no candidate rows. Gemini remains the sole authoritative extraction baseline.
 
 ## Classification
 

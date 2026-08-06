@@ -1,0 +1,821 @@
+"""M06c save-time policy-number candidate and evidence persistence tests."""
+
+from __future__ import annotations
+
+import hashlib
+from datetime import date, datetime
+from io import BytesIO
+from types import SimpleNamespace
+
+import pytest
+from pypdf import PdfWriter
+
+from core.application.artifact_storage import InMemoryArtifactStore
+from core.application.candidate_persistence import (
+    COMPONENT_TYPE_FIELD_EXTRACTOR,
+    CandidatePersistenceOutcome,
+    persist_policy_number_candidates,
+)
+from core.application.document_core_persistence import (
+    COMPONENT_TYPE_DOCUMENT_PROCESSOR,
+    persist_document_core,
+)
+from core.application.extraction_jobs import ExtractionJobExecutor, ExtractionJobService
+from core.application.malware_scan import AllowAllMalwareScanner
+from core.audit import AuditActor
+from core.database import (
+    AppUser,
+    Document,
+    DocumentPage,
+    DocumentRegion,
+    ExtractedField,
+    ExtractionCandidate,
+    ExtractionCandidateEvidence,
+    ExtractionRun,
+    PipelineComponentRun,
+    Policy,
+    init_db,
+)
+from core.document_intelligence_contracts import (
+    DocumentPage as ContractPage,
+    DocumentRegion as ContractRegion,
+    DocumentRepresentation,
+    FieldCandidate,
+    PageTextQuality,
+    ProcessorIdentity,
+    SourceDocument,
+)
+from core.platform.config import (
+    RuntimeSettings,
+    resolve_candidate_persistence_mode,
+)
+from core.platform.runtime import AppRuntime
+from core.platform.streamlit_adapter import runtime_settings_from_streamlit
+from core.platform.unit_of_work import UnitOfWork
+from modules.extraction.document_core_processor import CONFIGURATION_FINGERPRINT
+from modules.extraction.policy_number_candidates import (
+    CONFIGURATION_FINGERPRINT as POLICY_NUMBER_CONFIGURATION_FINGERPRINT,
+    POLICY_NUMBER_EXTRACTOR_NAME,
+    POLICY_NUMBER_EXTRACTOR_VERSION,
+    POLICY_NUMBER_FIELD,
+)
+
+
+def _policy(**kwargs) -> Policy:
+    defaults = {
+        "insured_name": "Ada",
+        "carrier_name": "Example",
+        "effective_date": date(2024, 1, 1),
+        "expiration_date": date(2025, 1, 1),
+        "status": "Active",
+    }
+    defaults.update(kwargs)
+    return Policy(**defaults)
+
+
+def _minimal_pdf() -> bytes:
+    buffer = BytesIO()
+    writer = PdfWriter()
+    writer.add_blank_page(width=72, height=72)
+    writer.write(buffer)
+    return buffer.getvalue()
+
+
+def _pdf_with_text(text: str = "Policy Number ABC-12345") -> bytes:
+    import fitz
+
+    document = fitz.open()
+    page = document.new_page(width=200, height=200)
+    page.insert_text((20, 40), text)
+    content = document.tobytes()
+    document.close()
+    return content
+
+
+def _actor() -> AuditActor:
+    return AuditActor(user_id=1, email="op@example.com", role="user")
+
+
+def _saveable_payload(*, policy_number: str = "POL-CAND-1") -> dict:
+    return {
+        "document_type": "policy",
+        "classification": {
+            "policy_type": "commercial_auto",
+            "document_type": "policy_declaration",
+        },
+        "policy": {
+            "insured_name": "Ada Lovelace",
+            "business_name": "Analytical Engines LLC",
+            "policy_number": policy_number,
+            "carrier_name": "Example Mutual",
+            "effective_date": "2024-01-01",
+            "expiration_date": "2025-01-01",
+            "status": "Active",
+        },
+        "coverages": [],
+        "vehicles": [],
+        "drivers": [],
+    }
+
+
+def _seed_user_and_job(engine, store, *, idempotency_key: str, pdf: bytes | None = None):
+    content = pdf if pdf is not None else _minimal_pdf()
+    sha = hashlib.sha256(content).hexdigest()
+    with UnitOfWork(engine) as uow:
+        user = uow.session.query(AppUser).filter_by(email="op@example.com").one_or_none()
+        if user is None:
+            user = AppUser(email="op@example.com", role="user", status="approved")
+            uow.session.add(user)
+            uow.session.flush()
+        actor = AuditActor(user_id=int(user.id), email=user.email, role=user.role)
+        created = ExtractionJobService(uow.session, store, actor=actor).create_process_pdf_job(
+            content=content,
+            filename="policy.pdf",
+            content_type="application/pdf",
+            sha256=sha,
+            idempotency_key=idempotency_key,
+        )
+        uow.commit()
+        return str(created.snapshot.job_id), sha, content
+
+
+def _execute_with_payload(engine, store, job_uuid: str, payload: dict, *, pdf: bytes) -> None:
+    sha = hashlib.sha256(pdf).hexdigest()
+
+    def fake_process_pdf(content, api_key, **kwargs):
+        session = kwargs["session"]
+        correlation_id = kwargs["correlation_id"]
+        run = ExtractionRun(
+            correlation_id=correlation_id,
+            document_sha256=sha,
+            status="succeeded",
+            started_at=datetime.utcnow(),
+            completed_at=datetime.utcnow(),
+            steps_json=[],
+        )
+        session.add(run)
+        session.flush()
+        data = dict(payload)
+        data["_extraction_run_id"] = int(run.id)
+        data["_source_document_sha256"] = sha
+        return (data, {"source": "test", "correlation_id": correlation_id}, None)
+
+    executor = ExtractionJobExecutor(
+        engine,
+        store,
+        malware_scanner=AllowAllMalwareScanner(),
+        api_key="test-key",
+        process_pdf=fake_process_pdf,
+    )
+    assert executor.execute(job_uuid) is True
+
+
+def _word_page(*words: str) -> ContractPage:
+    regions = tuple(
+        ContractRegion(
+            page_number=1,
+            kind="word",
+            bounds=(0.1, 0.1 + index * 0.05, 0.4, 0.15 + index * 0.05),
+            text=word,
+            reading_order=index,
+        )
+        for index, word in enumerate(words)
+    )
+    return ContractPage(
+        number=1,
+        width=100.0,
+        height=200.0,
+        regions=regions,
+        native_text=" ".join(words),
+        text_quality=PageTextQuality(
+            native_character_count=sum(len(word) for word in words),
+            word_count=len(words),
+            block_count=0,
+            text_poor=False,
+        ),
+    )
+
+
+def _representation_with_words(*words: str) -> DocumentRepresentation:
+    return DocumentRepresentation(
+        source=SourceDocument(sha256="a" * 64),
+        pages=(_word_page(*words),),
+        processor=ProcessorIdentity("pymupdf", "1.0.0", CONFIGURATION_FINGERPRINT),
+    )
+
+
+def _seed_document_and_run(session, *, sha: str = "e" * 64, policy_number: str = "POL-SEED"):
+    policy = _policy(policy_number=policy_number)
+    session.add(policy)
+    session.flush()
+    document = Document(
+        tenant_id=1,
+        sha256=sha,
+        document_type="policy_declaration",
+        source_channel="extraction",
+        parse_status="extracted",
+        review_status="completed",
+        policy_id=policy.id,
+    )
+    session.add(document)
+    session.flush()
+    run = ExtractionRun(
+        tenant_id=1,
+        correlation_id=f"cand-{policy_number}",
+        document_sha256=sha,
+        status="succeeded",
+        document_id=document.id,
+        policy_id=policy.id,
+        started_at=datetime.utcnow(),
+        completed_at=datetime.utcnow(),
+    )
+    session.add(run)
+    session.flush()
+    return document, run
+
+
+def test_candidate_persistence_mode_resolver_and_threading(mock_db_session, monkeypatch):
+    assert RuntimeSettings.from_env({}).candidate_persistence_mode == "disabled"
+    assert (
+        RuntimeSettings.from_env({"CANDIDATE_PERSISTENCE_MODE": " SHADOW "})
+        .candidate_persistence_mode
+        == "shadow"
+    )
+    with pytest.raises(ValueError, match="CANDIDATE_PERSISTENCE_MODE"):
+        resolve_candidate_persistence_mode({"CANDIDATE_PERSISTENCE_MODE": "enabled"})
+
+    monkeypatch.delenv("CANDIDATE_PERSISTENCE_MODE", raising=False)
+    fake_st = SimpleNamespace(
+        session_state={"CANDIDATE_PERSISTENCE_MODE": "shadow"},
+        secrets={"CANDIDATE_PERSISTENCE_MODE": "disabled"},
+    )
+    assert runtime_settings_from_streamlit(fake_st).candidate_persistence_mode == "disabled"
+    fake_st.secrets["CANDIDATE_PERSISTENCE_MODE"] = "shadow"
+    assert runtime_settings_from_streamlit(fake_st).candidate_persistence_mode == "shadow"
+
+    runtime = AppRuntime(
+        engine=mock_db_session.get_bind(),
+        settings=RuntimeSettings(candidate_persistence_mode="shadow"),
+    )
+    service = runtime.extraction_jobs(mock_db_session)
+    assert service.candidate_persistence_mode == "shadow"
+
+
+def test_persist_policy_number_candidates_success(tmp_path):
+    engine = init_db(str(tmp_path / "cand-success.db"))
+    representation = _representation_with_words("Policy", "Number", "ABC-12345")
+
+    with UnitOfWork(engine) as uow:
+        document, run = _seed_document_and_run(uow.session, policy_number="POL-SUCCESS")
+        core = persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        assert core.status == "persisted"
+        outcome = persist_policy_number_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        uow.commit()
+
+    assert outcome.status == "persisted"
+    assert outcome.candidate_count >= 1
+    assert outcome.valid_candidate_count >= 1
+    assert outcome.evidence_link_count >= 1
+    assert outcome.unresolved_evidence_count == 0
+
+    with UnitOfWork(engine) as uow:
+        extractor_runs = (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
+            .all()
+        )
+        assert len(extractor_runs) == 1
+        assert extractor_runs[0].implementation_name == POLICY_NUMBER_EXTRACTOR_NAME
+        assert extractor_runs[0].implementation_version == POLICY_NUMBER_EXTRACTOR_VERSION
+        assert extractor_runs[0].config_fingerprint == POLICY_NUMBER_CONFIGURATION_FINGERPRINT
+        assert extractor_runs[0].tenant_id == 1
+
+        candidates = uow.session.query(ExtractionCandidate).all()
+        assert len(candidates) == outcome.candidate_count
+        assert all(c.field_name == POLICY_NUMBER_FIELD for c in candidates)
+        assert all(c.tenant_id == 1 for c in candidates)
+        assert any(c.validation_status == "valid" for c in candidates)
+
+        evidence = uow.session.query(ExtractionCandidateEvidence).all()
+        assert len(evidence) == outcome.evidence_link_count
+        regions = {r.id: r for r in uow.session.query(DocumentRegion).all()}
+        pages = {p.id: p for p in uow.session.query(DocumentPage).all()}
+        for row in evidence:
+            region = regions[row.region_id]
+            page = pages[region.page_id]
+            assert region.region_type == "word"
+            assert row.page_number == page.page_number
+            assert row.tenant_id == 1
+
+        fields = uow.session.query(ExtractedField).all()
+        assert all(getattr(f, "selected_candidate_id", None) is None for f in fields)
+
+
+def test_persist_empty_candidates_still_writes_component_run(tmp_path):
+    engine = init_db(str(tmp_path / "cand-empty.db"))
+    representation = _representation_with_words("Hello", "World", "Only")
+
+    with UnitOfWork(engine) as uow:
+        document, run = _seed_document_and_run(uow.session, policy_number="POL-EMPTY")
+        persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        outcome = persist_policy_number_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        uow.commit()
+
+    assert outcome.status == "persisted"
+    assert outcome.candidate_count == 0
+    assert outcome.evidence_link_count == 0
+    with UnitOfWork(engine) as uow:
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
+            .count()
+            == 1
+        )
+        assert uow.session.query(ExtractionCandidate).count() == 0
+        assert uow.session.query(ExtractionCandidateEvidence).count() == 0
+
+
+def test_persist_invalid_and_competing_candidates(tmp_path):
+    engine = init_db(str(tmp_path / "cand-invalid.db"))
+    # Valid + too-short value after a second label (AB is too short).
+    representation = _representation_with_words(
+        "Policy", "Number", "VALID-12345", "Policy", "No", "AB"
+    )
+
+    with UnitOfWork(engine) as uow:
+        document, run = _seed_document_and_run(uow.session, policy_number="POL-INVALID")
+        persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        outcome = persist_policy_number_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        uow.commit()
+
+    assert outcome.status == "persisted"
+    assert outcome.candidate_count >= 2
+    with UnitOfWork(engine) as uow:
+        statuses = {
+            row.validation_status for row in uow.session.query(ExtractionCandidate).all()
+        }
+        assert "valid" in statuses
+        assert "invalid" in statuses
+        invalid = (
+            uow.session.query(ExtractionCandidate)
+            .filter_by(validation_status="invalid")
+            .all()
+        )
+        assert invalid
+        assert all(row.validation_reason_code for row in invalid)
+
+
+def test_persist_idempotent_rewrite_via_document_core_delete(tmp_path):
+    engine = init_db(str(tmp_path / "cand-idempotent.db"))
+    first = _representation_with_words("Policy", "Number", "FIRST-12345")
+    second = _representation_with_words("Policy", "Number", "SECOND-99999")
+
+    with UnitOfWork(engine) as uow:
+        document, run = _seed_document_and_run(uow.session, policy_number="POL-IDEM")
+        persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=first,
+        )
+        first_outcome = persist_policy_number_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=first,
+        )
+        assert first_outcome.status == "persisted"
+
+        second_core = persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=second,
+        )
+        assert second_core.status == "persisted"
+        second_outcome = persist_policy_number_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=second,
+        )
+        uow.commit()
+
+    assert second_outcome.status == "persisted"
+    with UnitOfWork(engine) as uow:
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
+            .count()
+            == 1
+        )
+        candidates = uow.session.query(ExtractionCandidate).all()
+        assert len(candidates) == second_outcome.candidate_count
+        assert any("SECOND" in str(c.normalized_value) for c in candidates)
+        assert not any("FIRST" in str(c.normalized_value) for c in candidates)
+
+
+def test_unresolved_evidence_ref_skipped(tmp_path, monkeypatch):
+    engine = init_db(str(tmp_path / "cand-unresolved.db"))
+    representation = _representation_with_words("Policy", "Number", "ABC-12345")
+
+    with UnitOfWork(engine) as uow:
+        document, run = _seed_document_and_run(uow.session, policy_number="POL-UNRES")
+        persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+
+        def fake_extract(_representation):
+            return (
+                FieldCandidate(
+                    field_name=POLICY_NUMBER_FIELD,
+                    value="ABC-12345",
+                    producer_id="test",
+                    evidence_refs=("page=1;word=0", "page=99;word=0", "not-a-ref"),
+                ),
+            )
+
+        monkeypatch.setattr(
+            "core.application.candidate_persistence.extract_policy_number_candidates",
+            fake_extract,
+        )
+        outcome = persist_policy_number_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        uow.commit()
+
+    assert outcome.status == "persisted"
+    assert outcome.candidate_count == 1
+    assert outcome.unresolved_evidence_count == 2
+    assert outcome.evidence_link_count == 1
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(ExtractionCandidate).count() == 1
+        assert uow.session.query(ExtractionCandidateEvidence).count() == 1
+
+
+def test_extractor_failure_rolls_back_savepoint(tmp_path, monkeypatch):
+    engine = init_db(str(tmp_path / "cand-extract-fail.db"))
+    representation = _representation_with_words("Policy", "Number", "ABC-12345")
+
+    with UnitOfWork(engine) as uow:
+        document, run = _seed_document_and_run(uow.session, policy_number="POL-XFAIL")
+        persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        monkeypatch.setattr(
+            "core.application.candidate_persistence.extract_policy_number_candidates",
+            lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("boom")),
+        )
+        outcome = persist_policy_number_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        uow.commit()
+
+    assert outcome.status == "failed"
+    assert outcome.reason_code == "extractor_failed"
+    with UnitOfWork(engine) as uow:
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(component_type=COMPONENT_TYPE_DOCUMENT_PROCESSOR)
+            .count()
+            == 1
+        )
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
+            .count()
+            == 0
+        )
+        assert uow.session.query(ExtractionCandidate).count() == 0
+
+
+def test_tenant_mismatch_refuses_rows(tmp_path):
+    engine = init_db(str(tmp_path / "cand-tenant.db"))
+    representation = _representation_with_words("Policy", "Number", "ABC-12345")
+
+    with UnitOfWork(engine) as uow:
+        policy = _policy(policy_number="POL-TENANT")
+        uow.session.add(policy)
+        uow.session.flush()
+        document = Document(
+            tenant_id=1,
+            sha256="f" * 64,
+            document_type="policy_declaration",
+            source_channel="extraction",
+            parse_status="extracted",
+            review_status="completed",
+            policy_id=policy.id,
+        )
+        uow.session.add(document)
+        uow.session.flush()
+        run = ExtractionRun(
+            tenant_id=2,
+            correlation_id="cand-tenant",
+            document_sha256=document.sha256,
+            status="succeeded",
+            document_id=document.id,
+            policy_id=policy.id,
+            started_at=datetime.utcnow(),
+        )
+        uow.session.add(run)
+        uow.session.flush()
+        outcome = persist_policy_number_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        uow.commit()
+
+    assert outcome.status == "failed"
+    assert outcome.reason_code == "tenant_mismatch"
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(ExtractionCandidate).count() == 0
+
+
+def test_shadow_save_persists_candidates_and_evidence(tmp_path):
+    engine = init_db(str(tmp_path / "cand-shadow-save.db"))
+    store = InMemoryArtifactStore()
+    pdf = _pdf_with_text("Policy Number ABC-12345")
+    job_uuid, _sha, _content = _seed_user_and_job(
+        engine, store, idempotency_key="cand-shadow-1", pdf=pdf
+    )
+    _execute_with_payload(
+        engine,
+        store,
+        job_uuid,
+        _saveable_payload(policy_number="POL-SHADOW-CAND"),
+        pdf=pdf,
+    )
+
+    events: list[dict] = []
+
+    with UnitOfWork(engine) as uow:
+        service = ExtractionJobService(
+            uow.session,
+            store,
+            actor=_actor(),
+            document_core_persistence_mode="shadow",
+            candidate_persistence_mode="shadow",
+        )
+        original_emit = service._emit_candidate_persistence_telemetry
+
+        def capture(outcome):
+            events.append(
+                {
+                    "status": outcome.status,
+                    "reason_code": outcome.reason_code,
+                    "candidate_count": outcome.candidate_count,
+                }
+            )
+            return original_emit(outcome)
+
+        service._emit_candidate_persistence_telemetry = capture  # type: ignore[method-assign]
+        result = service.save_review_for_job(job_uuid, idempotency_key="cand-shadow-save-1")
+        uow.commit()
+
+    assert result.success is True
+    assert result.disposition == "saved"
+    assert events
+    assert events[0]["status"] == "persisted"
+
+    with UnitOfWork(engine) as uow:
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(component_type=COMPONENT_TYPE_DOCUMENT_PROCESSOR)
+            .count()
+            == 1
+        )
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
+            .count()
+            == 1
+        )
+        assert uow.session.query(ExtractionCandidate).count() >= 1
+        assert uow.session.query(ExtractionCandidateEvidence).count() >= 1
+        fields = uow.session.query(ExtractedField).all()
+        assert all(f.selected_candidate_id is None for f in fields)
+        assert all(f.resolution_method is None for f in fields)
+
+
+def test_flag_disabled_skips_candidate_writes(tmp_path):
+    engine = init_db(str(tmp_path / "cand-disabled.db"))
+    store = InMemoryArtifactStore()
+    pdf = _pdf_with_text("Policy Number ABC-12345")
+    job_uuid, _sha, _ = _seed_user_and_job(
+        engine, store, idempotency_key="cand-disabled-1", pdf=pdf
+    )
+    _execute_with_payload(
+        engine,
+        store,
+        job_uuid,
+        _saveable_payload(policy_number="POL-CAND-OFF"),
+        pdf=pdf,
+    )
+
+    with UnitOfWork(engine) as uow:
+        service = ExtractionJobService(
+            uow.session,
+            store,
+            actor=_actor(),
+            document_core_persistence_mode="shadow",
+            candidate_persistence_mode="disabled",
+        )
+        result = service.save_review_for_job(job_uuid, idempotency_key="cand-disabled-save-1")
+        uow.commit()
+
+    assert result.success is True
+    with UnitOfWork(engine) as uow:
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(component_type=COMPONENT_TYPE_DOCUMENT_PROCESSOR)
+            .count()
+            == 1
+        )
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
+            .count()
+            == 0
+        )
+        assert uow.session.query(ExtractionCandidate).count() == 0
+
+
+def test_core_dependency_skips_regions_missing(tmp_path):
+    engine = init_db(str(tmp_path / "cand-regions-missing.db"))
+    store = InMemoryArtifactStore()
+    pdf = _pdf_with_text("Policy Number ABC-12345")
+    job_uuid, _sha, _ = _seed_user_and_job(
+        engine, store, idempotency_key="cand-missing-1", pdf=pdf
+    )
+    _execute_with_payload(
+        engine,
+        store,
+        job_uuid,
+        _saveable_payload(policy_number="POL-CAND-MISS"),
+        pdf=pdf,
+    )
+
+    outcomes: list[CandidatePersistenceOutcome] = []
+    with UnitOfWork(engine) as uow:
+        service = ExtractionJobService(
+            uow.session,
+            store,
+            actor=_actor(),
+            document_core_persistence_mode="disabled",
+            candidate_persistence_mode="shadow",
+        )
+
+        def capture(outcome):
+            outcomes.append(outcome)
+
+        service._emit_candidate_persistence_telemetry = capture  # type: ignore[method-assign]
+        result = service.save_review_for_job(job_uuid, idempotency_key="cand-missing-save-1")
+        uow.commit()
+
+    assert result.success is True
+    assert outcomes
+    assert outcomes[0].status == "skipped"
+    assert outcomes[0].reason_code == "regions_missing"
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(ExtractionCandidate).count() == 0
+        assert uow.session.query(DocumentPage).count() == 0
+
+
+def test_baseline_save_unchanged_with_candidate_flag(tmp_path):
+    engine = init_db(str(tmp_path / "cand-baseline.db"))
+    store = InMemoryArtifactStore()
+    pdf = _minimal_pdf()
+
+    def _run(key: str, policy_number: str, *, cand_mode: str):
+        job_uuid, _sha, _ = _seed_user_and_job(
+            engine, store, idempotency_key=key, pdf=pdf
+        )
+        _execute_with_payload(
+            engine,
+            store,
+            job_uuid,
+            _saveable_payload(policy_number=policy_number),
+            pdf=pdf,
+        )
+
+        with UnitOfWork(engine) as uow:
+            result = ExtractionJobService(
+                uow.session,
+                store,
+                actor=_actor(),
+                document_core_persistence_mode="shadow",
+                candidate_persistence_mode=cand_mode,
+            ).save_review_for_job(job_uuid, idempotency_key=f"{key}-save")
+            uow.commit()
+            return result
+
+    off = _run("cand-base-off", "POL-CAND-BASE-OFF", cand_mode="disabled")
+    on = _run("cand-base-on", "POL-CAND-BASE-ON", cand_mode="shadow")
+    assert off.success is True and on.success is True
+    assert off.disposition == on.disposition == "saved"
+    assert off.policy_id is not None and on.policy_id is not None
+
+
+def test_telemetry_allowlist_excludes_values():
+    outcome = CandidatePersistenceOutcome(
+        status="persisted",
+        reason_code=None,
+        candidate_count=1,
+        valid_candidate_count=1,
+        evidence_link_count=2,
+        unresolved_evidence_count=0,
+        duration_ms=9,
+    )
+    captured: dict = {}
+
+    def fake_log_event(event_name, **kwargs):
+        captured["event"] = event_name
+        captured.update(kwargs)
+        return {"event": event_name}
+
+    import core.application.extraction_jobs as extraction_jobs
+
+    previous = extraction_jobs.log_event
+    extraction_jobs.log_event = fake_log_event
+    try:
+        ExtractionJobService._emit_candidate_persistence_telemetry(outcome)
+    finally:
+        extraction_jobs.log_event = previous
+
+    assert captured["event"] == "candidate_persistence_observed"
+    metadata = captured["metadata"]
+    expected_keys = {
+        "stage",
+        "mode",
+        "reason_code",
+        "field_name",
+        "candidate_count",
+        "valid_candidate_count",
+        "evidence_link_count",
+        "unresolved_evidence_count",
+        "extractor_name",
+        "extractor_version",
+        "configuration_fingerprint",
+        "provider_call_count",
+        "retry_count",
+        "estimated_cost_usd",
+    }
+    assert set(metadata.keys()) == expected_keys
+    forbidden = {
+        "text",
+        "filename",
+        "policy_number",
+        "raw_value",
+        "normalized_value",
+        "snippet",
+        "content",
+    }
+    assert forbidden.isdisjoint(metadata.keys())
+    assert metadata["stage"] == "candidate_persistence"
+    assert metadata["field_name"] == POLICY_NUMBER_FIELD
+    assert metadata["provider_call_count"] == 0
+    assert metadata["estimated_cost_usd"] == 0.0

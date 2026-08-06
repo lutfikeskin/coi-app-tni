@@ -11,6 +11,7 @@ Living execution plans follow [`.agent/PLANS.md`](../../.agent/PLANS.md). Keep e
 | [`insurance_document_intelligence_m05_candidate_evidence_schema.md`](insurance_document_intelligence_m05_candidate_evidence_schema.md) | Add candidate/evidence tables and nullable resolved-field metadata without runtime wiring. |
 | [`insurance_document_intelligence_m06_policy_number_walking_skeleton.md`](insurance_document_intelligence_m06_policy_number_walking_skeleton.md) | Prove the candidate architecture in memory for policy number with shadow telemetry only. |
 | [`insurance_document_intelligence_m06b_document_core_persistence.md`](insurance_document_intelligence_m06b_document_core_persistence.md) | Persist geometry-only document-core rows at save time behind a disabled-by-default shadow flag. |
+| [`insurance_document_intelligence_m06c_candidate_evidence_persistence.md`](insurance_document_intelligence_m06c_candidate_evidence_persistence.md) | Persist policy.policy_number candidates and region-linked evidence at save time behind a disabled-by-default shadow flag. |
 | [`extraction_enterprise_hardening.md`](extraction_enterprise_hardening.md) | Strengthen extraction provenance, review, evaluation, and product extension boundaries. |
 | [`htmx_jinja_migration.md`](htmx_jinja_migration.md) | Migrate workflows from Streamlit to FastAPI/Jinja/HTMX one production-safe cutover at a time. |
 | [`streamlit_parity_web_workflows_2026-07.md`](streamlit_parity_web_workflows_2026-07.md) | Finish hardening and record parity/cutover evidence after the Wave 3–4 web baseline. |

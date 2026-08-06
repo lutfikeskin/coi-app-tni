@@ -13,10 +13,13 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
+from core.application.candidate_persistence import COMPONENT_TYPE_FIELD_EXTRACTOR
 from core.database import (
     Document,
     DocumentPage,
     DocumentRegion,
+    ExtractionCandidate,
+    ExtractionCandidateEvidence,
     ExtractionRun,
     PipelineComponentRun,
 )
@@ -184,7 +187,42 @@ def _delete_document_core_rows(
     tenant_id: int,
     document_id: int,
 ) -> None:
-    """Delete geometry rows for one document in FK-safe order."""
+    """Delete geometry and dependent candidate rows for one document in FK-safe order."""
+    candidate_ids = [
+        row_id
+        for (row_id,) in session.query(ExtractionCandidate.id)
+        .filter(
+            ExtractionCandidate.tenant_id == tenant_id,
+            ExtractionCandidate.document_id == document_id,
+        )
+        .all()
+    ]
+    if candidate_ids:
+        (
+            session.query(ExtractionCandidateEvidence)
+            .filter(
+                ExtractionCandidateEvidence.tenant_id == tenant_id,
+                ExtractionCandidateEvidence.document_id == document_id,
+                ExtractionCandidateEvidence.candidate_id.in_(candidate_ids),
+            )
+            .delete(synchronize_session=False)
+        )
+        (
+            session.query(ExtractionCandidate)
+            .filter(ExtractionCandidate.id.in_(candidate_ids))
+            .delete(synchronize_session=False)
+        )
+
+    (
+        session.query(PipelineComponentRun)
+        .filter(
+            PipelineComponentRun.tenant_id == tenant_id,
+            PipelineComponentRun.document_id == document_id,
+            PipelineComponentRun.component_type == COMPONENT_TYPE_FIELD_EXTRACTOR,
+        )
+        .delete(synchronize_session=False)
+    )
+
     region_ids = [
         row_id
         for (row_id,) in session.query(DocumentRegion.id)

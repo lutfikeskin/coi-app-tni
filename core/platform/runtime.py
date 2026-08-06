@@ -225,6 +225,7 @@ class AppRuntime:
             self._artifact_store,
             actor=actor,
             document_core_persistence_mode=self.settings.document_core_persistence_mode,
+            candidate_persistence_mode=self.settings.candidate_persistence_mode,
         )
 
     def artifact_store(self) -> ArtifactStore:

@@ -11,6 +11,9 @@ import pytest
 from pypdf import PdfWriter
 
 from core.application.artifact_storage import InMemoryArtifactStore
+from core.application.candidate_persistence import (
+    COMPONENT_TYPE_FIELD_EXTRACTOR,
+)
 from core.application.document_core_persistence import (
     COMPONENT_TYPE_DOCUMENT_PROCESSOR,
     DocumentCorePersistenceOutcome,
@@ -25,6 +28,8 @@ from core.database import (
     Document,
     DocumentPage,
     DocumentRegion,
+    ExtractionCandidate,
+    ExtractionCandidateEvidence,
     ExtractionRun,
     PipelineComponentRun,
     Policy,
@@ -396,6 +401,114 @@ def test_persist_document_core_idempotent_rewrite(tmp_path):
         assert uow.session.query(PipelineComponentRun).count() == 1
         assert uow.session.query(DocumentPage).count() == 1
         assert uow.session.query(DocumentRegion).count() == 3
+
+
+def test_persist_document_core_rewrite_with_preexisting_evidence(tmp_path):
+    """Re-save must clear evidence → candidates → field_extractor runs before regions."""
+    engine = init_db(str(tmp_path / "core-persist-evidence-rewrite.db"))
+    first = _synthetic_representation(pages=1, regions_per_page=2)
+    second = _synthetic_representation(pages=1, regions_per_page=4)
+
+    with UnitOfWork(engine) as uow:
+        policy = _policy(policy_number="POL-EVID-REWRITE")
+        uow.session.add(policy)
+        uow.session.flush()
+        document = Document(
+            tenant_id=1,
+            sha256="e" * 64,
+            document_type="policy_declaration",
+            source_channel="extraction",
+            parse_status="extracted",
+            review_status="completed",
+            policy_id=policy.id,
+        )
+        uow.session.add(document)
+        uow.session.flush()
+        run = ExtractionRun(
+            tenant_id=1,
+            correlation_id="core-evidence-rewrite",
+            document_sha256=document.sha256,
+            status="succeeded",
+            document_id=document.id,
+            policy_id=policy.id,
+            started_at=datetime.utcnow(),
+        )
+        uow.session.add(run)
+        uow.session.flush()
+
+        first_outcome = persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=first,
+        )
+        assert first_outcome.status == "persisted"
+
+        extractor_run = PipelineComponentRun(
+            tenant_id=1,
+            document_id=int(document.id),
+            extraction_run_id=int(run.id),
+            component_type=COMPONENT_TYPE_FIELD_EXTRACTOR,
+            implementation_name="policy_number_label_extractor",
+            implementation_version="1.0.0",
+            status="succeeded",
+            attempt_number=1,
+            started_at=datetime.utcnow(),
+            completed_at=datetime.utcnow(),
+        )
+        uow.session.add(extractor_run)
+        uow.session.flush()
+        region = uow.session.query(DocumentRegion).first()
+        assert region is not None
+        candidate = ExtractionCandidate(
+            tenant_id=1,
+            document_id=int(document.id),
+            component_run_id=int(extractor_run.id),
+            field_name="policy.policy_number",
+            raw_value="ABC-12345",
+            normalized_value="ABC-12345",
+            validation_status="valid",
+            validation_reason_code="plausible_format",
+        )
+        uow.session.add(candidate)
+        uow.session.flush()
+        uow.session.add(
+            ExtractionCandidateEvidence(
+                tenant_id=1,
+                document_id=int(document.id),
+                candidate_id=int(candidate.id),
+                region_id=int(region.id),
+                page_number=1,
+            )
+        )
+        uow.session.flush()
+
+        rewrite = persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=second,
+        )
+        uow.commit()
+
+    assert rewrite.status == "persisted"
+    assert rewrite.region_count == 4
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(ExtractionCandidateEvidence).count() == 0
+        assert uow.session.query(ExtractionCandidate).count() == 0
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
+            .count()
+            == 0
+        )
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(component_type=COMPONENT_TYPE_DOCUMENT_PROCESSOR)
+            .count()
+            == 1
+        )
+        assert uow.session.query(DocumentRegion).count() == 4
 
 
 def test_persist_document_core_tenant_mismatch(tmp_path):

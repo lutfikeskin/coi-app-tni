@@ -11,6 +11,7 @@ from core.platform.config import (
     _truthy,
     parse_csv,
     resolve_candidate_generation_mode,
+    resolve_candidate_persistence_mode,
     resolve_document_core_mode,
     resolve_document_core_persistence_mode,
     resolve_shadow_field_comparison_mode,
@@ -101,6 +102,15 @@ def runtime_settings_from_streamlit(st_module: Any) -> RuntimeSettings:
             )
         }
     )
+    candidate_persistence_mode = resolve_candidate_persistence_mode(
+        {
+            "CANDIDATE_PERSISTENCE_MODE": _streamlit_secret(
+                st_module,
+                "CANDIDATE_PERSISTENCE_MODE",
+                os.getenv("CANDIDATE_PERSISTENCE_MODE", ""),
+            )
+        }
+    )
     return RuntimeSettings(
         gemini_api_key=gemini_key,
         gmail_token_encryption_key=gmail_token_key,
@@ -116,4 +126,5 @@ def runtime_settings_from_streamlit(st_module: Any) -> RuntimeSettings:
         candidate_generation_mode=candidate_generation_mode,
         shadow_field_comparison_mode=shadow_field_comparison_mode,
         document_core_persistence_mode=document_core_persistence_mode,
+        candidate_persistence_mode=candidate_persistence_mode,
     )

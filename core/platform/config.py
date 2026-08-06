@@ -71,6 +71,13 @@ def resolve_document_core_persistence_mode(source: Mapping[str, str]) -> str:
     return mode
 
 
+def resolve_candidate_persistence_mode(source: Mapping[str, str]) -> str:
+    mode = (source.get("CANDIDATE_PERSISTENCE_MODE") or "disabled").strip().lower()
+    if mode not in {"disabled", "shadow"}:
+        raise ValueError("CANDIDATE_PERSISTENCE_MODE must be disabled or shadow")
+    return mode
+
+
 @dataclass(frozen=True)
 class RuntimeSettings:
     """Framework-neutral runtime settings for application services."""
@@ -89,6 +96,7 @@ class RuntimeSettings:
     candidate_generation_mode: str = "disabled"
     shadow_field_comparison_mode: str = "disabled"
     document_core_persistence_mode: str = "disabled"
+    candidate_persistence_mode: str = "disabled"
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "RuntimeSettings":
@@ -122,6 +130,7 @@ class RuntimeSettings:
             candidate_generation_mode=resolve_candidate_generation_mode(source),
             shadow_field_comparison_mode=resolve_shadow_field_comparison_mode(source),
             document_core_persistence_mode=resolve_document_core_persistence_mode(source),
+            candidate_persistence_mode=resolve_candidate_persistence_mode(source),
         )
 
 
