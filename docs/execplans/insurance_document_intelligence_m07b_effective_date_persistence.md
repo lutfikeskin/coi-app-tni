@@ -28,7 +28,7 @@ No `expiration_date` or other fields, no resolution persistence (M08), no new fl
 - [x] `docs/EXTRACTION.md` section extended; README index row; `.env.example` comment
 - [x] Independent Tester verification (PASS — 1091 passed / 14 skipped)
 - [x] Independent Reviewer approval (ready — LOW only)
-- [x] Commit + merge decision on `new-extraction-pipeline` (pending FF at commit time)
+- [x] Commit + merge decision on `new-extraction-pipeline` (FF-merged at `7bd5ecb`, 2026-08-07)
 
 ## Approval record
 
