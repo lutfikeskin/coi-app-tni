@@ -16,7 +16,7 @@ M05 adds the durable candidate and evidence schema required by the M06 walking s
 - [x] Deterministic suite green; isolated PostgreSQL upgrade → downgrade → re-upgrade evidence recorded (Validation below).
 - [x] Independent Tester verification (PASS — 1014 passed / 14 skipped; PG cycle re-verified).
 - [x] Independent Reviewer approval (ready — no BLOCKER/HIGH; LOW: uncommitted WT).
-- [ ] Commit + merge to `new-extraction-pipeline` (human).
+- [x] Commit + merge to `new-extraction-pipeline` (human; FF-merged at `45c0777`, 2026-08-06).
 
 ## Approval record
 
