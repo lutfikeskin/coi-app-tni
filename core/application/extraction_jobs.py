@@ -48,8 +48,10 @@ from core.application.extraction_review import (
     raise_collection_validation_error,
 )
 from core.application.candidate_persistence import (
+    CANDIDATE_PERSISTENCE_SPECS,
     CandidatePersistenceOutcome,
-    persist_policy_number_candidates,
+    FieldExtractorSpec,
+    persist_field_candidates,
 )
 from core.application.document_core_persistence import (
     DocumentCorePersistenceOutcome,
@@ -84,12 +86,6 @@ from modules.extraction.document_core_processor import (
     CONFIGURATION_FINGERPRINT,
     DocumentCoreProcessorError,
     process_document_core,
-)
-from modules.extraction.policy_number_candidates import (
-    CONFIGURATION_FINGERPRINT as POLICY_NUMBER_CONFIGURATION_FINGERPRINT,
-    POLICY_NUMBER_EXTRACTOR_NAME,
-    POLICY_NUMBER_EXTRACTOR_VERSION,
-    POLICY_NUMBER_FIELD,
 )
 from modules.extraction.schemas import CLASSIFICATION_SCHEMA
 
@@ -1602,38 +1598,46 @@ class ExtractionJobService:
         core_outcome: DocumentCorePersistenceOutcome | None,
         representation: DocumentRepresentation | None,
     ) -> None:
-        """Persist policy-number candidates after document-core persist; never raise."""
+        """Persist field candidates after document-core persist; never raise."""
         if self.candidate_persistence_mode != "shadow":
             return
         try:
-            outcome = self._candidate_persistence_outcome_after_save(
+            context = self._resolve_candidate_persistence_context(
                 reviewed,
                 core_outcome=core_outcome,
                 representation=representation,
             )
-            self._emit_candidate_persistence_telemetry(outcome)
+            for spec in CANDIDATE_PERSISTENCE_SPECS:
+                try:
+                    outcome = self._candidate_persistence_outcome_for_spec(
+                        context, spec=spec
+                    )
+                    self._emit_candidate_persistence_telemetry(outcome)
+                except Exception:
+                    logger.debug(
+                        "candidate_persistence field containment swallowed an unexpected error",
+                        exc_info=True,
+                    )
         except Exception:
             logger.debug(
                 "candidate_persistence containment swallowed an unexpected error",
                 exc_info=True,
             )
 
-    def _candidate_persistence_outcome_after_save(
+    def _resolve_candidate_persistence_context(
         self,
         reviewed: Mapping[str, object],
         *,
         core_outcome: DocumentCorePersistenceOutcome | None,
         representation: DocumentRepresentation | None,
-    ) -> CandidatePersistenceOutcome:
+    ) -> dict[str, object]:
+        """Resolve gating + run/document once for all field specs."""
         if (
             core_outcome is None
             or core_outcome.status != "persisted"
             or representation is None
         ):
-            return CandidatePersistenceOutcome(
-                status="skipped",
-                reason_code="regions_missing",
-            )
+            return {"skip_reason": "regions_missing"}
 
         run_id_raw = reviewed.get("_extraction_run_id")
         try:
@@ -1641,30 +1645,45 @@ class ExtractionJobService:
         except (TypeError, ValueError):
             run_id = None
         if run_id is None:
-            return CandidatePersistenceOutcome(
-                status="skipped",
-                reason_code="run_not_linked",
-            )
+            return {"skip_reason": "run_not_linked"}
 
         self.session.flush()
         run = self.session.get(ExtractionRun, run_id)
         if run is None or run.document_id is None:
-            return CandidatePersistenceOutcome(
-                status="skipped",
-                reason_code="run_not_linked",
-            )
+            return {"skip_reason": "run_not_linked"}
         document = self.session.get(Document, int(run.document_id))
         if document is None:
+            return {"skip_reason": "run_not_linked"}
+
+        return {
+            "skip_reason": None,
+            "document": document,
+            "run_id": run_id,
+            "representation": representation,
+        }
+
+    def _candidate_persistence_outcome_for_spec(
+        self,
+        context: Mapping[str, object],
+        *,
+        spec: FieldExtractorSpec,
+    ) -> CandidatePersistenceOutcome:
+        skip_reason = context.get("skip_reason")
+        if skip_reason is not None:
             return CandidatePersistenceOutcome(
                 status="skipped",
-                reason_code="run_not_linked",
+                reason_code=str(skip_reason),
+                field_name=spec.field_name,
+                extractor_name=spec.extractor_name,
+                extractor_version=spec.extractor_version,
+                configuration_fingerprint=spec.configuration_fingerprint,
             )
-
-        return persist_policy_number_candidates(
+        return persist_field_candidates(
             self.session,
-            document=document,
-            extraction_run_id=run_id,
-            representation=representation,
+            document=context["document"],  # type: ignore[arg-type]
+            extraction_run_id=int(context["run_id"]),  # type: ignore[arg-type]
+            representation=context["representation"],  # type: ignore[arg-type]
+            spec=spec,
         )
 
     @staticmethod
@@ -1675,14 +1694,14 @@ class ExtractionJobService:
             "stage": "candidate_persistence",
             "mode": "shadow",
             "reason_code": outcome.reason_code,
-            "field_name": POLICY_NUMBER_FIELD,
+            "field_name": outcome.field_name,
             "candidate_count": int(outcome.candidate_count),
             "valid_candidate_count": int(outcome.valid_candidate_count),
             "evidence_link_count": int(outcome.evidence_link_count),
             "unresolved_evidence_count": int(outcome.unresolved_evidence_count),
-            "extractor_name": POLICY_NUMBER_EXTRACTOR_NAME,
-            "extractor_version": POLICY_NUMBER_EXTRACTOR_VERSION,
-            "configuration_fingerprint": POLICY_NUMBER_CONFIGURATION_FINGERPRINT,
+            "extractor_name": outcome.extractor_name,
+            "extractor_version": outcome.extractor_version,
+            "configuration_fingerprint": outcome.configuration_fingerprint,
             "provider_call_count": 0,
             "retry_count": 0,
             "estimated_cost_usd": 0.0,

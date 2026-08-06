@@ -1,14 +1,16 @@
-"""Save-time persistence of policy-number candidates and region-linked evidence.
+"""Save-time persistence of field candidates and region-linked evidence.
 
-Writes one ``field_extractor`` component run, all competing candidates (valid and
-invalid) with validation columns, and evidence rows linked to persisted word
-regions. Callers must contain failures so canonical save outcomes stay unchanged.
+Writes one ``field_extractor`` component run per field extractor, all competing
+candidates (valid and invalid) with validation columns, and evidence rows linked
+to persisted word regions. Callers must contain failures so canonical save
+outcomes stay unchanged.
 """
 
 from __future__ import annotations
 
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -23,7 +25,20 @@ from core.database import (
     ExtractionRun,
     PipelineComponentRun,
 )
-from core.document_intelligence_contracts import DocumentRepresentation
+from core.document_intelligence_contracts import (
+    CandidateValidation,
+    DocumentRepresentation,
+    FieldCandidate,
+)
+from modules.extraction.effective_date_candidates import (
+    CONFIGURATION_FINGERPRINT as EFFECTIVE_DATE_CONFIGURATION_FINGERPRINT,
+    EFFECTIVE_DATE_EXTRACTOR_NAME,
+    EFFECTIVE_DATE_EXTRACTOR_VERSION,
+    EFFECTIVE_DATE_FIELD,
+    extract_effective_date_candidates,
+    normalize_effective_date,
+    validate_effective_date_candidate,
+)
 from modules.extraction.policy_number_candidates import (
     CONFIGURATION_FINGERPRINT,
     POLICY_NUMBER_EXTRACTOR_NAME,
@@ -41,6 +56,74 @@ _EVIDENCE_REF_RE = re.compile(r"^page=(?P<page>\d+);word=(?P<word>\d+)$")
 
 
 @dataclass(frozen=True)
+class FieldExtractorSpec:
+    """Callable + identity bundle for one field's save-time persistence."""
+
+    field_name: str
+    extractor_name: str
+    extractor_version: str
+    configuration_fingerprint: str
+    extract: Callable[[DocumentRepresentation], tuple[FieldCandidate, ...]]
+    validate: Callable[[FieldCandidate], CandidateValidation]
+    normalize: Callable[[str], str]
+
+
+def _policy_number_extract(
+    representation: DocumentRepresentation,
+) -> tuple[FieldCandidate, ...]:
+    # Call-time global lookup so existing monkeypatches of the module attribute work.
+    return extract_policy_number_candidates(representation)
+
+
+def _policy_number_validate(candidate: FieldCandidate) -> CandidateValidation:
+    return validate_policy_number_candidate(candidate)
+
+
+def _policy_number_normalize(value: str) -> str:
+    return normalize_policy_number(value)
+
+
+def _effective_date_extract(
+    representation: DocumentRepresentation,
+) -> tuple[FieldCandidate, ...]:
+    return extract_effective_date_candidates(representation)
+
+
+def _effective_date_validate(candidate: FieldCandidate) -> CandidateValidation:
+    return validate_effective_date_candidate(candidate)
+
+
+def _effective_date_normalize(value: str) -> str:
+    return normalize_effective_date(value)
+
+
+POLICY_NUMBER_SPEC = FieldExtractorSpec(
+    field_name=POLICY_NUMBER_FIELD,
+    extractor_name=POLICY_NUMBER_EXTRACTOR_NAME,
+    extractor_version=POLICY_NUMBER_EXTRACTOR_VERSION,
+    configuration_fingerprint=CONFIGURATION_FINGERPRINT,
+    extract=_policy_number_extract,
+    validate=_policy_number_validate,
+    normalize=_policy_number_normalize,
+)
+
+EFFECTIVE_DATE_SPEC = FieldExtractorSpec(
+    field_name=EFFECTIVE_DATE_FIELD,
+    extractor_name=EFFECTIVE_DATE_EXTRACTOR_NAME,
+    extractor_version=EFFECTIVE_DATE_EXTRACTOR_VERSION,
+    configuration_fingerprint=EFFECTIVE_DATE_CONFIGURATION_FINGERPRINT,
+    extract=_effective_date_extract,
+    validate=_effective_date_validate,
+    normalize=_effective_date_normalize,
+)
+
+CANDIDATE_PERSISTENCE_SPECS: tuple[FieldExtractorSpec, ...] = (
+    POLICY_NUMBER_SPEC,
+    EFFECTIVE_DATE_SPEC,
+)
+
+
+@dataclass(frozen=True)
 class CandidatePersistenceOutcome:
     """Aggregate result of one candidate+evidence persistence attempt."""
 
@@ -51,14 +134,19 @@ class CandidatePersistenceOutcome:
     evidence_link_count: int = 0
     unresolved_evidence_count: int = 0
     duration_ms: int | None = None
+    field_name: str | None = None
+    extractor_name: str | None = None
+    extractor_version: str | None = None
+    configuration_fingerprint: str | None = None
 
 
-def persist_policy_number_candidates(
+def persist_field_candidates(
     session: Session,
     *,
     document: Document,
     extraction_run_id: int,
     representation: DocumentRepresentation,
+    spec: FieldExtractorSpec,
 ) -> CandidatePersistenceOutcome:
     """Insert extractor run, candidates, and evidence inside a SAVEPOINT.
 
@@ -67,6 +155,7 @@ def persist_policy_number_candidates(
     Prior candidate rows are cleared by the shared document-core delete earlier
     in the same save.
     """
+    identity = _identity_from_spec(spec)
     started = time.perf_counter()
     run = session.get(ExtractionRun, int(extraction_run_id))
     if run is None or run.document_id is None or int(run.document_id) != int(document.id):
@@ -74,23 +163,26 @@ def persist_policy_number_candidates(
             status="skipped",
             reason_code="run_not_linked",
             duration_ms=_elapsed_ms(started),
+            **identity,
         )
     if int(run.tenant_id) != int(document.tenant_id):
         return CandidatePersistenceOutcome(
             status="failed",
             reason_code="tenant_mismatch",
             duration_ms=_elapsed_ms(started),
+            **identity,
         )
 
     tenant_id = int(document.tenant_id)
     document_id = int(document.id)
     try:
-        candidates = extract_policy_number_candidates(representation)
+        candidates = spec.extract(representation)
     except Exception:
         return CandidatePersistenceOutcome(
             status="failed",
             reason_code="extractor_failed",
             duration_ms=_elapsed_ms(started),
+            **identity,
         )
 
     try:
@@ -101,12 +193,14 @@ def persist_policy_number_candidates(
                 document_id=document_id,
                 extraction_run_id=int(extraction_run_id),
                 candidates=candidates,
+                spec=spec,
             )
     except Exception:
         return CandidatePersistenceOutcome(
             status="failed",
             reason_code="persist_failed",
             duration_ms=_elapsed_ms(started),
+            **identity,
         )
 
     return CandidatePersistenceOutcome(
@@ -117,7 +211,51 @@ def persist_policy_number_candidates(
         evidence_link_count=counts["evidence_link_count"],
         unresolved_evidence_count=counts["unresolved_evidence_count"],
         duration_ms=_elapsed_ms(started),
+        **identity,
     )
+
+
+def persist_policy_number_candidates(
+    session: Session,
+    *,
+    document: Document,
+    extraction_run_id: int,
+    representation: DocumentRepresentation,
+) -> CandidatePersistenceOutcome:
+    """Thin wrapper: persist ``policy.policy_number`` candidates (M06c semantics)."""
+    return persist_field_candidates(
+        session,
+        document=document,
+        extraction_run_id=extraction_run_id,
+        representation=representation,
+        spec=POLICY_NUMBER_SPEC,
+    )
+
+
+def persist_effective_date_candidates(
+    session: Session,
+    *,
+    document: Document,
+    extraction_run_id: int,
+    representation: DocumentRepresentation,
+) -> CandidatePersistenceOutcome:
+    """Thin wrapper: persist ``policy.effective_date`` candidates (M07b)."""
+    return persist_field_candidates(
+        session,
+        document=document,
+        extraction_run_id=extraction_run_id,
+        representation=representation,
+        spec=EFFECTIVE_DATE_SPEC,
+    )
+
+
+def _identity_from_spec(spec: FieldExtractorSpec) -> dict[str, str]:
+    return {
+        "field_name": spec.field_name,
+        "extractor_name": spec.extractor_name,
+        "extractor_version": spec.extractor_version,
+        "configuration_fingerprint": spec.configuration_fingerprint,
+    }
 
 
 def _write_candidates_and_evidence(
@@ -127,6 +265,7 @@ def _write_candidates_and_evidence(
     document_id: int,
     extraction_run_id: int,
     candidates: tuple,
+    spec: FieldExtractorSpec,
 ) -> dict[str, int]:
     now = datetime.utcnow()
     write_started = time.perf_counter()
@@ -135,11 +274,11 @@ def _write_candidates_and_evidence(
         document_id=document_id,
         extraction_run_id=int(extraction_run_id),
         component_type=COMPONENT_TYPE_FIELD_EXTRACTOR,
-        implementation_name=POLICY_NUMBER_EXTRACTOR_NAME,
-        implementation_version=POLICY_NUMBER_EXTRACTOR_VERSION,
+        implementation_name=spec.extractor_name,
+        implementation_version=spec.extractor_version,
         provider_code=None,
         model_name=None,
-        config_fingerprint=CONFIGURATION_FINGERPRINT,
+        config_fingerprint=spec.configuration_fingerprint,
         status="succeeded",
         error_class=None,
         attempt_number=1,
@@ -164,13 +303,13 @@ def _write_candidates_and_evidence(
     unresolved_evidence_count = 0
 
     for candidate in candidates:
-        validation = validate_policy_number_candidate(candidate)
+        validation = spec.validate(candidate)
         raw = (
             candidate.value
             if isinstance(candidate.value, str)
             else str(candidate.value or "")
         )
-        normalized = normalize_policy_number(raw)
+        normalized = spec.normalize(raw)
         validation_status = "valid" if validation.valid else "invalid"
         if validation.valid:
             valid_candidate_count += 1
@@ -179,7 +318,7 @@ def _write_candidates_and_evidence(
             tenant_id=tenant_id,
             document_id=document_id,
             component_run_id=int(component_run.id),
-            field_name=POLICY_NUMBER_FIELD,
+            field_name=spec.field_name,
             raw_value=raw,
             normalized_value=normalized,
             producer_confidence=None,
