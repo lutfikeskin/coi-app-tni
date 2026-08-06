@@ -15,7 +15,7 @@ Restore the target architecture roadmap and diagram assets onto `new-extraction-
 - [x] Fix AGENTS.md path link
 - [x] README clarifies ADR clash and NEP M02–M06c progress
 - [x] Independent Tester PASS; Reviewer changes_required→fixed staging
-- [ ] Commit + merge to `new-extraction-pipeline` (human)
+- [x] Commit + merge to `new-extraction-pipeline` (FF-merged, 2026-08-07)
 
 ## Approval record
 
