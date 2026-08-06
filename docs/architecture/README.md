@@ -1,0 +1,50 @@
+# Document-intelligence architecture index
+
+This directory is the canonical home for the insurance document-intelligence target architecture, its accepted decisions, program sequencing, and diagrams. These materials describe intent and gates; current runtime behavior remains established by code, configuration, tests, and migrations.
+
+## Sources and status
+
+- **Target architecture source:** [`insurance_document_intelligence_architecture_roadmap.md`](insurance_document_intelligence_architecture_roadmap.md) is the canonical detailed target roadmap. Bytes are restored from `extract/00-governance` (not rewritten). The roadmap header may remain `Proposed`; embedded `AD-01` through `AD-15` labels are source-document labels, not independently accepted repository decisions that authorize promotion.
+- **Program sequence:** [`insurance_document_intelligence_program_roadmap.md`](insurance_document_intelligence_program_roadmap.md) defines the gated M00–M11 sequence without replacing per-milestone ExecPlans.
+- **Architecture diagrams:** [`assets/current-vs-target.png`](assets/current-vs-target.png), [`assets/gated-roadmap.png`](assets/gated-roadmap.png), and [`assets/target-runtime-architecture.png`](assets/target-runtime-architecture.png) are explanatory assets, not executable specifications.
+- **Decision index:** [`decisions/README.md`](decisions/README.md) lists control-plane and related decision records under `decisions/`.
+
+### Two different ADR-0001 artifacts (do not conflate)
+
+| Artifact | Path | Meaning |
+|---|---|---|
+| M00 control-plane ADR | [`decisions/ADR-0001-insurance-document-intelligence-control-plane.md`](decisions/ADR-0001-insurance-document-intelligence-control-plane.md) | Insurance document-intelligence control-plane ownership, provider boundaries, incremental migration, authority protection, evaluation, and rollback. Accepted for bounded M00 governance only; not production or promotion authority. |
+| M06b save-time identity ADR | [`adr-0001-document-identity-at-save-time.md`](adr-0001-document-identity-at-save-time.md) | Document identity is established at save time for document-core / candidate persistence. Accepted with M06b; unchanged by this docs restore. |
+
+These are different decisions that happen to share the `ADR-0001` label in their titles/filenames. Do not delete, overwrite, or rename the M06b file as part of roadmap restore. Renumbering M06b to ADR-0002 (or similar) is deferred.
+
+## Integration-branch progress note (`new-extraction-pipeline`)
+
+On the integration branch tip that this restore targets, later milestones have already landed behind disabled-by-default / shadow flags (Gemini remains the sole authoritative extraction baseline and rollback path):
+
+- M02 provider-neutral contracts and Gemini baseline adapter (unused as authority)
+- M03 document-core schema; M04 document-core shadow observation
+- M05 candidate/evidence schema
+- M06a in-memory `policy.policy_number` walking skeleton
+- M06b save-time document-core persistence (shadow)
+- M06c save-time candidate and evidence persistence for `policy.policy_number` (shadow)
+
+This index does not reopen M00 as an implementation milestone. Per-milestone ExecPlans under [`../execplans/`](../execplans/) remain the living records for those slices. New runtime authority remains disabled until an explicit promotion decision.
+
+## Current versus target
+
+The current one-shot `GeminiExtractionPipeline` remains authoritative and is the operational rollback path. Current extraction, review, provenance, and canonical-save behavior is documented in [`../EXTRACTION.md`](../EXTRACTION.md) and verified in the runtime, tests, and current persistence code. The target control plane owns insurance orchestration, evidence, ontology, candidate resolution, evaluation, and review while keeping OCR, layout, model, and storage services replaceable behind adapters. Future target output must map into provider-neutral domain contracts rather than make a provider response the canonical model.
+
+Protected holdout evaluation, security, cost/latency, operator review, migration, and rollback gates remain mandatory before any authoritative promotion.
+
+## Canonical-path rule
+
+The canonical architecture roadmap is the file in this directory. Do not restore a root-level duplicate `insurance_document_intelligence_architecture_roadmap.md` onto this branch. The target database design is indexed separately from [`../database/README.md`](../DATABASE.md); it is not current ORM/Alembic truth.
+
+## Navigation
+
+- Current system boundaries: [`../ARCHITECTURE.md`](../ARCHITECTURE.md)
+- Current extraction behavior and provenance: [`../EXTRACTION.md`](../EXTRACTION.md)
+- Current schema and migration policy: [`../DATABASE.md`](../DATABASE.md)
+- Current sequencing and release gates: [`../ROADMAP.md`](../ROADMAP.md)
+- Active ExecPlans index: [`../execplans/README.md`](../execplans/README.md)

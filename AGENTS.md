@@ -100,7 +100,7 @@ Read only the task-relevant documents, but always read the applicable branch ins
 | Work area                                  | Required context                                            |
 | ------------------------------------------ | ----------------------------------------------------------- |
 | Repository and branch rules                | `AGENTS.md`                                                 |
-| Target extraction architecture             | insurance document intelligence architecture roadmap        |
+| Target extraction architecture             | `docs/architecture/insurance_document_intelligence_architecture_roadmap.md` |
 | Architecture boundaries                    | `docs/ARCHITECTURE.md`                                      |
 | Existing extraction contracts and behavior | `docs/EXTRACTION.md`                                        |
 | Database and migration invariants          | `docs/DATABASE.md`                                          |
