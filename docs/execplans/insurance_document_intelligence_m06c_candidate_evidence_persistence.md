@@ -18,7 +18,7 @@ Complete the M06 walking skeleton's persistence leg for `policy.policy_number`: 
 - [x] Worker deterministic suite green (`1059 passed, 14 skipped`)
 - [x] Independent Tester verification (PASS)
 - [x] Independent Reviewer approval (ready — MEDIUM: SQLite FK pragma; LOW: uncommitted WT)
-- [x] Commit + merge to `new-extraction-pipeline` (human; pending FF at commit time).
+- [x] Commit + merge to `new-extraction-pipeline` (FF-merged at `079b128`, 2026-08-06).
 
 ## Approval record
 
