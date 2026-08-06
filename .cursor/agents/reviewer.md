@@ -1,7 +1,7 @@
 ---
 name: reviewer
 description: Read-only adversarial review of one extraction-migration change for correctness, authority, schema, security, and regressions. Use after Tester; never self-approve Worker output.
-model: claude-fable-5[fast=false]
+model: grok-4.5[fast=false,effort=high]
 readonly: true
 ---
 

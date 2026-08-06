@@ -12,7 +12,7 @@ Thin Pi wrappers under `.pi/agents/` keep Codex/Pi aligned to the same five role
 | `MIGRATION_PLANNER.md` | `migration-planner` | `claude-fable-5` (regular) |
 | `WORKER.md` | `worker` | `grok-4.5` (regular) |
 | `TESTER.md` | `tester` | `composer-2.5` (regular) |
-| `REVIEWER.md` | `reviewer` | `claude-fable-5` (regular) |
+| `REVIEWER.md` | `reviewer` | `grok-4.5` (regular, effort high) |
 
 ## Workflow
 
