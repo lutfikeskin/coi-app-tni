@@ -176,6 +176,8 @@ class AppRuntime:
         return ExtractionService(
             session,
             document_core_mode=self.settings.document_core_mode,
+            candidate_generation_mode=self.settings.candidate_generation_mode,
+            shadow_field_comparison_mode=self.settings.shadow_field_comparison_mode,
         )
 
     def portfolio(
@@ -236,6 +238,8 @@ class AppRuntime:
             malware_scanner=self._malware_scanner,
             api_key=self.settings.gemini_api_key,
             document_core_mode=self.settings.document_core_mode,
+            candidate_generation_mode=self.settings.candidate_generation_mode,
+            shadow_field_comparison_mode=self.settings.shadow_field_comparison_mode,
         )
 
     def routed_job_executor(self) -> RoutedJobExecutor:

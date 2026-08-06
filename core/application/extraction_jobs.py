@@ -1468,6 +1468,8 @@ class ExtractionJobExecutor:
         process_pdf: Callable | None = None,
         artifact_ttl: timedelta = DEFAULT_RESULT_ARTIFACT_TTL,
         document_core_mode: str = "disabled",
+        candidate_generation_mode: str = "disabled",
+        shadow_field_comparison_mode: str = "disabled",
     ) -> None:
         self.engine = engine
         self.artifact_store = artifact_store
@@ -1483,6 +1485,8 @@ class ExtractionJobExecutor:
         self._process_pdf = process_pdf
         self.artifact_ttl = artifact_ttl
         self.document_core_mode = document_core_mode
+        self.candidate_generation_mode = candidate_generation_mode
+        self.shadow_field_comparison_mode = shadow_field_comparison_mode
 
     def execute(self, job_uuid: str) -> bool:
         with UnitOfWork(self.engine) as uow:
@@ -1703,10 +1707,18 @@ class ExtractionJobExecutor:
                 correlation_id=correlation_id,
                 session=session,
             )
-        return ExtractionService(
-            session,
-            document_core_mode=self.document_core_mode,
-        ).process_pdf(
+        service_kwargs: dict[str, str] = {
+            "document_core_mode": self.document_core_mode,
+        }
+        # Pass new modes only when non-default so injected fakes that only accept
+        # document_core_mode (M04 tests) keep working while defaults stay disabled.
+        if self.candidate_generation_mode != "disabled":
+            service_kwargs["candidate_generation_mode"] = self.candidate_generation_mode
+        if self.shadow_field_comparison_mode != "disabled":
+            service_kwargs["shadow_field_comparison_mode"] = (
+                self.shadow_field_comparison_mode
+            )
+        return ExtractionService(session, **service_kwargs).process_pdf(
             content,
             self.api_key,
             force_refresh=force_refresh,

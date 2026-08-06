@@ -6,6 +6,10 @@ from core.application.document_core_shadow import (
     DocumentCoreShadowOutcome,
     observe_document_core_shadow,
 )
+from core.application.policy_number_shadow import (
+    PolicyNumberShadowOutcome,
+    observe_policy_number_shadow,
+)
 from modules.extraction.pipeline import process_pdf
 
 
@@ -15,11 +19,19 @@ class ExtractionService:
         session,
         *,
         document_core_mode: str = "disabled",
+        candidate_generation_mode: str = "disabled",
+        shadow_field_comparison_mode: str = "disabled",
         shadow_runner: Callable[[bytes], DocumentCoreShadowOutcome] = observe_document_core_shadow,
+        policy_number_shadow_runner: Callable[
+            ..., PolicyNumberShadowOutcome
+        ] = observe_policy_number_shadow,
     ):
         self.session = session
         self.document_core_mode = document_core_mode
+        self.candidate_generation_mode = candidate_generation_mode
+        self.shadow_field_comparison_mode = shadow_field_comparison_mode
         self._shadow_runner = shadow_runner
+        self._policy_number_shadow_runner = policy_number_shadow_runner
 
     def process_pdf(
         self,
@@ -45,6 +57,18 @@ class ExtractionService:
             except Exception:
                 # The production runner contains its own failures. This additional
                 # boundary preserves the baseline tuple for any injected runner too.
+                pass
+        if self.candidate_generation_mode == "shadow" and _baseline_succeeded(
+            baseline_result
+        ):
+            try:
+                self._policy_number_shadow_runner(
+                    file_bytes,
+                    baseline_result[0],
+                    compare=self.shadow_field_comparison_mode == "shadow",
+                )
+            except Exception:
+                # Contained identically to the document-core shadow boundary above.
                 pass
         return baseline_result
 

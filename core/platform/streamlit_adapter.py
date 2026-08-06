@@ -10,7 +10,9 @@ from core.platform.config import (
     _bounded_int,
     _truthy,
     parse_csv,
+    resolve_candidate_generation_mode,
     resolve_document_core_mode,
+    resolve_shadow_field_comparison_mode,
 )
 
 
@@ -60,7 +62,7 @@ def runtime_settings_from_streamlit(st_module: Any) -> RuntimeSettings:
             os.getenv("AUTO_APPROVED_DOMAINS", ""),
         )
     )
-    # This runtime control intentionally does not read browser session state.
+    # These runtime controls intentionally do not read browser session state.
     # Only approved Streamlit secrets or process environment can enable shadowing.
     document_core_mode = resolve_document_core_mode(
         {
@@ -68,6 +70,24 @@ def runtime_settings_from_streamlit(st_module: Any) -> RuntimeSettings:
                 st_module,
                 "DOCUMENT_CORE_MODE",
                 os.getenv("DOCUMENT_CORE_MODE", ""),
+            )
+        }
+    )
+    candidate_generation_mode = resolve_candidate_generation_mode(
+        {
+            "CANDIDATE_GENERATION_MODE": _streamlit_secret(
+                st_module,
+                "CANDIDATE_GENERATION_MODE",
+                os.getenv("CANDIDATE_GENERATION_MODE", ""),
+            )
+        }
+    )
+    shadow_field_comparison_mode = resolve_shadow_field_comparison_mode(
+        {
+            "SHADOW_FIELD_COMPARISON_MODE": _streamlit_secret(
+                st_module,
+                "SHADOW_FIELD_COMPARISON_MODE",
+                os.getenv("SHADOW_FIELD_COMPARISON_MODE", ""),
             )
         }
     )
@@ -83,4 +103,6 @@ def runtime_settings_from_streamlit(st_module: Any) -> RuntimeSettings:
         audit_retention_days=env_settings.audit_retention_days,
         event_retention_days=env_settings.event_retention_days,
         document_core_mode=document_core_mode,
+        candidate_generation_mode=candidate_generation_mode,
+        shadow_field_comparison_mode=shadow_field_comparison_mode,
     )

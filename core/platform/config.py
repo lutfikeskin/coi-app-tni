@@ -50,6 +50,20 @@ def resolve_document_core_mode(source: Mapping[str, str]) -> str:
     return mode
 
 
+def resolve_candidate_generation_mode(source: Mapping[str, str]) -> str:
+    mode = (source.get("CANDIDATE_GENERATION_MODE") or "disabled").strip().lower()
+    if mode not in {"disabled", "shadow"}:
+        raise ValueError("CANDIDATE_GENERATION_MODE must be disabled or shadow")
+    return mode
+
+
+def resolve_shadow_field_comparison_mode(source: Mapping[str, str]) -> str:
+    mode = (source.get("SHADOW_FIELD_COMPARISON_MODE") or "disabled").strip().lower()
+    if mode not in {"disabled", "shadow"}:
+        raise ValueError("SHADOW_FIELD_COMPARISON_MODE must be disabled or shadow")
+    return mode
+
+
 @dataclass(frozen=True)
 class RuntimeSettings:
     """Framework-neutral runtime settings for application services."""
@@ -65,6 +79,8 @@ class RuntimeSettings:
     event_retention_days: int = DEFAULT_EVENT_RETENTION_DAYS
     coi_holders_path: Path | None = None
     document_core_mode: str = "disabled"
+    candidate_generation_mode: str = "disabled"
+    shadow_field_comparison_mode: str = "disabled"
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "RuntimeSettings":
@@ -95,6 +111,8 @@ class RuntimeSettings:
                 else None
             ),
             document_core_mode=resolve_document_core_mode(source),
+            candidate_generation_mode=resolve_candidate_generation_mode(source),
+            shadow_field_comparison_mode=resolve_shadow_field_comparison_mode(source),
         )
 
 
