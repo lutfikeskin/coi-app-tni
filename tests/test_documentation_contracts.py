@@ -5,7 +5,9 @@ import re
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ROOT_GUIDES = (ROOT / "AGENTS.md", ROOT / "CLAUDE.md")
+AGENTS_GUIDE = ROOT / "AGENTS.md"
+CLAUDE_GUIDE = ROOT / "CLAUDE.md"
+ROOT_GUIDES = (AGENTS_GUIDE, CLAUDE_GUIDE)
 DOCS_INDEX = ROOT / "docs" / "README.md"
 ACTIVE_AUTHORITY_DOCS = (
     "docs/README.md",
@@ -18,11 +20,21 @@ ACTIVE_AUTHORITY_DOCS = (
     "docs/OPERATIONS.md",
 )
 DOMAIN_AUTHORITY_DOCS = ACTIVE_AUTHORITY_DOCS[1:]
-REQUIRED_GUIDE_LINKS = {
+REQUIRED_CLAUDE_GUIDE_LINKS = {
     "docs/README.md",
     "docs/ARCHITECTURE.md",
     "docs/DEVELOPMENT.md",
     "docs/ROADMAP.md",
+    ".agent/PLANS.md",
+}
+REQUIRED_AGENTS_AUTHORITY_LINKS = {
+    "docs/ARCHITECTURE.md",
+    "docs/EXTRACTION.md",
+    "docs/DATABASE.md",
+    "docs/ROADMAP.md",
+    "docs/DEVELOPMENT.md",
+    "docs/OPERATIONS.md",
+    "docs/SECURITY.md",
     ".agent/PLANS.md",
 }
 EVIDENCE_AND_INTENT_MARKERS = (
@@ -46,10 +58,13 @@ ACTIVE_INDEXES = (
 LINK = re.compile(r"(?<!!)\[[^]]*\]\(([^)#]+)(?:#[^)]+)?\)")
 
 
-def _normalized_guide(path: Path) -> str:
+def _normalized_claude_guide(path: Path) -> str:
     lines = path.read_text(encoding="utf-8").splitlines()
     assert lines[2].startswith("Agent context for ")
-    lines[2] = "Agent context for <audience>. **Production branch:** `main`. **Active frontend-migration branch:** `feat/htmx-jinja-migration`."
+    lines[2] = (
+        "Agent context for <audience>. **Production branch:** `main`. "
+        "**Active frontend-migration branch:** `feat/htmx-jinja-migration`."
+    )
     return "\n".join(lines)
 
 
@@ -59,31 +74,35 @@ def _local_links(path: Path):
             yield target
 
 
-def test_root_agent_guides_have_identical_substantive_policy():
-    agents, claude = ROOT_GUIDES
-    assert _normalized_guide(agents) == _normalized_guide(claude)
+def test_claude_guide_has_platform_agent_context_header():
+    lines = CLAUDE_GUIDE.read_text(encoding="utf-8").splitlines()
+    assert lines[2].startswith("Agent context for ")
+    assert _normalized_claude_guide(CLAUDE_GUIDE)
 
 
-def test_root_agent_guides_use_selective_documentation_guidance():
-    for path in ROOT_GUIDES:
-        text = path.read_text(encoding="utf-8")
-        assert "## Using project documentation" in text
-        assert "## Read before changing" not in text
-        assert "Consult only the task-relevant document" in text
+def test_claude_guide_uses_selective_documentation_guidance():
+    text = CLAUDE_GUIDE.read_text(encoding="utf-8")
+    assert "## Using project documentation" in text
+    assert "## Read before changing" not in text
+    assert "Consult only the task-relevant document" in text
 
 
-def test_root_agent_guides_link_to_progressive_disclosure_docs():
-    for path in ROOT_GUIDES:
-        text = path.read_text(encoding="utf-8")
-        missing = sorted(link for link in REQUIRED_GUIDE_LINKS if link not in text)
-        assert missing == [], f"{path.name} is missing required links: {missing}"
+def test_claude_guide_link_to_progressive_disclosure_docs():
+    text = CLAUDE_GUIDE.read_text(encoding="utf-8")
+    missing = sorted(link for link in REQUIRED_CLAUDE_GUIDE_LINKS if link not in text)
+    assert missing == [], f"CLAUDE.md is missing required links: {missing}"
 
 
-def test_root_agent_guides_link_to_all_active_authorities():
-    for path in ROOT_GUIDES:
-        text = path.read_text(encoding="utf-8")
-        missing = sorted(link for link in ACTIVE_AUTHORITY_DOCS if link not in text)
-        assert missing == [], f"{path.name} is missing active authority links: {missing}"
+def test_claude_guide_link_to_all_active_authorities():
+    text = CLAUDE_GUIDE.read_text(encoding="utf-8")
+    missing = sorted(link for link in ACTIVE_AUTHORITY_DOCS if link not in text)
+    assert missing == [], f"CLAUDE.md is missing active authority links: {missing}"
+
+
+def test_agents_guide_links_extraction_authorities():
+    text = AGENTS_GUIDE.read_text(encoding="utf-8")
+    missing = sorted(link for link in REQUIRED_AGENTS_AUTHORITY_LINKS if link not in text)
+    assert missing == [], f"AGENTS.md is missing extraction authority links: {missing}"
 
 
 def test_docs_index_links_to_all_domain_authorities():
