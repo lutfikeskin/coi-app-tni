@@ -30,7 +30,7 @@ No persistence (candidates, evidence, regions, pages, component runs), no Path B
 - [x] `docs/EXTRACTION.md` section; README index row
 - [x] Independent Tester verification (PASS — 1033 passed / 14 skipped)
 - [x] Independent Reviewer approval (ready — LOW only: uncommitted WT)
-- [x] Commit + merge to `new-extraction-pipeline` (human; FF-merged at `ac2f386`, 2026-08-06).
+- [x] Commit + merge to `new-extraction-pipeline` (FF-merged at `ac2f386`, 2026-08-06).
 
 ## Approval record
 
