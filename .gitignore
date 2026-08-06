@@ -55,7 +55,6 @@ AIzaSy*
 # Retired prototypes, planning history, and local development settings
 /assets/PolicyParse/
 /docs/archive/
-/docs/execplans/completed/
 /.devcontainer/
 /.vscode/
 /.todo-branch.txt

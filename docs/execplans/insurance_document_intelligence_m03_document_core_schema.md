@@ -22,8 +22,8 @@ M03 persists provider-neutral document geometry and component execution metadata
   Rationale: document-core records must not cross tenants or silently cascade away.
 - Decision (2026-08-06): keep AGENTS.md as the extraction-specific root guide and CLAUDE.md as the platform root guide; documentation contract tests no longer require identical bodies (Option A).
   Rationale: since `724cbdc`, AGENTS.md owns insurance document-intelligence migration rules while CLAUDE.md retains platform progressive-disclosure shape; forcing body parity would either dilute extraction guidance or rewrite platform CLAUDE.md.
-- Decision (2026-08-06): archive completed living ExecPlans out of the active `docs/execplans/` directory (local `docs/execplans/completed/` is gitignored) instead of leaving them unindexed.
-  Rationale: `docs/execplans/README.md` says remove plans when complete; the active-index test only globs top-level `*.md`, and `/docs/execplans/completed/` is intentionally ignored so finished plans leave the tracked active set without force-adding ignored paths.
+- Decision (2026-08-06): archive completed living ExecPlans under tracked `docs/execplans/completed/` (removed that path from `.gitignore`) instead of leaving them unindexed in the active directory.
+  Rationale: `docs/execplans/README.md` says remove plans from the active set when complete; a tracked `completed/` subdirectory preserves history for clones while the active-index test (non-recursive `*.md` glob) stays green.
 
 ## Outcomes & Retrospective
 
