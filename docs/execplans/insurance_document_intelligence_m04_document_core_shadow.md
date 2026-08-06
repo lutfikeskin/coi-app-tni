@@ -16,8 +16,8 @@ This makes a native-PDF representation observable without authorizing it to save
 - [x] (2026-08-04 16:00Z) Implemented the disabled-by-default post-baseline shadow runner, service/runtime/job/Streamlit mode propagation, focused tests, and user-facing documentation in the second reviewable change.
 - [x] (2026-08-04 19:20Z) Repaired accepted findings M04-R2 and M04-R3 in a forward-only corrective change: the exact valid configuration-fingerprint telemetry key survives production redaction, and local PyMuPDF parsing now has fixed byte/page/text/word/region/block limits with stable shadow failure containment.
 - [x] (2026-08-04 19:30Z) Ran the task-packet focused baseline/runtime/job/telemetry suite with the dedicated interpreter: `114 passed`.
-- [ ] (2026-08-04 19:31Z) Deterministic non-accuracy/non-E2E suite executed but is not a passing closure gate: `1006 passed, 14 skipped, 6 failed`; all six failures predate this corrective scope and are recorded in Validation for independent triage.
-- [ ] Obtain independent Reviewer, Security Reviewer, Performance and Cost Analyst, and Documentation Steward review before integration. This Worker plan does not mark the milestone approved or integration-ready.
+- [x] (2026-08-06 12:50Z) Rebased `extract/04-document-core-shadow` onto `new-extraction-pipeline` tip `58b414d` (pre-rebase tip `e551a58`; post-rebase tip `f60112c`). Deterministic non-accuracy/non-E2E suite: `1013 passed, 14 skipped, 0 failed`. Focused `tests/test_document_core_shadow.py`: `18 passed`. The prior six failures disappeared via rebase alone (NEP suite-green hygiene); no application-code deviation.
+- [x] (2026-08-06 12:50Z) Independent review gate updated to the five-role workflow (Tester → Reviewer → human merge). Legacy specialist agent roles are not required.
 
 ## Surprises & Discoveries
 
@@ -63,13 +63,23 @@ This makes a native-PDF representation observable without authorizing it to save
   Rationale: byte/page limits align with the existing secure upload convention. The lower text and geometry ceilings bound the extra in-memory representation, fail before iterating words into regions or retaining a page, and keep shadow work conservative without altering upload or Gemini acceptance policy.
   Date/Author: 2026-08-04 / Worker.
 
+- Decision: keep M04 scoped to expose-only page-count shadow telemetry; defer AGENTS.md Milestone 4 “persist or expose” persistence of pages/regions to a later explicitly approved Path B slice.
+  Rationale: the accepted M04 ExecPlan deliberately exposes aggregate page-count observation only. Full document-core persistence would expand authority surface and schema writers beyond this close-out; record the CONFLICT as an explicit deferral rather than claiming AGENTS Milestone 4 fully complete.
+  Date/Author: 2026-08-06 / Worker (M04-CLOSE-A).
+
+- Decision: close M04 verification against the five-role Tester/Reviewer workflow after rebasing onto the green NEP tip `58b414d`.
+  Rationale: specialist Orchestrator-era roles were removed on NEP; Tester and Reviewer cover independent verification and adversarial review, with human merge ownership.
+  Date/Author: 2026-08-06 / Worker (M04-CLOSE-A).
+
 ## Outcomes & Retrospective
 
 Implementation establishes a one-way, post-baseline observation boundary. Gemini's public call and tuple semantics remain unchanged, and a no-error baseline is the only condition that can start local processing. The local result exists only while the runner calculates aggregate page counts. The runner does not own a database session or transaction and its only output is a typed safe aggregate outcome; `ExtractionService` ignores that outcome and returns the same baseline tuple.
 
-The corrected processor now loads pages by bounded index rather than unbounded document iteration. It checks input bytes and page count before page loading; checks native text before requesting words; checks word and region-text counts before constructing `DocumentRegion` objects; checks block count before retaining `DocumentPage`; and best-effort closes the PyMuPDF document. Any parser/limit/close-adjacent failure is reduced to `DocumentCoreProcessorError` and then to the existing `document_core_processing_failed` shadow outcome. The processor fingerprint covers this exact bounded configuration and production `log_event` retains it only under the exact valid named key. Corrective focused coverage passed, but the broader deterministic closure command has six unrelated failures and therefore this Worker does not claim M04 completion or integration readiness.
+The corrected processor now loads pages by bounded index rather than unbounded document iteration. It checks input bytes and page count before page loading; checks native text before requesting words; checks word and region-text counts before constructing `DocumentRegion` objects; checks block count before retaining `DocumentPage`; and best-effort closes the PyMuPDF document. Any parser/limit/close-adjacent failure is reduced to `DocumentCoreProcessorError` and then to the existing `document_core_processing_failed` shadow outcome. The processor fingerprint covers this exact bounded configuration and production `log_event` retains it only under the exact valid named key.
 
-The work intentionally does not establish accuracy metrics beyond page-count agreement, durable telemetry, OCR, retries, candidate generation, page/region persistence, UI evidence, or any authority path. Independent review and executable test results remain required before M04 may move beyond implementation.
+M04-CLOSE-A (2026-08-06): rebased onto `new-extraction-pipeline` `58b414d`. Focused shadow tests `18 passed`; deterministic suite `1013 passed, 14 skipped, 0 failed`. Persistence of pages/regions remains deferred (Path B). Independent Tester and Reviewer must still confirm before human merge; this Worker does not merge or force-push.
+
+The work intentionally does not establish accuracy metrics beyond page-count agreement, durable telemetry, OCR, retries, candidate generation, page/region persistence, UI evidence, or any authority path.
 
 ## Context and Orientation
 
@@ -115,6 +125,8 @@ Validation record (2026-08-04): pre-correction `python3 -m py_compile core/appli
 
 The final non-accuracy/non-E2E command `/private/tmp/coi-app-tni-m04-venv/bin/python -m pytest tests/ -q --ignore=tests/test_accuracy.py --ignore=tests/e2e` completed in 26.93 seconds with `1006 passed, 14 skipped, 6 failed, 5066 warnings`. It is not claimed as passing. The failures are outside M04-R2/R3 and predate this corrective diff: `tests/test_documentation_contracts.py` expects root-agent-guide wording/links and two active-plan index rows that are absent from the already checked-out guides/index; `tests/test_stamp_alembic_head.py::test_schema_matches_head_requires_extraction_runs` still expects `n0o1p2q3r4s5` although the established M03 migration head is `o1p2q3r4s5t6`. The corrective diff changes neither those tests, root guides/index, migrations, nor Alembic configuration. Per scope and stop conditions, they require separate owner triage rather than a broad documentation/schema repair here. Live/provider and accuracy checks are intentionally skipped: M04 has no approved live provider exercise and must not promote authority. Browser E2E is skipped because M04 changes no UI workflow and the deterministic command explicitly excludes `tests/e2e` under `docs/DEVELOPMENT.md`.
 
+M04-CLOSE-A validation (2026-08-06): after rebase onto `58b414d`, `/Users/lutfikeskin/Documents/GitHub/coi-app-tni/.venv/bin/pytest tests/test_document_core_shadow.py -v` → `18 passed`; `/Users/lutfikeskin/Documents/GitHub/coi-app-tni/.venv/bin/pytest tests/ -v --ignore=tests/test_accuracy.py --ignore=tests/e2e -q` → `1013 passed, 14 skipped, 0 failed`. The six historical failures resolved via NEP suite-green hygiene inherited by rebase; no application-code edits were required for green. Live accuracy and browser E2E remain intentionally skipped for the same reasons as above. Remote force-push of the rebased branch is reserved for human authorization (`--force-with-lease`).
+
 ## Rollback
 
 The runner is per baseline invocation and has no durable state, retry, cache, provider, or OCR side effect. A duplicate delivery follows the existing baseline job's idempotency and retry policy; M04 adds no shadow retry. To stop all document-core activity immediately, set `DOCUMENT_CORE_MODE=disabled` (or remove it, which resolves to disabled) and restart the relevant Streamlit/worker process. The code remains deployed but makes neither a document-core invocation nor shadow telemetry. Rollback of the code change is a normal forward/revert deployment of the second implementation commit only; do not rewrite or revert `84d7eed` or the governance commit merely to disable M04.
@@ -142,3 +154,5 @@ No PDF bytes, source text, source-document SHA-256, filename, policy data, ident
 2026-08-04: The governance-only commit `2ab6951` was intentionally made before this implementation work and contains only the M04 plan/index files. It records the factual pre-governance `84d7eed` chronology. This revision records the later parent-session approval, the forward-only bounded M04 implementation, its explicit telemetry allowlist, runtime propagation, test plan, verification limitation, and rollback. It does not rewrite history or imply that `84d7eed` should be reverted.
 
 2026-08-04: Accepted review repairs M04-R2 and M04-R3 add exact-key, valid-SHA-256 configuration-fingerprint telemetry handling and fixed local PyMuPDF resource limits/failure containment. They do not add persistence, schema, OCR, provider calls, retries, UI controls, authority, or canonical-save behavior. The temporary dedicated test interpreter is outside the repository and is not an artifact of this change.
+
+2026-08-06: M04-CLOSE-A rebases onto green NEP tip `58b414d`, records deterministic suite green evidence, replaces specialist review wording with Tester/Reviewer, and defers persist-or-expose Path B. No runtime authority change.
