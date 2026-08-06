@@ -27,15 +27,20 @@ The observation compares only the existing baseline-native PDF page count with t
 
 The local PyMuPDF processor is deliberately bounded before it retains a representation: it accepts at most the existing upload gate's 25 MiB and 500 pages, then at most 1,000,000 native-text characters and 1,000,000 word-region-text characters per document (100,000 of each per page), 50,000 word regions (10,000 per page), and 10,000 blocks (2,000 per page). A limit or malformed-PDF failure is contained by the existing stable shadow failure event; it does not change the Gemini tuple or expose parser detail. The emitted configuration fingerprint is the processor's 64-hex SHA-256 of these processing settings, not a document hash. `core.telemetry.log_event` preserves only a syntactically valid value under the exact `configuration_fingerprint` metadata key; generic secret redaction still applies to all other hash-shaped fields and to invalid values.
 
-## Policy-number shadow skeleton (M06a)
+## Field candidate shadow skeletons (M06a / M07a)
 
 `CANDIDATE_GENERATION_MODE` and `SHADOW_FIELD_COMPARISON_MODE` each default to `disabled` and accept only `disabled` or `shadow`. They are configured from the process environment or approved Streamlit secrets (never browser session state).
 
-When `CANDIDATE_GENERATION_MODE=shadow` and the Gemini baseline returns a no-error tuple, `ExtractionService` runs one contained in-memory observation: local `process_document_core` → deterministic `policy.policy_number` label-anchored candidates → validation → resolution → optional field comparison. The observation cannot persist, open a transaction, call a provider, alter the returned baseline tuple, or become canonical. Competing candidates are retained through resolution; evidence refs are geometry-only (`page=<n>;word=<reading_order>`).
+When `CANDIDATE_GENERATION_MODE=shadow` and the Gemini baseline returns a no-error tuple, `ExtractionService` runs two independently contained in-memory observations (each in its own try/except; either failing never suppresses the other or the baseline tuple):
 
-`SHADOW_FIELD_COMPARISON_MODE=shadow` is effective only while candidate generation is shadowed. It records allowlisted comparison codes (`match_exact`, `match_normalized`, `mismatch`, `baseline_missing`, `candidate_missing`, `both_missing`). When comparison is disabled, telemetry reports `field_comparison: "disabled"` and does not inspect baseline field values.
+* `policy.policy_number` (M06a) — label-anchored candidates → validation → resolution → optional field comparison; event `policy_number_shadow_observed`
+* `policy.effective_date` (M07a) — same shape for effective-date / eff-date labels and `%Y-%m-%d` / `%m/%d/%Y` value tokens; event `effective_date_shadow_observed`
 
-Exactly one best-effort `policy_number_shadow_observed` event is emitted per shadowed run with a fixed metadata allowlist (counts, statuses, reason codes, extractor/processor identities, configuration fingerprint, zero provider/token/cost). It never emits policy numbers, matched text, normalized values, baseline values, snippets, document bytes, or exception detail. Gemini remains the sole authoritative extraction baseline and rollback path.
+Each observation re-parses via local `process_document_core`, cannot persist, open a transaction, call a provider, alter the returned baseline tuple, or become canonical. Competing candidates are retained through resolution; evidence refs are geometry-only (`page=<n>;word=<reading_order>`).
+
+`SHADOW_FIELD_COMPARISON_MODE=shadow` is effective only while candidate generation is shadowed. It records allowlisted comparison codes (`match_exact`, `match_normalized`, `mismatch`, `baseline_missing`, `candidate_missing`, `both_missing`) for each field. When comparison is disabled, telemetry reports `field_comparison: "disabled"` and does not inspect baseline field values.
+
+Exactly one best-effort allowlisted event is emitted per field per shadowed run (counts, statuses, reason codes, extractor/processor identities, configuration fingerprint, zero provider/token/cost). Events never emit field values, matched text, normalized values, baseline values, snippets, document bytes, or exception detail. Gemini remains the sole authoritative extraction baseline and rollback path.
 
 ## Document-core persistence at save time (M06b)
 

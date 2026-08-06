@@ -6,6 +6,10 @@ from core.application.document_core_shadow import (
     DocumentCoreShadowOutcome,
     observe_document_core_shadow,
 )
+from core.application.effective_date_shadow import (
+    EffectiveDateShadowOutcome,
+    observe_effective_date_shadow,
+)
 from core.application.policy_number_shadow import (
     PolicyNumberShadowOutcome,
     observe_policy_number_shadow,
@@ -25,6 +29,9 @@ class ExtractionService:
         policy_number_shadow_runner: Callable[
             ..., PolicyNumberShadowOutcome
         ] = observe_policy_number_shadow,
+        effective_date_shadow_runner: Callable[
+            ..., EffectiveDateShadowOutcome
+        ] = observe_effective_date_shadow,
     ):
         self.session = session
         self.document_core_mode = document_core_mode
@@ -32,6 +39,7 @@ class ExtractionService:
         self.shadow_field_comparison_mode = shadow_field_comparison_mode
         self._shadow_runner = shadow_runner
         self._policy_number_shadow_runner = policy_number_shadow_runner
+        self._effective_date_shadow_runner = effective_date_shadow_runner
 
     def process_pdf(
         self,
@@ -69,6 +77,15 @@ class ExtractionService:
                 )
             except Exception:
                 # Contained identically to the document-core shadow boundary above.
+                pass
+            try:
+                self._effective_date_shadow_runner(
+                    file_bytes,
+                    baseline_result[0],
+                    compare=self.shadow_field_comparison_mode == "shadow",
+                )
+            except Exception:
+                # Independent containment: one field shadow must not suppress the other.
                 pass
         return baseline_result
 
