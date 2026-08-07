@@ -1,6 +1,6 @@
 # Insurance Document Intelligence — M07i Underwriter-Name Shadow
 
-This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: IMPLEMENTED (awaiting Tester + Reviewer).** Authority effect: `shadow` (telemetry-only). Gemini remains the sole authoritative extraction baseline. No persistence; no new-runtime authority.
+This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: MERGED to `new-extraction-pipeline`.** Authority effect: `shadow` (telemetry-only). Gemini remains the sole authoritative extraction baseline. No persistence; no new-runtime authority.
 
 ## Purpose / Big Picture
 
@@ -16,7 +16,7 @@ Add the next M07 scalar after carrier_name (M07g/M07h): deterministic in-memory 
 - [x] (2026-08-07) Independent Tester (`wfr_b7b9dab2` Verify) — assessment pass; 1245/14 deterministic
 - [x] (2026-08-07) Independent Reviewer (`wfr_b7b9dab2` Review) — verdict `ready`
 - [x] (2026-08-07) Commit allowlisted M07i implementation on milestone branch
-- [ ] Merge to `new-extraction-pipeline` (human decision)
+- [x] (2026-08-07) FF merge to `new-extraction-pipeline` (`6557d8e`); milestone branch deleted
 
 ## Approval record
 
@@ -50,7 +50,8 @@ Add the next M07 scalar after carrier_name (M07g/M07h): deterministic in-memory 
 
 ## Outcomes & Retrospective
 
-(To be filled after Tester/Reviewer.)
+- Tester pass + Reviewer `ready` on `wfr_b7b9dab2`; implementation committed as `6557d8e`.
+- FF-merged to NEP 2026-08-07. Sixth in-memory field shadow live under existing flags; five-field persistence unchanged until M07j.
 
 ## Validation and Acceptance
 
