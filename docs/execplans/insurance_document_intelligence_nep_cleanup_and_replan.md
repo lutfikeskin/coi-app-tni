@@ -20,7 +20,7 @@ After Packet 1, a user-pinned policy upload with no early-page document-type hin
 - [x] (2026-08-07) Merge Packet 1 to NEP (`cf23708`); REV-004 suite red remains a separate waiver/remediation track
 - [x] (2026-08-07) Fast-forward `extract/00-docs-staple-repair` onto NEP (`c650e90` then Packet 1) — deviation record, Sol brief, M00 staples, design SQL on tip
 - [x] (2026-08-07) Packet 2: `cleanup-docs-sql-annotation` — shipped DI dual-map + 31-table scope clarification + deviation §8 confirmed triage
-- [ ] Packet 3: `cleanup-m02-model-config` — env-backed model/thinking; preserve defaults + fingerprint/cache invalidation
+- [x] (2026-08-07) Packet 3: `cleanup-m02-model-config` — env-backed `COI_ROUTING_MODEL` / `COI_EXTRACTION_MODEL` / `COI_THINKING_BUDGET`; defaults preserved; fingerprint + cache-version inputs use resolved values
 - [ ] Packet 4: `cleanup-m02-stage-timing` — pass per-step `duration_ms` into `steps_json`; keep metadata PII-safe
 - [ ] Gold-labeler impact note (docs-only if needed)
 - [ ] After Packets 1–4: open standalone M01 ExecPlan when scheduled
@@ -55,6 +55,7 @@ After Packet 1, a user-pinned policy upload with no early-page document-type hin
 - Decision: D-CLEAN-4 Split M02 leftovers into routing / docs / model-config / stage-timing packets.
   Rationale: Luna-sized slices; Reviewer-friendly PRs.
   Date/Author: 2026-08-07 / Migration Planner
+  Applied (model-config): 2026-08-07 / Worker on `extract/cleanup-m02-model-config` — env-backed resolution with unchanged defaults; `extraction_contract_fingerprint()` and `cache_version` continue to consume resolved module values
 
 - Decision: D-CLEAN-5 DI naming divergence is vs architecture roadmap §8 DDL; the 31-table staple is core-platform design-only and must not be executed on NEP.
   Rationale: Contradiction C2/C3; Packet 2 annotates dual-map rather than renaming live tables.
