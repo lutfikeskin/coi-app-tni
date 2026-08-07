@@ -103,7 +103,8 @@ const task_packet = await agent(plannerPrompt, {
   label: "migration-planner",
   phase: "Plan",
   provider: "acp-cursor",
-  model: "claude-fable-5-thinking-medium",
+  // Grok 4.5 High NORMAL — never *-high-fast.
+  model: "cursor-grok-4.5-medium",
   reasoningLevel: "high",
 });
 

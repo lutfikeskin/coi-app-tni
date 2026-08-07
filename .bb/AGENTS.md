@@ -12,11 +12,11 @@ BB workflows: `.bb/workflows/`
 
 | Role | BB skill | Default provider/model (Cursor ACP) |
 | --- | --- | --- |
-| Explorer | `/explorer` | `acp-cursor` / `composer-2.5` |
-| Migration Planner | `/migration-planner` | `acp-cursor` / `claude-fable-5-thinking-medium` |
-| Worker | `/worker` | `acp-cursor` / `cursor-grok-4.5-medium` (worktree) |
-| Tester | `/tester` | `acp-cursor` / `composer-2.5` |
-| Reviewer | `/reviewer` | `acp-cursor` / `cursor-grok-4.5-medium` (high) |
+| Explorer | `/explorer` | `acp-cursor` / `composer-2.5` (medium; not fast) |
+| Migration Planner | `/migration-planner` | `acp-cursor` / `cursor-grok-4.5-medium` (high; not fast) |
+| Worker | `/worker` | `acp-cursor` / `cursor-grok-4.5-medium` (high; worktree; not fast) |
+| Tester | `/tester` | `acp-cursor` / `composer-2.5` (medium; not fast) |
+| Reviewer | `/reviewer` | `acp-cursor` / `cursor-grok-4.5-medium` (high; not fast) |
 
 ## Natural workflow
 

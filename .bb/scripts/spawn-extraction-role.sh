@@ -84,8 +84,9 @@ preferred_provider="${provider:-${BB_EXTRACTION_PROVIDER:-acp-cursor}}"
 case "${preferred_provider}" in
   acp-cursor)
     case "${role}" in
+      # ACP: Grok 4.5 High NORMAL = cursor-grok-4.5-medium + reasoning high (never *-high-fast).
       explorer) preferred_model="composer-2.5"; preferred_reasoning="medium" ;;
-      migration-planner) preferred_model="claude-fable-5-thinking-medium"; preferred_reasoning="high" ;;
+      migration-planner) preferred_model="cursor-grok-4.5-medium"; preferred_reasoning="high" ;;
       worker) preferred_model="cursor-grok-4.5-medium"; preferred_reasoning="high" ;;
       tester) preferred_model="composer-2.5"; preferred_reasoning="medium" ;;
       reviewer) preferred_model="cursor-grok-4.5-medium"; preferred_reasoning="high" ;;

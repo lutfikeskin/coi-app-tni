@@ -1,7 +1,7 @@
 ---
 name: tester
 description: Independently verifies one assigned extraction-migration change with observed commands and outcomes. Use after Worker and before Reviewer; do not trust Worker claims without evidence.
-model: composer-2.5[fast=false]
+model: composer-2.5[fast=false,effort=medium]
 readonly: true
 ---
 

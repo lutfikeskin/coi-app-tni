@@ -14,11 +14,11 @@ Runtime wrappers (same five roles):
 
 | Role file | Runtime name | Cursor ACP model | Pi model |
 | --- | --- | --- | --- |
-| `EXPLORER.md` | `explorer` | `composer-2.5` | `openai-codex/gpt-5.6-luna` (medium) |
-| `MIGRATION_PLANNER.md` | `migration-planner` | `claude-fable-5-thinking-medium` | `openai-codex/gpt-5.6-sol` (high) |
-| `WORKER.md` | `worker` | `cursor-grok-4.5-medium` | `openai-codex/gpt-5.6-luna` (xhigh) |
-| `TESTER.md` | `tester` | `composer-2.5` | `openai-codex/gpt-5.6-luna` (high) |
-| `REVIEWER.md` | `reviewer` | `cursor-grok-4.5-medium` (high) | `openai-codex/gpt-5.6-terra` (high) |
+| `EXPLORER.md` | `explorer` | `composer-2.5` (medium; not fast) | `openai-codex/gpt-5.6-luna` (medium) |
+| `MIGRATION_PLANNER.md` | `migration-planner` | `cursor-grok-4.5-medium` (high; not fast) | `openai-codex/gpt-5.6-sol` (high) |
+| `WORKER.md` | `worker` | `cursor-grok-4.5-medium` (high; not fast) | `openai-codex/gpt-5.6-luna` (xhigh) |
+| `TESTER.md` | `tester` | `composer-2.5` (medium; not fast) | `openai-codex/gpt-5.6-luna` (high) |
+| `REVIEWER.md` | `reviewer` | `cursor-grok-4.5-medium` (high; not fast) | `openai-codex/gpt-5.6-terra` (high) |
 
 ## Workflow
 

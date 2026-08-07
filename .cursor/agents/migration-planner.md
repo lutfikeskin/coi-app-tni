@@ -1,7 +1,7 @@
 ---
 name: migration-planner
 description: Creates one bounded extraction-migration task packet from Explorer evidence without editing files. Use after Explorer and before any Worker implementation; stop for explicit user approval.
-model: claude-fable-5[fast=false]
+model: grok-4.5[fast=false,effort=high]
 readonly: true
 ---
 
