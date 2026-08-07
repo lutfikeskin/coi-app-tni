@@ -26,6 +26,7 @@ Living execution plans follow [`.agent/PLANS.md`](../../.agent/PLANS.md). Keep e
 | [`insurance_document_intelligence_m07b_effective_date_persistence.md`](insurance_document_intelligence_m07b_effective_date_persistence.md) | Persist effective-date candidates and evidence at save time via the generalized M06c writer. |
 | [`insurance_document_intelligence_m07c_expiration_date_shadow.md`](insurance_document_intelligence_m07c_expiration_date_shadow.md) | Prove policy.expiration_date in-memory shadow telemetry beside policy_number and effective_date. |
 | [`insurance_document_intelligence_m07d_expiration_date_persistence.md`](insurance_document_intelligence_m07d_expiration_date_persistence.md) | Persist expiration-date candidates and evidence at save time (merged to NEP `66b4b0a`). |
+| [`insurance_document_intelligence_m07e_insured_name_shadow.md`](insurance_document_intelligence_m07e_insured_name_shadow.md) | In-memory `policy.insured_name` shadow telemetry (approved for implementation). |
 | [`insurance_document_intelligence_m01_evaluation_baseline.md`](insurance_document_intelligence_m01_evaluation_baseline.md) | M01 evaluation corpus / holdouts / live baselines (PROPOSED; promotion measurement gate). |
 | [`extraction_enterprise_hardening.md`](extraction_enterprise_hardening.md) | Strengthen extraction provenance, review, evaluation, and product extension boundaries. |
 | [`htmx_jinja_migration.md`](htmx_jinja_migration.md) | Migrate workflows from Streamlit to FastAPI/Jinja/HTMX one production-safe cutover at a time. |
