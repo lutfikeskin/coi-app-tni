@@ -38,7 +38,7 @@ Living execution plans follow [`.agent/PLANS.md`](../../.agent/PLANS.md). Keep e
 | [`insurance_document_intelligence_m07n_form_number_persistence.md`](insurance_document_intelligence_m07n_form_number_persistence.md) | Persist endorsement_form_number candidates/evidence at save time (merged to NEP). |
 | [`insurance_document_intelligence_m07o_vin_shadow.md`](insurance_document_intelligence_m07o_vin_shadow.md) | In-memory `vehicles[].vin` shadow telemetry (merged to NEP). |
 | [`insurance_document_intelligence_m07p_vin_persistence.md`](insurance_document_intelligence_m07p_vin_persistence.md) | Persist vehicles[].vin candidates/evidence at save time (merged to NEP; **M07 scalars complete**). |
-| [`insurance_document_intelligence_m08a_extraction_plan_shadow.md`](insurance_document_intelligence_m08a_extraction_plan_shadow.md) | M08a shared parse + in-memory ExtractionPlan shadow (IMPLEMENTED; awaiting Tester/Reviewer). |
+| [`insurance_document_intelligence_m08a_extraction_plan_shadow.md`](insurance_document_intelligence_m08a_extraction_plan_shadow.md) | M08a shared parse + in-memory ExtractionPlan shadow (merged to NEP). |
 | [`insurance_document_intelligence_m01_evaluation_baseline.md`](insurance_document_intelligence_m01_evaluation_baseline.md) | M01 evaluation corpus / holdouts / live baselines (PROPOSED; promotion measurement gate). |
 | [`extraction_enterprise_hardening.md`](extraction_enterprise_hardening.md) | Strengthen extraction provenance, review, evaluation, and product extension boundaries. |
 | [`htmx_jinja_migration.md`](htmx_jinja_migration.md) | Migrate workflows from Streamlit to FastAPI/Jinja/HTMX one production-safe cutover at a time. |

@@ -19,7 +19,7 @@ This map aligns **what shipped on `new-extraction-pipeline` (NEP)** with the **o
 | Phase 2 document core + selective OCR | **Partial** | M03 schema; M04 page-count shadow; M06b geometry-only save-time pages/regions. Full text-at-rest pages, text-poor detection, selective OCR → **M08+** (`ocr_fallback`) |
 | Intake-time document identity (diagrams) | **Path B (KEEP)** | Save-time identity ADR; durable DI rows at canonical save |
 | Phase 3 candidates / evidence / scalars | **In progress** | **M07 scalars complete** on NEP (shadow+persist): policy_number, effective/expiration dates, insured_name, carrier_name, underwriter_name, naic_number, endorsement_form_number, vehicles[].vin. Next Phase-3-adjacent: M01 evaluation / M08 planner.
-| Planner / fast vs enriched / quality gate | **Not started** | **M08** (includes pdf-inspector vs PyMuPDF bake-off as planning input) |
+| Planner / fast vs enriched / quality gate | **In progress** | **M08a** merged (shared parse + in-memory `ExtractionPlan` shadow via `EXTRACTION_PLAN_MODE`). Remaining: M08b–h (selection, resolution writes, quality gate, OCR, bake-off, cross-field). |
 | Review evidence UI | **Not started** | **M09** |
 | Forms / tables / carrier specialization | **Not started** | **M10** |
 | Controlled promotion | **Not started** | **M11** only |
@@ -36,15 +36,16 @@ This map aligns **what shipped on `new-extraction-pipeline` (NEP)** with the **o
 ## Recommended next sequence (post Phase-1 cleanup)
 
 ```text
-1. M07 scalars **complete** — next program work: M01 evaluation corpus / M08 planner
-2. M01  — evaluation corpus / holdouts / live baseline protocol
-3. M08  — planner, resolver, quality gate, OCR signals, processor bake-off
-4. M09  — review evidence UI
-5. M10  — forms/tables specialization
-6. M11  — controlled promotion only
+1. M07 scalars **complete**; M08a foundation **merged** — next: M08b / M01
+2. M08b — plan-driven field registry / selective extractor invocation
+3. M01  — evaluation corpus / holdouts / live baseline protocol (parallel OK)
+4. M08c–h — save-time shared index, resolution columns, quality gate, OCR, bake-off, cross-field
+5. M09  — review evidence UI
+6. M10  — forms/tables specialization
+7. M11  — controlled promotion only
 ```
 
-M07d–M07p merged to NEP (through 2026-08-08); **M07 scalar sequence complete** through VIN persistence. Next: M01 / M08 (separate milestones).
+M07d–M07p merged to NEP (through 2026-08-08); **M07 scalar sequence complete**. **M08a** merged (shared parse + `EXTRACTION_PLAN_MODE` shadow). Next: M08b / M01.
 
 Separate track (does not block DI sequencing): **REV-004** NEP tip e2e chromium failures — remediate or waive under Integration, not inside DI field packets.
 

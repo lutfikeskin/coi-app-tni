@@ -1,6 +1,6 @@
 # Insurance Document Intelligence — M08a Extraction Plan Shadow
 
-This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: IMPLEMENTED** (awaiting Tester + Reviewer). Authority effect: `shadow` (in-memory plan + shared parse observation only). Gemini remains the sole authoritative extraction baseline. No new-runtime authority.
+This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: MERGED to `new-extraction-pipeline`.** Authority effect: `shadow` (in-memory plan + shared parse observation only). Gemini remains the sole authoritative extraction baseline. No new-runtime authority.
 
 ## Purpose / Big Picture
 
@@ -14,8 +14,8 @@ First M08 foundation slice: after a successful Gemini baseline, when `EXTRACTION
 - [x] (2026-08-08) Shared process + plan shadow + flag wiring (Worker)
 - [x] (2026-08-08) Focused tests + docs
 - [x] (2026-08-08) Implementation commit `407463f` (closes Reviewer REV-001 uncommitted-work finding)
-- [ ] Independent Tester + Reviewer
-- [ ] Human merge to NEP (not Worker)
+- [x] (2026-08-08) Independent Tester pass (`wfr_79ed00bd` / M08a-tester-001); Reviewer `changes_required` REV-001 then re-check `ready` (`thr_y6bcd5k4aj`)
+- [x] (2026-08-08) Human merge to NEP (FF) — tip includes `65c35d9`
 
 ## Approval record
 
