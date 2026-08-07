@@ -13,7 +13,7 @@ First M08 foundation slice: after a successful Gemini baseline, when `EXTRACTION
 - [x] (2026-08-08) Branch `extract/08a-extraction-plan-shadow` from `new-extraction-pipeline` (includes `f1f1f55` + approval commit `32a9cc4`)
 - [x] (2026-08-08) Shared process + plan shadow + flag wiring (Worker)
 - [x] (2026-08-08) Focused tests + docs
-- [x] (2026-08-08) Implementation commit `ce774f1` (closes Reviewer REV-001 uncommitted-work finding)
+- [x] (2026-08-08) Implementation commit `407463f` (closes Reviewer REV-001 uncommitted-work finding)
 - [ ] Independent Tester + Reviewer
 - [ ] Human merge to NEP (not Worker)
 
