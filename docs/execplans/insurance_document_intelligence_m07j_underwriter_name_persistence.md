@@ -1,6 +1,6 @@
 # Insurance Document Intelligence — M07j Underwriter-Name Persistence
 
-This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: IMPLEMENTING.** Authority effect: `shadow` (persistence observation only). Gemini remains the sole authoritative extraction baseline. No new-runtime authority.
+This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: IMPLEMENTED (Reviewer ready; awaiting merge).** Authority effect: `shadow` (persistence observation only). Gemini remains the sole authoritative extraction baseline. No new-runtime authority.
 
 ## Purpose / Big Picture
 
@@ -12,7 +12,9 @@ Complete the M07i scalar through the persistence leg: at save time, when documen
 - [x] (2026-08-07) Explicit user approval recorded below
 - [x] (2026-08-07) Branch `extract/07j-underwriter-name-persistence` from `new-extraction-pipeline` (includes NEP tip `63cc209` + approval docs `c011684`)
 - [x] (2026-08-07) Sixth persistence spec + focused tests + docs
-- [ ] Independent Tester + Reviewer
+- [x] (2026-08-07) Independent Tester (`wfr_9ccdd747` Verify) — assessment pass
+- [x] (2026-08-07) Independent Reviewer (`wfr_9ccdd747` Review) — verdict `ready`
+- [x] (2026-08-07) Commit allowlisted M07j implementation on milestone branch (`c44ecd8`)
 - [ ] Merge to `new-extraction-pipeline` (human decision)
 
 ## Approval record
