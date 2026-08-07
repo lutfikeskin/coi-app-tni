@@ -18,7 +18,7 @@ This map aligns **what shipped on `new-extraction-pipeline` (NEP)** with the **o
 | Phase 1 / M02 contracts + immediate corrections | **Contracts shipped; Phase-1 leftovers closed** | M02 contracts + unused baseline adapter. Cleanup Packets 1–4 closed routing default, SQL/roadmap annotation, env model config, stage `duration_ms`. Cache-policy deep redesign still optional later. |
 | Phase 2 document core + selective OCR | **Partial** | M03 schema; M04 page-count shadow; M06b geometry-only save-time pages/regions. Full text-at-rest pages, text-poor detection, selective OCR → **M08+** (`ocr_fallback`) |
 | Intake-time document identity (diagrams) | **Path B (KEEP)** | Save-time identity ADR; durable DI rows at canonical save |
-| Phase 3 candidates / evidence / scalars | **In progress** | M05–M07j shipped (shadow) on NEP: policy_number, effective/expiration dates, insured_name, carrier_name, underwriter_name (shadow+persist). Next: NAIC → form → VIN. |
+| Phase 3 candidates / evidence / scalars | **In progress** | M05–M07k shipped (shadow) on NEP: policy_number, effective/expiration dates, insured_name, carrier_name, underwriter_name (shadow+persist), naic_number (shadow). Next: NAIC persist → form → VIN. |
 | Planner / fast vs enriched / quality gate | **Not started** | **M08** (includes pdf-inspector vs PyMuPDF bake-off as planning input) |
 | Review evidence UI | **Not started** | **M09** |
 | Forms / tables / carrier specialization | **Not started** | **M10** |
@@ -36,7 +36,7 @@ This map aligns **what shipped on `new-extraction-pipeline` (NEP)** with the **o
 ## Recommended next sequence (post Phase-1 cleanup)
 
 ```text
-1. Further M07 scalar fields — NAIC → form → VIN (each shadow then persist)
+1. Further M07 scalar fields — NAIC persist → form → VIN (each shadow then persist)
 2. M01  — evaluation corpus / holdouts / live baseline protocol
 3. M08  — planner, resolver, quality gate, OCR signals, processor bake-off
 4. M09  — review evidence UI
@@ -44,7 +44,7 @@ This map aligns **what shipped on `new-extraction-pipeline` (NEP)** with the **o
 6. M11  — controlled promotion only
 ```
 
-M07d–M07j merged to NEP (through 2026-08-08); through underwriter_name persistence (`c44ecd8`). Next bounded slice: NAIC in-memory shadow.
+M07d–M07k merged to NEP (through 2026-08-08); through naic_number in-memory shadow (`aa4a19a`). Next bounded slice: M07l naic_number persistence.
 
 Separate track (does not block DI sequencing): **REV-004** NEP tip e2e chromium failures — remediate or waive under Integration, not inside DI field packets.
 
