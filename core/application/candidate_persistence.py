@@ -93,6 +93,15 @@ from modules.extraction.naic_number_candidates import (
     normalize_naic_number,
     validate_naic_number_candidate,
 )
+from modules.extraction.form_number_candidates import (
+    CONFIGURATION_FINGERPRINT as FORM_NUMBER_CONFIGURATION_FINGERPRINT,
+    FORM_NUMBER_EXTRACTOR_NAME,
+    FORM_NUMBER_EXTRACTOR_VERSION,
+    FORM_NUMBER_FIELD,
+    extract_form_number_candidates,
+    normalize_form_number,
+    validate_form_number_candidate,
+)
 
 
 COMPONENT_TYPE_FIELD_EXTRACTOR = "field_extractor"
@@ -217,6 +226,21 @@ def _naic_number_normalize(value: str) -> str:
     return normalize_naic_number(value)
 
 
+def _form_number_extract(
+    representation: DocumentRepresentation,
+) -> tuple[FieldCandidate, ...]:
+    # Call-time global lookup so monkeypatches of the module attribute work.
+    return extract_form_number_candidates(representation)
+
+
+def _form_number_validate(candidate: FieldCandidate) -> CandidateValidation:
+    return validate_form_number_candidate(candidate)
+
+
+def _form_number_normalize(value: str) -> str:
+    return normalize_form_number(value)
+
+
 POLICY_NUMBER_SPEC = FieldExtractorSpec(
     field_name=POLICY_NUMBER_FIELD,
     extractor_name=POLICY_NUMBER_EXTRACTOR_NAME,
@@ -287,6 +311,16 @@ NAIC_NUMBER_SPEC = FieldExtractorSpec(
     normalize=_naic_number_normalize,
 )
 
+FORM_NUMBER_SPEC = FieldExtractorSpec(
+    field_name=FORM_NUMBER_FIELD,
+    extractor_name=FORM_NUMBER_EXTRACTOR_NAME,
+    extractor_version=FORM_NUMBER_EXTRACTOR_VERSION,
+    configuration_fingerprint=FORM_NUMBER_CONFIGURATION_FINGERPRINT,
+    extract=_form_number_extract,
+    validate=_form_number_validate,
+    normalize=_form_number_normalize,
+)
+
 CANDIDATE_PERSISTENCE_SPECS: tuple[FieldExtractorSpec, ...] = (
     POLICY_NUMBER_SPEC,
     EFFECTIVE_DATE_SPEC,
@@ -295,6 +329,7 @@ CANDIDATE_PERSISTENCE_SPECS: tuple[FieldExtractorSpec, ...] = (
     CARRIER_NAME_SPEC,
     UNDERWRITER_NAME_SPEC,
     NAIC_NUMBER_SPEC,
+    FORM_NUMBER_SPEC,
 )
 
 
@@ -506,6 +541,23 @@ def persist_naic_number_candidates(
         extraction_run_id=extraction_run_id,
         representation=representation,
         spec=NAIC_NUMBER_SPEC,
+    )
+
+
+def persist_form_number_candidates(
+    session: Session,
+    *,
+    document: Document,
+    extraction_run_id: int,
+    representation: DocumentRepresentation,
+) -> CandidatePersistenceOutcome:
+    """Thin wrapper: persist ``endorsement.endorsement_form_number`` candidates (M07n)."""
+    return persist_field_candidates(
+        session,
+        document=document,
+        extraction_run_id=extraction_run_id,
+        representation=representation,
+        spec=FORM_NUMBER_SPEC,
     )
 
 
