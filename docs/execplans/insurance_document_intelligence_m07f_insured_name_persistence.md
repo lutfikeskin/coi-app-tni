@@ -15,7 +15,7 @@ Complete the M07e scalar through the persistence leg proven in M06c/M07b/M07d: a
 - [x] (2026-08-07) Independent Tester (`wfr_a47c1f4f` Verify) — assessment pass; 41 / 104 / 1178+14 skipped
 - [x] (2026-08-07) Independent Reviewer (`wfr_a47c1f4f` Review) — verdict `ready` (commit then human merge sequencing)
 - [x] (2026-08-07) Commit allowlisted M07f implementation on milestone branch
-- [ ] Human merge sequencing (M07e HOLD; M07f stacks on M07e → NEP when you decide)
+- [x] (2026-08-07) Merged to NEP in order M07e→M07f→M07g→M07h
 
 ## Approval record
 

@@ -18,7 +18,7 @@ Add the next M07 scalar after M07d: deterministic in-memory `policy.insured_name
 - [x] (2026-08-07) Reviewer (`wfr_103c34a2` Review) — `changes_required` for REV-001 uncommitted tree only (no code blockers)
 - [x] (2026-08-07) Commit allowlisted M07e implementation on milestone branch (clears REV-001)
 - [x] (2026-08-07) Re-Reviewer on committed diff (`45f5aef`) — verdict `ready` (REV-001 fixed)
-- [ ] Merge to `new-extraction-pipeline` (human decision)
+- [x] (2026-08-07) Merged to  (FF stack land)`new-extraction-pipeline` (human decision)
 
 ## Approval record
 

@@ -16,7 +16,7 @@ Add the next M07 scalar after insured-name (M07e/M07f): deterministic in-memory 
 - [x] (2026-08-07) Independent Tester (`wfr_a941c398` Verify) — assessment pass
 - [x] (2026-08-07) Independent Reviewer (`wfr_a941c398` Review) — verdict `ready`
 - [x] (2026-08-07) Commit allowlisted M07g implementation on milestone branch
-- [ ] Human merge sequencing (held stack M07e→M07f→M07g → NEP when you decide)
+- [x] (2026-08-07) Merged to NEP in order M07e→M07f→M07g→M07h
 
 ## Approval record
 

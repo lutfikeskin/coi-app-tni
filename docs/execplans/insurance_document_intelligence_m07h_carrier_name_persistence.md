@@ -16,7 +16,7 @@ Complete the M07g scalar through the persistence leg: at save time, when documen
 - [x] (2026-08-07) Reviewer (`wfr_6d236fde`) — blocked only on REV-001 uncommitted tip
 - [x] (2026-08-07) Commit allowlisted M07h implementation (clears REV-001)
 - [x] (2026-08-07) Re-Reviewer on committed diff (`86630b6`) — verdict `ready` (REV-001 fixed)
-- [ ] Human merge sequencing (HOLD: land M07 slices one-by-one after the series)
+- [x] (2026-08-07) Merged to NEP in order M07e→M07f→M07g→M07h
 
 ## Approval record
 
