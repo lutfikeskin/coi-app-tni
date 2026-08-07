@@ -28,7 +28,12 @@ from modules.extraction.vin_candidates import (
 
 VIN_SHADOW_FAILED = "vin_shadow_failed"
 _ShadowStatus = Literal["success", "failure"]
-_ResolutionStatus = Literal["resolved", "conflicting_candidates", "no_valid_candidates"]
+_ResolutionStatus = Literal[
+    "resolved",
+    "multiple_expected",
+    "conflicting_candidates",
+    "no_valid_candidates",
+]
 _FieldComparison = Literal[
     "match_exact",
     "match_normalized",
@@ -133,7 +138,12 @@ def _elapsed_ms(started: float) -> int:
 def _resolution_status(resolution: FieldResolution) -> _ResolutionStatus:
     if resolution.reason_code == "single_normalized_value":
         return "resolved"
-    if resolution.reason_code == "conflicting_candidates":
+    if resolution.reason_code == "resolution.multiple_expected":
+        return "multiple_expected"
+    if resolution.reason_code in {
+        "conflicting_candidates",
+        "resolution.conflicting_scalar",
+    }:
         return "conflicting_candidates"
     return "no_valid_candidates"
 

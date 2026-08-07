@@ -215,7 +215,7 @@ def test_bare_unlabeled_form_id_yields_zero_candidates():
     assert candidates == ()
 
 
-def test_conflicting_candidates_are_preserved():
+def test_multiple_distinct_forms_resolve_as_multiple_expected():
     representation = _representation_from_words(
         [
             ["Form", "Number", "CA", "20", "01"],
@@ -226,9 +226,27 @@ def test_conflicting_candidates_are_preserved():
     assert len(candidates) == 2
     validations = tuple(validate_form_number_candidate(item) for item in candidates)
     resolution = resolve_form_number_candidates(validations)
-    assert resolution.reason_code == "conflicting_candidates"
+    assert resolution.reason_code == "resolution.multiple_expected"
     assert resolution.selected is None
     assert sum(1 for item in validations if item.valid) == 2
+    assert shadow._resolution_status(resolution) == "multiple_expected"
+
+    emitted: list[tuple[str, dict]] = []
+    outcome = shadow.observe_form_number_shadow(
+        b"safe-test-pdf",
+        {"endorsement": {"endorsement_form_number": "CA 20 01"}},
+        compare=True,
+        process=lambda source: (
+            representation
+            if source.content == b"safe-test-pdf"
+            else (_ for _ in ()).throw(AssertionError("unexpected bytes"))
+        ),
+        emit=lambda name, **kwargs: emitted.append((name, kwargs)),
+    )
+    assert outcome.status == "success"
+    assert outcome.resolution_status == "multiple_expected"
+    assert outcome.resolution_reason_code == "resolution.multiple_expected"
+    assert emitted[0][1]["metadata"]["resolution_status"] == "multiple_expected"
 
 
 def test_duplicate_normalized_values_dedupe_to_single_resolution():
