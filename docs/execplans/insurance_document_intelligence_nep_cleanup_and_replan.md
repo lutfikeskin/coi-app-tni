@@ -67,11 +67,7 @@ After Packet 1, a user-pinned policy upload with no early-page document-type hin
 
 - Decision: D-CLEAN-6 M01 deferred as its own ExecPlan; M07d separate approval track.
   Update (2026-08-07): M01 ExecPlan opened PROPOSED; M07d approved for implementation as next Phase-3 slice per alignment map.
-- Decision: D-CLEAN-7 Publish `nep_architecture_alignment.md` mapping diagram/program phases to NEP status and post-cleanup sequence (M07d → M01 protocol → M08–M11).
-  Rationale: Close the “where are we vs original architecture” gap after Phase-1 Packets 1–4 without changing runtime authority.
-  Date/Author: 2026-08-07 / architecture alignment remediation
-  Rationale: Different gates and surfaces from Phase-1 cleanup.
-  Date/Author: 2026-08-07 / Migration Planner
+  Date/Author: 2026-08-07 / Migration Planner (update: architecture alignment remediation)
 
 - Decision: D-CLEAN-7 Authority effect for cleanup = none; no promotion.
   Rationale: AGENTS.md authority protection until M11.
@@ -84,6 +80,10 @@ After Packet 1, a user-pinned policy upload with no early-page document-type hin
 - Decision: D-CLEAN-5 Applied (Packet 2): publish `nep_shipped_di_schema_map.md`; clarify 31-table SQL is core-platform only; annotate architecture roadmap §8.1; update deviation record triage to confirmed KEEP/FIX status.
   Rationale: Planners must not invent conflicting migrations; alignment with original architecture intent without live renames.
   Date/Author: 2026-08-07 / Packet 2 on `extract/cleanup-docs-sql-annotation`
+
+- Decision: D-CLEAN-9 Publish `nep_architecture_alignment.md` mapping diagram/program phases to NEP status and post-cleanup sequence (M07d → M01 protocol → M08–M11).
+  Rationale: Close the “where are we vs original architecture” gap after Phase-1 Packets 1–4 without changing runtime authority.
+  Date/Author: 2026-08-07 / architecture alignment remediation
 
 ## Outcomes & Retrospective
 
