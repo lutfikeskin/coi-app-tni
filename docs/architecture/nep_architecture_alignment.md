@@ -18,7 +18,7 @@ This map aligns **what shipped on `new-extraction-pipeline` (NEP)** with the **o
 | Phase 1 / M02 contracts + immediate corrections | **Contracts shipped; Phase-1 leftovers closed** | M02 contracts + unused baseline adapter. Cleanup Packets 1–4 closed routing default, SQL/roadmap annotation, env model config, stage `duration_ms`. Cache-policy deep redesign still optional later. |
 | Phase 2 document core + selective OCR | **Partial** | M03 schema; M04 page-count shadow; M06b geometry-only save-time pages/regions. Full text-at-rest pages, text-poor detection, selective OCR → **M08+** (`ocr_fallback`) |
 | Intake-time document identity (diagrams) | **Path B (KEEP)** | Save-time identity ADR; durable DI rows at canonical save |
-| Phase 3 candidates / evidence / scalars | **In progress** | M05–M07o shipped (shadow) on NEP through VIN shadow. Next: VIN persist (M07p) closes M07 scalars.
+| Phase 3 candidates / evidence / scalars | **In progress** | **M07 scalars complete** on NEP (shadow+persist): policy_number, effective/expiration dates, insured_name, carrier_name, underwriter_name, naic_number, endorsement_form_number, vehicles[].vin. Next Phase-3-adjacent: M01 evaluation / M08 planner.
 | Planner / fast vs enriched / quality gate | **Not started** | **M08** (includes pdf-inspector vs PyMuPDF bake-off as planning input) |
 | Review evidence UI | **Not started** | **M09** |
 | Forms / tables / carrier specialization | **Not started** | **M10** |
@@ -36,7 +36,7 @@ This map aligns **what shipped on `new-extraction-pipeline` (NEP)** with the **o
 ## Recommended next sequence (post Phase-1 cleanup)
 
 ```text
-1. Further M07 scalar fields — VIN persist (M07p) then M07 complete
+1. M07 scalars **complete** — next program work: M01 evaluation corpus / M08 planner
 2. M01  — evaluation corpus / holdouts / live baseline protocol
 3. M08  — planner, resolver, quality gate, OCR signals, processor bake-off
 4. M09  — review evidence UI
@@ -44,7 +44,7 @@ This map aligns **what shipped on `new-extraction-pipeline` (NEP)** with the **o
 6. M11  — controlled promotion only
 ```
 
-M07d–M07o merged to NEP (through 2026-08-08); through VIN in-memory shadow. Next/final M07 slice: M07p VIN persistence.
+M07d–M07p merged to NEP (through 2026-08-08); **M07 scalar sequence complete** through VIN persistence. Next: M01 / M08 (separate milestones).
 
 Separate track (does not block DI sequencing): **REV-004** NEP tip e2e chromium failures — remediate or waive under Integration, not inside DI field packets.
 
