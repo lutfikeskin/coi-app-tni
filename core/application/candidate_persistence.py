@@ -84,6 +84,15 @@ from modules.extraction.underwriter_name_candidates import (
     normalize_underwriter_name,
     validate_underwriter_name_candidate,
 )
+from modules.extraction.naic_number_candidates import (
+    CONFIGURATION_FINGERPRINT as NAIC_NUMBER_CONFIGURATION_FINGERPRINT,
+    NAIC_NUMBER_EXTRACTOR_NAME,
+    NAIC_NUMBER_EXTRACTOR_VERSION,
+    NAIC_NUMBER_FIELD,
+    extract_naic_number_candidates,
+    normalize_naic_number,
+    validate_naic_number_candidate,
+)
 
 
 COMPONENT_TYPE_FIELD_EXTRACTOR = "field_extractor"
@@ -193,6 +202,21 @@ def _underwriter_name_normalize(value: str) -> str:
     return normalize_underwriter_name(value)
 
 
+def _naic_number_extract(
+    representation: DocumentRepresentation,
+) -> tuple[FieldCandidate, ...]:
+    # Call-time global lookup so monkeypatches of the module attribute work.
+    return extract_naic_number_candidates(representation)
+
+
+def _naic_number_validate(candidate: FieldCandidate) -> CandidateValidation:
+    return validate_naic_number_candidate(candidate)
+
+
+def _naic_number_normalize(value: str) -> str:
+    return normalize_naic_number(value)
+
+
 POLICY_NUMBER_SPEC = FieldExtractorSpec(
     field_name=POLICY_NUMBER_FIELD,
     extractor_name=POLICY_NUMBER_EXTRACTOR_NAME,
@@ -253,6 +277,16 @@ UNDERWRITER_NAME_SPEC = FieldExtractorSpec(
     normalize=_underwriter_name_normalize,
 )
 
+NAIC_NUMBER_SPEC = FieldExtractorSpec(
+    field_name=NAIC_NUMBER_FIELD,
+    extractor_name=NAIC_NUMBER_EXTRACTOR_NAME,
+    extractor_version=NAIC_NUMBER_EXTRACTOR_VERSION,
+    configuration_fingerprint=NAIC_NUMBER_CONFIGURATION_FINGERPRINT,
+    extract=_naic_number_extract,
+    validate=_naic_number_validate,
+    normalize=_naic_number_normalize,
+)
+
 CANDIDATE_PERSISTENCE_SPECS: tuple[FieldExtractorSpec, ...] = (
     POLICY_NUMBER_SPEC,
     EFFECTIVE_DATE_SPEC,
@@ -260,6 +294,7 @@ CANDIDATE_PERSISTENCE_SPECS: tuple[FieldExtractorSpec, ...] = (
     INSURED_NAME_SPEC,
     CARRIER_NAME_SPEC,
     UNDERWRITER_NAME_SPEC,
+    NAIC_NUMBER_SPEC,
 )
 
 
@@ -454,6 +489,23 @@ def persist_underwriter_name_candidates(
         extraction_run_id=extraction_run_id,
         representation=representation,
         spec=UNDERWRITER_NAME_SPEC,
+    )
+
+
+def persist_naic_number_candidates(
+    session: Session,
+    *,
+    document: Document,
+    extraction_run_id: int,
+    representation: DocumentRepresentation,
+) -> CandidatePersistenceOutcome:
+    """Thin wrapper: persist ``policy.naic_number`` candidates (M07l)."""
+    return persist_field_candidates(
+        session,
+        document=document,
+        extraction_run_id=extraction_run_id,
+        representation=representation,
+        spec=NAIC_NUMBER_SPEC,
     )
 
 

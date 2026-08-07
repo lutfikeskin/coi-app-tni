@@ -1,4 +1,4 @@
-"""M06c/M07b/M07d/M07f/M07h/M07j save-time candidate and evidence persistence tests."""
+"""M06c/M07b/M07d/M07f/M07h/M07j/M07l save-time candidate and evidence persistence tests."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from core.application.candidate_persistence import (
     persist_effective_date_candidates,
     persist_expiration_date_candidates,
     persist_insured_name_candidates,
+    persist_naic_number_candidates,
     persist_policy_number_candidates,
     persist_underwriter_name_candidates,
 )
@@ -93,6 +94,12 @@ from modules.extraction.underwriter_name_candidates import (
     UNDERWRITER_NAME_EXTRACTOR_NAME,
     UNDERWRITER_NAME_EXTRACTOR_VERSION,
     UNDERWRITER_NAME_FIELD,
+)
+from modules.extraction.naic_number_candidates import (
+    CONFIGURATION_FINGERPRINT as NAIC_NUMBER_CONFIGURATION_FINGERPRINT,
+    NAIC_NUMBER_EXTRACTOR_NAME,
+    NAIC_NUMBER_EXTRACTOR_VERSION,
+    NAIC_NUMBER_FIELD,
 )
 
 
@@ -680,7 +687,7 @@ def test_shadow_save_persists_candidates_and_evidence(tmp_path):
             uow.session.query(PipelineComponentRun)
             .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
             .count()
-            == 6
+            == 7
         )
         assert uow.session.query(ExtractionCandidate).count() >= 1
         assert uow.session.query(ExtractionCandidateEvidence).count() >= 1
@@ -1395,13 +1402,14 @@ def test_shadow_save_emits_per_field_telemetry(tmp_path):
         uow.commit()
 
     assert result.success is True
-    assert len(outcomes) == 6
+    assert len(outcomes) == 7
     assert outcomes[0].field_name == POLICY_NUMBER_FIELD
     assert outcomes[1].field_name == EFFECTIVE_DATE_FIELD
     assert outcomes[2].field_name == EXPIRATION_DATE_FIELD
     assert outcomes[3].field_name == INSURED_NAME_FIELD
     assert outcomes[4].field_name == CARRIER_NAME_FIELD
     assert outcomes[5].field_name == UNDERWRITER_NAME_FIELD
+    assert outcomes[6].field_name == NAIC_NUMBER_FIELD
     assert all(o.status == "persisted" for o in outcomes)
     assert outcomes[0].extractor_name == POLICY_NUMBER_EXTRACTOR_NAME
     assert outcomes[1].extractor_name == EFFECTIVE_DATE_EXTRACTOR_NAME
@@ -1409,13 +1417,14 @@ def test_shadow_save_emits_per_field_telemetry(tmp_path):
     assert outcomes[3].extractor_name == INSURED_NAME_EXTRACTOR_NAME
     assert outcomes[4].extractor_name == CARRIER_NAME_EXTRACTOR_NAME
     assert outcomes[5].extractor_name == UNDERWRITER_NAME_EXTRACTOR_NAME
+    assert outcomes[6].extractor_name == NAIC_NUMBER_EXTRACTOR_NAME
 
     with UnitOfWork(engine) as uow:
         assert (
             uow.session.query(PipelineComponentRun)
             .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
             .count()
-            == 6
+            == 7
         )
         assert (
             uow.session.query(ExtractionCandidate)
@@ -1458,7 +1467,7 @@ def test_core_dependency_emits_skip_per_field(tmp_path):
         uow.commit()
 
     assert result.success is True
-    assert len(outcomes) == 6
+    assert len(outcomes) == 7
     assert {o.field_name for o in outcomes} == {
         POLICY_NUMBER_FIELD,
         EFFECTIVE_DATE_FIELD,
@@ -1466,6 +1475,7 @@ def test_core_dependency_emits_skip_per_field(tmp_path):
         INSURED_NAME_FIELD,
         CARRIER_NAME_FIELD,
         UNDERWRITER_NAME_FIELD,
+        NAIC_NUMBER_FIELD,
     }
     assert all(o.status == "skipped" for o in outcomes)
     assert all(o.reason_code == "regions_missing" for o in outcomes)
@@ -1475,6 +1485,7 @@ def test_core_dependency_emits_skip_per_field(tmp_path):
     assert outcomes[3].extractor_name == INSURED_NAME_EXTRACTOR_NAME
     assert outcomes[4].extractor_name == CARRIER_NAME_EXTRACTOR_NAME
     assert outcomes[5].extractor_name == UNDERWRITER_NAME_EXTRACTOR_NAME
+    assert outcomes[6].extractor_name == NAIC_NUMBER_EXTRACTOR_NAME
 
 
 def test_telemetry_identity_from_effective_date_outcome():
@@ -3702,6 +3713,675 @@ def test_telemetry_identity_from_underwriter_name_outcome():
         "text",
         "filename",
         "underwriter_name",
+        "raw_value",
+        "normalized_value",
+        "snippet",
+        "content",
+    }
+    assert forbidden.isdisjoint(metadata.keys())
+
+
+def test_persist_naic_number_candidates_success(tmp_path):
+    engine = init_db(str(tmp_path / "naic-success.db"))
+    representation = _representation_with_words("NAIC", "Number", "24260")
+
+    with UnitOfWork(engine) as uow:
+        document, run = _seed_document_and_run(uow.session, policy_number="POL-NAIC-OK")
+        core = persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        assert core.status == "persisted"
+        outcome = persist_naic_number_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        uow.commit()
+
+    assert outcome.status == "persisted"
+    assert outcome.field_name == NAIC_NUMBER_FIELD
+    assert outcome.extractor_name == NAIC_NUMBER_EXTRACTOR_NAME
+    assert outcome.candidate_count >= 1
+    assert outcome.valid_candidate_count >= 1
+    assert outcome.evidence_link_count >= 1
+
+    with UnitOfWork(engine) as uow:
+        extractor_runs = (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
+            .all()
+        )
+        assert len(extractor_runs) == 1
+        assert extractor_runs[0].implementation_name == NAIC_NUMBER_EXTRACTOR_NAME
+        assert extractor_runs[0].implementation_version == NAIC_NUMBER_EXTRACTOR_VERSION
+        assert (
+            extractor_runs[0].config_fingerprint == NAIC_NUMBER_CONFIGURATION_FINGERPRINT
+        )
+
+        candidates = uow.session.query(ExtractionCandidate).all()
+        assert len(candidates) == outcome.candidate_count
+        assert all(c.field_name == NAIC_NUMBER_FIELD for c in candidates)
+        assert all(c.tenant_id == 1 for c in candidates)
+        assert any(c.validation_status == "valid" for c in candidates)
+        assert any(c.normalized_value == "24260" for c in candidates)
+
+        evidence = uow.session.query(ExtractionCandidateEvidence).all()
+        assert len(evidence) == outcome.evidence_link_count
+        regions = {r.id: r for r in uow.session.query(DocumentRegion).all()}
+        pages = {p.id: p for p in uow.session.query(DocumentPage).all()}
+        for row in evidence:
+            region = regions[row.region_id]
+            page = pages[region.page_id]
+            assert region.region_type == "word"
+            assert row.page_number == page.page_number
+
+    # Leading zeros preserved (separate representation; same writer path).
+    leading = _representation_with_words("NAIC", "Number", "01234")
+    with UnitOfWork(engine) as uow:
+        document = uow.session.query(Document).one()
+        run = uow.session.query(ExtractionRun).one()
+        persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=leading,
+        )
+        leading_outcome = persist_naic_number_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=leading,
+        )
+        uow.commit()
+    assert leading_outcome.status == "persisted"
+    with UnitOfWork(engine) as uow:
+        leading_rows = (
+            uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=NAIC_NUMBER_FIELD)
+            .all()
+        )
+        assert any(c.normalized_value == "01234" for c in leading_rows)
+
+
+def test_persist_naic_number_empty_still_writes_component_run(tmp_path):
+    engine = init_db(str(tmp_path / "naic-empty.db"))
+    representation = _representation_with_words("Policy", "Number", "ABC-12345")
+
+    with UnitOfWork(engine) as uow:
+        document, run = _seed_document_and_run(uow.session, policy_number="POL-NAIC-EMPTY")
+        persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        outcome = persist_naic_number_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        uow.commit()
+
+    assert outcome.status == "persisted"
+    assert outcome.candidate_count == 0
+    assert outcome.field_name == NAIC_NUMBER_FIELD
+    with UnitOfWork(engine) as uow:
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(
+                component_type=COMPONENT_TYPE_FIELD_EXTRACTOR,
+                implementation_name=NAIC_NUMBER_EXTRACTOR_NAME,
+            )
+            .count()
+            == 1
+        )
+        assert (
+            uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=NAIC_NUMBER_FIELD)
+            .count()
+            == 0
+        )
+
+
+def test_persist_naic_number_invalid_wrong_length_and_characters(tmp_path, monkeypatch):
+    engine = init_db(str(tmp_path / "naic-invalid.db"))
+    representation = _representation_with_words("NAIC", "Number", "24260")
+
+    with UnitOfWork(engine) as uow:
+        document, run = _seed_document_and_run(uow.session, policy_number="POL-NAIC-INV")
+        persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+
+        def fake_extract(_representation):
+            return (
+                FieldCandidate(
+                    field_name=NAIC_NUMBER_FIELD,
+                    value="1234",
+                    producer_id="test",
+                    evidence_refs=("page=1;word=0",),
+                ),
+                FieldCandidate(
+                    field_name=NAIC_NUMBER_FIELD,
+                    value="ABCDE",
+                    producer_id="test",
+                    evidence_refs=("page=1;word=1",),
+                ),
+                FieldCandidate(
+                    field_name=NAIC_NUMBER_FIELD,
+                    value="24260",
+                    producer_id="test",
+                    evidence_refs=("page=1;word=2",),
+                ),
+            )
+
+        monkeypatch.setattr(
+            "core.application.candidate_persistence.extract_naic_number_candidates",
+            fake_extract,
+        )
+        outcome = persist_naic_number_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        uow.commit()
+
+    assert outcome.status == "persisted"
+    assert outcome.candidate_count >= 3
+    with UnitOfWork(engine) as uow:
+        rows = (
+            uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=NAIC_NUMBER_FIELD)
+            .all()
+        )
+        statuses = {row.validation_status for row in rows}
+        assert "valid" in statuses
+        assert "invalid" in statuses
+        invalid = [row for row in rows if row.validation_status == "invalid"]
+        assert any(row.validation_reason_code == "wrong_length" for row in invalid)
+        assert any(row.validation_reason_code == "invalid_characters" for row in invalid)
+        assert any(row.normalized_value == "24260" for row in rows)
+
+
+def test_idempotent_rewrite_clears_all_seven_fields(tmp_path):
+    engine = init_db(str(tmp_path / "seven-idempotent.db"))
+    # Compact labels keep the shared _word_page fixture within 0..1 bounds (max 18 tokens).
+    first = _representation_with_words(
+        "Policy",
+        "Number",
+        "FIRST-12345",
+        "Effective",
+        "Date",
+        "01/15/2024",
+        "Expiration",
+        "Date",
+        "01/15/2025",
+        "Named",
+        "Insured",
+        "Alice",
+        "Carrier",
+        "Progressive",
+        "Underwriter",
+        "UFCC",
+        "NAIC",
+        "24260",
+    )
+    second = _representation_with_words(
+        "Policy",
+        "Number",
+        "SECOND-99999",
+        "Effective",
+        "Date",
+        "06/01/2025",
+        "Expiration",
+        "Date",
+        "06/01/2026",
+        "Named",
+        "Insured",
+        "Bob",
+        "Carrier",
+        "Geico",
+        "Underwriter",
+        "MMIC",
+        "NAIC",
+        "01234",
+    )
+
+    with UnitOfWork(engine) as uow:
+        document, run = _seed_document_and_run(uow.session, policy_number="POL-SEVEN-IDEM")
+        persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=first,
+        )
+        persist_policy_number_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=first,
+        )
+        persist_effective_date_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=first,
+        )
+        persist_expiration_date_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=first,
+        )
+        persist_insured_name_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=first,
+        )
+        persist_carrier_name_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=first,
+        )
+        persist_underwriter_name_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=first,
+        )
+        persist_naic_number_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=first,
+        )
+
+        second_core = persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=second,
+        )
+        assert second_core.status == "persisted"
+        persist_policy_number_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=second,
+        )
+        persist_effective_date_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=second,
+        )
+        persist_expiration_date_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=second,
+        )
+        persist_insured_name_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=second,
+        )
+        persist_carrier_name_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=second,
+        )
+        persist_underwriter_name_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=second,
+        )
+        persist_naic_number_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=second,
+        )
+        uow.commit()
+
+    with UnitOfWork(engine) as uow:
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
+            .count()
+            == 7
+        )
+        pn_values = [
+            str(c.normalized_value)
+            for c in uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=POLICY_NUMBER_FIELD)
+            .all()
+        ]
+        ed_values = [
+            str(c.normalized_value)
+            for c in uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=EFFECTIVE_DATE_FIELD)
+            .all()
+        ]
+        exp_values = [
+            str(c.normalized_value)
+            for c in uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=EXPIRATION_DATE_FIELD)
+            .all()
+        ]
+        ins_values = [
+            str(c.normalized_value)
+            for c in uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=INSURED_NAME_FIELD)
+            .all()
+        ]
+        car_values = [
+            str(c.normalized_value)
+            for c in uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=CARRIER_NAME_FIELD)
+            .all()
+        ]
+        uw_values = [
+            str(c.normalized_value)
+            for c in uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=UNDERWRITER_NAME_FIELD)
+            .all()
+        ]
+        naic_values = [
+            str(c.normalized_value)
+            for c in uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=NAIC_NUMBER_FIELD)
+            .all()
+        ]
+        assert any("SECOND" in v for v in pn_values)
+        assert not any("FIRST" in v for v in pn_values)
+        assert "2025-06-01" in ed_values
+        assert "2024-01-15" not in ed_values
+        assert "2026-06-01" in exp_values
+        assert "2025-01-15" not in exp_values
+        assert "bob" in ins_values
+        assert "alice" not in ins_values
+        assert "geico" in car_values
+        assert "progressive" not in car_values
+        assert "mmic" in uw_values
+        assert "ufcc" not in uw_values
+        assert "01234" in naic_values
+        assert "24260" not in naic_values
+
+
+def test_naic_number_unresolved_evidence_ref_skipped(tmp_path, monkeypatch):
+    engine = init_db(str(tmp_path / "naic-unresolved.db"))
+    representation = _representation_with_words("NAIC", "Number", "24260")
+
+    with UnitOfWork(engine) as uow:
+        document, run = _seed_document_and_run(uow.session, policy_number="POL-NAIC-UNRES")
+        persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+
+        def fake_extract(_representation):
+            return (
+                FieldCandidate(
+                    field_name=NAIC_NUMBER_FIELD,
+                    value="24260",
+                    producer_id="test",
+                    evidence_refs=("page=1;word=0", "page=99;word=0", "not-a-ref"),
+                ),
+            )
+
+        monkeypatch.setattr(
+            "core.application.candidate_persistence.extract_naic_number_candidates",
+            fake_extract,
+        )
+        outcome = persist_naic_number_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        uow.commit()
+
+    assert outcome.status == "persisted"
+    assert outcome.candidate_count == 1
+    assert outcome.unresolved_evidence_count == 2
+    assert outcome.evidence_link_count == 1
+
+
+def test_naic_number_tenant_mismatch_refuses_rows(tmp_path):
+    engine = init_db(str(tmp_path / "naic-tenant.db"))
+    representation = _representation_with_words("NAIC", "Number", "24260")
+
+    with UnitOfWork(engine) as uow:
+        policy = _policy(policy_number="POL-NAIC-TENANT")
+        uow.session.add(policy)
+        uow.session.flush()
+        document = Document(
+            tenant_id=1,
+            sha256="e" * 64,
+            document_type="policy_declaration",
+            source_channel="extraction",
+            parse_status="extracted",
+            review_status="completed",
+            policy_id=policy.id,
+        )
+        uow.session.add(document)
+        uow.session.flush()
+        run = ExtractionRun(
+            tenant_id=2,
+            correlation_id="naic-tenant",
+            document_sha256=document.sha256,
+            status="succeeded",
+            document_id=document.id,
+            policy_id=policy.id,
+            started_at=datetime.utcnow(),
+        )
+        uow.session.add(run)
+        uow.session.flush()
+        outcome = persist_naic_number_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        uow.commit()
+
+    assert outcome.status == "failed"
+    assert outcome.reason_code == "tenant_mismatch"
+    assert outcome.field_name == NAIC_NUMBER_FIELD
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(ExtractionCandidate).count() == 0
+
+
+def test_field_independence_naic_number_failure(tmp_path, monkeypatch):
+    engine = init_db(str(tmp_path / "indep-naic-fail.db"))
+    store = InMemoryArtifactStore()
+    pdf = _pdf_with_policy_and_effective_date()
+    job_uuid, _sha, _ = _seed_user_and_job(
+        engine, store, idempotency_key="indep-naic-1", pdf=pdf
+    )
+    _execute_with_payload(
+        engine,
+        store,
+        job_uuid,
+        _saveable_payload(policy_number="POL-INDEP-NAIC"),
+        pdf=pdf,
+    )
+
+    outcomes: list[CandidatePersistenceOutcome] = []
+    with UnitOfWork(engine) as uow:
+        service = ExtractionJobService(
+            uow.session,
+            store,
+            actor=_actor(),
+            document_core_persistence_mode="shadow",
+            candidate_persistence_mode="shadow",
+        )
+        monkeypatch.setattr(
+            "core.application.candidate_persistence.extract_naic_number_candidates",
+            lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("naic boom")),
+        )
+
+        def capture(outcome):
+            outcomes.append(outcome)
+
+        service._emit_candidate_persistence_telemetry = capture  # type: ignore[method-assign]
+        result = service.save_review_for_job(job_uuid, idempotency_key="indep-naic-save-1")
+        uow.commit()
+
+    assert result.success is True
+    assert result.disposition == "saved"
+    by_field = {o.field_name: o for o in outcomes}
+    assert by_field[POLICY_NUMBER_FIELD].status == "persisted"
+    assert by_field[EFFECTIVE_DATE_FIELD].status == "persisted"
+    assert by_field[EXPIRATION_DATE_FIELD].status == "persisted"
+    assert by_field[INSURED_NAME_FIELD].status == "persisted"
+    assert by_field[CARRIER_NAME_FIELD].status == "persisted"
+    assert by_field[UNDERWRITER_NAME_FIELD].status == "persisted"
+    assert by_field[NAIC_NUMBER_FIELD].status == "failed"
+    assert by_field[NAIC_NUMBER_FIELD].reason_code == "extractor_failed"
+
+    with UnitOfWork(engine) as uow:
+        assert (
+            uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=POLICY_NUMBER_FIELD)
+            .count()
+            >= 1
+        )
+        assert (
+            uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=EFFECTIVE_DATE_FIELD)
+            .count()
+            >= 1
+        )
+        assert (
+            uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=NAIC_NUMBER_FIELD)
+            .count()
+            == 0
+        )
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(
+                component_type=COMPONENT_TYPE_FIELD_EXTRACTOR,
+                implementation_name=POLICY_NUMBER_EXTRACTOR_NAME,
+            )
+            .count()
+            == 1
+        )
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(
+                component_type=COMPONENT_TYPE_FIELD_EXTRACTOR,
+                implementation_name=EFFECTIVE_DATE_EXTRACTOR_NAME,
+            )
+            .count()
+            == 1
+        )
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(
+                component_type=COMPONENT_TYPE_FIELD_EXTRACTOR,
+                implementation_name=EXPIRATION_DATE_EXTRACTOR_NAME,
+            )
+            .count()
+            == 1
+        )
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(
+                component_type=COMPONENT_TYPE_FIELD_EXTRACTOR,
+                implementation_name=INSURED_NAME_EXTRACTOR_NAME,
+            )
+            .count()
+            == 1
+        )
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(
+                component_type=COMPONENT_TYPE_FIELD_EXTRACTOR,
+                implementation_name=CARRIER_NAME_EXTRACTOR_NAME,
+            )
+            .count()
+            == 1
+        )
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(
+                component_type=COMPONENT_TYPE_FIELD_EXTRACTOR,
+                implementation_name=UNDERWRITER_NAME_EXTRACTOR_NAME,
+            )
+            .count()
+            == 1
+        )
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(
+                component_type=COMPONENT_TYPE_FIELD_EXTRACTOR,
+                implementation_name=NAIC_NUMBER_EXTRACTOR_NAME,
+            )
+            .count()
+            == 0
+        )
+
+
+def test_telemetry_identity_from_naic_number_outcome():
+    outcome = CandidatePersistenceOutcome(
+        status="persisted",
+        reason_code=None,
+        candidate_count=2,
+        valid_candidate_count=1,
+        evidence_link_count=1,
+        unresolved_evidence_count=0,
+        duration_ms=4,
+        field_name=NAIC_NUMBER_FIELD,
+        extractor_name=NAIC_NUMBER_EXTRACTOR_NAME,
+        extractor_version=NAIC_NUMBER_EXTRACTOR_VERSION,
+        configuration_fingerprint=NAIC_NUMBER_CONFIGURATION_FINGERPRINT,
+    )
+    captured: dict = {}
+
+    def fake_log_event(event_name, **kwargs):
+        captured["event"] = event_name
+        captured.update(kwargs)
+        return {"event": event_name}
+
+    import core.application.extraction_jobs as extraction_jobs
+
+    previous = extraction_jobs.log_event
+    extraction_jobs.log_event = fake_log_event
+    try:
+        ExtractionJobService._emit_candidate_persistence_telemetry(outcome)
+    finally:
+        extraction_jobs.log_event = previous
+
+    metadata = captured["metadata"]
+    assert metadata["field_name"] == NAIC_NUMBER_FIELD
+    assert metadata["extractor_name"] == NAIC_NUMBER_EXTRACTOR_NAME
+    assert metadata["extractor_version"] == NAIC_NUMBER_EXTRACTOR_VERSION
+    assert (
+        metadata["configuration_fingerprint"] == NAIC_NUMBER_CONFIGURATION_FINGERPRINT
+    )
+    forbidden = {
+        "text",
+        "filename",
+        "naic_number",
         "raw_value",
         "normalized_value",
         "snippet",
