@@ -26,7 +26,7 @@ After Packet 1, a user-pinned policy upload with no early-page document-type hin
 - [x] (2026-08-07) Gold-labeler impact: **none** required for Packets 1–4 (taxonomy/`unknown` already supported; no golden-contract change)
 - [x] (2026-08-07) Open standalone M01 ExecPlan (PROPOSED): `insurance_document_intelligence_m01_evaluation_baseline.md`
 - [x] (2026-08-07) Publish architecture alignment map: `docs/architecture/nep_architecture_alignment.md`
-- [ ] M07d implementation (separate approval track — authorized next for Phase-3 alignment)
+- [x] (2026-08-07) M07d implementation merged to NEP (`66b4b0a`) — Phase-3 expiration-date persistence
 - [ ] REV-004 e2e remediation / waiver (Integration track; not a DI field packet)
 
 ## Surprises & Discoveries

@@ -18,7 +18,7 @@ This map aligns **what shipped on `new-extraction-pipeline` (NEP)** with the **o
 | Phase 1 / M02 contracts + immediate corrections | **Contracts shipped; Phase-1 leftovers closed** | M02 contracts + unused baseline adapter. Cleanup Packets 1–4 closed routing default, SQL/roadmap annotation, env model config, stage `duration_ms`. Cache-policy deep redesign still optional later. |
 | Phase 2 document core + selective OCR | **Partial** | M03 schema; M04 page-count shadow; M06b geometry-only save-time pages/regions. Full text-at-rest pages, text-poor detection, selective OCR → **M08+** (`ocr_fallback`) |
 | Intake-time document identity (diagrams) | **Path B (KEEP)** | Save-time identity ADR; durable DI rows at canonical save |
-| Phase 3 candidates / evidence / scalars | **In progress** | M05–M07c shipped (shadow). **M07d** expiration persistence is the next bounded scalar persistence slice. Broader fields remain later M07 packets. |
+| Phase 3 candidates / evidence / scalars | **In progress** | M05–M07d shipped (shadow). Broader fields remain later M07 packets. |
 | Planner / fast vs enriched / quality gate | **Not started** | **M08** (includes pdf-inspector vs PyMuPDF bake-off as planning input) |
 | Review evidence UI | **Not started** | **M09** |
 | Forms / tables / carrier specialization | **Not started** | **M10** |
@@ -36,14 +36,15 @@ This map aligns **what shipped on `new-extraction-pipeline` (NEP)** with the **o
 ## Recommended next sequence (post Phase-1 cleanup)
 
 ```text
-1. M07d — expiration_date candidate/evidence persistence (shadow)   ← next implementation slice
-2. M01  — evaluation corpus / holdouts / live baseline protocol     ← promotion measurement gate (may start in parallel after M07d packet approval)
-3. Further M07 scalar fields (as measured need)                     ← still Phase 3
-4. M08  — planner, resolver, quality gate, OCR signals, processor bake-off
-5. M09  — review evidence UI
-6. M10  — forms/tables specialization
-7. M11  — controlled promotion only
+1. Further M07 scalar fields (as measured need)                     ← still Phase 3
+2. M01  — evaluation corpus / holdouts / live baseline protocol     ← promotion measurement gate (may start after Explorer/Planner packet)
+3. M08  — planner, resolver, quality gate, OCR signals, processor bake-off
+4. M09  — review evidence UI
+5. M10  — forms/tables specialization
+6. M11  — controlled promotion only
 ```
+
+M07d (expiration-date persistence) merged to NEP at `66b4b0a` (2026-08-07).
 
 Separate track (does not block DI sequencing): **REV-004** NEP tip e2e chromium failures — remediate or waive under Integration, not inside DI field packets.
 
