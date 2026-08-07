@@ -66,6 +66,7 @@ Consult only the task-relevant document. Do not treat file lists or plans as ins
 | Architecture index and ADRs | [`docs/architecture/README.md`](docs/architecture/README.md) |
 | Program milestone sequence (M00–M11) | [`docs/architecture/insurance_document_intelligence_program_roadmap.md`](docs/architecture/insurance_document_intelligence_program_roadmap.md) |
 | NEP vs M00 deviations | [`docs/architecture/insurance_document_intelligence_nep_deviation_record.md`](docs/architecture/insurance_document_intelligence_nep_deviation_record.md) |
+| NEP vs original architecture map | [`docs/architecture/nep_architecture_alignment.md`](docs/architecture/nep_architecture_alignment.md) |
 | Architecture boundaries | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) |
 | Existing extraction contracts and behavior | [`docs/EXTRACTION.md`](docs/EXTRACTION.md) |
 | Database and migration invariants | [`docs/DATABASE.md`](docs/DATABASE.md) |
