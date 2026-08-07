@@ -75,6 +75,15 @@ from modules.extraction.policy_number_candidates import (
     normalize_policy_number,
     validate_policy_number_candidate,
 )
+from modules.extraction.underwriter_name_candidates import (
+    CONFIGURATION_FINGERPRINT as UNDERWRITER_NAME_CONFIGURATION_FINGERPRINT,
+    UNDERWRITER_NAME_EXTRACTOR_NAME,
+    UNDERWRITER_NAME_EXTRACTOR_VERSION,
+    UNDERWRITER_NAME_FIELD,
+    extract_underwriter_name_candidates,
+    normalize_underwriter_name,
+    validate_underwriter_name_candidate,
+)
 
 
 COMPONENT_TYPE_FIELD_EXTRACTOR = "field_extractor"
@@ -169,6 +178,21 @@ def _carrier_name_normalize(value: str) -> str:
     return normalize_carrier_name(value)
 
 
+def _underwriter_name_extract(
+    representation: DocumentRepresentation,
+) -> tuple[FieldCandidate, ...]:
+    # Call-time global lookup so monkeypatches of the module attribute work.
+    return extract_underwriter_name_candidates(representation)
+
+
+def _underwriter_name_validate(candidate: FieldCandidate) -> CandidateValidation:
+    return validate_underwriter_name_candidate(candidate)
+
+
+def _underwriter_name_normalize(value: str) -> str:
+    return normalize_underwriter_name(value)
+
+
 POLICY_NUMBER_SPEC = FieldExtractorSpec(
     field_name=POLICY_NUMBER_FIELD,
     extractor_name=POLICY_NUMBER_EXTRACTOR_NAME,
@@ -219,12 +243,23 @@ CARRIER_NAME_SPEC = FieldExtractorSpec(
     normalize=_carrier_name_normalize,
 )
 
+UNDERWRITER_NAME_SPEC = FieldExtractorSpec(
+    field_name=UNDERWRITER_NAME_FIELD,
+    extractor_name=UNDERWRITER_NAME_EXTRACTOR_NAME,
+    extractor_version=UNDERWRITER_NAME_EXTRACTOR_VERSION,
+    configuration_fingerprint=UNDERWRITER_NAME_CONFIGURATION_FINGERPRINT,
+    extract=_underwriter_name_extract,
+    validate=_underwriter_name_validate,
+    normalize=_underwriter_name_normalize,
+)
+
 CANDIDATE_PERSISTENCE_SPECS: tuple[FieldExtractorSpec, ...] = (
     POLICY_NUMBER_SPEC,
     EFFECTIVE_DATE_SPEC,
     EXPIRATION_DATE_SPEC,
     INSURED_NAME_SPEC,
     CARRIER_NAME_SPEC,
+    UNDERWRITER_NAME_SPEC,
 )
 
 
@@ -402,6 +437,23 @@ def persist_carrier_name_candidates(
         extraction_run_id=extraction_run_id,
         representation=representation,
         spec=CARRIER_NAME_SPEC,
+    )
+
+
+def persist_underwriter_name_candidates(
+    session: Session,
+    *,
+    document: Document,
+    extraction_run_id: int,
+    representation: DocumentRepresentation,
+) -> CandidatePersistenceOutcome:
+    """Thin wrapper: persist ``policy.underwriter_name`` candidates (M07j)."""
+    return persist_field_candidates(
+        session,
+        document=document,
+        extraction_run_id=extraction_run_id,
+        representation=representation,
+        spec=UNDERWRITER_NAME_SPEC,
     )
 
 
