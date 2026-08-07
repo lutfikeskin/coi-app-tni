@@ -12,7 +12,9 @@ Complete the M07k scalar through the persistence leg: at save time, when documen
 - [x] (2026-08-08) Explicit user approval recorded below
 - [x] (2026-08-08) Branch `extract/07l-naic-persistence` from `new-extraction-pipeline` (includes NEP tip `ed02274` + approval docs `4781507`)
 - [x] (2026-08-08) Seventh persistence spec + focused tests + docs
-- [ ] Independent Tester + Reviewer
+- [x] (2026-08-08) Independent Tester (`wfr_320a8fb3` Verify) — assessment pass
+- [x] (2026-08-08) Independent Reviewer (`wfr_320a8fb3` Review) — verdict `ready`
+- [x] (2026-08-08) Commit allowlisted M07l implementation on milestone branch
 - [ ] Merge to `new-extraction-pipeline` (human decision)
 
 ## Approval record
