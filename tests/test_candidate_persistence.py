@@ -1,4 +1,4 @@
-"""M06c/M07b/M07d/M07f save-time candidate and evidence persistence tests."""
+"""M06c/M07b/M07d/M07f/M07h save-time candidate and evidence persistence tests."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from core.application.artifact_storage import InMemoryArtifactStore
 from core.application.candidate_persistence import (
     COMPONENT_TYPE_FIELD_EXTRACTOR,
     CandidatePersistenceOutcome,
+    persist_carrier_name_candidates,
     persist_effective_date_candidates,
     persist_expiration_date_candidates,
     persist_insured_name_candidates,
@@ -67,6 +68,12 @@ from modules.extraction.expiration_date_candidates import (
     EXPIRATION_DATE_EXTRACTOR_NAME,
     EXPIRATION_DATE_EXTRACTOR_VERSION,
     EXPIRATION_DATE_FIELD,
+)
+from modules.extraction.carrier_name_candidates import (
+    CONFIGURATION_FINGERPRINT as CARRIER_NAME_CONFIGURATION_FINGERPRINT,
+    CARRIER_NAME_EXTRACTOR_NAME,
+    CARRIER_NAME_EXTRACTOR_VERSION,
+    CARRIER_NAME_FIELD,
 )
 from modules.extraction.insured_name_candidates import (
     CONFIGURATION_FINGERPRINT as INSURED_NAME_CONFIGURATION_FINGERPRINT,
@@ -666,7 +673,7 @@ def test_shadow_save_persists_candidates_and_evidence(tmp_path):
             uow.session.query(PipelineComponentRun)
             .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
             .count()
-            == 4
+            == 5
         )
         assert uow.session.query(ExtractionCandidate).count() >= 1
         assert uow.session.query(ExtractionCandidateEvidence).count() >= 1
@@ -1381,23 +1388,25 @@ def test_shadow_save_emits_per_field_telemetry(tmp_path):
         uow.commit()
 
     assert result.success is True
-    assert len(outcomes) == 4
+    assert len(outcomes) == 5
     assert outcomes[0].field_name == POLICY_NUMBER_FIELD
     assert outcomes[1].field_name == EFFECTIVE_DATE_FIELD
     assert outcomes[2].field_name == EXPIRATION_DATE_FIELD
     assert outcomes[3].field_name == INSURED_NAME_FIELD
+    assert outcomes[4].field_name == CARRIER_NAME_FIELD
     assert all(o.status == "persisted" for o in outcomes)
     assert outcomes[0].extractor_name == POLICY_NUMBER_EXTRACTOR_NAME
     assert outcomes[1].extractor_name == EFFECTIVE_DATE_EXTRACTOR_NAME
     assert outcomes[2].extractor_name == EXPIRATION_DATE_EXTRACTOR_NAME
     assert outcomes[3].extractor_name == INSURED_NAME_EXTRACTOR_NAME
+    assert outcomes[4].extractor_name == CARRIER_NAME_EXTRACTOR_NAME
 
     with UnitOfWork(engine) as uow:
         assert (
             uow.session.query(PipelineComponentRun)
             .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
             .count()
-            == 4
+            == 5
         )
         assert (
             uow.session.query(ExtractionCandidate)
@@ -1440,12 +1449,13 @@ def test_core_dependency_emits_skip_per_field(tmp_path):
         uow.commit()
 
     assert result.success is True
-    assert len(outcomes) == 4
+    assert len(outcomes) == 5
     assert {o.field_name for o in outcomes} == {
         POLICY_NUMBER_FIELD,
         EFFECTIVE_DATE_FIELD,
         EXPIRATION_DATE_FIELD,
         INSURED_NAME_FIELD,
+        CARRIER_NAME_FIELD,
     }
     assert all(o.status == "skipped" for o in outcomes)
     assert all(o.reason_code == "regions_missing" for o in outcomes)
@@ -1453,6 +1463,7 @@ def test_core_dependency_emits_skip_per_field(tmp_path):
     assert outcomes[1].extractor_name == EFFECTIVE_DATE_EXTRACTOR_NAME
     assert outcomes[2].extractor_name == EXPIRATION_DATE_EXTRACTOR_NAME
     assert outcomes[3].extractor_name == INSURED_NAME_EXTRACTOR_NAME
+    assert outcomes[4].extractor_name == CARRIER_NAME_EXTRACTOR_NAME
 
 
 def test_telemetry_identity_from_effective_date_outcome():
@@ -2496,6 +2507,572 @@ def test_telemetry_identity_from_insured_name_outcome():
         "text",
         "filename",
         "insured_name",
+        "raw_value",
+        "normalized_value",
+        "snippet",
+        "content",
+    }
+    assert forbidden.isdisjoint(metadata.keys())
+
+
+def test_persist_carrier_name_candidates_success(tmp_path):
+    engine = init_db(str(tmp_path / "car-success.db"))
+    representation = _representation_with_words("Carrier", "Name", "Progressive")
+
+    with UnitOfWork(engine) as uow:
+        document, run = _seed_document_and_run(uow.session, policy_number="POL-CAR-OK")
+        core = persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        assert core.status == "persisted"
+        outcome = persist_carrier_name_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        uow.commit()
+
+    assert outcome.status == "persisted"
+    assert outcome.field_name == CARRIER_NAME_FIELD
+    assert outcome.extractor_name == CARRIER_NAME_EXTRACTOR_NAME
+    assert outcome.candidate_count >= 1
+    assert outcome.valid_candidate_count >= 1
+    assert outcome.evidence_link_count >= 1
+
+    with UnitOfWork(engine) as uow:
+        extractor_runs = (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
+            .all()
+        )
+        assert len(extractor_runs) == 1
+        assert extractor_runs[0].implementation_name == CARRIER_NAME_EXTRACTOR_NAME
+        assert extractor_runs[0].implementation_version == CARRIER_NAME_EXTRACTOR_VERSION
+        assert extractor_runs[0].config_fingerprint == CARRIER_NAME_CONFIGURATION_FINGERPRINT
+
+        candidates = uow.session.query(ExtractionCandidate).all()
+        assert len(candidates) == outcome.candidate_count
+        assert all(c.field_name == CARRIER_NAME_FIELD for c in candidates)
+        assert all(c.tenant_id == 1 for c in candidates)
+        assert any(c.validation_status == "valid" for c in candidates)
+        assert any(c.normalized_value == "progressive" for c in candidates)
+
+        evidence = uow.session.query(ExtractionCandidateEvidence).all()
+        assert len(evidence) == outcome.evidence_link_count
+        regions = {r.id: r for r in uow.session.query(DocumentRegion).all()}
+        pages = {p.id: p for p in uow.session.query(DocumentPage).all()}
+        for row in evidence:
+            region = regions[row.region_id]
+            page = pages[region.page_id]
+            assert region.region_type == "word"
+            assert row.page_number == page.page_number
+
+
+def test_persist_carrier_name_empty_still_writes_component_run(tmp_path):
+    engine = init_db(str(tmp_path / "car-empty.db"))
+    representation = _representation_with_words("Policy", "Number", "ABC-12345")
+
+    with UnitOfWork(engine) as uow:
+        document, run = _seed_document_and_run(uow.session, policy_number="POL-CAR-EMPTY")
+        persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        outcome = persist_carrier_name_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        uow.commit()
+
+    assert outcome.status == "persisted"
+    assert outcome.candidate_count == 0
+    assert outcome.field_name == CARRIER_NAME_FIELD
+    with UnitOfWork(engine) as uow:
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(
+                component_type=COMPONENT_TYPE_FIELD_EXTRACTOR,
+                implementation_name=CARRIER_NAME_EXTRACTOR_NAME,
+            )
+            .count()
+            == 1
+        )
+        assert (
+            uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=CARRIER_NAME_FIELD)
+            .count()
+            == 0
+        )
+
+
+def test_persist_carrier_name_invalid_too_short(tmp_path, monkeypatch):
+    engine = init_db(str(tmp_path / "car-invalid.db"))
+    representation = _representation_with_words("Carrier", "Name", "Progressive")
+
+    with UnitOfWork(engine) as uow:
+        document, run = _seed_document_and_run(uow.session, policy_number="POL-CAR-INV")
+        persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+
+        def fake_extract(_representation):
+            return (
+                FieldCandidate(
+                    field_name=CARRIER_NAME_FIELD,
+                    value="A",
+                    producer_id="test",
+                    evidence_refs=("page=1;word=0",),
+                ),
+                FieldCandidate(
+                    field_name=CARRIER_NAME_FIELD,
+                    value="Progressive",
+                    producer_id="test",
+                    evidence_refs=("page=1;word=2",),
+                ),
+            )
+
+        monkeypatch.setattr(
+            "core.application.candidate_persistence.extract_carrier_name_candidates",
+            fake_extract,
+        )
+        outcome = persist_carrier_name_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        uow.commit()
+
+    assert outcome.status == "persisted"
+    assert outcome.candidate_count >= 2
+    with UnitOfWork(engine) as uow:
+        rows = (
+            uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=CARRIER_NAME_FIELD)
+            .all()
+        )
+        statuses = {row.validation_status for row in rows}
+        assert "valid" in statuses
+        assert "invalid" in statuses
+        invalid = [row for row in rows if row.validation_status == "invalid"]
+        assert any(row.validation_reason_code == "too_short" for row in invalid)
+        assert any(row.normalized_value == "progressive" for row in rows)
+
+
+def test_idempotent_rewrite_clears_all_five_fields(tmp_path):
+    engine = init_db(str(tmp_path / "five-idempotent.db"))
+    first = _representation_with_words(
+        "Policy",
+        "Number",
+        "FIRST-12345",
+        "Effective",
+        "Date",
+        "01/15/2024",
+        "Expiration",
+        "Date",
+        "01/15/2025",
+        "Named",
+        "Insured",
+        "Alice",
+        "Smith",
+        "Carrier",
+        "Name",
+        "Progressive",
+    )
+    second = _representation_with_words(
+        "Policy",
+        "Number",
+        "SECOND-99999",
+        "Effective",
+        "Date",
+        "06/01/2025",
+        "Expiration",
+        "Date",
+        "06/01/2026",
+        "Named",
+        "Insured",
+        "Bob",
+        "Jones",
+        "Carrier",
+        "Name",
+        "Geico",
+    )
+
+    with UnitOfWork(engine) as uow:
+        document, run = _seed_document_and_run(uow.session, policy_number="POL-FIVE-IDEM")
+        persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=first,
+        )
+        persist_policy_number_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=first,
+        )
+        persist_effective_date_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=first,
+        )
+        persist_expiration_date_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=first,
+        )
+        persist_insured_name_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=first,
+        )
+        persist_carrier_name_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=first,
+        )
+
+        second_core = persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=second,
+        )
+        assert second_core.status == "persisted"
+        persist_policy_number_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=second,
+        )
+        persist_effective_date_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=second,
+        )
+        persist_expiration_date_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=second,
+        )
+        persist_insured_name_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=second,
+        )
+        persist_carrier_name_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=second,
+        )
+        uow.commit()
+
+    with UnitOfWork(engine) as uow:
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
+            .count()
+            == 5
+        )
+        pn_values = [
+            str(c.normalized_value)
+            for c in uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=POLICY_NUMBER_FIELD)
+            .all()
+        ]
+        ed_values = [
+            str(c.normalized_value)
+            for c in uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=EFFECTIVE_DATE_FIELD)
+            .all()
+        ]
+        exp_values = [
+            str(c.normalized_value)
+            for c in uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=EXPIRATION_DATE_FIELD)
+            .all()
+        ]
+        ins_values = [
+            str(c.normalized_value)
+            for c in uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=INSURED_NAME_FIELD)
+            .all()
+        ]
+        car_values = [
+            str(c.normalized_value)
+            for c in uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=CARRIER_NAME_FIELD)
+            .all()
+        ]
+        assert any("SECOND" in v for v in pn_values)
+        assert not any("FIRST" in v for v in pn_values)
+        assert "2025-06-01" in ed_values
+        assert "2024-01-15" not in ed_values
+        assert "2026-06-01" in exp_values
+        assert "2025-01-15" not in exp_values
+        assert "bob jones" in ins_values
+        assert "alice smith" not in ins_values
+        assert "geico" in car_values
+        assert "progressive" not in car_values
+
+
+def test_carrier_name_unresolved_evidence_ref_skipped(tmp_path, monkeypatch):
+    engine = init_db(str(tmp_path / "car-unresolved.db"))
+    representation = _representation_with_words("Carrier", "Name", "Progressive")
+
+    with UnitOfWork(engine) as uow:
+        document, run = _seed_document_and_run(uow.session, policy_number="POL-CAR-UNRES")
+        persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+
+        def fake_extract(_representation):
+            return (
+                FieldCandidate(
+                    field_name=CARRIER_NAME_FIELD,
+                    value="Progressive",
+                    producer_id="test",
+                    evidence_refs=("page=1;word=0", "page=99;word=0", "not-a-ref"),
+                ),
+            )
+
+        monkeypatch.setattr(
+            "core.application.candidate_persistence.extract_carrier_name_candidates",
+            fake_extract,
+        )
+        outcome = persist_carrier_name_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        uow.commit()
+
+    assert outcome.status == "persisted"
+    assert outcome.candidate_count == 1
+    assert outcome.unresolved_evidence_count == 2
+    assert outcome.evidence_link_count == 1
+
+
+def test_carrier_name_tenant_mismatch_refuses_rows(tmp_path):
+    engine = init_db(str(tmp_path / "car-tenant.db"))
+    representation = _representation_with_words("Carrier", "Name", "Progressive")
+
+    with UnitOfWork(engine) as uow:
+        policy = _policy(policy_number="POL-CAR-TENANT")
+        uow.session.add(policy)
+        uow.session.flush()
+        document = Document(
+            tenant_id=1,
+            sha256="d" * 64,
+            document_type="policy_declaration",
+            source_channel="extraction",
+            parse_status="extracted",
+            review_status="completed",
+            policy_id=policy.id,
+        )
+        uow.session.add(document)
+        uow.session.flush()
+        run = ExtractionRun(
+            tenant_id=2,
+            correlation_id="car-tenant",
+            document_sha256=document.sha256,
+            status="succeeded",
+            document_id=document.id,
+            policy_id=policy.id,
+            started_at=datetime.utcnow(),
+        )
+        uow.session.add(run)
+        uow.session.flush()
+        outcome = persist_carrier_name_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        uow.commit()
+
+    assert outcome.status == "failed"
+    assert outcome.reason_code == "tenant_mismatch"
+    assert outcome.field_name == CARRIER_NAME_FIELD
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(ExtractionCandidate).count() == 0
+
+
+def test_field_independence_carrier_name_failure(tmp_path, monkeypatch):
+    engine = init_db(str(tmp_path / "indep-car-fail.db"))
+    store = InMemoryArtifactStore()
+    pdf = _pdf_with_policy_and_effective_date()
+    job_uuid, _sha, _ = _seed_user_and_job(
+        engine, store, idempotency_key="indep-car-1", pdf=pdf
+    )
+    _execute_with_payload(
+        engine,
+        store,
+        job_uuid,
+        _saveable_payload(policy_number="POL-INDEP-CAR"),
+        pdf=pdf,
+    )
+
+    outcomes: list[CandidatePersistenceOutcome] = []
+    with UnitOfWork(engine) as uow:
+        service = ExtractionJobService(
+            uow.session,
+            store,
+            actor=_actor(),
+            document_core_persistence_mode="shadow",
+            candidate_persistence_mode="shadow",
+        )
+        monkeypatch.setattr(
+            "core.application.candidate_persistence.extract_carrier_name_candidates",
+            lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("car boom")),
+        )
+
+        def capture(outcome):
+            outcomes.append(outcome)
+
+        service._emit_candidate_persistence_telemetry = capture  # type: ignore[method-assign]
+        result = service.save_review_for_job(job_uuid, idempotency_key="indep-car-save-1")
+        uow.commit()
+
+    assert result.success is True
+    assert result.disposition == "saved"
+    by_field = {o.field_name: o for o in outcomes}
+    assert by_field[POLICY_NUMBER_FIELD].status == "persisted"
+    assert by_field[EFFECTIVE_DATE_FIELD].status == "persisted"
+    assert by_field[EXPIRATION_DATE_FIELD].status == "persisted"
+    assert by_field[INSURED_NAME_FIELD].status == "persisted"
+    assert by_field[CARRIER_NAME_FIELD].status == "failed"
+    assert by_field[CARRIER_NAME_FIELD].reason_code == "extractor_failed"
+
+    with UnitOfWork(engine) as uow:
+        assert (
+            uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=POLICY_NUMBER_FIELD)
+            .count()
+            >= 1
+        )
+        assert (
+            uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=EFFECTIVE_DATE_FIELD)
+            .count()
+            >= 1
+        )
+        assert (
+            uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=CARRIER_NAME_FIELD)
+            .count()
+            == 0
+        )
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(
+                component_type=COMPONENT_TYPE_FIELD_EXTRACTOR,
+                implementation_name=POLICY_NUMBER_EXTRACTOR_NAME,
+            )
+            .count()
+            == 1
+        )
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(
+                component_type=COMPONENT_TYPE_FIELD_EXTRACTOR,
+                implementation_name=EFFECTIVE_DATE_EXTRACTOR_NAME,
+            )
+            .count()
+            == 1
+        )
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(
+                component_type=COMPONENT_TYPE_FIELD_EXTRACTOR,
+                implementation_name=EXPIRATION_DATE_EXTRACTOR_NAME,
+            )
+            .count()
+            == 1
+        )
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(
+                component_type=COMPONENT_TYPE_FIELD_EXTRACTOR,
+                implementation_name=INSURED_NAME_EXTRACTOR_NAME,
+            )
+            .count()
+            == 1
+        )
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(
+                component_type=COMPONENT_TYPE_FIELD_EXTRACTOR,
+                implementation_name=CARRIER_NAME_EXTRACTOR_NAME,
+            )
+            .count()
+            == 0
+        )
+
+
+def test_telemetry_identity_from_carrier_name_outcome():
+    outcome = CandidatePersistenceOutcome(
+        status="persisted",
+        reason_code=None,
+        candidate_count=2,
+        valid_candidate_count=1,
+        evidence_link_count=1,
+        unresolved_evidence_count=0,
+        duration_ms=4,
+        field_name=CARRIER_NAME_FIELD,
+        extractor_name=CARRIER_NAME_EXTRACTOR_NAME,
+        extractor_version=CARRIER_NAME_EXTRACTOR_VERSION,
+        configuration_fingerprint=CARRIER_NAME_CONFIGURATION_FINGERPRINT,
+    )
+    captured: dict = {}
+
+    def fake_log_event(event_name, **kwargs):
+        captured["event"] = event_name
+        captured.update(kwargs)
+        return {"event": event_name}
+
+    import core.application.extraction_jobs as extraction_jobs
+
+    previous = extraction_jobs.log_event
+    extraction_jobs.log_event = fake_log_event
+    try:
+        ExtractionJobService._emit_candidate_persistence_telemetry(outcome)
+    finally:
+        extraction_jobs.log_event = previous
+
+    metadata = captured["metadata"]
+    assert metadata["field_name"] == CARRIER_NAME_FIELD
+    assert metadata["extractor_name"] == CARRIER_NAME_EXTRACTOR_NAME
+    assert metadata["extractor_version"] == CARRIER_NAME_EXTRACTOR_VERSION
+    assert metadata["configuration_fingerprint"] == CARRIER_NAME_CONFIGURATION_FINGERPRINT
+    forbidden = {
+        "text",
+        "filename",
+        "carrier_name",
         "raw_value",
         "normalized_value",
         "snippet",
