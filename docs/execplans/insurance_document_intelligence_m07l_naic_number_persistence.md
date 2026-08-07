@@ -1,6 +1,6 @@
 # Insurance Document Intelligence — M07l NAIC-Number Persistence
 
-This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: IMPLEMENTED (Reviewer ready; awaiting merge).** Authority effect: `shadow` (persistence observation only). Gemini remains the sole authoritative extraction baseline. No new-runtime authority.
+This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: MERGED to `new-extraction-pipeline`.** Authority effect: `shadow` (persistence observation only). Gemini remains the sole authoritative extraction baseline. No new-runtime authority.
 
 ## Purpose / Big Picture
 
@@ -15,7 +15,7 @@ Complete the M07k scalar through the persistence leg: at save time, when documen
 - [x] (2026-08-08) Independent Tester (`wfr_320a8fb3` Verify) — assessment pass
 - [x] (2026-08-08) Independent Reviewer (`wfr_320a8fb3` Review) — verdict `ready`
 - [x] (2026-08-08) Commit allowlisted M07l implementation on milestone branch
-- [ ] Merge to `new-extraction-pipeline` (human decision)
+- [x] (2026-08-08) FF merge to `new-extraction-pipeline` (`f888765` / `6d2afd3`); milestone branch deleted
 
 ## Approval record
 
@@ -50,7 +50,8 @@ Complete the M07k scalar through the persistence leg: at save time, when documen
 
 ## Outcomes & Retrospective
 
-(To be filled after Tester/Reviewer.)
+- Tester pass + Reviewer `ready` on `wfr_320a8fb3`; implementation `f888765`.
+- FF-merged to NEP 2026-08-08. Seven-field candidate persistence live; next: form → VIN.
 
 ## Validation and Acceptance
 
