@@ -229,7 +229,7 @@ def resolve_routing(
     policy_type_hint = infer_policy_type_hint(processor)
 
     if user_policy_type:
-        detected_doc = doc_type_hint or "declarations_page"
+        detected_doc = doc_type_hint if doc_type_hint is not None else "unknown"
         classification = {
             "document_type": detected_doc,
             "policy_type": user_policy_type,
@@ -242,7 +242,8 @@ def resolve_routing(
         logger.info(
             "User-selected policy type: "
             f"{user_policy_type}; classifier skipped "
-            f"(document_type={detected_doc}, source={'text_hint' if doc_type_hint else 'default'})"
+            f"(document_type={detected_doc}, "
+            f"source={'text_hint' if doc_type_hint else 'unknown'})"
         )
     elif doc_type_hint and policy_type_hint:
         classification = {

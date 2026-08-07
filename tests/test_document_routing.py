@@ -204,3 +204,56 @@ class TestEffectiveExtractionGoal:
         assert decision.extractable is False
         assert decision.extraction_goal is None
         assert decision.skip_reason == "user_pinned"
+
+    def test_pinned_policy_empty_text_defaults_to_unknown_not_declarations(
+        self, monkeypatch
+    ):
+        from core.logger import logger as app_logger
+
+        info_messages: list[str] = []
+
+        def _capture_info(message, *args, **kwargs):
+            info_messages.append(str(message))
+
+        monkeypatch.setattr(app_logger, "info", _capture_info)
+
+        decision = resolve_routing(
+            processor=StubPdfProcessor(""),
+            user_policy_type="commercial_auto",
+            classify_fn=lambda: pytest.fail(
+                "pinned empty-text routing must not call classifier"
+            ),
+        )
+
+        assert decision.classification["document_type"] == "unknown"
+        assert decision.classification["signals"] == ["user_selected"]
+        assert decision.extractable is True
+        assert decision.extraction_goal == "full_policy"
+        assert decision.scoped_policy_type == "commercial_auto"
+        assert decision.skip_reason == "user_pinned"
+        assert effective_extraction_goal(decision) == "full_policy"
+        joined = "\n".join(info_messages)
+        assert "source=unknown" in joined
+        assert "source=default" not in joined
+        assert "declarations_page" not in joined
+
+    def test_pinned_policy_keeps_declarations_text_hint(self):
+        decision = resolve_routing(
+            processor=StubPdfProcessor(
+                "automobile policy declarations named insured"
+            ),
+            user_policy_type="personal_auto",
+            classify_fn=lambda: pytest.fail(
+                "pinned hint routing must not call classifier"
+            ),
+        )
+
+        assert decision.classification["document_type"] == "declarations_page"
+        assert decision.classification["signals"] == [
+            "user_selected",
+            "text_hint:declarations_page",
+        ]
+        assert decision.extractable is True
+        assert decision.extraction_goal == "full_policy"
+        assert decision.scoped_policy_type == "personal_auto"
+        assert decision.skip_reason == "user_pinned"
