@@ -22,9 +22,12 @@ After Packet 1, a user-pinned policy upload with no early-page document-type hin
 - [x] (2026-08-07) Packet 2: `cleanup-docs-sql-annotation` — shipped DI dual-map + 31-table scope clarification + deviation §8 confirmed triage
 - [x] (2026-08-07) Packet 3: `cleanup-m02-model-config` — env-backed `COI_ROUTING_MODEL` / `COI_EXTRACTION_MODEL` / `COI_THINKING_BUDGET`; defaults preserved; fingerprint + cache-version inputs use resolved values
 - [x] (2026-08-07) Packet 4: `cleanup-m02-stage-timing` — `_record_run_step` forwards mark-based `duration_ms` into `steps_json`; metadata allowlist unchanged; focused tests in `tests/test_pipeline_stage_timing.py`
-- [ ] Gold-labeler impact note (docs-only if needed)
-- [ ] After Packets 1–4: open standalone M01 ExecPlan when scheduled
-- [ ] M07d remains a separate approval track
+- [x] (2026-08-07) Packet 4 merged to NEP (`df24f87`) — Phase-1 cleanup Packets 1–4 **complete**
+- [x] (2026-08-07) Gold-labeler impact: **none** required for Packets 1–4 (taxonomy/`unknown` already supported; no golden-contract change)
+- [x] (2026-08-07) Open standalone M01 ExecPlan (PROPOSED): `insurance_document_intelligence_m01_evaluation_baseline.md`
+- [x] (2026-08-07) Publish architecture alignment map: `docs/architecture/nep_architecture_alignment.md`
+- [ ] M07d implementation (separate approval track — authorized next for Phase-3 alignment)
+- [ ] REV-004 e2e remediation / waiver (Integration track; not a DI field packet)
 
 ## Surprises & Discoveries
 
@@ -63,6 +66,10 @@ After Packet 1, a user-pinned policy upload with no early-page document-type hin
   Date/Author: 2026-08-07 / Migration Planner
 
 - Decision: D-CLEAN-6 M01 deferred as its own ExecPlan; M07d separate approval track.
+  Update (2026-08-07): M01 ExecPlan opened PROPOSED; M07d approved for implementation as next Phase-3 slice per alignment map.
+- Decision: D-CLEAN-7 Publish `nep_architecture_alignment.md` mapping diagram/program phases to NEP status and post-cleanup sequence (M07d → M01 protocol → M08–M11).
+  Rationale: Close the “where are we vs original architecture” gap after Phase-1 Packets 1–4 without changing runtime authority.
+  Date/Author: 2026-08-07 / architecture alignment remediation
   Rationale: Different gates and surfaces from Phase-1 cleanup.
   Date/Author: 2026-08-07 / Migration Planner
 
@@ -97,8 +104,12 @@ After Packet 1, a user-pinned policy upload with no early-page document-type hin
 ### Packet 4 (stage-timing)
 
 - Objective: per-step `duration_ms` on extraction-run `steps_json` via `_record_run_step` mark intervals; metadata allowlist unchanged; authority none.
-- Implemented on `extract/cleanup-m02-stage-timing` (pending NEP merge). Phase-1 cleanup packets 1–4 complete when this merges.
-- Remaining risk: REV-004 deterministic suite red on NEP tip (docs-contract/e2e) — separate from Packet 4.
+- Merged to NEP at `df24f87`. Phase-1 cleanup Packets 1–4 **complete**.
+- Remaining risk: REV-004 e2e red on NEP tip — separate Integration track.
+
+### Phase-1 cleanup retrospective
+
+Phase-1 / M02 leftover debt addressed without unwinding Path B, geometry-only pages, PyMuPDF, or shipped DI naming. Future work returns to the original program sequence via [`../architecture/nep_architecture_alignment.md`](../architecture/nep_architecture_alignment.md): M07d → M01 protocol → M08–M11.
 
 ## Context and Orientation
 

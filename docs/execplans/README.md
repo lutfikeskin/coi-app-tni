@@ -25,7 +25,8 @@ Living execution plans follow [`.agent/PLANS.md`](../../.agent/PLANS.md). Keep e
 | [`insurance_document_intelligence_m07a_effective_date_shadow.md`](insurance_document_intelligence_m07a_effective_date_shadow.md) | Prove policy.effective_date in-memory shadow telemetry beside policy_number. |
 | [`insurance_document_intelligence_m07b_effective_date_persistence.md`](insurance_document_intelligence_m07b_effective_date_persistence.md) | Persist effective-date candidates and evidence at save time via the generalized M06c writer. |
 | [`insurance_document_intelligence_m07c_expiration_date_shadow.md`](insurance_document_intelligence_m07c_expiration_date_shadow.md) | Prove policy.expiration_date in-memory shadow telemetry beside policy_number and effective_date. |
-| [`insurance_document_intelligence_m07d_expiration_date_persistence.md`](insurance_document_intelligence_m07d_expiration_date_persistence.md) | Persist expiration-date candidates and evidence at save time (planned; awaiting implementation approval). |
+| [`insurance_document_intelligence_m07d_expiration_date_persistence.md`](insurance_document_intelligence_m07d_expiration_date_persistence.md) | Persist expiration-date candidates and evidence at save time (approved for implementation; Phase-3 alignment). |
+| [`insurance_document_intelligence_m01_evaluation_baseline.md`](insurance_document_intelligence_m01_evaluation_baseline.md) | M01 evaluation corpus / holdouts / live baselines (PROPOSED; promotion measurement gate). |
 | [`extraction_enterprise_hardening.md`](extraction_enterprise_hardening.md) | Strengthen extraction provenance, review, evaluation, and product extension boundaries. |
 | [`htmx_jinja_migration.md`](htmx_jinja_migration.md) | Migrate workflows from Streamlit to FastAPI/Jinja/HTMX one production-safe cutover at a time. |
 | [`streamlit_parity_web_workflows_2026-07.md`](streamlit_parity_web_workflows_2026-07.md) | Finish hardening and record parity/cutover evidence after the Wave 3–4 web baseline. |
@@ -33,6 +34,6 @@ Living execution plans follow [`.agent/PLANS.md`](../../.agent/PLANS.md). Keep e
 | [`document_identity_account_assignment.md`](document_identity_account_assignment.md) | Organize named-insured accounts and servicing customers from extracted-document facts without name-based identity claims. |
 | [`postgres_htmx_local_beta.md`](postgres_htmx_local_beta.md) | Bootstrap PostgreSQL safely, convert one authoritative legacy backup, and run the HTMX application as a local beta. |
 | [`insurance_document_intelligence_m02_provider_neutral_contracts.md`](insurance_document_intelligence_m02_provider_neutral_contracts.md) | M02 provider-neutral contracts and an unused Gemini baseline adapter. |
-| [`insurance_document_intelligence_nep_cleanup_and_replan.md`](insurance_document_intelligence_nep_cleanup_and_replan.md) | NEP Phase-1 / M02 leftover cleanup + replan (Packet 1: routing default). |
+| [`insurance_document_intelligence_nep_cleanup_and_replan.md`](insurance_document_intelligence_nep_cleanup_and_replan.md) | NEP Phase-1 / M02 leftover cleanup (Packets 1–4 complete). See [`../architecture/nep_architecture_alignment.md`](../architecture/nep_architecture_alignment.md). |
 
 Current architecture and policy remain in the root guides and authoritative documentation. Target schema design: [`../database/README.md`](../database/README.md).

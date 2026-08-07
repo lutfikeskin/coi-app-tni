@@ -101,8 +101,8 @@ Concrete flags in use include `DOCUMENT_CORE_MODE`, `DOCUMENT_CORE_PERSISTENCE_M
 
 | Item | Status |
 |---|---|
-| M01 evaluation corpus / holdouts / live baselines as promotion gate | Still required before authority; no full M01 ExecPlan on NEP tip |
-| M02 immediate fixes (unsafe routing default, model config, cache policy, stage telemetry) | Routing default **closed** on NEP (`cleanup-m02-routing-default`, 2026-08-07): pinned + no hint → `unknown`. Model config **closed** on NEP (`3f11938`, Packet 3). Stage timing **done** on branch `extract/cleanup-m02-stage-timing` (Packet 4; pending NEP merge). Cache policy still verify/split. |
+| M01 evaluation corpus / holdouts / live baselines as promotion gate | Still required before authority; living ExecPlan **PROPOSED** — [`../execplans/insurance_document_intelligence_m01_evaluation_baseline.md`](../execplans/insurance_document_intelligence_m01_evaluation_baseline.md). Alignment map: [`nep_architecture_alignment.md`](nep_architecture_alignment.md). |
+| M02 immediate fixes (unsafe routing default, model config, cache policy, stage telemetry) | Routing default **closed** on NEP (`cleanup-m02-routing-default`, 2026-08-07). Model config **closed** (`3f11938`, Packet 3). Stage timing **closed** on NEP (`df24f87`, Packet 4). Cache policy still verify/split (optional later). Phase-1 Packets 1–4 complete. |
 | Full preflight / text-poor detection / selective OCR | Future (`ocr_fallback`, M08+) |
 | Planner, fast/enriched paths, quality gate | **M08** |
 | pdf-inspector vs PyMuPDF bake-off | **M08** planning input (documented; not started) |
@@ -131,7 +131,7 @@ Explorer + Migration Planner (Grok 4.5 High) confirmed the seed. **No Revisit wa
 | KEEP | Shadow / disabled DI flags; Gemini authority until M11 | Confirmed |
 | FIX (closed) | Unsafe routing default invents `declarations_page` | **Done** — Packet 1: pinned + no hint → `unknown` |
 | FIX (docs) | Roadmap §8 / 31-table scope vs shipped DI schema | **Packet 2** — [`nep_shipped_di_schema_map.md`](nep_shipped_di_schema_map.md) |
-| FIX (stage-timing done on branch) | Stage timing (+ cache verify) | Packet 3 merged to NEP (`3f11938`); Packet 4 implemented on `extract/cleanup-m02-stage-timing` (pending NEP merge); cache policy still open |
+| FIX (closed) | Stage timing (+ cache verify still open) | Packet 3 NEP `3f11938`; Packet 4 NEP `df24f87` (`duration_ms` in `steps_json`); cache policy verify/split remains optional |
 | DEFER | OCR / preflight / enriched path; planner/quality gate; review UI; forms; promotion; table renames / text-at-rest | M08–M11 or explicit Revisit |
 
 Historical briefing entrypoint: [`SOL_CLEANUP_AND_ROADMAP_REPLAN_BRIEF.md`](SOL_CLEANUP_AND_ROADMAP_REPLAN_BRIEF.md).
@@ -144,7 +144,7 @@ Docs-only pointers for verification (not an implementation mandate). Suggested p
 |---|---|---|
 | ~~Routing default invents `declarations_page`~~ | Closed by `cleanup-m02-routing-default` on NEP | — |
 | ~~Extraction / routing model names hardcoded~~ | **Done** on `extract/cleanup-m02-model-config` — env `COI_ROUTING_MODEL` / `COI_EXTRACTION_MODEL` / `COI_THINKING_BUDGET` with preserved defaults | `cleanup-m02-model-config` |
-| ~~Stage telemetry missing `duration_ms`~~ / cache policy | Stage timing **done** on `extract/cleanup-m02-stage-timing` — `_record_run_step` → `steps_json.duration_ms`. Cache policy still verify/split. | `cleanup-m02-stage-timing` (cache split if needed) |
+| ~~Stage telemetry missing `duration_ms`~~ / cache policy | Stage timing **closed** on NEP (`df24f87`) — `_record_run_step` → `steps_json.duration_ms`. Cache policy still verify/split. | cache split only if needed later |
 | Design SQL / roadmap §8 naming vs shipped DI tables | `docs/database/README.md`, [`nep_shipped_di_schema_map.md`](nep_shipped_di_schema_map.md), architecture roadmap §8.1 note, this record §4 | `cleanup-docs-sql-annotation` |
 | M04 thinner than Phase 2 (page-count shadow only) | `docs/execplans/insurance_document_intelligence_m04_document_core_shadow.md`; flags `DOCUMENT_CORE_*` | future M08+ / enriched-path packets |
 | Gold labeler / golden `_meta.document_type` contracts | `tools/gold_labeler/`, `tools/gold_labeler/README.md`, labeling notes in `docs/DEVELOPMENT.md` / `docs/EXTRACTION.md` | only if taxonomy or golden shape changes |

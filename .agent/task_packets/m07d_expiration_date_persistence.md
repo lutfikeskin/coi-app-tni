@@ -1,6 +1,6 @@
 # Task Packet — M07d Expiration-Date Candidate and Evidence Persistence
 
-Status: **PLANNED — awaiting explicit user approval. Implementation NOT authorized.**
+Status: **APPROVED — implementation authorized (2026-08-07).** Rebase milestone branch from current `new-extraction-pipeline` tip (planning tip `7494274` is stale; includes cleanup Packets 1–4).
 
 ## Task identity
 

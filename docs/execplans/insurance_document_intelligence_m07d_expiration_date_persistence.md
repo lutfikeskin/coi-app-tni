@@ -19,8 +19,8 @@ No other fields, no resolution persistence (M08), no new flags, no migration, no
 
 ## Progress
 
-- [ ] Task packet `.agent/task_packets/m07d_expiration_date_persistence.md` — **PLANNED, awaiting explicit user approval**
-- [ ] Branch `extract/07d-expiration-date-persistence` created from `new-extraction-pipeline` (base `7494274`)
+- [x] (2026-08-07) Task packet `.agent/task_packets/m07d_expiration_date_persistence.md` — **APPROVED** for implementation (architecture-alignment remediation after Phase-1 cleanup)
+- [ ] Branch `extract/07d-expiration-date-persistence` created from latest `new-extraction-pipeline` (rebase past planning tip `7494274`; includes cleanup Packets 1–4)
 - [ ] `EXPIRATION_DATE_SPEC` + wrappers appended; existing M06c/M07b unit tests pass unmodified
 - [ ] Focused expiration-date persistence tests green (success, empty, invalid, idempotent rewrite, unresolved refs, tenant mismatch, independence, disabled, gated skip, telemetry identity); exactly three documented assertion evolutions
 - [ ] Deterministic suite green; M04/M06/M07a/M07b/M07c suites untouched
@@ -32,11 +32,12 @@ No other fields, no resolution persistence (M08), no new flags, no migration, no
 ## Approval record
 
 - **Packet:** `.agent/task_packets/m07d_expiration_date_persistence.md`
-- **Approved by:** (pending)
-- **Approved at:** (pending)
-- **Scope approved:** (pending — includes Decision Log D-M07D-1 through D-M07D-9)
+- **Approved by:** user (chat; continue remediation / align milestones with original architecture after Packet 4 merge)
+- **Approved at:** 2026-08-07
+- **Scope approved:** Decision Log D-M07D-1 through D-M07D-9; shadow persistence append only; rebase onto current NEP tip before Worker start
 - **Authority effect:** `shadow` (persistence-only)
-- **Implementation authorized:** no
+- **Implementation authorized:** yes
+- **Approval evidence:** user instruction after Phase-1 Packet 4 merge — continue remediation to align implemented and future milestones with original architecture; M07d is the next Phase-3 scalar persistence slice per [`../architecture/nep_architecture_alignment.md`](../architecture/nep_architecture_alignment.md)
 
 ## Surprises & Discoveries
 

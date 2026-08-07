@@ -10,7 +10,8 @@ This directory is the canonical home for the insurance document-intelligence tar
 - **Decision index:** [`decisions/README.md`](decisions/README.md) lists control-plane and related decision records under `decisions/`.
 - **NEP deviation record:** [`insurance_document_intelligence_nep_deviation_record.md`](insurance_document_intelligence_nep_deviation_record.md) records where integration-branch implementation diverged from M00 staples (architecture, database design, missed/future work).
 - **NEP shipped DI schema map:** [`nep_shipped_di_schema_map.md`](nep_shipped_di_schema_map.md) dual-maps roadmap §8 / design-intent names to Alembic-shipped DI tables (docs only; not a migration).
-- **Sol cleanup / replan briefing:** [`SOL_CLEANUP_AND_ROADMAP_REPLAN_BRIEF.md`](SOL_CLEANUP_AND_ROADMAP_REPLAN_BRIEF.md) is the planner entrypoint for Keep/Fix/Defer/Revisit triage and future ExecPlan replan (docs only until user approval). Living cleanup ExecPlan: [`../execplans/insurance_document_intelligence_nep_cleanup_and_replan.md`](../execplans/insurance_document_intelligence_nep_cleanup_and_replan.md).
+- **NEP architecture alignment map:** [`nep_architecture_alignment.md`](nep_architecture_alignment.md) maps original diagram/program phases to NEP shipped status and the post-cleanup next sequence (M07d → M01 → M08–M11).
+- **Sol cleanup / replan briefing:** [`SOL_CLEANUP_AND_ROADMAP_REPLAN_BRIEF.md`](SOL_CLEANUP_AND_ROADMAP_REPLAN_BRIEF.md) is the planner entrypoint for Keep/Fix/Defer/Revisit triage (historical). Living cleanup ExecPlan (Packets 1–4 complete): [`../execplans/insurance_document_intelligence_nep_cleanup_and_replan.md`](../execplans/insurance_document_intelligence_nep_cleanup_and_replan.md).
 
 ### Two different ADR-0001 artifacts (do not conflate)
 
@@ -53,7 +54,9 @@ The canonical architecture roadmap is the file in this directory. Do not restore
 - Target schema design (do not execute): [`../database/README.md`](../database/README.md)
 - NEP vs M00 deviations: [`insurance_document_intelligence_nep_deviation_record.md`](insurance_document_intelligence_nep_deviation_record.md)
 - NEP shipped DI schema map: [`nep_shipped_di_schema_map.md`](nep_shipped_di_schema_map.md)
+- NEP architecture alignment map: [`nep_architecture_alignment.md`](nep_architecture_alignment.md)
 - Sol cleanup / roadmap replan briefing: [`SOL_CLEANUP_AND_ROADMAP_REPLAN_BRIEF.md`](SOL_CLEANUP_AND_ROADMAP_REPLAN_BRIEF.md)
 - Cleanup ExecPlan: [`../execplans/insurance_document_intelligence_nep_cleanup_and_replan.md`](../execplans/insurance_document_intelligence_nep_cleanup_and_replan.md)
+- M01 evaluation ExecPlan (PROPOSED): [`../execplans/insurance_document_intelligence_m01_evaluation_baseline.md`](../execplans/insurance_document_intelligence_m01_evaluation_baseline.md)
 - Current sequencing and release gates: [`../ROADMAP.md`](../ROADMAP.md)
 - Active ExecPlans index: [`../execplans/README.md`](../execplans/README.md)
