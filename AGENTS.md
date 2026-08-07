@@ -1,177 +1,21 @@
 # Insurance Document Intelligence — Agent Guide
 
-This file defines the operating rules for Codex and other coding agents working on the insurance document intelligence migration.
+Operating rules for coding agents on the insurance document-intelligence migration.
+
+Detailed architecture, milestone deliverables, schema designs, evaluation metrics, and ExecPlan mechanics live in linked documents. Read only what the current task needs. Verify behavior against code, migrations, configuration, and tests before treating prose as truth.
 
 ## Branch context
 
 * **Production branch:** `main`
 * **Active application migration branch:** `feat/htmx-jinja-migration`
 * **Document intelligence integration branch:** `new-extraction-pipeline`
-* **Milestone branches:** create one short-lived child branch from `new-extraction-pipeline` for each approved incremental milestone.
+* **Milestone branches:** one short-lived child branch from `new-extraction-pipeline` per approved incremental milestone
 
-If the actual pushed integration-branch slug differs, replace `new-extraction-pipeline` in this file before beginning implementation.
+If the pushed integration-branch slug differs, update this file before implementation.
 
-The `new-extraction-pipeline` branch is an integration line for the new extraction architecture. It is not a production branch and must not be deployed as production merely because individual tests pass.
+`new-extraction-pipeline` is an integration line, not production. Do not deploy it as production merely because tests pass.
 
-All milestone branches merge back into `new-extraction-pipeline`. The integration branch merges into `feat/htmx-jinja-migration` only after the documented architecture, accuracy, migration, security, operator, and rollback gates pass. Do not merge this work directly into `main`.
-
----
-
-## Mission
-
-Evolve the current one-shot Gemini extraction implementation into an insurance-specific document intelligence control plane that is:
-
-* carrier-extensible;
-* document-type-extensible;
-* insurance-product-extensible;
-* LLM-provider-independent;
-* OCR/layout-provider-independent;
-* evidence-backed;
-* measurable;
-* auditable;
-* cost-controlled;
-* incrementally deployable;
-* reversible until promotion gates pass.
-
-The platform remains deliberately insurance-specific. “Agnostic” means providers, carriers, document types, and product modules are replaceable or extensible. It does **not** mean removing the insurance ontology or reducing the system to generic JSON extraction.
-
-The target architecture is:
-
-```text
-Immutable source document
-    ↓
-Preflight and document-quality assessment
-    ↓
-Provider-neutral pages, regions, tables, and geometry
-    ↓
-Document/page/product/form routing
-    ↓
-Extraction plan
-    ↓
-Multiple candidate producers
-    ├── deterministic extractors
-    ├── known-form/template extractors
-    ├── table/key-value extractors
-    ├── specialized models
-    └── multimodal LLM extractors
-    ↓
-Candidate validation and evidence
-    ↓
-Candidate resolution
-    ↓
-Quality gate
-    ├── auto-accept when explicitly authorized
-    ├── focused human review
-    └── targeted escalation
-    ↓
-Insurance ontology and canonicalization
-    ↓
-Immutable policy revision and system of record
-    ↓
-Offline evaluation and controlled learning
-```
-
----
-
-## Current production baseline
-
-The existing `GeminiExtractionPipeline` remains the current extraction baseline and rollback path during the migration.
-
-Until an explicit promotion decision is documented and approved:
-
-* do not remove the current Gemini pipeline;
-* do not silently bypass it;
-* do not change existing canonical save behavior;
-* do not make the new runtime authoritative;
-* do not auto-accept new-runtime output into a policy revision;
-* do not delete or rewrite existing extraction runs, extracted fields, evidence, or policy history;
-* run new capabilities in shadow mode unless the task explicitly authorizes a later stage;
-* preserve the current UI workflow and saved policy semantics;
-* compare the new runtime with the baseline and record disagreements.
-
-The existing baseline is protected as an operational fallback. It is **not** a permanent architectural constraint.
-
----
-
-## Authoritative documents
-
-Read only the task-relevant documents, but always read the applicable branch instructions before modifying code.
-
-| Work area                                  | Required context                                            |
-| ------------------------------------------ | ----------------------------------------------------------- |
-| Repository and branch rules                | `AGENTS.md`                                                 |
-| Target extraction architecture             | `docs/architecture/insurance_document_intelligence_architecture_roadmap.md` |
-| Architecture boundaries                    | `docs/ARCHITECTURE.md`                                      |
-| Existing extraction contracts and behavior | `docs/EXTRACTION.md`                                        |
-| Database and migration invariants          | `docs/DATABASE.md`                                          |
-| Current sequencing and gates               | `docs/ROADMAP.md`                                           |
-| Tests and local verification               | `docs/DEVELOPMENT.md`                                       |
-| Workers, storage, recovery, and deployment | `docs/OPERATIONS.md`                                        |
-| Security, secrets, and authorization       | `docs/SECURITY.md`                                          |
-| Significant work                           | `.agent/PLANS.md` and the active extraction ExecPlan        |
-| Existing schema proposal                   | `docs/database/coi_platform_core_31_tables.sql` (design-only) |
-| NEP vs M00 target deviations               | `docs/architecture/insurance_document_intelligence_nep_deviation_record.md` |
-
-Documentation records intent. Current runtime behavior must be verified against code, migrations, configuration, and tests before implementation.
-
-When documentation and code disagree:
-
-1. stop expanding scope;
-2. record the discrepancy in the active ExecPlan;
-3. identify whether the issue is stale documentation, incomplete implementation, or an unresolved architectural decision;
-4. make the smallest approved change that restores consistency.
-
-Do not silently choose whichever source is easiest to implement.
-
----
-
-## Branch and pull-request workflow
-
-### Integration branch
-
-`new-extraction-pipeline` is the long-running integration branch for this architecture migration.
-
-Direct commits to this branch should be limited to:
-
-* conflict resolution;
-* documentation-only corrections;
-* explicitly approved integration fixes;
-* changes that cannot reasonably be reviewed as a milestone PR.
-
-Normal implementation work must occur on a milestone branch.
-
-### Milestone branches
-
-Create each milestone branch from the latest `new-extraction-pipeline`.
-
-Recommended naming:
-
-```text
-extract/00-governance
-extract/01-evaluation-baseline
-extract/02-provider-neutral-contracts
-extract/03-document-core-schema
-extract/04-document-core-shadow
-extract/05-candidate-evidence-schema
-extract/06-policy-number-walking-skeleton
-extract/07-scalar-extractors
-extract/08-planner-resolver
-extract/09-review-evidence
-extract/10-table-form-extractors
-extract/11-controlled-promotion
-```
-
-A milestone branch must:
-
-* address one bounded architectural outcome;
-* include its tests and documentation;
-* remain reviewable as one pull request;
-* merge back into `new-extraction-pipeline`;
-* be deleted after merge unless an active incident requires retention.
-
-Do not stack unrelated milestones in one branch. If a milestone becomes too large, split it before implementation rather than after review.
-
-### Merge direction
+Merge direction:
 
 ```text
 milestone branch
@@ -183,15 +27,88 @@ feat/htmx-jinja-migration
 main
 ```
 
-Do not retarget milestone PRs directly to `feat/htmx-jinja-migration` or `main`.
+Do not retarget milestone PRs to `feat/htmx-jinja-migration` or `main`. Do not merge this work directly into `main`.
 
----
+## Mission (summary)
+
+Evolve the one-shot Gemini extraction path into an insurance-specific, provider-independent, evidence-backed document intelligence control plane that is measurable, auditable, cost-controlled, incrementally deployable, and reversible until promotion gates pass.
+
+“Agnostic” means replaceable providers, carriers, document types, and product modules. It does **not** mean removing the insurance ontology or reducing the system to generic JSON extraction.
+
+Target pipeline, contracts, and success criteria: [`docs/architecture/insurance_document_intelligence_architecture_roadmap.md`](docs/architecture/insurance_document_intelligence_architecture_roadmap.md) and [`docs/architecture/README.md`](docs/architecture/README.md).
+
+## Current production baseline
+
+The existing `GeminiExtractionPipeline` remains the extraction baseline and rollback path during migration.
+
+Until an explicit promotion decision is documented and approved:
+
+* do not remove or silently bypass the current Gemini pipeline;
+* do not change existing canonical save behavior;
+* do not make the new runtime authoritative;
+* do not auto-accept new-runtime output into a policy revision;
+* do not delete or rewrite existing extraction runs, extracted fields, evidence, or policy history;
+* run new capabilities in shadow mode unless the task explicitly authorizes a later stage;
+* preserve the current UI workflow and saved policy semantics;
+* compare the new runtime with the baseline and record disagreements.
+
+The baseline is an operational fallback, not a permanent architectural constraint.
+
+## Authoritative documents
+
+Consult only the task-relevant document. Do not treat file lists or plans as instructions to touch every named component.
+
+| Work area | Required context |
+| --- | --- |
+| Repository and branch rules | this file |
+| Docs index / evidence hierarchy | [`docs/README.md`](docs/README.md) |
+| Target extraction architecture | [`docs/architecture/insurance_document_intelligence_architecture_roadmap.md`](docs/architecture/insurance_document_intelligence_architecture_roadmap.md) |
+| Architecture index and ADRs | [`docs/architecture/README.md`](docs/architecture/README.md) |
+| Program milestone sequence (M00–M11) | [`docs/architecture/insurance_document_intelligence_program_roadmap.md`](docs/architecture/insurance_document_intelligence_program_roadmap.md) |
+| NEP vs M00 deviations | [`docs/architecture/insurance_document_intelligence_nep_deviation_record.md`](docs/architecture/insurance_document_intelligence_nep_deviation_record.md) |
+| Architecture boundaries | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) |
+| Existing extraction contracts and behavior | [`docs/EXTRACTION.md`](docs/EXTRACTION.md) |
+| Database and migration invariants | [`docs/DATABASE.md`](docs/DATABASE.md) |
+| Target schema design (design-only) | [`docs/database/coi_platform_core_31_tables.sql`](docs/database/coi_platform_core_31_tables.sql) |
+| Current sequencing and gates | [`docs/ROADMAP.md`](docs/ROADMAP.md) |
+| Tests and local verification | [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) |
+| Workers, storage, recovery, deployment | [`docs/OPERATIONS.md`](docs/OPERATIONS.md) |
+| Security, secrets, authorization | [`docs/SECURITY.md`](docs/SECURITY.md) |
+| ExecPlan framework | [`.agent/PLANS.md`](.agent/PLANS.md) |
+| Active ExecPlans | [`docs/execplans/README.md`](docs/execplans/README.md) |
+
+When documentation and code disagree:
+
+1. stop expanding scope;
+2. record the discrepancy in the active ExecPlan;
+3. identify stale docs, incomplete implementation, or an unresolved decision;
+4. make the smallest approved change that restores consistency.
+
+Do not silently choose whichever source is easiest to implement.
+
+## Branch and pull-request workflow
+
+### Integration branch
+
+`new-extraction-pipeline` accepts direct commits only for conflict resolution, documentation-only corrections, explicitly approved integration fixes, or changes that cannot reasonably be reviewed as a milestone PR. Normal implementation work uses a milestone branch.
+
+### Milestone branches
+
+Create each branch from the latest `new-extraction-pipeline`. Naming and sequence live in the [program roadmap](docs/architecture/insurance_document_intelligence_program_roadmap.md). Living per-milestone detail lives under [`docs/execplans/`](docs/execplans/README.md).
+
+A milestone branch must:
+
+* address one bounded architectural outcome;
+* include its tests and documentation;
+* remain reviewable as one pull request;
+* merge back into `new-extraction-pipeline`;
+* be deleted after merge unless an active incident requires retention.
+
+Do not stack unrelated milestones. Split oversized milestones before implementation.
 
 ## Required migration strategy
 
-This is an incremental migration, not a big-bang rewrite.
-
-Use vertical slices:
+Incremental vertical slices, not a big-bang rewrite:
 
 ```text
 internal contract
@@ -207,667 +124,39 @@ measurement
 promotion decision
 ```
 
-Do not implement all future tables before validating the concepts.
+Do not implement all future tables before validating concepts. Do not rewrite all extraction logic before durable pages, regions, candidates, and evidence. Do not substitute untyped dictionaries or provider-shaped JSON for internal contracts merely to postpone schema work. Every milestone must leave the repository coherent and testable.
 
-Do not rewrite all extraction logic before introducing durable storage for pages, regions, candidates, and evidence.
+Full sequencing and gates: [program roadmap](docs/architecture/insurance_document_intelligence_program_roadmap.md), [architecture roadmap](docs/architecture/insurance_document_intelligence_architecture_roadmap.md), [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
-Do not create temporary untyped dictionaries or provider-shaped JSON as substitutes for internal contracts merely to postpone schema work.
+## Non-negotiable rules
 
-Every milestone must leave the repository in a coherent, testable state.
+### Authority and feature flags
 
----
+New behavior must be independently flag-controllable (document-core processing/persistence, candidate generation/persistence, shadow comparison, OCR fallback, escalation, review evidence UI, new-runtime authority). The authority flag defaults to disabled until promotion. Test both flag states. A disabled flag must preserve baseline behavior without requiring new tables or providers, except where an accepted migration makes shared schema mandatory.
 
-## Milestone order
+### Insurance and extraction truth
 
-The default sequencing is below. Do not skip forward without documenting why the dependency is unnecessary.
-
-### Milestone 0 — Governance and instruction alignment
-
-Deliver:
-
-* accepted architecture decision record;
-* this branch-specific `AGENTS.md`;
-* active ExecPlan for the first bounded phases;
-* explicit feature-flag strategy;
-* rollback rules;
-* terminology decisions;
-* documentation consistency.
-
-No runtime behavior change is required.
-
-### Milestone 1 — Evaluation and baseline
-
-Deliver:
-
-* field criticality definitions;
-* approved sanitized evaluation fixtures;
-* protected holdout mechanism;
-* field-level exact-match, precision, and recall metrics where applicable;
-* collection identity and count metrics;
-* evidence-location metrics;
-* per-stage latency and cost metrics;
-* recorded baseline for the current pipeline.
-
-Release-readiness targets remain:
-
-* at least 40 approved sanitized release fixtures;
-* at least 25 protected holdout documents;
-* at least two recorded live baselines before production promotion.
-
-Implementation may begin before the complete corpus exists, but no replacement path may become authoritative before evaluation gates are satisfied.
-
-### Milestone 2 — Provider-neutral contracts and immediate corrections
-
-Deliver provider-neutral interfaces for:
-
-* document processing;
-* candidate extraction;
-* candidate validation;
-* candidate resolution;
-* quality gating;
-* cost/latency budgets.
-
-Wrap the current one-shot Gemini implementation as the baseline adapter. Do not rewrite its semantics in this milestone.
-
-Also address approved immediate issues such as:
-
-* model configuration outside hardcoded module constants;
-* routing of unknown and scanned documents;
-* explicit cache policy;
-* stage telemetry;
-* feature flags.
-
-### Milestone 3 — Document-core schema
-
-Add only the minimum additive schema required for canonical document representation:
-
-* `document_processor_runs` or the accepted generic component-run equivalent;
-* `document_pages`;
-* `document_regions`.
-
-Do not add candidates, search chunks, embeddings, or training tables in this milestone unless an accepted migration plan explicitly requires them.
-
-### Milestone 4 — Document representation in shadow mode
-
-Implement a provider-neutral native PDF processor, initially using PyMuPDF or another approved adapter.
-
-Persist or expose:
-
-* page number and dimensions;
-* native text;
-* words/blocks/regions;
-* normalized bounding boxes;
-* reading order;
-* text-quality indicators;
-* processor name, version, and configuration fingerprint.
-
-Detect text-poor pages. Do not automatically add full-document OCR unless explicitly in scope.
-
-The current Gemini pipeline remains authoritative.
-
-### Milestone 5 — Candidate and evidence schema
-
-Add:
-
-* `extraction_candidates`;
-* `extraction_candidate_evidence`;
-* accepted extensions to `extracted_fields` for resolution metadata.
-
-Do not duplicate final-value ownership. `extracted_fields` should evolve into the resolved-field record rather than competing with a second authoritative resolution table unless an accepted ADR says otherwise.
-
-### Milestone 6 — First walking skeleton
-
-Implement one field end to end, normally `policy.policy_number`:
-
-```text
-document regions
-    ↓
-deterministic extractor
-    ↓
-zero or more candidates
-    ↓
-candidate validation
-    ↓
-evidence links
-    ↓
-simple resolver
-    ↓
-shadow comparison with baseline
-```
-
-Requirements:
-
-* preserve competing candidates;
-* attach exact source evidence;
-* make no canonical save changes;
-* record disagreement telemetry;
-* handle duplicates and retries idempotently;
-* support feature-flag disabled behavior;
-* provide a rollback path.
-
-This milestone proves the architecture. Do not add unrelated fields until it passes review.
-
-### Milestone 7 — Scalar extractors
-
-Add fields individually, with focused fixtures:
-
-* effective date;
-* expiration date;
-* named insured;
-* business name;
-* carrier;
-* underwriting company;
-* NAIC;
-* form numbers;
-* VIN candidates;
-* other approved low-ambiguity fields.
-
-Do not broaden one scalar-field task into coverage, table, or product-model redesign.
-
-### Milestone 8 — Planner, resolver, and quality gate
-
-Add:
-
-* fast versus enriched extraction plans;
-* component selection;
-* candidate validation;
-* agreement and conflict logic;
-* system confidence;
-* reason codes;
-* review requirements;
-* cost and latency budgets;
-* targeted model escalation;
-* optional insurance-fixture bake-off of Firecrawl [pdf-inspector](https://github.com/firecrawl/pdf-inspector) against PyMuPDF (and OCR adapters) before changing the default native-text processor.
-
-The planner must select only applicable components. It must not run all extractors sequentially on every document.
-
-### Milestone 9 — Review and evidence integration
-
-Add:
-
-* page and bounding-box navigation;
-* candidate comparison;
-* focused conflict review;
-* resolver reason display;
-* restoration to original candidate values;
-* reviewer decision reason codes.
-
-Presentation layers render application-service results. They do not own extraction logic, resolver rules, authorization, or transactions.
-
-### Milestone 10 — Structured schedules and known forms
-
-Add only after the candidate architecture is stable:
-
-* page classifiers;
-* form-family recognition;
-* coverage-table extractors;
-* vehicle schedules;
-* driver schedules;
-* known-form templates;
-* renewal and endorsement comparisons;
-* specialized trained models where measured data justifies them.
-
-Carrier-specific behavior must be implemented as versioned data, plugins, profiles, or extractor modules—not as uncontrolled branching throughout core orchestration.
-
-### Milestone 11 — Controlled promotion
-
-Promotion requires:
-
-* evaluation gates;
-* security review;
-* migration verification;
-* operator review evidence;
-* cost and latency SLO evidence;
-* documented rollback;
-* staged feature-flag rollout;
-* explicit decision on which fields or document classes become authoritative.
-
-Do not promote the entire runtime at once. Promotion may occur by field, document type, product profile, carrier/form family, tenant cohort, or workflow.
-
----
-
-## Architecture contracts
-
-Internal contracts must be provider-neutral and versioned.
-
-Illustrative interfaces:
-
-```python
-class DocumentProcessor(Protocol):
-    name: str
-    version: str
-
-    def process(
-        self,
-        document: SourceDocument,
-        options: ProcessingOptions,
-    ) -> DocumentRepresentation:
-        ...
-
-
-class DocumentExtractor(Protocol):
-    name: str
-    version: str
-
-    def supports(
-        self,
-        context: ExtractionContext,
-    ) -> SupportLevel:
-        ...
-
-    def extract(
-        self,
-        document: DocumentRepresentation,
-        plan: ExtractionPlan,
-    ) -> list[FieldCandidate]:
-        ...
-
-
-class CandidateValidator(Protocol):
-    name: str
-    version: str
-
-    def validate(
-        self,
-        candidate: FieldCandidate,
-        context: ValidationContext,
-    ) -> CandidateValidation:
-        ...
-
-
-class CandidateResolver(Protocol):
-    name: str
-    version: str
-
-    def resolve(
-        self,
-        field_path: str,
-        candidates: list[FieldCandidate],
-        context: ResolutionContext,
-    ) -> FieldResolution:
-        ...
-
-
-class QualityGate(Protocol):
-    name: str
-    version: str
-
-    def decide(
-        self,
-        resolution: FieldResolution,
-        context: QualityContext,
-    ) -> QualityDecision:
-        ...
-```
-
-These examples establish boundaries, not mandatory naming. Reuse existing project conventions where they already express the same concepts.
-
-Every component execution must be attributable through:
-
-* component type;
-* provider, when applicable;
-* implementation name;
-* implementation version;
-* model name, when applicable;
-* configuration fingerprint;
-* start and completion timestamps;
-* status and error classification;
-* retries;
-* latency;
-* token usage, when applicable;
-* estimated or actual cost.
-
-Do not identify extraction behavior only by prompt text or model name.
-
----
-
-## Provider independence
-
-External providers are adapters, not domain authorities.
-
-Allowed adapters may include:
-
-* Gemini;
-* OpenAI;
-* Docling;
-* PyMuPDF;
-* Firecrawl pdf-inspector (deferred M08 bake-off candidate; not current default);
-* Textract;
-* Google Document AI;
-* Azure Document Intelligence;
-* Tesseract;
-* specialized internal models.
-
-Provider outputs must be translated into internal:
-
-* pages;
-* regions;
-* tables;
-* candidates;
-* evidence links;
-* validation results;
-* resolutions.
-
-Do not persist a Gemini JSON response, Textract block graph, Docling document, or another provider schema as the canonical domain model.
-
-Raw provider responses may be retained only as controlled artifacts when required for debugging, audit, or replay. Their retention, access, and deletion must follow security and operations policy.
-
----
-
-## Insurance-domain invariants
-
-The insurance ontology and canonical policy model remain authoritative.
-
-* Extract only what source evidence supports.
-* Missing values remain null or absent.
-* Never invent limits, dates, identifiers, relationships, or coverage applicability.
-* Structured coverage rows and integer-backed amount fields remain authoritative.
-* Flat policy limit fields are projections, not competing truth.
-* Preserve legally distinct coverage rows.
-* Preserve limit structure and scope.
-* Policy, vehicle, driver, location, subject, and coverage relationships require explicit evidence or an approved deterministic rule.
-* A COI is a projection and is not automatically authoritative policy evidence.
-* Quotes remain non-bound evidence unless product policy explicitly changes.
-* Application documents require the existing bound-evidence confirmation semantics.
+* Extract only what source evidence supports. Missing values stay null/absent; never invent data.
+* Structured coverage rows and integer-backed amounts are authoritative; flat policy limit fields are projections.
+* Preserve legally distinct coverage rows, limit structure, and scope.
+* A COI is a projection, not automatically authoritative policy evidence. Quotes remain non-bound unless product policy says otherwise.
 * Reviewer corrections, not model self-confidence, establish verified quality data.
-* An unchanged save is not automatically verified ground truth.
-* Deterministic repairs must be conservative, attributable, and evidence-backed.
 * LLM output must not override stronger explicit evidence without a recorded resolution reason.
+* Do not use LLM self-reported confidence as system confidence.
+* Provider adapters are not domain authorities; persist provider-neutral pages, regions, candidates, and evidence—not raw provider schemas as canonical truth.
 
----
+### Database and persistence
 
-## Product extensibility
-
-The current policy model is auto-oriented. New architecture must not hardcode all future insurance products into vehicles, drivers, or auto-specific coverage scope.
-
-Long-term product extensibility should use:
-
-* versioned product profiles;
-* generic policy subjects;
-* subject relationships;
-* coverage-to-subject relationships;
-* product-specific extension tables or modules only where structured querying and constraints justify them.
-
-Vehicles and drivers may remain typed product extensions. They must not be treated as the only possible insured subjects.
-
-Potential future subject types include:
-
-* vehicle;
-* driver;
-* location;
-* building;
-* equipment;
-* scheduled property;
-* commodity;
-* warehouse;
-* operation;
-* class code;
-* project;
-* contract;
-* vessel;
-* aircraft;
-* cyber system;
-* professional service.
-
-Do not add all future subject types in advance. Add the generic extension point, then introduce product modules based on accepted requirements and evaluation data.
-
----
-
-## Database evolution
-
-### Existing business core
-
-Retain the accepted policy and operations foundation:
-
-* tenants and memberships;
-* accounts and parties;
-* policy masters;
-* policy terms;
-* immutable policy revisions;
-* coverages and amounts;
-* vehicles and drivers;
-* documents;
-* extraction runs and extracted fields;
-* reviews;
-* jobs;
-* artifacts;
-* integrations;
-* audit records.
-
-The previous 31-table design is a foundation, not a permanent table-count constraint.
-
-### Additive migration rules
-
-* Existing Alembic migrations are immutable.
-* Every schema change requires a new migration.
+* Existing Alembic migrations are immutable; schema changes need a new migration.
 * Application runtime must never use ORM `create_all` as migration logic.
-* Use PostgreSQL as the target enterprise database.
-* Preserve tenant-consistent composite foreign keys where established.
-* Add tenant indexes and uniqueness constraints deliberately.
-* Define `ON DELETE` behavior explicitly.
-* Verify empty bootstrap and upgrade from the previous head.
-* Test rollback or downgrade behavior where project policy requires it.
 * Do not hold database transactions open during external provider calls.
-* Do not store original PDF bytes in ordinary database rows.
-* Binary artifacts belong in private object storage with authorized retrieval.
-* Do not store search indexes or embeddings as authoritative policy truth.
-* Do not create all planned document-intelligence tables in one migration.
+* Do not store original PDF bytes in ordinary database rows; binary artifacts belong in private object storage.
+* Add planned document-intelligence tables only when a milestone exercises them.
+* Prefer versioned taxonomy codes over hardcoded DB enums for evolving insurance/document types.
 
-### Planned schema slices
+Details: [`docs/DATABASE.md`](docs/DATABASE.md), architecture roadmap data sections, design-only [`docs/database/coi_platform_core_31_tables.sql`](docs/database/coi_platform_core_31_tables.sql).
 
-Document ingestion and logical-unit concepts may be added when their milestone is approved:
-
-```text
-document_ingestions
-document_units
-pipeline_component_runs
-document_pages
-document_regions
-extraction_candidates
-extraction_candidate_evidence
-policy_subjects
-policy_subject_relations
-coverage_subjects
-```
-
-Add each table only when an implementation milestone exercises it.
-
-### Resolved field ownership
-
-`extracted_fields` should become or remain the durable resolved-field record.
-
-Expected future attributes may include:
-
-```text
-entity_type
-entity_key
-selected_candidate_id
-resolution_method
-resolver_name
-resolver_version
-system_confidence
-review_required
-reason_codes_json
-```
-
-Authoritative evidence must resolve through candidate-to-region relationships. Denormalized page numbers and snippets may remain for review performance, but they must not replace normalized evidence.
-
-### Taxonomy codes
-
-Stable lifecycle states may use database checks.
-
-Evolving insurance and document taxonomy should use versioned codes and registries rather than hardcoded database enums that require migrations for every new carrier, document type, product, coverage, form, or subject type.
-
-Examples:
-
-```text
-document_type_code
-target_contract_code
-product_profile_code
-coverage_code
-limit_structure_code
-party_role_code
-subject_type_code
-```
-
----
-
-## Feature flags and authority
-
-New behavior must be independently controllable.
-
-Use project settings conventions. Logical controls should cover at least:
-
-* document-core processing;
-* document-core persistence;
-* candidate generation;
-* candidate persistence;
-* shadow comparison;
-* OCR fallback;
-* targeted escalation;
-* review evidence UI;
-* new-runtime authority.
-
-The authority flag must default to disabled until promotion.
-
-Feature-flag behavior must be tested in both states.
-
-A disabled flag must preserve the established baseline behavior without requiring the new tables or providers to be available, except where an accepted migration explicitly makes shared schema mandatory.
-
----
-
-## Cost and latency policy
-
-Accuracy, latency, and cost are coequal architectural concerns.
-
-The planner should choose the cheapest sufficient path for each document.
-
-Default policy:
-
-```text
-native parsing first
-    ↓
-known deterministic/template extraction when applicable
-    ↓
-low-cost multimodal LLM when useful
-    ↓
-selective OCR/layout for deficient pages
-    ↓
-stronger model only for unresolved critical conflicts
-```
-
-Do not run OCR, table reconstruction, all templates, all extractors, and multiple LLMs on every document.
-
-Every stage must expose measurable:
-
-* invocation count;
-* success/failure status;
-* latency;
-* retries;
-* token usage;
-* cost;
-* page count;
-* selected extraction path;
-* escalation reason.
-
-Cost estimates must be based on versioned provider pricing configuration and clearly distinguished from invoiced cost.
-
----
-
-## Confidence and review
-
-Do not use LLM self-reported confidence as system confidence.
-
-System confidence may combine:
-
-* native/OCR text quality;
-* evidence-region quality;
-* extractor agreement;
-* candidate validation;
-* form/layout familiarity;
-* ontology consistency;
-* cross-field consistency;
-* historical correction rates;
-* resolver method;
-* presence of conflicting candidates.
-
-Every auto-accept or review decision must include machine-readable reason codes.
-
-Until controlled promotion authorizes auto-accept, new-runtime fields remain shadow results or review suggestions.
-
-Human review should be risk-focused:
-
-* conflicting critical fields;
-* missing evidence;
-* new carrier/form families;
-* low-quality OCR;
-* unsupported collections;
-* high historical correction rates;
-* LLM-only critical fields;
-* policy revision differences.
-
----
-
-## Evaluation and learning
-
-The evaluation system is an architectural dependency, not a reporting afterthought.
-
-Required evaluation dimensions include:
-
-* field exact match;
-* precision and recall where fields may be absent;
-* normalized-value correctness;
-* collection count;
-* collection identity;
-* coverage-code correctness;
-* limit-structure correctness;
-* evidence page recall;
-* evidence bounding-region recall;
-* critical-field false positive rate;
-* critical-field false negative rate;
-* document routing accuracy;
-* page classification accuracy;
-* latency distribution;
-* cost distribution;
-* review rate;
-* escalation rate;
-* correction rate.
-
-Metrics must be segmented by:
-
-* carrier;
-* document type;
-* policy/product type;
-* form or layout family;
-* scanned versus text-native;
-* page-count band;
-* extractor and version;
-* resolver and version;
-* contract version.
-
-Reviewer corrections enter an offline learning loop:
-
-```text
-reviewed correction
-    ↓
-quality dataset
-    ↓
-analysis
-    ↓
-proposed rule/template/model change
-    ↓
-release and protected holdout evaluation
-    ↓
-versioned promotion
-```
-
-Do not automatically modify prompts, templates, routing rules, or models from unreviewed output.
-
----
-
-## Application boundaries
-
-Preserve the existing dependency direction:
+### Application boundaries
 
 ```text
 Browser / worker
@@ -879,70 +168,39 @@ domain and provider-neutral contracts
 persistence and external adapters
 ```
 
-* Business logic belongs in `core/application/` and domain services.
-* Streamlit, FastAPI routes, Jinja presenters, templates, and browser code must not own extraction rules.
-* Presentation layers must not call providers directly.
-* Presentation layers must not commit extraction transactions independently.
-* Workers execute long-running or retryable document processing.
-* Job state is durable and idempotent.
-* Provider calls occur outside open database transactions.
-* Provider adapters must be injectable and testable.
-* Application services return detached DTOs or accepted domain types.
+Business logic belongs in `core/application/` and domain services. Presentation layers must not own extraction rules, call providers directly, or commit extraction transactions independently. Provider calls occur outside open DB transactions. Do not regrow monolithic service modules. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
-Do not regrow monolithic service modules.
+### Security
 
----
+* No credentials, customer documents, local policy PDFs, extraction caches, databases, generated COIs, provider logs, or tokens in the repository.
+* No sensitive source text in general telemetry.
+* UUID secrecy is not authorization.
+* Tenant- and purpose-authorized document access; private object storage; secrets via environment or approved secret management.
 
-## Security and operational requirements
+Full controls: [`docs/SECURITY.md`](docs/SECURITY.md), [`docs/OPERATIONS.md`](docs/OPERATIONS.md).
 
-Insurance documents may contain sensitive personal and commercial information.
+### Cost and latency (summary)
 
-Required controls:
+Accuracy, latency, and cost are coequal. Prefer native parsing → deterministic/template extraction → low-cost multimodal LLM → selective OCR → stronger models only for unresolved critical conflicts. Do not run every extractor/OCR/LLM on every document. Stage telemetry and versioned cost estimates are required. Detail: architecture roadmap performance/cost sections.
 
-* private object storage;
-* tenant- and purpose-authorized document access;
-* malware scan status;
-* encryption in transit and at rest;
-* secrets through environment or approved secret management;
-* no credentials or customer documents in the repository;
-* no sensitive source text in general telemetry;
-* controlled raw-provider-payload retention;
-* retention and deletion propagation to derived pages, images, OCR, and indexes;
-* legal-hold compatibility;
-* idempotent retry behavior;
-* dead-letter/reconciliation handling;
-* audit records for processing, escalation, review, promotion, and reprocessing;
-* tested backup and recovery;
-* safe reprocessing without mutation of prior results.
+## Coding rules
 
-UUID secrecy is not authorization.
+* Prefer typed internal contracts and small pure validation/normalization functions.
+* Preserve provenance; make idempotency explicit; use configuration fingerprints.
+* Keep provider-specific imports inside adapters.
+* Avoid hidden fallbacks and global mutable registries unless project conventions safely own them.
+* Return explicit outcomes and reason codes; preserve null semantics.
+* Do not swallow provider/parsing failures without telemetry.
+* Do not log source documents, extracted PII, or full provider prompts/responses.
+* Do not weaken tests to accommodate a change; do not refactor unrelated files.
+* Do not add speculative abstractions without a current milestone use.
+* Do not introduce custom trained models, custom OCR engines, or vector search merely because embeddings exist.
+* Do not use carrier-specific database columns or hardcode a new carrier throughout orchestration.
+* Do not make provider costs or model names domain invariants.
 
-Do not commit local policy PDFs, extraction caches, databases, generated COIs, provider logs, access tokens, API keys, or credentials.
+## Testing and verification
 
----
-
-## Testing requirements
-
-### Focused verification
-
-Every milestone must add focused tests for:
-
-* normal success;
-* empty or missing input;
-* invalid input;
-* duplicate/idempotent execution;
-* retry behavior;
-* failure and rollback;
-* feature flag disabled;
-* provider unavailable;
-* tenant isolation where persistence is involved;
-* baseline behavior unchanged;
-* serialization and contract versioning;
-* evidence integrity where applicable.
-
-Use synthetic, sanitized, or approved protected fixtures only.
-
-### Deterministic suite
+Every milestone needs focused tests for success, empty/missing/invalid input, idempotent/retry/failure paths, feature-flag disabled, provider unavailable, tenant isolation where persistence is involved, unchanged baseline behavior, contract versioning, and evidence integrity where applicable. Use synthetic, sanitized, or approved protected fixtures only.
 
 Before closing a milestone:
 
@@ -950,162 +208,70 @@ Before closing a milestone:
 pytest tests/ -v --ignore=tests/test_accuracy.py
 ```
 
-Also run the relevant focused tests and any repository lint/type checks documented in `docs/DEVELOPMENT.md`.
+Also run focused tests and any lint/type checks in [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
 
-### Extraction accuracy
-
-When extraction behavior changes and approved credentials/fixtures are available:
+When extraction behavior changes and credentials/fixtures are available:
 
 ```text
 pytest tests/test_accuracy.py -v
 ```
 
-Record:
+Record model/provider versions, contract fingerprint, fixture counts, pass/fail/skip, cost, latency, and material metric changes. Do not claim live tests passed when skipped. Use force-refresh only when intentionally re-baselining.
 
-* model/provider versions;
-* contract fingerprint;
-* fixture count;
-* passed/failed/skipped counts;
-* cost;
-* latency;
-* material metric changes.
+Schema milestones must verify migration syntax, upgrade from the previous head, empty PostgreSQL bootstrap, indexes/constraints, tenant-consistent relationships, no mutation of old migrations, app startup at the new revision, and rollback/downgrade where required.
 
-Use force-refresh only when intentionally re-baselining.
-
-Do not claim live tests passed when they were skipped.
-
-### Migration verification
-
-Schema milestones must verify:
-
-* migration syntax;
-* upgrade from the preceding head;
-* empty PostgreSQL bootstrap;
-* expected indexes and constraints;
-* tenant-consistent relationships;
-* no undefined references;
-* no mutation of old migrations;
-* application startup at the new revision;
-* rollback or downgrade where required.
-
-### Browser and workflow verification
-
-When review, upload, save, or evidence presentation changes:
-
-* exercise the relevant Streamlit or FastAPI/HTMX workflow;
-* preserve current authorization and CSRF behavior;
-* test full-page and HTMX paths;
-* record any skipped browser verification.
-
----
-
-## Coding rules
-
-* Prefer typed internal contracts.
-* Prefer small pure functions for validation and normalization.
-* Preserve provenance at every transformation.
-* Make idempotency explicit.
-* Use configuration fingerprints.
-* Keep provider-specific imports inside adapters.
-* Avoid global mutable registries unless existing project conventions safely own them.
-* Avoid hidden fallback behavior.
-* Return explicit outcomes and reason codes.
-* Preserve null semantics.
-* Do not swallow provider or parsing failures without telemetry.
-* Do not log source documents, extracted PII, or full provider prompts/responses.
-* Do not weaken tests to accommodate a change.
-* Do not refactor unrelated files.
-* Do not add speculative abstractions without a current milestone use.
-* Do not introduce custom trained models before sufficient verified data exists.
-* Do not build a custom OCR engine or general-purpose foundation model.
-* Do not add vector search merely because embeddings are available.
-* Do not use carrier-specific database columns.
-* Do not hardcode a new carrier throughout orchestration.
-* Do not make provider costs or model names domain invariants.
-
----
+When review/upload/save/evidence UI changes: exercise Streamlit or FastAPI/HTMX paths, preserve auth/CSRF, and record skipped browser verification.
 
 ## ExecPlans
 
-Use an ExecPlan for:
+Use an ExecPlan for milestones, cross-subsystem changes, schema migrations, extraction authority changes, provider integrations, resolver/planner work, and production promotion.
 
-* every milestone listed above;
-* cross-subsystem changes;
-* schema migrations;
-* extraction authority changes;
-* provider integrations;
-* resolver or planner changes;
-* production promotion.
-
-Maintain:
-
-* `Progress`;
-* `Surprises & Discoveries`;
-* `Decision Log`;
-* `Validation`;
-* `Rollback`;
-* `Outcomes & Retrospective`.
-
-Update the ExecPlan while working, not only after completion.
-
-A task prompt is not a substitute for an ExecPlan.
-
----
+Follow [`.agent/PLANS.md`](.agent/PLANS.md). Keep `Progress`, `Surprises & Discoveries`, `Decision Log`, `Validation`, `Rollback`, and `Outcomes & Retrospective` current while working. A task prompt is not a substitute for an ExecPlan. Active plans: [`docs/execplans/README.md`](docs/execplans/README.md).
 
 ## Agent execution protocol
 
 Before editing:
 
 1. Confirm the current branch.
-2. Confirm it is a milestone branch based on `new-extraction-pipeline`.
+2. Confirm it is a milestone branch based on `new-extraction-pipeline` (or an approved integration exception).
 3. Read this file and task-relevant documentation.
 4. Inspect current runtime code and tests.
-5. Restate the bounded objective internally.
-6. Identify non-goals and stop conditions.
-7. Confirm whether a migration or live provider call is required.
+5. Restate the bounded objective; identify non-goals and stop conditions.
+6. Confirm whether a migration or live provider call is required.
 
 During implementation:
 
 1. Make the smallest coherent change.
 2. Add tests with the behavior.
-3. Keep the baseline path available.
-4. Keep new authority disabled.
-5. Record discovered contradictions in the ExecPlan.
-6. Avoid scope expansion.
-7. Preserve reviewable commits.
+3. Keep the baseline path available and new authority disabled.
+4. Record contradictions in the ExecPlan; avoid scope expansion.
+5. Preserve reviewable commits.
 
 Before completion:
 
-1. Run focused tests.
-2. Run the deterministic suite.
-3. Run migration checks when applicable.
-4. Run live accuracy only when authorized and available.
-5. Exercise affected workflows.
-6. Review the diff for provider leakage, tenant hazards, accidental authority changes, and missing rollback behavior.
-7. Update documentation and the ExecPlan.
-
----
+1. Run focused tests, the deterministic suite, and migration checks when applicable.
+2. Run live accuracy only when authorized and available.
+3. Exercise affected workflows.
+4. Review the diff for provider leakage, tenant hazards, accidental authority changes, and missing rollback.
+5. Update documentation and the ExecPlan.
 
 ## Stop conditions
 
 Stop and report rather than improvising when:
 
-* the current branch is not a milestone branch or approved integration branch;
-* the requested task conflicts with this file or an accepted ADR;
-* implementation would require editing an existing Alembic migration;
-* a schema concept already exists under a different name and duplication is likely;
-* the change would silently alter canonical save behavior;
-* the change would make the new runtime authoritative without a promotion decision;
+* the branch is not a milestone branch or approved integration branch;
+* the task conflicts with this file or an accepted ADR;
+* implementation would edit an existing Alembic migration;
+* a schema concept already exists under another name and duplication is likely;
+* the change would silently alter canonical save behavior or make the new runtime authoritative without promotion;
 * required tenant relationships cannot be enforced;
 * private fixtures or credentials are required but unavailable;
 * a test failure indicates an unrelated production regression;
 * provider terms, retention, or privacy requirements are unresolved;
-* the task cannot be completed without materially broadening its scope;
+* the task cannot finish without materially broadening scope;
 * rollback cannot be described.
 
 Provide the exact blocker, evidence, and the smallest decision needed to continue.
-
----
 
 ## Completion report
 
@@ -1126,35 +292,23 @@ Every completed task must report:
 13. Rollback procedure
 14. Recommended next bounded milestone
 
-Do not describe work as complete when required verification is failing or unavailable without clearly stating the limitation.
-
----
+Do not call work complete when required verification is failing or unavailable without stating the limitation.
 
 ## Sub-agent orchestration
 
-Canonical role instructions live under:
+Canonical role instructions: `.agent/agents/`
 
-```text
-.agent/agents/
-```
+Cursor is the primary IDE runtime: `.cursor/agents/`
 
-Cursor is the primary IDE runtime interface:
+Thin Pi wrappers under `.pi/agents/` (plus `.pi/workflows/` and `.pi/skills/`) stay aligned to the same five roles.
 
-```text
-.cursor/agents/
-```
+BB project skills under `.bb/skills/` and `.bb/scripts/spawn-extraction-role.sh` expose the same roles for BB threads.
 
-Thin Pi wrappers under `.pi/agents/` (plus `.pi/workflows/` and `.pi/skills/`)
-stay aligned to the same five roles for Codex/Pi continuity.
-
-BB project skills under `.bb/skills/` and
-`.bb/scripts/spawn-extraction-role.sh` expose the same roles for BB threads.
-
-This `AGENTS.md` remains authoritative. Sub-agent files supplement these rules and may not override repository, architecture, database, security, testing, or branch requirements.
+This file remains authoritative. Sub-agent files may not override repository, architecture, database, security, testing, or branch requirements.
 
 ### Required workflow
 
-For every consequential implementation milestone, use the following sequence:
+For every consequential implementation milestone:
 
 ```text
 Explorer
@@ -1189,154 +343,46 @@ Shared contracts:
 
 ### Separation of duties
 
-* The Worker and Reviewer must be separate agent instances.
-* A Worker may not approve its own work.
-* The Reviewer begins read-only and must not modify code until findings are accepted and issued as a separate implementation task.
-* The Tester independently verifies commands and outcomes rather than accepting the Worker’s report.
-* Schema, security, cost/latency, documentation, and merge-readiness concerns are checklist items for Migration Planner and Reviewer, not separate specialist agents.
-* The Reviewer must block on unresolved schema, security, or authority gaps instead of deferring to a missing specialist role.
+* Worker and Reviewer must be separate agent instances; a Worker may not approve its own work.
+* Reviewer begins read-only and must not modify code until findings are accepted as a separate implementation task.
+* Tester independently verifies commands and outcomes.
+* Schema, security, cost/latency, documentation, and merge-readiness are checklist items for Migration Planner and Reviewer—not separate specialist agents.
+* Reviewer must block on unresolved schema, security, or authority gaps.
 
-### Task packet requirement
+### Task packet and handoff
 
-No Worker begins implementation until the Migration Planner produces a task packet and the user records explicit approval, using:
+No Worker begins until the Migration Planner produces a task packet and the user records explicit approval ([`TASK_PACKET_TEMPLATE.md`](.agent/agents/contracts/TASK_PACKET_TEMPLATE.md)).
 
-```text
-.agent/agents/contracts/TASK_PACKET_TEMPLATE.md
-```
+Packets need one measurable objective, allowed scope, non-goals, invariants, feature-flag/authority impact, schema impact, security/cost/docs checklist coverage, tests, verification commands, acceptance criteria, stop conditions, and rollback. Broad instructions such as “implement the roadmap” are not valid Worker tasks.
 
-Each task packet must define:
-
-* one measurable objective;
-* allowed scope;
-* explicit non-goals;
-* architectural invariants;
-* feature flags and authority impact;
-* schema impact;
-* security, cost/latency, and docs/ExecPlan checklist coverage;
-* tests;
-* verification commands;
-* acceptance criteria;
-* stop conditions;
-* rollback.
-
-Broad instructions such as “implement the roadmap,” “rewrite extraction,” or “finish the architecture” are not valid Worker tasks.
-
-### Handoff requirement
-
-All agent handoffs must follow:
-
-```text
-.agent/agents/contracts/HANDOFF_CONTRACT.md
-```
-
-Handoffs must include evidence such as:
-
-* file paths and symbols;
-* migrations;
-* tests;
-* commands and outcomes;
-* feature flags;
-* authority state;
-* risks;
-* blockers;
-* rollback;
-* next action.
-
-Agents must not pass private reasoning or unsupported conclusions as evidence.
+Handoffs follow [`.agent/agents/contracts/HANDOFF_CONTRACT.md`](.agent/agents/contracts/HANDOFF_CONTRACT.md) with evidence (paths, migrations, tests, commands/outcomes, flags, authority state, risks, blockers, rollback, next action)—not private reasoning.
 
 ### Milestone state
 
-Use these milestone states:
-
 ```text
-PROPOSED
-SCOUTING
-PLANNED
-APPROVED_FOR_IMPLEMENTATION
-IMPLEMENTING
-IMPLEMENTED
-VERIFYING
-REVIEWING
-CHANGES_REQUIRED
-BLOCKED
-APPROVED
-INTEGRATION_READY
-MERGED_TO_NEW_EXTRACTION_PIPELINE
-SHADOW_EVALUATION
-PROMOTION_DECISION
+PROPOSED → SCOUTING → PLANNED → APPROVED_FOR_IMPLEMENTATION
+→ IMPLEMENTING → IMPLEMENTED → VERIFYING → REVIEWING
+→ CHANGES_REQUIRED | BLOCKED | APPROVED → INTEGRATION_READY
+→ MERGED_TO_NEW_EXTRACTION_PIPELINE → SHADOW_EVALUATION
+→ PROMOTION_DECISION
 ```
 
-Required stages may not be skipped because a change appears simple or mechanical.
+Do not skip required stages because a change looks simple.
 
-### Authority protection
+### Authority protection (sub-agents)
 
-Until an explicit promotion decision passes all required gates:
+Until promotion gates pass:
 
-* the existing Gemini extraction pipeline remains the production baseline and rollback path;
-* new extraction behavior remains disabled, shadow-only, or a review suggestion;
-* sub-agents must not change canonical policy save behavior;
-* sub-agents must not auto-accept new-runtime values;
+* Gemini remains the production baseline and rollback path;
+* new extraction stays disabled, shadow-only, or a review suggestion;
+* sub-agents must not change canonical policy save behavior or auto-accept new-runtime values;
 * previous extraction runs, evidence, and policy revisions remain immutable;
 * no agent may independently promote the new runtime.
 
-### Branch requirements
-
-Each implementation milestone must use a short-lived branch created from `new-extraction-pipeline`.
-
-```text
-milestone branch
-    ↓
-new-extraction-pipeline
-    ↓ after full promotion gates
-feat/htmx-jinja-migration
-    ↓ normal production cutover
-main
-```
-
-Milestone branches must not merge directly into `feat/htmx-jinja-migration` or `main`.
-
 ### Completion gate
 
-A milestone cannot be marked complete or integration-ready until:
-
-* focused tests pass;
-* the deterministic suite passes;
-* migration verification passes when applicable;
-* the independent Reviewer has no unresolved blocker or high finding;
-* feature-flag and authority behavior are verified;
-* rollback is documented;
-* the active ExecPlan and documentation are updated;
-* skipped checks and remaining risks are reported accurately;
-* a human decides merge into `new-extraction-pipeline`.
+A milestone is not complete or integration-ready until focused tests and the deterministic suite pass; migration verification passes when applicable; Reviewer has no unresolved blocker/high finding; feature-flag and authority behavior are verified; rollback is documented; ExecPlan and docs are updated; skipped checks and risks are reported accurately; and a human decides merge into `new-extraction-pipeline`.
 
 ### Small-task exception
 
-Explorer and Migration Planner duties may be combined for a very small documentation-only task.
-
-The following separations remain mandatory:
-
-* Worker and Reviewer;
-* plan/approval before implementation;
-* authority changes and human release approval.
-
----
-
-
-## Definition of architectural success
-
-The migration is successful when:
-
-* no single LLM provider is the architectural center;
-* source documents are represented through provider-neutral pages and regions;
-* every critical extracted value can be traced to evidence;
-* competing candidates can be retained and resolved;
-* known forms can use deterministic or specialized extraction;
-* unfamiliar forms retain a multimodal LLM path;
-* OCR and stronger models run selectively;
-* routing decisions are measurable;
-* reviewer corrections improve offline evaluation;
-* canonical policy truth remains stable across provider changes;
-* new carriers, document types, and insurance products can be added without rewriting orchestration or policy persistence;
-* cost, latency, accuracy, and review rate are governed through explicit release gates;
-* previous extraction contracts remain reproducible and auditable;
-* the current production baseline can be rolled back to until formally retired.
+Explorer and Migration Planner duties may be combined for a very small documentation-only task. Worker/Reviewer separation, plan/approval before implementation, and human approval for authority changes remain mandatory.

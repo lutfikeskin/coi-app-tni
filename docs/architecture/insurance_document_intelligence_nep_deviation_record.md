@@ -148,7 +148,7 @@ Docs-only pointers for verification (not an implementation mandate). Suggested p
 |---|---|---|
 | Routing default invents `declarations_page` when user pins policy type and text hint is absent | `modules/extraction/document_routing.py` — `resolve_routing` (~L228–L246); tests: `tests/test_document_routing.py` | `m02-routing-default` |
 | Extraction / routing model names hardcoded | `core/extraction_contract.py` — `ROUTING_MODEL`, `EXTRACTION_MODEL` (and related thinking-budget constants if present) | `m02-model-config` |
-| Cache / stage telemetry / config outside hardcoded constants | Called out in `AGENTS.md` Milestone 2 and historical ExecPlan; verify current Gemini path under `modules/extraction/` + `core/application/` before scoping | `m02-cache-telemetry` (split if large) |
+| Cache / stage telemetry / config outside hardcoded constants | Called out in program/architecture roadmaps (M02) and historical ExecPlan; verify current Gemini path under `modules/extraction/` + `core/application/` before scoping | `m02-cache-telemetry` (split if large) |
 | Design SQL naming vs shipped DI tables | `docs/database/coi_platform_core_31_tables.sql`, `docs/database/README.md`, architecture/program roadmaps, this record §4 | `docs-sql-annotation` |
 | M04 thinner than Phase 2 (page-count shadow only) | `docs/execplans/insurance_document_intelligence_m04_document_core_shadow.md`; flags `DOCUMENT_CORE_*` | future M08+ / enriched-path packets |
 | Gold labeler / golden `_meta.document_type` contracts | `tools/gold_labeler/`, `tools/gold_labeler/README.md`, labeling notes in `docs/DEVELOPMENT.md` / `docs/EXTRACTION.md` | only if taxonomy or golden shape changes |
