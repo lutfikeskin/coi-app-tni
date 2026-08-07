@@ -1,6 +1,6 @@
 # Insurance Document Intelligence — M07m Form-Number Shadow
 
-This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: IMPLEMENTED (Reviewer ready; merging under standing approval).** Authority effect: `shadow` (telemetry-only). Gemini remains the sole authoritative extraction baseline. No persistence; no new-runtime authority.
+This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: MERGED to `new-extraction-pipeline`.** Authority effect: `shadow` (telemetry-only). Gemini remains the sole authoritative extraction baseline. No persistence; no new-runtime authority.
 
 ## Purpose / Big Picture
 
@@ -38,7 +38,8 @@ Add the next M07 scalar after naic_number (M07k/M07l): deterministic in-memory `
 
 ## Outcomes & Retrospective
 
-(To be filled after Tester/Reviewer.)
+- Tester pass + Reviewer ready on `wfr_ba2b82b4`.
+- FF-merged under standing approval. Next: M07n persistence.
 
 ## Rollback
 
