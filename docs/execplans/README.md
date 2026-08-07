@@ -31,6 +31,7 @@ Living execution plans follow [`.agent/PLANS.md`](../../.agent/PLANS.md). Keep e
 | [`insurance_document_intelligence_m07g_carrier_name_shadow.md`](insurance_document_intelligence_m07g_carrier_name_shadow.md) | In-memory `policy.carrier_name` shadow telemetry (merged to NEP). |
 | [`insurance_document_intelligence_m07h_carrier_name_persistence.md`](insurance_document_intelligence_m07h_carrier_name_persistence.md) | Persist carrier-name candidates/evidence at save time (merged to NEP). |
 | [`insurance_document_intelligence_m07i_underwriter_name_shadow.md`](insurance_document_intelligence_m07i_underwriter_name_shadow.md) | In-memory `policy.underwriter_name` shadow telemetry (merged to NEP `6557d8e`). |
+| [`insurance_document_intelligence_m07j_underwriter_name_persistence.md`](insurance_document_intelligence_m07j_underwriter_name_persistence.md) | Persist underwriter-name candidates/evidence at save time (approved for implementation). |
 | [`insurance_document_intelligence_m01_evaluation_baseline.md`](insurance_document_intelligence_m01_evaluation_baseline.md) | M01 evaluation corpus / holdouts / live baselines (PROPOSED; promotion measurement gate). |
 | [`extraction_enterprise_hardening.md`](extraction_enterprise_hardening.md) | Strengthen extraction provenance, review, evaluation, and product extension boundaries. |
 | [`htmx_jinja_migration.md`](htmx_jinja_migration.md) | Migrate workflows from Streamlit to FastAPI/Jinja/HTMX one production-safe cutover at a time. |
