@@ -1,6 +1,6 @@
 # Task Packet — M07g Carrier-Name Shadow
 
-Status: **APPROVED — implementation authorized (2026-08-07).** Cut `extract/07g-carrier-name-shadow` from `extract/07f-insured-name-persistence` tip `a4d9aa0` (not bare NEP).
+Status: **APPROVED — implementation authorized (2026-08-07); Worker implementing on `extract/07g-carrier-name-shadow`.** Cut from `extract/07f-insured-name-persistence` tip `a4d9aa0` (not bare NEP).
 
 ## Task identity
 

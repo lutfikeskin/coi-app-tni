@@ -405,7 +405,7 @@ def test_extraction_service_disabled_never_calls_field_shadows(monkeypatch):
     assert date_calls == []
 
 
-def test_extraction_service_shadows_all_four_once_and_preserves_baseline_tuple(
+def test_extraction_service_shadows_all_five_once_and_preserves_baseline_tuple(
     monkeypatch,
 ):
     import core.extraction_service as extraction_service
@@ -417,6 +417,7 @@ def test_extraction_service_shadows_all_four_once_and_preserves_baseline_tuple(
                 "effective_date": "2024-01-15",
                 "expiration_date": "2025-01-15",
                 "insured_name": "John Smith",
+                "carrier_name": "Progressive",
             }
         },
         {"usage": 1},
@@ -428,6 +429,7 @@ def test_extraction_service_shadows_all_four_once_and_preserves_baseline_tuple(
         "effective": 0,
         "expiration": 0,
         "insured": 0,
+        "carrier": 0,
     }
     monkeypatch.setattr(
         extraction_service,
@@ -450,6 +452,9 @@ def test_extraction_service_shadows_all_four_once_and_preserves_baseline_tuple(
         insured_name_shadow_runner=lambda *_a, **_k: calls.__setitem__(
             "insured", calls["insured"] + 1
         ),
+        carrier_name_shadow_runner=lambda *_a, **_k: calls.__setitem__(
+            "carrier", calls["carrier"] + 1
+        ),
     )
     assert service.process_pdf(b"document", "key") is result
     assert calls == {
@@ -458,6 +463,7 @@ def test_extraction_service_shadows_all_four_once_and_preserves_baseline_tuple(
         "effective": 1,
         "expiration": 1,
         "insured": 1,
+        "carrier": 1,
     }
 
 
@@ -469,7 +475,7 @@ def test_field_shadow_failures_are_independent_and_baseline_preserved(monkeypatc
         extraction_service, "process_pdf", lambda *_a, **_k: success_result
     )
 
-    survivor_calls = {"policy": 0, "expiration": 0, "insured": 0}
+    survivor_calls = {"policy": 0, "expiration": 0, "insured": 0, "carrier": 0}
     effective_fails = ExtractionService(
         object(),
         candidate_generation_mode="shadow",
@@ -485,12 +491,15 @@ def test_field_shadow_failures_are_independent_and_baseline_preserved(monkeypatc
         insured_name_shadow_runner=lambda *_a, **_k: survivor_calls.__setitem__(
             "insured", survivor_calls["insured"] + 1
         ),
+        carrier_name_shadow_runner=lambda *_a, **_k: survivor_calls.__setitem__(
+            "carrier", survivor_calls["carrier"] + 1
+        ),
     )
     # effective_date raising must not alter baseline nor block the other shadows.
     assert effective_fails.process_pdf(b"document", "key") is success_result
-    assert survivor_calls == {"policy": 1, "expiration": 1, "insured": 1}
+    assert survivor_calls == {"policy": 1, "expiration": 1, "insured": 1, "carrier": 1}
 
-    other_calls = {"effective": 0, "expiration": 0, "insured": 0}
+    other_calls = {"effective": 0, "expiration": 0, "insured": 0, "carrier": 0}
     policy_fails = ExtractionService(
         object(),
         candidate_generation_mode="shadow",
@@ -506,9 +515,12 @@ def test_field_shadow_failures_are_independent_and_baseline_preserved(monkeypatc
         insured_name_shadow_runner=lambda *_a, **_k: other_calls.__setitem__(
             "insured", other_calls["insured"] + 1
         ),
+        carrier_name_shadow_runner=lambda *_a, **_k: other_calls.__setitem__(
+            "carrier", other_calls["carrier"] + 1
+        ),
     )
     assert policy_fails.process_pdf(b"document", "key") is success_result
-    assert other_calls == {"effective": 1, "expiration": 1, "insured": 1}
+    assert other_calls == {"effective": 1, "expiration": 1, "insured": 1, "carrier": 1}
 
     error_result = (None, {"usage": 1}, "baseline failed")
     monkeypatch.setattr(extraction_service, "process_pdf", lambda *_a, **_k: error_result)
@@ -521,6 +533,7 @@ def test_field_shadow_failures_are_independent_and_baseline_preserved(monkeypatc
             "expiration shadowed"
         ),
         insured_name_shadow_runner=lambda *_a, **_k: pytest.fail("insured shadowed"),
+        carrier_name_shadow_runner=lambda *_a, **_k: pytest.fail("carrier shadowed"),
     )
     assert no_shadow.process_pdf(b"document", "key") is error_result
 
