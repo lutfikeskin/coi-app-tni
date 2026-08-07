@@ -1,6 +1,6 @@
 # Insurance Document Intelligence — M07j Underwriter-Name Persistence
 
-This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: IMPLEMENTED (Reviewer ready; awaiting merge).** Authority effect: `shadow` (persistence observation only). Gemini remains the sole authoritative extraction baseline. No new-runtime authority.
+This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: MERGED to `new-extraction-pipeline`.** Authority effect: `shadow` (persistence observation only). Gemini remains the sole authoritative extraction baseline. No new-runtime authority.
 
 ## Purpose / Big Picture
 
@@ -15,7 +15,7 @@ Complete the M07i scalar through the persistence leg: at save time, when documen
 - [x] (2026-08-07) Independent Tester (`wfr_9ccdd747` Verify) — assessment pass
 - [x] (2026-08-07) Independent Reviewer (`wfr_9ccdd747` Review) — verdict `ready`
 - [x] (2026-08-07) Commit allowlisted M07j implementation on milestone branch (`c44ecd8`)
-- [ ] Merge to `new-extraction-pipeline` (human decision)
+- [x] (2026-08-08) FF merge to `new-extraction-pipeline` (`c44ecd8` / `5b31edc`); milestone branch deleted
 
 ## Approval record
 
@@ -51,7 +51,8 @@ Complete the M07i scalar through the persistence leg: at save time, when documen
 
 ## Outcomes & Retrospective
 
-(To be filled after Tester/Reviewer.)
+- Tester pass + Reviewer `ready` on `wfr_9ccdd747`; implementation `c44ecd8`.
+- FF-merged to NEP 2026-08-08. Six-field candidate persistence live under existing flags; next slice NAIC in-memory shadow.
 
 ## Validation and Acceptance
 
