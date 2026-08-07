@@ -1,6 +1,6 @@
 # Insurance Document Intelligence — M07R-A Cardinality VIN/form Resolution
 
-This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: REVIEWED — ready for NEP PR merge.** Authority effect: `none` (shadow telemetry vocabulary only). Gemini remains the sole authoritative extraction baseline. No new-runtime authority.
+This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: MERGED to `new-extraction-pipeline` via PR #19.** Authority effect: `none` (shadow telemetry vocabulary only). Gemini remains the sole authoritative extraction baseline. No new-runtime authority.
 
 ## Purpose / Big Picture
 
@@ -14,7 +14,7 @@ Remediate false multi-value conflicts for `vehicles[].vin` and `endorsement.endo
 - [x] (2026-08-08) FieldCardinality + VIN/form resolver + shadow status (Worker)
 - [x] (2026-08-08) Focused tests + docs (Worker)
 - [x] (2026-08-08) Independent Tester pass (`wfr_6241a6fc` / M07R-A-tester-001); Reviewer `ready` (M07R-A-reviewer-001)
-- [ ] Human merge to NEP via GitHub PR
+- [x] (2026-08-08) Human merge to NEP via GitHub PR #19 (`b88b33d`)
 
 ## Approval record
 

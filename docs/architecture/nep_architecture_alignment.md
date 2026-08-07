@@ -19,7 +19,7 @@ This map aligns **what shipped on `new-extraction-pipeline` (NEP)** with the **o
 | Phase 2 document core + selective OCR | **Partial** | M03 schema; M04 page-count shadow; M06b geometry-only save-time pages/regions. Full text-at-rest pages, text-poor detection, selective OCR → **M08+** (`ocr_fallback`) |
 | Intake-time document identity (diagrams) | **Path B (KEEP)** | Save-time identity ADR; durable DI rows at canonical save |
 | Phase 3 candidates / evidence / scalars | **In progress** | **M07 scalars complete** on NEP (shadow+persist): policy_number, effective/expiration dates, insured_name, carrier_name, underwriter_name, naic_number, endorsement_form_number, vehicles[].vin. Next Phase-3-adjacent: M01 evaluation / M08 planner.
-| Planner / fast vs enriched / quality gate | **In progress** | **M08a** merged (shared parse + in-memory `ExtractionPlan` shadow via `EXTRACTION_PLAN_MODE`). Remaining: M08b–h (selection, resolution writes, quality gate, OCR, bake-off, cross-field). |
+| Planner / fast vs enriched / quality gate | **In progress** | **M08a** merged (shared parse + plan shadow). **M07R-A** merged (VIN/form collection cardinality; PR #19). Stabilization gate continues (M07R-B+). M08b planner deferred until M07R P1s land. |
 | Review evidence UI | **Not started** | **M09** |
 | Forms / tables / carrier specialization | **Not started** | **M10** |
 | Controlled promotion | **Not started** | **M11** only |
@@ -36,16 +36,16 @@ This map aligns **what shipped on `new-extraction-pipeline` (NEP)** with the **o
 ## Recommended next sequence (post Phase-1 cleanup)
 
 ```text
-1. M07 scalars **complete**; M08a foundation **merged** — next: M08b / M01
-2. M08b — plan-driven field registry / selective extractor invocation
-3. M01  — evaluation corpus / holdouts / live baseline protocol (parallel OK)
-4. M08c–h — save-time shared index, resolution columns, quality gate, OCR, bake-off, cross-field
-5. M09  — review evidence UI
-6. M10  — forms/tables specialization
-7. M11  — controlled promotion only
+1. M07 scalars **complete**; M08a foundation **merged**; M07R-A **merged** — next: M07R-B+
+2. M07R-B — immutable representation history (stop destructive rewrite; component-run page uniqueness)
+3. M07R-C/D/E/F — entity identity, selected_candidate FK, component telemetry, save-time/job one-parse
+4. M01-a — evaluation protocol (parallel; required before threshold freeze)
+5. M08b+ — planner/selection/QG/OCR/bake-off only after M07R P1 gate
+6. M09  — review evidence UI
+7. M10–M11 — schedules / controlled promotion
 ```
 
-M07d–M07p merged to NEP (through 2026-08-08); **M07 scalar sequence complete**. **M08a** merged (shared parse + `EXTRACTION_PLAN_MODE` shadow). Next: M08b / M01.
+M07d–M07p complete. **M08a** merged. **M07R-A** merged (PR #19) — VIN/form multi-value is collection success, not conflict. Next: M07R-B (immutable reps), not M08b.
 
 Separate track (does not block DI sequencing): **REV-004** NEP tip e2e chromium failures — remediate or waive under Integration, not inside DI field packets.
 
