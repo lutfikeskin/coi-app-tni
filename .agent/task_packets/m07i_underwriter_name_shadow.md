@@ -12,13 +12,13 @@ Status: **APPROVED — implementation authorized (2026-08-07).** Cut `extract/07
 - Milestone branch: `extract/07i-underwriter-name-shadow` (create from `new-extraction-pipeline` @ `f74f454`)
 - Authority effect: `shadow` (telemetry-only; baseline output byte-identical)
 - Checklist coverage required: schema | security | cost/latency | docs/ExecPlan | authority/flags | rollback | merge evidence
-- **Status: PENDING APPROVAL — implementation is NOT authorized by this planner output.**
+- **Status: APPROVED — implementation authorized (2026-08-07).**
 
 ## Approval gate
 
 - **Approved by:** user (chat: "Approve")
 - **Approved at:** 2026-08-07
-- **Approval evidence:** plan workflow `wfr_89cbe53a`; explicit Approve in parent thread
+- **Approval evidence:** plan workflow `wfr_89cbe53a`; explicit Approve in parent thread; ExecPlan approval record
 - **Implementation authorized:** **yes** — `extract/07i-underwriter-name-shadow` from NEP tip only; no persistence (M07j), no authority promotion
 
 ## Required reading
@@ -469,4 +469,4 @@ Stop and report when:
 
 ---
 
-**APPROVAL GATE (mandatory):** This packet is plan-only. Parent must present it for explicit user choice (`Approve packet` / `Request changes` / `Block`) and record approval before any Worker spawn. Implementation is **not** authorized by this planner output.
+**APPROVAL GATE:** Explicit user approval recorded 2026-08-07 (`Approve`); implementation authorized for Worker on `extract/07i-underwriter-name-shadow` only.

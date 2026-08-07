@@ -22,6 +22,10 @@ from core.application.carrier_name_shadow import (
     CarrierNameShadowOutcome,
     observe_carrier_name_shadow,
 )
+from core.application.underwriter_name_shadow import (
+    UnderwriterNameShadowOutcome,
+    observe_underwriter_name_shadow,
+)
 from core.application.policy_number_shadow import (
     PolicyNumberShadowOutcome,
     observe_policy_number_shadow,
@@ -53,6 +57,9 @@ class ExtractionService:
         carrier_name_shadow_runner: Callable[
             ..., CarrierNameShadowOutcome
         ] = observe_carrier_name_shadow,
+        underwriter_name_shadow_runner: Callable[
+            ..., UnderwriterNameShadowOutcome
+        ] = observe_underwriter_name_shadow,
     ):
         self.session = session
         self.document_core_mode = document_core_mode
@@ -64,6 +71,7 @@ class ExtractionService:
         self._expiration_date_shadow_runner = expiration_date_shadow_runner
         self._insured_name_shadow_runner = insured_name_shadow_runner
         self._carrier_name_shadow_runner = carrier_name_shadow_runner
+        self._underwriter_name_shadow_runner = underwriter_name_shadow_runner
 
     def process_pdf(
         self,
@@ -131,6 +139,15 @@ class ExtractionService:
                 pass
             try:
                 self._carrier_name_shadow_runner(
+                    file_bytes,
+                    baseline_result[0],
+                    compare=self.shadow_field_comparison_mode == "shadow",
+                )
+            except Exception:
+                # Independent containment: one field shadow must not suppress the others.
+                pass
+            try:
+                self._underwriter_name_shadow_runner(
                     file_bytes,
                     baseline_result[0],
                     compare=self.shadow_field_comparison_mode == "shadow",
