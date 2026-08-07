@@ -178,6 +178,7 @@ class AppRuntime:
             document_core_mode=self.settings.document_core_mode,
             candidate_generation_mode=self.settings.candidate_generation_mode,
             shadow_field_comparison_mode=self.settings.shadow_field_comparison_mode,
+            extraction_plan_mode=self.settings.extraction_plan_mode,
         )
 
     def portfolio(

@@ -14,6 +14,10 @@ from core.application.expiration_date_shadow import (
     ExpirationDateShadowOutcome,
     observe_expiration_date_shadow,
 )
+from core.application.extraction_plan_shadow import (
+    ExtractionPlanShadowOutcome,
+    observe_extraction_plan_shadow,
+)
 from core.application.insured_name_shadow import (
     InsuredNameShadowOutcome,
     observe_insured_name_shadow,
@@ -42,6 +46,7 @@ from core.application.policy_number_shadow import (
     PolicyNumberShadowOutcome,
     observe_policy_number_shadow,
 )
+from core.application.shared_document_representation import make_shared_process
 from modules.extraction.pipeline import process_pdf
 
 
@@ -53,7 +58,8 @@ class ExtractionService:
         document_core_mode: str = "disabled",
         candidate_generation_mode: str = "disabled",
         shadow_field_comparison_mode: str = "disabled",
-        shadow_runner: Callable[[bytes], DocumentCoreShadowOutcome] = observe_document_core_shadow,
+        extraction_plan_mode: str = "disabled",
+        shadow_runner: Callable[..., DocumentCoreShadowOutcome] = observe_document_core_shadow,
         policy_number_shadow_runner: Callable[
             ..., PolicyNumberShadowOutcome
         ] = observe_policy_number_shadow,
@@ -79,11 +85,15 @@ class ExtractionService:
             ..., FormNumberShadowOutcome
         ] = observe_form_number_shadow,
         vin_shadow_runner: Callable[..., VinShadowOutcome] = observe_vin_shadow,
+        extraction_plan_shadow_runner: Callable[
+            ..., ExtractionPlanShadowOutcome
+        ] = observe_extraction_plan_shadow,
     ):
         self.session = session
         self.document_core_mode = document_core_mode
         self.candidate_generation_mode = candidate_generation_mode
         self.shadow_field_comparison_mode = shadow_field_comparison_mode
+        self.extraction_plan_mode = extraction_plan_mode
         self._shadow_runner = shadow_runner
         self._policy_number_shadow_runner = policy_number_shadow_runner
         self._effective_date_shadow_runner = effective_date_shadow_runner
@@ -94,6 +104,7 @@ class ExtractionService:
         self._naic_number_shadow_runner = naic_number_shadow_runner
         self._form_number_shadow_runner = form_number_shadow_runner
         self._vin_shadow_runner = vin_shadow_runner
+        self._extraction_plan_shadow_runner = extraction_plan_shadow_runner
 
     def process_pdf(
         self,
@@ -113,21 +124,41 @@ class ExtractionService:
             correlation_id=correlation_id,
             session=self.session,
         )
-        if self.document_core_mode == "shadow" and _baseline_succeeded(baseline_result):
+        if not _baseline_succeeded(baseline_result):
+            return baseline_result
+
+        run_document_core = self.document_core_mode == "shadow"
+        run_candidate_generation = self.candidate_generation_mode == "shadow"
+        run_extraction_plan = self.extraction_plan_mode == "shadow"
+        shared_process = None
+        if run_document_core or run_candidate_generation:
+            shared_process = make_shared_process()
+
+        if run_extraction_plan:
             try:
-                self._shadow_runner(file_bytes)
+                self._extraction_plan_shadow_runner(
+                    candidate_generation_mode=self.candidate_generation_mode,
+                )
+            except Exception:
+                # Contained independently of document-core / field shadows.
+                pass
+
+        if run_document_core:
+            try:
+                self._shadow_runner(file_bytes, process=shared_process)
             except Exception:
                 # The production runner contains its own failures. This additional
                 # boundary preserves the baseline tuple for any injected runner too.
                 pass
-        if self.candidate_generation_mode == "shadow" and _baseline_succeeded(
-            baseline_result
-        ):
+
+        if run_candidate_generation:
+            compare = self.shadow_field_comparison_mode == "shadow"
             try:
                 self._policy_number_shadow_runner(
                     file_bytes,
                     baseline_result[0],
-                    compare=self.shadow_field_comparison_mode == "shadow",
+                    compare=compare,
+                    process=shared_process,
                 )
             except Exception:
                 # Contained identically to the document-core shadow boundary above.
@@ -136,7 +167,8 @@ class ExtractionService:
                 self._effective_date_shadow_runner(
                     file_bytes,
                     baseline_result[0],
-                    compare=self.shadow_field_comparison_mode == "shadow",
+                    compare=compare,
+                    process=shared_process,
                 )
             except Exception:
                 # Independent containment: one field shadow must not suppress the others.
@@ -145,7 +177,8 @@ class ExtractionService:
                 self._expiration_date_shadow_runner(
                     file_bytes,
                     baseline_result[0],
-                    compare=self.shadow_field_comparison_mode == "shadow",
+                    compare=compare,
+                    process=shared_process,
                 )
             except Exception:
                 # Independent containment: one field shadow must not suppress the others.
@@ -154,7 +187,8 @@ class ExtractionService:
                 self._insured_name_shadow_runner(
                     file_bytes,
                     baseline_result[0],
-                    compare=self.shadow_field_comparison_mode == "shadow",
+                    compare=compare,
+                    process=shared_process,
                 )
             except Exception:
                 # Independent containment: one field shadow must not suppress the others.
@@ -163,7 +197,8 @@ class ExtractionService:
                 self._carrier_name_shadow_runner(
                     file_bytes,
                     baseline_result[0],
-                    compare=self.shadow_field_comparison_mode == "shadow",
+                    compare=compare,
+                    process=shared_process,
                 )
             except Exception:
                 # Independent containment: one field shadow must not suppress the others.
@@ -172,7 +207,8 @@ class ExtractionService:
                 self._underwriter_name_shadow_runner(
                     file_bytes,
                     baseline_result[0],
-                    compare=self.shadow_field_comparison_mode == "shadow",
+                    compare=compare,
+                    process=shared_process,
                 )
             except Exception:
                 # Independent containment: one field shadow must not suppress the others.
@@ -181,7 +217,8 @@ class ExtractionService:
                 self._naic_number_shadow_runner(
                     file_bytes,
                     baseline_result[0],
-                    compare=self.shadow_field_comparison_mode == "shadow",
+                    compare=compare,
+                    process=shared_process,
                 )
             except Exception:
                 # Independent containment: one field shadow must not suppress the others.
@@ -190,7 +227,8 @@ class ExtractionService:
                 self._form_number_shadow_runner(
                     file_bytes,
                     baseline_result[0],
-                    compare=self.shadow_field_comparison_mode == "shadow",
+                    compare=compare,
+                    process=shared_process,
                 )
             except Exception:
                 # Independent containment: one field shadow must not suppress the others.
@@ -199,7 +237,8 @@ class ExtractionService:
                 self._vin_shadow_runner(
                     file_bytes,
                     baseline_result[0],
-                    compare=self.shadow_field_comparison_mode == "shadow",
+                    compare=compare,
+                    process=shared_process,
                 )
             except Exception:
                 # Independent containment: one field shadow must not suppress the others.

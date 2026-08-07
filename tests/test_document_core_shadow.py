@@ -211,7 +211,7 @@ def test_extraction_service_disabled_preserves_baseline_call_and_tuple(monkeypat
     monkeypatch.setattr(extraction_service, "process_pdf", baseline)
     service = ExtractionService(
         object(),
-        shadow_runner=lambda content: shadow_calls.append(content),
+        shadow_runner=lambda content, **_kwargs: shadow_calls.append(content),
     )
 
     assert service.process_pdf(b"document", "key", force_refresh=True) is result
@@ -232,7 +232,9 @@ def test_extraction_service_shadows_once_after_success_and_never_changes_result(
     service = ExtractionService(
         object(),
         document_core_mode="shadow",
-        shadow_runner=lambda _content: calls.__setitem__("shadow", calls["shadow"] + 1),
+        shadow_runner=lambda _content, **_kwargs: calls.__setitem__(
+            "shadow", calls["shadow"] + 1
+        ),
     )
 
     assert service.process_pdf(b"document", "key") is result
@@ -245,7 +247,9 @@ def test_extraction_service_does_not_shadow_baseline_error_or_shadow_failure(mon
     error_result = (None, {"usage": 1}, "baseline failed")
     monkeypatch.setattr(extraction_service, "process_pdf", lambda *_args, **_kwargs: error_result)
     no_shadow = ExtractionService(
-        object(), document_core_mode="shadow", shadow_runner=lambda _content: pytest.fail("shadowed")
+        object(),
+        document_core_mode="shadow",
+        shadow_runner=lambda _content, **_kwargs: pytest.fail("shadowed"),
     )
     assert no_shadow.process_pdf(b"document", "key") is error_result
 
@@ -254,7 +258,9 @@ def test_extraction_service_does_not_shadow_baseline_error_or_shadow_failure(mon
     failed_shadow = ExtractionService(
         object(),
         document_core_mode="shadow",
-        shadow_runner=lambda _content: (_ for _ in ()).throw(RuntimeError("shadow failed")),
+        shadow_runner=lambda _content, **_kwargs: (_ for _ in ()).throw(
+            RuntimeError("shadow failed")
+        ),
     )
     assert failed_shadow.process_pdf(b"document", "key") is success_result
 

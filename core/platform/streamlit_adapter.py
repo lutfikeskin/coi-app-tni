@@ -14,6 +14,7 @@ from core.platform.config import (
     resolve_candidate_persistence_mode,
     resolve_document_core_mode,
     resolve_document_core_persistence_mode,
+    resolve_extraction_plan_mode,
     resolve_shadow_field_comparison_mode,
 )
 
@@ -111,6 +112,15 @@ def runtime_settings_from_streamlit(st_module: Any) -> RuntimeSettings:
             )
         }
     )
+    extraction_plan_mode = resolve_extraction_plan_mode(
+        {
+            "EXTRACTION_PLAN_MODE": _streamlit_secret(
+                st_module,
+                "EXTRACTION_PLAN_MODE",
+                os.getenv("EXTRACTION_PLAN_MODE", ""),
+            )
+        }
+    )
     return RuntimeSettings(
         gemini_api_key=gemini_key,
         gmail_token_encryption_key=gmail_token_key,
@@ -127,4 +137,5 @@ def runtime_settings_from_streamlit(st_module: Any) -> RuntimeSettings:
         shadow_field_comparison_mode=shadow_field_comparison_mode,
         document_core_persistence_mode=document_core_persistence_mode,
         candidate_persistence_mode=candidate_persistence_mode,
+        extraction_plan_mode=extraction_plan_mode,
     )

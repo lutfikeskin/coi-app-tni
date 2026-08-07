@@ -17,11 +17,19 @@ validate → local cache → Gemini upload/context → routing/classification
 
 Routing/extraction model selection and cache fingerprinting are owned by `core/extraction_contract.py`; do not duplicate that logic elsewhere.
 
+## Extraction plan shadow observation (M08a)
+
+`EXTRACTION_PLAN_MODE` defaults to `disabled` and accepts only `disabled` or `shadow`. It is configured from the process environment or approved Streamlit secrets (never browser session state). It is independent of `CANDIDATE_GENERATION_MODE`: the plan observation does not select or skip field extractors in M08a.
+
+When mode is `shadow` and the Gemini baseline returns a no-error tuple, `ExtractionService` builds one in-memory `ExtractionPlan` listing the nine registered deterministic extractor ids when `CANDIDATE_GENERATION_MODE=shadow` (otherwise an empty `extractor_ids` tuple), emits exactly one allowlisted `extraction_plan_shadow_observed` event (mode, extractor id count/ids, candidate-generation mode echo, zero provider/retry/cost), and never persists a plan, writes resolution columns, or changes the baseline tuple. Plan observation failures are contained.
+
+**Shared document-core parse:** when `DOCUMENT_CORE_MODE=shadow` and/or `CANDIDATE_GENERATION_MODE=shadow` in the same `process_pdf`, runners receive a request-scoped shared `process=` callable so the underlying document-core processor runs at most once per source SHA-256 for that request. Plan observe itself does not require a parse.
+
 ## Document-core shadow observation
 
 `DOCUMENT_CORE_MODE` defaults to `disabled`. In that mode `ExtractionService` calls only the existing Gemini baseline and emits no document-core telemetry. The only other accepted value is `shadow`, configured from the process environment or approved Streamlit secret; it is not a browser/session-state or user-facing control.
 
-In `shadow` mode, `ExtractionService` first receives exactly one unchanged Gemini baseline result. Only a no-error baseline result triggers one in-memory local `process_document_core` observation. That observation cannot call a provider or OCR, retry, persist, open a transaction, alter the returned `(data, usage_metadata, error_message)` tuple, create a canonical save, or expose its representation to callers.
+In `shadow` mode, `ExtractionService` first receives exactly one unchanged Gemini baseline result. Only a no-error baseline result triggers one in-memory local `process_document_core` observation (via the shared `process=` cache when other DI shadows run in the same request). That observation cannot call a provider or OCR, retry, persist, open a transaction, alter the returned `(data, usage_metadata, error_message)` tuple, create a canonical save, or expose its representation to callers.
 
 The observation compares only the existing baseline-native PDF page count with the document-core page count. Field comparison is explicitly unavailable. It emits one best-effort `core.telemetry.log_event` record with a fixed aggregate allowlist: mode, status, timing, page-count comparison, processor identity/configuration fingerprint, zero provider calls, zero retries, and zero estimated cost. A processing failure emits only `document_core_processing_failed`, mode, status, and timing. It never emits document bytes/text, source hashes, filenames, geometry, IDs, policy data, provider payloads, correlation IDs, or exception details. Gemini remains the sole authoritative extraction baseline and rollback path.
 
@@ -45,7 +53,7 @@ When `CANDIDATE_GENERATION_MODE=shadow` and the Gemini baseline returns a no-err
 * `endorsement.endorsement_form_number` (M07m) — 1–6 identifier-token span after `form` / `form #` / `form no` / `form number` (+ compacted forms); uppercase + whitespace collapse; bare unlabeled form IDs and `compliance.doc_endorsements[].form_id` are out of scope; event `form_number_shadow_observed`
 * `vehicles[].vin` (M07o) — single adjacent token after `vin` / `v.i.n.` / `vehicle identification` / `vehicle identification number` (+ compacted `vin` / `vin#` / `v.i.n.`); accept exact `[A-HJ-NPR-Z0-9]{17}` only (no check digit); bare unlabeled VINs and coverage `vehicle_vin` linkage are out of scope; baseline comparison uses the first non-empty `vehicles[i].vin`; event `vin_shadow_observed`
 
-Each observation re-parses via local `process_document_core`, cannot persist, open a transaction, call a provider, alter the returned baseline tuple, or become canonical. Competing candidates are retained through resolution; evidence refs are geometry-only (`page=<n>;word=<reading_order>`).
+Each observation uses local `process_document_core` (shared once per `process_pdf` when multiple DI shadows run; see M08a above), cannot persist, open a transaction, call a provider, alter the returned baseline tuple, or become canonical. Competing candidates are retained through resolution; evidence refs are geometry-only (`page=<n>;word=<reading_order>`).
 
 `SHADOW_FIELD_COMPARISON_MODE=shadow` is effective only while candidate generation is shadowed. It records allowlisted comparison codes (`match_exact`, `match_normalized`, `mismatch`, `baseline_missing`, `candidate_missing`, `both_missing`) for each field. When comparison is disabled, telemetry reports `field_comparison: "disabled"` and does not inspect baseline field values.
 

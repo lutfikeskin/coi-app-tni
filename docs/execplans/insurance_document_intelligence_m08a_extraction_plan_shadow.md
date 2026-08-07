@@ -1,6 +1,6 @@
 # Insurance Document Intelligence — M08a Extraction Plan Shadow
 
-This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: APPROVED_FOR_IMPLEMENTATION.** Authority effect: `shadow` (in-memory plan + shared parse observation only). Gemini remains the sole authoritative extraction baseline. No new-runtime authority.
+This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: IMPLEMENTED** (awaiting Tester + Reviewer). Authority effect: `shadow` (in-memory plan + shared parse observation only). Gemini remains the sole authoritative extraction baseline. No new-runtime authority.
 
 ## Purpose / Big Picture
 
@@ -10,9 +10,10 @@ First M08 foundation slice: after a successful Gemini baseline, when `EXTRACTION
 
 - [x] (2026-08-08) Explorer + Migration Planner (`wfr_e23ae6d7`) produced packet `.agent/task_packets/m08a_extraction_plan_shadow.md`
 - [x] (2026-08-08) Explicit user approval recorded below
-- [ ] Branch `extract/08a-extraction-plan-shadow` from `new-extraction-pipeline` @ `f1f1f55` (or FF including approval commit)
-- [ ] Shared process + plan shadow + flag wiring (Worker)
-- [ ] Focused tests + docs
+- [x] (2026-08-08) Branch `extract/08a-extraction-plan-shadow` from `new-extraction-pipeline` (includes `f1f1f55` + approval commit `32a9cc4`)
+- [x] (2026-08-08) Shared process + plan shadow + flag wiring (Worker)
+- [x] (2026-08-08) Focused tests + docs
+- [x] (2026-08-08) Implementation commit `ce774f1` (closes Reviewer REV-001 uncommitted-work finding)
 - [ ] Independent Tester + Reviewer
 - [ ] Human merge to NEP (not Worker)
 
@@ -37,6 +38,11 @@ First M08 foundation slice: after a successful Gemini baseline, when `EXTRACTION
 - **D-M08A-6 — QualityOutcome vocabulary stays M02 `accept|review|escalate`; historical `shadow_accept` names deferred.**
 - **D-M08A-7 — M01 may proceed in parallel; M08a shadow foundation does not wait on evaluation corpus (D-M01-1).**
 - **D-M08A-8 — Resolution-column writes explicitly deferred to M08d.**
+
+## Surprises & Discoveries
+
+- Existing field-shadow service tests that asserted exact kwargs `{"compare": True}` required a minimal assertion update to also accept injected `process=` (four files). Document-core injected lambdas needed `**kwargs` for the same reason.
+- Packet allowed wiring is `AppRuntime.extraction()` only; `ExtractionJobExecutor` still defaults `extraction_plan_mode` to disabled unless a follow-on passes the flag (same selective-kwargs pattern used for candidate generation). Recorded as follow-on risk, not expanded in M08a.
 
 ## Validation
 

@@ -563,7 +563,8 @@ def test_extraction_service_passes_comparison_mode_to_insured_runner(monkeypatch
     assert service.process_pdf(b"document", "key") is result
     assert len(seen) == 1
     assert seen[0][0] == (b"document", result[0])
-    assert seen[0][1] == {"compare": True}
+    assert seen[0][1]["compare"] is True
+    assert callable(seen[0][1]["process"])
 
 
 def test_configuration_fingerprint_is_stable_sha256():
