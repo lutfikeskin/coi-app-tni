@@ -18,6 +18,7 @@ from core.document_intelligence_contracts import (
     FieldCandidate,
     FieldResolution,
 )
+from core.field_cardinality import resolve_distinct_normalized
 
 
 FORM_NUMBER_FIELD = "endorsement.endorsement_form_number"
@@ -108,7 +109,11 @@ def validate_form_number_candidate(candidate: FieldCandidate) -> CandidateValida
 def resolve_form_number_candidates(
     validations: tuple[CandidateValidation, ...],
 ) -> FieldResolution:
-    """Dedupe valid candidates by normalize_form_number; preserve conflicts."""
+    """Dedupe valid candidates by normalize_form_number; COLLECTION semantics.
+
+    Multiple distinct valid form numbers resolve as ``resolution.multiple_expected``
+    (collection success), not ``conflicting_candidates``.
+    """
 
     valid = tuple(item for item in validations if item.valid)
     if not valid:
@@ -128,23 +133,7 @@ def resolve_form_number_candidates(
             continue
         by_normalized.setdefault(key, item.candidate)
 
-    if not by_normalized:
-        return FieldResolution(
-            field_name=FORM_NUMBER_FIELD,
-            selected=None,
-            reason_code="no_valid_candidates",
-        )
-    if len(by_normalized) == 1:
-        return FieldResolution(
-            field_name=FORM_NUMBER_FIELD,
-            selected=next(iter(by_normalized.values())),
-            reason_code="single_normalized_value",
-        )
-    return FieldResolution(
-        field_name=FORM_NUMBER_FIELD,
-        selected=None,
-        reason_code="conflicting_candidates",
-    )
+    return resolve_distinct_normalized(FORM_NUMBER_FIELD, by_normalized)
 
 
 def _extract_from_page(page: DocumentPage) -> list[FieldCandidate]:

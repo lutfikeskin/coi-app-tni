@@ -219,7 +219,7 @@ def test_serial_number_and_unit_labels_are_not_vin_labels():
     assert candidates == ()
 
 
-def test_conflicting_candidates_are_preserved():
+def test_multiple_distinct_vins_resolve_as_multiple_expected():
     representation = _representation_from_words(
         [
             ["VIN", _FIXTURE_VIN],
@@ -230,9 +230,27 @@ def test_conflicting_candidates_are_preserved():
     assert len(candidates) == 2
     validations = tuple(validate_vin_candidate(item) for item in candidates)
     resolution = resolve_vin_candidates(validations)
-    assert resolution.reason_code == "conflicting_candidates"
+    assert resolution.reason_code == "resolution.multiple_expected"
     assert resolution.selected is None
     assert sum(1 for item in validations if item.valid) == 2
+    assert shadow._resolution_status(resolution) == "multiple_expected"
+
+    emitted: list[tuple[str, dict]] = []
+    outcome = shadow.observe_vin_shadow(
+        b"safe-test-pdf",
+        {"vehicles": [{"vin": _FIXTURE_VIN}]},
+        compare=True,
+        process=lambda source: (
+            representation
+            if source.content == b"safe-test-pdf"
+            else (_ for _ in ()).throw(AssertionError("unexpected bytes"))
+        ),
+        emit=lambda name, **kwargs: emitted.append((name, kwargs)),
+    )
+    assert outcome.status == "success"
+    assert outcome.resolution_status == "multiple_expected"
+    assert outcome.resolution_reason_code == "resolution.multiple_expected"
+    assert emitted[0][1]["metadata"]["resolution_status"] == "multiple_expected"
 
 
 def test_duplicate_normalized_values_dedupe_to_single_resolution():
