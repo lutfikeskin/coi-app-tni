@@ -1,6 +1,6 @@
 # Insurance Document Intelligence — M07e Insured-Name Shadow
 
-This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: APPROVED_FOR_IMPLEMENTATION.** Authority effect: `shadow` (telemetry-only). Gemini remains the sole authoritative extraction baseline. No persistence; no new-runtime authority.
+This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: REVIEWING** (Tester pass; Reviewer REV-001 cleared by commit). Authority effect: `shadow` (telemetry-only). Gemini remains the sole authoritative extraction baseline. No persistence; no new-runtime authority.
 
 ## Purpose / Big Picture
 
@@ -10,11 +10,14 @@ Add the next M07 scalar after M07d: deterministic in-memory `policy.insured_name
 
 - [x] (2026-08-07) Explorer + Migration Planner (`wfr_cf97afdb`) produced packet `.agent/task_packets/m07e_insured_name_shadow.md`
 - [x] (2026-08-07) Explicit user approval recorded below
-- [ ] Branch `extract/07e-insured-name-shadow` from latest NEP
-- [ ] Extractor + shadow observer + extraction_service wiring
-- [ ] Focused + deterministic tests green
-- [ ] Docs / `.env.example` / README index
-- [ ] Independent Tester + Reviewer
+- [x] (2026-08-07) Branch `extract/07e-insured-name-shadow` from latest NEP (`563e894`)
+- [x] (2026-08-07) Extractor + shadow observer + extraction_service wiring
+- [x] (2026-08-07) Focused + deterministic tests green (1170 passed, 14 skipped)
+- [x] (2026-08-07) Docs / `.env.example` / README index
+- [x] (2026-08-07) Independent Tester (`wfr_103c34a2` Verify) — assessment pass; 28 focused + prior shadows + 1170/14 deterministic
+- [x] (2026-08-07) Reviewer (`wfr_103c34a2` Review) — `changes_required` for REV-001 uncommitted tree only (no code blockers)
+- [x] (2026-08-07) Commit allowlisted M07e implementation on milestone branch (clears REV-001)
+- [ ] Re-Reviewer on committed diff → merge decision
 - [ ] Merge to `new-extraction-pipeline`
 
 ## Approval record
@@ -35,16 +38,19 @@ Add the next M07 scalar after M07d: deterministic in-memory `policy.insured_name
 
 ## Decision Log
 
-Recorded in the task packet as D-M07E-* (to be copied here on Worker start after approval). Highlights expected at approval:
-
-- Field path `policy.insured_name`
-- No new flags; fourth shadow under `CANDIDATE_GENERATION_MODE`
-- No persistence / no `CANDIDATE_PERSISTENCE_SPECS` change (M07f)
-- Conservative multi-token stop heuristics; no `business_name` invention
+- **D-M07E-1 — M07e is `policy.insured_name` in-memory shadow only, mirroring M07c; save-time persistence for this field is deferred to M07f.** Proven shadow→persist pairing; one field per slice.
+- **D-M07E-2 — Reuse `CANDIDATE_GENERATION_MODE` and `SHADOW_FIELD_COMPARISON_MODE`; when generation is `shadow`, all four field shadows run, each in its own containment boundary.** No new flags. Accepted consequence: operators already in shadow mode gain one extra value-free event and one extra local parse per document.
+- **D-M07E-3 — Canonical field identifier is the dotted path `policy.insured_name`**, extending D-M07-3. Program-roadmap wording “named insured” is terminology only; runtime identity is `insured_name`. Baseline JSON key under `data["policy"]` remains the comparison read path only.
+- **D-M07E-4 — Independent module pair mirroring M07c; no multi-field orchestrator, no shared name-extractor abstraction, and no shared-representation cache in this slice.** Accepted cost: up to five local parses with all shadows on, measured via `duration_ms`. Representation sharing is an M08 planner concern.
+- **D-M07E-5 — `normalize_insured_name` reimplements `canonical_field_value` string semantics (whitespace-collapse + strip + casefold) inside `modules/extraction`, with a test asserting agreement with `canonical_field_value("insured_name", ...)`.** Do not use `duplicate_detection._normalize_name`. Preserves modules→application dependency direction.
+- **D-M07E-6 — Conservative extraction: labels `named insured` / `insured name` (+ compacted forms); multi-token value span with max 8 tokens; stop before address/policy/carrier/date/DBA/`trading` tokens; bare `insured` is not a label.** Contiguous reading-order only; stacked multi-line layouts are non-goals and surface as `candidate_missing`.
+- **D-M07E-7 — New value-free telemetry event `insured_name_shadow_observed`** with the identical fixed allowlist shape as M07c; names are PII and never emitted.
+- **D-M07E-8 — Explicitly exclude `business_name`.** DBA/`trading as` is a stop boundary for the insured_name span only; no second field extractor in this slice.
+- **D-M07E-9 — Carrier, NAIC, form, VIN, M01, M08, and authority promotion are excluded.** Natural follow-ons: M07f persistence, then remaining M07 scalars per program roadmap, then M01, then M08+.
 
 ## Outcomes & Retrospective
 
-(To be filled after implementation.)
+(To be filled after Tester/Reviewer.)
 
 ## Validation and Acceptance
 

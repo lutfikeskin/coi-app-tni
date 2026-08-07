@@ -29,15 +29,16 @@ The local PyMuPDF processor is deliberately bounded before it retains a represen
 
 **Future processor bake-off:** [Firecrawl pdf-inspector](https://github.com/firecrawl/pdf-inspector) is recorded as a deferred M08 evaluation candidate against this PyMuPDF adapter when the planner introduces fast/enriched routing. It is not wired today.
 
-## Field candidate shadow skeletons (M06a / M07a / M07c)
+## Field candidate shadow skeletons (M06a / M07a / M07c / M07e)
 
 `CANDIDATE_GENERATION_MODE` and `SHADOW_FIELD_COMPARISON_MODE` each default to `disabled` and accept only `disabled` or `shadow`. They are configured from the process environment or approved Streamlit secrets (never browser session state).
 
-When `CANDIDATE_GENERATION_MODE=shadow` and the Gemini baseline returns a no-error tuple, `ExtractionService` runs three independently contained in-memory observations (each in its own try/except; any one failing never suppresses the others or the baseline tuple):
+When `CANDIDATE_GENERATION_MODE=shadow` and the Gemini baseline returns a no-error tuple, `ExtractionService` runs four independently contained in-memory observations (each in its own try/except; any one failing never suppresses the others or the baseline tuple):
 
 * `policy.policy_number` (M06a) — label-anchored candidates → validation → resolution → optional field comparison; event `policy_number_shadow_observed`
 * `policy.effective_date` (M07a) — same shape for effective-date / eff-date labels and `%Y-%m-%d` / `%m/%d/%Y` value tokens; event `effective_date_shadow_observed`
 * `policy.expiration_date` (M07c) — same shape for expiration-date / exp-date labels (bare `expiration` / bare `exp` are not labels) and the same two date formats; event `expiration_date_shadow_observed`
+* `policy.insured_name` (M07e) — multi-token named-insured / insured-name labels (bare `insured` is not a label); stop before address/policy/carrier/date/DBA/`trading` tokens; event `insured_name_shadow_observed`
 
 Each observation re-parses via local `process_document_core`, cannot persist, open a transaction, call a provider, alter the returned baseline tuple, or become canonical. Competing candidates are retained through resolution; evidence refs are geometry-only (`page=<n>;word=<reading_order>`).
 
