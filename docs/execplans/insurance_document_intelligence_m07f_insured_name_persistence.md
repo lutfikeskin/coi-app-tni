@@ -1,6 +1,6 @@
 # Insurance Document Intelligence — M07f Insured-Name Candidate Persistence
 
-This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: APPROVED_FOR_IMPLEMENTATION.** Authority effect: `shadow` (persistence-only observation). Gemini remains the sole authoritative extraction baseline. Nothing reads persisted candidate rows; no resolution columns; canonical save unchanged.
+This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: APPROVED / merge-ready on stacked branch** (M07e HOLD). Authority effect: `shadow` (persistence-only observation). Gemini remains the sole authoritative extraction baseline. Nothing reads persisted candidate rows; no resolution columns; canonical save unchanged.
 
 ## Purpose / Big Picture
 
@@ -10,10 +10,12 @@ Complete the M07e scalar through the persistence leg proven in M06c/M07b/M07d: a
 
 - [x] (2026-08-07) Explorer + Migration Planner (`wfr_509930b1`) produced packet `.agent/task_packets/m07f_insured_name_persistence.md`
 - [x] (2026-08-07) Explicit user approval recorded below
-- [ ] Branch `extract/07f-insured-name-persistence` cut from `extract/07e-insured-name-shadow` tip (not bare NEP)
-- [ ] `INSURED_NAME_SPEC` append + focused tests (3→4 evolutions)
-- [ ] Independent Tester + Reviewer
-- [ ] Human merge sequencing (M07e HOLD; M07f stacks on M07e)
+- [x] (2026-08-07) Branch `extract/07f-insured-name-persistence` cut from `extract/07e-insured-name-shadow` tip `9a87765` (includes `b6f2ec6` / M07e; not bare NEP)
+- [x] (2026-08-07) `INSURED_NAME_SPEC` append + focused tests (exactly three 3→4 evolutions) + docs
+- [x] (2026-08-07) Independent Tester (`wfr_a47c1f4f` Verify) — assessment pass; 41 / 104 / 1178+14 skipped
+- [x] (2026-08-07) Independent Reviewer (`wfr_a47c1f4f` Review) — verdict `ready` (commit then human merge sequencing)
+- [x] (2026-08-07) Commit allowlisted M07f implementation on milestone branch
+- [ ] Human merge sequencing (M07e HOLD; M07f stacks on M07e → NEP when you decide)
 
 ## Approval record
 
@@ -33,16 +35,24 @@ Complete the M07e scalar through the persistence leg proven in M06c/M07b/M07d: a
 
 ## Decision Log
 
-Recorded in the task packet as D-M07F-* (copy on Worker start after approval). Highlights:
+Accepted from packet (Worker start):
 
-- Spec append only; `extraction_jobs.py` zero-diff is acceptance criterion
-- Base branch = M07e tip; do not merge M07e as part of this packet
-- Reuse `CANDIDATE_PERSISTENCE_MODE`; no new flags
-- Call-time wrappers for test monkeypatches (M07d pattern)
+- **D-M07F-1** — Pure spec append; zero `extraction_jobs.py` changes
+- **D-M07F-2** — Reuse `CANDIDATE_PERSISTENCE_MODE`; hard dependency on same-save core `persisted`
+- **D-M07F-3** — Append order: insured_name fourth
+- **D-M07F-4** — Call-time global-lookup wrappers for monkeypatches
+- **D-M07F-5** — One event per field including gated skips → four events per shadowed save
+- **D-M07F-6** — Zero changes to `_delete_document_core_rows`
+- **D-M07F-7** — Exactly three documented 3→4 test evolutions; new four-field idempotency test; leave three-field idempotency unmodified
+- **D-M07F-8** — No per-field rollback lever
+- **D-M07F-9** — PII-safe persistence: values only in M05 columns; telemetry forbids `insured_name`/value keys
+- **D-M07F-10** — Branch base is M07e tip under HOLD; Worker does not merge
 
 ## Outcomes & Retrospective
 
-(To be filled after implementation.)
+- Worker implemented `INSURED_NAME_SPEC` as fourth `CANDIDATE_PERSISTENCE_SPECS` entry with thin wrapper `persist_insured_name_candidates`.
+- `git diff -- core/application/extraction_jobs.py` empty (D-M07F-1).
+- Focused + deterministic suite results recorded in Worker handoff; Tester/Reviewer next.
 
 ## Validation and Acceptance
 

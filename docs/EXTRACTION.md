@@ -54,23 +54,23 @@ When mode is `shadow`, a successful job-mediated save (`ExtractionJobService.sav
 
 Persistence runs in the same caller-owned unit of work behind a SAVEPOINT and is fully contained: missing/expired artifacts, SHA mismatches, parse failures, and non-`saved` dispositions leave the save disposition, message, and policy data unchanged and emit reason-coded `document_core_persistence_observed` telemetry without document text, filenames, or PII. Disabled mode performs no artifact read, no parse, no row writes, and no telemetry. Document identity remains save-time (ADR-0001). The Streamlit direct-save path is intentionally uncovered (no durable source bytes). Gemini remains the sole authoritative extraction baseline; these rows are observational until a later promotion decision.
 
-## Candidate and evidence persistence at save time (M06c / M07b / M07d)
+## Candidate and evidence persistence at save time (M06c / M07b / M07d / M07f)
 
-`CANDIDATE_PERSISTENCE_MODE` defaults to `disabled` and accepts only `disabled` or `shadow`. Configuration comes from the process environment or approved Streamlit secrets (never browser session state). It is independent of `CANDIDATE_GENERATION_MODE` (M06a / M07a / M07c in-memory observation).
+`CANDIDATE_PERSISTENCE_MODE` defaults to `disabled` and accepts only `disabled` or `shadow`. Configuration comes from the process environment or approved Streamlit secrets (never browser session state). It is independent of `CANDIDATE_GENERATION_MODE` (M06a / M07a / M07c / M07e in-memory observation).
 
 Hard dependency: shadow candidate persistence runs only when `DOCUMENT_CORE_PERSISTENCE_MODE=shadow` and the document-core writer reports `persisted` in the same job-mediated save. Otherwise each field attempt is skipped with reason `regions_missing` and no candidate rows are written.
 
-When both flags are `shadow` and document-core persistence succeeds, the save reuses the already-parsed `DocumentRepresentation` (no second parse) and writes, sequentially per field (policy number, effective date, then expiration date), each in its own SAVEPOINT:
+When both flags are `shadow` and document-core persistence succeeds, the save reuses the already-parsed `DocumentRepresentation` (no second parse) and writes, sequentially per field (policy number, effective date, expiration date, then insured name), each in its own SAVEPOINT:
 
-* one `pipeline_component_runs` row with `component_type=field_extractor` per extractor implementation (`policy_number_label_extractor`, `effective_date_label_extractor`, `expiration_date_label_extractor`);
-* one `extraction_candidates` row per `policy.policy_number`, `policy.effective_date`, and `policy.expiration_date` candidate (valid and invalid), including validation columns; competing values are preserved;
+* one `pipeline_component_runs` row with `component_type=field_extractor` per extractor implementation (`policy_number_label_extractor`, `effective_date_label_extractor`, `expiration_date_label_extractor`, `insured_name_label_extractor`);
+* one `extraction_candidates` row per `policy.policy_number`, `policy.effective_date`, `policy.expiration_date`, and `policy.insured_name` candidate (valid and invalid), including validation columns; competing values are preserved;
 * one `extraction_candidate_evidence` row per resolvable evidence ref linked to a just-written word `document_regions` row via `(page_number, region_type=word, reading_order)`.
 
-Unresolved evidence refs are skipped and counted; `region_id` is never invented. A candidate with zero resolvable refs is still persisted. `extracted_fields` resolution columns (`selected_candidate_id` and companions) are never written. A failure for one field does not affect the others.
+Unresolved evidence refs are skipped and counted; `region_id` is never invented. A candidate with zero resolvable refs is still persisted. `extracted_fields` resolution columns (`selected_candidate_id` and companions) are never written. A failure for one field does not affect the others. Insured-name values are stored only in M05 `raw_value`/`normalized_value` columns; telemetry remains value-free and must not include name text.
 
-The shared document-core rewrite deletes in FK-safe order unconditionally before rewriting regions: evidence → candidates → `field_extractor` component runs → regions → pages → `document_processor` component runs. That prefix runs whenever document-core persistence rewrites, even if `CANDIDATE_PERSISTENCE_MODE` is disabled, so disabling candidate persistence after a shadow write cannot break region rewrite. Deletes are unfiltered by field or extractor implementation, so all three fields rewrite together on re-save.
+The shared document-core rewrite deletes in FK-safe order unconditionally before rewriting regions: evidence → candidates → `field_extractor` component runs → regions → pages → `document_processor` component runs. That prefix runs whenever document-core persistence rewrites, even if `CANDIDATE_PERSISTENCE_MODE` is disabled, so disabling candidate persistence after a shadow write cannot break region rewrite. Deletes are unfiltered by field or extractor implementation, so all four fields rewrite together on re-save.
 
-Persistence is SAVEPOINT-contained per field and cannot change save disposition, message, or policy data. Telemetry event `candidate_persistence_observed` is emitted once per field (three per shadowed save, including gated skips) and is value-free (counts, statuses, identities, durations only). Disabled mode emits no candidate event and writes no candidate rows. Gemini remains the sole authoritative extraction baseline.
+Persistence is SAVEPOINT-contained per field and cannot change save disposition, message, or policy data. Telemetry event `candidate_persistence_observed` is emitted once per field (four per shadowed save, including gated skips) and is value-free (counts, statuses, identities, durations only). Disabled mode emits no candidate event and writes no candidate rows. Gemini remains the sole authoritative extraction baseline.
 
 ## Classification
 

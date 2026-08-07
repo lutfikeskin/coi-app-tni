@@ -48,6 +48,15 @@ from modules.extraction.expiration_date_candidates import (
     normalize_expiration_date,
     validate_expiration_date_candidate,
 )
+from modules.extraction.insured_name_candidates import (
+    CONFIGURATION_FINGERPRINT as INSURED_NAME_CONFIGURATION_FINGERPRINT,
+    INSURED_NAME_EXTRACTOR_NAME,
+    INSURED_NAME_EXTRACTOR_VERSION,
+    INSURED_NAME_FIELD,
+    extract_insured_name_candidates,
+    normalize_insured_name,
+    validate_insured_name_candidate,
+)
 from modules.extraction.policy_number_candidates import (
     CONFIGURATION_FINGERPRINT,
     POLICY_NUMBER_EXTRACTOR_NAME,
@@ -121,6 +130,21 @@ def _expiration_date_normalize(value: str) -> str:
     return normalize_expiration_date(value)
 
 
+def _insured_name_extract(
+    representation: DocumentRepresentation,
+) -> tuple[FieldCandidate, ...]:
+    # Call-time global lookup so monkeypatches of the module attribute work.
+    return extract_insured_name_candidates(representation)
+
+
+def _insured_name_validate(candidate: FieldCandidate) -> CandidateValidation:
+    return validate_insured_name_candidate(candidate)
+
+
+def _insured_name_normalize(value: str) -> str:
+    return normalize_insured_name(value)
+
+
 POLICY_NUMBER_SPEC = FieldExtractorSpec(
     field_name=POLICY_NUMBER_FIELD,
     extractor_name=POLICY_NUMBER_EXTRACTOR_NAME,
@@ -151,10 +175,21 @@ EXPIRATION_DATE_SPEC = FieldExtractorSpec(
     normalize=_expiration_date_normalize,
 )
 
+INSURED_NAME_SPEC = FieldExtractorSpec(
+    field_name=INSURED_NAME_FIELD,
+    extractor_name=INSURED_NAME_EXTRACTOR_NAME,
+    extractor_version=INSURED_NAME_EXTRACTOR_VERSION,
+    configuration_fingerprint=INSURED_NAME_CONFIGURATION_FINGERPRINT,
+    extract=_insured_name_extract,
+    validate=_insured_name_validate,
+    normalize=_insured_name_normalize,
+)
+
 CANDIDATE_PERSISTENCE_SPECS: tuple[FieldExtractorSpec, ...] = (
     POLICY_NUMBER_SPEC,
     EFFECTIVE_DATE_SPEC,
     EXPIRATION_DATE_SPEC,
+    INSURED_NAME_SPEC,
 )
 
 
@@ -298,6 +333,23 @@ def persist_expiration_date_candidates(
         extraction_run_id=extraction_run_id,
         representation=representation,
         spec=EXPIRATION_DATE_SPEC,
+    )
+
+
+def persist_insured_name_candidates(
+    session: Session,
+    *,
+    document: Document,
+    extraction_run_id: int,
+    representation: DocumentRepresentation,
+) -> CandidatePersistenceOutcome:
+    """Thin wrapper: persist ``policy.insured_name`` candidates (M07f)."""
+    return persist_field_candidates(
+        session,
+        document=document,
+        extraction_run_id=extraction_run_id,
+        representation=representation,
+        spec=INSURED_NAME_SPEC,
     )
 
 
