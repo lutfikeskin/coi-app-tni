@@ -2,7 +2,7 @@
 name: reviewer
 description: Performs independent adversarial review of one migration change for correctness and regressions.
 tools: read, grep, find, ls, bash, intercom
-model: openai-codex/gpt-5.6-sol
+model: openai-codex/gpt-5.6-terra
 thinking: high
 systemPromptMode: replace
 inheritProjectContext: true

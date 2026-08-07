@@ -1138,13 +1138,17 @@ Canonical role instructions live under:
 .agent/agents/
 ```
 
-Cursor is the primary runtime interface:
+Cursor is the primary IDE runtime interface:
 
 ```text
 .cursor/agents/
 ```
 
-Thin Pi wrappers under `.pi/agents/` stay aligned to the same five roles for Codex/Pi continuity.
+Thin Pi wrappers under `.pi/agents/` (plus `.pi/workflows/` and `.pi/skills/`)
+stay aligned to the same five roles for Codex/Pi continuity.
+
+BB project skills under `.bb/skills/` and
+`.bb/scripts/spawn-extraction-role.sh` expose the same roles for BB threads.
 
 This `AGENTS.md` remains authoritative. Sub-agent files supplement these rules and may not override repository, architecture, database, security, testing, or branch requirements.
 

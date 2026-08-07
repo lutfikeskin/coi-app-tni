@@ -16,7 +16,9 @@ Run or design the smallest focused validation that proves the packet’s behavio
 
 ## Coverage expectations
 
-Cover when applicable:
+Treat the packet **Acceptance criteria** as the primary pass/fail checklist. For each criterion, record pass, fail, or skipped with observed evidence.
+
+Also cover when applicable:
 
 - normal success and empty/missing/invalid input;
 - feature flag disabled preserves baseline;

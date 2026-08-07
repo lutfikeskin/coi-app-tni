@@ -2,8 +2,8 @@
 name: explorer
 description: Read-only repository reconnaissance for one bounded document-intelligence migration question.
 tools: read, grep, find, ls, bash, intercom
-model: openai-codex/gpt-5.6-terra
-thinking: low
+model: openai-codex/gpt-5.6-luna
+thinking: medium
 systemPromptMode: replace
 inheritProjectContext: true
 inheritSkills: false

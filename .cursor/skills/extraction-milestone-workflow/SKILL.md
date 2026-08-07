@@ -5,8 +5,13 @@ description: Run the controlled insurance document-intelligence milestone workfl
 
 # Extraction Milestone Workflow
 
-Cursor is the primary runtime. Project subagents live under `.cursor/agents/`.
+Cursor is the primary IDE runtime. Project subagents live under `.cursor/agents/`.
 Canonical role docs live under `.agent/agents/`.
+
+Other runtimes for the same five roles:
+
+- Pi: `.pi/agents/` + `/extraction-milestone-plan` / `/extraction-milestone-implement`
+- BB: `.bb/skills/` + `.bb/scripts/spawn-extraction-role.sh`
 
 ## Plan phase (read-only)
 

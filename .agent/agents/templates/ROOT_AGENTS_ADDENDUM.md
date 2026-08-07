@@ -7,7 +7,8 @@ Add this section to the branch-level `AGENTS.md`.
 ## Sub-agent orchestration
 
 Agent role instructions live under `.agent/agents/`.
-Cursor subagents live under `.cursor/agents/` and are the primary runtime interface.
+Cursor subagents live under `.cursor/agents/` (primary IDE runtime).
+Pi agents/workflows live under `.pi/`. BB skills/spawn helper live under `.bb/`.
 
 For every consequential milestone, use this sequence:
 

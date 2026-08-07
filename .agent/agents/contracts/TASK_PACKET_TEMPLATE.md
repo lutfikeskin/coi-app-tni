@@ -32,7 +32,15 @@
 
 ## Objective
 
-> One measurable outcome.
+> One measurable outcome. Prefer a single vertical slice Luna can finish in one Worker turn.
+
+## Implementation steps (for Luna Worker)
+
+Numbered, explicit steps. No open-ended “figure out the rest”:
+
+1.
+2.
+3.
 
 ## Scope
 
@@ -54,7 +62,8 @@ Do not:
 -
 - change canonical save behavior;
 - remove the current Gemini baseline;
-- add unrelated future architecture.
+- add unrelated future architecture;
+- expand into a later packet’s surface.
 
 ## Architecture invariants
 
@@ -137,14 +146,21 @@ Additional commands:
 
 ## Acceptance criteria
 
+Must be concrete and checkable by Tester without interpreting intent. Prefer 3–8 packet-specific items, then keep the baseline rows.
+
+Packet-specific (examples of good form: “command X exits 0”, “file Y contains Z”, “flag off preserves baseline”):
+
 - [ ]
 - [ ]
 - [ ]
-- Baseline remains available.
-- Canonical save behavior is unchanged.
-- Required tests pass.
-- Documentation and ExecPlan are updated.
-- Rollback is documented.
+
+Always include:
+
+- [ ] Baseline Gemini path remains available.
+- [ ] Canonical save behavior is unchanged unless this packet explicitly authorizes otherwise.
+- [ ] Focused tests listed in the test matrix pass with observed output.
+- [ ] Documentation and ExecPlan Progress/Decision Log updated as required by this packet.
+- [ ] Rollback steps above are still accurate after the change.
 
 ## Stop conditions
 

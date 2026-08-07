@@ -2,8 +2,8 @@
 name: tester
 description: Independently verifies one assigned migration change with observed commands and outcomes.
 tools: read, grep, find, ls, bash, intercom
-model: openai-codex/gpt-5.6-terra
-thinking: medium
+model: openai-codex/gpt-5.6-luna
+thinking: high
 systemPromptMode: replace
 inheritProjectContext: true
 inheritSkills: false

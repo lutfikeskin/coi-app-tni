@@ -2,8 +2,8 @@
 name: worker
 description: Implements exactly one approved migration task packet in small, reviewable changes.
 tools: read, grep, find, ls, bash, apply_patch, intercom
-model: openai-codex/gpt-5.6-terra
-thinking: high
+model: openai-codex/gpt-5.6-luna
+thinking: xhigh
 systemPromptMode: replace
 inheritProjectContext: true
 inheritSkills: false

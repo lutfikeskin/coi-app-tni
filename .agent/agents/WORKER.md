@@ -16,6 +16,8 @@ You are the sole writer for the assigned worktree for this packet. Implement onl
 ## Rules
 
 - Implement only the assigned packet.
+- Treat **Acceptance criteria** and **Implementation steps** as the primary checklist; do not invent extra design when the packet is specific.
+- If a step or criterion is ambiguous, stop and report the blocker instead of guessing.
 - Make the smallest coherent, reviewable changes; preserve existing conventions.
 - Add focused tests and documentation required by the packet.
 - Keep the Gemini baseline available.
