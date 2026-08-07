@@ -21,7 +21,7 @@ After Packet 1, a user-pinned policy upload with no early-page document-type hin
 - [x] (2026-08-07) Fast-forward `extract/00-docs-staple-repair` onto NEP (`c650e90` then Packet 1) — deviation record, Sol brief, M00 staples, design SQL on tip
 - [x] (2026-08-07) Packet 2: `cleanup-docs-sql-annotation` — shipped DI dual-map + 31-table scope clarification + deviation §8 confirmed triage
 - [x] (2026-08-07) Packet 3: `cleanup-m02-model-config` — env-backed `COI_ROUTING_MODEL` / `COI_EXTRACTION_MODEL` / `COI_THINKING_BUDGET`; defaults preserved; fingerprint + cache-version inputs use resolved values
-- [ ] Packet 4: `cleanup-m02-stage-timing` — pass per-step `duration_ms` into `steps_json`; keep metadata PII-safe
+- [x] (2026-08-07) Packet 4: `cleanup-m02-stage-timing` — `_record_run_step` forwards mark-based `duration_ms` into `steps_json`; metadata allowlist unchanged; focused tests in `tests/test_pipeline_stage_timing.py`
 - [ ] Gold-labeler impact note (docs-only if needed)
 - [ ] After Packets 1–4: open standalone M01 ExecPlan when scheduled
 - [ ] M07d remains a separate approval track
@@ -56,6 +56,7 @@ After Packet 1, a user-pinned policy upload with no early-page document-type hin
   Rationale: Luna-sized slices; Reviewer-friendly PRs.
   Date/Author: 2026-08-07 / Migration Planner
   Applied (model-config): 2026-08-07 / Worker on `extract/cleanup-m02-model-config` — env-backed resolution with unchanged defaults; `extraction_contract_fingerprint()` and `cache_version` continue to consume resolved module values
+  Applied (stage-timing): 2026-08-07 / Worker on `extract/cleanup-m02-stage-timing` — `ctx._pipeline_step_mark` initialized at `started_at`; `_record_run_step` computes/forwards `duration_ms` to `record_pipeline_step`; no new metadata keys
 
 - Decision: D-CLEAN-5 DI naming divergence is vs architecture roadmap §8 DDL; the 31-table staple is core-platform design-only and must not be executed on NEP.
   Rationale: Contradiction C2/C3; Packet 2 annotates dual-map rather than renaming live tables.
@@ -88,6 +89,16 @@ After Packet 1, a user-pinned policy upload with no early-page document-type hin
 ### Packet 2 (docs annotation)
 
 - Dual-map shipped DI schema vs roadmap §8; 31-table staple scoped as core-platform design-only; deviation record §8 marked confirmed.
+
+### Packet 3 (model-config)
+
+- Env-backed `COI_ROUTING_MODEL` / `COI_EXTRACTION_MODEL` / `COI_THINKING_BUDGET`; defaults preserved; merged to NEP at `3f11938`.
+
+### Packet 4 (stage-timing)
+
+- Objective: per-step `duration_ms` on extraction-run `steps_json` via `_record_run_step` mark intervals; metadata allowlist unchanged; authority none.
+- Implemented on `extract/cleanup-m02-stage-timing` (pending NEP merge). Phase-1 cleanup packets 1–4 complete when this merges.
+- Remaining risk: REV-004 deterministic suite red on NEP tip (docs-contract/e2e) — separate from Packet 4.
 
 ## Context and Orientation
 

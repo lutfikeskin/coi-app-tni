@@ -110,6 +110,7 @@ class GeminiExtractionPipeline:
             },
         )
         started_at = time.perf_counter()
+        ctx._pipeline_step_mark = started_at
 
         cache_system = ExtractionCache()
         cached_result = cache_system.get(ctx.file_hash, cache_scope)
@@ -295,11 +296,30 @@ class GeminiExtractionPipeline:
         final_result["_source_document_sha256"] = ctx.file_hash
         return outcome.data, outcome.usage, outcome.error
 
-    def _record_run_step(self, ctx: ExtractionContext, name: str, status: str, *, metadata: dict | None = None) -> None:
+    def _record_run_step(
+        self,
+        ctx: ExtractionContext,
+        name: str,
+        status: str,
+        *,
+        metadata: dict | None = None,
+        duration_ms: int | None = None,
+    ) -> None:
         if not ctx.extraction_run_id:
             return
+        now = time.perf_counter()
+        mark = getattr(ctx, "_pipeline_step_mark", None)
+        if duration_ms is None and mark is not None:
+            duration_ms = max(0, int((now - mark) * 1000))
+        ctx._pipeline_step_mark = now
         try:
-            self.run_service.record_pipeline_step(ctx.extraction_run_id, name, status, metadata=metadata)
+            self.run_service.record_pipeline_step(
+                ctx.extraction_run_id,
+                name,
+                status,
+                duration_ms=duration_ms,
+                metadata=metadata,
+            )
         except Exception as exc:
             logger.warning(f"Extraction run step unavailable: {exc}")
 
