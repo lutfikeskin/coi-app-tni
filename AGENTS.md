@@ -109,7 +109,8 @@ Read only the task-relevant documents, but always read the applicable branch ins
 | Workers, storage, recovery, and deployment | `docs/OPERATIONS.md`                                        |
 | Security, secrets, and authorization       | `docs/SECURITY.md`                                          |
 | Significant work                           | `.agent/PLANS.md` and the active extraction ExecPlan        |
-| Existing schema proposal                   | `coi_platform_core_31_tables.sql` or its accepted successor |
+| Existing schema proposal                   | `docs/database/coi_platform_core_31_tables.sql` (design-only) |
+| NEP vs M00 target deviations               | `docs/architecture/insurance_document_intelligence_nep_deviation_record.md` |
 
 Documentation records intent. Current runtime behavior must be verified against code, migrations, configuration, and tests before implementation.
 
@@ -375,7 +376,8 @@ Add:
 * reason codes;
 * review requirements;
 * cost and latency budgets;
-* targeted model escalation.
+* targeted model escalation;
+* optional insurance-fixture bake-off of Firecrawl [pdf-inspector](https://github.com/firecrawl/pdf-inspector) against PyMuPDF (and OCR adapters) before changing the default native-text processor.
 
 The planner must select only applicable components. It must not run all extractors sequentially on every document.
 
@@ -529,6 +531,7 @@ Allowed adapters may include:
 * OpenAI;
 * Docling;
 * PyMuPDF;
+* Firecrawl pdf-inspector (deferred M08 bake-off candidate; not current default);
 * Textract;
 * Google Document AI;
 * Azure Document Intelligence;

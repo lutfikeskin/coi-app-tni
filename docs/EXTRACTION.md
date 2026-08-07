@@ -27,6 +27,8 @@ The observation compares only the existing baseline-native PDF page count with t
 
 The local PyMuPDF processor is deliberately bounded before it retains a representation: it accepts at most the existing upload gate's 25 MiB and 500 pages, then at most 1,000,000 native-text characters and 1,000,000 word-region-text characters per document (100,000 of each per page), 50,000 word regions (10,000 per page), and 10,000 blocks (2,000 per page). A limit or malformed-PDF failure is contained by the existing stable shadow failure event; it does not change the Gemini tuple or expose parser detail. The emitted configuration fingerprint is the processor's 64-hex SHA-256 of these processing settings, not a document hash. `core.telemetry.log_event` preserves only a syntactically valid value under the exact `configuration_fingerprint` metadata key; generic secret redaction still applies to all other hash-shaped fields and to invalid values.
 
+**Future processor bake-off:** [Firecrawl pdf-inspector](https://github.com/firecrawl/pdf-inspector) is recorded as a deferred M08 evaluation candidate against this PyMuPDF adapter when the planner introduces fast/enriched routing. It is not wired today.
+
 ## Field candidate shadow skeletons (M06a / M07a / M07c)
 
 `CANDIDATE_GENERATION_MODE` and `SHADOW_FIELD_COMPARISON_MODE` each default to `disabled` and accept only `disabled` or `shadow`. They are configured from the process environment or approved Streamlit secrets (never browser session state).

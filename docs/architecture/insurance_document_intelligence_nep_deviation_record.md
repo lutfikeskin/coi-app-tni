@@ -1,0 +1,129 @@
+# NEP plan deviation record
+
+Authority effect: `none`. Documentation staple only.
+
+This record explains how `new-extraction-pipeline` (NEP) diverged from the M00 governance staples created on `extract/00-governance`, what was actually implemented, what was missed, and what remains for later milestones. It does **not** authorize runtime, schema, or promotion changes.
+
+## 1. Authority hierarchy (after staple repair)
+
+| Layer | Role |
+|---|---|
+| Code, Alembic, tests, config | Strongest evidence of current runtime and schema |
+| Root guides (`EXTRACTION.md`, `DATABASE.md`, …) | Current-system operating docs |
+| Per-milestone ExecPlans under `docs/execplans/insurance_document_intelligence_m*` | Living implementation records for NEP slices |
+| This deviation record | Explicit map of NEP vs M00 target architecture/SQL |
+| Architecture + program roadmaps + diagrams | Target intent and gated M00–M11 sequence |
+| `docs/database/coi_platform_core_31_tables.sql` | Design-only target schema (never execute) |
+| `docs/execplans/insurance_document_intelligence_m00_governance.md` | Accepted M00 governance ExecPlan (restored; do not reopen) |
+| `docs/execplans/historical/new_extraction_pipeline_execplan.md` | Superseded monolithic plan (audit only) |
+
+Gemini remains the sole authoritative extraction baseline and rollback path until an explicit M11 promotion decision.
+
+## 2. Where the docs tree broke
+
+```text
+2026-08-01  e922344 — M00 staples created on extract/00-governance
+            (architecture, program map, ADR, docs/database/ 31-table SQL, M00 ExecPlan)
+
+            NEP implements M02–M07c without merging those staples
+            (merge-base with governance never contained docs/database/)
+
+2026-08-07  docs restore — roadmap + diagrams + ADR onto NEP
+            D-DOCS-4 skipped M00 ExecPlan; docs/database/ never restored
+            → dangling links from AGENTS.md / ADR / program roadmap
+```
+
+The incomplete restore is the break that made staples look “removed” on NEP. They lived only on `extract/00-governance` until the 2026-08-07 staple-repair packet restored them.
+
+Restored SQL SHA-256 (exact governance bytes):
+
+`9847e7143ec8a39d0f0cec8b71bfb0c5106acf3cf68d71c5cf20887b4a830e6a`
+
+## 3. Architecture deviations (diagrams / roadmap vs NEP)
+
+| Target (diagrams / architecture roadmap) | NEP reality |
+|---|---|
+| Phase 2: full document core + selective OCR | **M04** shipped page-count shadow only; OCR / enriched path deferred (`ocr_fallback`, M08+) |
+| Intake → represent → extract → persist pages | **Path B:** durable pages/candidates at **save time** (ADR: document identity at save time); M06b/M06c |
+| Pages/regions carry native/OCR text | **Geometry-only** persistence (no source text columns) — security/PII posture |
+| Preferred native processor bake-off (monolithic plan: pdf-inspector) | **PyMuPDF** is the current adapter; [Firecrawl pdf-inspector](https://github.com/firecrawl/pdf-inspector) deferred to **M08** insurance-fixture bake-off |
+| Phase 1: config, routing, telemetry fixes | Largely **unfinished**; merged **M02** delivered contracts + unused Gemini baseline adapter only |
+| Planner / fast vs enriched / quality gate | **Not started** (M08–M09) |
+| One living monolithic ExecPlan | Replaced by **per-milestone** ExecPlans + task packets |
+
+End-state target (LLM-assisted control plane, Gemini as adapter until promotion) remains the same. Execution path is narrower and save-time oriented.
+
+## 4. Database deviations (31-table SQL vs Alembic)
+
+**Design-only target:** [`../database/coi_platform_core_31_tables.sql`](../database/coi_platform_core_31_tables.sql)
+
+**Current truth:** [`../../core/database.py`](../../core/database.py) + [`../../alembic/versions/`](../../alembic/versions/)
+
+### Shipped on NEP (additive DI slices)
+
+- `pipeline_component_runs` (not `document_processor_runs`)
+- `document_pages` / `document_regions` (geometry-focused; no native/OCR text columns)
+- `extraction_candidates` / `extraction_candidate_evidence`
+- Nullable resolved-field extensions on `extracted_fields` (no competing `extraction_resolutions` table)
+- Candidate field identity uses **`field_name`** (not `field_path`); `entity_type` / `entity_key` deferred
+
+### Target SQL / roadmap naming not shipped as drawn
+
+- `document_processor_runs`, `extraction_attempts` (NEP kept `extraction_runs`)
+- `extraction_resolutions` as a separate authoritative table
+- Text-heavy page/region columns from the 31-table design
+- Broader catalog tables (`extraction_plans`, `document_form_families`, …) — later milestones only
+
+Do **not** execute the 31-table SQL against NEP databases. Future slices remain additive Alembic migrations.
+
+## 5. Implemented inventory (NEP)
+
+Authority for all new DI behavior remains `disabled` / `shadow` only unless noted. Gemini is authoritative.
+
+| Slice | ExecPlan | Notes |
+|---|---|---|
+| M02 | `insurance_document_intelligence_m02_provider_neutral_contracts.md` | Contracts + unused baseline adapter; routing/config/telemetry fixes not in scope |
+| M03 | `insurance_document_intelligence_m03_document_core_schema.md` | Additive schema only |
+| M04 | `insurance_document_intelligence_m04_document_core_shadow.md` | Page-count shadow; thinner than full Phase 2 |
+| M05 | `insurance_document_intelligence_m05_candidate_evidence_schema.md` | Candidates/evidence schema |
+| M06a | `insurance_document_intelligence_m06_policy_number_walking_skeleton.md` | In-memory policy_number shadow |
+| M06b | `insurance_document_intelligence_m06b_document_core_persistence.md` | Save-time geometry persistence |
+| M06c | `insurance_document_intelligence_m06c_candidate_evidence_persistence.md` | Save-time policy_number candidates/evidence |
+| M07a/b | effective_date shadow + persistence ExecPlans | Merged |
+| M07c | expiration_date shadow ExecPlan | Merged |
+| M07d | expiration_date persistence | Planned / awaiting approval when present |
+| Docs restore | `insurance_document_intelligence_docs_architecture_roadmap_restore.md` | Incomplete vs staples; gap closed by staple repair |
+| Local gold labeler | `tools/gold_labeler/` | Accuracy fixture authoring aid; not DI authority |
+
+Concrete flags in use include `DOCUMENT_CORE_MODE`, `DOCUMENT_CORE_PERSISTENCE_MODE`, `CANDIDATE_GENERATION_MODE`, `SHADOW_FIELD_COMPARISON_MODE`, `CANDIDATE_PERSISTENCE_MODE` (`disabled` \| `shadow`).
+
+## 6. Missed vs future
+
+| Item | Status |
+|---|---|
+| M01 evaluation corpus / holdouts / live baselines as promotion gate | Still required before authority; no full M01 ExecPlan on NEP tip |
+| M02 immediate fixes (unsafe routing default, model config, cache policy, stage telemetry) | Still open |
+| Full preflight / text-poor detection / selective OCR | Future (`ocr_fallback`, M08+) |
+| Planner, fast/enriched paths, quality gate | **M08** |
+| pdf-inspector vs PyMuPDF bake-off | **M08** planning input (documented; not started) |
+| Review evidence UI | **M09** |
+| Forms/tables/carrier specialization | **M10** |
+| Controlled promotion | **M11** only |
+
+## 7. What we keep doing
+
+1. Treat restored M00 architecture + `docs/database/` SQL as **staples** (intent and design), not executable schema.
+2. Implement only via approved milestone branches and living ExecPlans.
+3. Keep Gemini authoritative until M11 gates pass.
+4. Prefer geometry-only / save-time identity decisions already accepted on NEP unless a new ADR supersedes them.
+5. Stop navigating from the superseded monolithic ExecPlan except as historical context.
+
+## Related paths
+
+- Architecture index: [`README.md`](README.md)
+- Program sequence: [`insurance_document_intelligence_program_roadmap.md`](insurance_document_intelligence_program_roadmap.md)
+- Database design index: [`../database/README.md`](../database/README.md)
+- M00 ExecPlan: [`../execplans/insurance_document_intelligence_m00_governance.md`](../execplans/insurance_document_intelligence_m00_governance.md)
+- Historical monolithic plan: [`../execplans/historical/new_extraction_pipeline_execplan.md`](../execplans/historical/new_extraction_pipeline_execplan.md)
+- Save-time identity ADR: [`adr-0001-document-identity-at-save-time.md`](adr-0001-document-identity-at-save-time.md)
+- Control-plane ADR: [`decisions/ADR-0001-insurance-document-intelligence-control-plane.md`](decisions/ADR-0001-insurance-document-intelligence-control-plane.md)

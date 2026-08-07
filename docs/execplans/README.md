@@ -1,6 +1,15 @@
 # ExecPlans
 
-Living execution plans follow [`.agent/PLANS.md`](../../.agent/PLANS.md). Keep each plan's `Progress`, `Surprises & Discoveries`, `Decision Log`, and `Outcomes & Retrospective` current. New living plans belong directly in this directory; remove plans when their work is complete.
+Living execution plans follow [`.agent/PLANS.md`](../../.agent/PLANS.md). Keep each plan's `Progress`, `Surprises & Discoveries`, `Decision Log`, and `Outcomes & Retrospective` current. New living plans belong directly in this directory; archive superseded program plans under [`historical/`](historical/).
+
+**NEP vs M00 staples:** [`../architecture/insurance_document_intelligence_nep_deviation_record.md`](../architecture/insurance_document_intelligence_nep_deviation_record.md).
+
+## Historical / governance (not living implementation authority)
+
+| Plan | Purpose |
+|---|---|
+| [`insurance_document_intelligence_m00_governance.md`](insurance_document_intelligence_m00_governance.md) | Accepted M00 governance ExecPlan (restored staple; do not reopen as implementation). |
+| [`historical/new_extraction_pipeline_execplan.md`](historical/new_extraction_pipeline_execplan.md) | Superseded monolithic program ExecPlan (pdf-inspector-era); audit only. |
 
 ## Active plans
 
@@ -16,6 +25,7 @@ Living execution plans follow [`.agent/PLANS.md`](../../.agent/PLANS.md). Keep e
 | [`insurance_document_intelligence_m07a_effective_date_shadow.md`](insurance_document_intelligence_m07a_effective_date_shadow.md) | Prove policy.effective_date in-memory shadow telemetry beside policy_number. |
 | [`insurance_document_intelligence_m07b_effective_date_persistence.md`](insurance_document_intelligence_m07b_effective_date_persistence.md) | Persist effective-date candidates and evidence at save time via the generalized M06c writer. |
 | [`insurance_document_intelligence_m07c_expiration_date_shadow.md`](insurance_document_intelligence_m07c_expiration_date_shadow.md) | Prove policy.expiration_date in-memory shadow telemetry beside policy_number and effective_date. |
+| [`insurance_document_intelligence_m07d_expiration_date_persistence.md`](insurance_document_intelligence_m07d_expiration_date_persistence.md) | Persist expiration-date candidates and evidence at save time (planned; awaiting implementation approval). |
 | [`extraction_enterprise_hardening.md`](extraction_enterprise_hardening.md) | Strengthen extraction provenance, review, evaluation, and product extension boundaries. |
 | [`htmx_jinja_migration.md`](htmx_jinja_migration.md) | Migrate workflows from Streamlit to FastAPI/Jinja/HTMX one production-safe cutover at a time. |
 | [`streamlit_parity_web_workflows_2026-07.md`](streamlit_parity_web_workflows_2026-07.md) | Finish hardening and record parity/cutover evidence after the Wave 3–4 web baseline. |
@@ -24,4 +34,4 @@ Living execution plans follow [`.agent/PLANS.md`](../../.agent/PLANS.md). Keep e
 | [`postgres_htmx_local_beta.md`](postgres_htmx_local_beta.md) | Bootstrap PostgreSQL safely, convert one authoritative legacy backup, and run the HTMX application as a local beta. |
 | [`insurance_document_intelligence_m02_provider_neutral_contracts.md`](insurance_document_intelligence_m02_provider_neutral_contracts.md) | M02 provider-neutral contracts and an unused Gemini baseline adapter. |
 
-Current architecture and policy remain in the root guides and authoritative documentation.
+Current architecture and policy remain in the root guides and authoritative documentation. Target schema design: [`../database/README.md`](../database/README.md).

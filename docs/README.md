@@ -20,6 +20,9 @@ These documents explain intent, decisions, and operating context. Current runtim
 | Local services, workers, storage, deployment, cutover, recovery | [`OPERATIONS.md`](OPERATIONS.md) |
 | Observable workflow and parity contracts | [`page-contracts/README.md`](page-contracts/README.md) |
 | Living implementation plans | [`execplans/README.md`](execplans/README.md) |
+| Document-intelligence target architecture | [`architecture/README.md`](architecture/README.md) |
+| Target schema design (do not execute) | [`database/README.md`](database/README.md) |
+| NEP vs M00 plan deviations | [`architecture/insurance_document_intelligence_nep_deviation_record.md`](architecture/insurance_document_intelligence_nep_deviation_record.md) |
 | ExecPlan lifecycle and authoring | [`.agent/PLANS.md`](../.agent/PLANS.md) |
 
 ## Ownership rules

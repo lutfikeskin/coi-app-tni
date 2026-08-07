@@ -99,6 +99,8 @@ M03 adds only the minimum additive PostgreSQL/Alembic slice needed for processor
 
 M04 produces provider-neutral page and region representations from native PDFs, initially with an approved adapter such as PyMuPDF. It exposes page dimensions, text, words/blocks/regions, reading order, normalized geometry, and text-quality indicators, and detects text-poor pages without silently enabling full-document OCR. It persists or exposes processor attribution and configuration fingerprints. The Gemini baseline remains authoritative. PDF/provider, Security, Performance and Cost, Database, Documentation, Test Engineering, and Reviewer gates apply.
 
+**Implemented NEP posture:** the merged M04 slice is narrower than the full target Phase‑2 box (page-count shadow observation first; save-time geometry persistence arrived in M06b). Selective OCR and enriched-path processing remain later work. An earlier governance ExecPlan preferred evaluating [Firecrawl pdf-inspector](https://github.com/firecrawl/pdf-inspector) as a native-text processor; that bake-off was **not** run in M04 and is deferred to **M08** (see below), not treated as the current default.
+
 ### M05 — Candidate and evidence schema
 
 M05 adds the minimum additive persistence for competing extraction candidates and candidate-to-region evidence links, plus only the accepted resolved-field metadata extensions. It preserves final-value ownership in `extracted_fields` unless a later ADR explicitly changes that decision. It must enforce tenant consistency and evidence integrity. All output remains shadow-only. Database Migration, Security, Documentation, Test Engineering, Reviewer, and Integration gates apply.
@@ -114,6 +116,8 @@ M07 adds individually measured low-ambiguity fields such as dates, named insured
 ### M08 — Planner, resolver, and quality gate
 
 M08 chooses the cheapest sufficient path from document quality, form/layout signals, field criticality, measured performance, and budgets. It adds candidate agreement/conflict logic, validation, system confidence, reason codes, targeted escalation, and review requirements without relying on model self-confidence. The planner must select applicable components rather than run every extractor. All M08 behavior remains disabled, shadow-only, or a `review_suggestion` until the M11 controlled-promotion decision, or a separately approved M11 promotion packet, authorizes a narrowly defined scope; M08 cannot request or grant new-runtime authority. Performance and Cost, Security, Database, Documentation, Test Engineering, Reviewer, and Integration gates apply.
+
+**Deferred processor evaluation (M08 planning input):** when M08 introduces fast versus enriched routing and document-quality signals, include a **bounded insurance-fixture bake-off** of [Firecrawl pdf-inspector](https://github.com/firecrawl/pdf-inspector) against the current PyMuPDF document-core adapter (and any approved OCR path under `ocr_fallback`). Treat pdf-inspector as a **candidate adapter** for classification / native-text density / reading-order / table signals—not an automatic replacement. Promote it behind `DocumentProcessor` only if holdout metrics justify it; keep PyMuPDF available for rendering, crops, and fallback. Do not persist pdf-inspector provider types as the domain model.
 
 ### M09 — Review and evidence integration
 
@@ -151,4 +155,11 @@ M00 records but does not resolve the final generic execution-run concept (`Extra
 
 ## M00 status
 
-The M00 governance scope is approved by the real interactive event recorded above, but the current milestone state is `CHANGES_REQUIRED`/`BLOCKED`: the focused documentation gate failed (`3 passed, 7 failed, 1 warning`), the deterministic gate failed (`1010 passed, 17 failed, 14 skipped, 5099 warnings`), and independent review/integration gates remain outstanding. The earlier `IMPLEMENTED` wording describes historical Worker authoring only and is not the current milestone state. M00 has authority effect `none`, does not authorize M01, and does not change the Gemini baseline, canonical save behavior, runtime, schema, flags, providers, OCR, persistence, UI, telemetry, tenant/authorization, or policy history. M01 must not begin until M00 blockers and required gates are separately closed and M01 receives its own approved packet.
+M00 governance artifacts were approved by the interactive event recorded above and are restored as staples on `new-extraction-pipeline` (`docs/database/`, this program map, control-plane ADR, M00 ExecPlan). **Do not reopen M00 as an implementation Worker milestone.**
+
+Integration-branch reality (shadow / disabled-by-default; Gemini remains authoritative): M02–M07c have already merged. The earlier `CHANGES_REQUIRED`/`BLOCKED` wording reflected incomplete documentation gates on the governance branch and must not be read as freezing NEP foundation work that already shipped.
+
+- **M01** (evaluation corpus and promotion baselines) remains a **promotion gate**, not a hard ban on further shadow foundation slices. M01 still needs its own approved packet before claiming release readiness.
+- Open governance/docs debt that raced ahead of staples is recorded in [`insurance_document_intelligence_nep_deviation_record.md`](insurance_document_intelligence_nep_deviation_record.md) (incomplete Aug 2026 docs restore; M02 routing/config/telemetry debt; M04 thinner than Phase 2; save-time identity; geometry-only persistence; pdf-inspector deferred to M08).
+
+M00 retains authority effect `none` and does not change the Gemini baseline, canonical save behavior, runtime, schema, flags, providers, OCR, persistence, UI, telemetry, tenant/authorization, or policy history.

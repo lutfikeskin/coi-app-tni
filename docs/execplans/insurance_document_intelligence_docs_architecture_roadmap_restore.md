@@ -30,6 +30,7 @@ Restore the target architecture roadmap and diagram assets onto `new-extraction-
 - D-DOCS-2: checkout/show restore, not rewrite
 - D-DOCS-3: restore program roadmap from e922344
 - D-DOCS-4: Skip restoring historical `docs/execplans/insurance_document_intelligence_m00_governance.md` in this packet (optional); architecture README no longer depends on that path. Do not reopen M00 implementation.
+- D-DOCS-5 (2026-08-07 staple repair): Restored `docs/database/*`, M00 ExecPlan, archived monolithic plan, and added [`../architecture/insurance_document_intelligence_nep_deviation_record.md`](../architecture/insurance_document_intelligence_nep_deviation_record.md). Closes the D-DOCS-4 gap.
 
 ## Surprises & Discoveries
 

@@ -208,7 +208,7 @@ A rules-only or template-only system would perform well on stable declarations, 
 ## 5.3 What the project should leverage behind adapters
 | **Commodity capability**         | **Recommended posture**                                                                              |
 |----------------------------------|------------------------------------------------------------------------------------------------------|
-| PDF parsing/rendering            | Use mature libraries such as PyMuPDF or equivalent; retain replacement capability.                   |
+| PDF parsing/rendering            | Use mature libraries such as PyMuPDF or equivalent; retain replacement capability. [Firecrawl pdf-inspector](https://github.com/firecrawl/pdf-inspector) is a deferred M08 bake-off candidate for native-text / quality / routing signals (not the current default). |
 | OCR                              | Use local or managed OCR selectively based on scan and quality signals.                              |
 | General table/layout recognition | Use Docling, managed document intelligence, or specialized libraries when justified.                 |
 | Foundation models                | Support multiple providers/models through internal extractor interfaces.                             |
@@ -241,7 +241,7 @@ Store the original private artifact with tenant, hash, source channel, content t
 Validate file structure, encryption, corruption, page count, dimensions, rotation, native-text density, duplicate status, scan likelihood, and complexity. Produce routing signals without expensive processing.
 
 ## 3. Cheap canonical representation
-Extract native words, blocks, coordinates, basic reading order, page images/thumbnails, and quality indicators. PyMuPDF is a practical initial implementation.
+Extract native words, blocks, coordinates, basic reading order, page images/thumbnails, and quality indicators. PyMuPDF is the practical initial implementation on NEP. A later planner-era evaluation may compare [Firecrawl pdf-inspector](https://github.com/firecrawl/pdf-inspector) as an alternate native-text / preflight-signal adapter on insurance fixtures before any default switch.
 
 ## 4. Early routing and page classification
 Classify document and page types, carrier, underwriting entity, form family, edition, known layout, and extraction difficulty. Do not default unknown scans to declarations.
@@ -719,6 +719,8 @@ The application architecture already anticipates managed PostgreSQL, private obj
 
 ## 12.5 Phase 4 — Planner and resolver
 - Create extraction plans from document quality, page type, policy type, form family, field targets, and budget.
+
+- Run a bounded insurance-fixture bake-off of [Firecrawl pdf-inspector](https://github.com/firecrawl/pdf-inspector) versus the current PyMuPDF document-core adapter (and any approved OCR path) as planner input for native-text density, scan likelihood, reading-order, and table signals. Adopt only behind `DocumentProcessor` if metrics justify it; keep PyMuPDF for rendering/crops/fallback.
 
 - Implement candidate-level validation and cross-field consistency checks.
 

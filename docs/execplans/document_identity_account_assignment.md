@@ -14,7 +14,7 @@ This scope intentionally excludes external trusted identifiers and automatic nam
 
 - [x] (2026-07-28) Completed Application-as-bound lifecycle: Application routes as `full_policy` and saves Active; quote remains non-extractable.
 - [x] (2026-07-28) Recorded user rules: Customer is servicing person; match needs confirmation; named insured is distinct; LLC-only policy may save unassigned.
-- [x] (2026-07-28) Reviewed `docs/db-report.md`, current schema, and commercial identity changes with oracle.
+- [x] (2026-07-28) Reviewed `docs/db-report.md` (now archived at `docs/execplans/historical/db-report-2026-07.md`), current schema, and commercial identity changes with oracle.
 - [x] (2026-07-28) Removed uncommitted Party legal-name uniqueness migration/ORM constraint and name-based commercial account reuse/retry. Existing-policy account IDs remain retention context; new same-name organization saves create separate accounts. Focused identity/resolver tests passed 17; Process Policies HTTP tests passed 24.
 - [x] (2026-07-28) Added active-role integrity: partial unique index and Alembic migration remediate duplicate active AccountPartyRole rows, preserve history, audit remediation, and restore only migration-ended rows on downgrade. Durable assignment decision record remains.
 - [x] (2026-07-29) Document-fact commercial account resolution retains same-policy account context, creates separate same-name organizations, and permits explicit duplicate assignment without policy-history/document/field writes. Durable assignment decision record remains.

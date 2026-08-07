@@ -8,6 +8,7 @@ This directory is the canonical home for the insurance document-intelligence tar
 - **Program sequence:** [`insurance_document_intelligence_program_roadmap.md`](insurance_document_intelligence_program_roadmap.md) defines the gated M00–M11 sequence without replacing per-milestone ExecPlans.
 - **Architecture diagrams:** [`assets/current-vs-target.png`](assets/current-vs-target.png), [`assets/gated-roadmap.png`](assets/gated-roadmap.png), and [`assets/target-runtime-architecture.png`](assets/target-runtime-architecture.png) are explanatory assets, not executable specifications.
 - **Decision index:** [`decisions/README.md`](decisions/README.md) lists control-plane and related decision records under `decisions/`.
+- **NEP deviation record:** [`insurance_document_intelligence_nep_deviation_record.md`](insurance_document_intelligence_nep_deviation_record.md) records where integration-branch implementation diverged from M00 staples (architecture, database design, missed/future work).
 
 ### Two different ADR-0001 artifacts (do not conflate)
 
@@ -28,8 +29,9 @@ On the integration branch tip that this restore targets, later milestones have a
 - M06a in-memory `policy.policy_number` walking skeleton
 - M06b save-time document-core persistence (shadow)
 - M06c save-time candidate and evidence persistence for `policy.policy_number` (shadow)
+- M07a–c effective/expiration date shadow (and related persistence slices where merged)
 
-This index does not reopen M00 as an implementation milestone. Per-milestone ExecPlans under [`../execplans/`](../execplans/) remain the living records for those slices. New runtime authority remains disabled until an explicit promotion decision.
+This index does not reopen M00 as an implementation milestone. Per-milestone ExecPlans under [`../execplans/`](../execplans/) remain the living records for those slices. New runtime authority remains disabled until an explicit promotion decision. See the [deviation record](insurance_document_intelligence_nep_deviation_record.md) for gaps (M02 routing/config debt, OCR, M08+, pdf-inspector bake-off).
 
 ## Current versus target
 
@@ -39,12 +41,14 @@ Protected holdout evaluation, security, cost/latency, operator review, migration
 
 ## Canonical-path rule
 
-The canonical architecture roadmap is the file in this directory. Do not restore a root-level duplicate `insurance_document_intelligence_architecture_roadmap.md` onto this branch. The target database design is indexed separately from [`../database/README.md`](../DATABASE.md); it is not current ORM/Alembic truth.
+The canonical architecture roadmap is the file in this directory. Do not restore a root-level duplicate `insurance_document_intelligence_architecture_roadmap.md` onto this branch. The target database design is indexed at [`../database/README.md`](../database/README.md) (`coi_platform_core_31_tables.sql`); it is design-only and not current ORM/Alembic truth. Current schema operating policy remains [`../DATABASE.md`](../DATABASE.md).
 
 ## Navigation
 
 - Current system boundaries: [`../ARCHITECTURE.md`](../ARCHITECTURE.md)
 - Current extraction behavior and provenance: [`../EXTRACTION.md`](../EXTRACTION.md)
 - Current schema and migration policy: [`../DATABASE.md`](../DATABASE.md)
+- Target schema design (do not execute): [`../database/README.md`](../database/README.md)
+- NEP vs M00 deviations: [`insurance_document_intelligence_nep_deviation_record.md`](insurance_document_intelligence_nep_deviation_record.md)
 - Current sequencing and release gates: [`../ROADMAP.md`](../ROADMAP.md)
 - Active ExecPlans index: [`../execplans/README.md`](../execplans/README.md)

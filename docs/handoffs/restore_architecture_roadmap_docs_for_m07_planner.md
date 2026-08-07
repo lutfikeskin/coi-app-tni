@@ -6,6 +6,8 @@
 **Authority effect:** `none` — documentation restore only. Do not change extraction runtime, flags, or canonical save behavior.  
 **Do not block M07 scalar-extractor scope** on this; include as an explicit adjacent docs milestone / packet slice if convenient, or a tiny follow-up packet.
 
+> **Follow-up (2026-08-07):** D-DOCS-4 left `docs/database/` and `insurance_document_intelligence_m00_governance.md` unrestored. That gap is closed by the staple-repair work on `extract/00-docs-staple-repair` (restore SQL + M00 ExecPlan, deviation record, historical monolithic plan archive). See [`../architecture/insurance_document_intelligence_nep_deviation_record.md`](../architecture/insurance_document_intelligence_nep_deviation_record.md).
+
 ---
 
 ## Objective
