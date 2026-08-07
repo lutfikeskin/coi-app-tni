@@ -6,7 +6,9 @@ Authority effect: `none` for cleanup Packets 1–4 (baseline / docs only). Gemin
 
 ## Purpose / Big Picture
 
-Close unfinished Phase-1 / M02 debt on `new-extraction-pipeline` (NEP) without unwinding accepted foundations: fix the unsafe user-pinned routing default, annotate NEP vs target-DDL naming, externalize model/thinking config, and record stage timing. Preserve Gemini as the sole authoritative extractor until M11. Keep Path B save-time identity, geometry-only pages/regions, PyMuPDF as the current native adapter, and shipped DI naming (`pipeline_component_runs`, `extraction_runs`, candidate `field_name`). M07d and M01 remain separate tracks.
+Close unfinished Phase-1 / M02 debt on `new-extraction-pipeline` (NEP) without unwinding accepted foundations: fix the unsafe user-pinned routing default, annotate NEP vs target-DDL naming, externalize model/thinking config, and record stage timing. Preserve Gemini as the sole authoritative extractor until M11. Keep Path B save-time identity, geometry-only pages/regions, PyMuPDF as the current native adapter, and shipped DI naming (`pipeline_component_runs`, `extraction_runs`, candidate `field_name`).
+
+**Status (2026-08-07): COMPLETE** for Packets 1–4 + architecture-alignment closeout. M07d merged separately. M01 remains PROPOSED (promotion gate, not cleanup debt).
 
 After Packet 1, a user-pinned policy upload with no early-page document-type hint is labeled `unknown` instead of inventing `declarations_page`.
 
@@ -27,6 +29,7 @@ After Packet 1, a user-pinned policy upload with no early-page document-type hin
 - [x] (2026-08-07) Open standalone M01 ExecPlan (PROPOSED): `insurance_document_intelligence_m01_evaluation_baseline.md`
 - [x] (2026-08-07) Publish architecture alignment map: `docs/architecture/nep_architecture_alignment.md`
 - [x] (2026-08-07) M07d implementation merged to NEP (`66b4b0a`) — Phase-3 expiration-date persistence
+- [x] (2026-08-07) Branch hygiene: delete merged remote/local cleanup + M07d (+ other fully-contained extract/*) branches; no empty PRs (already FF-merged to NEP)
 - [ ] REV-004 e2e remediation / waiver (Integration track; not a DI field packet)
 
 ## Surprises & Discoveries
@@ -109,7 +112,14 @@ After Packet 1, a user-pinned policy upload with no early-page document-type hin
 
 ### Phase-1 cleanup retrospective
 
-Phase-1 / M02 leftover debt addressed without unwinding Path B, geometry-only pages, PyMuPDF, or shipped DI naming. Future work returns to the original program sequence via [`../architecture/nep_architecture_alignment.md`](../architecture/nep_architecture_alignment.md): M07d → M01 protocol → M08–M11.
+Phase-1 / M02 leftover debt addressed without unwinding Path B, geometry-only pages, PyMuPDF, or shipped DI naming. Future work returns to the original program sequence via [`../architecture/nep_architecture_alignment.md`](../architecture/nep_architecture_alignment.md): further M07 scalars → M01 protocol → M08–M11.
+
+### Closeout (2026-08-07)
+
+- Cleanup Packets 1–4, staple repair, architecture alignment docs, and M07d are on `new-extraction-pipeline` tip (see git history through `2161b12`+).
+- Milestone branches were FF-merged directly to NEP during the wave; opening GitHub PRs after the fact would be empty (`ahead=0`), so closeout is branch delete + docs only.
+- Remote branches deleted after `merge-base --is-ancestor` check: `extract/cleanup-architecture-alignment`, `extract/07d-expiration-date-persistence`, `extract/00-docs-staple-repair`, plus other fully-contained historical extract remotes listed in the hygiene commit.
+- Retained remotes with unique unmerged tips (do not delete without separate review): `extract/00-governance`, `extract/00-governance-closeout`, `extract/04-document-core-shadow`.
 
 ## Context and Orientation
 

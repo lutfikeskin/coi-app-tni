@@ -50,6 +50,6 @@ Separate track (does not block DI sequencing): **REV-004** NEP tip e2e chromium 
 
 ## Related living plans
 
-- Cleanup (Phase-1 leftovers): [`../execplans/insurance_document_intelligence_nep_cleanup_and_replan.md`](../execplans/insurance_document_intelligence_nep_cleanup_and_replan.md) — Packets 1–4 **merged**
-- M07d: [`../execplans/insurance_document_intelligence_m07d_expiration_date_persistence.md`](../execplans/insurance_document_intelligence_m07d_expiration_date_persistence.md)
+- Cleanup (Phase-1 leftovers): [`../execplans/insurance_document_intelligence_nep_cleanup_and_replan.md`](../execplans/insurance_document_intelligence_nep_cleanup_and_replan.md) — **COMPLETE**; milestone branches cleaned after FF merge to NEP
+- M07d: [`../execplans/insurance_document_intelligence_m07d_expiration_date_persistence.md`](../execplans/insurance_document_intelligence_m07d_expiration_date_persistence.md) — merged (`66b4b0a`); branch deleted
 - M01: [`../execplans/insurance_document_intelligence_m01_evaluation_baseline.md`](../execplans/insurance_document_intelligence_m01_evaluation_baseline.md) (PROPOSED)

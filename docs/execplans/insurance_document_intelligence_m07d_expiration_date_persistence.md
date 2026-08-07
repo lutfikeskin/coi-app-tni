@@ -27,7 +27,8 @@ No other fields, no resolution persistence (M08), no new flags, no migration, no
 - [x] `docs/EXTRACTION.md` section extended; README index row; `.env.example` comment
 - [x] (2026-08-07) Independent Tester verification (`wfr_043bd2d0` Verify) — VERIFIED; 33 / 76 / 1142+14 skipped
 - [x] (2026-08-07) Independent Reviewer approval (`wfr_043bd2d0` Review) — verdict `ready` (REV-001 commit-before-merge)
-- [x] (2026-08-07) Commit on milestone branch; merge to `new-extraction-pipeline`
+- [x] (2026-08-07) Commit on milestone branch; merge to `new-extraction-pipeline` (`66b4b0a`)
+- [x] (2026-08-07) Milestone branch deleted after merge (remote + local)
 
 ## Approval record
 
