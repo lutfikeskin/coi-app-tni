@@ -405,7 +405,7 @@ def test_extraction_service_disabled_never_calls_field_shadows(monkeypatch):
     assert date_calls == []
 
 
-def test_extraction_service_shadows_all_eight_once_and_preserves_baseline_tuple(
+def test_extraction_service_shadows_all_nine_once_and_preserves_baseline_tuple(
     monkeypatch,
 ):
     import core.extraction_service as extraction_service
@@ -422,6 +422,7 @@ def test_extraction_service_shadows_all_eight_once_and_preserves_baseline_tuple(
                 "naic_number": "24260",
             },
             "endorsement": {"endorsement_form_number": "CA 20 01"},
+            "vehicles": [{"vin": "1FTBW2CM5HKA12345"}],
         },
         {"usage": 1},
         None,
@@ -436,6 +437,7 @@ def test_extraction_service_shadows_all_eight_once_and_preserves_baseline_tuple(
         "underwriter": 0,
         "naic": 0,
         "form": 0,
+        "vin": 0,
     }
     monkeypatch.setattr(
         extraction_service,
@@ -470,6 +472,7 @@ def test_extraction_service_shadows_all_eight_once_and_preserves_baseline_tuple(
         form_number_shadow_runner=lambda *_a, **_k: calls.__setitem__(
             "form", calls["form"] + 1
         ),
+        vin_shadow_runner=lambda *_a, **_k: calls.__setitem__("vin", calls["vin"] + 1),
     )
     assert service.process_pdf(b"document", "key") is result
     assert calls == {
@@ -482,6 +485,7 @@ def test_extraction_service_shadows_all_eight_once_and_preserves_baseline_tuple(
         "underwriter": 1,
         "naic": 1,
         "form": 1,
+        "vin": 1,
     }
 
 
@@ -501,6 +505,7 @@ def test_field_shadow_failures_are_independent_and_baseline_preserved(monkeypatc
         "underwriter": 0,
         "naic": 0,
         "form": 0,
+        "vin": 0,
     }
     effective_fails = ExtractionService(
         object(),
@@ -529,6 +534,9 @@ def test_field_shadow_failures_are_independent_and_baseline_preserved(monkeypatc
         form_number_shadow_runner=lambda *_a, **_k: survivor_calls.__setitem__(
             "form", survivor_calls["form"] + 1
         ),
+        vin_shadow_runner=lambda *_a, **_k: survivor_calls.__setitem__(
+            "vin", survivor_calls["vin"] + 1
+        ),
     )
     # effective_date raising must not alter baseline nor block the other shadows.
     assert effective_fails.process_pdf(b"document", "key") is success_result
@@ -540,6 +548,7 @@ def test_field_shadow_failures_are_independent_and_baseline_preserved(monkeypatc
         "underwriter": 1,
         "naic": 1,
         "form": 1,
+        "vin": 1,
     }
 
     other_calls = {
@@ -550,6 +559,7 @@ def test_field_shadow_failures_are_independent_and_baseline_preserved(monkeypatc
         "underwriter": 0,
         "naic": 0,
         "form": 0,
+        "vin": 0,
     }
     policy_fails = ExtractionService(
         object(),
@@ -578,6 +588,9 @@ def test_field_shadow_failures_are_independent_and_baseline_preserved(monkeypatc
         form_number_shadow_runner=lambda *_a, **_k: other_calls.__setitem__(
             "form", other_calls["form"] + 1
         ),
+        vin_shadow_runner=lambda *_a, **_k: other_calls.__setitem__(
+            "vin", other_calls["vin"] + 1
+        ),
     )
     assert policy_fails.process_pdf(b"document", "key") is success_result
     assert other_calls == {
@@ -588,6 +601,7 @@ def test_field_shadow_failures_are_independent_and_baseline_preserved(monkeypatc
         "underwriter": 1,
         "naic": 1,
         "form": 1,
+        "vin": 1,
     }
 
     error_result = (None, {"usage": 1}, "baseline failed")
@@ -607,6 +621,7 @@ def test_field_shadow_failures_are_independent_and_baseline_preserved(monkeypatc
         ),
         naic_number_shadow_runner=lambda *_a, **_k: pytest.fail("naic shadowed"),
         form_number_shadow_runner=lambda *_a, **_k: pytest.fail("form shadowed"),
+        vin_shadow_runner=lambda *_a, **_k: pytest.fail("vin shadowed"),
     )
     assert no_shadow.process_pdf(b"document", "key") is error_result
 

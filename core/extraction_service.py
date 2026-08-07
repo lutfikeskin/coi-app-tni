@@ -34,6 +34,10 @@ from core.application.form_number_shadow import (
     FormNumberShadowOutcome,
     observe_form_number_shadow,
 )
+from core.application.vin_shadow import (
+    VinShadowOutcome,
+    observe_vin_shadow,
+)
 from core.application.policy_number_shadow import (
     PolicyNumberShadowOutcome,
     observe_policy_number_shadow,
@@ -74,6 +78,7 @@ class ExtractionService:
         form_number_shadow_runner: Callable[
             ..., FormNumberShadowOutcome
         ] = observe_form_number_shadow,
+        vin_shadow_runner: Callable[..., VinShadowOutcome] = observe_vin_shadow,
     ):
         self.session = session
         self.document_core_mode = document_core_mode
@@ -88,6 +93,7 @@ class ExtractionService:
         self._underwriter_name_shadow_runner = underwriter_name_shadow_runner
         self._naic_number_shadow_runner = naic_number_shadow_runner
         self._form_number_shadow_runner = form_number_shadow_runner
+        self._vin_shadow_runner = vin_shadow_runner
 
     def process_pdf(
         self,
@@ -182,6 +188,15 @@ class ExtractionService:
                 pass
             try:
                 self._form_number_shadow_runner(
+                    file_bytes,
+                    baseline_result[0],
+                    compare=self.shadow_field_comparison_mode == "shadow",
+                )
+            except Exception:
+                # Independent containment: one field shadow must not suppress the others.
+                pass
+            try:
+                self._vin_shadow_runner(
                     file_bytes,
                     baseline_result[0],
                     compare=self.shadow_field_comparison_mode == "shadow",

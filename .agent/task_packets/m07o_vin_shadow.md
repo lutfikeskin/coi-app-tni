@@ -483,4 +483,4 @@ Stop and report when:
 
 ---
 
-**APPROVAL GATE:** Explicit user approval is required before any Worker run. This packet does **not** authorize implementation, merge, persistence (M07p), new flags, entity columns, check-digit validation, set/per-vehicle comparison, or authority promotion. On Approve, cut `extract/07o-vin-shadow` from `new-extraction-pipeline` @ `0fc6f20` only.
+**APPROVAL GATE:** Explicit user approval recorded 2026-08-08 — implementation authorized for this packet only. Does **not** authorize merge, persistence (M07p), new flags, entity columns, check-digit validation, set/per-vehicle comparison, or authority promotion. Milestone branch: `extract/07o-vin-shadow` from `new-extraction-pipeline` @ `0fc6f20` (or later tip retaining eight prior field shadows).
