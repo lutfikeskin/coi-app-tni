@@ -1,6 +1,6 @@
 # Insurance Document Intelligence — M07e Insured-Name Shadow
 
-This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: REVIEWING** (Tester pass; Reviewer REV-001 cleared by commit). Authority effect: `shadow` (telemetry-only). Gemini remains the sole authoritative extraction baseline. No persistence; no new-runtime authority.
+This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: APPROVED / merge-ready.** Authority effect: `shadow` (telemetry-only). Gemini remains the sole authoritative extraction baseline. No persistence; no new-runtime authority.
 
 ## Purpose / Big Picture
 
@@ -17,8 +17,8 @@ Add the next M07 scalar after M07d: deterministic in-memory `policy.insured_name
 - [x] (2026-08-07) Independent Tester (`wfr_103c34a2` Verify) — assessment pass; 28 focused + prior shadows + 1170/14 deterministic
 - [x] (2026-08-07) Reviewer (`wfr_103c34a2` Review) — `changes_required` for REV-001 uncommitted tree only (no code blockers)
 - [x] (2026-08-07) Commit allowlisted M07e implementation on milestone branch (clears REV-001)
-- [ ] Re-Reviewer on committed diff → merge decision
-- [ ] Merge to `new-extraction-pipeline`
+- [x] (2026-08-07) Re-Reviewer on committed diff (`45f5aef`) — verdict `ready` (REV-001 fixed)
+- [ ] Merge to `new-extraction-pipeline` (human decision)
 
 ## Approval record
 
