@@ -9,6 +9,7 @@ This directory is the canonical home for the insurance document-intelligence tar
 - **Architecture diagrams:** [`assets/current-vs-target.png`](assets/current-vs-target.png), [`assets/gated-roadmap.png`](assets/gated-roadmap.png), and [`assets/target-runtime-architecture.png`](assets/target-runtime-architecture.png) are explanatory assets, not executable specifications.
 - **Decision index:** [`decisions/README.md`](decisions/README.md) lists control-plane and related decision records under `decisions/`.
 - **NEP deviation record:** [`insurance_document_intelligence_nep_deviation_record.md`](insurance_document_intelligence_nep_deviation_record.md) records where integration-branch implementation diverged from M00 staples (architecture, database design, missed/future work).
+- **Sol cleanup / replan briefing:** [`SOL_CLEANUP_AND_ROADMAP_REPLAN_BRIEF.md`](SOL_CLEANUP_AND_ROADMAP_REPLAN_BRIEF.md) is the planner entrypoint for Keep/Fix/Defer/Revisit triage and future ExecPlan replan (docs only until user approval).
 
 ### Two different ADR-0001 artifacts (do not conflate)
 
@@ -50,5 +51,6 @@ The canonical architecture roadmap is the file in this directory. Do not restore
 - Current schema and migration policy: [`../DATABASE.md`](../DATABASE.md)
 - Target schema design (do not execute): [`../database/README.md`](../database/README.md)
 - NEP vs M00 deviations: [`insurance_document_intelligence_nep_deviation_record.md`](insurance_document_intelligence_nep_deviation_record.md)
+- Sol cleanup / roadmap replan briefing: [`SOL_CLEANUP_AND_ROADMAP_REPLAN_BRIEF.md`](SOL_CLEANUP_AND_ROADMAP_REPLAN_BRIEF.md)
 - Current sequencing and release gates: [`../ROADMAP.md`](../ROADMAP.md)
 - Active ExecPlans index: [`../execplans/README.md`](../execplans/README.md)

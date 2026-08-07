@@ -115,11 +115,61 @@ Concrete flags in use include `DOCUMENT_CORE_MODE`, `DOCUMENT_CORE_PERSISTENCE_M
 1. Treat restored M00 architecture + `docs/database/` SQL as **staples** (intent and design), not executable schema.
 2. Implement only via approved milestone branches and living ExecPlans.
 3. Keep Gemini authoritative until M11 gates pass.
-4. Prefer geometry-only / save-time identity decisions already accepted on NEP unless a new ADR supersedes them.
+4. Treat Path B / geometry-only / PyMuPDF / shipped naming as **current NEP practice** until an approved packet or ADR revises them (see §8 — open to planner revision).
 5. Stop navigating from the superseded monolithic ExecPlan except as historical context.
+
+## 8. Provisional triage seed (open to Sol revision)
+
+**Seed hypotheses only.** A planner (including Sol 5.6 High) must confirm, replace, or refine this table with evidence. It is **not** binding doctrine. Foundations may remain, adjust, or be revisited toward original architecture / 31-table **intent**.
+
+| Class | Item | One-line seed rationale |
+|---|---|---|
+| KEEP or REVISIT | Path B save-time document identity | Shipped via M06b ADR; aligns durable DI rows with canonical document UUID; may revisit if intake-time identity better matches target diagrams |
+| KEEP or REVISIT | Geometry-only `document_pages` / `document_regions` | PII/security posture (no source text at rest); may revisit if evidence/review needs durable text with controlled retention |
+| KEEP or REVISIT | PyMuPDF as current `DocumentProcessor` | Working adapter; pdf-inspector bake-off already deferred to M08 — Sol may reorder or recommend earlier bake-off |
+| KEEP or REVISIT | Table / field naming (`pipeline_component_runs`, `extraction_runs`, candidate `field_name`) | Shipped on NEP; 31-table / roadmap used different names — annotate docs vs rename vs dual-map is an open call |
+| KEEP | Shadow / disabled DI flags; Gemini authority until M11 | Authority protection; soft rail unless explicit promotion decision |
+| FIX | Unsafe routing default `doc_type_hint or "declarations_page"` | User-pinned policy path invents document type when hint missing — [`../../modules/extraction/document_routing.py`](../../modules/extraction/document_routing.py) ~L232 |
+| FIX | M02 Phase‑1 leftovers: model config, cache policy, stage telemetry | Called out in `AGENTS.md` / historical plan; M02 ExecPlan explicitly left routing/config/cache unchanged |
+| FIX (docs) | 31-table / roadmap DDL names vs shipped schema | Planners must not invent conflicting migrations; annotate design SQL / roadmaps |
+| DEFER | Full preflight, text-poor detection, selective OCR (`ocr_fallback`) | Target Phase 2; beyond thin M04 |
+| DEFER | Planner, fast vs enriched paths, quality gate | M08–M09 per program roadmap |
+| DEFER | pdf-inspector vs PyMuPDF insurance-fixture bake-off | Documented M08 planning input |
+| DEFER | Review evidence UI; forms/tables; controlled promotion | M09–M11 |
+| DEFER | Rewriting pages to store text; renaming live tables to `document_processor_runs` | High blast radius unless Sol’s Revisit packet justifies and user approves |
+
+Entrypoint for planner work: [`SOL_CLEANUP_AND_ROADMAP_REPLAN_BRIEF.md`](SOL_CLEANUP_AND_ROADMAP_REPLAN_BRIEF.md).
+
+## 9. Concrete debt map
+
+Docs-only pointers for verification (not an implementation mandate). Suggested packet IDs are placeholders Sol may rename.
+
+| Debt | Location | Suggested packet id |
+|---|---|---|
+| Routing default invents `declarations_page` when user pins policy type and text hint is absent | `modules/extraction/document_routing.py` — `resolve_routing` (~L228–L246); tests: `tests/test_document_routing.py` | `m02-routing-default` |
+| Extraction / routing model names hardcoded | `core/extraction_contract.py` — `ROUTING_MODEL`, `EXTRACTION_MODEL` (and related thinking-budget constants if present) | `m02-model-config` |
+| Cache / stage telemetry / config outside hardcoded constants | Called out in `AGENTS.md` Milestone 2 and historical ExecPlan; verify current Gemini path under `modules/extraction/` + `core/application/` before scoping | `m02-cache-telemetry` (split if large) |
+| Design SQL naming vs shipped DI tables | `docs/database/coi_platform_core_31_tables.sql`, `docs/database/README.md`, architecture/program roadmaps, this record §4 | `docs-sql-annotation` |
+| M04 thinner than Phase 2 (page-count shadow only) | `docs/execplans/insurance_document_intelligence_m04_document_core_shadow.md`; flags `DOCUMENT_CORE_*` | future M08+ / enriched-path packets |
+| Gold labeler / golden `_meta.document_type` contracts | `tools/gold_labeler/`, `tools/gold_labeler/README.md`, labeling notes in `docs/DEVELOPMENT.md` / `docs/EXTRACTION.md` | only if taxonomy or golden shape changes |
+
+## 10. Sol decision rights and deliverables
+
+Sol (or any planner using the briefing) **may** conclude that NEP foundations should remain, adjust, or be revisited. Required output shape, then **hard stop for user approval** before any Worker implementation:
+
+1. Sol’s own Keep / Fix / Defer / **Revisit** table (may differ from §8).
+2. For each Revisit: options, evidence (paths/symbols/ADRs), blast radius, recommended sequence.
+3. Ordered cleanup / adjustment task packets (smallest coherent units).
+4. Replanned future ExecPlan roadmap (M01, remaining M07, M08–M11) mapped to original diagram phases (preflight, enriched path, planner, OCR, quality gate, promotion).
+5. Gold-labeler impact note: none / docs only / small UI or golden-contract change.
+6. Verification commands and stop conditions per packet.
+7. Explicit ask for user approval before implementation.
+
+**Safety rails (not architecture verdicts):** do not execute the 31-table SQL; do not grant new-runtime authority; prefer additive Alembic over rewriting immutable migrations; prefer small packets over a single M03–M07 rewrite PR.
 
 ## Related paths
 
+- Sol briefing entrypoint: [`SOL_CLEANUP_AND_ROADMAP_REPLAN_BRIEF.md`](SOL_CLEANUP_AND_ROADMAP_REPLAN_BRIEF.md)
 - Architecture index: [`README.md`](README.md)
 - Program sequence: [`insurance_document_intelligence_program_roadmap.md`](insurance_document_intelligence_program_roadmap.md)
 - Database design index: [`../database/README.md`](../database/README.md)
@@ -127,3 +177,4 @@ Concrete flags in use include `DOCUMENT_CORE_MODE`, `DOCUMENT_CORE_PERSISTENCE_M
 - Historical monolithic plan: [`../execplans/historical/new_extraction_pipeline_execplan.md`](../execplans/historical/new_extraction_pipeline_execplan.md)
 - Save-time identity ADR: [`adr-0001-document-identity-at-save-time.md`](adr-0001-document-identity-at-save-time.md)
 - Control-plane ADR: [`decisions/ADR-0001-insurance-document-intelligence-control-plane.md`](decisions/ADR-0001-insurance-document-intelligence-control-plane.md)
+- Local gold labeler: [`../../tools/gold_labeler/README.md`](../../tools/gold_labeler/README.md)
