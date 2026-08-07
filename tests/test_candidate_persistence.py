@@ -1,4 +1,4 @@
-"""M06c/M07b/M07d/M07f/M07h/M07j/M07l/M07n save-time candidate and evidence persistence tests."""
+"""M06c/M07b/M07d/M07f/M07h/M07j/M07l/M07n/M07p save-time candidate and evidence persistence tests."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ from core.application.candidate_persistence import (
     persist_naic_number_candidates,
     persist_policy_number_candidates,
     persist_underwriter_name_candidates,
+    persist_vin_candidates,
 )
 from core.application.document_core_persistence import (
     COMPONENT_TYPE_DOCUMENT_PROCESSOR,
@@ -107,6 +108,12 @@ from modules.extraction.form_number_candidates import (
     FORM_NUMBER_EXTRACTOR_NAME,
     FORM_NUMBER_EXTRACTOR_VERSION,
     FORM_NUMBER_FIELD,
+)
+from modules.extraction.vin_candidates import (
+    CONFIGURATION_FINGERPRINT as VIN_CONFIGURATION_FINGERPRINT,
+    VIN_EXTRACTOR_NAME,
+    VIN_EXTRACTOR_VERSION,
+    VIN_FIELD,
 )
 
 
@@ -694,7 +701,7 @@ def test_shadow_save_persists_candidates_and_evidence(tmp_path):
             uow.session.query(PipelineComponentRun)
             .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
             .count()
-            == 8
+            == 9
         )
         assert uow.session.query(ExtractionCandidate).count() >= 1
         assert uow.session.query(ExtractionCandidateEvidence).count() >= 1
@@ -1409,7 +1416,7 @@ def test_shadow_save_emits_per_field_telemetry(tmp_path):
         uow.commit()
 
     assert result.success is True
-    assert len(outcomes) == 8
+    assert len(outcomes) == 9
     assert outcomes[0].field_name == POLICY_NUMBER_FIELD
     assert outcomes[1].field_name == EFFECTIVE_DATE_FIELD
     assert outcomes[2].field_name == EXPIRATION_DATE_FIELD
@@ -1418,6 +1425,7 @@ def test_shadow_save_emits_per_field_telemetry(tmp_path):
     assert outcomes[5].field_name == UNDERWRITER_NAME_FIELD
     assert outcomes[6].field_name == NAIC_NUMBER_FIELD
     assert outcomes[7].field_name == FORM_NUMBER_FIELD
+    assert outcomes[8].field_name == VIN_FIELD
     assert all(o.status == "persisted" for o in outcomes)
     assert outcomes[0].extractor_name == POLICY_NUMBER_EXTRACTOR_NAME
     assert outcomes[1].extractor_name == EFFECTIVE_DATE_EXTRACTOR_NAME
@@ -1427,13 +1435,14 @@ def test_shadow_save_emits_per_field_telemetry(tmp_path):
     assert outcomes[5].extractor_name == UNDERWRITER_NAME_EXTRACTOR_NAME
     assert outcomes[6].extractor_name == NAIC_NUMBER_EXTRACTOR_NAME
     assert outcomes[7].extractor_name == FORM_NUMBER_EXTRACTOR_NAME
+    assert outcomes[8].extractor_name == VIN_EXTRACTOR_NAME
 
     with UnitOfWork(engine) as uow:
         assert (
             uow.session.query(PipelineComponentRun)
             .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
             .count()
-            == 8
+            == 9
         )
         assert (
             uow.session.query(ExtractionCandidate)
@@ -1476,7 +1485,7 @@ def test_core_dependency_emits_skip_per_field(tmp_path):
         uow.commit()
 
     assert result.success is True
-    assert len(outcomes) == 8
+    assert len(outcomes) == 9
     assert {o.field_name for o in outcomes} == {
         POLICY_NUMBER_FIELD,
         EFFECTIVE_DATE_FIELD,
@@ -1486,6 +1495,7 @@ def test_core_dependency_emits_skip_per_field(tmp_path):
         UNDERWRITER_NAME_FIELD,
         NAIC_NUMBER_FIELD,
         FORM_NUMBER_FIELD,
+        VIN_FIELD,
     }
     assert all(o.status == "skipped" for o in outcomes)
     assert all(o.reason_code == "regions_missing" for o in outcomes)
@@ -1497,6 +1507,7 @@ def test_core_dependency_emits_skip_per_field(tmp_path):
     assert outcomes[5].extractor_name == UNDERWRITER_NAME_EXTRACTOR_NAME
     assert outcomes[6].extractor_name == NAIC_NUMBER_EXTRACTOR_NAME
     assert outcomes[7].extractor_name == FORM_NUMBER_EXTRACTOR_NAME
+    assert outcomes[8].extractor_name == VIN_EXTRACTOR_NAME
 
 
 def test_telemetry_identity_from_effective_date_outcome():
@@ -5082,6 +5093,706 @@ def test_telemetry_identity_from_form_number_outcome():
         "filename",
         "endorsement_form_number",
         "form_number",
+        "raw_value",
+        "normalized_value",
+        "snippet",
+        "content",
+    }
+    assert forbidden.isdisjoint(metadata.keys())
+
+
+def test_persist_vin_candidates_success(tmp_path):
+    engine = init_db(str(tmp_path / "vin-success.db"))
+    representation = _representation_with_words("VIN", "1HGCM82633A004352")
+
+    with UnitOfWork(engine) as uow:
+        document, run = _seed_document_and_run(uow.session, policy_number="POL-VIN-OK")
+        core = persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        assert core.status == "persisted"
+        outcome = persist_vin_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        uow.commit()
+
+    assert outcome.status == "persisted"
+    assert outcome.field_name == VIN_FIELD
+    assert outcome.field_name == "vehicles[].vin"
+    assert outcome.extractor_name == VIN_EXTRACTOR_NAME
+    assert outcome.candidate_count >= 1
+    assert outcome.valid_candidate_count >= 1
+    assert outcome.evidence_link_count >= 1
+
+    with UnitOfWork(engine) as uow:
+        extractor_runs = (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
+            .all()
+        )
+        assert len(extractor_runs) == 1
+        assert extractor_runs[0].implementation_name == VIN_EXTRACTOR_NAME
+        assert extractor_runs[0].implementation_version == VIN_EXTRACTOR_VERSION
+        assert extractor_runs[0].config_fingerprint == VIN_CONFIGURATION_FINGERPRINT
+
+        candidates = uow.session.query(ExtractionCandidate).all()
+        assert len(candidates) == outcome.candidate_count
+        assert all(c.field_name == VIN_FIELD for c in candidates)
+        assert all(c.field_name == "vehicles[].vin" for c in candidates)
+        assert all(c.tenant_id == 1 for c in candidates)
+        assert any(c.validation_status == "valid" for c in candidates)
+        assert any(c.normalized_value == "1HGCM82633A004352" for c in candidates)
+
+        evidence = uow.session.query(ExtractionCandidateEvidence).all()
+        assert len(evidence) == outcome.evidence_link_count
+        regions = {r.id: r for r in uow.session.query(DocumentRegion).all()}
+        pages = {p.id: p for p in uow.session.query(DocumentPage).all()}
+        for row in evidence:
+            region = regions[row.region_id]
+            page = pages[region.page_id]
+            assert region.region_type == "word"
+            assert row.page_number == page.page_number
+
+
+def test_persist_vin_empty_still_writes_component_run(tmp_path):
+    engine = init_db(str(tmp_path / "vin-empty.db"))
+    representation = _representation_with_words("Policy", "Number", "ABC-12345")
+
+    with UnitOfWork(engine) as uow:
+        document, run = _seed_document_and_run(uow.session, policy_number="POL-VIN-EMPTY")
+        persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        outcome = persist_vin_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        uow.commit()
+
+    assert outcome.status == "persisted"
+    assert outcome.candidate_count == 0
+    assert outcome.field_name == VIN_FIELD
+    with UnitOfWork(engine) as uow:
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(
+                component_type=COMPONENT_TYPE_FIELD_EXTRACTOR,
+                implementation_name=VIN_EXTRACTOR_NAME,
+            )
+            .count()
+            == 1
+        )
+        assert (
+            uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=VIN_FIELD)
+            .count()
+            == 0
+        )
+
+
+def test_persist_vin_invalid_wrong_length_and_characters(tmp_path, monkeypatch):
+    engine = init_db(str(tmp_path / "vin-invalid.db"))
+    representation = _representation_with_words("VIN", "1HGCM82633A004352")
+
+    with UnitOfWork(engine) as uow:
+        document, run = _seed_document_and_run(uow.session, policy_number="POL-VIN-INV")
+        persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+
+        def fake_extract(_representation):
+            return (
+                FieldCandidate(
+                    field_name=VIN_FIELD,
+                    value="1HGCM82633A00435",  # 16 chars, valid charset
+                    producer_id="test",
+                    evidence_refs=("page=1;word=0",),
+                ),
+                FieldCandidate(
+                    field_name=VIN_FIELD,
+                    value="1HGCM82633A00435I",  # contains I
+                    producer_id="test",
+                    evidence_refs=("page=1;word=1",),
+                ),
+                FieldCandidate(
+                    field_name=VIN_FIELD,
+                    value="1HGCM82633A004352",
+                    producer_id="test",
+                    evidence_refs=("page=1;word=1",),
+                ),
+            )
+
+        monkeypatch.setattr(
+            "core.application.candidate_persistence.extract_vin_candidates",
+            fake_extract,
+        )
+        outcome = persist_vin_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        uow.commit()
+
+    assert outcome.status == "persisted"
+    assert outcome.candidate_count >= 3
+    with UnitOfWork(engine) as uow:
+        rows = (
+            uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=VIN_FIELD)
+            .all()
+        )
+        statuses = {row.validation_status for row in rows}
+        assert "valid" in statuses
+        assert "invalid" in statuses
+        invalid = [row for row in rows if row.validation_status == "invalid"]
+        assert any(row.validation_reason_code == "wrong_length" for row in invalid)
+        assert any(row.validation_reason_code == "invalid_characters" for row in invalid)
+        assert any(row.normalized_value == "1HGCM82633A004352" for row in rows)
+
+
+def test_idempotent_rewrite_clears_all_nine_fields(tmp_path):
+    engine = init_db(str(tmp_path / "nine-idempotent.db"))
+    # Compact labels keep the shared _word_page fixture within 0..1 bounds (max 18 tokens).
+    first = _representation_with_words(
+        "Policy#",
+        "FIRST-12345",
+        "EffDate",
+        "01/15/2024",
+        "ExpDate",
+        "01/15/2025",
+        "NamedInsured",
+        "Alice",
+        "Carrier",
+        "Progressive",
+        "Underwriter",
+        "UFCC",
+        "NAIC",
+        "24260",
+        "Form#",
+        "CA2001",
+        "VIN",
+        "1HGCM82633A004352",
+    )
+    second = _representation_with_words(
+        "Policy#",
+        "SECOND-99999",
+        "EffDate",
+        "06/01/2025",
+        "ExpDate",
+        "06/01/2026",
+        "NamedInsured",
+        "Bob",
+        "Carrier",
+        "Geico",
+        "Underwriter",
+        "MMIC",
+        "NAIC",
+        "01234",
+        "Form#",
+        "CA9999",
+        "VIN",
+        "5YJSA1E14HF000001",
+    )
+
+    with UnitOfWork(engine) as uow:
+        document, run = _seed_document_and_run(uow.session, policy_number="POL-NINE-IDEM")
+        persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=first,
+        )
+        persist_policy_number_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=first,
+        )
+        persist_effective_date_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=first,
+        )
+        persist_expiration_date_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=first,
+        )
+        persist_insured_name_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=first,
+        )
+        persist_carrier_name_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=first,
+        )
+        persist_underwriter_name_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=first,
+        )
+        persist_naic_number_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=first,
+        )
+        persist_form_number_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=first,
+        )
+        persist_vin_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=first,
+        )
+
+        second_core = persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=second,
+        )
+        assert second_core.status == "persisted"
+        persist_policy_number_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=second,
+        )
+        persist_effective_date_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=second,
+        )
+        persist_expiration_date_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=second,
+        )
+        persist_insured_name_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=second,
+        )
+        persist_carrier_name_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=second,
+        )
+        persist_underwriter_name_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=second,
+        )
+        persist_naic_number_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=second,
+        )
+        persist_form_number_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=second,
+        )
+        persist_vin_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=second,
+        )
+        uow.commit()
+
+    with UnitOfWork(engine) as uow:
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
+            .count()
+            == 9
+        )
+        pn_values = [
+            str(c.normalized_value)
+            for c in uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=POLICY_NUMBER_FIELD)
+            .all()
+        ]
+        ed_values = [
+            str(c.normalized_value)
+            for c in uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=EFFECTIVE_DATE_FIELD)
+            .all()
+        ]
+        exp_values = [
+            str(c.normalized_value)
+            for c in uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=EXPIRATION_DATE_FIELD)
+            .all()
+        ]
+        ins_values = [
+            str(c.normalized_value)
+            for c in uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=INSURED_NAME_FIELD)
+            .all()
+        ]
+        car_values = [
+            str(c.normalized_value)
+            for c in uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=CARRIER_NAME_FIELD)
+            .all()
+        ]
+        uw_values = [
+            str(c.normalized_value)
+            for c in uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=UNDERWRITER_NAME_FIELD)
+            .all()
+        ]
+        naic_values = [
+            str(c.normalized_value)
+            for c in uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=NAIC_NUMBER_FIELD)
+            .all()
+        ]
+        form_values = [
+            str(c.normalized_value)
+            for c in uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=FORM_NUMBER_FIELD)
+            .all()
+        ]
+        vin_values = [
+            str(c.normalized_value)
+            for c in uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=VIN_FIELD)
+            .all()
+        ]
+        assert any("SECOND" in v for v in pn_values)
+        assert not any("FIRST" in v for v in pn_values)
+        assert "2025-06-01" in ed_values
+        assert "2024-01-15" not in ed_values
+        assert "2026-06-01" in exp_values
+        assert "2025-01-15" not in exp_values
+        assert "bob" in ins_values
+        assert "alice" not in ins_values
+        assert "geico" in car_values
+        assert "progressive" not in car_values
+        assert "mmic" in uw_values
+        assert "ufcc" not in uw_values
+        assert "01234" in naic_values
+        assert "24260" not in naic_values
+        assert "CA9999" in form_values
+        assert "CA2001" not in form_values
+        assert "5YJSA1E14HF000001" in vin_values
+        assert "1HGCM82633A004352" not in vin_values
+
+
+def test_vin_unresolved_evidence_ref_skipped(tmp_path, monkeypatch):
+    engine = init_db(str(tmp_path / "vin-unresolved.db"))
+    representation = _representation_with_words("VIN", "1HGCM82633A004352")
+
+    with UnitOfWork(engine) as uow:
+        document, run = _seed_document_and_run(uow.session, policy_number="POL-VIN-UNRES")
+        persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+
+        def fake_extract(_representation):
+            return (
+                FieldCandidate(
+                    field_name=VIN_FIELD,
+                    value="1HGCM82633A004352",
+                    producer_id="test",
+                    evidence_refs=("page=1;word=0", "page=99;word=0", "not-a-ref"),
+                ),
+            )
+
+        monkeypatch.setattr(
+            "core.application.candidate_persistence.extract_vin_candidates",
+            fake_extract,
+        )
+        outcome = persist_vin_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        uow.commit()
+
+    assert outcome.status == "persisted"
+    assert outcome.candidate_count == 1
+    assert outcome.unresolved_evidence_count == 2
+    assert outcome.evidence_link_count == 1
+
+
+def test_vin_tenant_mismatch_refuses_rows(tmp_path):
+    engine = init_db(str(tmp_path / "vin-tenant.db"))
+    representation = _representation_with_words("VIN", "1HGCM82633A004352")
+
+    with UnitOfWork(engine) as uow:
+        policy = _policy(policy_number="POL-VIN-TENANT")
+        uow.session.add(policy)
+        uow.session.flush()
+        document = Document(
+            tenant_id=1,
+            sha256="e" * 64,
+            document_type="policy_declaration",
+            source_channel="extraction",
+            parse_status="extracted",
+            review_status="completed",
+            policy_id=policy.id,
+        )
+        uow.session.add(document)
+        uow.session.flush()
+        run = ExtractionRun(
+            tenant_id=2,
+            correlation_id="vin-tenant",
+            document_sha256=document.sha256,
+            status="succeeded",
+            document_id=document.id,
+            policy_id=policy.id,
+            started_at=datetime.utcnow(),
+        )
+        uow.session.add(run)
+        uow.session.flush()
+        outcome = persist_vin_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        uow.commit()
+
+    assert outcome.status == "failed"
+    assert outcome.reason_code == "tenant_mismatch"
+    assert outcome.field_name == VIN_FIELD
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(ExtractionCandidate).count() == 0
+
+
+def test_field_independence_vin_failure(tmp_path, monkeypatch):
+    engine = init_db(str(tmp_path / "indep-vin-fail.db"))
+    store = InMemoryArtifactStore()
+    pdf = _pdf_with_policy_and_effective_date()
+    job_uuid, _sha, _ = _seed_user_and_job(
+        engine, store, idempotency_key="indep-vin-1", pdf=pdf
+    )
+    _execute_with_payload(
+        engine,
+        store,
+        job_uuid,
+        _saveable_payload(policy_number="POL-INDEP-VIN"),
+        pdf=pdf,
+    )
+
+    outcomes: list[CandidatePersistenceOutcome] = []
+    with UnitOfWork(engine) as uow:
+        service = ExtractionJobService(
+            uow.session,
+            store,
+            actor=_actor(),
+            document_core_persistence_mode="shadow",
+            candidate_persistence_mode="shadow",
+        )
+        monkeypatch.setattr(
+            "core.application.candidate_persistence.extract_vin_candidates",
+            lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("vin boom")),
+        )
+
+        def capture(outcome):
+            outcomes.append(outcome)
+
+        service._emit_candidate_persistence_telemetry = capture  # type: ignore[method-assign]
+        result = service.save_review_for_job(job_uuid, idempotency_key="indep-vin-save-1")
+        uow.commit()
+
+    assert result.success is True
+    assert result.disposition == "saved"
+    by_field = {o.field_name: o for o in outcomes}
+    assert by_field[POLICY_NUMBER_FIELD].status == "persisted"
+    assert by_field[EFFECTIVE_DATE_FIELD].status == "persisted"
+    assert by_field[EXPIRATION_DATE_FIELD].status == "persisted"
+    assert by_field[INSURED_NAME_FIELD].status == "persisted"
+    assert by_field[CARRIER_NAME_FIELD].status == "persisted"
+    assert by_field[UNDERWRITER_NAME_FIELD].status == "persisted"
+    assert by_field[NAIC_NUMBER_FIELD].status == "persisted"
+    assert by_field[FORM_NUMBER_FIELD].status == "persisted"
+    assert by_field[VIN_FIELD].status == "failed"
+    assert by_field[VIN_FIELD].reason_code == "extractor_failed"
+
+    with UnitOfWork(engine) as uow:
+        assert (
+            uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=POLICY_NUMBER_FIELD)
+            .count()
+            >= 1
+        )
+        assert (
+            uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=EFFECTIVE_DATE_FIELD)
+            .count()
+            >= 1
+        )
+        assert (
+            uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=VIN_FIELD)
+            .count()
+            == 0
+        )
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(
+                component_type=COMPONENT_TYPE_FIELD_EXTRACTOR,
+                implementation_name=POLICY_NUMBER_EXTRACTOR_NAME,
+            )
+            .count()
+            == 1
+        )
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(
+                component_type=COMPONENT_TYPE_FIELD_EXTRACTOR,
+                implementation_name=EFFECTIVE_DATE_EXTRACTOR_NAME,
+            )
+            .count()
+            == 1
+        )
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(
+                component_type=COMPONENT_TYPE_FIELD_EXTRACTOR,
+                implementation_name=EXPIRATION_DATE_EXTRACTOR_NAME,
+            )
+            .count()
+            == 1
+        )
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(
+                component_type=COMPONENT_TYPE_FIELD_EXTRACTOR,
+                implementation_name=INSURED_NAME_EXTRACTOR_NAME,
+            )
+            .count()
+            == 1
+        )
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(
+                component_type=COMPONENT_TYPE_FIELD_EXTRACTOR,
+                implementation_name=CARRIER_NAME_EXTRACTOR_NAME,
+            )
+            .count()
+            == 1
+        )
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(
+                component_type=COMPONENT_TYPE_FIELD_EXTRACTOR,
+                implementation_name=UNDERWRITER_NAME_EXTRACTOR_NAME,
+            )
+            .count()
+            == 1
+        )
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(
+                component_type=COMPONENT_TYPE_FIELD_EXTRACTOR,
+                implementation_name=NAIC_NUMBER_EXTRACTOR_NAME,
+            )
+            .count()
+            == 1
+        )
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(
+                component_type=COMPONENT_TYPE_FIELD_EXTRACTOR,
+                implementation_name=FORM_NUMBER_EXTRACTOR_NAME,
+            )
+            .count()
+            == 1
+        )
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(
+                component_type=COMPONENT_TYPE_FIELD_EXTRACTOR,
+                implementation_name=VIN_EXTRACTOR_NAME,
+            )
+            .count()
+            == 0
+        )
+
+
+def test_telemetry_identity_from_vin_outcome():
+    outcome = CandidatePersistenceOutcome(
+        status="persisted",
+        reason_code=None,
+        candidate_count=2,
+        valid_candidate_count=1,
+        evidence_link_count=1,
+        unresolved_evidence_count=0,
+        duration_ms=4,
+        field_name=VIN_FIELD,
+        extractor_name=VIN_EXTRACTOR_NAME,
+        extractor_version=VIN_EXTRACTOR_VERSION,
+        configuration_fingerprint=VIN_CONFIGURATION_FINGERPRINT,
+    )
+    captured: dict = {}
+
+    def fake_log_event(event_name, **kwargs):
+        captured["event"] = event_name
+        captured.update(kwargs)
+        return {"event": event_name}
+
+    import core.application.extraction_jobs as extraction_jobs
+
+    previous = extraction_jobs.log_event
+    extraction_jobs.log_event = fake_log_event
+    try:
+        ExtractionJobService._emit_candidate_persistence_telemetry(outcome)
+    finally:
+        extraction_jobs.log_event = previous
+
+    metadata = captured["metadata"]
+    assert metadata["field_name"] == VIN_FIELD
+    assert metadata["extractor_name"] == VIN_EXTRACTOR_NAME
+    assert metadata["extractor_version"] == VIN_EXTRACTOR_VERSION
+    assert metadata["configuration_fingerprint"] == VIN_CONFIGURATION_FINGERPRINT
+    forbidden = {
+        "text",
+        "filename",
+        "vin",
         "raw_value",
         "normalized_value",
         "snippet",

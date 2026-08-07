@@ -102,6 +102,15 @@ from modules.extraction.form_number_candidates import (
     normalize_form_number,
     validate_form_number_candidate,
 )
+from modules.extraction.vin_candidates import (
+    CONFIGURATION_FINGERPRINT as VIN_CONFIGURATION_FINGERPRINT,
+    VIN_EXTRACTOR_NAME,
+    VIN_EXTRACTOR_VERSION,
+    VIN_FIELD,
+    extract_vin_candidates,
+    normalize_vin_candidate,
+    validate_vin_candidate,
+)
 
 
 COMPONENT_TYPE_FIELD_EXTRACTOR = "field_extractor"
@@ -241,6 +250,21 @@ def _form_number_normalize(value: str) -> str:
     return normalize_form_number(value)
 
 
+def _vin_extract(
+    representation: DocumentRepresentation,
+) -> tuple[FieldCandidate, ...]:
+    # Call-time global lookup so monkeypatches of the module attribute work.
+    return extract_vin_candidates(representation)
+
+
+def _vin_validate(candidate: FieldCandidate) -> CandidateValidation:
+    return validate_vin_candidate(candidate)
+
+
+def _vin_normalize(value: str) -> str:
+    return normalize_vin_candidate(value)
+
+
 POLICY_NUMBER_SPEC = FieldExtractorSpec(
     field_name=POLICY_NUMBER_FIELD,
     extractor_name=POLICY_NUMBER_EXTRACTOR_NAME,
@@ -321,6 +345,16 @@ FORM_NUMBER_SPEC = FieldExtractorSpec(
     normalize=_form_number_normalize,
 )
 
+VIN_SPEC = FieldExtractorSpec(
+    field_name=VIN_FIELD,
+    extractor_name=VIN_EXTRACTOR_NAME,
+    extractor_version=VIN_EXTRACTOR_VERSION,
+    configuration_fingerprint=VIN_CONFIGURATION_FINGERPRINT,
+    extract=_vin_extract,
+    validate=_vin_validate,
+    normalize=_vin_normalize,
+)
+
 CANDIDATE_PERSISTENCE_SPECS: tuple[FieldExtractorSpec, ...] = (
     POLICY_NUMBER_SPEC,
     EFFECTIVE_DATE_SPEC,
@@ -330,6 +364,7 @@ CANDIDATE_PERSISTENCE_SPECS: tuple[FieldExtractorSpec, ...] = (
     UNDERWRITER_NAME_SPEC,
     NAIC_NUMBER_SPEC,
     FORM_NUMBER_SPEC,
+    VIN_SPEC,
 )
 
 
@@ -558,6 +593,23 @@ def persist_form_number_candidates(
         extraction_run_id=extraction_run_id,
         representation=representation,
         spec=FORM_NUMBER_SPEC,
+    )
+
+
+def persist_vin_candidates(
+    session: Session,
+    *,
+    document: Document,
+    extraction_run_id: int,
+    representation: DocumentRepresentation,
+) -> CandidatePersistenceOutcome:
+    """Thin wrapper: persist ``vehicles[].vin`` candidates (M07p)."""
+    return persist_field_candidates(
+        session,
+        document=document,
+        extraction_run_id=extraction_run_id,
+        representation=representation,
+        spec=VIN_SPEC,
     )
 
 
