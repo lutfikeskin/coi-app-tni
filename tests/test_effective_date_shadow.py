@@ -405,7 +405,7 @@ def test_extraction_service_disabled_never_calls_field_shadows(monkeypatch):
     assert date_calls == []
 
 
-def test_extraction_service_shadows_all_six_once_and_preserves_baseline_tuple(
+def test_extraction_service_shadows_all_seven_once_and_preserves_baseline_tuple(
     monkeypatch,
 ):
     import core.extraction_service as extraction_service
@@ -419,6 +419,7 @@ def test_extraction_service_shadows_all_six_once_and_preserves_baseline_tuple(
                 "insured_name": "John Smith",
                 "carrier_name": "Progressive",
                 "underwriter_name": "United Financial Casualty Company",
+                "naic_number": "24260",
             }
         },
         {"usage": 1},
@@ -432,6 +433,7 @@ def test_extraction_service_shadows_all_six_once_and_preserves_baseline_tuple(
         "insured": 0,
         "carrier": 0,
         "underwriter": 0,
+        "naic": 0,
     }
     monkeypatch.setattr(
         extraction_service,
@@ -460,6 +462,9 @@ def test_extraction_service_shadows_all_six_once_and_preserves_baseline_tuple(
         underwriter_name_shadow_runner=lambda *_a, **_k: calls.__setitem__(
             "underwriter", calls["underwriter"] + 1
         ),
+        naic_number_shadow_runner=lambda *_a, **_k: calls.__setitem__(
+            "naic", calls["naic"] + 1
+        ),
     )
     assert service.process_pdf(b"document", "key") is result
     assert calls == {
@@ -470,6 +475,7 @@ def test_extraction_service_shadows_all_six_once_and_preserves_baseline_tuple(
         "insured": 1,
         "carrier": 1,
         "underwriter": 1,
+        "naic": 1,
     }
 
 
@@ -487,6 +493,7 @@ def test_field_shadow_failures_are_independent_and_baseline_preserved(monkeypatc
         "insured": 0,
         "carrier": 0,
         "underwriter": 0,
+        "naic": 0,
     }
     effective_fails = ExtractionService(
         object(),
@@ -509,6 +516,9 @@ def test_field_shadow_failures_are_independent_and_baseline_preserved(monkeypatc
         underwriter_name_shadow_runner=lambda *_a, **_k: survivor_calls.__setitem__(
             "underwriter", survivor_calls["underwriter"] + 1
         ),
+        naic_number_shadow_runner=lambda *_a, **_k: survivor_calls.__setitem__(
+            "naic", survivor_calls["naic"] + 1
+        ),
     )
     # effective_date raising must not alter baseline nor block the other shadows.
     assert effective_fails.process_pdf(b"document", "key") is success_result
@@ -518,6 +528,7 @@ def test_field_shadow_failures_are_independent_and_baseline_preserved(monkeypatc
         "insured": 1,
         "carrier": 1,
         "underwriter": 1,
+        "naic": 1,
     }
 
     other_calls = {
@@ -526,6 +537,7 @@ def test_field_shadow_failures_are_independent_and_baseline_preserved(monkeypatc
         "insured": 0,
         "carrier": 0,
         "underwriter": 0,
+        "naic": 0,
     }
     policy_fails = ExtractionService(
         object(),
@@ -548,6 +560,9 @@ def test_field_shadow_failures_are_independent_and_baseline_preserved(monkeypatc
         underwriter_name_shadow_runner=lambda *_a, **_k: other_calls.__setitem__(
             "underwriter", other_calls["underwriter"] + 1
         ),
+        naic_number_shadow_runner=lambda *_a, **_k: other_calls.__setitem__(
+            "naic", other_calls["naic"] + 1
+        ),
     )
     assert policy_fails.process_pdf(b"document", "key") is success_result
     assert other_calls == {
@@ -556,6 +571,7 @@ def test_field_shadow_failures_are_independent_and_baseline_preserved(monkeypatc
         "insured": 1,
         "carrier": 1,
         "underwriter": 1,
+        "naic": 1,
     }
 
     error_result = (None, {"usage": 1}, "baseline failed")
@@ -573,6 +589,7 @@ def test_field_shadow_failures_are_independent_and_baseline_preserved(monkeypatc
         underwriter_name_shadow_runner=lambda *_a, **_k: pytest.fail(
             "underwriter shadowed"
         ),
+        naic_number_shadow_runner=lambda *_a, **_k: pytest.fail("naic shadowed"),
     )
     assert no_shadow.process_pdf(b"document", "key") is error_result
 

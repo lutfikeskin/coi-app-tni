@@ -1,18 +1,20 @@
 # Insurance Document Intelligence — M07k NAIC-Number Shadow
 
-This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: APPROVED_FOR_IMPLEMENTATION.** Authority effect: `shadow` (telemetry-only). Gemini remains the sole authoritative extraction baseline. No persistence; no new-runtime authority.
+This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: IMPLEMENTED (Reviewer ready; awaiting merge).** Authority effect: `shadow` (telemetry-only). Gemini remains the sole authoritative extraction baseline. No persistence; no new-runtime authority.
 
 ## Purpose / Big Picture
 
-Add the next M07 scalar after underwriter (M07i/M07j): deterministic in-memory `policy.naic_number` candidates with value-free shadow telemetry under existing `CANDIDATE_GENERATION_MODE`, cloning the M07a policy-number digit/label pattern. Persistence deferred to M07l. Form/VIN deferred.
+Add the next M07 scalar after underwriter (M07i/M07j): deterministic in-memory `policy.naic_number` candidates with value-free shadow telemetry under existing `CANDIDATE_GENERATION_MODE`, cloning the M06a policy-number digit/label pattern. Persistence deferred to M07l. Form/VIN deferred.
 
 ## Progress
 
 - [x] (2026-08-08) Explorer + Migration Planner (`wfr_0afe8d5a`) produced packet `.agent/task_packets/m07k_naic_shadow.md`
 - [x] (2026-08-08) Explicit user approval recorded below
-- [ ] Branch `extract/07k-naic-shadow` from `new-extraction-pipeline` @ `47e7abf`
-- [ ] Extractor + shadow observer + seventh extraction_service runner
-- [ ] Independent Tester + Reviewer
+- [x] (2026-08-08) Branch `extract/07k-naic-shadow` from `new-extraction-pipeline` (tip after `47e7abf`; includes six field shadows through underwriter)
+- [x] (2026-08-08) Extractor + shadow observer + seventh extraction_service runner + focused tests + docs
+- [x] (2026-08-08) Independent Tester (`wfr_0fc88a57` Verify) — assessment pass
+- [x] (2026-08-08) Independent Reviewer (`wfr_0fc88a57` Review) — verdict `ready`
+- [x] (2026-08-08) Commit allowlisted M07k implementation on milestone branch
 - [ ] Merge to `new-extraction-pipeline` (human decision)
 
 ## Approval record
@@ -31,10 +33,11 @@ Add the next M07 scalar after underwriter (M07i/M07j): deterministic in-memory `
 - (planning) Base is clean NEP after M07j land (`47e7abf`) — no held stack.
 - (planning) Seventh field shadow; six-field persistence unchanged until M07l.
 - (planning) `utils/naic_utils.py` remains zero-diff; shadow reimplements digit rules without registry lookup.
+- (implementation) Worker cut from current NEP tip that ancestors `47e7abf` and still contains the six-field shadow set + six-field `CANDIDATE_PERSISTENCE_SPECS`.
 
 ## Decision Log
 
-See packet D-M07K-* decisions.
+See packet D-M07K-* decisions. Accepted for this slice without change.
 
 ## Outcomes & Retrospective
 
@@ -42,7 +45,7 @@ See packet D-M07K-* decisions.
 
 ## Validation and Acceptance
 
-See packet verification commands and acceptance criteria.
+See packet verification commands and acceptance criteria. Worker ran focused + deterministic suite (ignore accuracy + e2e); see Worker handoff for observed outcomes.
 
 ## Rollback
 
