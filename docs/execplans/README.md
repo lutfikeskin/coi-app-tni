@@ -34,6 +34,7 @@ Living execution plans follow [`.agent/PLANS.md`](../../.agent/PLANS.md). Keep e
 | [`insurance_document_intelligence_m07j_underwriter_name_persistence.md`](insurance_document_intelligence_m07j_underwriter_name_persistence.md) | Persist underwriter-name candidates/evidence at save time (merged to NEP `c44ecd8`). |
 | [`insurance_document_intelligence_m07k_naic_shadow.md`](insurance_document_intelligence_m07k_naic_shadow.md) | In-memory `policy.naic_number` shadow telemetry (merged to NEP `aa4a19a`). |
 | [`insurance_document_intelligence_m07l_naic_number_persistence.md`](insurance_document_intelligence_m07l_naic_number_persistence.md) | Persist naic_number candidates/evidence at save time (merged to NEP `f888765`). |
+| [`insurance_document_intelligence_m07m_form_number_shadow.md`](insurance_document_intelligence_m07m_form_number_shadow.md) | In-memory `endorsement.endorsement_form_number` shadow telemetry (approved for implementation). |
 | [`insurance_document_intelligence_m01_evaluation_baseline.md`](insurance_document_intelligence_m01_evaluation_baseline.md) | M01 evaluation corpus / holdouts / live baselines (PROPOSED; promotion measurement gate). |
 | [`extraction_enterprise_hardening.md`](extraction_enterprise_hardening.md) | Strengthen extraction provenance, review, evaluation, and product extension boundaries. |
 | [`htmx_jinja_migration.md`](htmx_jinja_migration.md) | Migrate workflows from Streamlit to FastAPI/Jinja/HTMX one production-safe cutover at a time. |
