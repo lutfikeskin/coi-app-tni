@@ -17,14 +17,14 @@ After Packet 1, a user-pinned policy upload with no early-page document-type hin
 - [x] (2026-08-07) User approved Packet 1; `extraction-milestone-implement` `wfr_9d3f7e72-43c1-43d3-adf9-d5bddd8e0525` ran Worker → Tester → Reviewer
 - [x] (2026-08-07) Packet 1 code + tests on `extract/cleanup-m02-routing-default`; Reviewer `changes_required` for process (REV-001/002), code `accept_with_risks`
 - [x] (2026-08-07) Address Reviewer findings: commit allowed deliverables only; exclude `docs/database/`; assert log `source=unknown` (REV-003)
-- [ ] Merge Packet 1 to NEP after Integrator clear (REV-004: NEP tip docs-contract/e2e red — waive or remediate separately; do not expand Packet 1)
-- [ ] Merge or rebase `extract/00-docs-staple-repair` onto NEP so deviation record + Sol brief + M00 staples are on the integration tip (prerequisite for Packet 2 architecture alignment docs)
-- [ ] Packet 2: `cleanup-docs-sql-annotation` — dual-map NEP shipped DI schema vs architecture roadmap §8 DDL; clarify 31-table staple is core-platform only
+- [x] (2026-08-07) Merge Packet 1 to NEP (`cf23708`); REV-004 suite red remains a separate waiver/remediation track
+- [x] (2026-08-07) Fast-forward `extract/00-docs-staple-repair` onto NEP (`c650e90` then Packet 1) — deviation record, Sol brief, M00 staples, design SQL on tip
+- [x] (2026-08-07) Packet 2: `cleanup-docs-sql-annotation` — shipped DI dual-map + 31-table scope clarification + deviation §8 confirmed triage
 - [ ] Packet 3: `cleanup-m02-model-config` — env-backed model/thinking; preserve defaults + fingerprint/cache invalidation
 - [ ] Packet 4: `cleanup-m02-stage-timing` — pass per-step `duration_ms` into `steps_json`; keep metadata PII-safe
 - [ ] Gold-labeler impact note (docs-only if needed)
 - [ ] After Packets 1–4: open standalone M01 ExecPlan when scheduled
-- [ ] M07d remains a separate approval track (prefer Packet 1 merged first)
+- [ ] M07d remains a separate approval track
 
 ## Surprises & Discoveries
 
@@ -72,13 +72,21 @@ After Packet 1, a user-pinned policy upload with no early-page document-type hin
   Rationale: Reviewer REV-001/002/004; user directed accept-commit without ignoring findings.
   Date/Author: 2026-08-07 / parent thread after `wfr_9d3f7e72`
 
+- Decision: D-CLEAN-5 Applied (Packet 2): publish `nep_shipped_di_schema_map.md`; clarify 31-table SQL is core-platform only; annotate architecture roadmap §8.1; update deviation record triage to confirmed KEEP/FIX status.
+  Rationale: Planners must not invent conflicting migrations; alignment with original architecture intent without live renames.
+  Date/Author: 2026-08-07 / Packet 2 on `extract/cleanup-docs-sql-annotation`
+
 ## Outcomes & Retrospective
 
-### Packet 1 (in progress toward merge)
+### Packet 1 (merged to NEP)
 
-- Objective achieved in working tree: pinned + empty early text → `document_type=unknown`; quote and hint paths preserved; focused suite 25/25.
-- Reviewer: code `accept_with_risks`; merge blocked until commit hygiene (addressed in this commit).
-- Remaining: push/PR/merge to NEP; Integrator must exclude out-of-scope paths; suite waiver/remediation tracked separately.
+- Objective: pinned + empty early text → `document_type=unknown`; quote and hint paths preserved; focused suite 25/25; log `source=unknown` asserted.
+- Merged to `new-extraction-pipeline` at `cf23708` after staple-repair FF (`c650e90`).
+- Remaining risk: REV-004 deterministic suite red on NEP tip (docs-contract/e2e) — separate from Packet 1.
+
+### Packet 2 (docs annotation)
+
+- Dual-map shipped DI schema vs roadmap §8; 31-table staple scoped as core-platform design-only; deviation record §8 marked confirmed.
 
 ## Context and Orientation
 

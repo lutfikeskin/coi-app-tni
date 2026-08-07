@@ -69,12 +69,12 @@ End-state target (LLM-assisted control plane, Gemini as adapter until promotion)
 
 ### Target SQL / roadmap naming not shipped as drawn
 
-- `document_processor_runs`, `extraction_attempts` (NEP kept `extraction_runs`)
-- `extraction_resolutions` as a separate authoritative table
-- Text-heavy page/region columns from the 31-table design
-- Broader catalog tables (`extraction_plans`, `document_form_families`, …) — later milestones only
+- Architecture roadmap §8 sketches: `document_processor_runs`, `extraction_attempts` naming tension (NEP kept `extraction_runs`), text-heavy pages/regions, candidate `field_path`, separate `extraction_resolutions`, planner catalogs
+- The **31-table** design SQL is core-platform only; it does **not** define the DI extension tables above. Do not treat missing DI tables in that file as an implementation gap in the staple.
 
 Do **not** execute the 31-table SQL against NEP databases. Future slices remain additive Alembic migrations.
+
+**Dual map (shipped ↔ roadmap §8):** [`nep_shipped_di_schema_map.md`](nep_shipped_di_schema_map.md) (cleanup Packet 2).
 
 ## 5. Implemented inventory (NEP)
 
@@ -102,7 +102,7 @@ Concrete flags in use include `DOCUMENT_CORE_MODE`, `DOCUMENT_CORE_PERSISTENCE_M
 | Item | Status |
 |---|---|
 | M01 evaluation corpus / holdouts / live baselines as promotion gate | Still required before authority; no full M01 ExecPlan on NEP tip |
-| M02 immediate fixes (unsafe routing default, model config, cache policy, stage telemetry) | Still open |
+| M02 immediate fixes (unsafe routing default, model config, cache policy, stage telemetry) | Routing default **closed** on NEP (`cleanup-m02-routing-default`, 2026-08-07): pinned + no hint → `unknown`. Model config + stage timing remain open (cleanup Packets 3–4). Cache policy still verify/split. |
 | Full preflight / text-poor detection / selective OCR | Future (`ocr_fallback`, M08+) |
 | Planner, fast/enriched paths, quality gate | **M08** |
 | pdf-inspector vs PyMuPDF bake-off | **M08** planning input (documented; not started) |
@@ -118,27 +118,23 @@ Concrete flags in use include `DOCUMENT_CORE_MODE`, `DOCUMENT_CORE_PERSISTENCE_M
 4. Treat Path B / geometry-only / PyMuPDF / shipped naming as **current NEP practice** until an approved packet or ADR revises them (see §8 — open to planner revision).
 5. Stop navigating from the superseded monolithic ExecPlan except as historical context.
 
-## 8. Provisional triage seed (open to Sol revision)
+## 8. Triage (confirmed 2026-08-07)
 
-**Seed hypotheses only.** A planner (including Sol 5.6 High) must confirm, replace, or refine this table with evidence. It is **not** binding doctrine. Foundations may remain, adjust, or be revisited toward original architecture / 31-table **intent**.
+Explorer + Migration Planner (Grok 4.5 High) confirmed the seed. **No Revisit wave** in cleanup. Living plan: [`../execplans/insurance_document_intelligence_nep_cleanup_and_replan.md`](../execplans/insurance_document_intelligence_nep_cleanup_and_replan.md).
 
-| Class | Item | One-line seed rationale |
+| Class | Item | Status |
 |---|---|---|
-| KEEP or REVISIT | Path B save-time document identity | Shipped via M06b ADR; aligns durable DI rows with canonical document UUID; may revisit if intake-time identity better matches target diagrams |
-| KEEP or REVISIT | Geometry-only `document_pages` / `document_regions` | PII/security posture (no source text at rest); may revisit if evidence/review needs durable text with controlled retention |
-| KEEP or REVISIT | PyMuPDF as current `DocumentProcessor` | Working adapter; pdf-inspector bake-off already deferred to M08 — Sol may reorder or recommend earlier bake-off |
-| KEEP or REVISIT | Table / field naming (`pipeline_component_runs`, `extraction_runs`, candidate `field_name`) | Shipped on NEP; 31-table / roadmap used different names — annotate docs vs rename vs dual-map is an open call |
-| KEEP | Shadow / disabled DI flags; Gemini authority until M11 | Authority protection; soft rail unless explicit promotion decision |
-| FIX | Unsafe routing default `doc_type_hint or "declarations_page"` | User-pinned policy path invents document type when hint missing — [`../../modules/extraction/document_routing.py`](../../modules/extraction/document_routing.py) ~L232 |
-| FIX | M02 Phase‑1 leftovers: model config, cache policy, stage telemetry | Called out in `AGENTS.md` / historical plan; M02 ExecPlan explicitly left routing/config/cache unchanged |
-| FIX (docs) | 31-table / roadmap DDL names vs shipped schema | Planners must not invent conflicting migrations; annotate design SQL / roadmaps |
-| DEFER | Full preflight, text-poor detection, selective OCR (`ocr_fallback`) | Target Phase 2; beyond thin M04 |
-| DEFER | Planner, fast vs enriched paths, quality gate | M08–M09 per program roadmap |
-| DEFER | pdf-inspector vs PyMuPDF insurance-fixture bake-off | Documented M08 planning input |
-| DEFER | Review evidence UI; forms/tables; controlled promotion | M09–M11 |
-| DEFER | Rewriting pages to store text; renaming live tables to `document_processor_runs` | High blast radius unless Sol’s Revisit packet justifies and user approves |
+| KEEP | Path B save-time document identity | Confirmed (ADR-0001 / M06b) |
+| KEEP | Geometry-only `document_pages` / `document_regions` | Confirmed (PII posture) |
+| KEEP | PyMuPDF as current `DocumentProcessor` | Confirmed; pdf-inspector bake-off stays M08 |
+| KEEP | Naming: `pipeline_component_runs`, `extraction_runs`, candidate `field_name` | Confirmed; dual-map docs via Packet 2 — not live renames |
+| KEEP | Shadow / disabled DI flags; Gemini authority until M11 | Confirmed |
+| FIX (closed) | Unsafe routing default invents `declarations_page` | **Done** — Packet 1: pinned + no hint → `unknown` |
+| FIX (docs) | Roadmap §8 / 31-table scope vs shipped DI schema | **Packet 2** — [`nep_shipped_di_schema_map.md`](nep_shipped_di_schema_map.md) |
+| FIX | Model config; stage timing (+ cache verify) | Packets 3–4 (open) |
+| DEFER | OCR / preflight / enriched path; planner/quality gate; review UI; forms; promotion; table renames / text-at-rest | M08–M11 or explicit Revisit |
 
-Entrypoint for planner work: [`SOL_CLEANUP_AND_ROADMAP_REPLAN_BRIEF.md`](SOL_CLEANUP_AND_ROADMAP_REPLAN_BRIEF.md).
+Historical briefing entrypoint: [`SOL_CLEANUP_AND_ROADMAP_REPLAN_BRIEF.md`](SOL_CLEANUP_AND_ROADMAP_REPLAN_BRIEF.md).
 
 ## 9. Concrete debt map
 
@@ -146,10 +142,10 @@ Docs-only pointers for verification (not an implementation mandate). Suggested p
 
 | Debt | Location | Suggested packet id |
 |---|---|---|
-| Routing default invents `declarations_page` when user pins policy type and text hint is absent | `modules/extraction/document_routing.py` — `resolve_routing` (~L228–L246); tests: `tests/test_document_routing.py` | `m02-routing-default` |
-| Extraction / routing model names hardcoded | `core/extraction_contract.py` — `ROUTING_MODEL`, `EXTRACTION_MODEL` (and related thinking-budget constants if present) | `m02-model-config` |
-| Cache / stage telemetry / config outside hardcoded constants | Called out in program/architecture roadmaps (M02) and historical ExecPlan; verify current Gemini path under `modules/extraction/` + `core/application/` before scoping | `m02-cache-telemetry` (split if large) |
-| Design SQL naming vs shipped DI tables | `docs/database/coi_platform_core_31_tables.sql`, `docs/database/README.md`, architecture/program roadmaps, this record §4 | `docs-sql-annotation` |
+| ~~Routing default invents `declarations_page`~~ | Closed by `cleanup-m02-routing-default` on NEP | — |
+| Extraction / routing model names hardcoded | `core/extraction_contract.py` — `ROUTING_MODEL`, `EXTRACTION_MODEL` (and related thinking-budget constants if present) | `cleanup-m02-model-config` |
+| Cache / stage telemetry / config outside hardcoded constants | Called out in program/architecture roadmaps (M02) and historical ExecPlan; verify current Gemini path under `modules/extraction/` + `core/application/` before scoping | `cleanup-m02-stage-timing` (+ cache split if needed) |
+| Design SQL / roadmap §8 naming vs shipped DI tables | `docs/database/README.md`, [`nep_shipped_di_schema_map.md`](nep_shipped_di_schema_map.md), architecture roadmap §8.1 note, this record §4 | `cleanup-docs-sql-annotation` |
 | M04 thinner than Phase 2 (page-count shadow only) | `docs/execplans/insurance_document_intelligence_m04_document_core_shadow.md`; flags `DOCUMENT_CORE_*` | future M08+ / enriched-path packets |
 | Gold labeler / golden `_meta.document_type` contracts | `tools/gold_labeler/`, `tools/gold_labeler/README.md`, labeling notes in `docs/DEVELOPMENT.md` / `docs/EXTRACTION.md` | only if taxonomy or golden shape changes |
 

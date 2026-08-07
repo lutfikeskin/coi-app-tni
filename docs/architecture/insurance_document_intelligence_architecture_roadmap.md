@@ -345,6 +345,8 @@ The reduced 31-table PostgreSQL design already covers tenants, users, customer a
 
 A naming decision is required during migration: the current runtime uses ExtractionRun while the proposed PostgreSQL platform uses extraction attempts. The production schema should adopt one canonical concept and provide a single migration mapping; it should not retain two overlapping run/attempt models.
 
+**NEP integration note (2026-08-07, docs annotation only):** On `new-extraction-pipeline`, the runtime kept `extraction_runs` and shipped additive DI tables under different names/columns than the §8.2–§8.3 sketches (for example `pipeline_component_runs` instead of `document_processor_runs`, geometry-only pages/regions, candidate `field_name` instead of `field_path`). The 31-table SQL file remains core-platform design-only and does not define those DI extension tables. Planners must use the dual map in [`nep_shipped_di_schema_map.md`](nep_shipped_di_schema_map.md) and current Alembic truth; do not execute the 31-table SQL or invent conflicting renames without an approved Revisit packet. See also [`insurance_document_intelligence_nep_deviation_record.md`](insurance_document_intelligence_nep_deviation_record.md) §4 and cleanup D-CLEAN-5.
+
 ## 8.2 New logical entities
 | **Entity**                    | **Purpose**                                                                                                               |
 |-------------------------------|---------------------------------------------------------------------------------------------------------------------------|

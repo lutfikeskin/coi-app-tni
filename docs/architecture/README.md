@@ -9,7 +9,8 @@ This directory is the canonical home for the insurance document-intelligence tar
 - **Architecture diagrams:** [`assets/current-vs-target.png`](assets/current-vs-target.png), [`assets/gated-roadmap.png`](assets/gated-roadmap.png), and [`assets/target-runtime-architecture.png`](assets/target-runtime-architecture.png) are explanatory assets, not executable specifications.
 - **Decision index:** [`decisions/README.md`](decisions/README.md) lists control-plane and related decision records under `decisions/`.
 - **NEP deviation record:** [`insurance_document_intelligence_nep_deviation_record.md`](insurance_document_intelligence_nep_deviation_record.md) records where integration-branch implementation diverged from M00 staples (architecture, database design, missed/future work).
-- **Sol cleanup / replan briefing:** [`SOL_CLEANUP_AND_ROADMAP_REPLAN_BRIEF.md`](SOL_CLEANUP_AND_ROADMAP_REPLAN_BRIEF.md) is the planner entrypoint for Keep/Fix/Defer/Revisit triage and future ExecPlan replan (docs only until user approval).
+- **NEP shipped DI schema map:** [`nep_shipped_di_schema_map.md`](nep_shipped_di_schema_map.md) dual-maps roadmap §8 / design-intent names to Alembic-shipped DI tables (docs only; not a migration).
+- **Sol cleanup / replan briefing:** [`SOL_CLEANUP_AND_ROADMAP_REPLAN_BRIEF.md`](SOL_CLEANUP_AND_ROADMAP_REPLAN_BRIEF.md) is the planner entrypoint for Keep/Fix/Defer/Revisit triage and future ExecPlan replan (docs only until user approval). Living cleanup ExecPlan: [`../execplans/insurance_document_intelligence_nep_cleanup_and_replan.md`](../execplans/insurance_document_intelligence_nep_cleanup_and_replan.md).
 
 ### Two different ADR-0001 artifacts (do not conflate)
 
@@ -42,7 +43,7 @@ Protected holdout evaluation, security, cost/latency, operator review, migration
 
 ## Canonical-path rule
 
-The canonical architecture roadmap is the file in this directory. Do not restore a root-level duplicate `insurance_document_intelligence_architecture_roadmap.md` onto this branch. The target database design is indexed at [`../database/README.md`](../database/README.md) (`coi_platform_core_31_tables.sql`); it is design-only and not current ORM/Alembic truth. Current schema operating policy remains [`../DATABASE.md`](../DATABASE.md).
+The canonical architecture roadmap is the file in this directory. Do not restore a root-level duplicate `insurance_document_intelligence_architecture_roadmap.md` onto this branch. The target **core platform** database design is indexed at [`../database/README.md`](../database/README.md) (`coi_platform_core_31_tables.sql`); it is design-only and not current ORM/Alembic truth. Document-intelligence extension naming that appears in roadmap §8 is dual-mapped to NEP shipped tables in [`nep_shipped_di_schema_map.md`](nep_shipped_di_schema_map.md). Current schema operating policy remains [`../DATABASE.md`](../DATABASE.md).
 
 ## Navigation
 
@@ -51,6 +52,8 @@ The canonical architecture roadmap is the file in this directory. Do not restore
 - Current schema and migration policy: [`../DATABASE.md`](../DATABASE.md)
 - Target schema design (do not execute): [`../database/README.md`](../database/README.md)
 - NEP vs M00 deviations: [`insurance_document_intelligence_nep_deviation_record.md`](insurance_document_intelligence_nep_deviation_record.md)
+- NEP shipped DI schema map: [`nep_shipped_di_schema_map.md`](nep_shipped_di_schema_map.md)
 - Sol cleanup / roadmap replan briefing: [`SOL_CLEANUP_AND_ROADMAP_REPLAN_BRIEF.md`](SOL_CLEANUP_AND_ROADMAP_REPLAN_BRIEF.md)
+- Cleanup ExecPlan: [`../execplans/insurance_document_intelligence_nep_cleanup_and_replan.md`](../execplans/insurance_document_intelligence_nep_cleanup_and_replan.md)
 - Current sequencing and release gates: [`../ROADMAP.md`](../ROADMAP.md)
 - Active ExecPlans index: [`../execplans/README.md`](../execplans/README.md)
