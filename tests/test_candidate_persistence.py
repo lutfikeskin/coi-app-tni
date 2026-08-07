@@ -1,4 +1,4 @@
-"""M06c/M07b save-time candidate and evidence persistence tests."""
+"""M06c/M07b/M07d save-time candidate and evidence persistence tests."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from core.application.candidate_persistence import (
     COMPONENT_TYPE_FIELD_EXTRACTOR,
     CandidatePersistenceOutcome,
     persist_effective_date_candidates,
+    persist_expiration_date_candidates,
     persist_policy_number_candidates,
 )
 from core.application.document_core_persistence import (
@@ -59,6 +60,12 @@ from modules.extraction.effective_date_candidates import (
     EFFECTIVE_DATE_EXTRACTOR_NAME,
     EFFECTIVE_DATE_EXTRACTOR_VERSION,
     EFFECTIVE_DATE_FIELD,
+)
+from modules.extraction.expiration_date_candidates import (
+    CONFIGURATION_FINGERPRINT as EXPIRATION_DATE_CONFIGURATION_FINGERPRINT,
+    EXPIRATION_DATE_EXTRACTOR_NAME,
+    EXPIRATION_DATE_EXTRACTOR_VERSION,
+    EXPIRATION_DATE_FIELD,
 )
 from modules.extraction.policy_number_candidates import (
     CONFIGURATION_FINGERPRINT as POLICY_NUMBER_CONFIGURATION_FINGERPRINT,
@@ -652,7 +659,7 @@ def test_shadow_save_persists_candidates_and_evidence(tmp_path):
             uow.session.query(PipelineComponentRun)
             .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
             .count()
-            == 2
+            == 3
         )
         assert uow.session.query(ExtractionCandidate).count() >= 1
         assert uow.session.query(ExtractionCandidateEvidence).count() >= 1
@@ -1367,19 +1374,21 @@ def test_shadow_save_emits_per_field_telemetry(tmp_path):
         uow.commit()
 
     assert result.success is True
-    assert len(outcomes) == 2
+    assert len(outcomes) == 3
     assert outcomes[0].field_name == POLICY_NUMBER_FIELD
     assert outcomes[1].field_name == EFFECTIVE_DATE_FIELD
+    assert outcomes[2].field_name == EXPIRATION_DATE_FIELD
     assert all(o.status == "persisted" for o in outcomes)
     assert outcomes[0].extractor_name == POLICY_NUMBER_EXTRACTOR_NAME
     assert outcomes[1].extractor_name == EFFECTIVE_DATE_EXTRACTOR_NAME
+    assert outcomes[2].extractor_name == EXPIRATION_DATE_EXTRACTOR_NAME
 
     with UnitOfWork(engine) as uow:
         assert (
             uow.session.query(PipelineComponentRun)
             .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
             .count()
-            == 2
+            == 3
         )
         assert (
             uow.session.query(ExtractionCandidate)
@@ -1422,15 +1431,17 @@ def test_core_dependency_emits_skip_per_field(tmp_path):
         uow.commit()
 
     assert result.success is True
-    assert len(outcomes) == 2
+    assert len(outcomes) == 3
     assert {o.field_name for o in outcomes} == {
         POLICY_NUMBER_FIELD,
         EFFECTIVE_DATE_FIELD,
+        EXPIRATION_DATE_FIELD,
     }
     assert all(o.status == "skipped" for o in outcomes)
     assert all(o.reason_code == "regions_missing" for o in outcomes)
     assert outcomes[0].extractor_name == POLICY_NUMBER_EXTRACTOR_NAME
     assert outcomes[1].extractor_name == EFFECTIVE_DATE_EXTRACTOR_NAME
+    assert outcomes[2].extractor_name == EXPIRATION_DATE_EXTRACTOR_NAME
 
 
 def test_telemetry_identity_from_effective_date_outcome():
@@ -1472,6 +1483,478 @@ def test_telemetry_identity_from_effective_date_outcome():
         "text",
         "filename",
         "effective_date",
+        "raw_value",
+        "normalized_value",
+        "snippet",
+        "content",
+    }
+    assert forbidden.isdisjoint(metadata.keys())
+
+
+def test_persist_expiration_date_candidates_success(tmp_path):
+    engine = init_db(str(tmp_path / "exp-success.db"))
+    representation = _representation_with_words("Expiration", "Date", "01/15/2025")
+
+    with UnitOfWork(engine) as uow:
+        document, run = _seed_document_and_run(uow.session, policy_number="POL-EXP-OK")
+        core = persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        assert core.status == "persisted"
+        outcome = persist_expiration_date_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        uow.commit()
+
+    assert outcome.status == "persisted"
+    assert outcome.field_name == EXPIRATION_DATE_FIELD
+    assert outcome.extractor_name == EXPIRATION_DATE_EXTRACTOR_NAME
+    assert outcome.candidate_count >= 1
+    assert outcome.valid_candidate_count >= 1
+    assert outcome.evidence_link_count >= 1
+
+    with UnitOfWork(engine) as uow:
+        extractor_runs = (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
+            .all()
+        )
+        assert len(extractor_runs) == 1
+        assert extractor_runs[0].implementation_name == EXPIRATION_DATE_EXTRACTOR_NAME
+        assert extractor_runs[0].implementation_version == EXPIRATION_DATE_EXTRACTOR_VERSION
+        assert extractor_runs[0].config_fingerprint == EXPIRATION_DATE_CONFIGURATION_FINGERPRINT
+
+        candidates = uow.session.query(ExtractionCandidate).all()
+        assert len(candidates) == outcome.candidate_count
+        assert all(c.field_name == EXPIRATION_DATE_FIELD for c in candidates)
+        assert all(c.tenant_id == 1 for c in candidates)
+        assert any(c.validation_status == "valid" for c in candidates)
+        assert any(c.normalized_value == "2025-01-15" for c in candidates)
+
+        evidence = uow.session.query(ExtractionCandidateEvidence).all()
+        assert len(evidence) == outcome.evidence_link_count
+        regions = {r.id: r for r in uow.session.query(DocumentRegion).all()}
+        pages = {p.id: p for p in uow.session.query(DocumentPage).all()}
+        for row in evidence:
+            region = regions[row.region_id]
+            page = pages[region.page_id]
+            assert region.region_type == "word"
+            assert row.page_number == page.page_number
+
+
+def test_persist_expiration_date_empty_still_writes_component_run(tmp_path):
+    engine = init_db(str(tmp_path / "exp-empty.db"))
+    representation = _representation_with_words("Policy", "Number", "ABC-12345")
+
+    with UnitOfWork(engine) as uow:
+        document, run = _seed_document_and_run(uow.session, policy_number="POL-EXP-EMPTY")
+        persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        outcome = persist_expiration_date_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        uow.commit()
+
+    assert outcome.status == "persisted"
+    assert outcome.candidate_count == 0
+    assert outcome.field_name == EXPIRATION_DATE_FIELD
+    with UnitOfWork(engine) as uow:
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(
+                component_type=COMPONENT_TYPE_FIELD_EXTRACTOR,
+                implementation_name=EXPIRATION_DATE_EXTRACTOR_NAME,
+            )
+            .count()
+            == 1
+        )
+        assert (
+            uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=EXPIRATION_DATE_FIELD)
+            .count()
+            == 0
+        )
+
+
+def test_persist_expiration_date_invalid_implausible_year(tmp_path):
+    engine = init_db(str(tmp_path / "exp-invalid.db"))
+    representation = _representation_with_words(
+        "Expiration", "Date", "01/15/1889", "Expiration", "Date", "01/15/2025"
+    )
+
+    with UnitOfWork(engine) as uow:
+        document, run = _seed_document_and_run(uow.session, policy_number="POL-EXP-INV")
+        persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        outcome = persist_expiration_date_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        uow.commit()
+
+    assert outcome.status == "persisted"
+    assert outcome.candidate_count >= 2
+    with UnitOfWork(engine) as uow:
+        rows = (
+            uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=EXPIRATION_DATE_FIELD)
+            .all()
+        )
+        statuses = {row.validation_status for row in rows}
+        assert "valid" in statuses
+        assert "invalid" in statuses
+        invalid = [row for row in rows if row.validation_status == "invalid"]
+        assert any(row.validation_reason_code == "implausible_year" for row in invalid)
+
+
+def test_idempotent_rewrite_clears_all_three_fields(tmp_path):
+    engine = init_db(str(tmp_path / "three-idempotent.db"))
+    first = _representation_with_words(
+        "Policy",
+        "Number",
+        "FIRST-12345",
+        "Effective",
+        "Date",
+        "01/15/2024",
+        "Expiration",
+        "Date",
+        "01/15/2025",
+    )
+    second = _representation_with_words(
+        "Policy",
+        "Number",
+        "SECOND-99999",
+        "Effective",
+        "Date",
+        "06/01/2025",
+        "Expiration",
+        "Date",
+        "06/01/2026",
+    )
+
+    with UnitOfWork(engine) as uow:
+        document, run = _seed_document_and_run(uow.session, policy_number="POL-THREE-IDEM")
+        persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=first,
+        )
+        persist_policy_number_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=first,
+        )
+        persist_effective_date_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=first,
+        )
+        persist_expiration_date_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=first,
+        )
+
+        second_core = persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=second,
+        )
+        assert second_core.status == "persisted"
+        persist_policy_number_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=second,
+        )
+        persist_effective_date_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=second,
+        )
+        persist_expiration_date_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=second,
+        )
+        uow.commit()
+
+    with UnitOfWork(engine) as uow:
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
+            .count()
+            == 3
+        )
+        pn_values = [
+            str(c.normalized_value)
+            for c in uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=POLICY_NUMBER_FIELD)
+            .all()
+        ]
+        ed_values = [
+            str(c.normalized_value)
+            for c in uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=EFFECTIVE_DATE_FIELD)
+            .all()
+        ]
+        exp_values = [
+            str(c.normalized_value)
+            for c in uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=EXPIRATION_DATE_FIELD)
+            .all()
+        ]
+        assert any("SECOND" in v for v in pn_values)
+        assert not any("FIRST" in v for v in pn_values)
+        assert "2025-06-01" in ed_values
+        assert "2024-01-15" not in ed_values
+        assert "2026-06-01" in exp_values
+        assert "2025-01-15" not in exp_values
+
+
+def test_expiration_date_unresolved_evidence_ref_skipped(tmp_path, monkeypatch):
+    engine = init_db(str(tmp_path / "exp-unresolved.db"))
+    representation = _representation_with_words("Expiration", "Date", "01/15/2025")
+
+    with UnitOfWork(engine) as uow:
+        document, run = _seed_document_and_run(uow.session, policy_number="POL-EXP-UNRES")
+        persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+
+        def fake_extract(_representation):
+            return (
+                FieldCandidate(
+                    field_name=EXPIRATION_DATE_FIELD,
+                    value="01/15/2025",
+                    producer_id="test",
+                    evidence_refs=("page=1;word=0", "page=99;word=0", "not-a-ref"),
+                ),
+            )
+
+        monkeypatch.setattr(
+            "core.application.candidate_persistence.extract_expiration_date_candidates",
+            fake_extract,
+        )
+        outcome = persist_expiration_date_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        uow.commit()
+
+    assert outcome.status == "persisted"
+    assert outcome.candidate_count == 1
+    assert outcome.unresolved_evidence_count == 2
+    assert outcome.evidence_link_count == 1
+
+
+def test_expiration_date_tenant_mismatch_refuses_rows(tmp_path):
+    engine = init_db(str(tmp_path / "exp-tenant.db"))
+    representation = _representation_with_words("Expiration", "Date", "01/15/2025")
+
+    with UnitOfWork(engine) as uow:
+        policy = _policy(policy_number="POL-EXP-TENANT")
+        uow.session.add(policy)
+        uow.session.flush()
+        document = Document(
+            tenant_id=1,
+            sha256="b" * 64,
+            document_type="policy_declaration",
+            source_channel="extraction",
+            parse_status="extracted",
+            review_status="completed",
+            policy_id=policy.id,
+        )
+        uow.session.add(document)
+        uow.session.flush()
+        run = ExtractionRun(
+            tenant_id=2,
+            correlation_id="exp-tenant",
+            document_sha256=document.sha256,
+            status="succeeded",
+            document_id=document.id,
+            policy_id=policy.id,
+            started_at=datetime.utcnow(),
+        )
+        uow.session.add(run)
+        uow.session.flush()
+        outcome = persist_expiration_date_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        uow.commit()
+
+    assert outcome.status == "failed"
+    assert outcome.reason_code == "tenant_mismatch"
+    assert outcome.field_name == EXPIRATION_DATE_FIELD
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(ExtractionCandidate).count() == 0
+
+
+def test_field_independence_expiration_date_failure(tmp_path, monkeypatch):
+    engine = init_db(str(tmp_path / "indep-exp-fail.db"))
+    store = InMemoryArtifactStore()
+    pdf = _pdf_with_policy_and_effective_date()
+    job_uuid, _sha, _ = _seed_user_and_job(
+        engine, store, idempotency_key="indep-exp-1", pdf=pdf
+    )
+    _execute_with_payload(
+        engine,
+        store,
+        job_uuid,
+        _saveable_payload(policy_number="POL-INDEP-EXP"),
+        pdf=pdf,
+    )
+
+    outcomes: list[CandidatePersistenceOutcome] = []
+    with UnitOfWork(engine) as uow:
+        service = ExtractionJobService(
+            uow.session,
+            store,
+            actor=_actor(),
+            document_core_persistence_mode="shadow",
+            candidate_persistence_mode="shadow",
+        )
+        monkeypatch.setattr(
+            "core.application.candidate_persistence.extract_expiration_date_candidates",
+            lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("exp boom")),
+        )
+
+        def capture(outcome):
+            outcomes.append(outcome)
+
+        service._emit_candidate_persistence_telemetry = capture  # type: ignore[method-assign]
+        result = service.save_review_for_job(job_uuid, idempotency_key="indep-exp-save-1")
+        uow.commit()
+
+    assert result.success is True
+    assert result.disposition == "saved"
+    by_field = {o.field_name: o for o in outcomes}
+    assert by_field[POLICY_NUMBER_FIELD].status == "persisted"
+    assert by_field[EFFECTIVE_DATE_FIELD].status == "persisted"
+    assert by_field[EXPIRATION_DATE_FIELD].status == "failed"
+    assert by_field[EXPIRATION_DATE_FIELD].reason_code == "extractor_failed"
+
+    with UnitOfWork(engine) as uow:
+        assert (
+            uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=POLICY_NUMBER_FIELD)
+            .count()
+            >= 1
+        )
+        assert (
+            uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=EFFECTIVE_DATE_FIELD)
+            .count()
+            >= 1
+        )
+        assert (
+            uow.session.query(ExtractionCandidate)
+            .filter_by(field_name=EXPIRATION_DATE_FIELD)
+            .count()
+            == 0
+        )
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(
+                component_type=COMPONENT_TYPE_FIELD_EXTRACTOR,
+                implementation_name=POLICY_NUMBER_EXTRACTOR_NAME,
+            )
+            .count()
+            == 1
+        )
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(
+                component_type=COMPONENT_TYPE_FIELD_EXTRACTOR,
+                implementation_name=EFFECTIVE_DATE_EXTRACTOR_NAME,
+            )
+            .count()
+            == 1
+        )
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(
+                component_type=COMPONENT_TYPE_FIELD_EXTRACTOR,
+                implementation_name=EXPIRATION_DATE_EXTRACTOR_NAME,
+            )
+            .count()
+            == 0
+        )
+
+
+def test_telemetry_identity_from_expiration_date_outcome():
+    outcome = CandidatePersistenceOutcome(
+        status="persisted",
+        reason_code=None,
+        candidate_count=2,
+        valid_candidate_count=1,
+        evidence_link_count=1,
+        unresolved_evidence_count=0,
+        duration_ms=4,
+        field_name=EXPIRATION_DATE_FIELD,
+        extractor_name=EXPIRATION_DATE_EXTRACTOR_NAME,
+        extractor_version=EXPIRATION_DATE_EXTRACTOR_VERSION,
+        configuration_fingerprint=EXPIRATION_DATE_CONFIGURATION_FINGERPRINT,
+    )
+    captured: dict = {}
+
+    def fake_log_event(event_name, **kwargs):
+        captured["event"] = event_name
+        captured.update(kwargs)
+        return {"event": event_name}
+
+    import core.application.extraction_jobs as extraction_jobs
+
+    previous = extraction_jobs.log_event
+    extraction_jobs.log_event = fake_log_event
+    try:
+        ExtractionJobService._emit_candidate_persistence_telemetry(outcome)
+    finally:
+        extraction_jobs.log_event = previous
+
+    metadata = captured["metadata"]
+    assert metadata["field_name"] == EXPIRATION_DATE_FIELD
+    assert metadata["extractor_name"] == EXPIRATION_DATE_EXTRACTOR_NAME
+    assert metadata["extractor_version"] == EXPIRATION_DATE_EXTRACTOR_VERSION
+    assert metadata["configuration_fingerprint"] == EXPIRATION_DATE_CONFIGURATION_FINGERPRINT
+    forbidden = {
+        "text",
+        "filename",
+        "expiration_date",
         "raw_value",
         "normalized_value",
         "snippet",

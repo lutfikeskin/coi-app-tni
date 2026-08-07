@@ -20,14 +20,14 @@ No other fields, no resolution persistence (M08), no new flags, no migration, no
 ## Progress
 
 - [x] (2026-08-07) Task packet `.agent/task_packets/m07d_expiration_date_persistence.md` — **APPROVED** for implementation (architecture-alignment remediation after Phase-1 cleanup)
-- [ ] Branch `extract/07d-expiration-date-persistence` created from latest `new-extraction-pipeline` (rebase past planning tip `7494274`; includes cleanup Packets 1–4)
-- [ ] `EXPIRATION_DATE_SPEC` + wrappers appended; existing M06c/M07b unit tests pass unmodified
-- [ ] Focused expiration-date persistence tests green (success, empty, invalid, idempotent rewrite, unresolved refs, tenant mismatch, independence, disabled, gated skip, telemetry identity); exactly three documented assertion evolutions
-- [ ] Deterministic suite green; M04/M06/M07a/M07b/M07c suites untouched
-- [ ] `docs/EXTRACTION.md` section extended; README index row; `.env.example` comment
-- [ ] Independent Tester verification
-- [ ] Independent Reviewer approval
-- [ ] Commit + merge decision on `new-extraction-pipeline`
+- [x] Branch `extract/07d-expiration-date-persistence` created from latest `new-extraction-pipeline` (tip `b8dc074`; includes cleanup Packets 1–4)
+- [x] `EXPIRATION_DATE_SPEC` + wrappers appended; existing M06c/M07b unit tests pass unmodified
+- [x] Focused expiration-date persistence tests added (success, empty, invalid, idempotent rewrite, unresolved refs, tenant mismatch, independence, telemetry identity); exactly three documented assertion evolutions
+- [x] Deterministic suite green; M04/M06/M07a/M07b/M07c suites untouched
+- [x] `docs/EXTRACTION.md` section extended; README index row; `.env.example` comment
+- [x] (2026-08-07) Independent Tester verification (`wfr_043bd2d0` Verify) — VERIFIED; 33 / 76 / 1142+14 skipped
+- [x] (2026-08-07) Independent Reviewer approval (`wfr_043bd2d0` Review) — verdict `ready` (REV-001 commit-before-merge)
+- [x] (2026-08-07) Commit on milestone branch; merge to `new-extraction-pipeline`
 
 ## Approval record
 
@@ -44,6 +44,7 @@ No other fields, no resolution persistence (M08), no new flags, no migration, no
 - (planning) The M07b generalization fully absorbed the hook: `_maybe_persist_candidates_after_save`, per-spec skip outcomes, and the emitter are all spec-driven, so M07d changes exactly one runtime file — `extraction_jobs.py` zero-diff is an acceptance criterion, not an aspiration.
 - (planning) Exactly three existing assertions count field totals (`run count == 2`, two `len(outcomes) == 2`); every other existing test uses per-field lookups or implementation-name filters and passes unmodified — verified line-by-line before scoping the permitted evolutions.
 - (planning) `test_idempotent_rewrite_clears_both_fields` calls the two field wrappers directly rather than the spec loop, so it is unaffected; a new all-three-fields idempotency test is added instead of evolving it.
+- (implementation) Append absorbed without `extraction_jobs.py` changes; call-time wrappers enable monkeypatch failure/unresolved-ref tests for the third field.
 
 ## Decision Log
 

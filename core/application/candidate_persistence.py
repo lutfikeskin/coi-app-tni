@@ -39,6 +39,15 @@ from modules.extraction.effective_date_candidates import (
     normalize_effective_date,
     validate_effective_date_candidate,
 )
+from modules.extraction.expiration_date_candidates import (
+    CONFIGURATION_FINGERPRINT as EXPIRATION_DATE_CONFIGURATION_FINGERPRINT,
+    EXPIRATION_DATE_EXTRACTOR_NAME,
+    EXPIRATION_DATE_EXTRACTOR_VERSION,
+    EXPIRATION_DATE_FIELD,
+    extract_expiration_date_candidates,
+    normalize_expiration_date,
+    validate_expiration_date_candidate,
+)
 from modules.extraction.policy_number_candidates import (
     CONFIGURATION_FINGERPRINT,
     POLICY_NUMBER_EXTRACTOR_NAME,
@@ -97,6 +106,21 @@ def _effective_date_normalize(value: str) -> str:
     return normalize_effective_date(value)
 
 
+def _expiration_date_extract(
+    representation: DocumentRepresentation,
+) -> tuple[FieldCandidate, ...]:
+    # Call-time global lookup so monkeypatches of the module attribute work.
+    return extract_expiration_date_candidates(representation)
+
+
+def _expiration_date_validate(candidate: FieldCandidate) -> CandidateValidation:
+    return validate_expiration_date_candidate(candidate)
+
+
+def _expiration_date_normalize(value: str) -> str:
+    return normalize_expiration_date(value)
+
+
 POLICY_NUMBER_SPEC = FieldExtractorSpec(
     field_name=POLICY_NUMBER_FIELD,
     extractor_name=POLICY_NUMBER_EXTRACTOR_NAME,
@@ -117,9 +141,20 @@ EFFECTIVE_DATE_SPEC = FieldExtractorSpec(
     normalize=_effective_date_normalize,
 )
 
+EXPIRATION_DATE_SPEC = FieldExtractorSpec(
+    field_name=EXPIRATION_DATE_FIELD,
+    extractor_name=EXPIRATION_DATE_EXTRACTOR_NAME,
+    extractor_version=EXPIRATION_DATE_EXTRACTOR_VERSION,
+    configuration_fingerprint=EXPIRATION_DATE_CONFIGURATION_FINGERPRINT,
+    extract=_expiration_date_extract,
+    validate=_expiration_date_validate,
+    normalize=_expiration_date_normalize,
+)
+
 CANDIDATE_PERSISTENCE_SPECS: tuple[FieldExtractorSpec, ...] = (
     POLICY_NUMBER_SPEC,
     EFFECTIVE_DATE_SPEC,
+    EXPIRATION_DATE_SPEC,
 )
 
 
@@ -246,6 +281,23 @@ def persist_effective_date_candidates(
         extraction_run_id=extraction_run_id,
         representation=representation,
         spec=EFFECTIVE_DATE_SPEC,
+    )
+
+
+def persist_expiration_date_candidates(
+    session: Session,
+    *,
+    document: Document,
+    extraction_run_id: int,
+    representation: DocumentRepresentation,
+) -> CandidatePersistenceOutcome:
+    """Thin wrapper: persist ``policy.expiration_date`` candidates (M07d)."""
+    return persist_field_candidates(
+        session,
+        document=document,
+        extraction_run_id=extraction_run_id,
+        representation=representation,
+        spec=EXPIRATION_DATE_SPEC,
     )
 
 
