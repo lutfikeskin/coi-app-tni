@@ -29,11 +29,11 @@ The local PyMuPDF processor is deliberately bounded before it retains a represen
 
 **Future processor bake-off:** [Firecrawl pdf-inspector](https://github.com/firecrawl/pdf-inspector) is recorded as a deferred M08 evaluation candidate against this PyMuPDF adapter when the planner introduces fast/enriched routing. It is not wired today.
 
-## Field candidate shadow skeletons (M06a / M07a / M07c / M07e / M07g / M07i / M07k)
+## Field candidate shadow skeletons (M06a / M07a / M07c / M07e / M07g / M07i / M07k / M07m)
 
 `CANDIDATE_GENERATION_MODE` and `SHADOW_FIELD_COMPARISON_MODE` each default to `disabled` and accept only `disabled` or `shadow`. They are configured from the process environment or approved Streamlit secrets (never browser session state).
 
-When `CANDIDATE_GENERATION_MODE=shadow` and the Gemini baseline returns a no-error tuple, `ExtractionService` runs seven independently contained in-memory observations (each in its own try/except; any one failing never suppresses the others or the baseline tuple):
+When `CANDIDATE_GENERATION_MODE=shadow` and the Gemini baseline returns a no-error tuple, `ExtractionService` runs eight independently contained in-memory observations (each in its own try/except; any one failing never suppresses the others or the baseline tuple):
 
 * `policy.policy_number` (M06a) — label-anchored candidates → validation → resolution → optional field comparison; event `policy_number_shadow_observed`
 * `policy.effective_date` (M07a) — same shape for effective-date / eff-date labels and `%Y-%m-%d` / `%m/%d/%Y` value tokens; event `effective_date_shadow_observed`
@@ -42,6 +42,7 @@ When `CANDIDATE_GENERATION_MODE=shadow` and the Gemini baseline returns a no-err
 * `policy.carrier_name` (M07g) — multi-token carrier / carrier-name / insurance-carrier / insurer / insurance-company labels (bare `company` is not a label; underwriter labels are excluded); stop before underwriter/NAIC/policy/date/insured/form/VIN/address tokens; event `carrier_name_shadow_observed`
 * `policy.underwriter_name` (M07i) — multi-token underwriter / underwritten-by labels (carrier/insurer/insurance-company labels are excluded; bare `company` is not a label; logo/header without underwriter labels is out of scope); stop before carrier/insurer/NAIC/policy/date/insured/form/VIN/address tokens (do not stop on `insurance` or `company`); event `underwriter_name_shadow_observed`
 * `policy.naic_number` (M07k) — single adjacent token after `naic` / `naic #` / `naic no` / `naic num` / `naic number` (+ compacted forms); accept exact `\d{5}` only (leading zeros preserved); bare unlabeled digits and registry inference are out of scope; event `naic_number_shadow_observed`
+* `endorsement.endorsement_form_number` (M07m) — 1–6 identifier-token span after `form` / `form #` / `form no` / `form number` (+ compacted forms); uppercase + whitespace collapse; bare unlabeled form IDs and `compliance.doc_endorsements[].form_id` are out of scope; event `form_number_shadow_observed`
 
 Each observation re-parses via local `process_document_core`, cannot persist, open a transaction, call a provider, alter the returned baseline tuple, or become canonical. Competing candidates are retained through resolution; evidence refs are geometry-only (`page=<n>;word=<reading_order>`).
 
