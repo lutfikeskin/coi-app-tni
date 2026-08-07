@@ -23,7 +23,10 @@ These documents explain intent, decisions, and operating context. Current runtim
 | Document-intelligence target architecture | [`architecture/README.md`](architecture/README.md) |
 | Target schema design (do not execute) | [`database/README.md`](database/README.md) |
 | NEP vs M00 plan deviations | [`architecture/insurance_document_intelligence_nep_deviation_record.md`](architecture/insurance_document_intelligence_nep_deviation_record.md) |
+| DI cleanup / roadmap replan (planner entry) | [`architecture/SOL_CLEANUP_AND_ROADMAP_REPLAN_BRIEF.md`](architecture/SOL_CLEANUP_AND_ROADMAP_REPLAN_BRIEF.md) |
 | ExecPlan lifecycle and authoring | [`.agent/PLANS.md`](../.agent/PLANS.md) |
+
+Root guides (`ARCHITECTURE.md`, `EXTRACTION.md`, `DATABASE.md`, …) describe the **current** system. `architecture/` and `database/` hold document-intelligence **target** intent and design-only SQL. Prefer living ExecPlans over agent snapshot notes under [`handoffs/`](handoffs/) — those are non-authoritative turn records and are not required reading for NEP / DI migration.
 
 ## Ownership rules
 
