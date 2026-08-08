@@ -423,6 +423,7 @@ def persist_field_candidates(
     tenant_id = int(document.tenant_id)
     document_id = int(document.id)
     component_started = time.perf_counter()
+    component_started_at = datetime.utcnow()
     try:
         candidates = spec.extract(representation)
     except Exception:
@@ -443,6 +444,7 @@ def persist_field_candidates(
                 candidates=candidates,
                 spec=spec,
                 component_started=component_started,
+                component_started_at=component_started_at,
             )
     except Exception:
         return CandidatePersistenceOutcome(
@@ -636,8 +638,8 @@ def _write_candidates_and_evidence(
     candidates: tuple,
     spec: FieldExtractorSpec,
     component_started: float,
+    component_started_at: datetime,
 ) -> dict[str, int]:
-    now = datetime.utcnow()
     component_run = PipelineComponentRun(
         tenant_id=tenant_id,
         document_id=document_id,
@@ -651,8 +653,8 @@ def _write_candidates_and_evidence(
         status="succeeded",
         error_class=None,
         attempt_number=1,
-        started_at=now,
-        completed_at=now,
+        started_at=component_started_at,
+        completed_at=None,
         duration_ms=None,
         input_tokens=None,
         output_tokens=None,
@@ -727,7 +729,9 @@ def _write_candidates_and_evidence(
             evidence_link_count += 1
 
     session.flush()
-    component_run.duration_ms = _elapsed_ms(component_started)
+    duration_ms = _elapsed_ms(component_started)
+    component_run.duration_ms = duration_ms
+    component_run.completed_at = datetime.utcnow()
     session.flush()
     return {
         "component_run_id": int(component_run.id),

@@ -81,7 +81,7 @@ from core.document_intelligence_contracts import (
 from core.extraction_service import ExtractionService
 from core.logger import logger
 from core.platform.unit_of_work import UnitOfWork
-from core.telemetry import log_event
+from core.telemetry import TelemetryService, log_event
 from modules.extraction.document_core_processor import (
     CONFIGURATION_FINGERPRINT,
     DocumentCoreProcessorError,
@@ -1582,7 +1582,7 @@ class ExtractionJobService:
                 prep_outcome=prep_outcome,
                 prep_started=prep_started,
             )
-            self._emit_document_core_persistence_telemetry(outcome, representation)
+            self._persist_document_core_persistence_telemetry(outcome, representation)
             return outcome
         except Exception:
             logger.debug(
@@ -1612,7 +1612,7 @@ class ExtractionJobService:
                     outcome = self._candidate_persistence_outcome_for_spec(
                         context, spec=spec
                     )
-                    self._emit_candidate_persistence_telemetry(outcome)
+                    self._persist_candidate_persistence_telemetry(outcome)
                 except Exception:
                     logger.debug(
                         "candidate_persistence field containment swallowed an unexpected error",
@@ -1686,11 +1686,61 @@ class ExtractionJobService:
             spec=spec,
         )
 
+    def _record_persistence_telemetry(
+        self,
+        event_name: str,
+        *,
+        status: str,
+        duration_ms: int | None,
+        metadata: dict[str, object],
+    ) -> None:
+        """Persist a value-free observation in the caller-owned transaction."""
+        try:
+            TelemetryService(self.session).record_event(
+                event_name,
+                status=status,
+                duration_ms=duration_ms,
+                metadata=metadata,
+                commit=False,
+            )
+        except Exception:
+            pass
+
+    def _persist_candidate_persistence_telemetry(
+        self,
+        outcome: CandidatePersistenceOutcome,
+    ) -> None:
+        metadata = self._candidate_persistence_telemetry_metadata(outcome)
+        self._record_persistence_telemetry(
+            "candidate_persistence_observed",
+            status=outcome.status,
+            duration_ms=outcome.duration_ms,
+            metadata=metadata,
+        )
+        self._emit_candidate_persistence_telemetry(outcome)
+
     @staticmethod
     def _emit_candidate_persistence_telemetry(
         outcome: CandidatePersistenceOutcome,
     ) -> None:
-        metadata = {
+        metadata = ExtractionJobService._candidate_persistence_telemetry_metadata(
+            outcome
+        )
+        try:
+            log_event(
+                "candidate_persistence_observed",
+                status=outcome.status,
+                duration_ms=outcome.duration_ms,
+                metadata=metadata,
+            )
+        except Exception:
+            pass
+
+    @staticmethod
+    def _candidate_persistence_telemetry_metadata(
+        outcome: CandidatePersistenceOutcome,
+    ) -> dict[str, object]:
+        metadata: dict[str, object] = {
             "stage": "candidate_persistence",
             "mode": "shadow",
             "reason_code": outcome.reason_code,
@@ -1708,15 +1758,7 @@ class ExtractionJobService:
         }
         if outcome.status == "persisted" and outcome.component_run_id is not None:
             metadata["component_run_id"] = int(outcome.component_run_id)
-        try:
-            log_event(
-                "candidate_persistence_observed",
-                status=outcome.status,
-                duration_ms=outcome.duration_ms,
-                metadata=metadata,
-            )
-        except Exception:
-            pass
+        return metadata
 
     def _document_core_persistence_outcome_after_save(
         self,
@@ -1796,13 +1838,47 @@ class ExtractionJobService:
             duration_ms=max(0, int((time.perf_counter() - started) * 1000)),
         )
 
+    def _persist_document_core_persistence_telemetry(
+        self,
+        outcome: DocumentCorePersistenceOutcome,
+        representation: DocumentRepresentation | None,
+    ) -> None:
+        metadata = self._document_core_persistence_telemetry_metadata(
+            outcome, representation
+        )
+        self._record_persistence_telemetry(
+            "document_core_persistence_observed",
+            status=outcome.status,
+            duration_ms=outcome.duration_ms,
+            metadata=metadata,
+        )
+        self._emit_document_core_persistence_telemetry(outcome, representation)
+
     @staticmethod
     def _emit_document_core_persistence_telemetry(
         outcome: DocumentCorePersistenceOutcome,
         representation: DocumentRepresentation | None,
     ) -> None:
+        metadata = ExtractionJobService._document_core_persistence_telemetry_metadata(
+            outcome, representation
+        )
+        try:
+            log_event(
+                "document_core_persistence_observed",
+                status=outcome.status,
+                duration_ms=outcome.duration_ms,
+                metadata=metadata,
+            )
+        except Exception:
+            pass
+
+    @staticmethod
+    def _document_core_persistence_telemetry_metadata(
+        outcome: DocumentCorePersistenceOutcome,
+        representation: DocumentRepresentation | None,
+    ) -> dict[str, object]:
         processor = representation.processor if representation is not None else None
-        metadata = {
+        metadata: dict[str, object] = {
             "stage": "document_core_persistence",
             "mode": "shadow",
             "reason_code": outcome.reason_code,
@@ -1825,15 +1901,7 @@ class ExtractionJobService:
         }
         if outcome.status == "persisted" and outcome.component_run_id is not None:
             metadata["component_run_id"] = int(outcome.component_run_id)
-        try:
-            log_event(
-                "document_core_persistence_observed",
-                status=outcome.status,
-                duration_ms=outcome.duration_ms,
-                metadata=metadata,
-            )
-        except Exception:
-            pass
+        return metadata
 
     def _stamp_review_disposition(
         self,

@@ -127,7 +127,7 @@ def _append_document_core_rows(
         error_class=None,
         attempt_number=1,
         started_at=now,
-        completed_at=now,
+        completed_at=None,
         duration_ms=None,
         input_tokens=None,
         output_tokens=None,
@@ -176,7 +176,9 @@ def _append_document_core_rows(
             region_count += 1
 
     session.flush()
-    component_run.duration_ms = _elapsed_ms(component_started)
+    duration_ms = _elapsed_ms(component_started)
+    component_run.duration_ms = duration_ms
+    component_run.completed_at = datetime.utcnow()
     session.flush()
     return len(representation.pages), region_count, int(component_run.id)
 

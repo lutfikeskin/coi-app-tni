@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 from pypdf import PdfWriter
 
+import core.application.document_core_persistence as document_core_persistence_module
 from core.application.artifact_storage import InMemoryArtifactStore
 from core.application.candidate_persistence import (
     COMPONENT_TYPE_FIELD_EXTRACTOR,
@@ -25,6 +26,7 @@ from core.application.malware_scan import AllowAllMalwareScanner
 from core.audit import AuditActor
 from core.database import (
     AppUser,
+    AppEvent,
     Document,
     DocumentPage,
     DocumentRegion,
@@ -90,6 +92,25 @@ def _pdf_with_text(text: str = "Policy Number ABC-123") -> bytes:
 
 def _actor() -> AuditActor:
     return AuditActor(user_id=1, email="op@example.com", role="user")
+
+
+class _DeterministicClock:
+    def __init__(self) -> None:
+        self.value = 0.0
+
+    def __call__(self) -> float:
+        return self.value
+
+    def advance(self, milliseconds: int) -> None:
+        self.value += milliseconds / 1000
+
+
+class _FixedUtcNow:
+    values: list[datetime] = []
+
+    @classmethod
+    def utcnow(cls) -> datetime:
+        return cls.values.pop(0)
 
 
 def _saveable_payload(*, policy_number: str = "POL-CORE-1") -> dict:
@@ -304,6 +325,81 @@ def test_persist_document_core_success_and_geometry_only(tmp_path):
             assert not hasattr(region, "text")
             assert 0.0 <= region.bbox_left <= region.bbox_right <= 1.0
             assert 0.0 <= region.bbox_top <= region.bbox_bottom <= 1.0
+
+
+def test_document_core_duration_covers_append_through_final_flush(tmp_path, monkeypatch):
+    engine = init_db(str(tmp_path / "core-persist-timing.db"))
+    representation = _synthetic_representation(pages=1, regions_per_page=1)
+    started_at = datetime(2024, 1, 1, 12, 0, 0)
+    completed_at = datetime(2024, 1, 1, 12, 0, 1)
+
+    with UnitOfWork(engine) as uow:
+        policy = _policy(policy_number="POL-TIMING-CORE")
+        uow.session.add(policy)
+        uow.session.flush()
+        document = Document(
+            tenant_id=1,
+            sha256="t" * 64,
+            document_type="policy_declaration",
+            source_channel="extraction",
+            parse_status="extracted",
+            review_status="completed",
+            policy_id=policy.id,
+        )
+        uow.session.add(document)
+        uow.session.flush()
+        run = ExtractionRun(
+            tenant_id=1,
+            correlation_id="core-persist-timing",
+            document_sha256=document.sha256,
+            status="succeeded",
+            document_id=document.id,
+            policy_id=policy.id,
+            started_at=datetime.utcnow(),
+        )
+        uow.session.add(run)
+        uow.session.flush()
+
+        clock = _DeterministicClock()
+        _FixedUtcNow.values = [started_at, completed_at]
+        monkeypatch.setattr(
+            document_core_persistence_module,
+            "time",
+            SimpleNamespace(perf_counter=clock),
+        )
+        monkeypatch.setattr(document_core_persistence_module, "datetime", _FixedUtcNow)
+        original_flush = uow.session.flush
+
+        def tracked_flush(*args, **kwargs):
+            had_work = bool(uow.session.new or uow.session.dirty or uow.session.deleted)
+            includes_final_geometry = any(
+                isinstance(row, DocumentRegion) for row in uow.session.new
+            )
+            result = original_flush(*args, **kwargs)
+            if had_work:
+                clock.advance(100 if includes_final_geometry else 1)
+            return result
+
+        monkeypatch.setattr(uow.session, "flush", tracked_flush)
+        outcome = persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        uow.commit()
+
+    assert outcome.status == "persisted"
+    assert outcome.duration_ms is not None
+    assert outcome.duration_ms >= 100
+    with UnitOfWork(engine) as uow:
+        component_run = uow.session.query(PipelineComponentRun).one()
+        assert component_run.duration_ms is not None
+        assert component_run.duration_ms >= 100
+        assert component_run.duration_ms <= outcome.duration_ms
+        assert component_run.started_at == started_at
+        assert component_run.completed_at == completed_at
+        assert component_run.completed_at > component_run.started_at
 
 
 def test_persist_document_core_empty_regions(tmp_path):
@@ -625,6 +721,55 @@ def test_shadow_save_persists_document_core_rows(tmp_path, monkeypatch):
     assert events[0]["status"] == "persisted"
     assert events[0]["metadata"]["reason_code"] is None
     assert events[0]["metadata"]["component_run_id"] == component_run_id
+    with UnitOfWork(engine) as uow:
+        app_event = uow.session.query(AppEvent).filter_by(
+            event_name="document_core_persistence_observed"
+        ).one()
+        assert app_event.status == "persisted"
+        assert app_event.metadata_json["component_run_id"] == component_run_id
+
+
+def test_persistence_observation_uses_caller_owned_transaction(tmp_path):
+    engine = init_db(str(tmp_path / "core-telemetry-transaction.db"))
+    store = InMemoryArtifactStore()
+    pdf = _pdf_with_text()
+    job_uuid, _sha, _content = _seed_user_and_job(
+        engine, store, idempotency_key="core-telemetry-transaction-1", pdf=pdf
+    )
+    _execute_with_payload(
+        engine,
+        store,
+        job_uuid,
+        _saveable_payload(policy_number="POL-TELEMETRY-TRANSACTION"),
+        pdf=pdf,
+    )
+
+    with UnitOfWork(engine) as uow:
+        result = ExtractionJobService(
+            uow.session,
+            store,
+            actor=_actor(),
+            document_core_persistence_mode="shadow",
+        ).save_review_for_job(
+            job_uuid,
+            idempotency_key="core-telemetry-transaction-save",
+        )
+        assert result.success is True
+        assert (
+            uow.session.query(AppEvent)
+            .filter_by(event_name="document_core_persistence_observed")
+            .count()
+            == 1
+        )
+        uow.rollback()
+
+    with UnitOfWork(engine) as uow:
+        assert (
+            uow.session.query(AppEvent)
+            .filter_by(event_name="document_core_persistence_observed")
+            .count()
+            == 0
+        )
 
 
 def test_flag_disabled_skips_artifact_and_rows(tmp_path, monkeypatch):

@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 from pypdf import PdfWriter
 
+import core.application.candidate_persistence as candidate_persistence_module
 from core.application.artifact_storage import InMemoryArtifactStore
 from core.application.candidate_persistence import (
     COMPONENT_TYPE_FIELD_EXTRACTOR,
@@ -34,6 +35,7 @@ from core.application.malware_scan import AllowAllMalwareScanner
 from core.audit import AuditActor
 from core.database import (
     AppUser,
+    AppEvent,
     Document,
     DocumentPage,
     DocumentRegion,
@@ -164,6 +166,25 @@ def _pdf_with_policy_and_effective_date() -> bytes:
 
 def _actor() -> AuditActor:
     return AuditActor(user_id=1, email="op@example.com", role="user")
+
+
+class _DeterministicClock:
+    def __init__(self) -> None:
+        self.value = 0.0
+
+    def __call__(self) -> float:
+        return self.value
+
+    def advance(self, milliseconds: int) -> None:
+        self.value += milliseconds / 1000
+
+
+class _FixedUtcNow:
+    values: list[datetime] = []
+
+    @classmethod
+    def utcnow(cls) -> datetime:
+        return cls.values.pop(0)
 
 
 def _saveable_payload(*, policy_number: str = "POL-CAND-1") -> dict:
@@ -395,6 +416,86 @@ def test_persist_policy_number_candidates_success(tmp_path):
 
         fields = uow.session.query(ExtractedField).all()
         assert all(getattr(f, "selected_candidate_id", None) is None for f in fields)
+
+
+def test_candidate_duration_covers_extract_through_evidence_flush(tmp_path, monkeypatch):
+    engine = init_db(str(tmp_path / "candidate-persist-timing.db"))
+    representation = _representation_with_words("Policy", "Number", "ABC-12345")
+    started_at = datetime(2024, 1, 1, 12, 0, 0)
+    completed_at = datetime(2024, 1, 1, 12, 0, 1)
+
+    with UnitOfWork(engine) as uow:
+        document, run = _seed_document_and_run(
+            uow.session, policy_number="POL-TIMING-CANDIDATE"
+        )
+        core = persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        assert core.status == "persisted"
+
+        clock = _DeterministicClock()
+        _FixedUtcNow.values = [started_at, completed_at]
+        monkeypatch.setattr(
+            candidate_persistence_module,
+            "time",
+            SimpleNamespace(perf_counter=clock),
+        )
+        monkeypatch.setattr(candidate_persistence_module, "datetime", _FixedUtcNow)
+
+        def extract_with_elapsed_time(_representation):
+            clock.advance(7)
+            return (
+                FieldCandidate(
+                    field_name=POLICY_NUMBER_FIELD,
+                    value="ABC-12345",
+                    producer_id="test",
+                    evidence_refs=("page=1;word=0",),
+                ),
+            )
+
+        monkeypatch.setattr(
+            "core.application.candidate_persistence.extract_policy_number_candidates",
+            extract_with_elapsed_time,
+        )
+        original_flush = uow.session.flush
+
+        def tracked_flush(*args, **kwargs):
+            had_work = bool(uow.session.new or uow.session.dirty or uow.session.deleted)
+            includes_final_evidence = any(
+                isinstance(row, ExtractionCandidateEvidence) for row in uow.session.new
+            )
+            result = original_flush(*args, **kwargs)
+            if had_work:
+                clock.advance(100 if includes_final_evidence else 1)
+            return result
+
+        monkeypatch.setattr(uow.session, "flush", tracked_flush)
+        outcome = persist_policy_number_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        uow.commit()
+
+    assert outcome.status == "persisted"
+    assert outcome.duration_ms is not None
+    assert outcome.duration_ms >= 107
+    with UnitOfWork(engine) as uow:
+        component_run = (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
+            .one()
+        )
+        assert component_run.duration_ms is not None
+        assert component_run.duration_ms >= 107
+        assert component_run.duration_ms <= outcome.duration_ms
+        assert component_run.started_at == started_at
+        assert component_run.completed_at == completed_at
+        assert component_run.completed_at > component_run.started_at
 
 
 def test_persist_empty_candidates_still_writes_component_run(tmp_path):
@@ -779,6 +880,14 @@ def test_shadow_save_persists_candidates_and_evidence(tmp_path, monkeypatch):
         assert all(f.resolution_method is None for f in fields)
 
     assert {int(event["metadata"]["component_run_id"]) for event in telemetry_events} == component_run_ids
+    with UnitOfWork(engine) as uow:
+        app_events = uow.session.query(AppEvent).filter_by(
+            event_name="candidate_persistence_observed"
+        ).all()
+        assert len(app_events) == 9
+        assert {
+            int(event.metadata_json["component_run_id"]) for event in app_events
+        } == component_run_ids
 
 
 def test_flag_disabled_skips_candidate_writes(tmp_path, monkeypatch):
