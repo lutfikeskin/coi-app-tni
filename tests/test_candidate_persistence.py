@@ -979,6 +979,14 @@ def test_core_dependency_skips_regions_missing(tmp_path):
     with UnitOfWork(engine) as uow:
         assert uow.session.query(ExtractionCandidate).count() == 0
         assert uow.session.query(DocumentPage).count() == 0
+        app_events = uow.session.query(AppEvent).filter_by(
+            event_name="candidate_persistence_observed"
+        ).all()
+        assert len(app_events) == 9
+        assert all(
+            "component_run_id" not in (event.metadata_json or {})
+            for event in app_events
+        )
 
 
 def test_baseline_save_unchanged_with_candidate_flag(tmp_path):
@@ -1488,6 +1496,15 @@ def test_field_independence_effective_date_failure(tmp_path, monkeypatch):
             .filter_by(field_name=POLICY_NUMBER_FIELD)
             .count()
             >= 1
+        )
+        failed_events = uow.session.query(AppEvent).filter_by(
+            event_name="candidate_persistence_observed",
+            status="failed",
+        ).all()
+        assert failed_events
+        assert all(
+            "component_run_id" not in (event.metadata_json or {})
+            for event in failed_events
         )
         assert (
             uow.session.query(ExtractionCandidate)
