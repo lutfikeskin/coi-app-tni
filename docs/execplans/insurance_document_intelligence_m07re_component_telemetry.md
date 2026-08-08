@@ -18,7 +18,8 @@ The observable proof is the focused persistence suite: successful shadow saves r
 - [x] (2026-08-08) Focused persistence checks passed: document-core 13 passed; candidate persistence 82 passed.
 - [x] (2026-08-08) Schema/head checks passed: `alembic heads` reported `s5t6u7v8w9x0`; stamp and candidate-evidence checks 4 passed.
 - [x] (2026-08-08) Required non-browser deterministic suite passed: 1426 passed, 14 skipped.
-- [x] (2026-08-08) Created documentation/verification commit `df5a0ca` and prepared the Worker handoff; no merge or authority promotion performed.
+- [x] (2026-08-08) Re-ran all required focused and non-browser checks after the processor-timer entry correction; results remained green.
+- [x] (2026-08-08) Created reviewable implementation, documentation, and verification commits through `e21f45f`; no merge or authority promotion performed.
 
 ## Surprises & Discoveries
 
@@ -47,7 +48,7 @@ The observable proof is the focused persistence suite: successful shadow saves r
 
 ## Outcomes & Retrospective
 
-Implementation is complete and the packet-required validation is green: focused document-core (13) and candidate (82) suites passed, schema/head checks passed with Alembic head `s5t6u7v8w9x0`, documentation contracts passed (11), and the non-browser deterministic suite passed with 1426 passed and 14 skipped. Commits `2b079c0`, `df5a0ca`, and `efb3ed1` contain the implementation and documentation/plan changes. No live provider or browser check is part of this milestone.
+Implementation is complete and the packet-required validation is green: focused document-core (13) and candidate (82) suites passed, schema/head checks passed with Alembic head `s5t6u7v8w9x0`, documentation contracts passed (11), and the non-browser deterministic suite passed with 1426 passed and 14 skipped. Commits `2b079c0`, `df5a0ca`, `efb3ed1`, `bf05678`, and `e21f45f` contain the implementation and documentation/plan changes. No live provider or browser check is part of this milestone.
 
 ## Context and Orientation
 
@@ -82,7 +83,7 @@ The first two commands are the focused implementation checks. The third must con
 
 Observed results on 2026-08-08 were 13 passed, 82 passed, 4 passed, and 1426 passed / 14 skipped respectively; `.venv/bin/alembic heads` separately reported `s5t6u7v8w9x0`.
 
-Before each commit, run `git diff --check`, inspect `git diff --stat`, and verify that no Alembic file, provider adapter, authority flag, parse path, or unrelated user file is staged. The implementation commit is `2b079c0` (`feat(extraction): link component telemetry to completed runs`); documentation/plan commits are `df5a0ca` (`docs(extraction): record M07R-E telemetry contract`) and `efb3ed1` (`docs(extraction): close M07R-E validation record`).
+Before each commit, run `git diff --check`, inspect `git diff --stat`, and verify that no Alembic file, provider adapter, authority flag, parse path, or unrelated user file is staged. The implementation commits are `2b079c0` (`feat(extraction): link component telemetry to completed runs`) and `e21f45f` (`fix(extraction): start processor timer at append entry`); documentation/plan commits are `df5a0ca`, `efb3ed1`, and `bf05678`.
 
 ## Validation and Acceptance
 
@@ -124,3 +125,4 @@ The final persistence outcome contracts include:
 
 2026-08-08: Created the M07R-E living plan with the approved telemetry/timing scope, implementation evidence, and explicit M07R-F/parse-path/schema non-goals.
 2026-08-08: Recorded focused, schema/head, documentation-contract, and non-browser deterministic validation plus commits `2b079c0` and `df5a0ca`.
+2026-08-08: Corrected the processor timer to begin at `_append_document_core_rows` entry, re-ran the required checks successfully, and recorded final implementation commit `e21f45f`.
