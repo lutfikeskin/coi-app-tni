@@ -89,6 +89,12 @@ Document-core persistence no longer deletes prior candidate/evidence/`field_extr
 
 Persistence is SAVEPOINT-contained per field and cannot change save disposition, message, or policy data. Telemetry event `candidate_persistence_observed` is emitted once per field (nine per shadowed save, including gated skips) and is value-free (counts, statuses, identities, durations only). Disabled mode emits no candidate event and writes no candidate rows. Gemini remains the sole authoritative extraction baseline.
 
+### M07R-E component telemetry
+
+For a successful shadow persistence attempt, the `pipeline_component_runs.duration_ms` value is written only after the component's durable work has completed. A `document_processor` run measures from entry to `_append_document_core_rows` through its final pages/regions flush. A `field_extractor` run measures from immediately before `spec.extract` through `_write_candidates_and_evidence`, including extraction and candidate/evidence writes. Each successful `DocumentCorePersistenceOutcome` or `CandidatePersistenceOutcome` carries that run's integer `component_run_id`.
+
+The existing value-free `document_core_persistence_observed` and `candidate_persistence_observed` events include `component_run_id` only when the outcome is `persisted`. Skipped and failed outcomes expose no fabricated identifier. The identifier is the only new metadata field; events still exclude source text, extracted values, filenames, bytes, hashes, VINs, names, policy text, and exception details. Disabled persistence modes continue to perform no DI writes and emit no persistence telemetry. These changes do not alter the Gemini baseline, canonical save disposition/message/policy data, save-time SHA verification, or artifact re-parse required by ADR-0001.
+
 ## Classification
 
 Three complementary layers:
