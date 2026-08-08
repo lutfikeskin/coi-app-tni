@@ -66,6 +66,7 @@ End-state target (LLM-assisted control plane, Gemini as adapter until promotion)
 - `extraction_candidates` / `extraction_candidate_evidence`
 - Nullable resolved-field extensions on `extracted_fields` (no competing `extraction_resolutions` table)
 - Candidate field identity uses **`field_name`** (not `field_path`); M07R-C ships nullable `entity_type` / `entity_key` / `ordinal` on `extraction_candidates` (VIN wired; form_number still NULL until M07R-C2). `ordinal` is a NEP extension vs roadmap §8 DDL omission (alignment sequence binding).
+- M07R-D's milestone branch adds required `extracted_fields.tenant_id`, backfilled from `documents.tenant_id`, and replaces M05 D7's plain selected-candidate FK / M05 R2 application-only tenant check with the shipped-pattern three-column `RESTRICT` FK `(tenant_id, document_id, selected_candidate_id) → extraction_candidates(tenant_id, document_id, id)`. The reserved link remains unwritten; M08d owns runtime resolution writes.
 
 ### Target SQL / roadmap naming not shipped as drawn
 

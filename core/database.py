@@ -602,15 +602,21 @@ class ExtractedField(Base):
     __tablename__ = 'extracted_fields'
     __table_args__ = (
         ForeignKeyConstraint(
-            ["selected_candidate_id"],
-            ["extraction_candidates.id"],
+            ["tenant_id", "document_id", "selected_candidate_id"],
+            [
+                "extraction_candidates.tenant_id",
+                "extraction_candidates.document_id",
+                "extraction_candidates.id",
+            ],
             name="fk_extracted_fields_selected_candidate",
             ondelete="RESTRICT",
         ),
+        UniqueConstraint("tenant_id", "id", name="uq_extracted_fields_tenant_id"),
         Index("ix_extracted_fields_selected_candidate_id", "selected_candidate_id"),
     )
 
     id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1)
     document_id = Column(Integer, ForeignKey('documents.id'), nullable=False)
     extraction_run_id = Column(Integer, ForeignKey('extraction_runs.id'), nullable=True, index=True)
     field_name = Column(String, nullable=False)
@@ -1259,6 +1265,13 @@ def _apply_sqlite_compatibility_upgrades(connection) -> None:
     table_names = set(insp.get_table_names())
     if "extracted_fields" in table_names:
         extracted_field_cols = {c["name"] for c in insp.get_columns("extracted_fields")}
+        if "tenant_id" not in extracted_field_cols:
+            connection.execute(
+                text(
+                    "ALTER TABLE extracted_fields "
+                    "ADD COLUMN tenant_id INTEGER NOT NULL DEFAULT 1"
+                )
+            )
         if "extraction_run_id" not in extracted_field_cols:
             connection.execute(
                 text("ALTER TABLE extracted_fields ADD COLUMN extraction_run_id INTEGER")
