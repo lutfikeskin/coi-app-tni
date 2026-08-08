@@ -608,7 +608,8 @@ def test_configuration_fingerprint_is_stable_sha256():
             "labels=vehicle identification number|vehicle identification|v.i.n.|vin|"
             "compacted=vehicleidentificationnumber|vehicleidentification|vin|vin#|v.i.n.|"
             "normalize=strip-upper-nullish-vin17|"
-            "validate=exact-17-vin-charset-no-checkdigit"
+            "validate=exact-17-vin-charset-no-checkdigit|"
+            "identity=entity_type=vehicle|entity_key=normalized_vin|ordinal=1-based-emission-order"
         ).encode("utf-8")
     ).hexdigest()
 

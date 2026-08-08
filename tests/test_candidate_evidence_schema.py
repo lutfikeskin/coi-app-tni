@@ -20,6 +20,10 @@ from sqlalchemy import (
 _REPO_ROOT = Path(__file__).parents[1]
 _M03_PATH = _REPO_ROOT / "alembic/versions/o1p2q3r4s5t6_add_document_core_schema.py"
 _M05_PATH = _REPO_ROOT / "alembic/versions/p2q3r4s5t6u7_add_candidate_evidence_schema.py"
+_M07RC_PATH = (
+    _REPO_ROOT / "alembic/versions/r4s5t6u7v8w9_add_candidate_entity_identity.py"
+)
+_CANDIDATE_IDENTITY_COLUMNS = {"entity_type", "entity_key", "ordinal"}
 
 _RESOLUTION_COLUMNS = {
     "selected_candidate_id",
@@ -152,6 +156,37 @@ def test_candidate_evidence_migration_is_additive_and_text_free(tmp_path):
         assert selected_fks[0]["options"].get("ondelete") == "RESTRICT"
         assert "ix_extracted_fields_selected_candidate_id" in {
             item["name"] for item in inspector.get_indexes("extracted_fields")
+        }
+
+        m07rc = _load_migration(_M07RC_PATH, "m07rc_candidate_entity_identity")
+        m07rc.op = ops
+        m07rc.upgrade()
+        after_identity = inspect(connection)
+        candidate_cols = {
+            column["name"]: column
+            for column in after_identity.get_columns("extraction_candidates")
+        }
+        assert _CANDIDATE_IDENTITY_COLUMNS <= set(candidate_cols)
+        for name in _CANDIDATE_IDENTITY_COLUMNS:
+            assert candidate_cols[name]["nullable"] is True
+        assert "ix_extraction_candidates_document_field_entity" in {
+            item["name"] for item in after_identity.get_indexes("extraction_candidates")
+        }
+        field_cols_after = {
+            column["name"] for column in after_identity.get_columns("extracted_fields")
+        }
+        assert "entity_type" not in field_cols_after
+        assert "entity_key" not in field_cols_after
+
+        m07rc.downgrade()
+        after_downgrade = inspect(connection)
+        candidate_cols_after = {
+            column["name"]
+            for column in after_downgrade.get_columns("extraction_candidates")
+        }
+        assert not _CANDIDATE_IDENTITY_COLUMNS & candidate_cols_after
+        assert "ix_extraction_candidates_document_field_entity" not in {
+            item["name"] for item in after_downgrade.get_indexes("extraction_candidates")
         }
 
         m05.downgrade()

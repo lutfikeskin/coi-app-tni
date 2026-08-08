@@ -168,6 +168,9 @@ class FieldCandidate:
     value: Any
     producer_id: str
     evidence_refs: tuple[str, ...] = ()
+    entity_type: str | None = None
+    entity_key: str | None = None
+    ordinal: int | None = None
 
     def __post_init__(self):
         object.__setattr__(self, "value", _freeze(self.value))

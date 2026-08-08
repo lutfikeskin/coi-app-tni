@@ -27,7 +27,7 @@ Those DI concepts appear in architecture roadmap §8 (and related diagrams). NEP
 | `extraction_attempts` (roadmap naming tension) | `extraction_runs` | NEP kept existing `extraction_runs`; do not introduce a second overlapping run table |
 | `document_pages` (with native/OCR text columns in target DDL) | `document_pages` (geometry-focused) | No source-text columns at rest (PII posture) |
 | `document_regions` (with text in target DDL) | `document_regions` (geometry / bbox) | Same geometry-only posture |
-| `extraction_candidates.field_path` | `extraction_candidates.field_name` | Dotted paths may appear in values; column is `field_name`; `entity_type` / `entity_key` deferred |
+| `extraction_candidates.field_path` | `extraction_candidates.field_name` | Dotted paths may appear in values; column is `field_name`; M07R-C adds nullable `entity_type` / `entity_key` / `ordinal` (VIN wired; form_number deferred to M07R-C2) |
 | `extraction_candidate_evidence` | `extraction_candidate_evidence` | Region-linked evidence rows |
 | `extraction_resolutions` (separate table in some target sketches) | Nullable resolved-field columns on `extracted_fields` | No competing resolutions table on NEP |
 | Broader catalog (`extraction_plans`, form families, …) | Not shipped | Later milestones only |

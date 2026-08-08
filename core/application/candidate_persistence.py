@@ -689,6 +689,9 @@ def _write_candidates_and_evidence(
             producer_confidence=None,
             validation_status=validation_status,
             validation_reason_code=validation.reason_code,
+            entity_type=candidate.entity_type,
+            entity_key=candidate.entity_key,
+            ordinal=candidate.ordinal,
         )
         session.add(row)
         session.flush()
