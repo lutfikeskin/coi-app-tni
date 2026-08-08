@@ -65,7 +65,7 @@ End-state target (LLM-assisted control plane, Gemini as adapter until promotion)
 - `document_pages` / `document_regions` (geometry-focused; no native/OCR text columns)
 - `extraction_candidates` / `extraction_candidate_evidence`
 - Nullable resolved-field extensions on `extracted_fields` (no competing `extraction_resolutions` table)
-- Candidate field identity uses **`field_name`** (not `field_path`); `entity_type` / `entity_key` deferred
+- Candidate field identity uses **`field_name`** (not `field_path`); M07R-C ships nullable `entity_type` / `entity_key` / `ordinal` on `extraction_candidates` (VIN wired; form_number still NULL until M07R-C2). `ordinal` is a NEP extension vs roadmap §8 DDL omission (alignment sequence binding).
 
 ### Target SQL / roadmap naming not shipped as drawn
 

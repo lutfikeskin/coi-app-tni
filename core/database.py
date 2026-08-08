@@ -789,6 +789,13 @@ class ExtractionCandidate(Base):
             name="uq_extraction_candidates_tenant_document_id",
         ),
         Index("ix_extraction_candidates_document_field", "document_id", "field_name"),
+        Index(
+            "ix_extraction_candidates_document_field_entity",
+            "document_id",
+            "field_name",
+            "entity_type",
+            "entity_key",
+        ),
     )
     id = Column(Integer, primary_key=True)
     tenant_id = Column(Integer, nullable=False, default=1)
@@ -800,6 +807,9 @@ class ExtractionCandidate(Base):
     producer_confidence = Column(Float, nullable=True)
     validation_status = Column(String, nullable=True)
     validation_reason_code = Column(String, nullable=True)
+    entity_type = Column(String(64), nullable=True)
+    entity_key = Column(Text, nullable=True)
+    ordinal = Column(Integer, nullable=True)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 
@@ -1293,6 +1303,31 @@ def _apply_sqlite_compatibility_upgrades(connection) -> None:
             connection.execute(
                 text("ALTER TABLE extracted_fields ADD COLUMN reason_codes_json TEXT")
             )
+    if "extraction_candidates" in table_names:
+        candidate_cols = {c["name"] for c in insp.get_columns("extraction_candidates")}
+        if "entity_type" not in candidate_cols:
+            connection.execute(
+                text(
+                    "ALTER TABLE extraction_candidates "
+                    "ADD COLUMN entity_type VARCHAR(64)"
+                )
+            )
+        if "entity_key" not in candidate_cols:
+            connection.execute(
+                text("ALTER TABLE extraction_candidates ADD COLUMN entity_key TEXT")
+            )
+        if "ordinal" not in candidate_cols:
+            connection.execute(
+                text("ALTER TABLE extraction_candidates ADD COLUMN ordinal INTEGER")
+            )
+        connection.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS "
+                "ix_extraction_candidates_document_field_entity "
+                "ON extraction_candidates "
+                "(document_id, field_name, entity_type, entity_key)"
+            )
+        )
     if "oauth_states" in table_names:
         oauth_state_cols = {c["name"] for c in insp.get_columns("oauth_states")}
         if "code_verifier" not in oauth_state_cols:

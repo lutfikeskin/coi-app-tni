@@ -3,6 +3,10 @@
 Conservative label-anchored extraction only. No persistence, OCR, providers,
 check-digit validation, or unlabeled bare-token heuristics. Evidence refs are
 geometry pointers (`page=<n>;word=<reading_order>`), never text.
+
+Emits optional entity identity on each FieldCandidate (entity_type=vehicle,
+entity_key=normalized VIN when valid else None, ordinal=1-based emission order)
+for shadow candidate persistence; does not write databases itself.
 """
 
 from __future__ import annotations
@@ -45,7 +49,8 @@ _CONFIG_STRING = (
     "labels=vehicle identification number|vehicle identification|v.i.n.|vin|"
     "compacted=vehicleidentificationnumber|vehicleidentification|vin|vin#|v.i.n.|"
     "normalize=strip-upper-nullish-vin17|"
-    "validate=exact-17-vin-charset-no-checkdigit"
+    "validate=exact-17-vin-charset-no-checkdigit|"
+    "identity=entity_type=vehicle|entity_key=normalized_vin|ordinal=1-based-emission-order"
 )
 CONFIGURATION_FINGERPRINT = hashlib.sha256(_CONFIG_STRING.encode("utf-8")).hexdigest()
 
@@ -72,12 +77,35 @@ def extract_vin_candidates(
     After a label match, take the next word token only. evidence_refs:
     ``page=<n>;word=<reading_order>`` covering label + value word (geometry only).
     field_name MUST be VIN_FIELD ('vehicles[].vin') on every candidate.
+
+    Identity (M07R-C): entity_type="vehicle"; entity_key=normalize_vin_candidate(raw)
+    when that yields a 17-char VIN else None; ordinal=1..N in page×within-page
+    emission order. Invalid VINs keep entity_type/ordinal but null entity_key.
     """
 
-    candidates: list[FieldCandidate] = []
+    emitted: list[FieldCandidate] = []
     for page in representation.pages:
-        candidates.extend(_extract_from_page(page))
-    return tuple(candidates)
+        emitted.extend(_extract_from_page(page))
+    identified: list[FieldCandidate] = []
+    for index, candidate in enumerate(emitted, start=1):
+        raw = (
+            candidate.value
+            if isinstance(candidate.value, str)
+            else str(candidate.value or "")
+        )
+        key = normalize_vin_candidate(raw) or None
+        identified.append(
+            FieldCandidate(
+                field_name=candidate.field_name,
+                value=candidate.value,
+                producer_id=candidate.producer_id,
+                evidence_refs=candidate.evidence_refs,
+                entity_type="vehicle",
+                entity_key=key,
+                ordinal=index,
+            )
+        )
+    return tuple(identified)
 
 
 def validate_vin_candidate(candidate: FieldCandidate) -> CandidateValidation:

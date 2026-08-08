@@ -36,8 +36,8 @@ This map aligns **what shipped on `new-extraction-pipeline` (NEP)** with the **o
 ## Recommended next sequence (post Phase-1 cleanup)
 
 ```text
-1. M07 scalars **complete**; M08a + M07R-A + M07R-B **merged** — next: M07R-C+
-2. M07R-C — entity identity on candidates (`entity_type` / `entity_key` / `ordinal`)
+1. M07 scalars **complete**; M08a + M07R-A + M07R-B **merged**; M07R-C **in progress** on `extract/07rc-candidate-entity-identity`
+2. M07R-C — entity identity on candidates (`entity_type` / `entity_key` / `ordinal`) — VIN wired; form_number → M07R-C2
 3. M07R-D/E/F — selected_candidate FK, component telemetry, save-time/job one-parse
 4. M01-a — evaluation protocol (parallel; required before threshold freeze)
 5. M08b+ — planner/selection/QG/OCR/bake-off only after M07R P1 gate
@@ -45,7 +45,7 @@ This map aligns **what shipped on `new-extraction-pipeline` (NEP)** with the **o
 7. M10–M11 — schedules / controlled promotion
 ```
 
-M07d–M07p complete. **M08a** merged. **M07R-A** (PR #19) + **M07R-B** (PR #20) merged — multi-value cardinality + append-only document-core history. Next: M07R-C (entity identity), not M08b.
+M07d–M07p complete. **M08a** merged. **M07R-A** (PR #19) + **M07R-B** (PR #20) merged — multi-value cardinality + append-only document-core history. **M07R-C** implementing candidate entity identity (VIN); not M08b.
 
 Separate track (does not block DI sequencing): **REV-004** NEP tip e2e chromium failures — remediate or waive under Integration, not inside DI field packets.
 

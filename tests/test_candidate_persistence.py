@@ -375,6 +375,9 @@ def test_persist_policy_number_candidates_success(tmp_path):
         assert all(c.field_name == POLICY_NUMBER_FIELD for c in candidates)
         assert all(c.tenant_id == 1 for c in candidates)
         assert any(c.validation_status == "valid" for c in candidates)
+        assert all(c.entity_type is None for c in candidates)
+        assert all(c.entity_key is None for c in candidates)
+        assert all(c.ordinal is None for c in candidates)
 
         evidence = uow.session.query(ExtractionCandidateEvidence).all()
         assert len(evidence) == outcome.evidence_link_count
@@ -4502,6 +4505,10 @@ def test_persist_form_number_candidates_success(tmp_path):
         assert all(c.tenant_id == 1 for c in candidates)
         assert any(c.validation_status == "valid" for c in candidates)
         assert any(c.normalized_value == "CA2001" for c in candidates)
+        # M07R-C: form_number identity unwired (M07R-C2); columns stay NULL.
+        assert all(c.entity_type is None for c in candidates)
+        assert all(c.entity_key is None for c in candidates)
+        assert all(c.ordinal is None for c in candidates)
 
         evidence = uow.session.query(ExtractionCandidateEvidence).all()
         assert len(evidence) == outcome.evidence_link_count
@@ -5146,7 +5153,12 @@ def test_telemetry_identity_from_form_number_outcome():
 
 def test_persist_vin_candidates_success(tmp_path):
     engine = init_db(str(tmp_path / "vin-success.db"))
-    representation = _representation_with_words("VIN", "1HGCM82633A004352")
+    representation = _representation_with_words(
+        "VIN",
+        "1HGCM82633A004352",
+        "VIN",
+        "1FTBW2CM5HKA12345",
+    )
 
     with UnitOfWork(engine) as uow:
         document, run = _seed_document_and_run(uow.session, policy_number="POL-VIN-OK")
@@ -5169,8 +5181,8 @@ def test_persist_vin_candidates_success(tmp_path):
     assert outcome.field_name == VIN_FIELD
     assert outcome.field_name == "vehicles[].vin"
     assert outcome.extractor_name == VIN_EXTRACTOR_NAME
-    assert outcome.candidate_count >= 1
-    assert outcome.valid_candidate_count >= 1
+    assert outcome.candidate_count >= 2
+    assert outcome.valid_candidate_count >= 2
     assert outcome.evidence_link_count >= 1
 
     with UnitOfWork(engine) as uow:
@@ -5184,13 +5196,27 @@ def test_persist_vin_candidates_success(tmp_path):
         assert extractor_runs[0].implementation_version == VIN_EXTRACTOR_VERSION
         assert extractor_runs[0].config_fingerprint == VIN_CONFIGURATION_FINGERPRINT
 
-        candidates = uow.session.query(ExtractionCandidate).all()
+        candidates = (
+            uow.session.query(ExtractionCandidate)
+            .order_by(ExtractionCandidate.ordinal)
+            .all()
+        )
         assert len(candidates) == outcome.candidate_count
         assert all(c.field_name == VIN_FIELD for c in candidates)
         assert all(c.field_name == "vehicles[].vin" for c in candidates)
         assert all(c.tenant_id == 1 for c in candidates)
         assert any(c.validation_status == "valid" for c in candidates)
         assert any(c.normalized_value == "1HGCM82633A004352" for c in candidates)
+        assert all(c.entity_type == "vehicle" for c in candidates)
+        ordinals = [c.ordinal for c in candidates]
+        assert ordinals == list(range(1, len(candidates) + 1))
+        assert len(set(ordinals)) == len(ordinals)
+        by_key = {c.entity_key: c for c in candidates if c.entity_key}
+        assert "1HGCM82633A004352" in by_key
+        assert "1FTBW2CM5HKA12345" in by_key
+        for row in candidates:
+            if row.validation_status == "valid":
+                assert row.entity_key == row.normalized_value
 
         evidence = uow.session.query(ExtractionCandidateEvidence).all()
         assert len(evidence) == outcome.evidence_link_count
@@ -5264,18 +5290,27 @@ def test_persist_vin_invalid_wrong_length_and_characters(tmp_path, monkeypatch):
                     value="1HGCM82633A00435",  # 16 chars, valid charset
                     producer_id="test",
                     evidence_refs=("page=1;word=0",),
+                    entity_type="vehicle",
+                    entity_key=None,
+                    ordinal=1,
                 ),
                 FieldCandidate(
                     field_name=VIN_FIELD,
                     value="1HGCM82633A00435I",  # contains I
                     producer_id="test",
                     evidence_refs=("page=1;word=1",),
+                    entity_type="vehicle",
+                    entity_key=None,
+                    ordinal=2,
                 ),
                 FieldCandidate(
                     field_name=VIN_FIELD,
                     value="1HGCM82633A004352",
                     producer_id="test",
                     evidence_refs=("page=1;word=1",),
+                    entity_type="vehicle",
+                    entity_key="1HGCM82633A004352",
+                    ordinal=3,
                 ),
             )
 
@@ -5297,6 +5332,7 @@ def test_persist_vin_invalid_wrong_length_and_characters(tmp_path, monkeypatch):
         rows = (
             uow.session.query(ExtractionCandidate)
             .filter_by(field_name=VIN_FIELD)
+            .order_by(ExtractionCandidate.ordinal)
             .all()
         )
         statuses = {row.validation_status for row in rows}
@@ -5306,6 +5342,13 @@ def test_persist_vin_invalid_wrong_length_and_characters(tmp_path, monkeypatch):
         assert any(row.validation_reason_code == "wrong_length" for row in invalid)
         assert any(row.validation_reason_code == "invalid_characters" for row in invalid)
         assert any(row.normalized_value == "1HGCM82633A004352" for row in rows)
+        assert all(row.entity_type == "vehicle" for row in rows)
+        assert [row.ordinal for row in rows] == [1, 2, 3]
+        for row in invalid:
+            assert row.entity_key is None
+            assert row.ordinal is not None
+        valid = [row for row in rows if row.validation_status == "valid"]
+        assert all(row.entity_key == "1HGCM82633A004352" for row in valid)
 
 
 def test_append_coexists_all_nine_fields(tmp_path):
