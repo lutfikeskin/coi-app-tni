@@ -47,7 +47,7 @@ The observable proof is the focused persistence suite: successful shadow saves r
 
 ## Outcomes & Retrospective
 
-Implementation is complete and the packet-required validation is green: focused document-core (13) and candidate (82) suites passed, schema/head checks passed with Alembic head `s5t6u7v8w9x0`, documentation contracts passed (11), and the non-browser deterministic suite passed with 1426 passed and 14 skipped. Commits `2b079c0` and `df5a0ca` contain the implementation and documentation/plan changes. No live provider or browser check is part of this milestone.
+Implementation is complete and the packet-required validation is green: focused document-core (13) and candidate (82) suites passed, schema/head checks passed with Alembic head `s5t6u7v8w9x0`, documentation contracts passed (11), and the non-browser deterministic suite passed with 1426 passed and 14 skipped. Commits `2b079c0`, `df5a0ca`, and `efb3ed1` contain the implementation and documentation/plan changes. No live provider or browser check is part of this milestone.
 
 ## Context and Orientation
 
@@ -82,7 +82,7 @@ The first two commands are the focused implementation checks. The third must con
 
 Observed results on 2026-08-08 were 13 passed, 82 passed, 4 passed, and 1426 passed / 14 skipped respectively; `.venv/bin/alembic heads` separately reported `s5t6u7v8w9x0`.
 
-Before each commit, run `git diff --check`, inspect `git diff --stat`, and verify that no Alembic file, provider adapter, authority flag, parse path, or unrelated user file is staged. The implementation commit is `2b079c0` (`feat(extraction): link component telemetry to completed runs`); the documentation/plan commit is `df5a0ca` (`docs(extraction): record M07R-E telemetry contract`).
+Before each commit, run `git diff --check`, inspect `git diff --stat`, and verify that no Alembic file, provider adapter, authority flag, parse path, or unrelated user file is staged. The implementation commit is `2b079c0` (`feat(extraction): link component telemetry to completed runs`); documentation/plan commits are `df5a0ca` (`docs(extraction): record M07R-E telemetry contract`) and `efb3ed1` (`docs(extraction): close M07R-E validation record`).
 
 ## Validation and Acceptance
 
