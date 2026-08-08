@@ -397,8 +397,9 @@ def persist_field_candidates(
 
     Unresolved evidence refs are skipped (never invent ``region_id``). A candidate
     with zero resolvable refs is still persisted. No ``extracted_fields`` writes.
-    Prior candidate rows are cleared by the shared document-core delete earlier
-    in the same save.
+    Evidence links resolve against word regions from the latest
+    ``document_processor`` component run for the document. Prior candidate rows
+    are retained (append-only document-core history).
     """
     identity = _identity_from_spec(spec)
     started = time.perf_counter()
@@ -727,12 +728,40 @@ def _write_candidates_and_evidence(
     }
 
 
+def _latest_document_processor_run_id(
+    session: Session, *, tenant_id: int, document_id: int
+) -> int | None:
+    """Return the latest document_processor component run id, or None."""
+    row_id = (
+        session.query(PipelineComponentRun.id)
+        .filter(
+            PipelineComponentRun.tenant_id == tenant_id,
+            PipelineComponentRun.document_id == document_id,
+            PipelineComponentRun.component_type == "document_processor",
+        )
+        .order_by(PipelineComponentRun.id.desc())
+        .limit(1)
+        .scalar()
+    )
+    return int(row_id) if row_id is not None else None
+
+
 def _build_word_region_index(
     session: Session,
     *,
     tenant_id: int,
     document_id: int,
 ) -> dict[tuple[int, int], int]:
+    """Index word regions for the latest document_processor run only.
+
+    Returns an empty index when no processor run exists for the document.
+    """
+    component_run_id = _latest_document_processor_run_id(
+        session, tenant_id=tenant_id, document_id=document_id
+    )
+    if component_run_id is None:
+        return {}
+
     rows = (
         session.query(DocumentRegion.id, DocumentPage.page_number, DocumentRegion.reading_order)
         .join(DocumentPage, DocumentPage.id == DocumentRegion.page_id)
@@ -740,8 +769,10 @@ def _build_word_region_index(
             DocumentRegion.tenant_id == tenant_id,
             DocumentRegion.document_id == document_id,
             DocumentRegion.region_type == "word",
+            DocumentRegion.component_run_id == component_run_id,
             DocumentPage.tenant_id == tenant_id,
             DocumentPage.document_id == document_id,
+            DocumentPage.component_run_id == component_run_id,
         )
         .all()
     )

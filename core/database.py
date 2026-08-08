@@ -714,7 +714,13 @@ class DocumentPage(Base):
     __table_args__ = (
         ForeignKeyConstraint(["tenant_id", "document_id"], ["documents.tenant_id", "documents.id"], ondelete="RESTRICT"),
         ForeignKeyConstraint(["tenant_id", "document_id", "component_run_id"], ["pipeline_component_runs.tenant_id", "pipeline_component_runs.document_id", "pipeline_component_runs.id"], ondelete="RESTRICT"),
-        UniqueConstraint("document_id", "page_number", name="uq_document_pages_document_page"),
+        UniqueConstraint(
+            "tenant_id",
+            "document_id",
+            "component_run_id",
+            "page_number",
+            name="uq_document_pages_tenant_document_component_run_page",
+        ),
         UniqueConstraint("tenant_id", "id", name="uq_document_pages_tenant_id"),
         UniqueConstraint("tenant_id", "document_id", "id", name="uq_document_pages_tenant_document_id"),
         CheckConstraint("page_number >= 1", name="ck_document_pages_page_positive"),
@@ -722,7 +728,7 @@ class DocumentPage(Base):
     id = Column(Integer, primary_key=True)
     tenant_id = Column(Integer, nullable=False, default=1)
     document_id = Column(Integer, nullable=False)
-    component_run_id = Column(Integer, nullable=True)
+    component_run_id = Column(Integer, nullable=False)
     page_number = Column(Integer, nullable=False)
     width = Column(Float, nullable=True)
     height = Column(Float, nullable=True)

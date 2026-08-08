@@ -14,6 +14,7 @@ from core.application.artifact_storage import InMemoryArtifactStore
 from core.application.candidate_persistence import (
     COMPONENT_TYPE_FIELD_EXTRACTOR,
     CandidatePersistenceOutcome,
+    _build_word_region_index,
     persist_carrier_name_candidates,
     persist_effective_date_candidates,
     persist_expiration_date_candidates,
@@ -464,7 +465,7 @@ def test_persist_invalid_and_competing_candidates(tmp_path):
         assert all(row.validation_reason_code for row in invalid)
 
 
-def test_persist_idempotent_rewrite_via_document_core_delete(tmp_path):
+def test_persist_append_coexists_via_document_core(tmp_path):
     engine = init_db(str(tmp_path / "cand-idempotent.db"))
     first = _representation_with_words("Policy", "Number", "FIRST-12345")
     second = _representation_with_words("Policy", "Number", "SECOND-99999")
@@ -506,12 +507,54 @@ def test_persist_idempotent_rewrite_via_document_core_delete(tmp_path):
             uow.session.query(PipelineComponentRun)
             .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
             .count()
-            == 1
+            == 2
+        )
+        assert (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(component_type=COMPONENT_TYPE_DOCUMENT_PROCESSOR)
+            .count()
+            == 2
         )
         candidates = uow.session.query(ExtractionCandidate).all()
-        assert len(candidates) == second_outcome.candidate_count
+        assert len(candidates) == first_outcome.candidate_count + second_outcome.candidate_count
         assert any("SECOND" in str(c.normalized_value) for c in candidates)
-        assert not any("FIRST" in str(c.normalized_value) for c in candidates)
+        assert any("FIRST" in str(c.normalized_value) for c in candidates)
+        latest_processor_id = (
+            uow.session.query(PipelineComponentRun.id)
+            .filter_by(component_type=COMPONENT_TYPE_DOCUMENT_PROCESSOR)
+            .order_by(PipelineComponentRun.id.desc())
+            .limit(1)
+            .scalar()
+        )
+        second_candidate_ids = [
+            int(c.id)
+            for c in candidates
+            if "SECOND" in str(c.normalized_value)
+        ]
+        second_evidence = (
+            uow.session.query(ExtractionCandidateEvidence)
+            .filter(ExtractionCandidateEvidence.candidate_id.in_(second_candidate_ids))
+            .all()
+        )
+        assert second_evidence
+        region_ids = {int(e.region_id) for e in second_evidence}
+        regions = (
+            uow.session.query(DocumentRegion)
+            .filter(DocumentRegion.id.in_(region_ids))
+            .all()
+        )
+        assert regions
+        assert all(int(r.component_run_id) == int(latest_processor_id) for r in regions)
+
+
+def test_build_word_region_index_empty_without_processor_run(tmp_path):
+    engine = init_db(str(tmp_path / "cand-empty-index.db"))
+    with UnitOfWork(engine) as uow:
+        document, _run = _seed_document_and_run(uow.session, policy_number="POL-EMPTY-IDX")
+        index = _build_word_region_index(
+            uow.session, tenant_id=1, document_id=int(document.id)
+        )
+        assert index == {}
 
 
 def test_unresolved_evidence_ref_skipped(tmp_path, monkeypatch):
@@ -1087,7 +1130,7 @@ def test_persist_both_fields_in_one_save(tmp_path):
         )
 
 
-def test_idempotent_rewrite_clears_both_fields(tmp_path):
+def test_append_coexists_both_fields(tmp_path):
     engine = init_db(str(tmp_path / "both-idempotent.db"))
     first = _representation_with_words(
         "Policy", "Number", "FIRST-12345", "Effective", "Date", "01/15/2024"
@@ -1143,7 +1186,7 @@ def test_idempotent_rewrite_clears_both_fields(tmp_path):
             uow.session.query(PipelineComponentRun)
             .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
             .count()
-            == 2
+            == 4
         )
         pn_values = [
             str(c.normalized_value)
@@ -1158,9 +1201,9 @@ def test_idempotent_rewrite_clears_both_fields(tmp_path):
             .all()
         ]
         assert any("SECOND" in v for v in pn_values)
-        assert not any("FIRST" in v for v in pn_values)
+        assert any("FIRST" in v for v in pn_values)
         assert "2025-06-01" in ed_values
-        assert "2024-01-15" not in ed_values
+        assert "2024-01-15" in ed_values
 
 
 def test_effective_date_unresolved_evidence_ref_skipped(tmp_path, monkeypatch):
@@ -1692,7 +1735,7 @@ def test_persist_expiration_date_invalid_implausible_year(tmp_path):
         assert any(row.validation_reason_code == "implausible_year" for row in invalid)
 
 
-def test_idempotent_rewrite_clears_all_three_fields(tmp_path):
+def test_append_coexists_all_three_fields(tmp_path):
     engine = init_db(str(tmp_path / "three-idempotent.db"))
     first = _representation_with_words(
         "Policy",
@@ -1776,7 +1819,7 @@ def test_idempotent_rewrite_clears_all_three_fields(tmp_path):
             uow.session.query(PipelineComponentRun)
             .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
             .count()
-            == 3
+            == 6
         )
         pn_values = [
             str(c.normalized_value)
@@ -1797,11 +1840,11 @@ def test_idempotent_rewrite_clears_all_three_fields(tmp_path):
             .all()
         ]
         assert any("SECOND" in v for v in pn_values)
-        assert not any("FIRST" in v for v in pn_values)
+        assert any("FIRST" in v for v in pn_values)
         assert "2025-06-01" in ed_values
-        assert "2024-01-15" not in ed_values
+        assert "2024-01-15" in ed_values
         assert "2026-06-01" in exp_values
-        assert "2025-01-15" not in exp_values
+        assert "2025-01-15" in exp_values
 
 
 def test_expiration_date_unresolved_evidence_ref_skipped(tmp_path, monkeypatch):
@@ -2184,7 +2227,7 @@ def test_persist_insured_name_invalid_too_short(tmp_path, monkeypatch):
         assert any(row.normalized_value == "jane doe" for row in rows)
 
 
-def test_idempotent_rewrite_clears_all_four_fields(tmp_path):
+def test_append_coexists_all_four_fields(tmp_path):
     engine = init_db(str(tmp_path / "four-idempotent.db"))
     first = _representation_with_words(
         "Policy",
@@ -2288,7 +2331,7 @@ def test_idempotent_rewrite_clears_all_four_fields(tmp_path):
             uow.session.query(PipelineComponentRun)
             .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
             .count()
-            == 4
+            == 8
         )
         pn_values = [
             str(c.normalized_value)
@@ -2315,13 +2358,13 @@ def test_idempotent_rewrite_clears_all_four_fields(tmp_path):
             .all()
         ]
         assert any("SECOND" in v for v in pn_values)
-        assert not any("FIRST" in v for v in pn_values)
+        assert any("FIRST" in v for v in pn_values)
         assert "2025-06-01" in ed_values
-        assert "2024-01-15" not in ed_values
+        assert "2024-01-15" in ed_values
         assert "2026-06-01" in exp_values
-        assert "2025-01-15" not in exp_values
+        assert "2025-01-15" in exp_values
         assert "bob jones" in ins_values
-        assert "alice smith" not in ins_values
+        assert "alice smith" in ins_values
 
 
 def test_insured_name_unresolved_evidence_ref_skipped(tmp_path, monkeypatch):
@@ -2714,7 +2757,7 @@ def test_persist_carrier_name_invalid_too_short(tmp_path, monkeypatch):
         assert any(row.normalized_value == "progressive" for row in rows)
 
 
-def test_idempotent_rewrite_clears_all_five_fields(tmp_path):
+def test_append_coexists_all_five_fields(tmp_path):
     engine = init_db(str(tmp_path / "five-idempotent.db"))
     first = _representation_with_words(
         "Policy",
@@ -2836,7 +2879,7 @@ def test_idempotent_rewrite_clears_all_five_fields(tmp_path):
             uow.session.query(PipelineComponentRun)
             .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
             .count()
-            == 5
+            == 10
         )
         pn_values = [
             str(c.normalized_value)
@@ -2869,15 +2912,15 @@ def test_idempotent_rewrite_clears_all_five_fields(tmp_path):
             .all()
         ]
         assert any("SECOND" in v for v in pn_values)
-        assert not any("FIRST" in v for v in pn_values)
+        assert any("FIRST" in v for v in pn_values)
         assert "2025-06-01" in ed_values
-        assert "2024-01-15" not in ed_values
+        assert "2024-01-15" in ed_values
         assert "2026-06-01" in exp_values
-        assert "2025-01-15" not in exp_values
+        assert "2025-01-15" in exp_values
         assert "bob jones" in ins_values
-        assert "alice smith" not in ins_values
+        assert "alice smith" in ins_values
         assert "geico" in car_values
-        assert "progressive" not in car_values
+        assert "progressive" in car_values
 
 
 def test_carrier_name_unresolved_evidence_ref_skipped(tmp_path, monkeypatch):
@@ -3290,7 +3333,7 @@ def test_persist_underwriter_name_invalid_too_short(tmp_path, monkeypatch):
         )
 
 
-def test_idempotent_rewrite_clears_all_six_fields(tmp_path):
+def test_append_coexists_all_six_fields(tmp_path):
     engine = init_db(str(tmp_path / "six-idempotent.db"))
     # Compact underwriter labels keep the shared _word_page fixture within 0..1 bounds
     # (max 18 tokens); success-path tests use the longer Underwritten-by phrase.
@@ -3430,7 +3473,7 @@ def test_idempotent_rewrite_clears_all_six_fields(tmp_path):
             uow.session.query(PipelineComponentRun)
             .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
             .count()
-            == 6
+            == 12
         )
         pn_values = [
             str(c.normalized_value)
@@ -3469,17 +3512,17 @@ def test_idempotent_rewrite_clears_all_six_fields(tmp_path):
             .all()
         ]
         assert any("SECOND" in v for v in pn_values)
-        assert not any("FIRST" in v for v in pn_values)
+        assert any("FIRST" in v for v in pn_values)
         assert "2025-06-01" in ed_values
-        assert "2024-01-15" not in ed_values
+        assert "2024-01-15" in ed_values
         assert "2026-06-01" in exp_values
-        assert "2025-01-15" not in exp_values
+        assert "2025-01-15" in exp_values
         assert "bob jones" in ins_values
-        assert "alice smith" not in ins_values
+        assert "alice smith" in ins_values
         assert "geico" in car_values
-        assert "progressive" not in car_values
+        assert "progressive" in car_values
         assert "mmic" in uw_values
-        assert "ufcc" not in uw_values
+        assert "ufcc" in uw_values
 
 
 def test_underwriter_name_unresolved_evidence_ref_skipped(tmp_path, monkeypatch):
@@ -3934,7 +3977,7 @@ def test_persist_naic_number_invalid_wrong_length_and_characters(tmp_path, monke
         assert any(row.normalized_value == "24260" for row in rows)
 
 
-def test_idempotent_rewrite_clears_all_seven_fields(tmp_path):
+def test_append_coexists_all_seven_fields(tmp_path):
     engine = init_db(str(tmp_path / "seven-idempotent.db"))
     # Compact labels keep the shared _word_page fixture within 0..1 bounds (max 18 tokens).
     first = _representation_with_words(
@@ -4085,7 +4128,7 @@ def test_idempotent_rewrite_clears_all_seven_fields(tmp_path):
             uow.session.query(PipelineComponentRun)
             .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
             .count()
-            == 7
+            == 14
         )
         pn_values = [
             str(c.normalized_value)
@@ -4130,19 +4173,19 @@ def test_idempotent_rewrite_clears_all_seven_fields(tmp_path):
             .all()
         ]
         assert any("SECOND" in v for v in pn_values)
-        assert not any("FIRST" in v for v in pn_values)
+        assert any("FIRST" in v for v in pn_values)
         assert "2025-06-01" in ed_values
-        assert "2024-01-15" not in ed_values
+        assert "2024-01-15" in ed_values
         assert "2026-06-01" in exp_values
-        assert "2025-01-15" not in exp_values
+        assert "2025-01-15" in exp_values
         assert "bob" in ins_values
-        assert "alice" not in ins_values
+        assert "alice" in ins_values
         assert "geico" in car_values
-        assert "progressive" not in car_values
+        assert "progressive" in car_values
         assert "mmic" in uw_values
-        assert "ufcc" not in uw_values
+        assert "ufcc" in uw_values
         assert "01234" in naic_values
-        assert "24260" not in naic_values
+        assert "24260" in naic_values
 
 
 def test_naic_number_unresolved_evidence_ref_skipped(tmp_path, monkeypatch):
@@ -4596,7 +4639,7 @@ def test_persist_form_number_invalid_characters(tmp_path, monkeypatch):
         assert any(row.normalized_value == "CA2001" for row in rows)
 
 
-def test_idempotent_rewrite_clears_all_eight_fields(tmp_path):
+def test_append_coexists_all_eight_fields(tmp_path):
     engine = init_db(str(tmp_path / "eight-idempotent.db"))
     # Compact labels keep the shared _word_page fixture within 0..1 bounds (max 18 tokens).
     first = _representation_with_words(
@@ -4755,7 +4798,7 @@ def test_idempotent_rewrite_clears_all_eight_fields(tmp_path):
             uow.session.query(PipelineComponentRun)
             .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
             .count()
-            == 8
+            == 16
         )
         pn_values = [
             str(c.normalized_value)
@@ -4806,21 +4849,21 @@ def test_idempotent_rewrite_clears_all_eight_fields(tmp_path):
             .all()
         ]
         assert any("SECOND" in v for v in pn_values)
-        assert not any("FIRST" in v for v in pn_values)
+        assert any("FIRST" in v for v in pn_values)
         assert "2025-06-01" in ed_values
-        assert "2024-01-15" not in ed_values
+        assert "2024-01-15" in ed_values
         assert "2026-06-01" in exp_values
-        assert "2025-01-15" not in exp_values
+        assert "2025-01-15" in exp_values
         assert "bob" in ins_values
-        assert "alice" not in ins_values
+        assert "alice" in ins_values
         assert "geico" in car_values
-        assert "progressive" not in car_values
+        assert "progressive" in car_values
         assert "mmic" in uw_values
-        assert "ufcc" not in uw_values
+        assert "ufcc" in uw_values
         assert "01234" in naic_values
-        assert "24260" not in naic_values
+        assert "24260" in naic_values
         assert "CA9999" in form_values
-        assert "CA2001" not in form_values
+        assert "CA2001" in form_values
 
 
 def test_form_number_unresolved_evidence_ref_skipped(tmp_path, monkeypatch):
@@ -5265,7 +5308,7 @@ def test_persist_vin_invalid_wrong_length_and_characters(tmp_path, monkeypatch):
         assert any(row.normalized_value == "1HGCM82633A004352" for row in rows)
 
 
-def test_idempotent_rewrite_clears_all_nine_fields(tmp_path):
+def test_append_coexists_all_nine_fields(tmp_path):
     engine = init_db(str(tmp_path / "nine-idempotent.db"))
     # Compact labels keep the shared _word_page fixture within 0..1 bounds (max 18 tokens).
     first = _representation_with_words(
@@ -5440,7 +5483,7 @@ def test_idempotent_rewrite_clears_all_nine_fields(tmp_path):
             uow.session.query(PipelineComponentRun)
             .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
             .count()
-            == 9
+            == 18
         )
         pn_values = [
             str(c.normalized_value)
@@ -5497,23 +5540,23 @@ def test_idempotent_rewrite_clears_all_nine_fields(tmp_path):
             .all()
         ]
         assert any("SECOND" in v for v in pn_values)
-        assert not any("FIRST" in v for v in pn_values)
+        assert any("FIRST" in v for v in pn_values)
         assert "2025-06-01" in ed_values
-        assert "2024-01-15" not in ed_values
+        assert "2024-01-15" in ed_values
         assert "2026-06-01" in exp_values
-        assert "2025-01-15" not in exp_values
+        assert "2025-01-15" in exp_values
         assert "bob" in ins_values
-        assert "alice" not in ins_values
+        assert "alice" in ins_values
         assert "geico" in car_values
-        assert "progressive" not in car_values
+        assert "progressive" in car_values
         assert "mmic" in uw_values
-        assert "ufcc" not in uw_values
+        assert "ufcc" in uw_values
         assert "01234" in naic_values
-        assert "24260" not in naic_values
+        assert "24260" in naic_values
         assert "CA9999" in form_values
-        assert "CA2001" not in form_values
+        assert "CA2001" in form_values
         assert "5YJSA1E14HF000001" in vin_values
-        assert "1HGCM82633A004352" not in vin_values
+        assert "1HGCM82633A004352" in vin_values
 
 
 def test_vin_unresolved_evidence_ref_skipped(tmp_path, monkeypatch):
