@@ -109,9 +109,9 @@ def _append_document_core_rows(
     representation: DocumentRepresentation,
 ) -> tuple[int, int, int]:
     """Insert a new document_processor run + pages/regions; no document-wide delete."""
+    component_started = time.perf_counter()
     processor = representation.processor
     assert processor is not None
-    component_started = time.perf_counter()
     now = datetime.utcnow()
     component_run = PipelineComponentRun(
         tenant_id=tenant_id,
