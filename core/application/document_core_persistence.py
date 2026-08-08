@@ -32,6 +32,7 @@ class DocumentCorePersistenceOutcome:
 
     status: str  # "persisted" | "skipped" | "failed"
     reason_code: str | None
+    component_run_id: int | None = None
     page_count: int = 0
     region_count: int = 0
     duration_ms: int | None = None
@@ -75,7 +76,7 @@ def persist_document_core(
     document_id = int(document.id)
     try:
         with session.begin_nested():
-            page_count, region_count = _append_document_core_rows(
+            page_count, region_count, component_run_id = _append_document_core_rows(
                 session,
                 tenant_id=tenant_id,
                 document_id=document_id,
@@ -92,6 +93,7 @@ def persist_document_core(
     return DocumentCorePersistenceOutcome(
         status="persisted",
         reason_code=None,
+        component_run_id=component_run_id,
         page_count=page_count,
         region_count=region_count,
         duration_ms=_elapsed_ms(started),
@@ -105,12 +107,12 @@ def _append_document_core_rows(
     document_id: int,
     extraction_run_id: int,
     representation: DocumentRepresentation,
-) -> tuple[int, int]:
+) -> tuple[int, int, int]:
     """Insert a new document_processor run + pages/regions; no document-wide delete."""
     processor = representation.processor
     assert processor is not None
+    component_started = time.perf_counter()
     now = datetime.utcnow()
-    write_started = time.perf_counter()
     component_run = PipelineComponentRun(
         tenant_id=tenant_id,
         document_id=document_id,
@@ -126,7 +128,7 @@ def _append_document_core_rows(
         attempt_number=1,
         started_at=now,
         completed_at=now,
-        duration_ms=max(0, int((time.perf_counter() - write_started) * 1000)),
+        duration_ms=None,
         input_tokens=None,
         output_tokens=None,
         total_tokens=None,
@@ -174,7 +176,9 @@ def _append_document_core_rows(
             region_count += 1
 
     session.flush()
-    return len(representation.pages), region_count
+    component_run.duration_ms = _elapsed_ms(component_started)
+    session.flush()
+    return len(representation.pages), region_count, int(component_run.id)
 
 
 def _elapsed_ms(started: float) -> int:

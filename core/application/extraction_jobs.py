@@ -1706,6 +1706,8 @@ class ExtractionJobService:
             "retry_count": 0,
             "estimated_cost_usd": 0.0,
         }
+        if outcome.status == "persisted" and outcome.component_run_id is not None:
+            metadata["component_run_id"] = int(outcome.component_run_id)
         try:
             log_event(
                 "candidate_persistence_observed",
@@ -1730,6 +1732,7 @@ class ExtractionJobService:
             return DocumentCorePersistenceOutcome(
                 status=prep_outcome.status,
                 reason_code=prep_outcome.reason_code,
+                component_run_id=prep_outcome.component_run_id,
                 page_count=prep_outcome.page_count,
                 region_count=prep_outcome.region_count,
                 duration_ms=max(
@@ -1787,6 +1790,7 @@ class ExtractionJobService:
         return DocumentCorePersistenceOutcome(
             status=write_outcome.status,
             reason_code=write_outcome.reason_code,
+            component_run_id=write_outcome.component_run_id,
             page_count=write_outcome.page_count,
             region_count=write_outcome.region_count,
             duration_ms=max(0, int((time.perf_counter() - started) * 1000)),
@@ -1819,6 +1823,8 @@ class ExtractionJobService:
             "retry_count": 0,
             "estimated_cost_usd": 0.0,
         }
+        if outcome.status == "persisted" and outcome.component_run_id is not None:
+            metadata["component_run_id"] = int(outcome.component_run_id)
         try:
             log_event(
                 "document_core_persistence_observed",

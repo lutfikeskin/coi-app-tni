@@ -374,6 +374,7 @@ class CandidatePersistenceOutcome:
 
     status: str  # "persisted" | "skipped" | "failed"
     reason_code: str | None
+    component_run_id: int | None = None
     candidate_count: int = 0
     valid_candidate_count: int = 0
     evidence_link_count: int = 0
@@ -421,6 +422,7 @@ def persist_field_candidates(
 
     tenant_id = int(document.tenant_id)
     document_id = int(document.id)
+    component_started = time.perf_counter()
     try:
         candidates = spec.extract(representation)
     except Exception:
@@ -440,6 +442,7 @@ def persist_field_candidates(
                 extraction_run_id=int(extraction_run_id),
                 candidates=candidates,
                 spec=spec,
+                component_started=component_started,
             )
     except Exception:
         return CandidatePersistenceOutcome(
@@ -452,6 +455,7 @@ def persist_field_candidates(
     return CandidatePersistenceOutcome(
         status="persisted",
         reason_code=None,
+        component_run_id=int(counts["component_run_id"]),
         candidate_count=counts["candidate_count"],
         valid_candidate_count=counts["valid_candidate_count"],
         evidence_link_count=counts["evidence_link_count"],
@@ -631,9 +635,9 @@ def _write_candidates_and_evidence(
     extraction_run_id: int,
     candidates: tuple,
     spec: FieldExtractorSpec,
+    component_started: float,
 ) -> dict[str, int]:
     now = datetime.utcnow()
-    write_started = time.perf_counter()
     component_run = PipelineComponentRun(
         tenant_id=tenant_id,
         document_id=document_id,
@@ -649,7 +653,7 @@ def _write_candidates_and_evidence(
         attempt_number=1,
         started_at=now,
         completed_at=now,
-        duration_ms=max(0, int((time.perf_counter() - write_started) * 1000)),
+        duration_ms=None,
         input_tokens=None,
         output_tokens=None,
         total_tokens=None,
@@ -723,7 +727,10 @@ def _write_candidates_and_evidence(
             evidence_link_count += 1
 
     session.flush()
+    component_run.duration_ms = _elapsed_ms(component_started)
+    session.flush()
     return {
+        "component_run_id": int(component_run.id),
         "candidate_count": candidate_count,
         "valid_candidate_count": valid_candidate_count,
         "evidence_link_count": evidence_link_count,
