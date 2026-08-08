@@ -104,7 +104,7 @@ Also run `.venv/bin/pytest tests/test_documentation_contracts.py -v` to verify t
 
 The pre-remediation results were 13 passed, 82 passed, 4 passed, and 1426 passed / 14 skipped; `.venv/bin/alembic heads` separately reported `s5t6u7v8w9x0`. Post-remediation results are 15 passed, 83 passed, 4 passed, 11 passed, and 1429 passed / 14 skipped respectively; `.venv/bin/alembic heads` still reports `s5t6u7v8w9x0`.
 
-Before each commit, run `git diff --check`, inspect `git diff --stat`, and verify that no Alembic file, provider adapter, authority flag, parse path, or unrelated user file is staged. The original milestone commits are `2b079c0`, `df5a0ca`, `efb3ed1`, `bf05678`, `e21f45f`, and `4936f70`. Remediation implementation commit `75ba363` contains the runtime and focused-test fixes; the immediately following documentation/control commit contains this plan and the unchanged packet/approval artifacts. Rollback of the complete `new-extraction-pipeline..HEAD` range reverts both remediation commits and all six original M07R-E commits together.
+Before each commit, run `git diff --check`, inspect `git diff --stat`, and verify that no Alembic file, provider adapter, authority flag, parse path, or unrelated user file is staged. The original milestone commits are `2b079c0`, `df5a0ca`, `efb3ed1`, `bf05678`, `e21f45f`, and `4936f70`. Remediation implementation commit `75ba363` contains the runtime and focused-test fixes; the following documentation/control and test-hardening commits contain this plan, the unchanged packet/approval artifacts, and skipped/failed-ID assertions. Rollback of the complete `new-extraction-pipeline..HEAD` range reverts all remediation commits and all six original M07R-E commits together.
 
 ## Validation and Acceptance
 
