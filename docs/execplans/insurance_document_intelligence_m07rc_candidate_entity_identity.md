@@ -1,6 +1,6 @@
 # Insurance Document Intelligence — M07R-C Candidate Entity Identity + VIN Wiring
 
-This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: IMPLEMENTED** on `extract/07rc-candidate-entity-identity` (awaiting NEP merge). Authority effect: `none` (shadow persistence columns + VIN emission only). Gemini remains the sole authoritative extraction baseline. No new-runtime authority.
+This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: MERGED** to `new-extraction-pipeline` via [PR #21](https://github.com/lutfikeskin/coi-app-tni/pull/21) (`99212d0`). Authority effect: `none` (shadow persistence columns + VIN emission only). Gemini remains the sole authoritative extraction baseline. No new-runtime authority.
 
 ## Purpose / Big Picture
 
@@ -15,7 +15,7 @@ Add nullable entity identity (`entity_type`, `entity_key`, `ordinal`) on `extrac
 - [x] Focused tests + docs (Worker)
 - [x] (2026-08-08) Independent Tester pass (`wfr_89d7694e`; focused 140 / suite 1426)
 - [x] (2026-08-08) Reviewer: code OK; merge blocked until commit (REV-001) — resolved by milestone commit
-- [ ] Human merge to NEP via GitHub PR
+- [x] (2026-08-08) Human merge to NEP via [PR #21](https://github.com/lutfikeskin/coi-app-tni/pull/21) (`99212d0`)
 
 ## Approval record
 

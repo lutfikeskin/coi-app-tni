@@ -41,7 +41,7 @@ Living execution plans follow [`.agent/PLANS.md`](../../.agent/PLANS.md). Keep e
 | [`insurance_document_intelligence_m08a_extraction_plan_shadow.md`](insurance_document_intelligence_m08a_extraction_plan_shadow.md) | M08a shared parse + in-memory ExtractionPlan shadow (merged to NEP). |
 | [`insurance_document_intelligence_m07ra_cardinality_vin_form_resolution.md`](insurance_document_intelligence_m07ra_cardinality_vin_form_resolution.md) | M07R-A cardinality-aware VIN/form resolution (merged to NEP via PR #19). |
 | [`insurance_document_intelligence_m07rb_immutable_representation_history.md`](insurance_document_intelligence_m07rb_immutable_representation_history.md) | M07R-B immutable representation history (merged to NEP via PR #20). |
-| [`insurance_document_intelligence_m07rc_candidate_entity_identity.md`](insurance_document_intelligence_m07rc_candidate_entity_identity.md) | M07R-C candidate entity identity + VIN wiring (implementation authorized). |
+| [`insurance_document_intelligence_m07rc_candidate_entity_identity.md`](insurance_document_intelligence_m07rc_candidate_entity_identity.md) | M07R-C candidate entity identity + VIN wiring — **MERGED** to NEP (PR #21). |
 | [`insurance_document_intelligence_m01_evaluation_baseline.md`](insurance_document_intelligence_m01_evaluation_baseline.md) | M01 evaluation corpus / holdouts / live baselines (PROPOSED; promotion measurement gate). |
 | [`extraction_enterprise_hardening.md`](extraction_enterprise_hardening.md) | Strengthen extraction provenance, review, evaluation, and product extension boundaries. |
 | [`htmx_jinja_migration.md`](htmx_jinja_migration.md) | Migrate workflows from Streamlit to FastAPI/Jinja/HTMX one production-safe cutover at a time. |
