@@ -13,13 +13,10 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
-from core.application.candidate_persistence import COMPONENT_TYPE_FIELD_EXTRACTOR
 from core.database import (
     Document,
     DocumentPage,
     DocumentRegion,
-    ExtractionCandidate,
-    ExtractionCandidateEvidence,
     ExtractionRun,
     PipelineComponentRun,
 )
@@ -47,10 +44,11 @@ def persist_document_core(
     extraction_run_id: int,
     representation: DocumentRepresentation,
 ) -> DocumentCorePersistenceOutcome:
-    """Idempotently rewrite this document's document-core rows in the caller's UoW.
+    """Append a new document_processor component run + pages/regions.
 
-    Uses a SAVEPOINT so a persistence failure can roll back only these rows and
-    leave the caller's outer unit of work (canonical save) intact.
+    Does not delete prior document-core or candidate rows. Uses a SAVEPOINT so a
+    persistence failure can roll back only these rows and leave the caller's
+    outer unit of work (canonical save) intact.
     """
     started = time.perf_counter()
     run = session.get(ExtractionRun, int(extraction_run_id))
@@ -77,7 +75,7 @@ def persist_document_core(
     document_id = int(document.id)
     try:
         with session.begin_nested():
-            page_count, region_count = _rewrite_document_core_rows(
+            page_count, region_count = _append_document_core_rows(
                 session,
                 tenant_id=tenant_id,
                 document_id=document_id,
@@ -100,7 +98,7 @@ def persist_document_core(
     )
 
 
-def _rewrite_document_core_rows(
+def _append_document_core_rows(
     session: Session,
     *,
     tenant_id: int,
@@ -108,9 +106,7 @@ def _rewrite_document_core_rows(
     extraction_run_id: int,
     representation: DocumentRepresentation,
 ) -> tuple[int, int]:
-    _delete_document_core_rows(session, tenant_id=tenant_id, document_id=document_id)
-    session.flush()
-
+    """Insert a new document_processor run + pages/regions; no document-wide delete."""
     processor = representation.processor
     assert processor is not None
     now = datetime.utcnow()
@@ -179,90 +175,6 @@ def _rewrite_document_core_rows(
 
     session.flush()
     return len(representation.pages), region_count
-
-
-def _delete_document_core_rows(
-    session: Session,
-    *,
-    tenant_id: int,
-    document_id: int,
-) -> None:
-    """Delete geometry and dependent candidate rows for one document in FK-safe order."""
-    candidate_ids = [
-        row_id
-        for (row_id,) in session.query(ExtractionCandidate.id)
-        .filter(
-            ExtractionCandidate.tenant_id == tenant_id,
-            ExtractionCandidate.document_id == document_id,
-        )
-        .all()
-    ]
-    if candidate_ids:
-        (
-            session.query(ExtractionCandidateEvidence)
-            .filter(
-                ExtractionCandidateEvidence.tenant_id == tenant_id,
-                ExtractionCandidateEvidence.document_id == document_id,
-                ExtractionCandidateEvidence.candidate_id.in_(candidate_ids),
-            )
-            .delete(synchronize_session=False)
-        )
-        (
-            session.query(ExtractionCandidate)
-            .filter(ExtractionCandidate.id.in_(candidate_ids))
-            .delete(synchronize_session=False)
-        )
-
-    (
-        session.query(PipelineComponentRun)
-        .filter(
-            PipelineComponentRun.tenant_id == tenant_id,
-            PipelineComponentRun.document_id == document_id,
-            PipelineComponentRun.component_type == COMPONENT_TYPE_FIELD_EXTRACTOR,
-        )
-        .delete(synchronize_session=False)
-    )
-
-    region_ids = [
-        row_id
-        for (row_id,) in session.query(DocumentRegion.id)
-        .filter(
-            DocumentRegion.tenant_id == tenant_id,
-            DocumentRegion.document_id == document_id,
-        )
-        .all()
-    ]
-    if region_ids:
-        # Clear self-FK first so RESTRICT does not block the delete.
-        (
-            session.query(DocumentRegion)
-            .filter(DocumentRegion.id.in_(region_ids))
-            .update({DocumentRegion.parent_region_id: None}, synchronize_session=False)
-        )
-        (
-            session.query(DocumentRegion)
-            .filter(DocumentRegion.id.in_(region_ids))
-            .delete(synchronize_session=False)
-        )
-
-    (
-        session.query(DocumentPage)
-        .filter(
-            DocumentPage.tenant_id == tenant_id,
-            DocumentPage.document_id == document_id,
-        )
-        .delete(synchronize_session=False)
-    )
-
-    (
-        session.query(PipelineComponentRun)
-        .filter(
-            PipelineComponentRun.tenant_id == tenant_id,
-            PipelineComponentRun.document_id == document_id,
-            PipelineComponentRun.component_type == COMPONENT_TYPE_DOCUMENT_PROCESSOR,
-        )
-        .delete(synchronize_session=False)
-    )
 
 
 def _elapsed_ms(started: float) -> int:

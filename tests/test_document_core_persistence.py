@@ -349,13 +349,14 @@ def test_persist_document_core_empty_regions(tmp_path):
         assert uow.session.query(DocumentRegion).count() == 0
 
 
-def test_persist_document_core_idempotent_rewrite(tmp_path):
-    engine = init_db(str(tmp_path / "core-persist-idempotent.db"))
+def test_persist_document_core_two_runs_coexist(tmp_path):
+    """Two persist_document_core calls append coexisting processor runs/pages/regions."""
+    engine = init_db(str(tmp_path / "core-persist-coexist.db"))
     first = _synthetic_representation(pages=1, regions_per_page=2)
     second = _synthetic_representation(pages=1, regions_per_page=3)
 
     with UnitOfWork(engine) as uow:
-        policy = _policy(policy_number="POL-IDEM-1")
+        policy = _policy(policy_number="POL-COEXIST-1")
         uow.session.add(policy)
         uow.session.flush()
         document = Document(
@@ -371,7 +372,7 @@ def test_persist_document_core_idempotent_rewrite(tmp_path):
         uow.session.flush()
         run = ExtractionRun(
             tenant_id=1,
-            correlation_id="core-persist-idempotent",
+            correlation_id="core-persist-coexist",
             document_sha256=document.sha256,
             status="succeeded",
             document_id=document.id,
@@ -398,19 +399,30 @@ def test_persist_document_core_idempotent_rewrite(tmp_path):
     assert second_outcome.status == "persisted"
     assert second_outcome.region_count == 3
     with UnitOfWork(engine) as uow:
-        assert uow.session.query(PipelineComponentRun).count() == 1
-        assert uow.session.query(DocumentPage).count() == 1
-        assert uow.session.query(DocumentRegion).count() == 3
+        processor_runs = (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(component_type=COMPONENT_TYPE_DOCUMENT_PROCESSOR)
+            .order_by(PipelineComponentRun.id.asc())
+            .all()
+        )
+        assert len(processor_runs) == 2
+        pages = uow.session.query(DocumentPage).all()
+        assert len(pages) == 2
+        assert {int(p.component_run_id) for p in pages} == {
+            int(processor_runs[0].id),
+            int(processor_runs[1].id),
+        }
+        assert uow.session.query(DocumentRegion).count() == 5  # 2 + 3
 
 
-def test_persist_document_core_rewrite_with_preexisting_evidence(tmp_path):
-    """Re-save must clear evidence → candidates → field_extractor runs before regions."""
-    engine = init_db(str(tmp_path / "core-persist-evidence-rewrite.db"))
+def test_persist_document_core_preserves_preexisting_evidence(tmp_path):
+    """Second document-core persist leaves prior candidates/evidence intact."""
+    engine = init_db(str(tmp_path / "core-persist-evidence-preserve.db"))
     first = _synthetic_representation(pages=1, regions_per_page=2)
     second = _synthetic_representation(pages=1, regions_per_page=4)
 
     with UnitOfWork(engine) as uow:
-        policy = _policy(policy_number="POL-EVID-REWRITE")
+        policy = _policy(policy_number="POL-EVID-PRESERVE")
         uow.session.add(policy)
         uow.session.flush()
         document = Document(
@@ -426,7 +438,7 @@ def test_persist_document_core_rewrite_with_preexisting_evidence(tmp_path):
         uow.session.flush()
         run = ExtractionRun(
             tenant_id=1,
-            correlation_id="core-evidence-rewrite",
+            correlation_id="core-evidence-preserve",
             document_sha256=document.sha256,
             status="succeeded",
             document_id=document.id,
@@ -460,6 +472,7 @@ def test_persist_document_core_rewrite_with_preexisting_evidence(tmp_path):
         uow.session.flush()
         region = uow.session.query(DocumentRegion).first()
         assert region is not None
+        prior_region_id = int(region.id)
         candidate = ExtractionCandidate(
             tenant_id=1,
             document_id=int(document.id),
@@ -477,13 +490,13 @@ def test_persist_document_core_rewrite_with_preexisting_evidence(tmp_path):
                 tenant_id=1,
                 document_id=int(document.id),
                 candidate_id=int(candidate.id),
-                region_id=int(region.id),
+                region_id=prior_region_id,
                 page_number=1,
             )
         )
         uow.session.flush()
 
-        rewrite = persist_document_core(
+        append = persist_document_core(
             uow.session,
             document=document,
             extraction_run_id=int(run.id),
@@ -491,24 +504,26 @@ def test_persist_document_core_rewrite_with_preexisting_evidence(tmp_path):
         )
         uow.commit()
 
-    assert rewrite.status == "persisted"
-    assert rewrite.region_count == 4
+    assert append.status == "persisted"
+    assert append.region_count == 4
     with UnitOfWork(engine) as uow:
-        assert uow.session.query(ExtractionCandidateEvidence).count() == 0
-        assert uow.session.query(ExtractionCandidate).count() == 0
+        assert uow.session.query(ExtractionCandidateEvidence).count() == 1
+        assert uow.session.query(ExtractionCandidate).count() == 1
         assert (
             uow.session.query(PipelineComponentRun)
             .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
             .count()
-            == 0
+            == 1
         )
         assert (
             uow.session.query(PipelineComponentRun)
             .filter_by(component_type=COMPONENT_TYPE_DOCUMENT_PROCESSOR)
             .count()
-            == 1
+            == 2
         )
-        assert uow.session.query(DocumentRegion).count() == 4
+        assert uow.session.query(DocumentRegion).count() == 6  # 2 + 4
+        evidence = uow.session.query(ExtractionCandidateEvidence).one()
+        assert int(evidence.region_id) == prior_region_id
 
 
 def test_persist_document_core_tenant_mismatch(tmp_path):
