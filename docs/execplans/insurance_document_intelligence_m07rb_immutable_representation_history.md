@@ -1,6 +1,6 @@
 # Insurance Document Intelligence — M07R-B Immutable Representation History
 
-This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: REVIEWED — ready for NEP PR merge.** Authority effect: `none` (shadow persistence semantics only). Gemini remains the sole authoritative extraction baseline. No new-runtime authority.
+This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: MERGED to `new-extraction-pipeline` via PR #20.** Authority effect: `none` (shadow persistence semantics only). Gemini remains the sole authoritative extraction baseline. No new-runtime authority.
 
 ## Purpose / Big Picture
 
@@ -14,7 +14,7 @@ Stop destructive document-core rewrite so multiple `document_processor` runs (an
 - [x] Alembic `q3r4s5t6u7v8` + append-only persist + latest-run evidence index (Worker)
 - [x] Focused tests + docs (Worker)
 - [x] (2026-08-08) Independent Tester pass (`wfr_5fa59e8c` / M07R-B-tester-001); Reviewer `ready` (REV-001 uncommitted only)
-- [ ] Human merge to NEP via GitHub PR
+- [x] (2026-08-08) Human merge to NEP via GitHub PR #20 (`aa8c686`)
 
 ## Approval record
 
