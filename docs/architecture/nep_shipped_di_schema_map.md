@@ -29,7 +29,7 @@ Those DI concepts appear in architecture roadmap §8 (and related diagrams). NEP
 | `document_regions` (with text in target DDL) | `document_regions` (geometry / bbox) | Same geometry-only posture |
 | `extraction_candidates.field_path` | `extraction_candidates.field_name` | Dotted paths may appear in values; column is `field_name`; M07R-C adds nullable `entity_type` / `entity_key` / `ordinal` (VIN wired; form_number deferred to M07R-C2) |
 | `extraction_candidate_evidence` | `extraction_candidate_evidence` | Region-linked evidence rows |
-| `extraction_resolutions` (separate table in some target sketches) | Nullable resolved-field columns on `extracted_fields` | No competing resolutions table on NEP |
+| `extraction_resolutions` (separate table in some target sketches) | Nullable resolved-field columns on `extracted_fields` | No competing resolutions table on NEP. On the M07R-D milestone branch, `extracted_fields.tenant_id` is required and the reserved `selected_candidate_id` uses the named three-column tenant+document `RESTRICT` FK; runtime resolution writes remain deferred. |
 | Broader catalog (`extraction_plans`, form families, …) | Not shipped | Later milestones only |
 
 ## How to use this map
@@ -38,6 +38,8 @@ Those DI concepts appear in architecture roadmap §8 (and related diagrams). NEP
 2. When reading roadmap §8 DDL, treat it as **intent**; cross-check this map and current Alembic before coding.
 3. Never execute the 31-table SQL to “catch up” DI tables — add approved Alembic revisions only.
 4. Renaming live tables to roadmap names is **out of scope** for cleanup Packets 1–4 (high blast radius; needs Revisit + user approval).
+
+M05's plain selected-candidate FK and application-only tenant-consistency deferral (D7/R2) are superseded by the additive M07R-D schema revision on its milestone branch. The branch backfills `extracted_fields.tenant_id` from `documents.tenant_id`, enforces `(tenant_id, document_id, selected_candidate_id)` against the corresponding candidate key, and does not populate `selected_candidate_id`.
 
 ## Related
 

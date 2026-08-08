@@ -85,6 +85,8 @@ Unresolved evidence refs are skipped and counted; `region_id` is never invented.
 
 Document-core persistence no longer deletes prior candidate/evidence/`field_extractor` rows (M07R-B). Re-saves append a new processor run and new field_extractor/candidate/evidence rows; prior observational history remains. Evidence linking always targets regions belonging to the latest processor run so refs do not attach to stale geometry when multiple runs coexist.
 
+**Selected-candidate schema posture (M07R-D).** The reserved `extracted_fields.selected_candidate_id` link is tenant- and document-safe at the database boundary: `extracted_fields.tenant_id` is required and backfilled from its `Document`, and the named `RESTRICT` foreign key covers `(tenant_id, document_id, selected_candidate_id)` to the matching candidate key. The composite constraint still permits `selected_candidate_id IS NULL` under PostgreSQL MATCH SIMPLE. `DocumentProvenanceService` supplies `tenant_id=document.tenant_id` for both existing `ExtractedField` insert shapes. M07R-D adds no resolver or selected-candidate writes; all resolution columns remain NULL and Gemini remains authoritative. Runtime link writes are deferred to the separately scoped M08d packet.
+
 Persistence is SAVEPOINT-contained per field and cannot change save disposition, message, or policy data. Telemetry event `candidate_persistence_observed` is emitted once per field (nine per shadowed save, including gated skips) and is value-free (counts, statuses, identities, durations only). Disabled mode emits no candidate event and writes no candidate rows. Gemini remains the sole authoritative extraction baseline.
 
 ## Classification
