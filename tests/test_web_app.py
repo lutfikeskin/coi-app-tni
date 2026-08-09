@@ -48,7 +48,10 @@ def test_security_headers_and_request_metadata_are_added(monkeypatch, tmp_path):
     assert response.headers["X-Correlation-ID"]
     assert response.headers["X-Content-Type-Options"] == "nosniff"
     assert response.headers["Referrer-Policy"] == "same-origin"
-    assert "default-src 'self'" in response.headers["Content-Security-Policy"]
+    csp = response.headers["Content-Security-Policy"]
+    assert "default-src 'self'" in csp
+    assert "'unsafe-inline'" not in csp
+    assert "'unsafe-eval'" not in csp
     assert "Strict-Transport-Security" not in response.headers
 
 

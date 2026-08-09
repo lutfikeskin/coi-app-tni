@@ -43,8 +43,9 @@ def test_seeded_review_page_shows_editors_and_actions(admin_page, base_url, e2e_
     expect(admin_page.locator('input[name="insured_name"]')).to_be_visible()
     expect(admin_page.get_by_role("button", name="Save to the Database")).to_be_visible()
     expect(admin_page.get_by_role("button", name=re.compile(r"Discard"))).to_be_visible()
-    expect(admin_page.locator("#review-pdf-viewer")).to_be_visible()
-    expect(admin_page.locator(".coi-pdf-toolbar")).to_be_visible(timeout=10_000)
+    viewer = admin_page.locator("#review-pdf-viewer")
+    expect(viewer).to_be_visible()
+    expect(viewer.locator('iframe[title="Uploaded policy PDF"]')).to_be_visible()
     assert_no_console_errors(errors)
     assert_no_csrf_json_error(admin_page)
     assert_no_forbidden_markers(admin_page)
@@ -59,7 +60,9 @@ def test_review_evidence_jump_and_restore_autosave(admin_page, base_url, e2e_see
     evidence = admin_page.locator('[data-pdf-jump="2"]')
     expect(evidence).to_be_visible()
     evidence.click()
-    expect(admin_page.locator("[data-pdf-page-label]")).to_have_text("Page 2 / 2")
+    expect(
+        admin_page.locator('#review-pdf-viewer iframe[title="Uploaded policy PDF"]')
+    ).to_have_attribute("src", re.compile(r"#page=2$"))
 
     insured_name = admin_page.locator('input[name="insured_name"]')
     with admin_page.expect_response(re.compile(r"/review/draft$"), timeout=10_000) as draft_info:

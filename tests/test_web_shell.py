@@ -112,7 +112,10 @@ def test_shell_contains_accessible_navigation_and_logout(monkeypatch, tmp_path):
     assert 'class="rail-brand-toggle"' in response.text
     assert 'class="rail-popover" role="tooltip"' in response.text
     assert 'aria-label="Open Sidebar"' in response.text
-    assert "tni.nav.collapsed" in response.text
+    assert (
+        '<script src="http://testserver/static/js/shell.js" defer></script>' in response.text
+    )
+    assert "<script>" not in response.text
     assert 'class="nav-icon"' in response.text
     assert 'title="{{ item.label }}"' not in response.text
     assert 'aria-controls="shell-nav" aria-expanded="true" aria-label="Collapse navigation"' in response.text
