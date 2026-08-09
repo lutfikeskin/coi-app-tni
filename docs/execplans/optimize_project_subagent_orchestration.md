@@ -11,9 +11,9 @@ This work makes the repository's existing Explorer, Migration Planner, Worker, T
 - [x] (2026-08-09 06:56Z) Read `AGENTS.md`, `.agent/PLANS.md`, the canonical five-role instructions, handoff/task contracts, milestone playbook, docs indexes, `docs/DEVELOPMENT.md`, and `.pi/settings.json`.
 - [x] (2026-08-09 06:56Z) Record the user's approval of the orchestration recommendations, exact model routes with parent fallback, and persistence choice B.
 - [x] (2026-08-09 06:56Z) Create the approved task packet and this living ExecPlan; add this plan to the active-plan index once.
-- [ ] Implement the packet's bounded canonical governance edits, preserving `.pi/settings.json` and all product files.
-- [ ] Run focused documentation validation and inspect the complete scoped diff.
-- [ ] Update this plan's evidence and outcome, commit the implementation, and only then permit the project-qualified global `/refine` action.
+- [x] (2026-08-09 07:04Z) Implement the packet's bounded canonical governance edits, preserving `.pi/settings.json` and all product files.
+- [x] (2026-08-09 07:04Z) Run focused documentation validation and inspect the complete scoped diff: `16 passed`; `git diff --check` clean; only allowed governance paths changed.
+- [x] (2026-08-09 07:04Z) Update this plan and packet with evidence and the Worker fallback disclosure. Repository commit follows this living-plan update; only then is project-qualified global `/refine` eligible.
 
 ## Surprises & Discoveries
 
@@ -23,6 +23,8 @@ This work makes the repository's existing Explorer, Migration Planner, Worker, T
   Evidence: `.agent/agents/contracts/TASK_PACKET_TEMPLATE.md` lists both commands and `AGENTS.md` currently requires the deterministic suite before completion.
 - Observation: The existing workflow already rejects a sixth orchestrator and folds specialist concerns into checklists, so the optimized design should clarify and streamline rather than replace the five-role system.
   Evidence: `AGENTS.md` and `.agent/agents/REVIEWER.md` define the five-role sequence and checklist coverage.
+- Observation: The approved Worker route was unavailable in Prime model discovery during implementation.
+  Evidence: Worker requested Luna/xhigh and actually ran on the parent model Sol; the fallback is disclosed in this plan and the packet handoff as required.
 
 ## Decision Log
 
@@ -53,7 +55,9 @@ This work makes the repository's existing Explorer, Migration Planner, Worker, T
 
 ## Outcomes & Retrospective
 
-Planning is complete and implementation is explicitly approved. No orchestration implementation, product code, runtime configuration, or global refinement has occurred in this planning step. Update this section after the bounded governance implementation and validation.
+The approved lean five-role Prime Agent contract is implemented across the canonical governance files. It now makes native RLM coordination, exact model routes and fallback reporting, one-writer isolation, artifact forwarding, validation ownership, one remediation cycle, exceptional read-only specialists, batched ancestry reconciliation, and concise handoffs explicit. Worker fallback was Luna/xhigh → Sol because the requested route was unavailable to Prime model discovery.
+
+Focused validation passed with `16 passed` and one unrelated third-party deprecation warning. `git diff --check` passed, the diff stayed inside the packet allowlist, and `.pi/settings.json` remained untouched. No product behavior, runtime configuration, tests, migrations, authority, flags, schema, provider calls, security boundaries, or data changed. Rollback is a revert of the governance commit. Persistence choice B permits a later project-qualified global refinement only after this repository validation; no global refinement was performed by this Worker.
 
 ## Context and Orientation
 
@@ -98,10 +102,12 @@ The edits are documentation-only and safe to repeat. If a prose edit conflicts w
 
 ## Artifacts and Notes
 
-The approved implementation packet is `.agent/task_packets/optimize_project_subagent_orchestration.md`. The current planning baseline is commit `c80f3acd56aaee463c3635adea47806e297b9eb5`. Planning validation on 2026-08-09 observed `16 passed` from `pytest tests/test_documentation_contracts.py -v`; `git diff --check` passed. Record later implementation validation separately and do not claim it in advance.
+The approved implementation packet is `.agent/task_packets/optimize_project_subagent_orchestration.md`. The current planning baseline is commit `c80f3acd56aaee463c3635adea47806e297b9eb5`. Planning validation on 2026-08-09 observed `16 passed` from `pytest tests/test_documentation_contracts.py -v`; `git diff --check` passed. Implementation validation at 2026-08-09 07:04Z separately observed `16 passed, 1 warning in 0.11s`; `git diff --check` produced no output; scoped names were limited to the packet allowlist; and `.pi/settings.json` had no diff. Worker routing fell back from requested Luna/xhigh to actual Sol because Luna/xhigh was unavailable to Prime model discovery.
 
 ## Interfaces and Dependencies
 
 No application interface, Python API, database schema, feature flag, provider, dependency, or runtime configuration changes. The only operational interface is prose consumed by the parent and five child roles. Prime Agent uses native RLM child creation and messaging supplied by its host; the repository adds no wrapper or dependency. Pi continues to use its existing wrappers and `.pi/settings.json` behavior independently.
 
 Revision note (2026-08-09): Initial approved planning version created to capture the complete Prime Agent orchestration recommendation, exact allowlist, validation, rollback, model fallback, and post-validation persistence choice B before implementation.
+
+Revision note (2026-08-09 07:04Z): Worker implementation completed with focused validation and explicit Luna/xhigh-to-Sol fallback disclosure; no product or runtime files changed.

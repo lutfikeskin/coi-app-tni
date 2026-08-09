@@ -1,6 +1,6 @@
 # Task Packet — Optimize Project Subagent Orchestration
 
-Status: **APPROVED FOR IMPLEMENTATION (2026-08-09)**
+Status: **IMPLEMENTED (2026-08-09)**
 
 ## Task identity
 
@@ -75,15 +75,23 @@ The approved persistence choice is **B**: land and validate the repository-quali
 
 ## Acceptance criteria
 
-- [ ] Canonical docs describe Prime Agent built-in RLM mapping, exactly one editing Worker/worktree, artifact-forwarding, no Planner rescan, and concise handoffs.
-- [ ] Worker owns focused tests only; Tester owns one deterministic full suite; Reviewer does not duplicate it.
-- [ ] Checklist specialists, no decision-only agents, one remediation cycle, and periodic/batched ledger reconciliation are explicit.
-- [ ] All five approved model routes and the parent-model fallback/disclosure rule are exact.
-- [ ] `.pi/settings.json` is unchanged and canonical docs explain its Pi-only effect.
-- [ ] Persistence choice B and the post-validation-only global `/refine` gate are recorded.
-- [ ] `pytest tests/test_documentation_contracts.py -v` passes.
-- [ ] `git diff --check` passes and `git diff --name-only` contains only allowed files.
-- [ ] No product code, tests, migrations, runtime configuration, authority, or product behavior changes.
+- [x] Canonical docs describe Prime Agent built-in RLM mapping, exactly one editing Worker/worktree, artifact-forwarding, no Planner rescan, and concise handoffs.
+- [x] Worker owns focused tests only; Tester owns one deterministic full suite; Reviewer does not duplicate it.
+- [x] Checklist specialists, no decision-only agents, one remediation cycle, and periodic/batched ledger reconciliation are explicit.
+- [x] All five approved model routes and the parent-model fallback/disclosure rule are exact.
+- [x] `.pi/settings.json` is unchanged and canonical docs explain its Pi-only effect.
+- [x] Persistence choice B and the post-validation-only global `/refine` gate are recorded.
+- [x] `pytest tests/test_documentation_contracts.py -v` passes.
+- [x] `git diff --check` passes and `git diff --name-only` contains only allowed files.
+- [x] No product code, tests, migrations, runtime configuration, authority, or product behavior changes.
+
+## Worker implementation handoff
+
+- Status: implemented in the approved worktree; governance files only.
+- Model fallback: affected role **Worker**; requested route **Luna/xhigh**; actual fallback **Sol** (parent model); reason: Luna/xhigh was unavailable to Prime model discovery.
+- Verification: `pytest tests/test_documentation_contracts.py -v` passed (`16 passed`, one third-party deprecation warning); `git diff --check` passed; the scoped diff contains only packet-allowed governance files; `.pi/settings.json` has no Git diff.
+- Product impact: no runtime, test, migration, configuration, authority, feature-flag, security, tenant, provider, cost, or latency behavior changed.
+- Next action: independent Tester/Reviewer consume this concise artifact under the documented ownership contract; persistence choice B permits only a later repository-qualified global refinement after repository validation.
 
 ## Stop conditions
 

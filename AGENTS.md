@@ -325,7 +325,15 @@ Tester
 Reviewer
 ```
 
-Human owns sequencing, approval, and merge decisions. There is no separate Orchestrator or specialist agent role.
+Human owns sequencing, approval, and merge decisions. There is no separate Orchestrator, decision-only agent, or standing specialist role.
+
+### Prime Agent execution contract
+
+For Prime Agent, the parent coordinates the workflow by spawning one fresh built-in RLM child for each canonical role when separation is needed. The parent forwards each role's concise artifact to the next child; it does not add repository wrappers or a sixth coordinating agent. Explorer, Migration Planner, Tester, and Reviewer are read-only. One Worker is the sole writer in one assigned worktree, and no parallel writer or second implementation worktree is permitted for the packet.
+
+Use these approved Prime routes: Explorer **Luna/medium**, Migration Planner **Sol/high**, Worker **Luna/xhigh**, Tester **Luna/high**, and Reviewer **Terra/high**. If a requested model or reasoning level is unavailable, use the parent model and disclose the affected role, requested route, actual fallback, and reason in the next handoff or status report.
+
+`.pi/settings.json` is Pi configuration only. Its `disableBuiltins: true` setting disables Pi built-ins; it neither disables nor configures Prime Agent's built-in RLM children.
 
 ### Role instructions
 
@@ -347,7 +355,8 @@ Shared contracts:
 * Worker and Reviewer must be separate agent instances; a Worker may not approve its own work.
 * Reviewer begins read-only and must not modify code until findings are accepted as a separate implementation task.
 * Tester independently verifies commands and outcomes.
-* Schema, security, cost/latency, documentation, and merge-readiness are checklist items for Migration Planner and Reviewer—not separate specialist agents.
+* Schema, security, cost/latency, documentation, and merge-readiness are checklist items for Migration Planner and Reviewer—not standing specialist agents.
+* Only a concrete blocker requiring expertise absent from the five roles may justify an exceptional specialist child. It remains read-only unless the user separately approves a bounded writing task.
 * Reviewer must block on unresolved schema, security, or authority gaps.
 
 ### Task packet and handoff
@@ -356,7 +365,11 @@ No Worker begins until the Migration Planner produces a task packet and the user
 
 Packets need one measurable objective, allowed scope, non-goals, invariants, feature-flag/authority impact, schema impact, security/cost/docs checklist coverage, tests, verification commands, acceptance criteria, stop conditions, and rollback. Broad instructions such as “implement the roadmap” are not valid Worker tasks.
 
-Handoffs follow [`.agent/agents/contracts/HANDOFF_CONTRACT.md`](.agent/agents/contracts/HANDOFF_CONTRACT.md) with evidence (paths, migrations, tests, commands/outcomes, flags, authority state, risks, blockers, rollback, next action)—not private reasoning.
+Handoffs follow [`.agent/agents/contracts/HANDOFF_CONTRACT.md`](.agent/agents/contracts/HANDOFF_CONTRACT.md). They stay concise and forward reusable artifacts: objective/status, material paths or symbols, commands/outcomes, blockers/risks, model fallback disclosure, rollback, and next action—not private reasoning, repeated role instructions, or whole plans. Explorer's verified evidence bundle is the Planner's authoritative input; Planner performs gap checks instead of rescanning the repository.
+
+Worker runs only the focused checks named by the approved packet. Tester independently runs those focused checks plus exactly one deterministic suite (`pytest tests/ -v --ignore=tests/test_accuracy.py`) in the normal cycle. Reviewer consumes the Tester transcript and may perform cheap read-only inspection or a narrowly missing check, but does not repeat the deterministic suite.
+
+After Tester or Reviewer findings, the parent may send one bounded, accepted fix set back to the same Worker, followed by targeted Tester verification and Reviewer reconsideration. Do not automatically run a second deterministic suite. Any further unresolved finding returns to the user; agents must not loop again.
 
 ### Milestone state
 
@@ -379,6 +392,10 @@ Until promotion gates pass:
 * sub-agents must not change canonical policy save behavior or auto-accept new-runtime values;
 * previous extraction runs, evidence, and policy revisions remain immutable;
 * no agent may independently promote the new runtime.
+
+### Status-ledger reconciliation
+
+Keep implementation evidence in the living ExecPlan and concise handoffs. Reconcile the NEP status ledger periodically or in batches using verified Git ancestry; do not require a separate milestone-by-milestone closeout pull request.
 
 ### Completion gate
 
