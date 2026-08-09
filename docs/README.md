@@ -12,7 +12,8 @@ These documents explain intent, decisions, and operating context. Current runtim
 |---|---|
 | Repository navigation and ownership | This document |
 | System boundaries, runtime composition, migration architecture | [`ARCHITECTURE.md`](ARCHITECTURE.md) |
-| Current state, sequencing, gates, deferred work | [`ROADMAP.md`](ROADMAP.md) |
+| Current product state, sequencing, gates, deferred work | [`ROADMAP.md`](ROADMAP.md) |
+| NEP integration and milestone merge status | [`architecture/nep_status_ledger.md`](architecture/nep_status_ledger.md) |
 | Focused tests, local runs, closure gates | [`DEVELOPMENT.md`](DEVELOPMENT.md) |
 | Extraction, cache, canonical limits, accuracy | [`EXTRACTION.md`](EXTRACTION.md) |
 | Schema, persistence, audit, provenance, backfills | [`DATABASE.md`](DATABASE.md) |
@@ -30,6 +31,6 @@ Root guides (`ARCHITECTURE.md`, `EXTRACTION.md`, `DATABASE.md`, …) describe th
 
 ## Ownership rules
 
-The eight active authorities are this router plus [`ARCHITECTURE.md`](ARCHITECTURE.md), [`ROADMAP.md`](ROADMAP.md), [`DEVELOPMENT.md`](DEVELOPMENT.md), [`EXTRACTION.md`](EXTRACTION.md), [`DATABASE.md`](DATABASE.md), [`SECURITY.md`](SECURITY.md), and [`OPERATIONS.md`](OPERATIONS.md). `ARCHITECTURE.md` owns technical boundaries; page contracts own observable behavior and cutover evidence. `ROADMAP.md` owns current work and gates; living ExecPlans own implementation detail. `OPERATIONS.md` owns executable deployment and recovery procedure.
+The eight active authorities are this router plus [`ARCHITECTURE.md`](ARCHITECTURE.md), [`ROADMAP.md`](ROADMAP.md), [`DEVELOPMENT.md`](DEVELOPMENT.md), [`EXTRACTION.md`](EXTRACTION.md), [`DATABASE.md`](DATABASE.md), [`SECURITY.md`](SECURITY.md), and [`OPERATIONS.md`](OPERATIONS.md). `ARCHITECTURE.md` owns technical boundaries; page contracts own observable behavior and cutover evidence. `ROADMAP.md` owns current work and gates; the [NEP status ledger](architecture/nep_status_ledger.md) alone owns NEP integration/milestone merge status; living ExecPlans own implementation detail. `OPERATIONS.md` owns executable deployment and recovery procedure.
 
 Use code search and language-server references after choosing an entry point.

@@ -156,3 +156,65 @@ def test_root_agent_guides_do_not_contain_local_or_stale_examples():
         text = path.read_text(encoding="utf-8")
         offenders = sorted(fragment for fragment in forbidden_fragments if fragment in text)
         assert offenders == [], f"{path.name} contains forbidden content: {offenders}"
+
+
+NEP_STATUS_LEDGER = ROOT / "docs" / "architecture" / "nep_status_ledger.md"
+NEP_STATUS_ROUTERS = (
+    ROOT / "docs" / "README.md",
+    ROOT / "docs" / "ROADMAP.md",
+    ROOT / "docs" / "architecture" / "README.md",
+    ROOT / "docs" / "execplans" / "README.md",
+)
+
+
+def test_nep_current_status_readers_route_to_authoritative_ledger():
+    assert NEP_STATUS_LEDGER.exists()
+    for path in NEP_STATUS_ROUTERS:
+        text = path.read_text(encoding="utf-8")
+        assert "nep_status_ledger.md" in text, f"{path.relative_to(ROOT)} does not route to ledger"
+    ledger = NEP_STATUS_LEDGER.read_text(encoding="utf-8")
+    assert "sole documentation authority" in ledger
+    assert "2026-08-09" in ledger and "c7de828" in ledger
+
+
+def test_nep_status_ledger_requires_git_ancestry_merge_evidence():
+    text = NEP_STATUS_LEDGER.read_text(encoding="utf-8")
+    assert "`MERGED` is an ancestry claim" in text
+    assert "git merge-base --is-ancestor" in text
+    assert "PR #19 merge commit `b88b33d`" in text
+    assert "PR #25 merge commit `c5f1fc5`" in text
+    assert "M07R-F | **DEFERRED**" in text
+    assert "M11 controlled promotion | **NOT STARTED**" in text
+
+
+def test_nep_status_ledger_preserves_authority_rails():
+    text = NEP_STATUS_LEDGER.read_text(encoding="utf-8")
+    required = (
+        "`GeminiExtractionPipeline` remains the **sole authoritative extraction baseline**",
+        "disabled, shadow-only, or a review suggestion",
+        "must not write authoritative canonical policy values",
+        "No status in this ledger constitutes a promotion decision",
+        "Prior extraction runs, evidence, and policy revisions remain immutable",
+    )
+    missing = [marker for marker in required if marker not in text]
+    assert missing == [], f"NEP status ledger is missing authority rails: {missing}"
+
+
+def test_nep_status_ledger_records_reproducible_slice_commit_anchors():
+    text = NEP_STATUS_LEDGER.read_text(encoding="utf-8")
+    for commit in ("76e905c", "f60112c", "ac0c0a3", "407463f"):
+        assert f"`{commit}` was ancestry-tested against `c7de828`" in text
+
+
+def test_nep_secondary_status_inventories_are_frozen_snapshots():
+    snapshot_docs = (
+        ROOT / "docs" / "architecture" / "nep_architecture_alignment.md",
+        ROOT / "docs" / "architecture" / "insurance_document_intelligence_nep_deviation_record.md",
+        ROOT / "docs" / "execplans" / "README.md",
+    )
+    frozen_phrase = "Frozen historical snapshot: 2026-08-09 at c7de828"
+    for path in snapshot_docs:
+        text = path.read_text(encoding="utf-8")
+        assert frozen_phrase in text, f"{path.relative_to(ROOT)} lacks frozen snapshot qualifier"
+        assert "Current status only:" in text
+        assert "nep_status_ledger.md" in text
