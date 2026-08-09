@@ -10,7 +10,7 @@ The observable proof is the focused persistence suite: successful shadow saves r
 
 ## Progress
 
-- [x] (2026-08-08) Confirmed branch `extract/07re-component-telemetry`, base `new-extraction-pipeline` at `eefcb23153610cccccbc1e862f807488dd448035`, and the approved packet/approval record.
+- [x] (2026-08-08) Confirmed branch `extract/07re-component-telemetry`, whose historical base lineage included the local M07R-D merge `eefcb23153610cccccbc1e862f807488dd448035`, and the approved packet/approval record. This was not the later NEP integration commit.
 - [x] (2026-08-08) Updated document-core and field-extractor persistence outcomes and component-row timing; successful outcomes now carry the persisted component ID.
 - [x] (2026-08-08) Threaded component IDs through job-mediated save outcomes and added them only to successful value-free persistence telemetry.
 - [x] (2026-08-08) Added focused tests for completed durations, event linkage, disabled telemetry, and absent IDs on skipped/failed outcomes.
@@ -25,7 +25,11 @@ The observable proof is the focused persistence suite: successful shadow saves r
 - [x] (2026-08-08) Added deterministic clock/timestamp tests proving extraction and final geometry/evidence flushes are included and `completed_at` follows finalized duration.
 - [x] (2026-08-08) Re-ran focused remediation checks successfully: document-core 15 passed and candidate persistence 83 passed.
 - [x] (2026-08-08) Re-ran documentation contracts (11 passed) and schema/head checks (4 passed); Alembic head remained `s5t6u7v8w9x0`.
-- [x] (2026-08-08) Re-ran the required non-browser suite: 1429 passed and 14 skipped; live accuracy and browser checks remain intentionally skipped.
+- [x] (2026-08-08) Re-ran the required non-browser suite: 1429 passed and 14 skipped.
+- [x] (2026-08-09) Confirmed M07R-D integration to `new-extraction-pipeline` through GitHub PR #24 at integration commit `c9db5d1`.
+- [x] (2026-08-09) Completed recovery validation: focused checks 115 passed; the full deterministic suite passed 1471 with 14 skipped, including 42 Chromium tests; no live/provider checks were run.
+- [x] (2026-08-09) Received independent gates: Reviewer **READY**, Security **APPROVE**, and Performance **APPROVE**. The SQLite probe measured base 91.78 ms versus M07R-E 93.48 ms (+1.70 ms / +1.85%); PostgreSQL measurement is deferred to M01/M08.
+- [x] (2026-08-09) M07R-E is implemented and independently verified, pending PR/merge. M07R-F remains deferred.
 
 ## Surprises & Discoveries
 
@@ -67,7 +71,7 @@ The observable proof is the focused persistence suite: successful shadow saves r
 
 ## Outcomes & Retrospective
 
-The original six-commit M07R-E implementation remains intact and shadow-only. Remediation commit `75ba363` adds durable `AppEvent` linkage, deterministic timing-boundary assertions, and semantically completed component timestamps; the following documentation/control commit tracks the exact approved packet and approval record and updates this evidence. Post-remediation validation is green: document-core 15 passed, candidate persistence 83 passed, documentation contracts 11 passed, schema/head checks 4 passed, and the required non-browser suite 1429 passed / 14 skipped. No live provider or browser check is part of this milestone, and no merge or authority promotion is included.
+The original six-commit M07R-E implementation remains intact and shadow-only. Remediation commit `75ba363` adds durable `AppEvent` linkage, deterministic timing-boundary assertions, and semantically completed component timestamps; the following documentation/control commit tracks the exact approved packet and approval record and updates this evidence. Recovery validation is green: focused checks 115 passed, and the full deterministic suite passed 1471 with 14 skipped, including 42 Chromium tests. Independent gates concluded Reviewer **READY**, Security **APPROVE**, and Performance **APPROVE**. The SQLite probe measured base 91.78 ms versus M07R-E 93.48 ms (+1.70 ms / +1.85%); PostgreSQL measurement is deferred to M01/M08. No live/provider checks were run. M07R-E is implemented and independently verified but remains pending PR/merge; M07R-F remains deferred. No authority promotion is included.
 
 ## Context and Orientation
 
@@ -98,11 +102,11 @@ Run from `/Users/lutfikeskin/Documents/GitHub/coi-app-tni`:
     .venv/bin/pytest tests/test_stamp_alembic_head.py tests/test_candidate_evidence_schema.py -v
     .venv/bin/pytest tests/ -v --ignore=tests/test_accuracy.py --ignore=tests/e2e
 
-The first two commands are the focused implementation checks. The third must continue to report Alembic head `s5t6u7v8w9x0` and preserve the M07R-D schema tests. The final command is the required non-browser deterministic closure suite; record its pass/skip/failure counts exactly. Live accuracy and browser checks are intentionally skipped.
+The first two commands are the focused implementation checks. The third must continue to report Alembic head `s5t6u7v8w9x0` and preserve the M07R-D schema tests. The final command is the required non-browser deterministic closure suite; record its pass/skip/failure counts exactly. Live accuracy/provider checks are intentionally skipped by the milestone commands; recovery validation separately includes the Chromium deterministic tests.
 
 Also run `.venv/bin/pytest tests/test_documentation_contracts.py -v` to verify the living plan, alignment map, extraction contract, and task-control documentation.
 
-The pre-remediation results were 13 passed, 82 passed, 4 passed, and 1426 passed / 14 skipped; `.venv/bin/alembic heads` separately reported `s5t6u7v8w9x0`. Post-remediation results are 15 passed, 83 passed, 4 passed, 11 passed, and 1429 passed / 14 skipped respectively; `.venv/bin/alembic heads` still reports `s5t6u7v8w9x0`.
+The pre-remediation results were 13 passed, 82 passed, 4 passed, and 1426 passed / 14 skipped; `.venv/bin/alembic heads` separately reported `s5t6u7v8w9x0`. Post-remediation results were 15 passed, 83 passed, 4 passed, 11 passed, and 1429 passed / 14 skipped respectively; `.venv/bin/alembic heads` still reported `s5t6u7v8w9x0`. Final recovery validation supersedes the closure totals: focused checks 115 passed, and the full deterministic suite passed 1471 with 14 skipped, including 42 Chromium tests. No live/provider checks were run.
 
 Before each commit, run `git diff --check`, inspect `git diff --stat`, and verify that no Alembic file, provider adapter, authority flag, parse path, or unrelated user file is staged. The original milestone commits are `2b079c0`, `df5a0ca`, `efb3ed1`, `bf05678`, `e21f45f`, and `4936f70`. Remediation implementation commit `75ba363` contains the runtime and focused-test fixes; the following documentation/control and test-hardening commits contain this plan, the unchanged packet/approval artifacts, and skipped/failed-ID assertions. Rollback of the complete `new-extraction-pipeline..HEAD` range reverts all remediation commits and all six original M07R-E commits together.
 
@@ -147,4 +151,4 @@ The final persistence outcome contracts include:
 2026-08-08: Created the M07R-E living plan with the approved telemetry/timing scope, implementation evidence, and explicit M07R-F/parse-path/schema non-goals.
 2026-08-08: Recorded focused, schema/head, documentation-contract, and non-browser deterministic validation plus commits `2b079c0` and `df5a0ca`.
 2026-08-08: Corrected the processor timer to begin at `_append_document_core_rows` entry, re-ran the required checks successfully, and recorded final implementation commit `e21f45f`.
-2026-08-08: Remediated Reviewer findings REV-M07RE-001 through REV-M07RE-004: durable caller-owned AppEvents, deterministic timer-boundary tests, completion timestamp semantics, and accurate task-control/rollback evidence. Post-remediation full-suite results remain to be recorded before handoff.
+2026-08-09: Remediated Reviewer findings REV-M07RE-001 through REV-M07RE-004: durable caller-owned AppEvents, deterministic timer-boundary tests, completion timestamp semantics, and accurate task-control/rollback evidence. Recovery validation passed: focused 115 passed; full deterministic 1471 passed / 14 skipped, including 42 Chromium tests. Reviewer: **READY**. Security: **APPROVE**. Performance: **APPROVE**, with SQLite probe base 91.78 ms versus M07R-E 93.48 ms (+1.70 ms / +1.85%); PostgreSQL measurement deferred to M01/M08. No live/provider checks were run. M07R-E is implemented and independently verified, pending PR/merge; M07R-F remains deferred.
