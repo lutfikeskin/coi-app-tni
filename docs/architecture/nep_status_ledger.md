@@ -10,7 +10,7 @@ Authority effect: `none`. This ledger does not authorize runtime, schema, provid
 
 Reconcile with Git (for example, `git merge-base --is-ancestor <accepted-commit> <nep-tip>`) and record the immutable NEP tip plus the relevant PR merge commit. `PROPOSED`, `DEFERRED`, and `NOT STARTED` are planning states and must not be read as implementation or promotion authority.
 
-**Last reconciliation:** 2026-08-09 at NEP commit `c7de828` (`Merge pull request #26`), after inspection of the ancestry containing PRs #22–#26. PRs #22 (`fe5368e`) and #23 (`74d4414`) are platform-test fixes, not NEP milestones; PR #24 (`c9db5d1`) merged M07R-D, PR #25 (`c5f1fc5`) merged M07R-E, and PR #26 (`c7de828`) closed out its documentation.
+**Last reconciliation:** 2026-08-09 at NEP commit `dca4e8c` (`Merge pull request #28`), after inspection of the ancestry containing PRs #22–#28. PRs #22 (`fe5368e`) and #23 (`74d4414`) are platform-test fixes, not NEP milestones; PR #24 (`c9db5d1`) merged M07R-D, PR #25 (`c5f1fc5`) merged M07R-E, PR #26 (`c7de828`) closed out its documentation, PR #27 (`ebe8142`) added this status ledger, and PR #28 (`dca4e8c`) merged the scalar field registry refactor.
 
 ## Reconciled milestone status
 
@@ -47,6 +47,7 @@ Reconcile with Git (for example, `git merge-base --is-ancestor <accepted-commit>
 | M07R-C | **MERGED** | PR #21 merge commit `99212d0`. |
 | M07R-D | **MERGED** | PR #24 merge commit `c9db5d1`; schema-only, with runtime writes still deferred. |
 | M07R-E | **MERGED** | PR #25 merge commit `c5f1fc5`; PR #26 (`c7de828`) is documentation closeout. |
+| Scalar field registry refactor | **MERGED** | Accepted implementation commit `19a1403` and final branch commit `2d865cf` were ancestry-tested against `dca4e8c`; GitHub PR #28 merge commit `dca4e8c`. No authority change. |
 | M07R-F | **DEFERRED** | Save-time/job one-parse follow-up is not scheduled by this ledger. |
 | M08b and later M08 slices | **DEFERRED** | Planner selection, quality gate, OCR, and bake-off remain future approved packets. |
 | M09 review evidence UI | **NOT STARTED** | Requires its own approved milestone. |

@@ -1,6 +1,6 @@
 # Insurance Document Intelligence — Scalar Field Registry Refactor
 
-This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: `INTEGRATION_READY`.** Branch `extract/scalar-field-registry` is based on `new-extraction-pipeline`. Authority effect is `none`: Gemini remains authoritative and the rollback path.
+This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: `MERGED_TO_NEW_EXTRACTION_PIPELINE`.** Branch `extract/scalar-field-registry` is based on `new-extraction-pipeline`. Authority effect is `none`: Gemini remains authoritative and the rollback path.
 
 ## Purpose / Big Picture
 
@@ -29,6 +29,7 @@ The approved implementation contract is [`.agent/task_packets/scalar_field_regis
 - [x] (2026-08-09) Reviewer returned `READY` with compatibility, containment, import direction, and authority preservation verified.
 - [x] (2026-08-09) Performance and Cost Analyst returned `APPROVE`.
 - [x] (2026-08-09) Documentation Steward returned `READY` after remediation; Integration and Release Manager returned `READY`.
+- [x] (2026-08-09) Accepted implementation commit `19a1403` and final branch commit `2d865cf` merged to `new-extraction-pipeline` through GitHub PR #28 at integration commit `dca4e8c`; state advanced to `MERGED_TO_NEW_EXTRACTION_PIPELINE`. M07R-F remains deferred and no authority change occurred.
 
 ## Plan of Work
 
@@ -81,6 +82,7 @@ Independent gate evidence (2026-08-09):
 - Reviewer gate: **READY**.
 - Performance and Cost Analyst gate: **APPROVE**.
 - Documentation Steward gate: **READY** after remediation.
+- Integration and Release Manager gate: **READY**.
 - Documentation contracts: **16 passed**.
 - Live/provider and accuracy checks were not run because this refactor changes neither providers nor extraction behavior.
 - Gmail- and PostgreSQL-dependent checks were skipped because their external dependencies were unavailable; these skips do not change shadow-only authority.
@@ -91,7 +93,7 @@ Stop if implementation requires a cyclic import, public compatibility break, ord
 
 ## Rollback
 
-Revert the scalar-registry implementation PR/commit. There is no schema or data rollback. Existing shadow modes may be set to `disabled` for immediate containment; defaults do not change. Gemini remains authoritative before, during, and after rollback.
+Post-merge rollback is to revert GitHub PR #28 / integration commit `dca4e8c` from `new-extraction-pipeline`. There is no schema or data rollback. Existing shadow modes may be set to `disabled` for immediate containment; defaults do not change. Gemini remains authoritative before, during, and after rollback.
 
 ## Surprises & Discoveries
 
@@ -109,4 +111,4 @@ Revert the scalar-registry implementation PR/commit. There is no schema or data 
 
 ## Outcomes & Retrospective
 
-Implementation and independent verification confirm that one frozen typed registry now owns ordered scalar field metadata and immutable persistence/extractor/default-observer projections. `ExtractionService` retains all named injections and compatibility attributes, but executes an instance-specific registry-ordered runner tuple with per-field containment. Extraction jobs and extraction-plan shadow consume registry projections without schema, provider, flag, authority, canonical-save, or persistence-semantic changes. Focused and full deterministic/Chromium verification pass; Reviewer, Performance, Documentation, and Integration gates are satisfied. The plan is `INTEGRATION_READY`; it is not merged until Git ancestry proves the PR merge. M07R-F remains deferred.
+Implementation and independent verification confirm that one frozen typed registry now owns ordered scalar field metadata and immutable persistence/extractor/default-observer projections. `ExtractionService` retains all named injections and compatibility attributes, but executes an instance-specific registry-ordered runner tuple with per-field containment. Extraction jobs and extraction-plan shadow consume registry projections without schema, provider, flag, authority, canonical-save, or persistence-semantic changes. Focused and full deterministic/Chromium verification pass; Reviewer, Performance, Documentation, and Integration gates are satisfied. Git ancestry proves accepted implementation commit `19a1403` and final branch commit `2d865cf` merged through GitHub PR #28 at integration commit `dca4e8c`. The plan is `MERGED_TO_NEW_EXTRACTION_PIPELINE`; M07R-F remains deferred, M01-a evaluation protocol remains the next `PROPOSED` bounded slice, and no authority change occurred.
