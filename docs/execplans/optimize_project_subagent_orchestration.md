@@ -102,7 +102,7 @@ The edits are documentation-only and safe to repeat. If a prose edit conflicts w
 
 ## Artifacts and Notes
 
-The approved implementation packet is `.agent/task_packets/optimize_project_subagent_orchestration.md`. The current planning baseline is commit `c80f3acd56aaee463c3635adea47806e297b9eb5`. Planning validation on 2026-08-09 observed `16 passed` from `pytest tests/test_documentation_contracts.py -v`; `git diff --check` passed. Implementation validation at 2026-08-09 07:04Z separately observed `16 passed, 1 warning in 0.11s`; `git diff --check` produced no output; scoped names were limited to the packet allowlist; and `.pi/settings.json` had no diff. Worker routing fell back from requested Luna/xhigh to actual Sol because Luna/xhigh was unavailable to Prime model discovery.
+The approved implementation packet is `.agent/task_packets/optimize_project_subagent_orchestration.md`. The current planning baseline is commit `c80f3acd56aaee463c3635adea47806e297b9eb5`. Planning validation on 2026-08-09 observed `16 passed` from `pytest tests/test_documentation_contracts.py -v`; `git diff --check` passed. Implementation validation at 2026-08-09 07:04Z separately observed `16 passed, 1 warning in 0.11s`; `git diff --check` produced no output; scoped names were limited to the packet allowlist; and `.pi/settings.json` had no diff. Worker routing fell back from requested Luna/xhigh to actual Sol because Luna/xhigh was unavailable to Prime model discovery. The bounded governance implementation commit is `329ac74` (`docs: optimize Prime Agent role orchestration`).
 
 ## Interfaces and Dependencies
 
@@ -110,4 +110,4 @@ No application interface, Python API, database schema, feature flag, provider, d
 
 Revision note (2026-08-09): Initial approved planning version created to capture the complete Prime Agent orchestration recommendation, exact allowlist, validation, rollback, model fallback, and post-validation persistence choice B before implementation.
 
-Revision note (2026-08-09 07:04Z): Worker implementation completed with focused validation and explicit Luna/xhigh-to-Sol fallback disclosure; no product or runtime files changed.
+Revision note (2026-08-09 07:04Z): Worker implementation completed in `329ac74` with focused validation and explicit Luna/xhigh-to-Sol fallback disclosure; no product or runtime files changed.
