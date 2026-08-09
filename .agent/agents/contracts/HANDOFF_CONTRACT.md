@@ -14,6 +14,7 @@ handoff:
   role: "explorer|migration_planner|worker|tester|reviewer"
   status: "complete|changes_required|blocked"
   timestamp: "<ISO-8601>"
+  artifact_from: "<prior handoff id or none>"
 objective:
   requested:
   achieved:
@@ -37,9 +38,16 @@ verification:
   skipped: []
 risks: []
 blockers: []
+model_fallback:
+  affected_role: "<role or none>"
+  requested_route: "<model/reasoning or none>"
+  actual_fallback: "<model/reasoning or none>"
+  reason: "<unavailable route explanation or none>"
 rollback:
 next_recommended_action:
 ```
+
+The envelope is a concise artifact, not a form that must retain empty fields irrelevant to the task. Keep objective/status, material evidence, commands/outcomes, blockers/risks, fallback disclosure, and next action. The parent forwards it to the next role. Do not repeat role instructions or entire plans.
 
 ## Evidence requirements
 
@@ -62,4 +70,5 @@ Do not hand off:
 - customer PDF text;
 - full prompts/responses containing PII;
 - vague statements such as “everything looks good”;
-- recommendations without a concrete next action.
+- recommendations without a concrete next action;
+- repeated role instructions or copies of entire task packets and ExecPlans.

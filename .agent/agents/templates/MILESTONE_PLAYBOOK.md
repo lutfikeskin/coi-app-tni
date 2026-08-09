@@ -1,5 +1,7 @@
 # Milestone Playbook
 
+For Prime Agent, the parent coordinates fresh built-in RLM children for the five roles, forwards artifacts, and remains the human-facing decision point. Only Worker writes. Do not add an orchestrator, decision-only agent, or standing specialist. An exceptional specialist is strictly read-only and exists only for a concrete blocker requiring expertise absent from the five roles; any accepted edits it recommends are routed to the Worker.
+
 ## 1. Open milestone
 
 - Update `new-extraction-pipeline`.
@@ -10,39 +12,39 @@
 
 ## 2. Explore
 
-Explorer returns repository map, current behavior, test inventory, schema inventory, contradictions, and unknowns.
+Explorer returns one concise, planning-ready evidence bundle: verified paths and symbols, current behavior, test/schema inventory, commands, contradictions, and unknowns. The parent forwards it to Planner.
 
 Gate: no material unknown blocks planning.
 
 ## 3. Plan
 
-Migration Planner creates one task packet.
+Migration Planner consumes the Explorer bundle, performs only packet-critical gap checks rather than a repository rescan, and creates one task packet.
 
 Gate: objective fits one PR, rollback exists, tests are defined, authority effect is explicit, user approval recorded.
 
 ## 4. Implement
 
-Worker implements only the approved packet.
+One Worker is the sole writer in one assigned worktree and implements only the approved packet. Worker runs only packet-focused checks.
 
-Gate: code, tests, telemetry, docs, and migrations are complete within packet scope.
+Gate: code, focused tests, telemetry, docs, and migrations are complete within packet scope.
 
 ## 5. Verify
 
-Tester independently runs focused and deterministic verification.
+Tester independently repeats focused verification and runs exactly one deterministic full suite in the normal cycle.
 
-Gate: failures are resolved or explicitly classified.
+Gate: failures are resolved or explicitly classified and the concise transcript is forwarded to Reviewer.
 
 ## 6. Review
 
-Reviewer performs adversarial read-only review, including schema, security, cost/latency, docs, authority, and merge-readiness checklist items that apply.
+Reviewer performs adversarial read-only review from the diff and forwarded evidence, including schema, security, cost/latency, docs, authority, and merge-readiness checklist items that apply. Reviewer does not duplicate the deterministic suite.
 
 Gate: no unresolved BLOCKER or HIGH findings.
 
 ## 7. Fix
 
-Human accepts or rejects findings. Worker fixes only accepted findings after further direction.
+Human accepts or rejects findings. The parent routes one bounded accepted implementation, test, documentation, or repair set to the same Worker. Tester then performs targeted re-verification and Reviewer reconsiders the findings; do not automatically repeat the full suite.
 
-Repeat verification and review as required.
+This is the only remediation cycle. Further unresolved findings return to the user rather than looping agents.
 
 ## 8. Integration
 
@@ -54,9 +56,9 @@ Gate: merge-ready into `new-extraction-pipeline`.
 
 Run the integrated capability on approved segments. Record accuracy, evidence, latency, cost, review, and conflict results.
 
-## 10. Close
+## 10. Reconcile and close
 
-Update ExecPlan outcomes, decision log, documentation, and next milestone.
+Update ExecPlan outcomes, decision log, documentation, and next milestone. Keep concise handoffs between reconciliations. Periodically or in batches, reconcile the NEP status ledger from verified Git ancestry; do not require a separate closeout pull request for every milestone.
 
 ## Milestone completion record
 
