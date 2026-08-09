@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 from pypdf import PdfWriter
 
+import core.application.candidate_persistence as candidate_persistence_module
 from core.application.artifact_storage import InMemoryArtifactStore
 from core.application.candidate_persistence import (
     COMPONENT_TYPE_FIELD_EXTRACTOR,
@@ -34,6 +35,7 @@ from core.application.malware_scan import AllowAllMalwareScanner
 from core.audit import AuditActor
 from core.database import (
     AppUser,
+    AppEvent,
     Document,
     DocumentPage,
     DocumentRegion,
@@ -164,6 +166,25 @@ def _pdf_with_policy_and_effective_date() -> bytes:
 
 def _actor() -> AuditActor:
     return AuditActor(user_id=1, email="op@example.com", role="user")
+
+
+class _DeterministicClock:
+    def __init__(self) -> None:
+        self.value = 0.0
+
+    def __call__(self) -> float:
+        return self.value
+
+    def advance(self, milliseconds: int) -> None:
+        self.value += milliseconds / 1000
+
+
+class _FixedUtcNow:
+    values: list[datetime] = []
+
+    @classmethod
+    def utcnow(cls) -> datetime:
+        return cls.values.pop(0)
 
 
 def _saveable_payload(*, policy_number: str = "POL-CAND-1") -> dict:
@@ -353,6 +374,7 @@ def test_persist_policy_number_candidates_success(tmp_path):
         uow.commit()
 
     assert outcome.status == "persisted"
+    assert outcome.component_run_id is not None
     assert outcome.candidate_count >= 1
     assert outcome.valid_candidate_count >= 1
     assert outcome.evidence_link_count >= 1
@@ -365,6 +387,8 @@ def test_persist_policy_number_candidates_success(tmp_path):
             .all()
         )
         assert len(extractor_runs) == 1
+        assert extractor_runs[0].id == outcome.component_run_id
+        assert extractor_runs[0].duration_ms is not None
         assert extractor_runs[0].implementation_name == POLICY_NUMBER_EXTRACTOR_NAME
         assert extractor_runs[0].implementation_version == POLICY_NUMBER_EXTRACTOR_VERSION
         assert extractor_runs[0].config_fingerprint == POLICY_NUMBER_CONFIGURATION_FINGERPRINT
@@ -392,6 +416,86 @@ def test_persist_policy_number_candidates_success(tmp_path):
 
         fields = uow.session.query(ExtractedField).all()
         assert all(getattr(f, "selected_candidate_id", None) is None for f in fields)
+
+
+def test_candidate_duration_covers_extract_through_evidence_flush(tmp_path, monkeypatch):
+    engine = init_db(str(tmp_path / "candidate-persist-timing.db"))
+    representation = _representation_with_words("Policy", "Number", "ABC-12345")
+    started_at = datetime(2024, 1, 1, 12, 0, 0)
+    completed_at = datetime(2024, 1, 1, 12, 0, 1)
+
+    with UnitOfWork(engine) as uow:
+        document, run = _seed_document_and_run(
+            uow.session, policy_number="POL-TIMING-CANDIDATE"
+        )
+        core = persist_document_core(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        assert core.status == "persisted"
+
+        clock = _DeterministicClock()
+        _FixedUtcNow.values = [started_at, completed_at]
+        monkeypatch.setattr(
+            candidate_persistence_module,
+            "time",
+            SimpleNamespace(perf_counter=clock),
+        )
+        monkeypatch.setattr(candidate_persistence_module, "datetime", _FixedUtcNow)
+
+        def extract_with_elapsed_time(_representation):
+            clock.advance(7)
+            return (
+                FieldCandidate(
+                    field_name=POLICY_NUMBER_FIELD,
+                    value="ABC-12345",
+                    producer_id="test",
+                    evidence_refs=("page=1;word=0",),
+                ),
+            )
+
+        monkeypatch.setattr(
+            "core.application.candidate_persistence.extract_policy_number_candidates",
+            extract_with_elapsed_time,
+        )
+        original_flush = uow.session.flush
+
+        def tracked_flush(*args, **kwargs):
+            had_work = bool(uow.session.new or uow.session.dirty or uow.session.deleted)
+            includes_final_evidence = any(
+                isinstance(row, ExtractionCandidateEvidence) for row in uow.session.new
+            )
+            result = original_flush(*args, **kwargs)
+            if had_work:
+                clock.advance(100 if includes_final_evidence else 1)
+            return result
+
+        monkeypatch.setattr(uow.session, "flush", tracked_flush)
+        outcome = persist_policy_number_candidates(
+            uow.session,
+            document=document,
+            extraction_run_id=int(run.id),
+            representation=representation,
+        )
+        uow.commit()
+
+    assert outcome.status == "persisted"
+    assert outcome.duration_ms is not None
+    assert outcome.duration_ms >= 107
+    with UnitOfWork(engine) as uow:
+        component_run = (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
+            .one()
+        )
+        assert component_run.duration_ms is not None
+        assert component_run.duration_ms >= 107
+        assert component_run.duration_ms <= outcome.duration_ms
+        assert component_run.started_at == started_at
+        assert component_run.completed_at == completed_at
+        assert component_run.completed_at > component_run.started_at
 
 
 def test_persist_empty_candidates_still_writes_component_run(tmp_path):
@@ -630,6 +734,7 @@ def test_extractor_failure_rolls_back_savepoint(tmp_path, monkeypatch):
 
     assert outcome.status == "failed"
     assert outcome.reason_code == "extractor_failed"
+    assert outcome.component_run_id is None
     with UnitOfWork(engine) as uow:
         assert (
             uow.session.query(PipelineComponentRun)
@@ -686,11 +791,12 @@ def test_tenant_mismatch_refuses_rows(tmp_path):
 
     assert outcome.status == "failed"
     assert outcome.reason_code == "tenant_mismatch"
+    assert outcome.component_run_id is None
     with UnitOfWork(engine) as uow:
         assert uow.session.query(ExtractionCandidate).count() == 0
 
 
-def test_shadow_save_persists_candidates_and_evidence(tmp_path):
+def test_shadow_save_persists_candidates_and_evidence(tmp_path, monkeypatch):
     engine = init_db(str(tmp_path / "cand-shadow-save.db"))
     store = InMemoryArtifactStore()
     pdf = _pdf_with_text("Policy Number ABC-12345")
@@ -706,6 +812,14 @@ def test_shadow_save_persists_candidates_and_evidence(tmp_path):
     )
 
     events: list[dict] = []
+    telemetry_events: list[dict] = []
+
+    def capture_event(event_name, **kwargs):
+        if event_name == "candidate_persistence_observed":
+            telemetry_events.append(kwargs)
+        return {"event": event_name}
+
+    monkeypatch.setattr("core.application.extraction_jobs.log_event", capture_event)
 
     with UnitOfWork(engine) as uow:
         service = ExtractionJobService(
@@ -723,6 +837,8 @@ def test_shadow_save_persists_candidates_and_evidence(tmp_path):
                     "status": outcome.status,
                     "reason_code": outcome.reason_code,
                     "candidate_count": outcome.candidate_count,
+                    "component_run_id": outcome.component_run_id,
+                    "field_name": outcome.field_name,
                 }
             )
             return original_emit(outcome)
@@ -735,6 +851,7 @@ def test_shadow_save_persists_candidates_and_evidence(tmp_path):
     assert result.disposition == "saved"
     assert events
     assert events[0]["status"] == "persisted"
+    assert all(event["component_run_id"] is not None for event in events)
 
     with UnitOfWork(engine) as uow:
         assert (
@@ -749,14 +866,31 @@ def test_shadow_save_persists_candidates_and_evidence(tmp_path):
             .count()
             == 9
         )
+        component_runs = (
+            uow.session.query(PipelineComponentRun)
+            .filter_by(component_type=COMPONENT_TYPE_FIELD_EXTRACTOR)
+            .all()
+        )
+        assert all(run.duration_ms is not None for run in component_runs)
+        component_run_ids = {int(run.id) for run in component_runs}
         assert uow.session.query(ExtractionCandidate).count() >= 1
         assert uow.session.query(ExtractionCandidateEvidence).count() >= 1
         fields = uow.session.query(ExtractedField).all()
         assert all(f.selected_candidate_id is None for f in fields)
         assert all(f.resolution_method is None for f in fields)
 
+    assert {int(event["metadata"]["component_run_id"]) for event in telemetry_events} == component_run_ids
+    with UnitOfWork(engine) as uow:
+        app_events = uow.session.query(AppEvent).filter_by(
+            event_name="candidate_persistence_observed"
+        ).all()
+        assert len(app_events) == 9
+        assert {
+            int(event.metadata_json["component_run_id"]) for event in app_events
+        } == component_run_ids
 
-def test_flag_disabled_skips_candidate_writes(tmp_path):
+
+def test_flag_disabled_skips_candidate_writes(tmp_path, monkeypatch):
     engine = init_db(str(tmp_path / "cand-disabled.db"))
     store = InMemoryArtifactStore()
     pdf = _pdf_with_text("Policy Number ABC-12345")
@@ -769,6 +903,11 @@ def test_flag_disabled_skips_candidate_writes(tmp_path):
         job_uuid,
         _saveable_payload(policy_number="POL-CAND-OFF"),
         pdf=pdf,
+    )
+    telemetry_events: list[str] = []
+    monkeypatch.setattr(
+        "core.application.extraction_jobs.log_event",
+        lambda event_name, **_kwargs: telemetry_events.append(event_name),
     )
 
     with UnitOfWork(engine) as uow:
@@ -783,6 +922,7 @@ def test_flag_disabled_skips_candidate_writes(tmp_path):
         uow.commit()
 
     assert result.success is True
+    assert "candidate_persistence_observed" not in telemetry_events
     with UnitOfWork(engine) as uow:
         assert (
             uow.session.query(PipelineComponentRun)
@@ -835,9 +975,18 @@ def test_core_dependency_skips_regions_missing(tmp_path):
     assert outcomes
     assert outcomes[0].status == "skipped"
     assert outcomes[0].reason_code == "regions_missing"
+    assert outcomes[0].component_run_id is None
     with UnitOfWork(engine) as uow:
         assert uow.session.query(ExtractionCandidate).count() == 0
         assert uow.session.query(DocumentPage).count() == 0
+        app_events = uow.session.query(AppEvent).filter_by(
+            event_name="candidate_persistence_observed"
+        ).all()
+        assert len(app_events) == 9
+        assert all(
+            "component_run_id" not in (event.metadata_json or {})
+            for event in app_events
+        )
 
 
 def test_baseline_save_unchanged_with_candidate_flag(tmp_path):
@@ -879,6 +1028,7 @@ def test_telemetry_allowlist_excludes_values():
     outcome = CandidatePersistenceOutcome(
         status="persisted",
         reason_code=None,
+        component_run_id=123,
         candidate_count=1,
         valid_candidate_count=1,
         evidence_link_count=2,
@@ -922,6 +1072,7 @@ def test_telemetry_allowlist_excludes_values():
         "provider_call_count",
         "retry_count",
         "estimated_cost_usd",
+        "component_run_id",
     }
     assert set(metadata.keys()) == expected_keys
     forbidden = {
@@ -941,6 +1092,7 @@ def test_telemetry_allowlist_excludes_values():
     assert metadata["configuration_fingerprint"] == POLICY_NUMBER_CONFIGURATION_FINGERPRINT
     assert metadata["provider_call_count"] == 0
     assert metadata["estimated_cost_usd"] == 0.0
+    assert metadata["component_run_id"] == 123
 
 
 def test_persist_effective_date_candidates_success(tmp_path):
@@ -1344,6 +1496,15 @@ def test_field_independence_effective_date_failure(tmp_path, monkeypatch):
             .filter_by(field_name=POLICY_NUMBER_FIELD)
             .count()
             >= 1
+        )
+        failed_events = uow.session.query(AppEvent).filter_by(
+            event_name="candidate_persistence_observed",
+            status="failed",
+        ).all()
+        assert failed_events
+        assert all(
+            "component_run_id" not in (event.metadata_json or {})
+            for event in failed_events
         )
         assert (
             uow.session.query(ExtractionCandidate)

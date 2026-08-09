@@ -19,7 +19,7 @@ This map aligns **what shipped on `new-extraction-pipeline` (NEP)** with the **o
 | Phase 2 document core + selective OCR | **Partial** | M03 schema; M04 page-count shadow; M06b geometry-only save-time pages/regions. Full text-at-rest pages, text-poor detection, selective OCR → **M08+** (`ocr_fallback`) |
 | Intake-time document identity (diagrams) | **Path B (KEEP)** | Save-time identity ADR; durable DI rows at canonical save |
 | Phase 3 candidates / evidence / scalars | **In progress** | **M07 scalars complete** on NEP (shadow+persist): policy_number, effective/expiration dates, insured_name, carrier_name, underwriter_name, naic_number, endorsement_form_number, vehicles[].vin. Next Phase-3-adjacent: M01 evaluation / M08 planner.
-| Planner / fast vs enriched / quality gate | **In progress** | **M08a** merged. **M07R-A/B/C** merged (PRs #19–#21). M07R-D schema-only tenant/document integrity is implemented on its milestone branch pending review/merge; M07R-E/F remain (+ M07R-C2 form identity, M01-a). M08b deferred until M07R P1 gate. |
+| Planner / fast vs enriched / quality gate | **In progress** | **M08a** merged. **M07R-A/B/C** merged (PRs #19–#21). **M07R-D** schema-only tenant/document integrity is **MERGED** to NEP through GitHub PR #24 at integration commit `c9db5d1`; **M07R-E is implemented and independently verified, pending PR/merge**; **M07R-F remains deferred** (+ M07R-C2 form identity, M01-a). M08b deferred until the M07R P1 gate. |
 | Review evidence UI | **Not started** | **M09** |
 | Forms / tables / carrier specialization | **Not started** | **M10** |
 | Controlled promotion | **Not started** | **M11** only |
@@ -36,22 +36,22 @@ This map aligns **what shipped on `new-extraction-pipeline` (NEP)** with the **o
 ## Recommended next sequence (post Phase-1 cleanup)
 
 ```text
-1. M07 scalars **complete**; M08a + M07R-A + M07R-B + M07R-C **merged** — next: M07R-D+
-2. M07R-D — selected_candidate FK with tenant+document integrity (schema-only; runtime writes deferred to M08d)
-3. M07R-E/F — component telemetry, save-time/job one-parse (+ optional M07R-C2 form_number identity)
+1. M07 scalars **complete**; M08a + M07R-A + M07R-B + M07R-C + M07R-D **merged**; M07R-E implemented and independently verified, pending PR/merge
+2. M07R-D — selected_candidate FK with tenant+document integrity (**MERGED** through PR #24 at `c9db5d1`; schema-only; runtime writes deferred to M08d)
+3. M07R-E — component telemetry (**IMPLEMENTED / INDEPENDENTLY VERIFIED / PENDING PR AND MERGE**); M07R-F save-time/job one-parse remains **DEFERRED** (+ optional M07R-C2 form_number identity)
 4. M01-a — evaluation protocol (parallel; required before threshold freeze)
 5. M08b+ — planner/selection/QG/OCR/bake-off only after M07R P1 gate
 6. M09  — review evidence UI
 7. M10–M11 — schedules / controlled promotion
 ```
 
-M07d–M07p complete. **M08a** merged. **M07R-A** (PR #19) + **M07R-B** (PR #20) + **M07R-C** (PR #21) merged — cardinality, append-only reps, VIN entity identity. **M07R-D** is the schema-only selected-candidate FK slice on the current milestone branch; its runtime writes remain deferred to M08d. Next after review: M07R-E/F, not M08b.
+M07d–M07p complete. **M08a** merged. **M07R-A** (PR #19) + **M07R-B** (PR #20) + **M07R-C** (PR #21) merged — cardinality, append-only reps, VIN entity identity. **M07R-D** is **MERGED** to NEP through GitHub PR #24 at integration commit `c9db5d1`; it remains schema-only and its runtime writes remain deferred to M08d. **M07R-E is implemented and independently verified but is pending PR/merge. M07R-F remains deferred.** Neither slice changes authority.
 
-Separate track (does not block DI sequencing): **REV-004** NEP tip e2e chromium failures — remediate or waive under Integration, not inside DI field packets.
+Separate track closure: **REV-004** Chromium gate stabilization merged through GitHub PR #23 at integration commit `74d4414`; recovery validation passed all 42 Chromium E2E tests. M07R-E remains pending until its own PR merges.
 
 ## Related living plans
 
 - Cleanup (Phase-1 leftovers): [`../execplans/insurance_document_intelligence_nep_cleanup_and_replan.md`](../execplans/insurance_document_intelligence_nep_cleanup_and_replan.md) — **COMPLETE**; milestone branches cleaned after FF merge to NEP
 - M07d: [`../execplans/insurance_document_intelligence_m07d_expiration_date_persistence.md`](../execplans/insurance_document_intelligence_m07d_expiration_date_persistence.md) — merged (`66b4b0a`); branch deleted
 - M01: [`../execplans/insurance_document_intelligence_m01_evaluation_baseline.md`](../execplans/insurance_document_intelligence_m01_evaluation_baseline.md) (PROPOSED)
-- M07R-D: [`../execplans/insurance_document_intelligence_m07rd_selected_candidate_composite_fk.md`](../execplans/insurance_document_intelligence_m07rd_selected_candidate_composite_fk.md) (schema-only milestone branch; pending review/merge)
+- M07R-D: [`../execplans/insurance_document_intelligence_m07rd_selected_candidate_composite_fk.md`](../execplans/insurance_document_intelligence_m07rd_selected_candidate_composite_fk.md) (schema-only; **MERGED** to NEP through GitHub PR #24 at integration commit `c9db5d1`)
