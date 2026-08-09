@@ -19,7 +19,7 @@ pytestmark = pytest.mark.e2e
 def test_dashboard_loads_with_lookup(admin_page, base_url):
     errors = attach_console_collector(admin_page)
     admin_page.goto(f"{base_url}/dashboard")
-    expect(admin_page.get_by_role("heading", name="Dashboard")).to_be_visible()
+    expect(admin_page.get_by_role("heading", name="Portfolio health")).to_be_visible()
     expect(admin_page.locator("#dashboard-query")).to_be_visible()
     expect(admin_page.get_by_role("button", name="Search")).to_be_visible()
     assert_no_console_errors(errors)

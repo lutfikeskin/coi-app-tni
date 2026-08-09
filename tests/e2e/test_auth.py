@@ -30,7 +30,7 @@ def test_local_login_reaches_dashboard(page, base_url):
     page.fill("#password", LOCAL_PASSWORD)
     page.get_by_role("button", name="Sign in locally").click()
     page.wait_for_url("**/dashboard")
-    expect(page.get_by_role("heading", name="Dashboard")).to_be_visible()
+    expect(page.get_by_role("heading", name="Portfolio health")).to_be_visible()
     assert_no_console_errors(errors)
     assert_no_csrf_json_error(page)
 

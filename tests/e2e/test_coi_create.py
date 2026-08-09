@@ -46,7 +46,9 @@ def _select_first_holder(admin_page) -> None:
 def test_create_coi_page_loads(admin_page, base_url):
     errors = attach_console_collector(admin_page)
     admin_page.goto(f"{base_url}/coi/create")
-    expect(admin_page.get_by_role("heading", name="Create COI")).to_be_visible()
+    expect(
+        admin_page.get_by_role("heading", name="Create Certificate of Insurance")
+    ).to_be_visible()
     expect(admin_page.locator("#create-coi-query")).to_be_visible()
     expect(admin_page.locator("#create-coi-preview-panel")).to_be_visible()
     expect(admin_page.get_by_role("heading", name="Choose a policy")).to_be_visible()
