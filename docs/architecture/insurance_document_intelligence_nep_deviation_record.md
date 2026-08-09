@@ -1,6 +1,6 @@
 # NEP plan deviation record
 
-Authority effect: `none`. Documentation staple only.
+Authority effect: `none`. Explanatory/historical documentation staple only. This record does not own current integration or milestone merge status; use the sole documentation authority, the [NEP milestone status ledger](nep_status_ledger.md).
 
 This record explains how `new-extraction-pipeline` (NEP) diverged from the M00 governance staples created on `extract/00-governance`, what was actually implemented, what was missed, and what remains for later milestones. It does **not** authorize runtime, schema, or promotion changes.
 
@@ -41,14 +41,16 @@ Restored SQL SHA-256 (exact governance bytes):
 
 ## 3. Architecture deviations (diagrams / roadmap vs NEP)
 
+Frozen historical snapshot: 2026-08-09 at c7de828. Current status only: [NEP milestone status ledger](nep_status_ledger.md).
+
 | Target (diagrams / architecture roadmap) | NEP reality |
 |---|---|
 | Phase 2: full document core + selective OCR | **M04** shipped page-count shadow only; OCR / enriched path deferred (`ocr_fallback`, M08+) |
 | Intake → represent → extract → persist pages | **Path B:** durable pages/candidates at **save time** (ADR: document identity at save time); M06b/M06c |
 | Pages/regions carry native/OCR text | **Geometry-only** persistence (no source text columns) — security/PII posture |
 | Preferred native processor bake-off (monolithic plan: pdf-inspector) | **PyMuPDF** is the current adapter; [Firecrawl pdf-inspector](https://github.com/firecrawl/pdf-inspector) deferred to **M08** insurance-fixture bake-off |
-| Phase 1: config, routing, telemetry fixes | Largely **unfinished**; merged **M02** delivered contracts + unused Gemini baseline adapter only |
-| Planner / fast vs enriched / quality gate | **Not started** (M08–M09) |
+| Phase 1: config, routing, telemetry fixes | Cleanup Packets 1–4 **closed** routing default, environment model configuration, and stage timing; cache-policy verification/split remains optional future work. |
+| Planner / fast vs enriched / quality gate | **M08a merged** as extraction-plan shadow; M08b+ planner selection, quality gate, OCR, and bake-off remain deferred. |
 | One living monolithic ExecPlan | Replaced by **per-milestone** ExecPlans + task packets |
 
 End-state target (LLM-assisted control plane, Gemini as adapter until promotion) remains the same. Execution path is narrower and save-time oriented.
@@ -66,7 +68,7 @@ End-state target (LLM-assisted control plane, Gemini as adapter until promotion)
 - `extraction_candidates` / `extraction_candidate_evidence`
 - Nullable resolved-field extensions on `extracted_fields` (no competing `extraction_resolutions` table)
 - Candidate field identity uses **`field_name`** (not `field_path`); M07R-C ships nullable `entity_type` / `entity_key` / `ordinal` on `extraction_candidates` (VIN wired; form_number still NULL until M07R-C2). `ordinal` is a NEP extension vs roadmap §8 DDL omission (alignment sequence binding).
-- M07R-D's milestone branch adds required `extracted_fields.tenant_id`, backfilled from `documents.tenant_id`, and replaces M05 D7's plain selected-candidate FK / M05 R2 application-only tenant check with the shipped-pattern three-column `RESTRICT` FK `(tenant_id, document_id, selected_candidate_id) → extraction_candidates(tenant_id, document_id, id)`. The reserved link remains unwritten; M08d owns runtime resolution writes.
+- M07R-D merged via PR #24 and adds required `extracted_fields.tenant_id`, backfilled from `documents.tenant_id`, and replaces M05 D7's plain selected-candidate FK / M05 R2 application-only tenant check with the shipped-pattern three-column `RESTRICT` FK `(tenant_id, document_id, selected_candidate_id) → extraction_candidates(tenant_id, document_id, id)`. The reserved link remains unwritten; M08d owns runtime resolution writes.
 
 ### Target SQL / roadmap naming not shipped as drawn
 
@@ -77,7 +79,9 @@ Do **not** execute the 31-table SQL against NEP databases. Future slices remain 
 
 **Dual map (shipped ↔ roadmap §8):** [`nep_shipped_di_schema_map.md`](nep_shipped_di_schema_map.md) (cleanup Packet 2).
 
-## 5. Implemented inventory (NEP)
+## 5. Frozen implemented inventory (NEP)
+
+Frozen historical snapshot: 2026-08-09 at c7de828. Current status only: [NEP milestone status ledger](nep_status_ledger.md).
 
 Authority for all new DI behavior remains `disabled` / `shadow` only unless noted. Gemini is authoritative.
 
@@ -92,7 +96,8 @@ Authority for all new DI behavior remains `disabled` / `shadow` only unless note
 | M06c | `insurance_document_intelligence_m06c_candidate_evidence_persistence.md` | Save-time policy_number candidates/evidence |
 | M07a/b | effective_date shadow + persistence ExecPlans | Merged |
 | M07c | expiration_date shadow ExecPlan | Merged |
-| M07d | expiration_date persistence | Planned / awaiting approval when present |
+| M07d | expiration_date persistence | Merged to NEP (`66b4b0a`); current merge authority is the status ledger. |
+| M07R-A–E | cardinality resolution, immutable representation history, candidate identity, selected-candidate integrity, and component telemetry | Merged through PRs #19–#21 and #24–#25. M07R-D is schema-only and its runtime writes remain deferred; M07R-F remains deferred. Current merge authority is the status ledger. |
 | Docs restore | `insurance_document_intelligence_docs_architecture_roadmap_restore.md` | Incomplete vs staples; gap closed by staple repair |
 | Local gold labeler | `tools/gold_labeler/` | Accuracy fixture authoring aid; not DI authority |
 
@@ -105,8 +110,8 @@ Concrete flags in use include `DOCUMENT_CORE_MODE`, `DOCUMENT_CORE_PERSISTENCE_M
 | M01 evaluation corpus / holdouts / live baselines as promotion gate | Still required before authority; living ExecPlan **PROPOSED** — [`../execplans/insurance_document_intelligence_m01_evaluation_baseline.md`](../execplans/insurance_document_intelligence_m01_evaluation_baseline.md). Alignment map: [`nep_architecture_alignment.md`](nep_architecture_alignment.md). |
 | M02 immediate fixes (unsafe routing default, model config, cache policy, stage telemetry) | Routing default **closed** on NEP (`cleanup-m02-routing-default`, 2026-08-07). Model config **closed** (`3f11938`, Packet 3). Stage timing **closed** on NEP (`df24f87`, Packet 4). Cache policy still verify/split (optional later). Phase-1 Packets 1–4 complete. |
 | Full preflight / text-poor detection / selective OCR | Future (`ocr_fallback`, M08+) |
-| Planner, fast/enriched paths, quality gate | **M08** |
-| pdf-inspector vs PyMuPDF bake-off | **M08** planning input (documented; not started) |
+| Planner, fast/enriched paths, quality gate | **M08a merged** as extraction-plan shadow; M08b and later planner/quality-gate slices are deferred. |
+| pdf-inspector vs PyMuPDF bake-off | Deferred to a later approved M08 slice; it was not part of merged M08a. |
 | Review evidence UI | **M09** |
 | Forms/tables/carrier specialization | **M10** |
 | Controlled promotion | **M11** only |

@@ -1,6 +1,6 @@
 # Roadmap
 
-Decision-oriented view of current direction for the TNI COI deployment copy. Verify status in code, tests, and living ExecPlans before treating any item as complete. This repository stays Streamlit-focused on `main` until replacement workflows are production-ready; larger product work lands in the main InsuranceProject repository first and ports here selectively.
+Decision-oriented view of current direction for the TNI COI deployment copy. For NEP integration and milestone merge status, use the sole documentation authority: [`architecture/nep_status_ledger.md`](architecture/nep_status_ledger.md). Verify runtime and schema claims in code, tests, configuration, and migrations. This repository stays Streamlit-focused on `main` until replacement workflows are production-ready; larger product work lands in the main InsuranceProject repository first and ports here selectively.
 
 ## Current state
 
@@ -13,6 +13,8 @@ Decision-oriented view of current direction for the TNI COI deployment copy. Ver
 **Bitrix premium import** MVP is operational in Streamlit: read-only fetch, policy-number matching, review screen, apply with audit, and scheduled auto-sync. Ranked multi-signal matching and memorandum upload automation remain future work.
 
 ## Near-term outcomes
+
+The NEP ledger records M01 as `PROPOSED` and M01-a evaluation protocol as the next bounded NEP slice; it does not authorize implementation.
 
 The next logical migration step is production-readiness evidence, not another presentation rewrite. Existing execution detail remains in [`execplans/htmx_jinja_migration.md`](execplans/htmx_jinja_migration.md), so no separate migration plan is required.
 
