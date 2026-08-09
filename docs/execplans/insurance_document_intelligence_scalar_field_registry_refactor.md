@@ -1,52 +1,99 @@
-# Scalar field registry refactor ExecPlan
+# Insurance Document Intelligence — Scalar Field Registry Refactor
 
-This living plan implements a behavior-preserving internal consolidation: one ordered registry will drive the nine scalar shadow calls, candidate-persistence iteration, and extraction-plan extractor identities. Operators should observe no extraction, persistence, telemetry, flag, latency-path, or authority change; developers gain one tested extension boundary instead of three repeated lists.
+This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: `APPROVED_FOR_IMPLEMENTATION`.** Branch `extract/scalar-field-registry` is based on `new-extraction-pipeline`. Authority effect is `none`: Gemini remains authoritative and the rollback path.
 
-Authority effect: `none`. Gemini remains authoritative. M07R-F one-parse remains deferred.
+## Purpose / Big Picture
+
+Replace repeated ordered lists for the nine existing scalar observers, persistence specs, and extraction-plan IDs with one provider-neutral frozen registry. The observable result must be behavior preservation: the same fields run in the same order, public compatibility surfaces and named dependency injection remain available, and one field failure remains contained without suppressing later fields.
+
+The approved implementation contract is [`.agent/task_packets/scalar_field_registry_refactor.md`](../../.agent/task_packets/scalar_field_registry_refactor.md).
+
+## Approval record
+
+- **Approved by:** user
+- **Approved at:** 2026-08-09
+- **Exact response:** `Approved`
+- **Scope approved:** the packet objective, allowed scope, required behavior, non-goals, verification, and rollback as written
+- **Implementation authorized:** yes; state `APPROVED_FOR_IMPLEMENTATION`
+- **Approval identifier:** none claimed
+- **Separate Plannotator artifact:** none claimed
+- **Authority effect:** none
 
 ## Progress
 
-- [x] (2026-08-09) User/operator approved the exact bounded task packet with response `Approved`.
-- [x] (2026-08-09) Scout verified the nine-field order, repeated orchestration surfaces, compatibility APIs, and no schema/provider requirement.
-- [x] (2026-08-09) Planner recorded this implementation-ready packet and plan.
-- [ ] Implement the neutral typed immutable registry and compatibility projections.
-- [ ] Add focused behavioral-equivalence tests.
-- [ ] Run independent verification, review, documentation, and integration gates.
-
-## Surprises & Discoveries
-
-- Candidate persistence is already generic through `CANDIDATE_PERSISTENCE_SPECS`; the remaining duplication is shadow-service wiring and extraction-plan IDs. The safe boundary imports existing persistence specs rather than moving extractor functions, preserving monkeypatch seams.
-- M07R-F is a different deferred one-parse slice and is explicitly excluded.
-
-## Decision Log
-
-- Decision: use a neutral application registry composed from existing frozen persistence specs and shadow observers.
-  Rationale: this creates one ordered orchestration source without relocating field behavior or creating a mutable plugin system.
-- Decision: retain named `ExtractionService` runner parameters, public persistence wrappers, and `CANDIDATE_PERSISTENCE_SPECS` as compatibility surfaces, with equality tests against registry projections.
-  Rationale: existing tests and callers use these seams.
-- Decision: validate exact order, uniqueness, identity agreement, and non-empty fields deterministically.
-  Rationale: ordering affects telemetry/component rows and must not drift silently.
-
-## Context and Orientation
-
-`core/extraction_service.py` runs Gemini first, then manually invokes nine shadow observers. `core/application/candidate_persistence.py` owns `FieldExtractorSpec`, nine specs, generic persistence, compatibility wrappers, and the ordered compatibility tuple. `core/application/extraction_jobs.py` loops persistence specs and writes value-free caller-owned telemetry. `core/application/extraction_plan_shadow.py` repeats deterministic extractor IDs. The new `core/application/scalar_field_registry.py` becomes the only authoritative ordering source while importing existing specs and observer functions. It must not call providers or persist data.
+- [x] (2026-08-09) User approved the exact packet by replying `Approved`.
+- [x] (2026-08-09) Recorded `APPROVED_FOR_IMPLEMENTATION` and created this living plan on the milestone branch.
+- [ ] Worker implements the bounded registry refactor and focused tests.
+- [ ] Test Engineer independently runs focused and deterministic verification, including Chromium.
+- [ ] Reviewer verifies compatibility, containment, import direction, and authority preservation.
+- [ ] Required Documentation Steward and Integration/Release gates close.
 
 ## Plan of Work
 
-Create the registry and pure validation. Derive immutable projections. Refactor `ExtractionService` to pair existing injected runners to ordered registrations and loop with a separate containment boundary for each entry. Point extraction-job persistence and extraction-plan identity selection at projections. Retain compatibility aliases and wrappers. Add focused tests before broader suites. Update Progress and Validation with exact results.
+1. Add `core/application/scalar_field_registry.py` with frozen typed `ScalarFieldRegistration` entries. Import the existing frozen persistence specs and nine shadow observers. Publish one immutable tuple in exact order: policy number, effective date, expiration date, insured name, carrier name, underwriter name, NAIC number, form number, VIN. Reject duplicate, missing, or reordered definitions without creating an import cycle.
+2. Preserve `FieldExtractorSpec`, all existing spec objects, public persistence wrappers, and `CANDIDATE_PERSISTENCE_SPECS` in `candidate_persistence.py`. Prove the compatibility tuple equals the registry persistence projection.
+3. Preserve all named `ExtractionService` runner injection parameters. Build an instance ordered runner tuple from the registry and injected runners; loop in exact order with independent exception containment and unchanged arguments/shared-process/baseline semantics.
+4. Make the extraction-job persistence loop and extraction-plan deterministic IDs consume the registry or immutable registry projections. Preserve ordering, telemetry, transactions, and per-field containment.
+5. Add focused registry, compatibility, order, injection, failure-containment, disabled-flag, and baseline-preservation tests; run the full deterministic suite and update this plan with exact evidence.
 
-## Validation and Acceptance
+## Non-goals
 
-Run the commands in `.agent/task_packets/scalar_field_registry_refactor.md`. Acceptance requires exact nine-field order, duplicate/mismatch validation, identical named injection behavior and arguments, independent exception containment, compatibility tuple equality, extraction-plan identity equality, disabled/baseline behavior, green focused and full deterministic Chromium suites, and no unresolved blocker/high review finding.
+- No M07R-F, save-time/job one-parse work, executor mode parity, cross-request caching, or parse redesign.
+- No extractor, validator, normalizer, resolver, comparison, evidence, telemetry, persistence, or transaction semantic change.
+- No scalar addition, removal, rename, or reorder; no removal/rename of compatibility specs, wrappers, constants, or named service injection parameters.
+- No mutable registration API, plugin discovery, planner selection, quality gate, OCR, provider/model work, or generalized shadow framework.
+- No schema, migration, ORM, settings, flag/default, authority, canonical-save, or baseline-output change.
+- No M08/M09/M10/M11 implementation and no unrelated refactor.
 
-## Database, Security, Performance, and Authority
+## Architecture and authority invariants
 
-There is no schema, migration, storage, PII, authorization, provider, cache, or external-call change. The loop invokes the same functions sequentially, so expected provider/token/cost and algorithmic work are unchanged. Measure or review call-count/order equivalence. Gemini remains the sole authoritative baseline and all relevant modes keep their current defaults.
+The registry is application-layer orchestration metadata, not a provider or insurance truth authority. It imports the existing frozen persistence specs and existing observers rather than redefining their behavior. Existing public persistence symbols remain the compatibility boundary. Consumers use immutable projections. Gemini executes first and remains the sole authoritative result; new-runtime work remains disabled/shadow-only under unchanged flags. Canonical policy save behavior is untouched.
+
+## Validation
+
+Focused verification:
+
+```text
+pytest tests/test_scalar_field_registry.py tests/test_candidate_persistence.py tests/test_extraction_plan_shadow.py tests/test_policy_number_shadow.py tests/test_effective_date_shadow.py tests/test_expiration_date_shadow.py tests/test_insured_name_shadow.py tests/test_carrier_name_shadow.py tests/test_underwriter_name_shadow.py tests/test_naic_number_shadow.py tests/test_form_number_shadow.py tests/test_vin_shadow.py -v
+```
+
+Deterministic verification, including repository Chromium tests:
+
+```text
+pytest tests/ -v --ignore=tests/test_accuracy.py
+```
+
+Documentation and diff verification:
+
+```text
+pytest tests/test_documentation_contracts.py -v
+git diff --check
+git diff --stat
+git status --short
+```
+
+Record exact outcomes. Live/provider and accuracy checks are skipped because this refactor changes neither providers nor extraction behavior.
+
+## Stop conditions
+
+Stop if implementation requires a cyclic import, public compatibility break, order/call-semantic change, M07R-F work, schema/provider/flag/authority/canonical-save change, material scope expansion, or accommodation of an unrelated production regression.
 
 ## Rollback
 
-Revert the milestone PR. No migration, data repair, flag rollback, or provider change is required. Disabling the existing shadow flags continues to bypass all registry-driven work.
+Revert the scalar-registry implementation PR/commit. There is no schema or data rollback. Existing shadow modes may be set to `disabled` for immediate containment; defaults do not change. Gemini remains authoritative before, during, and after rollback.
+
+## Surprises & Discoveries
+
+None recorded at planning time.
+
+## Decision Log
+
+- **D-SFR-1:** One neutral frozen registry owns ordered scalar orchestration metadata; existing extractors and persistence specs retain behavior ownership.
+- **D-SFR-2:** Exact order is policy number, effective date, expiration date, insured name, carrier name, underwriter name, NAIC number, form number, VIN.
+- **D-SFR-3:** Existing persistence specs/wrappers/constant and named runner injections remain compatibility surfaces and are tested against registry projections.
+- **D-SFR-4:** Each observer and persistence operation retains independent failure containment.
+- **D-SFR-5:** M07R-F and all schema/provider/flag/authority behavior are explicitly excluded.
 
 ## Outcomes & Retrospective
 
-Pending implementation and independent gates.
+Pending implementation, independent verification, and review.
