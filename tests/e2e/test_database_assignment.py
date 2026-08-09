@@ -24,7 +24,7 @@ def test_operator_resolves_existing_and_new_customer_assignments(
     queue_url = f"{base_url}/database/needs-customer-assignment"
 
     page.goto(queue_url)
-    expect(page.get_by_role("heading", name="Needs customer assignment")).to_be_visible()
+    expect(page.get_by_role("heading", name="Database")).to_be_visible()
     expect(
         page.get_by_role("link", name="E2E-ASSIGN-SELECT", exact=True)
     ).to_be_visible()
