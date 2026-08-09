@@ -14,6 +14,7 @@ from sqlalchemy import (
     Table,
     create_engine,
     inspect,
+    text,
 )
 
 
@@ -22,6 +23,10 @@ _M03_PATH = _REPO_ROOT / "alembic/versions/o1p2q3r4s5t6_add_document_core_schema
 _M05_PATH = _REPO_ROOT / "alembic/versions/p2q3r4s5t6u7_add_candidate_evidence_schema.py"
 _M07RC_PATH = (
     _REPO_ROOT / "alembic/versions/r4s5t6u7v8w9_add_candidate_entity_identity.py"
+)
+_M07RD_PATH = (
+    _REPO_ROOT
+    / "alembic/versions/s5t6u7v8w9x0_extracted_fields_selected_candidate_composite_fk.py"
 )
 _CANDIDATE_IDENTITY_COLUMNS = {"entity_type", "entity_key", "ordinal"}
 
@@ -87,6 +92,16 @@ def test_candidate_evidence_migration_is_additive_and_text_free(tmp_path):
         m05.op = ops
         m03.upgrade()
         m05.upgrade()
+
+        connection.execute(
+            text("INSERT INTO documents (id, tenant_id) VALUES (101, 7)")
+        )
+        connection.execute(
+            text(
+                "INSERT INTO extracted_fields "
+                "(id, document_id, field_name) VALUES (101, 101, 'policy.number')"
+            )
+        )
 
         inspector = inspect(connection)
         assert {"extraction_candidates", "extraction_candidate_evidence"} <= set(
@@ -177,6 +192,57 @@ def test_candidate_evidence_migration_is_additive_and_text_free(tmp_path):
         }
         assert "entity_type" not in field_cols_after
         assert "entity_key" not in field_cols_after
+
+        m07rd = _load_migration(
+            _M07RD_PATH, "m07rd_selected_candidate_composite_fk"
+        )
+        m07rd.op = ops
+        m07rd.upgrade()
+        after_selected_fk = inspect(connection)
+        field_cols_selected_fk = {
+            column["name"]: column
+            for column in after_selected_fk.get_columns("extracted_fields")
+        }
+        assert field_cols_selected_fk["tenant_id"]["nullable"] is False
+        assert connection.execute(
+            text("SELECT tenant_id FROM extracted_fields WHERE id = 101")
+        ).scalar_one() == 7
+
+        selected_fks = {
+            tuple(fk["constrained_columns"]): fk
+            for fk in after_selected_fk.get_foreign_keys("extracted_fields")
+        }
+        selected_fk = selected_fks[("tenant_id", "document_id", "selected_candidate_id")]
+        assert selected_fk["name"] == "fk_extracted_fields_selected_candidate"
+        assert selected_fk["referred_table"] == "extraction_candidates"
+        assert selected_fk["referred_columns"] == ["tenant_id", "document_id", "id"]
+        assert selected_fk["options"].get("ondelete") == "RESTRICT"
+        assert "uq_extracted_fields_tenant_id" in {
+            item["name"]
+            for item in after_selected_fk.get_unique_constraints("extracted_fields")
+        }
+        assert "ix_extracted_fields_selected_candidate_id" in {
+            item["name"]
+            for item in after_selected_fk.get_indexes("extracted_fields")
+        }
+        assert connection.execute(
+            text("SELECT selected_candidate_id FROM extracted_fields WHERE id = 101")
+        ).scalar_one() is None
+
+        m07rd.downgrade()
+        after_selected_fk_downgrade = inspect(connection)
+        assert "tenant_id" not in {
+            column["name"]
+            for column in after_selected_fk_downgrade.get_columns("extracted_fields")
+        }
+        downgraded_fks = {
+            tuple(fk["constrained_columns"]): fk
+            for fk in after_selected_fk_downgrade.get_foreign_keys("extracted_fields")
+        }
+        downgraded_fk = downgraded_fks[("selected_candidate_id",)]
+        assert downgraded_fk["name"] == "fk_extracted_fields_selected_candidate"
+        assert downgraded_fk["referred_table"] == "extraction_candidates"
+        assert downgraded_fk["options"].get("ondelete") == "RESTRICT"
 
         m07rc.downgrade()
         after_downgrade = inspect(connection)

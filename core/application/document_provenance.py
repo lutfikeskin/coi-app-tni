@@ -159,6 +159,7 @@ class DocumentProvenanceService:
             normalized_safe = _json_safe_value(value)
             self.session.add(
                 ExtractedField(
+                    tenant_id=document.tenant_id,
                     document_id=document.id,
                     extraction_run_id=int(run_id) if run_id else None,
                     field_name=field_name,
@@ -180,6 +181,7 @@ class DocumentProvenanceService:
         if coverages or raw_coverages:
             self.session.add(
                 ExtractedField(
+                    tenant_id=document.tenant_id,
                     document_id=document.id,
                     extraction_run_id=int(run_id) if run_id else None,
                     field_name="coverages",
