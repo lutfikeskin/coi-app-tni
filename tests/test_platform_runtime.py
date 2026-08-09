@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from cryptography.fernet import Fernet
 
@@ -50,7 +52,7 @@ def test_runtime_settings_parse_env_values():
     assert settings.auto_approved_domains == ("example.com", "agency.test")
     assert settings.audit_retention_days == 14
     assert settings.event_retention_days == 7
-    assert str(settings.coi_holders_path) == ".migration_work/runtime/holders.json"
+    assert settings.coi_holders_path == Path(".migration_work/runtime/holders.json")
 
 
 def test_runtime_settings_falls_back_to_app_event_retention_days():
