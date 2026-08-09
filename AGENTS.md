@@ -353,10 +353,10 @@ Shared contracts:
 ### Separation of duties
 
 * Worker and Reviewer must be separate agent instances; a Worker may not approve its own work.
-* Reviewer begins read-only and must not modify code until findings are accepted as a separate implementation task.
+* Reviewer is strictly read-only and never modifies code or documentation. All accepted findings become a bounded Worker task.
 * Tester independently verifies commands and outcomes.
 * Schema, security, cost/latency, documentation, and merge-readiness are checklist items for Migration Planner and Reviewer—not standing specialist agents.
-* Only a concrete blocker requiring expertise absent from the five roles may justify an exceptional specialist child. It remains read-only unless the user separately approves a bounded writing task.
+* Only a concrete blocker requiring expertise absent from the five roles may justify an exceptional specialist child. It remains strictly read-only; any accepted implementation or documentation change is routed to the Worker.
 * Reviewer must block on unresolved schema, security, or authority gaps.
 
 ### Task packet and handoff
@@ -369,7 +369,7 @@ Handoffs follow [`.agent/agents/contracts/HANDOFF_CONTRACT.md`](.agent/agents/co
 
 Worker runs only the focused checks named by the approved packet. Tester independently runs those focused checks plus exactly one deterministic suite (`pytest tests/ -v --ignore=tests/test_accuracy.py`) in the normal cycle. Reviewer consumes the Tester transcript and may perform cheap read-only inspection or a narrowly missing check, but does not repeat the deterministic suite.
 
-After Tester or Reviewer findings, the parent may send one bounded, accepted fix set back to the same Worker, followed by targeted Tester verification and Reviewer reconsideration. Do not automatically run a second deterministic suite. Any further unresolved finding returns to the user; agents must not loop again.
+After Tester or Reviewer findings, the parent may send one bounded, accepted implementation, test, documentation, or repair set back to the same Worker, followed by targeted read-only Tester verification and Reviewer reconsideration. Do not automatically run a second deterministic suite. Any further unresolved finding returns to the user; agents must not loop again.
 
 ### Milestone state
 

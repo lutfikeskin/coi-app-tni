@@ -24,7 +24,7 @@ Read `AGENTS.md`, `.agent/PLANS.md`, `.agent/agents/README.md`, all five canonic
 
 1. Add a compact Prime Agent mapping to `AGENTS.md` and `.agent/agents/README.md`: the parent coordinates built-in RLM children for the five canonical roles, passes prior artifacts forward, and never creates an extra orchestrator, decision-only agent, or standing specialist.
 2. Align the canonical role files and shared contracts so Explorer supplies a concise evidence bundle that Planner consumes without rescanning; Worker runs only packet-focused checks; Tester independently runs the focused checks plus exactly one deterministic full suite; Reviewer inspects that evidence and does not repeat the full suite.
-3. State that schema, security, cost/latency, documentation, and merge-readiness specialists remain folded into Planner/Reviewer checklists. A specialist may be spawned only for a concrete blocker requiring expertise absent from the five roles, and must remain read-only unless separately approved.
+3. State that schema, security, cost/latency, documentation, and merge-readiness specialists remain folded into Planner/Reviewer checklists. A specialist may be spawned only for a concrete blocker requiring expertise absent from the five roles and must remain strictly read-only; every accepted edit it recommends is routed to the Worker.
 4. Define one remediation cycle: after Tester/Reviewer findings, the parent may return one bounded accepted fix set to the same Worker, then obtain targeted Tester verification and Reviewer reconsideration. Further unresolved findings go to the user rather than looping agents.
 5. Replace milestone-by-milestone closeout/ledger pull-request expectations with periodic or batched status-ledger reconciliation based on verified Git ancestry. Keep implementation evidence in the living ExecPlan and concise handoffs between reconciliations.
 6. Record the approved model routes and fallback reporting: Explorer Luna/medium, Migration Planner Sol/high, Worker Luna/xhigh, Tester Luna/high, Reviewer Terra/high. If a requested model or reasoning level is unavailable, use the parent model and identify the affected role, requested route, actual fallback, and reason in the next handoff/status report.
@@ -66,7 +66,7 @@ Handoffs stay concise: objective/status, material evidence, files or symbols, co
 - Cost/latency: no product provider calls; orchestration reduces repeated scans and tests.
 - Docs/ExecPlan: update only the allowed governance files and living sections.
 - Authority/flags: no extraction or product authority effect and no feature-flag change.
-- Rollback: revert the documentation commit; no runtime or data rollback.
+- Rollback: revert the full orchestration implementation change set in reverse chronological order; no runtime or data rollback. The recorded pre-remediation commits are `329ac74` (governance implementation) and `2536189` (implementation evidence), and the final set also includes the remediation commit identified from branch history rather than a prematurely hardcoded hash.
 - Merge evidence: documentation contract test, `git diff --check`, scoped diff, and clean status after commit.
 
 ## Persistence choice B
@@ -99,4 +99,4 @@ Stop if implementation requires a new agent runtime, a `.pi/settings.json` edit,
 
 ## Rollback
 
-Before merge, restore only the allowed governance files from the branch base. After commit or merge, revert the orchestration documentation commit. If a post-validation project-qualified global refinement was created, remove or supersede that refinement separately. No database, feature-flag, deployment, or product rollback is required.
+Before merge, restore only the allowed governance files from the branch base. After commit or merge, identify every commit in the orchestration implementation change set that follows the planning commit, through branch tip and revert that set in reverse chronological order. The known pre-remediation implementation commits are `329ac74` (`docs: optimize Prime Agent role orchestration`) followed by `2536189` (`docs: record orchestration implementation evidence`); include this remediation commit and any later implementation-evidence commit shown by branch history, so the rollback record cannot become an incomplete hardcoded list. If a post-validation project-qualified global refinement was created, remove or supersede that refinement separately. No database, feature-flag, deployment, or product rollback is required.

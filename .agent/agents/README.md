@@ -31,11 +31,11 @@ If a requested Prime model or reasoning level is unavailable, use the parent mod
 Explorer → Migration Planner → explicit user approval → Worker → Tester → Reviewer
 ```
 
-The Prime parent is the human-facing coordinator and spawns one fresh built-in RLM child per role when separation is required. It passes each concise artifact forward and never creates an extra orchestrator, a decision-only agent, or a standing specialist. Explorer, Planner, Tester, and Reviewer are read-only. One Worker is the sole writer in one assigned worktree.
+The Prime parent is the human-facing coordinator and spawns one fresh built-in RLM child per role when separation is required. It passes each concise artifact forward and never creates an extra orchestrator, a decision-only agent, or a standing specialist. Explorer, Planner, Tester, and Reviewer are strictly read-only and may never receive a writing exception. One Worker is the sole writer in one assigned worktree; all accepted implementation, test, documentation, and repair edits are routed to that Worker.
 
 Explorer returns verified paths, symbols, commands, contradictions, and unknowns as a planning-ready evidence bundle. Planner treats that bundle as authoritative and performs only gap checks, not a repository rescan. Worker runs the packet's focused checks. Tester independently repeats the focused checks and owns exactly one deterministic full suite per normal cycle. Reviewer uses the Tester transcript and does not duplicate the full suite.
 
-Schema, security, cost/latency, documentation, and merge-readiness remain Planner/Reviewer checklist concerns. A specialist is exceptional: only a concrete blocker requiring expertise absent from the five roles justifies one, and it remains read-only unless separately approved.
+Schema, security, cost/latency, documentation, and merge-readiness remain Planner/Reviewer checklist concerns. A specialist is exceptional: only a concrete blocker requiring expertise absent from the five roles justifies one, and it remains strictly read-only. Any accepted edits it recommends are routed to the Worker.
 
 After findings, the parent may return one bounded accepted fix set to the same Worker, followed by targeted Tester verification and Reviewer reconsideration. Further unresolved findings return to the user; there is no second remediation loop or automatic second full suite.
 

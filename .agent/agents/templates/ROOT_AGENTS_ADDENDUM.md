@@ -38,9 +38,9 @@ Shared contracts:
 Rules:
 
 - The parent forwards concise artifacts between fresh role children; it does not create an orchestrator or decision-only agent.
-- Explorer, Planner, Tester, and Reviewer are read-only. One Worker is the sole writer in one worktree, and Worker and Reviewer must be separate instances.
+- Explorer, Planner, Tester, and Reviewer are strictly read-only and never receive writing exceptions. One Worker is the sole writer in one worktree, all accepted repository edits are routed to that Worker, and Worker and Reviewer must be separate instances.
 - Explorer supplies verified planning evidence; Planner gap-checks it instead of rescanning.
-- Schema, security, cost/latency, docs, and merge-readiness concerns are Planner/Reviewer checklist items, not standing specialists. A specialist is exceptional and read-only unless separately approved.
+- Schema, security, cost/latency, docs, and merge-readiness concerns are Planner/Reviewer checklist items, not standing specialists. A specialist is exceptional and strictly read-only; any accepted edits it recommends are routed to the Worker.
 - Worker runs packet-focused checks. Tester owns one deterministic suite. Reviewer uses its transcript and never duplicates that suite.
 - Permit one bounded remediation cycle only; further unresolved findings return to the user.
 - Reconcile the status ledger periodically or in batches from verified Git ancestry, not through per-milestone closeout pull requests.

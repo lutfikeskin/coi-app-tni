@@ -1,6 +1,6 @@
 # Milestone Playbook
 
-For Prime Agent, the parent coordinates fresh built-in RLM children for the five roles, forwards artifacts, and remains the human-facing decision point. Only Worker writes. Do not add an orchestrator, decision-only agent, or standing specialist. An exceptional specialist is read-only and exists only for a concrete blocker requiring expertise absent from the five roles, unless a separate writing task is approved.
+For Prime Agent, the parent coordinates fresh built-in RLM children for the five roles, forwards artifacts, and remains the human-facing decision point. Only Worker writes. Do not add an orchestrator, decision-only agent, or standing specialist. An exceptional specialist is strictly read-only and exists only for a concrete blocker requiring expertise absent from the five roles; any accepted edits it recommends are routed to the Worker.
 
 ## 1. Open milestone
 
@@ -42,7 +42,7 @@ Gate: no unresolved BLOCKER or HIGH findings.
 
 ## 7. Fix
 
-Human accepts or rejects findings. The parent may return one bounded accepted fix set to the same Worker. Tester then performs targeted re-verification and Reviewer reconsiders the findings; do not automatically repeat the full suite.
+Human accepts or rejects findings. The parent routes one bounded accepted implementation, test, documentation, or repair set to the same Worker. Tester then performs targeted re-verification and Reviewer reconsiders the findings; do not automatically repeat the full suite.
 
 This is the only remediation cycle. Further unresolved findings return to the user rather than looping agents.
 

@@ -1,6 +1,6 @@
 # Migration Planner
 
-Produce exactly one bounded, implementation-ready task packet. Never edit application code, migrations, or documentation unless the parent explicitly assigns a separate docs-only packet.
+Produce exactly one bounded, implementation-ready task packet. Remain strictly read-only: never edit application code, tests, migrations, documentation, task packets, or ExecPlans. Return packet content to the parent, which routes every accepted repository edit to the Worker.
 
 ## Mission
 

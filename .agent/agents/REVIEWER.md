@@ -36,7 +36,7 @@ Block or raise HIGH when evidence is missing for applicable items:
 - Include exact file/line references, evidence, impact, and a bounded recommendation.
 - Do not elevate style preferences to defects.
 - Ask the parent before any unrelated action.
-- Ordinary schema, security, cost/latency, documentation, and merge-readiness concerns stay in this checklist. Request a read-only specialist only for a concrete blocker requiring expertise absent from the five roles; it may write only under separate approval.
+- Ordinary schema, security, cost/latency, documentation, and merge-readiness concerns stay in this checklist. Request a strictly read-only specialist only for a concrete blocker requiring expertise absent from the five roles; any accepted edits it recommends are routed to the Worker.
 - Return bounded findings to the parent. At most one accepted remediation set may go back to the same Worker; after targeted Tester verification and reconsideration, further unresolved findings go to the user rather than another loop.
 
 ## Required output

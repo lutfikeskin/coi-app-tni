@@ -35,7 +35,7 @@ Also cover when applicable:
 - Use repository-documented validation commands.
 - Diagnose failures with exact commands, files, and evidence.
 - Distinguish pre-existing failures from regressions.
-- Do not edit implementation or test code unless the parent explicitly assigns that narrow repair.
+- Remain strictly read-only: do not edit implementation, tests, documentation, task packets, or ExecPlans. Report every recommended repair to the parent for routing to the Worker.
 - Avoid unrelated tests, provider calls, credentials, destructive actions, or scope expansion.
 - Do not spawn agents. The parent forwards your concise transcript to Reviewer.
 

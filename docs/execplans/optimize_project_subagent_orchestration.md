@@ -13,7 +13,8 @@ This work makes the repository's existing Explorer, Migration Planner, Worker, T
 - [x] (2026-08-09 06:56Z) Create the approved task packet and this living ExecPlan; add this plan to the active-plan index once.
 - [x] (2026-08-09 07:04Z) Implement the packet's bounded canonical governance edits, preserving `.pi/settings.json` and all product files.
 - [x] (2026-08-09 07:04Z) Run focused documentation validation and inspect the complete scoped diff: `16 passed`; `git diff --check` clean; only allowed governance paths changed.
-- [x] (2026-08-09 07:04Z) Update this plan and packet with evidence and the Worker fallback disclosure. Repository commit follows this living-plan update; only then is project-qualified global `/refine` eligible.
+- [x] (2026-08-09 07:04Z) Update this plan and packet with evidence and the Worker fallback disclosure; the evidence update landed in `2536189` after implementation commit `329ac74`.
+- [x] (2026-08-09 remediation) Complete the sole approved remediation cycle: remove every non-Worker writing exception, route accepted implementation/test/docs/repair edits to Worker, and correct rollback coverage for the full implementation change set. Focused documentation validation passed (`16 passed, 1 warning in 0.11s`); `git diff --check` passed; the scoped diff contains only packet-allowed governance files; `.pi/settings.json` remains unchanged.
 
 ## Surprises & Discoveries
 
@@ -25,6 +26,8 @@ This work makes the repository's existing Explorer, Migration Planner, Worker, T
   Evidence: `AGENTS.md` and `.agent/agents/REVIEWER.md` define the five-role sequence and checklist coverage.
 - Observation: The approved Worker route was unavailable in Prime model discovery during implementation.
   Evidence: Worker requested Luna/xhigh and actually ran on the parent model Sol; the fallback is disclosed in this plan and the packet handoff as required.
+- Observation: Reviewer found writing exceptions that contradicted the nominal single-Worker contract and rollback prose that named only one of multiple implementation commits.
+  Evidence: pre-remediation `AGENTS.md`, `MIGRATION_PLANNER.md`, `TESTER.md`, and specialist prose allowed later writing; branch history contains implementation `329ac74` and evidence `2536189`. The remediation removes those exceptions and defines reverse-order rollback over the complete history-derived implementation set.
 
 ## Decision Log
 
@@ -57,7 +60,7 @@ This work makes the repository's existing Explorer, Migration Planner, Worker, T
 
 The approved lean five-role Prime Agent contract is implemented across the canonical governance files. It now makes native RLM coordination, exact model routes and fallback reporting, one-writer isolation, artifact forwarding, validation ownership, one remediation cycle, exceptional read-only specialists, batched ancestry reconciliation, and concise handoffs explicit. Worker fallback was Luna/xhigh → Sol because the requested route was unavailable to Prime model discovery.
 
-Focused validation passed with `16 passed` and one unrelated third-party deprecation warning. `git diff --check` passed, the diff stayed inside the packet allowlist, and `.pi/settings.json` remained untouched. No product behavior, runtime configuration, tests, migrations, authority, flags, schema, provider calls, security boundaries, or data changed. Rollback is a revert of the governance commit. Persistence choice B permits a later project-qualified global refinement only after this repository validation; no global refinement was performed by this Worker.
+Initial focused validation passed with `16 passed` and one unrelated third-party deprecation warning. Remediation validation separately passed with `16 passed, 1 warning in 0.11s`; `git diff --check` passed, the diff stayed inside the packet allowlist, and `.pi/settings.json` remained untouched. No product behavior, runtime configuration, tests, migrations, authority, flags, schema, provider calls, security boundaries, or data changed. Rollback reverts the full orchestration implementation change set in reverse chronological order, including governance, evidence, and remediation commits discovered from branch history. Persistence choice B permits a later project-qualified global refinement only after this repository validation; no global refinement was performed by this Worker.
 
 ## Context and Orientation
 
@@ -98,11 +101,11 @@ Run `pytest tests/test_documentation_contracts.py -v` and expect all documentati
 
 ## Idempotence and Recovery
 
-The edits are documentation-only and safe to repeat. If a prose edit conflicts with repository evidence, stop and record the conflict here rather than expanding scope. Before merge, restore allowed files from the branch base. After commit or merge, revert the orchestration documentation commit. No product, data, schema, flag, or deployment rollback exists. If a post-validation global refinement is later found incorrect, remove or supersede it separately; reverting Git does not automatically remove continual-harness state.
+The edits are documentation-only and safe to repeat. If a prose edit conflicts with repository evidence, stop and record the conflict here rather than expanding scope. Before merge, restore allowed files from the branch base. After commit or merge, identify the full orchestration implementation change set that follows the planning commit, through branch tip and revert every commit in reverse chronological order. No product, data, schema, flag, or deployment rollback exists. If a post-validation global refinement is later found incorrect, remove or supersede it separately; reverting Git does not automatically remove continual-harness state.
 
 ## Artifacts and Notes
 
-The approved implementation packet is `.agent/task_packets/optimize_project_subagent_orchestration.md`. The current planning baseline is commit `c80f3acd56aaee463c3635adea47806e297b9eb5`. Planning validation on 2026-08-09 observed `16 passed` from `pytest tests/test_documentation_contracts.py -v`; `git diff --check` passed. Implementation validation at 2026-08-09 07:04Z separately observed `16 passed, 1 warning in 0.11s`; `git diff --check` produced no output; scoped names were limited to the packet allowlist; and `.pi/settings.json` had no diff. Worker routing fell back from requested Luna/xhigh to actual Sol because Luna/xhigh was unavailable to Prime model discovery. The bounded governance implementation commit is `329ac74` (`docs: optimize Prime Agent role orchestration`).
+The approved implementation packet is `.agent/task_packets/optimize_project_subagent_orchestration.md`. The current planning baseline is commit `c80f3acd56aaee463c3635adea47806e297b9eb5`. Planning validation on 2026-08-09 observed `16 passed` from `pytest tests/test_documentation_contracts.py -v`; `git diff --check` passed. Implementation validation at 2026-08-09 07:04Z separately observed `16 passed, 1 warning in 0.11s`; `git diff --check` produced no output; scoped names were limited to the packet allowlist; and `.pi/settings.json` had no diff. Worker routing fell back from requested Luna/xhigh to actual Sol because Luna/xhigh was unavailable to Prime model discovery. The known pre-remediation implementation change set is `329ac74` (`docs: optimize Prime Agent role orchestration`) followed by `2536189` (`docs: record orchestration implementation evidence`). The remediation commit is part of the same change set and is identified from branch history after creation, avoiding a self-referential or incomplete hardcoded future hash.
 
 ## Interfaces and Dependencies
 
@@ -111,3 +114,5 @@ No application interface, Python API, database schema, feature flag, provider, d
 Revision note (2026-08-09): Initial approved planning version created to capture the complete Prime Agent orchestration recommendation, exact allowlist, validation, rollback, model fallback, and post-validation persistence choice B before implementation.
 
 Revision note (2026-08-09 07:04Z): Worker implementation completed in `329ac74` with focused validation and explicit Luna/xhigh-to-Sol fallback disclosure; no product or runtime files changed.
+
+Revision note (2026-08-09 remediation): The sole approved remediation cycle makes Explorer, Planner, Tester, Reviewer, and exceptional specialists strictly read-only, routes every accepted repository edit to Worker, and corrects rollback to cover the complete implementation change set in reverse chronological order. Worker again used approved fallback Sol because requested Luna/xhigh was unavailable.
