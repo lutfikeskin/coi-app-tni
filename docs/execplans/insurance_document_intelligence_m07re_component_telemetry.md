@@ -29,7 +29,7 @@ The observable proof is the focused persistence suite: successful shadow saves r
 - [x] (2026-08-09) Confirmed M07R-D integration to `new-extraction-pipeline` through GitHub PR #24 at integration commit `c9db5d1`.
 - [x] (2026-08-09) Completed recovery validation: focused checks 115 passed; the full deterministic suite passed 1471 with 14 skipped, including 42 Chromium tests; no live/provider checks were run.
 - [x] (2026-08-09) Received independent gates: Reviewer **READY**, Security **APPROVE**, and Performance **APPROVE**. The SQLite probe measured base 91.78 ms versus M07R-E 93.48 ms (+1.70 ms / +1.85%); PostgreSQL measurement is deferred to M01/M08.
-- [x] (2026-08-09) M07R-E is implemented and independently verified, pending PR/merge. M07R-F remains deferred.
+- [x] (2026-08-09) M07R-E reached **MERGED_TO_NEW_EXTRACTION_PIPELINE** through GitHub PR #25 at integration commit `c5f1fc5`. M07R-F remains deferred; no authority change occurred.
 
 ## Surprises & Discoveries
 
@@ -71,7 +71,7 @@ The observable proof is the focused persistence suite: successful shadow saves r
 
 ## Outcomes & Retrospective
 
-The original six-commit M07R-E implementation remains intact and shadow-only. Remediation commit `75ba363` adds durable `AppEvent` linkage, deterministic timing-boundary assertions, and semantically completed component timestamps; the following documentation/control commit tracks the exact approved packet and approval record and updates this evidence. Recovery validation is green: focused checks 115 passed, and the full deterministic suite passed 1471 with 14 skipped, including 42 Chromium tests. Independent gates concluded Reviewer **READY**, Security **APPROVE**, and Performance **APPROVE**. The SQLite probe measured base 91.78 ms versus M07R-E 93.48 ms (+1.70 ms / +1.85%); PostgreSQL measurement is deferred to M01/M08. No live/provider checks were run. M07R-E is implemented and independently verified but remains pending PR/merge; M07R-F remains deferred. No authority promotion is included.
+The original six-commit M07R-E implementation remains intact and shadow-only. Remediation commit `75ba363` adds durable `AppEvent` linkage, deterministic timing-boundary assertions, and semantically completed component timestamps; the following documentation/control commit tracks the exact approved packet and approval record and updates this evidence. Recovery validation is green: focused checks 115 passed, and the full deterministic suite passed 1471 with 14 skipped, including 42 Chromium tests. Independent gates concluded Reviewer **READY**, Security **APPROVE**, and Performance **APPROVE**. The SQLite probe measured base 91.78 ms versus M07R-E 93.48 ms (+1.70 ms / +1.85%); PostgreSQL measurement is deferred to M01/M08. No live/provider checks were run. M07R-E is **MERGED_TO_NEW_EXTRACTION_PIPELINE** through GitHub PR #25 at integration commit `c5f1fc5`; M07R-F remains deferred. No authority promotion is included.
 
 ## Context and Orientation
 
@@ -120,7 +120,7 @@ Skipped and failed outcomes must retain `component_run_id is None`. With either 
 
 ## Idempotence and Recovery
 
-The change is additive at the application-contract and telemetry layers. Re-running tests is safe because their temporary databases are isolated. If the branch must be rolled back before integration, revert the remediation commits and the six original M07R-E commits (`2b079c0`, `df5a0ca`, `efb3ed1`, `bf05678`, `e21f45f`, and `4936f70`) in reverse order, or revert the complete `new-extraction-pipeline..HEAD` range after recording the exact final tip. There is no schema downgrade and no flag rollback. Gemini remains the baseline and shadow persistence can be disabled immediately through the existing modes. Do not merge the branch, change authority, or start M07R-F as part of rollback or recovery.
+The change is additive at the application-contract and telemetry layers. Re-running tests is safe because their temporary databases are isolated. After integration, rollback is by reverting GitHub PR #25 from `new-extraction-pipeline`; shadow persistence can also be stopped immediately by setting `DOCUMENT_CORE_PERSISTENCE_MODE` and `CANDIDATE_PERSISTENCE_MODE` to `disabled`. There is no schema downgrade. Gemini remains the baseline. Do not change authority or start M07R-F as part of rollback or recovery.
 
 ## Artifacts and Notes
 
@@ -151,4 +151,4 @@ The final persistence outcome contracts include:
 2026-08-08: Created the M07R-E living plan with the approved telemetry/timing scope, implementation evidence, and explicit M07R-F/parse-path/schema non-goals.
 2026-08-08: Recorded focused, schema/head, documentation-contract, and non-browser deterministic validation plus commits `2b079c0` and `df5a0ca`.
 2026-08-08: Corrected the processor timer to begin at `_append_document_core_rows` entry, re-ran the required checks successfully, and recorded final implementation commit `e21f45f`.
-2026-08-09: Remediated Reviewer findings REV-M07RE-001 through REV-M07RE-004: durable caller-owned AppEvents, deterministic timer-boundary tests, completion timestamp semantics, and accurate task-control/rollback evidence. Recovery validation passed: focused 115 passed; full deterministic 1471 passed / 14 skipped, including 42 Chromium tests. Reviewer: **READY**. Security: **APPROVE**. Performance: **APPROVE**, with SQLite probe base 91.78 ms versus M07R-E 93.48 ms (+1.70 ms / +1.85%); PostgreSQL measurement deferred to M01/M08. No live/provider checks were run. M07R-E is implemented and independently verified, pending PR/merge; M07R-F remains deferred.
+2026-08-09: Remediated Reviewer findings REV-M07RE-001 through REV-M07RE-004: durable caller-owned AppEvents, deterministic timer-boundary tests, completion timestamp semantics, and accurate task-control/rollback evidence. Recovery validation passed: focused 115 passed; full deterministic 1471 passed / 14 skipped, including 42 Chromium tests. Reviewer: **READY**. Security: **APPROVE**. Performance: **APPROVE**, with SQLite probe base 91.78 ms versus M07R-E 93.48 ms (+1.70 ms / +1.85%); PostgreSQL measurement deferred to M01/M08. No live/provider checks were run. M07R-E reached **MERGED_TO_NEW_EXTRACTION_PIPELINE** through GitHub PR #25 at integration commit `c5f1fc5`; M07R-F remains deferred and no authority change occurred.
