@@ -1,6 +1,6 @@
 # Insurance Document Intelligence — Scalar Field Registry Refactor
 
-This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: `REVIEWING`.** Branch `extract/scalar-field-registry` is based on `new-extraction-pipeline`. Authority effect is `none`: Gemini remains authoritative and the rollback path.
+This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: `INTEGRATION_READY`.** Branch `extract/scalar-field-registry` is based on `new-extraction-pipeline`. Authority effect is `none`: Gemini remains authoritative and the rollback path.
 
 ## Purpose / Big Picture
 
@@ -28,7 +28,7 @@ The approved implementation contract is [`.agent/task_packets/scalar_field_regis
 - [x] (2026-08-09) Test Engineer independently verified the focused suite and the full deterministic suite, including Chromium E2E coverage.
 - [x] (2026-08-09) Reviewer returned `READY` with compatibility, containment, import direction, and authority preservation verified.
 - [x] (2026-08-09) Performance and Cost Analyst returned `APPROVE`.
-- [ ] Documentation Steward remediation is pending independent re-review; Integration/Release remains pending.
+- [x] (2026-08-09) Documentation Steward returned `READY` after remediation; Integration and Release Manager returned `READY`.
 
 ## Plan of Work
 
@@ -80,7 +80,7 @@ Independent gate evidence (2026-08-09):
 - Full deterministic suite, including Chromium: **1481 passed, 14 skipped**; the Chromium E2E subset contributed **42 passed**.
 - Reviewer gate: **READY**.
 - Performance and Cost Analyst gate: **APPROVE**.
-- Documentation Steward gate: remediation pending independent re-review.
+- Documentation Steward gate: **READY** after remediation.
 - Documentation contracts: **16 passed**.
 - Live/provider and accuracy checks were not run because this refactor changes neither providers nor extraction behavior.
 - Gmail- and PostgreSQL-dependent checks were skipped because their external dependencies were unavailable; these skips do not change shadow-only authority.
@@ -109,4 +109,4 @@ Revert the scalar-registry implementation PR/commit. There is no schema or data 
 
 ## Outcomes & Retrospective
 
-Implementation and independent verification confirm that one frozen typed registry now owns ordered scalar field metadata and immutable persistence/extractor/default-observer projections. `ExtractionService` retains all named injections and compatibility attributes, but executes an instance-specific registry-ordered runner tuple with per-field containment. Extraction jobs and extraction-plan shadow consume registry projections without schema, provider, flag, authority, canonical-save, or persistence-semantic changes. Focused and full deterministic/Chromium verification pass; Reviewer and Performance gates are satisfied. Documentation remediation is pending independent re-review, so the plan remains `REVIEWING`. M07R-F remains deferred.
+Implementation and independent verification confirm that one frozen typed registry now owns ordered scalar field metadata and immutable persistence/extractor/default-observer projections. `ExtractionService` retains all named injections and compatibility attributes, but executes an instance-specific registry-ordered runner tuple with per-field containment. Extraction jobs and extraction-plan shadow consume registry projections without schema, provider, flag, authority, canonical-save, or persistence-semantic changes. Focused and full deterministic/Chromium verification pass; Reviewer, Performance, Documentation, and Integration gates are satisfied. The plan is `INTEGRATION_READY`; it is not merged until Git ancestry proves the PR merge. M07R-F remains deferred.

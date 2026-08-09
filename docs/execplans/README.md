@@ -19,7 +19,7 @@ Frozen historical snapshot: 2026-08-09 at c7de828. Parenthetical merge labels ar
 
 | Plan | Purpose |
 |---|---|
-| [`insurance_document_intelligence_scalar_field_registry_refactor.md`](insurance_document_intelligence_scalar_field_registry_refactor.md) | **REVIEWING** behavior-preserving typed registry for nine scalar shadow/persistence/plan entries; M07R-F remains deferred. |
+| [`insurance_document_intelligence_scalar_field_registry_refactor.md`](insurance_document_intelligence_scalar_field_registry_refactor.md) | **INTEGRATION_READY** behavior-preserving typed registry for nine scalar shadow/persistence/plan entries; M07R-F remains deferred. |
 | [`insurance_document_intelligence_m03_document_core_schema.md`](insurance_document_intelligence_m03_document_core_schema.md) | Add tenant-safe document-core metadata tables without runtime wiring. |
 | [`insurance_document_intelligence_m04_document_core_shadow.md`](insurance_document_intelligence_m04_document_core_shadow.md) | Observe a disabled-by-default, post-baseline document-core representation without changing baseline authority. |
 | [`insurance_document_intelligence_m05_candidate_evidence_schema.md`](insurance_document_intelligence_m05_candidate_evidence_schema.md) | Add candidate/evidence tables and nullable resolved-field metadata without runtime wiring. |
