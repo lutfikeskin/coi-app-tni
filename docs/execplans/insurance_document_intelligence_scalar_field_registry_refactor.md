@@ -23,7 +23,8 @@ The approved implementation contract is [`.agent/task_packets/scalar_field_regis
 
 - [x] (2026-08-09) User approved the exact packet by replying `Approved`.
 - [x] (2026-08-09) Recorded `APPROVED_FOR_IMPLEMENTATION` and created this living plan on the milestone branch.
-- [ ] Worker implements the bounded registry refactor and focused tests.
+- [x] (2026-08-09) Worker implemented the bounded registry refactor and focused tests.
+- [x] (2026-08-09) Recovery Worker inspected the inherited diff and re-ran the exact packet-focused suite with the required project interpreter.
 - [ ] Test Engineer independently runs focused and deterministic verification, including Chromium.
 - [ ] Reviewer verifies compatibility, containment, import direction, and authority preservation.
 - [ ] Required Documentation Steward and Integration/Release gates close.
@@ -72,7 +73,12 @@ git diff --stat
 git status --short
 ```
 
-Record exact outcomes. Live/provider and accuracy checks are skipped because this refactor changes neither providers nor extraction behavior.
+Worker validation evidence (2026-08-09):
+
+- Recovery Worker exact project interpreter focused packet suite: **378 passed**, 2110 pre-existing deprecation warnings, in 7.29s.
+- Recovery Worker exact project interpreter documentation contracts: **16 passed**, 1 pre-existing warning, in 0.12s.
+- An initial deterministic-suite attempt used the ambient Python rather than the required project interpreter and stopped during collection with three environment-only errors: missing `playwright` for `tests/e2e` and missing `celery` for `tests/test_job_dispatch.py` / `tests/test_job_maintenance.py`. This was not a product failure. Independent Test Engineer deterministic/Chromium verification remains required with the exact project interpreter.
+- Live/provider and accuracy checks were skipped because this refactor changes neither providers nor extraction behavior.
 
 ## Stop conditions
 
@@ -84,7 +90,8 @@ Revert the scalar-registry implementation PR/commit. There is no schema or data 
 
 ## Surprises & Discoveries
 
-None recorded at planning time.
+- The ambient `pytest` executable did not use the repository dependency environment and lacked Playwright and Celery. Re-running bounded verification with `C:\Users\Lutfy\projects\coi-app-tni\.venv\Scripts\python.exe` resolved the harness mismatch.
+- The compatibility persistence tuple cannot import the registry without creating the prohibited cycle because the registry intentionally imports the existing spec identities. It remains defined in `candidate_persistence.py`, while runtime consumers use the registry projection and contract tests prove identity and exact-order equality.
 
 ## Decision Log
 
@@ -93,7 +100,8 @@ None recorded at planning time.
 - **D-SFR-3:** Existing persistence specs/wrappers/constant and named runner injections remain compatibility surfaces and are tested against registry projections.
 - **D-SFR-4:** Each observer and persistence operation retains independent failure containment.
 - **D-SFR-5:** M07R-F and all schema/provider/flag/authority behavior are explicitly excluded.
+- **D-SFR-6:** Preserve the extraction-job monkeypatch seam by importing the registry persistence projection under the existing local `CANDIDATE_PERSISTENCE_SPECS` name.
 
 ## Outcomes & Retrospective
 
-Pending implementation, independent verification, and review.
+Recovery implementation verification confirms that one frozen typed registry now owns ordered scalar field metadata and immutable persistence/extractor/default-observer projections. `ExtractionService` retains all named injections and compatibility attributes, but executes an instance-specific registry-ordered runner tuple with per-field containment. Extraction jobs and extraction-plan shadow consume registry projections without schema, provider, flag, authority, canonical-save, or persistence-semantic changes. The required focused suite passes with the project interpreter; independent deterministic/Chromium verification and review remain pending.

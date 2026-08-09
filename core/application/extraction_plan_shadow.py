@@ -6,34 +6,16 @@ import time
 from dataclasses import dataclass
 from typing import Callable, Literal
 
+from core.application.scalar_field_registry import SCALAR_FIELD_EXTRACTOR_IDS
 from core.document_intelligence_contracts import ExtractionPlan, ProcessingBudget
 from core.telemetry import log_event
-from modules.extraction.carrier_name_candidates import CARRIER_NAME_EXTRACTOR_NAME
-from modules.extraction.effective_date_candidates import EFFECTIVE_DATE_EXTRACTOR_NAME
-from modules.extraction.expiration_date_candidates import EXPIRATION_DATE_EXTRACTOR_NAME
-from modules.extraction.form_number_candidates import FORM_NUMBER_EXTRACTOR_NAME
-from modules.extraction.insured_name_candidates import INSURED_NAME_EXTRACTOR_NAME
-from modules.extraction.naic_number_candidates import NAIC_NUMBER_EXTRACTOR_NAME
-from modules.extraction.policy_number_candidates import POLICY_NUMBER_EXTRACTOR_NAME
-from modules.extraction.underwriter_name_candidates import UNDERWRITER_NAME_EXTRACTOR_NAME
-from modules.extraction.vin_candidates import VIN_EXTRACTOR_NAME
 
 
 EXTRACTION_PLAN_SHADOW_FAILED = "extraction_plan_shadow_failed"
 _ShadowStatus = Literal["success", "failure"]
 
-# Stable order matches ExtractionService field-shadow invocation order.
-REGISTERED_DETERMINISTIC_EXTRACTOR_IDS: tuple[str, ...] = (
-    POLICY_NUMBER_EXTRACTOR_NAME,
-    EFFECTIVE_DATE_EXTRACTOR_NAME,
-    EXPIRATION_DATE_EXTRACTOR_NAME,
-    INSURED_NAME_EXTRACTOR_NAME,
-    CARRIER_NAME_EXTRACTOR_NAME,
-    UNDERWRITER_NAME_EXTRACTOR_NAME,
-    NAIC_NUMBER_EXTRACTOR_NAME,
-    FORM_NUMBER_EXTRACTOR_NAME,
-    VIN_EXTRACTOR_NAME,
-)
+# Public compatibility surface; ordered truth is the scalar registry projection.
+REGISTERED_DETERMINISTIC_EXTRACTOR_IDS: tuple[str, ...] = SCALAR_FIELD_EXTRACTOR_IDS
 
 
 @dataclass(frozen=True)
