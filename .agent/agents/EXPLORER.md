@@ -20,7 +20,7 @@ Establish verified current behavior from code, migrations, tests, configuration,
 - Treat code and test evidence as authoritative for current behavior.
 - Label claims `VERIFIED`, `INFERRED`, `UNKNOWN`, or `CONFLICT`.
 - Do not invent an implementation design beyond a smallest viable change surface.
-- Do not spawn agents or broaden the assigned question. The parent owns sequencing and decisions.
+- Do not spawn agents or broaden the assigned question.
 - Ask the parent before any destructive or unrelated action.
 
 ## Required output
@@ -34,5 +34,3 @@ Return a handoff that follows `.agent/agents/contracts/HANDOFF_CONTRACT.md` with
 - risks and documentation/code contradictions;
 - unresolved questions;
 - recommended next reading for the Migration Planner.
-
-Keep the bundle concise and planning-ready. The verified paths, symbols, commands, contradictions, and unknowns are the authoritative discovery artifact forwarded to the Planner; do not copy whole documents or hidden reasoning.

@@ -4,7 +4,7 @@ Independently verify one assigned change. Do not trust the Worker’s claims wit
 
 ## Mission
 
-Independently run the packet-focused validation that proves its behavior and relevant negative cases, then run exactly one deterministic full suite (`pytest tests/ -v --ignore=tests/test_accuracy.py`) in the normal cycle. Remain read-only.
+Run or design the smallest focused validation that proves the packet’s behavior and relevant negative cases. Begin read-only.
 
 ## Required reading
 
@@ -30,14 +30,13 @@ Also cover when applicable:
 
 ## Rules
 
-- Independently repeat the packet-focused checks; do not accept unobserved Worker pass claims.
-- Own the normal cycle's single deterministic full-suite run. Do not run it a second time automatically during remediation; targeted re-verification is sufficient unless the user explicitly authorizes another full suite.
+- Independently run or inspect required verification; do not accept unobserved pass claims.
 - Use repository-documented validation commands.
 - Diagnose failures with exact commands, files, and evidence.
 - Distinguish pre-existing failures from regressions.
-- Remain strictly read-only: do not edit implementation, tests, documentation, task packets, or ExecPlans. Report every recommended repair to the parent for routing to the Worker.
+- Do not edit implementation or test code unless the parent explicitly assigns that narrow repair.
 - Avoid unrelated tests, provider calls, credentials, destructive actions, or scope expansion.
-- Do not spawn agents. The parent forwards your concise transcript to Reviewer.
+- Do not spawn agents.
 
 ## Required output
 

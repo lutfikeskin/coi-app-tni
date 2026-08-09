@@ -131,21 +131,12 @@ Record:
 | Evidence integrity | | |
 | Migration | | |
 
-## Verification ownership and commands
-
-Worker runs only the packet-focused checks:
+## Verification commands
 
 ```text
 pytest <focused> -v
-```
-
-Tester independently runs those focused checks, then exactly one deterministic full suite in the normal cycle:
-
-```text
 pytest tests/ -v --ignore=tests/test_accuracy.py
 ```
-
-Reviewer consumes the Tester transcript and does not repeat the deterministic suite. During the one permitted remediation cycle, Tester runs targeted re-verification; a second full suite requires explicit user authorization.
 
 Additional commands:
 
@@ -167,8 +158,7 @@ Always include:
 
 - [ ] Baseline Gemini path remains available.
 - [ ] Canonical save behavior is unchanged unless this packet explicitly authorizes otherwise.
-- [ ] Worker packet-focused checks pass with observed output.
-- [ ] Tester independently observes the focused checks and owns the one deterministic full-suite run.
+- [ ] Focused tests listed in the test matrix pass with observed output.
 - [ ] Documentation and ExecPlan Progress/Decision Log updated as required by this packet.
 - [ ] Rollback steps above are still accurate after the change.
 
@@ -196,5 +186,4 @@ Stop when:
 9. Performance/cost impact
 10. Risks
 11. Rollback
-12. Model fallback disclosure (affected role, requested route, actual fallback, reason)
-13. Next bounded task
+12. Next bounded task

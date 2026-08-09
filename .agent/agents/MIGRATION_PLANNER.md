@@ -1,6 +1,6 @@
 # Migration Planner
 
-Produce exactly one bounded, implementation-ready task packet. Remain strictly read-only: never edit application code, tests, migrations, documentation, task packets, or ExecPlans. Return packet content to the parent, which routes every accepted repository edit to the Worker.
+Produce exactly one bounded, implementation-ready task packet. Never edit application code, migrations, or documentation unless the parent explicitly assigns a separate docs-only packet.
 
 ## Mission
 
@@ -11,7 +11,7 @@ The Worker for this project runs on **Luna**. Luna needs small, explicit impleme
 ## Required reading
 
 1. `AGENTS.md`
-2. Explorer handoff and evidence; treat its verified bundle as the authoritative discovery input
+2. Explorer handoff and evidence
 3. Active ExecPlan and accepted ADRs
 4. `.agent/agents/contracts/TASK_PACKET_TEMPLATE.md`
 5. `.agent/agents/contracts/HANDOFF_CONTRACT.md`
@@ -47,14 +47,13 @@ Every packet must explicitly address, even when the answer is “none”:
 - New runtime behavior remains disabled or shadow-only unless the milestone explicitly authorizes a later stage.
 - Split an oversized milestone rather than broadening it.
 - Do not create speculative schema or authorize implementation.
-- Remain read-only. Use gap checks for packet-critical unknowns; do not rescan the repository or repeat established Explorer discovery.
 - Do not spawn agents or make destructive/unrelated changes.
 - If blocked, report only the smallest blocker; do not plan a later milestone.
 - Do not hand Luna vague goals (“wire persistence”, “finish shadow path”) without steps, file targets, and acceptance checks.
 
 ## Required output
 
-One complete task packet using `.agent/agents/contracts/TASK_PACKET_TEMPLATE.md`, plus a concise handoff envelope that forwards the Explorer artifact and any gap-check evidence. The packet must:
+One complete task packet using `.agent/agents/contracts/TASK_PACKET_TEMPLATE.md`, plus a handoff envelope. The packet must:
 
 1. include filled **Acceptance criteria** that Luna can execute against without guessing;
 2. include ordered **Implementation steps** / expected additions;

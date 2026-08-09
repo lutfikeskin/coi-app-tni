@@ -58,6 +58,5 @@ Frozen historical snapshot: 2026-08-09 at c7de828. Parenthetical merge labels ar
 | [`postgres_htmx_local_beta.md`](postgres_htmx_local_beta.md) | Bootstrap PostgreSQL safely, convert one authoritative legacy backup, and run the HTMX application as a local beta. |
 | [`insurance_document_intelligence_m02_provider_neutral_contracts.md`](insurance_document_intelligence_m02_provider_neutral_contracts.md) | M02 provider-neutral contracts and an unused Gemini baseline adapter. |
 | [`insurance_document_intelligence_nep_cleanup_and_replan.md`](insurance_document_intelligence_nep_cleanup_and_replan.md) | NEP Phase-1 / M02 leftover cleanup — **COMPLETE** (Packets 1–4 + alignment closeout). See [`../architecture/nep_architecture_alignment.md`](../architecture/nep_architecture_alignment.md). |
-| [`optimize_project_subagent_orchestration.md`](optimize_project_subagent_orchestration.md) | Optimize the five-role workflow for Prime Agent with one writer, evidence-forward handoffs, one full-suite owner, and bounded remediation. |
 
 Current NEP merge status is routed to the [status ledger](../architecture/nep_status_ledger.md). Current architecture and policy remain in the root guides and authoritative documentation. Target schema design: [`../database/README.md`](../database/README.md).
