@@ -1,6 +1,6 @@
 # Insurance Document Intelligence — Scalar Field Registry Refactor
 
-This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: `APPROVED_FOR_IMPLEMENTATION`.** Branch `extract/scalar-field-registry` is based on `new-extraction-pipeline`. Authority effect is `none`: Gemini remains authoritative and the rollback path.
+This living ExecPlan follows [`.agent/PLANS.md`](../../.agent/PLANS.md). **State: `REVIEWING`.** Branch `extract/scalar-field-registry` is based on `new-extraction-pipeline`. Authority effect is `none`: Gemini remains authoritative and the rollback path.
 
 ## Purpose / Big Picture
 
@@ -25,9 +25,10 @@ The approved implementation contract is [`.agent/task_packets/scalar_field_regis
 - [x] (2026-08-09) Recorded `APPROVED_FOR_IMPLEMENTATION` and created this living plan on the milestone branch.
 - [x] (2026-08-09) Worker implemented the bounded registry refactor and focused tests.
 - [x] (2026-08-09) Recovery Worker inspected the inherited diff and re-ran the exact packet-focused suite with the required project interpreter.
-- [ ] Test Engineer independently runs focused and deterministic verification, including Chromium.
-- [ ] Reviewer verifies compatibility, containment, import direction, and authority preservation.
-- [ ] Required Documentation Steward and Integration/Release gates close.
+- [x] (2026-08-09) Test Engineer independently verified the focused suite and the full deterministic suite, including Chromium E2E coverage.
+- [x] (2026-08-09) Reviewer returned `READY` with compatibility, containment, import direction, and authority preservation verified.
+- [x] (2026-08-09) Performance and Cost Analyst returned `APPROVE`.
+- [ ] Documentation Steward remediation is pending independent re-review; Integration/Release remains pending.
 
 ## Plan of Work
 
@@ -73,12 +74,16 @@ git diff --stat
 git status --short
 ```
 
-Worker validation evidence (2026-08-09):
+Independent gate evidence (2026-08-09):
 
-- Recovery Worker exact project interpreter focused packet suite: **378 passed**, 2110 pre-existing deprecation warnings, in 7.29s.
-- Recovery Worker exact project interpreter documentation contracts: **16 passed**, 1 pre-existing warning, in 0.12s.
-- An initial deterministic-suite attempt used the ambient Python rather than the required project interpreter and stopped during collection with three environment-only errors: missing `playwright` for `tests/e2e` and missing `celery` for `tests/test_job_dispatch.py` / `tests/test_job_maintenance.py`. This was not a product failure. Independent Test Engineer deterministic/Chromium verification remains required with the exact project interpreter.
-- Live/provider and accuracy checks were skipped because this refactor changes neither providers nor extraction behavior.
+- Focused packet suite: **378 passed**.
+- Full deterministic suite, including Chromium: **1481 passed, 14 skipped**; the Chromium E2E subset contributed **42 passed**.
+- Reviewer gate: **READY**.
+- Performance and Cost Analyst gate: **APPROVE**.
+- Documentation Steward gate: remediation pending independent re-review.
+- Documentation contracts: **16 passed**.
+- Live/provider and accuracy checks were not run because this refactor changes neither providers nor extraction behavior.
+- Gmail- and PostgreSQL-dependent checks were skipped because their external dependencies were unavailable; these skips do not change shadow-only authority.
 
 ## Stop conditions
 
@@ -104,4 +109,4 @@ Revert the scalar-registry implementation PR/commit. There is no schema or data 
 
 ## Outcomes & Retrospective
 
-Recovery implementation verification confirms that one frozen typed registry now owns ordered scalar field metadata and immutable persistence/extractor/default-observer projections. `ExtractionService` retains all named injections and compatibility attributes, but executes an instance-specific registry-ordered runner tuple with per-field containment. Extraction jobs and extraction-plan shadow consume registry projections without schema, provider, flag, authority, canonical-save, or persistence-semantic changes. The required focused suite passes with the project interpreter; independent deterministic/Chromium verification and review remain pending.
+Implementation and independent verification confirm that one frozen typed registry now owns ordered scalar field metadata and immutable persistence/extractor/default-observer projections. `ExtractionService` retains all named injections and compatibility attributes, but executes an instance-specific registry-ordered runner tuple with per-field containment. Extraction jobs and extraction-plan shadow consume registry projections without schema, provider, flag, authority, canonical-save, or persistence-semantic changes. Focused and full deterministic/Chromium verification pass; Reviewer and Performance gates are satisfied. Documentation remediation is pending independent re-review, so the plan remains `REVIEWING`. M07R-F remains deferred.
