@@ -46,6 +46,7 @@ from core.application.policy_number_shadow import (
     PolicyNumberShadowOutcome,
     observe_policy_number_shadow,
 )
+from core.application.scalar_field_registry import SCALAR_FIELD_REGISTRY
 from core.application.shared_document_representation import make_shared_process
 from modules.extraction.pipeline import process_pdf
 
@@ -104,6 +105,21 @@ class ExtractionService:
         self._naic_number_shadow_runner = naic_number_shadow_runner
         self._form_number_shadow_runner = form_number_shadow_runner
         self._vin_shadow_runner = vin_shadow_runner
+        injected_scalar_runners = {
+            "policy.policy_number": policy_number_shadow_runner,
+            "policy.effective_date": effective_date_shadow_runner,
+            "policy.expiration_date": expiration_date_shadow_runner,
+            "policy.insured_name": insured_name_shadow_runner,
+            "policy.carrier_name": carrier_name_shadow_runner,
+            "policy.underwriter_name": underwriter_name_shadow_runner,
+            "policy.naic_number": naic_number_shadow_runner,
+            "endorsement.endorsement_form_number": form_number_shadow_runner,
+            "vehicles[].vin": vin_shadow_runner,
+        }
+        self._scalar_shadow_runners = tuple(
+            injected_scalar_runners[registration.field_path]
+            for registration in SCALAR_FIELD_REGISTRY
+        )
         self._extraction_plan_shadow_runner = extraction_plan_shadow_runner
 
     def process_pdf(
@@ -153,96 +169,17 @@ class ExtractionService:
 
         if run_candidate_generation:
             compare = self.shadow_field_comparison_mode == "shadow"
-            try:
-                self._policy_number_shadow_runner(
-                    file_bytes,
-                    baseline_result[0],
-                    compare=compare,
-                    process=shared_process,
-                )
-            except Exception:
-                # Contained identically to the document-core shadow boundary above.
-                pass
-            try:
-                self._effective_date_shadow_runner(
-                    file_bytes,
-                    baseline_result[0],
-                    compare=compare,
-                    process=shared_process,
-                )
-            except Exception:
-                # Independent containment: one field shadow must not suppress the others.
-                pass
-            try:
-                self._expiration_date_shadow_runner(
-                    file_bytes,
-                    baseline_result[0],
-                    compare=compare,
-                    process=shared_process,
-                )
-            except Exception:
-                # Independent containment: one field shadow must not suppress the others.
-                pass
-            try:
-                self._insured_name_shadow_runner(
-                    file_bytes,
-                    baseline_result[0],
-                    compare=compare,
-                    process=shared_process,
-                )
-            except Exception:
-                # Independent containment: one field shadow must not suppress the others.
-                pass
-            try:
-                self._carrier_name_shadow_runner(
-                    file_bytes,
-                    baseline_result[0],
-                    compare=compare,
-                    process=shared_process,
-                )
-            except Exception:
-                # Independent containment: one field shadow must not suppress the others.
-                pass
-            try:
-                self._underwriter_name_shadow_runner(
-                    file_bytes,
-                    baseline_result[0],
-                    compare=compare,
-                    process=shared_process,
-                )
-            except Exception:
-                # Independent containment: one field shadow must not suppress the others.
-                pass
-            try:
-                self._naic_number_shadow_runner(
-                    file_bytes,
-                    baseline_result[0],
-                    compare=compare,
-                    process=shared_process,
-                )
-            except Exception:
-                # Independent containment: one field shadow must not suppress the others.
-                pass
-            try:
-                self._form_number_shadow_runner(
-                    file_bytes,
-                    baseline_result[0],
-                    compare=compare,
-                    process=shared_process,
-                )
-            except Exception:
-                # Independent containment: one field shadow must not suppress the others.
-                pass
-            try:
-                self._vin_shadow_runner(
-                    file_bytes,
-                    baseline_result[0],
-                    compare=compare,
-                    process=shared_process,
-                )
-            except Exception:
-                # Independent containment: one field shadow must not suppress the others.
-                pass
+            for runner in self._scalar_shadow_runners:
+                try:
+                    runner(
+                        file_bytes,
+                        baseline_result[0],
+                        compare=compare,
+                        process=shared_process,
+                    )
+                except Exception:
+                    # Independent containment: one field must not suppress later fields.
+                    pass
         return baseline_result
 
 

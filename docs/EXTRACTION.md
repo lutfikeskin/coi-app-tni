@@ -39,6 +39,8 @@ The local PyMuPDF processor is deliberately bounded before it retains a represen
 
 ## Field candidate shadow skeletons (M06a / M07a / M07c / M07e / M07g / M07i / M07k / M07m / M07o)
 
+The internal frozen scalar-field registry is the application-layer source of ordered orchestration metadata for the nine existing observers, persistence specs, and extraction-plan IDs. It binds existing behaviors rather than defining extraction or persistence semantics; public compatibility surfaces and named runner injection remain unchanged.
+
 `CANDIDATE_GENERATION_MODE` and `SHADOW_FIELD_COMPARISON_MODE` each default to `disabled` and accept only `disabled` or `shadow`. They are configured from the process environment or approved Streamlit secrets (never browser session state).
 
 When `CANDIDATE_GENERATION_MODE=shadow` and the Gemini baseline returns a no-error tuple, `ExtractionService` runs nine independently contained in-memory observations (each in its own try/except; any one failing never suppresses the others or the baseline tuple):

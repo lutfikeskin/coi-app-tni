@@ -48,10 +48,12 @@ from core.application.extraction_review import (
     raise_collection_validation_error,
 )
 from core.application.candidate_persistence import (
-    CANDIDATE_PERSISTENCE_SPECS,
     CandidatePersistenceOutcome,
     FieldExtractorSpec,
     persist_field_candidates,
+)
+from core.application.scalar_field_registry import (
+    SCALAR_FIELD_PERSISTENCE_SPECS as CANDIDATE_PERSISTENCE_SPECS,
 )
 from core.application.document_core_persistence import (
     DocumentCorePersistenceOutcome,
