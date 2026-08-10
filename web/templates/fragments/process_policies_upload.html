@@ -1,7 +1,7 @@
 <section id="process-policies-upload" class="process-upload" aria-labelledby="process-upload-heading">
   <div class="section-heading">
     <div>
-      <p class="page-kicker">Step 1</p>
+      <p class="page-kicker">Start here</p>
       <h2 id="process-upload-heading">Upload policy documents</h2>
     </div>
     <span class="process-upload-limit">Up to {{ runs.upload.max_files }} PDFs · {{ runs.upload.max_bytes_label }} each</span>
@@ -45,23 +45,35 @@
         <ul data-upload-list></ul>
       </div>
     </div>
-    <label class="process-policy-type">
-      Policy type
-      <select name="requested_policy_type" aria-describedby="process-policy-type-help">
-        {% for option in runs.upload.policy_type_options %}
-        <option value="{{ option.value }}" {% if option.selected %}selected{% endif %}>{{ option.label }}</option>
-        {% endfor %}
-      </select>
-      <small id="process-policy-type-help">Choose the policy family that best matches these documents.</small>
-    </label>
-    <div class="process-upload-options">
-      <p class="process-field-label">Extraction options</p>
-      <label>
-        <input type="checkbox" name="force_refresh" value="1">
-        Re-extract even when an identical document was processed before
-      </label>
+    <details class="process-advanced">
+      <summary>Advanced options</summary>
+      <div class="process-advanced-body">
+        <label class="process-policy-type">
+          Policy type
+          <select name="requested_policy_type" aria-describedby="process-policy-type-help">
+            {% for option in runs.upload.policy_type_options %}
+            <option value="{{ option.value }}" {% if option.selected %}selected{% endif %}>{{ option.label }}</option>
+            {% endfor %}
+          </select>
+          <small id="process-policy-type-help">Choose the policy family that best matches these documents.</small>
+        </label>
+        <label class="process-force-refresh">
+          <input type="checkbox" name="force_refresh" value="1">
+          Re-extract even when an identical document was processed before
+        </label>
+      </div>
+    </details>
+    <div class="process-upload-actions">
+      <button type="submit" class="primary-button process-primary-action">Start Extraction</button>
+      <div id="upload-progress" class="upload-progress" hidden role="status" aria-live="polite" aria-busy="true">
+        <div class="upload-progress-track">
+          <div class="upload-progress-bar" aria-hidden="true"><span data-upload-progress-fill></span></div>
+          <span class="upload-progress-pct" data-upload-progress-pct>0%</span>
+        </div>
+        <p class="upload-progress-text" data-upload-progress-text>Preparing…</p>
+        <p class="upload-progress-sub" data-upload-progress-sub></p>
+      </div>
     </div>
-    <button type="submit" class="primary-button process-primary-action">Start Extraction</button>
   </form>
   {% endif %}
 </section>

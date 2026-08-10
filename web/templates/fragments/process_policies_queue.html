@@ -1,12 +1,13 @@
 <section id="process-policies-queue" class="process-queue" aria-live="polite">
   <div class="section-heading process-queue-heading">
     <div>
-      <p class="page-kicker">Step 2</p>
+      <p class="page-kicker">Live queue</p>
       <h2>Extraction queue</h2>
+      <p class="section-lede">Updates automatically. Decisions appear here when extraction finishes.</p>
     </div>
     {% if queue.waiting_count %}
-    <span class="status-badge status-queued" role="status">{{ queue.waiting_count }} waiting for a worker</span>
-    {% elif queue.active_rows %}<span>{{ queue.active_rows|length }} active</span>{% endif %}
+    <span class="status-badge status-queued" role="status">{{ queue.waiting_count }} waiting</span>
+    {% elif queue.active_rows %}<span class="process-queue-count">{{ queue.active_rows|length }} active</span>{% endif %}
   </div>
 
   {% include "fragments/process_policies_queue_inflight.html" %}

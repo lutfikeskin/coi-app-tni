@@ -53,13 +53,15 @@ FIELD_LABELS: dict[str, str] = {
     "account_type": "Account Type",
     "document_type": "Document Type",
     "status": "Status",
-    "liability_limit": "Auto Liability Limit",
-    "general_liability_limit": "General Liability Limit",
-    "cargo_limit": "Cargo Limit",
-    "cargo_deductible": "Cargo Deductible",
+    "liability_limit": "Coverage — Auto Liability Limit",
+    "general_liability_limit": "Coverage — General Liability Limit",
+    "cargo_limit": "Coverage — Cargo Limit",
+    "cargo_deductible": "Coverage — Cargo Deductible",
+    "comp_deductible": "Coverage — Comprehensive Deductible",
+    "coll_deductible": "Coverage — Collision Deductible",
     "vehicles": "Vehicles",
     "drivers": "Drivers",
-    "coverages": "Coverages",
+    "coverages": "Coverage",
     "additional_interests": "Additional Interests",
     "extraction_extras": "Extraction Extras",
     "field_confidences": "Field Confidences",
@@ -210,7 +212,11 @@ def _format_collection_item(field: str, item: Any) -> str:
         return ", ".join(_scalar_text(part) for part in item if _scalar_text(part) != "—") or "—"
     if isinstance(item, dict):
         if field == "vehicles":
-            return format_vehicle_label(item)
+            label = format_vehicle_label(item)
+            vin = item.get("vin")
+            if vin and str(vin) not in label:
+                label = f"{label} VIN:{vin}"
+            return label
         if field == "drivers":
             return _format_driver_sig(
                 (item.get("full_name"), item.get("license_number"), item.get("is_excluded"))
@@ -239,6 +245,9 @@ def _format_vehicle_sig(sig: tuple | list) -> str:
             "body": body or None,
         }
     )
+    # Include full VIN for traceability so history remains searchable without Raw JSON
+    if vin and vin not in label:
+        label = f"{label} VIN:{vin}"
     extras: list[str] = []
     if gvw:
         extras.append(f"GVW {gvw}")
@@ -303,26 +312,37 @@ def _format_coverage_record(cov: dict[str, Any]) -> str:
     label = cov.get("type") or cov.get("display_name")
     if not label and cov.get("coverage_code"):
         reg = COVERAGE_REGISTRY.get(str(cov["coverage_code"])) or {}
-        label = reg.get("display_name")
-    family = cov.get("family")
-    if label and label != code:
-        parts = [str(label), f"({code})"]
-    else:
-        parts = [str(code)]
-        if family and family != code:
-            parts.append(f"({family})")
-    line = " ".join(parts)
-    limit = format_coverage_limit(cov)
-    if limit and limit != "N/A":
-        line = f"{line} — {limit}"
+        label = reg.get("display_name") or reg.get("label") or code
+    # Humanize: Title Case and clean slashes
+    raw_label = str(label or code)
+    # Turn "comprehensive / otc" -> "Comprehensive" and keep code as badge
+    human_label = raw_label.split("/")[0].strip().title()
+    if not human_label:
+        human_label = str(code).upper()
+    vin = cov.get("vehicle_vin")
+    vin_line = ""
+    if vin:
+        vin_text = str(vin).strip()
+        short = vin_text[-6:].upper() if len(vin_text) >= 6 else vin_text.upper()
+        vin_line = f"Vehicle …{short}"
+    # Build deductible / limit lines human readable
+    lines: list[str] = [f"{human_label} ({str(code).upper()})"] if str(code).lower() not in human_label.lower() else [human_label]
+    if vin_line:
+        lines.append(vin_line)
     deductible = format_deductible(cov.get("deductible")) if cov.get("deductible") else ""
     if deductible:
-        line = f"{line}, ded {deductible}"
-    vin = cov.get("vehicle_vin")
-    if vin:
-        vin_text = str(vin)
-        line = f"{line} [{vin_text[-6:]}]" if len(vin_text) >= 6 else f"{line} [{vin_text}]"
-    return line
+        lines.append(f"Deductible {deductible}")
+    limit = format_coverage_limit(cov)
+    if limit and limit != "N/A":
+        # Avoid duplicating deductible already shown
+        if deductible and deductible in limit:
+            pass
+        else:
+            lines.append(limit)
+    descriptor = cov.get("limit_descriptor") or cov.get("descriptor")
+    if descriptor and str(descriptor).strip():
+        lines.append(str(descriptor).strip())
+    return "\n".join(lines)
 
 
 def _format_simple_dict(value: dict[str, Any]) -> str:

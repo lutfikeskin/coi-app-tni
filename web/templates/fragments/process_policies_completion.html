@@ -42,9 +42,24 @@
         I reviewed the differences and confirm updating the existing policy.
       </label>
       {% endif %}
-      <button type="submit" class="primary-button">Save to the Database</button>
+      <button type="submit" class="primary-button">Save</button>
+    </form>
+    <form method="post" action="{{ job.save_action }}" class="completion-save-form">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="idempotency_key" value="{{ job.save_idempotency_key }}">
+      <input type="hidden" name="create_documents" value="1">
+      {% if job.has_existing_policy %}<input type="hidden" name="duplicate_action" value="update_existing">{% endif %}
+      {% if job.requires_update_confirmation %}
+      <label class="update-confirmation">
+        <input type="checkbox" name="confirm_existing_update" value="1" required>
+        I reviewed the differences and confirm updating the existing policy.
+      </label>
+      {% endif %}
+      <button type="submit" class="secondary-button">Save and create documents</button>
     </form>
     {% endif %}
-    <a class="secondary-button" href="{{ job.review_href }}">Review before Saving</a>
+    {% if job.review_href %}
+    <a class="{% if job.can_save_extracted %}secondary-button{% else %}primary-button{% endif %}" href="{{ job.review_href }}">Review and save</a>
+    {% endif %}
   </div>
 </div>

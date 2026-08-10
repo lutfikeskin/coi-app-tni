@@ -1160,6 +1160,16 @@ def present_policy_history(
                     show_in_minimal=not hide_in_minimal(change.field),
                 )
             )
+        # Deduplicate: deductible scalars are derived from the coverages collection.
+        # When both appear they describe the same business change (e.g. Coverage ded $1000→$500
+        # plus Coverage — Comprehensive Deductible $1000→$500). Keep the richer Coverage delta
+        # with VIN context and suppress the scalar.
+        if any(c.field == "coverages" for c in item.changes):
+            scalar_labels = {
+                history_field_label(f)
+                for f in ("comp_deductible", "coll_deductible", "cargo_deductible", "reefer_deductible")
+            }
+            rendered_changes = [rc for rc in rendered_changes if rc.field not in scalar_labels]
         changes = tuple(rendered_changes)
         has_minimal_changes = any(change.show_in_minimal for change in changes)
         rendered_entries.append(

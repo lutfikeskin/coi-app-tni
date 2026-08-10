@@ -1956,8 +1956,8 @@ def test_interest_collection_editor_updates_interests_without_clearing_other_dat
         )
 
     assert detail.status_code == 200
-    assert 'id="policy-interests"' not in detail.text
-    assert "Additional interests" not in detail.text
+    assert 'id="policy-interests"' in detail.text
+    assert "Additional interests" in detail.text
     assert editor.status_code == 200
     assert 'name="interests.0.name"' in editor.text
     assert response.status_code == 200
@@ -2164,11 +2164,9 @@ def test_policy_history_is_paginated_safe_and_htmx_addressable(monkeypatch, tmp_
     assert 'class="history-timeline-item is-selected"' in history_page.text
     assert 'id="policy-history-detail"' in history_page.text
     assert "hx-target=\"#policy-history-detail\"" in history_page.text
-    assert "Minimal" in history_page.text
-    assert "Raw JSON" in history_page.text
-    assert 'name="history-view"' in history_page.text
     assert "history-value-minimal" in history_page.text
-    assert "history-value-raw" in history_page.text
+    assert "history-cell" in history_page.text
+    assert "history-value-raw" not in history_page.text
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in history_page.text
     assert "<script>alert(1)</script>" not in history_page.text
     assert "…" in history_page.text
@@ -2243,11 +2241,12 @@ def test_policy_history_formats_collections_and_hides_extraction_extras(monkeypa
     assert history.status_code == 200
     assert "Vehicles" in history.text
     assert "VIN:064741" in history.text
+    assert "w1y4edhy2mt064741" in history.text
     assert "GVW 290011000040824536" in history.text
     assert "history-change-raw-only" in history.text
     assert "Extraction Extras" in history.text
-    assert "w1y4edhy2mt064741" in history.text
-    assert "missing premium or vehicle count" in history.text
+    # Raw audit reason is no longer rendered — minimal shows metadata count
+    assert "1 metadata fields" in history.text
 
 
 def test_coi_interest_history_title_and_diff_only_rows(monkeypatch, tmp_path):

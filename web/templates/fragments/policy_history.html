@@ -2,17 +2,7 @@
   <div class="section-heading">
     <div><p class="page-kicker">Change record</p><h2 id="policy-history-heading">Policy history</h2></div>
     <div class="history-heading-meta">
-      <div class="history-view-toggle" role="group" aria-label="History value format">
-        <label class="history-view-option">
-          <input type="radio" name="history-view" value="minimal" data-history-view-control checked>
-          Minimal
-        </label>
-        <label class="history-view-option">
-          <input type="radio" name="history-view" value="raw" data-history-view-control>
-          Raw JSON
-        </label>
-      </div>
-      <span>{{ history.total_items }}</span>
+      <span>{{ history.total_items }} changes</span>
     </div>
   </div>
   {% if history.entries %}

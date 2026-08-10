@@ -1,29 +1,32 @@
 {% if list_notice %}<p class="form-notice notice-success" role="status">{{ list_notice }}</p>{% endif %}
 
-<form class="policy-filters" method="get" action="/database/policies"
+<form class="policy-filters db-toolbar" method="get" action="/database/policies"
       hx-get="/database/policies" hx-target="#policy-results" hx-swap="outerHTML" hx-push-url="true"
       hx-trigger="submit, input changed delay:350ms from:#policy-query, change from:select"
       hx-indicator="#policy-loading" hx-disabled-elt="button[type='submit']">
-  <div class="search-field">
-    <label for="policy-query">Search policies</label>
-    <input id="policy-query" name="query" type="search" value="{{ results.query }}"
-           placeholder="Policy #, insured, VIN, or Additional Interest" autocomplete="off">
+  <div class="db-search-field">
+    <label class="visually-hidden" for="policy-query">Search policies</label>
+    <div class="db-search-input-wrap">
+      <span class="db-search-icon" aria-hidden="true">⌕</span>
+      <input id="policy-query" name="query" type="search" value="{{ results.query }}"
+             placeholder="Search policy #, insured, VIN or interest…" autocomplete="off">
+    </div>
   </div>
-  <div>
-    <label for="policy-status">Status</label>
-    <select id="policy-status" name="status">
+  <div class="db-filter-group">
+    <label for="policy-status" class="visually-hidden">Status</label>
+    <select id="policy-status" name="status" aria-label="Filter by status">
       {% for value, label in status_options %}<option value="{{ value }}" {% if value == results.status %}selected{% endif %}>{{ label }}</option>{% endfor %}
     </select>
-  </div>
-  <div>
-    <label for="policy-sort">Sort</label>
-    <select id="policy-sort" name="sort">
+    <label for="policy-sort" class="visually-hidden">Sort</label>
+    <select id="policy-sort" name="sort" aria-label="Sort order">
       {% for value, label in sort_options %}<option value="{{ value }}" {% if value == results.sort %}selected{% endif %}>{{ label }}</option>{% endfor %}
     </select>
   </div>
   {% if results.cols_param %}<input type="hidden" name="cols" value="{{ results.cols_param }}">{% endif %}
-  <button type="submit">Search</button>
-  <a class="clear-filters" href="/database/policies">Clear</a>
+  <div class="db-toolbar-actions">
+    <button type="submit">Search</button>
+    <a class="clear-filters" href="/database/policies">Clear</a>
+  </div>
   <span id="policy-loading" class="htmx-indicator" role="status">Refreshing policies…</span>
 </form>
 

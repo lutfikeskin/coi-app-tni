@@ -282,7 +282,15 @@ def test_endorsement_review_save_creates_parent_linked_transaction(monkeypatch, 
             follow_redirects=False,
         )
         assert upload.status_code == 303
-        job_path = upload.headers["location"]
+        _loc_e = upload.headers["location"]
+        if _loc_e.startswith("/policies/process?uploaded="):
+            _qe = client.get("/policies/process")
+            import re as _re_e
+            _mme = _re_e.search(r'/policies/process/jobs/([a-f0-9\-]+)', _qe.text)
+            assert _mme, "expected job href"
+            job_path = f"/policies/process/jobs/{_mme.group(1)}"
+        else:
+            job_path = _loc_e
 
         review = client.get(f"{job_path}/review")
         assert review.status_code == 200
@@ -300,7 +308,7 @@ def test_endorsement_review_save_creates_parent_linked_transaction(monkeypatch, 
             follow_redirects=False,
         )
         assert saved.status_code == 303
-        assert saved.headers["location"] == f"{job_path}/review?saved=1"
+        assert saved.headers["location"] == "/policies/process?saved=1"
 
     with UnitOfWork(engine) as uow:
         parent = uow.session.query(Policy).filter_by(id=parent_id).one()
@@ -425,16 +433,26 @@ def test_upload_and_job_status_with_inline_executor(monkeypatch, tmp_path):
         )
         assert response.status_code == 303
         location = response.headers["location"]
-        assert location.startswith("/policies/process/jobs/")
+        # Stay on Process Policies — queue shows 3 options when ready
+        assert location.startswith("/policies/process?uploaded=")
+        # Discover job via queued process page
+        queued = client.get("/policies/process")
+        assert queued.status_code == 200
+        import re as _re
+        m = _re.search(r'/policies/process/jobs/([a-f0-9\-]+)', queued.text)
+        assert m, "expected job href in queue"
+        location = f"/policies/process/jobs/{m.group(1)}"
         status = client.get(location, follow_redirects=False)
         assert status.status_code == 200
         assert "Extraction complete" in status.text
-        assert "Save to the Database" in status.text
-        assert "Review before Saving" in status.text
+        # New 3-option labels
+        assert ">Save</button>" in status.text
+        assert "Save and create documents" in status.text
+        assert "Review and save" in status.text
         review_location = f"{location}/review"
         review = client.get(review_location)
         assert review.status_code == 200
-        assert "Save to the Database" in review.text
+        assert "Save" in review.text
         assert "Ada Lovelace" in review.text
         assert "Example Mutual" in review.text
         assert "SECRET_MODEL_TEXT" not in review.text
@@ -541,10 +559,19 @@ def test_save_and_skip_review_actions(monkeypatch, tmp_path):
             follow_redirects=False,
         )
         assert upload.status_code == 303
-        job_path = upload.headers["location"]
+        loc = upload.headers["location"]
+        # Updated flow stays on queue; discover job href from queue page
+        if loc.startswith("/policies/process?uploaded="):
+            q = client.get("/policies/process")
+            import re as _re2
+            mm = _re2.search(r'/policies/process/jobs/([a-f0-9\-]+)', q.text)
+            assert mm, "expected job href in queue after single upload"
+            job_path = f"/policies/process/jobs/{mm.group(1)}"
+        else:
+            job_path = loc
         review = client.get(f"{job_path}/review")
         assert review.status_code == 200
-        assert "Save to the Database" in review.text
+        assert ">Save</button>" in review.text or "Save" in review.text
         assert 'data-dirty-leave' in review.text
         assert 'name="insured_name"' in review.text
         save_csrf, save_idem = _csrf_and_idempotency(review.text)
@@ -598,7 +625,15 @@ def test_save_and_skip_review_actions(monkeypatch, tmp_path):
             headers={"X-CSRF-Token": session.csrf_token},
             follow_redirects=False,
         )
-        job2 = upload2.headers["location"]
+        _loc_j2 = upload2.headers["location"]
+        if _loc_j2.startswith("/policies/process?uploaded="):
+            _qj2 = client.get("/policies/process")
+            import re as _re_j2
+            _mmj2 = _re_j2.search(r'/policies/process/jobs/([a-f0-9\-]+)', _qj2.text)
+            assert _mmj2, "expected job2 href"
+            job2 = f"/policies/process/jobs/{_mmj2.group(1)}"
+        else:
+            job2 = _loc_j2
         review2 = client.get(f"{job2}/review")
         # Prefer skip form's idempotency key (second form)
         skip_keys = re.findall(r'name="idempotency_key" value="([^"]+)"', review2.text)
@@ -661,7 +696,15 @@ def test_non_extractable_cannot_save(monkeypatch, tmp_path):
             headers={"X-CSRF-Token": session.csrf_token},
             follow_redirects=False,
         )
-        job_path = upload.headers["location"]
+        _loc = upload.headers["location"]
+        if _loc.startswith("/policies/process?uploaded="):
+            _q = client.get("/policies/process")
+            import re as _re_q
+            _mm = _re_q.search(r'/policies/process/jobs/([a-f0-9\-]+)', _q.text)
+            assert _mm, "expected job href in queue"
+            job_path = f"/policies/process/jobs/{_mm.group(1)}"
+        else:
+            job_path = _loc
         review = client.get(f"{job_path}/review")
         assert 'primary-button">Confirm &amp; Save' not in review.text
         assert "Discard" in review.text
@@ -842,7 +885,15 @@ def test_save_with_edited_scalars_persists_overrides(monkeypatch, tmp_path):
             headers={"X-CSRF-Token": session.csrf_token},
             follow_redirects=False,
         )
-        job_path = upload.headers["location"]
+        _loc = upload.headers["location"]
+        if _loc.startswith("/policies/process?uploaded="):
+            _q = client.get("/policies/process")
+            import re as _re_q
+            _mm = _re_q.search(r'/policies/process/jobs/([a-f0-9\-]+)', _q.text)
+            assert _mm, "expected job href in queue"
+            job_path = f"/policies/process/jobs/{_mm.group(1)}"
+        else:
+            job_path = _loc
         review = client.get(f"{job_path}/review")
         assert 'data-dirty-leave' in review.text
         assert 'name="insured_name"' in review.text
@@ -959,7 +1010,15 @@ def test_review_shows_inventory_editors_and_saves_vehicle(monkeypatch, tmp_path)
             headers={"X-CSRF-Token": session.csrf_token},
             follow_redirects=False,
         )
-        job_path = upload.headers["location"]
+        _loc = upload.headers["location"]
+        if _loc.startswith("/policies/process?uploaded="):
+            _q = client.get("/policies/process")
+            import re as _re_q
+            _mm = _re_q.search(r'/policies/process/jobs/([a-f0-9\-]+)', _q.text)
+            assert _mm, "expected job href in queue"
+            job_path = f"/policies/process/jobs/{_mm.group(1)}"
+        else:
+            job_path = _loc
         review = client.get(f"{job_path}/review")
         assert 'name="vehicles_present"' in review.text
         assert 'name="drivers_present"' in review.text
@@ -1070,7 +1129,15 @@ def test_review_draft_refresh_survival_and_csrf(monkeypatch, tmp_path):
             headers={"X-CSRF-Token": session.csrf_token},
             follow_redirects=False,
         )
-        job_path = upload.headers["location"]
+        _loc = upload.headers["location"]
+        if _loc.startswith("/policies/process?uploaded="):
+            _q = client.get("/policies/process")
+            import re as _re_q
+            _mm = _re_q.search(r'/policies/process/jobs/([a-f0-9\-]+)', _q.text)
+            assert _mm, "expected job href in queue"
+            job_path = f"/policies/process/jobs/{_mm.group(1)}"
+        else:
+            job_path = _loc
         review = client.get(f"{job_path}/review")
         assert review.status_code == 200
         assert 'data-review-draft-autosave' in review.text
@@ -1694,7 +1761,15 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
             follow_redirects=False,
         )
         assert upload.status_code == 303
-        job_path = upload.headers["location"]
+        _loc2 = upload.headers["location"]
+        if _loc2.startswith("/policies/process?uploaded="):
+            _q2 = client.get("/policies/process")
+            import re as _re_q2
+            _mm2 = _re_q2.search(r'/policies/process/jobs/([a-f0-9\-]+)', _q2.text)
+            assert _mm2, "expected job href in queue"
+            job_path = f"/policies/process/jobs/{_mm2.group(1)}"
+        else:
+            job_path = _loc2
         completion = client.get(job_path)
         assert completion.status_code == 200
         assert "Existing policy found" in completion.text

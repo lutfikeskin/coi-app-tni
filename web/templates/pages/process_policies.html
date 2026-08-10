@@ -7,18 +7,27 @@
       <span>Process Policies</span>
     </div>
     <h1>Process Policies</h1>
-    <p class="page-lede">Upload policy PDFs, extract their details, then save immediately or review each document first.</p>
+    <p class="page-lede">Turn PDFs into save-ready policies. Drop files, we extract in the background, you decide to save or review.</p>
   </div>
   <div class="h-actions">
     <a class="process-manual-link refresh-label" href="/policies/process/manual">Enter a policy manually</a>
   </div>
 </header>
 
+<ol class="process-stepper" aria-label="Workflow steps">
+  <li class="is-active"><span>1</span><div><strong>Upload</strong><small>Choose PDFs</small></div></li>
+  <li><span>2</span><div><strong>Extract</strong><small>Runs automatically</small></div></li>
+  <li><span>3</span><div><strong>Decide</strong><small>Save or review</small></div></li>
+</ol>
+
 {% if request.query_params.get('discarded') == '1' %}
 <p class="form-notice" role="status">Review discarded without saving.</p>
 {% endif %}
 {% if request.query_params.get('manual_saved') == '1' %}
 <p class="form-notice notice-success" role="status">Manual policy saved.</p>
+{% endif %}
+{% if request.query_params.get('saved') == '1' %}
+<p class="form-notice notice-success" role="status">Policy Saved — find it in the Database.</p>
 {% endif %}
 {% if request.query_params.get('uploaded') %}
 <p class="form-notice" role="status">
@@ -27,8 +36,15 @@
 </p>
 {% endif %}
 
-{% include "fragments/process_policies_upload.html" %}
-{% include "fragments/process_policies_queue.html" %}
+<div class="process-workspace">
+  <div class="process-workspace-upload">
+    {% include "fragments/process_policies_upload.html" %}
+  </div>
+  <div class="process-workspace-queue">
+    {% include "fragments/process_policies_queue.html" %}
+  </div>
+</div>
+
 <details class="process-extraction-history">
   <summary>Extraction history</summary>
   {% include "fragments/process_policies_run_list.html" %}

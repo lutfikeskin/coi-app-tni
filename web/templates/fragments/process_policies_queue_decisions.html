@@ -1,7 +1,7 @@
 <div id="process-policies-queue-decisions" class="process-queue-decisions">
   {% if queue.decision_rows %}
   <div class="process-queue-table-block process-queue-decisions-block">
-    <h3 class="process-queue-decisions-heading">Ready to save or review</h3>
+    <h3 class="process-queue-decisions-heading">Ready to save</h3>
     <div class="policy-table-wrap process-queue-table-wrap">
       <table class="policy-table process-queue-table">
         <caption class="visually-hidden">Extraction jobs ready for save or review</caption>
@@ -25,11 +25,9 @@
             <td data-label="Status"><span class="status-badge status-{{ row.status }}">{{ row.status_label }}</span></td>
             <td data-label="Details">
               {% if row.decision and row.decision.completion_warning %}
-                {{ row.decision.completion_warning }}
-              {% elif row.decision %}
-                {{ row.decision.completion_message }}
+                <span class="queue-detail-warning">{{ row.decision.completion_warning }}</span>
               {% else %}
-                —
+                <span class="queue-detail-ready">Ready</span>
               {% endif %}
             </td>
             <td data-label="Actions">
@@ -39,12 +37,20 @@
                   <form method="post" action="{{ row.decision.save_action }}">
                     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
                     <input type="hidden" name="idempotency_key" value="{{ row.decision.save_idempotency_key }}">
+                    <input type="hidden" name="return_to" value="queue">
                     {% if row.decision.has_existing_policy %}<input type="hidden" name="duplicate_action" value="update_existing">{% endif %}
-                    <button type="submit" class="row-action">Save</button>
+                    <button type="submit" class="queue-action queue-action-save">Save</button>
+                  </form>
+                  <form method="post" action="{{ row.decision.save_action }}">
+                    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                    <input type="hidden" name="idempotency_key" value="{{ row.decision.save_idempotency_key }}">
+                    <input type="hidden" name="create_documents" value="1">
+                    {% if row.decision.has_existing_policy %}<input type="hidden" name="duplicate_action" value="update_existing">{% endif %}
+                    <button type="submit" class="queue-action queue-action-create">Save and create documents</button>
                   </form>
                   {% endif %}
                   {% if row.decision.review_href %}
-                  <a class="row-action" href="{{ row.decision.review_href }}">{% if row.decision.requires_update_confirmation %}Review &amp; save{% else %}Review{% endif %}</a>
+                  <a class="queue-action queue-action-review" href="{{ row.decision.review_href }}">{% if row.decision.requires_update_confirmation %}Review and save{% else %}Review and save{% endif %}</a>
                   {% endif %}
                 {% else %}
                   <a class="row-action" href="{{ row.job_href }}">Open</a>

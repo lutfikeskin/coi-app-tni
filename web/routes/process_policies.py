@@ -77,6 +77,8 @@ _FORM_RESERVED = frozenset(
         "customer_match_action",
         "new_customer_first_name",
         "new_customer_last_name",
+        "create_documents",
+        "return_to",
         *_COLLECTION_MARKERS,
     }
 )
@@ -506,11 +508,8 @@ async def process_policies_upload(
         request.app.state.runtime.dispatch_job(job_uuid)
         succeeded_job_uuids.append(job_uuid)
 
-    if len(succeeded_job_uuids) == 1 and not error_messages:
-        return RedirectResponse(
-            f"/policies/process/jobs/{succeeded_job_uuids[0]}", status_code=303
-        )
-
+    # Stay on Process Policies — the live queue will show extraction progress
+    # and the 3 save/review options when ready. No auto-redirect to job page.
     query: dict[str, str] = {"uploaded": str(len(succeeded_job_uuids))}
     if error_messages:
         query["upload_errors"] = str(len(error_messages))
@@ -809,6 +808,13 @@ async def process_policies_job_save(
     confirm_existing_update = str(form.get("confirm_existing_update") or "").strip().lower() in {
         "1", "true", "yes", "on"
     }
+    create_documents = str(form.get("create_documents") or "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+    return_to = str(form.get("return_to") or "").strip()
     with request.app.state.runtime.unit_of_work() as uow:
         result = request.app.state.runtime.extraction_jobs(
             uow.session, actor=context.actor
@@ -827,26 +833,29 @@ async def process_policies_job_save(
             relationship_type=relationship_type,
         )
         uow.commit()
+    # "Save and create documents" → go directly to COI creation for the saved policy
+    if create_documents:
+        if result.policy_id is not None:
+            return RedirectResponse(
+                f"/coi/create?policy_id={int(result.policy_id)}", status_code=303
+            )
+        return RedirectResponse("/coi/create", status_code=303)
     next_job_uuid = _oldest_pending_review_job_uuid(request, context, exclude_job_uuid=job_uuid)
+    # After Review → always return to the main workspace, not the per-job review page
+    is_queue_save = return_to == "queue" or request.headers.get("HX-Request", "").lower() == "true"
     if result.disposition == "noop_acknowledged":
-        if next_job_uuid:
+        if next_job_uuid and not is_queue_save:
             return RedirectResponse(
                 f"/policies/process/jobs/{next_job_uuid}",
                 status_code=303,
             )
-        return RedirectResponse(
-            f"/policies/process/jobs/{job_uuid}/review?noop=1",
-            status_code=303,
-        )
-    if next_job_uuid:
+        return RedirectResponse("/policies/process?saved=1", status_code=303)
+    if next_job_uuid and not is_queue_save:
         return RedirectResponse(
             f"/policies/process/jobs/{next_job_uuid}",
             status_code=303,
         )
-    return RedirectResponse(
-        f"/policies/process/jobs/{job_uuid}/review?saved=1",
-        status_code=303,
-    )
+    return RedirectResponse("/policies/process?saved=1", status_code=303)
 
 
 @router.post("/policies/process/jobs/{job_uuid}/skip")

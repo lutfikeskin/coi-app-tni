@@ -5,38 +5,98 @@
     if (csrfToken) event.detail.headers['X-CSRF-Token'] = csrfToken;
   });
 
+  const showUploadProgress = (form) => {
+    const progress = form?.querySelector?.('#upload-progress') || document.getElementById('upload-progress');
+    if (progress) progress.hidden = false;
+    const button = form?.querySelector?.('button[type="submit"]');
+    if (button) { button.disabled = true; button.setAttribute('aria-busy', 'true'); }
+    if (progress) form?.setAttribute?.('aria-busy', 'true');
+    const fill = progress?.querySelector('[data-upload-progress-fill]');
+    const pct = progress?.querySelector('[data-upload-progress-pct]');
+    const text = progress?.querySelector('[data-upload-progress-text]');
+    const sub = progress?.querySelector('[data-upload-progress-sub]');
+    if (fill) fill.style.width = '0%';
+    if (pct) pct.textContent = '0%';
+    if (text) text.textContent = 'Preparing…';
+    if (sub) sub.textContent = '';
+  };
+  const hideUploadProgress = (form) => {
+    const progress = form?.querySelector?.('#upload-progress') || document.getElementById('upload-progress');
+    if (progress) progress.hidden = true;
+    const button = form?.querySelector?.('button[type="submit"]');
+    if (button) { button.disabled = false; button.removeAttribute('aria-busy'); }
+    if (progress) form?.removeAttribute?.('aria-busy');
+  };
+  const updateUploadProgress = (form, percent, text, sub) => {
+    const progress = form?.querySelector?.('#upload-progress') || document.getElementById('upload-progress');
+    const fill = progress?.querySelector('[data-upload-progress-fill]');
+    const pct = progress?.querySelector('[data-upload-progress-pct]');
+    const textEl = progress?.querySelector('[data-upload-progress-text]');
+    const subEl = progress?.querySelector('[data-upload-progress-sub]');
+    const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+    if (fill) fill.style.width = clamped + '%';
+    if (pct) pct.textContent = clamped + '%';
+    if (text && textEl) textEl.textContent = text;
+    if (sub !== undefined && subEl) subEl.textContent = sub;
+  };
   document.body.addEventListener('submit', (event) => {
     const form = event.target;
     if (!(form instanceof HTMLFormElement)) return;
     if (!form.hasAttribute('data-csrf-multipart') || !csrfToken) return;
     event.preventDefault();
-    if (form.hasAttribute('data-extraction-loading')) showExtractionOverlay();
+    const isExtraction = form.hasAttribute('data-extraction-loading');
+    if (isExtraction) showUploadProgress(form);
     const action = form.getAttribute('action') || window.location.href;
     const method = (form.getAttribute('method') || 'post').toUpperCase();
-    fetch(action, {
-      method,
-      headers: { 'X-CSRF-Token': csrfToken },
-      body: new FormData(form),
-      credentials: 'same-origin',
-      redirect: 'follow',
-    }).then((response) => {
-      if (response.ok || (response.status >= 300 && response.status < 400)) {
-        window.location.assign(response.url || action);
+    const formData = new FormData(form);
+    const input = form.querySelector('[data-upload-input]');
+    const fileCount = input?.files ? input.files.length : 0;
+    const totalBytes = input?.files ? [...input.files].reduce((s,f)=>s+f.size,0) : 0;
+    const xhr = new XMLHttpRequest();
+    xhr.open(method, action, true);
+    xhr.setRequestHeader('X-CSRF-Token', csrfToken);
+    xhr.withCredentials = true;
+    let fakeInterval = null;
+    if (isExtraction) {
+      let staged = 0;
+      const stages = ['Validating PDFs…', 'Uploading…', 'Queueing extraction…'];
+      updateUploadProgress(form, 6, stages[0], fileCount ? fileCount + ' file(s) • ' + (totalBytes/1024/1024).toFixed(1) + ' MB' : '');
+      fakeInterval = setInterval(() => {
+        staged = Math.min(staged + 1, stages.length - 1);
+        const curPct = parseInt((form.querySelector('[data-upload-progress-pct]')?.textContent || '0%'));
+        if (curPct < 88) updateUploadProgress(form, curPct + 3 + Math.random()*4, stages[staged], fileCount ? fileCount + ' file(s) selected' : '');
+      }, 380);
+      xhr.upload.onprogress = (e) => {
+        if (fakeInterval) { clearInterval(fakeInterval); fakeInterval = null; }
+        if (e.lengthComputable) {
+          const pct = Math.round((e.loaded / e.total) * 92);
+          const mb = (e.loaded/1024/1024).toFixed(1);
+          const totalMb = (e.total/1024/1024).toFixed(1);
+          updateUploadProgress(form, pct, 'Uploading… ' + pct + '%', mb + ' / ' + totalMb + ' MB');
+        } else {
+          updateUploadProgress(form, 52, 'Uploading…', fileCount ? fileCount + ' file(s)' : '');
+        }
+      };
+    }
+    xhr.onload = () => {
+      if (fakeInterval) clearInterval(fakeInterval);
+      if (xhr.status >= 200 && xhr.status < 400) {
+        if (isExtraction) updateUploadProgress(form, 100, 'Queued — preparing results…', 'Redirecting to queue…');
+        const loc = xhr.responseURL || action;
+        setTimeout(() => window.location.assign(loc), isExtraction ? 320 : 0);
         return;
       }
-      hideExtractionOverlay();
+      hideUploadProgress(form);
       const announcement = document.querySelector('.global-status');
-      if (announcement) {
-        announcement.textContent =
-          'The upload was rejected (' + response.status + '). Refresh the page and try again.';
-      }
-    }).catch(() => {
-      hideExtractionOverlay();
+      if (announcement) announcement.textContent = 'The upload was rejected (' + xhr.status + '). Refresh the page and try again.';
+    };
+    xhr.onerror = () => {
+      if (fakeInterval) clearInterval(fakeInterval);
+      hideUploadProgress(form);
       const announcement = document.querySelector('.global-status');
-      if (announcement) {
-        announcement.textContent = 'The upload could not be submitted. Check your connection and try again.';
-      }
-    });
+      if (announcement) announcement.textContent = 'The upload could not be submitted. Check your connection and try again.';
+    };
+    xhr.send(formData);
   });
 
   const describeUploadSelection = (form) => {
@@ -144,43 +204,12 @@
     });
   });
 
-  const ensureExtractionOverlay = () => {
-    let overlay = document.getElementById('extraction-loading-overlay');
-    if (overlay) return overlay;
-    overlay = document.createElement('div');
-    overlay.id = 'extraction-loading-overlay';
-    overlay.className = 'extraction-loading-overlay';
-    overlay.hidden = true;
-    overlay.setAttribute('role', 'status');
-    overlay.setAttribute('aria-live', 'polite');
-    overlay.setAttribute('aria-busy', 'true');
-    overlay.innerHTML = `
-      <div class="extraction-loading">
-        <p class="extraction-loading-title">Starting extraction…</p>
-        <p class="extraction-loading-copy">Uploading the selected PDFs and adding each document to the extraction queue.</p>
-        <div class="extraction-progress" aria-hidden="true">
-          <span class="extraction-progress-bar"></span>
-        </div>
-      </div>`;
-    document.body.appendChild(overlay);
-    return overlay;
-  };
-
-  const showExtractionOverlay = () => {
-    const overlay = ensureExtractionOverlay();
-    overlay.hidden = false;
-  };
-
-  const hideExtractionOverlay = () => {
-    const overlay = document.getElementById('extraction-loading-overlay');
-    if (overlay) overlay.hidden = true;
-  };
-
+  // Inline progress for Process Policies upload — no overlay.
   document.body.addEventListener('submit', (event) => {
     const form = event.target;
     if (!(form instanceof HTMLFormElement) || !form.hasAttribute('data-extraction-loading')) return;
     if (event.defaultPrevented) return;
-    showExtractionOverlay();
+    showUploadProgress(form);
   });
 
   document.body.addEventListener('htmx:beforeRequest', (event) => {
