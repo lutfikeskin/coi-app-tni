@@ -65,13 +65,18 @@
     </details>
     <div class="process-upload-actions">
       <button type="submit" class="primary-button process-primary-action">Start Extraction</button>
-      <div id="upload-progress" class="upload-progress" hidden role="status" aria-live="polite" aria-busy="true">
-        <div class="upload-progress-track">
-          <div class="upload-progress-bar" aria-hidden="true"><span data-upload-progress-fill></span></div>
+      <div id="upload-progress" class="upload-progress" hidden role="status" aria-live="polite" aria-busy="true" data-phase="prepare">
+        <div class="upload-progress-header">
+          <p class="upload-progress-text" data-upload-progress-text>Preparing…</p>
           <span class="upload-progress-pct" data-upload-progress-pct>0%</span>
         </div>
-        <p class="upload-progress-text" data-upload-progress-text>Preparing…</p>
+        <div class="upload-progress-bar" aria-hidden="true"><span data-upload-progress-fill></span></div>
         <p class="upload-progress-sub" data-upload-progress-sub></p>
+        <ol class="upload-progress-steps" aria-hidden="true">
+          <li data-upload-step="upload">Upload</li>
+          <li data-upload-step="process">Process</li>
+          <li data-upload-step="done">Queued</li>
+        </ol>
       </div>
     </div>
   </form>

@@ -5,96 +5,198 @@
     if (csrfToken) event.detail.headers['X-CSRF-Token'] = csrfToken;
   });
 
-  const showUploadProgress = (form) => {
-    const progress = form?.querySelector?.('#upload-progress') || document.getElementById('upload-progress');
-    if (progress) progress.hidden = false;
-    const button = form?.querySelector?.('button[type="submit"]');
-    if (button) { button.disabled = true; button.setAttribute('aria-busy', 'true'); }
-    if (progress) form?.setAttribute?.('aria-busy', 'true');
-    const fill = progress?.querySelector('[data-upload-progress-fill]');
-    const pct = progress?.querySelector('[data-upload-progress-pct]');
-    const text = progress?.querySelector('[data-upload-progress-text]');
-    const sub = progress?.querySelector('[data-upload-progress-sub]');
-    if (fill) fill.style.width = '0%';
-    if (pct) pct.textContent = '0%';
-    if (text) text.textContent = 'Preparing…';
-    if (sub) sub.textContent = '';
+  const formatUploadBytes = (bytes) => {
+    const n = Number(bytes) || 0;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${(n / 1024 / 1024).toFixed(1)} MB`;
   };
-  const hideUploadProgress = (form) => {
+
+  const createUploadProgress = (form) => {
     const progress = form?.querySelector?.('#upload-progress') || document.getElementById('upload-progress');
-    if (progress) progress.hidden = true;
     const button = form?.querySelector?.('button[type="submit"]');
-    if (button) { button.disabled = false; button.removeAttribute('aria-busy'); }
-    if (progress) form?.removeAttribute?.('aria-busy');
-  };
-  const updateUploadProgress = (form, percent, text, sub) => {
-    const progress = form?.querySelector?.('#upload-progress') || document.getElementById('upload-progress');
     const fill = progress?.querySelector('[data-upload-progress-fill]');
-    const pct = progress?.querySelector('[data-upload-progress-pct]');
+    const pctEl = progress?.querySelector('[data-upload-progress-pct]');
     const textEl = progress?.querySelector('[data-upload-progress-text]');
     const subEl = progress?.querySelector('[data-upload-progress-sub]');
-    const clamped = Math.max(0, Math.min(100, Math.round(percent)));
-    if (fill) fill.style.width = clamped + '%';
-    if (pct) pct.textContent = clamped + '%';
-    if (text && textEl) textEl.textContent = text;
-    if (sub !== undefined && subEl) subEl.textContent = sub;
+    const steps = progress ? [...progress.querySelectorAll('[data-upload-step]')] : [];
+    let displayPct = 0;
+    let targetPct = 0;
+    let label = 'Preparing…';
+    let detail = '';
+    let phase = 'prepare';
+    let raf = 0;
+    let creepTimer = 0;
+
+    const paint = () => {
+      const shown = Math.max(0, Math.min(100, Math.round(displayPct)));
+      if (fill) fill.style.width = `${shown}%`;
+      if (pctEl) pctEl.textContent = `${shown}%`;
+      if (textEl) textEl.textContent = label;
+      if (subEl) subEl.textContent = detail;
+      if (progress) progress.dataset.phase = phase;
+      steps.forEach((step) => {
+        const name = step.getAttribute('data-upload-step');
+        const active =
+          (name === 'upload' && (phase === 'prepare' || phase === 'upload')) ||
+          (name === 'process' && phase === 'process') ||
+          (name === 'done' && phase === 'done');
+        const complete =
+          (name === 'upload' && (phase === 'process' || phase === 'done')) ||
+          (name === 'process' && phase === 'done');
+        step.classList.toggle('is-active', active);
+        step.classList.toggle('is-complete', complete);
+      });
+    };
+
+    const tick = () => {
+      const delta = targetPct - displayPct;
+      if (Math.abs(delta) < 0.15) displayPct = targetPct;
+      else displayPct += delta * 0.18;
+      paint();
+      if (displayPct !== targetPct) raf = window.requestAnimationFrame(tick);
+      else raf = 0;
+    };
+
+    const setProgress = (percent, nextLabel, nextDetail, nextPhase) => {
+      targetPct = Math.max(displayPct, Math.max(0, Math.min(100, percent)));
+      if (nextLabel) label = nextLabel;
+      if (nextDetail !== undefined) detail = nextDetail;
+      if (nextPhase) phase = nextPhase;
+      if (!raf) raf = window.requestAnimationFrame(tick);
+      else paint();
+    };
+
+    const stopCreep = () => {
+      if (creepTimer) {
+        window.clearInterval(creepTimer);
+        creepTimer = 0;
+      }
+    };
+
+    const startProcessingCreep = (fileLabel) => {
+      stopCreep();
+      const floor = Math.max(displayPct, targetPct, 72);
+      setProgress(floor, 'Processing on server…', fileLabel, 'process');
+      creepTimer = window.setInterval(() => {
+        if (targetPct >= 94) {
+          stopCreep();
+          return;
+        }
+        setProgress(Math.min(94, targetPct + 0.7), 'Queueing extraction…', fileLabel, 'process');
+      }, 220);
+    };
+
+    return {
+      show() {
+        if (progress) progress.hidden = false;
+        if (button) {
+          button.disabled = true;
+          button.setAttribute('aria-busy', 'true');
+        }
+        form?.setAttribute?.('aria-busy', 'true');
+        displayPct = 0;
+        targetPct = 0;
+        label = 'Preparing…';
+        detail = '';
+        phase = 'prepare';
+        paint();
+      },
+      hide() {
+        stopCreep();
+        if (raf) window.cancelAnimationFrame(raf);
+        raf = 0;
+        if (progress) progress.hidden = true;
+        if (button) {
+          button.disabled = false;
+          button.removeAttribute('aria-busy');
+        }
+        form?.removeAttribute?.('aria-busy');
+      },
+      preparing(fileLabel) {
+        setProgress(4, 'Preparing upload…', fileLabel, 'prepare');
+      },
+      uploading(loaded, total, fileLabel) {
+        if (total > 0) {
+          const mapped = 8 + (loaded / total) * 64; // 8% → 72%
+          const transfer = `${formatUploadBytes(loaded)} / ${formatUploadBytes(total)}`;
+          setProgress(mapped, 'Uploading documents…', transfer, 'upload');
+          return;
+        }
+        setProgress(Math.max(displayPct, 40), 'Uploading documents…', fileLabel, 'upload');
+      },
+      uploadFinished(fileLabel) {
+        setProgress(Math.max(displayPct, 72), 'Upload complete', fileLabel, 'upload');
+        startProcessingCreep(fileLabel);
+      },
+      complete(fileLabel) {
+        stopCreep();
+        setProgress(100, 'Queued — opening results…', fileLabel, 'done');
+      },
+    };
   };
+
   document.body.addEventListener('submit', (event) => {
     const form = event.target;
     if (!(form instanceof HTMLFormElement)) return;
     if (!form.hasAttribute('data-csrf-multipart') || !csrfToken) return;
     event.preventDefault();
     const isExtraction = form.hasAttribute('data-extraction-loading');
-    if (isExtraction) showUploadProgress(form);
+    const progress = isExtraction ? createUploadProgress(form) : null;
     const action = form.getAttribute('action') || window.location.href;
     const method = (form.getAttribute('method') || 'post').toUpperCase();
     const formData = new FormData(form);
     const input = form.querySelector('[data-upload-input]');
     const fileCount = input?.files ? input.files.length : 0;
-    const totalBytes = input?.files ? [...input.files].reduce((s,f)=>s+f.size,0) : 0;
+    const totalBytes = input?.files ? [...input.files].reduce((sum, file) => sum + file.size, 0) : 0;
+    const fileLabel = fileCount
+      ? `${fileCount} file${fileCount === 1 ? '' : 's'} · ${formatUploadBytes(totalBytes)}`
+      : '';
     const xhr = new XMLHttpRequest();
+    let uploadEnded = false;
     xhr.open(method, action, true);
     xhr.setRequestHeader('X-CSRF-Token', csrfToken);
     xhr.withCredentials = true;
-    let fakeInterval = null;
-    if (isExtraction) {
-      let staged = 0;
-      const stages = ['Validating PDFs…', 'Uploading…', 'Queueing extraction…'];
-      updateUploadProgress(form, 6, stages[0], fileCount ? fileCount + ' file(s) • ' + (totalBytes/1024/1024).toFixed(1) + ' MB' : '');
-      fakeInterval = setInterval(() => {
-        staged = Math.min(staged + 1, stages.length - 1);
-        const curPct = parseInt((form.querySelector('[data-upload-progress-pct]')?.textContent || '0%'));
-        if (curPct < 88) updateUploadProgress(form, curPct + 3 + Math.random()*4, stages[staged], fileCount ? fileCount + ' file(s) selected' : '');
-      }, 380);
-      xhr.upload.onprogress = (e) => {
-        if (fakeInterval) { clearInterval(fakeInterval); fakeInterval = null; }
-        if (e.lengthComputable) {
-          const pct = Math.round((e.loaded / e.total) * 92);
-          const mb = (e.loaded/1024/1024).toFixed(1);
-          const totalMb = (e.total/1024/1024).toFixed(1);
-          updateUploadProgress(form, pct, 'Uploading… ' + pct + '%', mb + ' / ' + totalMb + ' MB');
-        } else {
-          updateUploadProgress(form, 52, 'Uploading…', fileCount ? fileCount + ' file(s)' : '');
+    if (progress) {
+      progress.show();
+      progress.preparing(fileLabel);
+      xhr.upload.onprogress = (event) => {
+        if (!event.lengthComputable) {
+          progress.uploading(0, 0, fileLabel);
+          return;
         }
+        progress.uploading(event.loaded, event.total, fileLabel);
+        if (event.loaded >= event.total) {
+          uploadEnded = true;
+          progress.uploadFinished(fileLabel);
+        }
+      };
+      xhr.upload.onload = () => {
+        if (uploadEnded) return;
+        uploadEnded = true;
+        progress.uploadFinished(fileLabel);
       };
     }
     xhr.onload = () => {
-      if (fakeInterval) clearInterval(fakeInterval);
       if (xhr.status >= 200 && xhr.status < 400) {
-        if (isExtraction) updateUploadProgress(form, 100, 'Queued — preparing results…', 'Redirecting to queue…');
+        if (progress) progress.complete('Redirecting to the live queue…');
         const loc = xhr.responseURL || action;
-        setTimeout(() => window.location.assign(loc), isExtraction ? 320 : 0);
+        window.setTimeout(() => window.location.assign(loc), isExtraction ? 450 : 0);
         return;
       }
-      hideUploadProgress(form);
+      progress?.hide();
       const announcement = document.querySelector('.global-status');
-      if (announcement) announcement.textContent = 'The upload was rejected (' + xhr.status + '). Refresh the page and try again.';
+      if (announcement) {
+        announcement.textContent =
+          'The upload was rejected (' + xhr.status + '). Refresh the page and try again.';
+      }
     };
     xhr.onerror = () => {
-      if (fakeInterval) clearInterval(fakeInterval);
-      hideUploadProgress(form);
+      progress?.hide();
       const announcement = document.querySelector('.global-status');
-      if (announcement) announcement.textContent = 'The upload could not be submitted. Check your connection and try again.';
+      if (announcement) {
+        announcement.textContent =
+          'The upload could not be submitted. Check your connection and try again.';
+      }
     };
     xhr.send(formData);
   });
@@ -204,12 +306,12 @@
     });
   });
 
-  // Inline progress for Process Policies upload — no overlay.
+  // Native (non-XHR) extraction submits still get a busy state if present.
   document.body.addEventListener('submit', (event) => {
     const form = event.target;
     if (!(form instanceof HTMLFormElement) || !form.hasAttribute('data-extraction-loading')) return;
     if (event.defaultPrevented) return;
-    showUploadProgress(form);
+    createUploadProgress(form).show();
   });
 
   document.body.addEventListener('htmx:beforeRequest', (event) => {
@@ -659,13 +761,30 @@
     sendReviewDraftAutosave(form);
   }, true);
 
-  // Pointer activation keeps focus in the edited field. Keyboard activation does
-  // not move focus, so both paths send only the restored value.
   const preserveRestoreFocus = (event) => {
     if (event.target?.closest?.('[data-restore-field]')) event.preventDefault();
   };
   document.body.addEventListener('pointerdown', preserveRestoreFocus);
   document.body.addEventListener('mousedown', preserveRestoreFocus);
+
+  // Clicking the field chrome focuses the quiet input for read-first editing.
+  document.body.addEventListener('click', (event) => {
+    const field = event.target?.closest?.('[data-review-field]');
+    if (!field || event.target.closest('button, a, input, select, textarea, label')) return;
+    const input = field.querySelector('[data-review-field-input]');
+    if (input instanceof HTMLInputElement) input.focus();
+  });
+  document.body.addEventListener('focusin', (event) => {
+    const field = event.target?.closest?.('[data-review-field]');
+    if (field) field.classList.add('is-editing');
+  });
+  document.body.addEventListener('focusout', (event) => {
+    const field = event.target?.closest?.('[data-review-field]');
+    if (!field) return;
+    const next = event.relatedTarget;
+    if (next instanceof Node && field.contains(next)) return;
+    field.classList.remove('is-editing');
+  });
 
   // Restore extracted: reset an editor field to its as-extracted value and let the
   // existing draft-autosave / dirty-leave wiring above persist it.
@@ -676,11 +795,12 @@
     const name = restore.getAttribute('data-restore-field');
     const value = restore.getAttribute('data-restore-value') || '';
     const form = restore.closest('form');
-    const input = form?.querySelector(`[name="${name}"]`);
-    if (!input) return;
+    const input = form?.querySelector(`[name="${CSS.escape(name || '')}"]`);
+    if (!(input instanceof HTMLInputElement)) return;
     input.value = value;
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new Event('change', { bubbles: true }));
+    input.focus();
   });
 
 

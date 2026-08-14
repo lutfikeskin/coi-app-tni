@@ -44,7 +44,7 @@
 }
 
 .form-notice {
-  border-color: var(--border);
+  border: 1px solid var(--border);
   background: var(--info-soft);
   color: var(--ink);
 }
@@ -53,6 +53,24 @@
   border-color: #9cceb9;
   background: var(--success-soft);
   color: #125b47;
+}
+
+.notice-error {
+  border-color: #efb4ad;
+  background: var(--signal-soft);
+  color: var(--signal-dark);
+}
+
+.notice-warning {
+  border-color: #e0c56a;
+  background: var(--warning-soft, #fff8e1);
+  color: #8a6a12;
+}
+
+.form-notice a {
+  color: inherit;
+  font-weight: 700;
+  text-underline-offset: 2px;
 }
 
 :where(.policy-filters input, .policy-filters select, .customer-filters input, .customer-filters select, .dashboard-lookup input, .report-builder select, .report-builder input, .report-builder textarea, .policy-editor input, .policy-editor select, .policy-editor textarea, .coi-workspace input, .coi-workspace select, .coi-workspace textarea, .review-workspace input, .review-workspace select, .review-workspace textarea) {

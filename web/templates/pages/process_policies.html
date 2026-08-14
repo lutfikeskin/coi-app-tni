@@ -27,7 +27,17 @@
 <p class="form-notice notice-success" role="status">Manual policy saved.</p>
 {% endif %}
 {% if request.query_params.get('saved') == '1' %}
-<p class="form-notice notice-success" role="status">Policy Saved — find it in the Database.</p>
+{% set saved_policy_id = request.query_params.get('policy_id') %}
+<p class="form-notice notice-success" role="status">
+  Policy saved.
+  {% if saved_policy_id %}
+  <a href="/database/policies/{{ saved_policy_id }}">Open saved policy</a>
+  or browse the
+  <a href="/database/policies">Database</a>.
+  {% else %}
+  Find it in the <a href="/database/policies">Database</a>.
+  {% endif %}
+</p>
 {% endif %}
 {% if request.query_params.get('uploaded') %}
 <p class="form-notice" role="status">

@@ -162,6 +162,51 @@
         {% if review.has_draft %}<p class="review-draft-status" role="status">Saved draft loaded</p>{% endif %}
 
         {% if not review.is_endorsement %}
+        {% macro review_editable_field(field) -%}
+            <div
+              class="review-field{% if field.error %} has-error{% endif %}{% if field.edited %} is-edited{% endif %}"
+              data-review-field
+            >
+              <div class="review-field-head">
+                <label class="review-field-label" for="review-field-{{ field.name }}">{{ field.label }}</label>
+                <div class="review-field-meta">
+                  {% if field.confidence_label in ['Low', 'Medium', 'High'] %}
+                  <span class="confidence-badge confidence-badge-{{ field.confidence_label|lower }}">{{ field.confidence_label }}</span>
+                  {% endif %}
+                  {% if field.evidence_page %}
+                  <button
+                    type="button"
+                    class="field-evidence-button"
+                    data-pdf-jump="{{ field.evidence_page }}"
+                    data-pdf-jump-target="review-pdf-viewer"
+                    title="{{ field.evidence_snippet }}"
+                  >p.{{ field.evidence_page }}</button>
+                  {% endif %}
+                  {% if field.edited %}
+                  <button
+                    type="button"
+                    class="field-restore-button"
+                    data-restore-field="{{ field.name }}"
+                    data-restore-value="{{ field.extracted_value }}"
+                  >Restore</button>
+                  {% endif %}
+                </div>
+              </div>
+              <input
+                id="review-field-{{ field.name }}"
+                class="review-field-input"
+                type="{{ field.input_type }}"
+                name="{{ field.name }}"
+                value="{{ field.value }}"
+                placeholder="Not extracted"
+                data-review-field-input
+                {% if field.name == 'insured_name' %}required{% endif %}
+                {% if field.error %}aria-describedby="error-{{ field.name }}"{% endif %}
+              >
+              {% if field.error %}<span class="field-error" id="error-{{ field.name }}" role="alert">{{ field.error }}</span>{% endif %}
+            </div>
+        {%- endmacro %}
+
         <section class="review-data-section" aria-labelledby="review-policy-fields-heading">
           <div class="section-heading">
             <h3 id="review-policy-fields-heading">Policy details</h3>
@@ -171,22 +216,27 @@
             </a>
             {% endif %}
           </div>
-          {% if review.editable_policy_fields %}
-          <div class="policy-editor review-policy-editor">
-          {% for field in review.editable_policy_fields %}
-            <label class="{% if field.error %}has-error{% endif %}">
-              <span>{{ field.label }} <span class="confidence-badge confidence-badge-{{ field.confidence_label|lower|replace(' ', '-') }}">{{ field.confidence_label }}</span>
-                {% if field.evidence_page %}<button type="button" class="field-evidence-button" data-pdf-jump="{{ field.evidence_page }}" data-pdf-jump-target="review-pdf-viewer" title="{{ field.evidence_snippet }}">Page {{ field.evidence_page }}</button>{% endif %}
-                {% if field.edited %}<button type="button" class="field-restore-button" data-restore-field="{{ field.name }}" data-restore-value="{{ field.extracted_value }}">Restore</button>{% endif %}
-              </span>
-              <input type="{{ field.input_type }}" name="{{ field.name }}" value="{{ field.value }}" {% if field.name == 'insured_name' %}required{% endif %} {% if field.error %}aria-describedby="error-{{ field.name }}"{% endif %}>
-              {% if field.error %}<span class="field-error" id="error-{{ field.name }}" role="alert">{{ field.error }}</span>{% endif %}
-            </label>
-          {% endfor %}
+          {% if review.editable_identity_fields %}
+          <div class="review-field-list" data-review-field-list>
+          {% for field in review.editable_identity_fields %}{{ review_editable_field(field) }}{% endfor %}
           </div>
-          {% elif review.confidence_filter == "low" %}<p class="section-empty">No low-confidence fields. <a href="{{ review.confidence_filter_clear_href }}">Show all fields</a></p>
-          {% else %}<p class="section-empty">No editable policy fields were extracted.</p>{% endif %}
+          {% elif review.confidence_filter == "low" and not review.editable_limit_fields %}
+          <p class="section-empty">No low-confidence fields. <a href="{{ review.confidence_filter_clear_href }}">Show all fields</a></p>
+          {% elif not review.editable_limit_fields %}
+          <p class="section-empty">No editable policy fields were extracted.</p>
+          {% endif %}
         </section>
+
+        {% if review.editable_limit_fields %}
+        <section class="review-data-section" aria-labelledby="review-policy-limits-heading">
+          <div class="section-heading">
+            <h3 id="review-policy-limits-heading">Policy limits</h3>
+          </div>
+          <div class="review-field-list" data-review-field-list>
+          {% for field in review.editable_limit_fields %}{{ review_editable_field(field) }}{% endfor %}
+          </div>
+        </section>
+        {% endif %}
 
         {% from "fragments/process_policies_review_editors.html" import review_vehicle_editor, review_driver_editor, review_coverage_editor, review_interest_editor %}
         {% if review.coverage_editor %}{{ review_coverage_editor(review.coverage_editor) }}{% endif %}

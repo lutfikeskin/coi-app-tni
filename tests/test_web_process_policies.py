@@ -308,7 +308,8 @@ def test_endorsement_review_save_creates_parent_linked_transaction(monkeypatch, 
             follow_redirects=False,
         )
         assert saved.status_code == 303
-        assert saved.headers["location"] == "/policies/process?saved=1"
+        assert "saved=1" in saved.headers["location"]
+        assert saved.headers["location"].startswith("/policies/process?")
 
     with UnitOfWork(engine) as uow:
         parent = uow.session.query(Policy).filter_by(id=parent_id).one()
@@ -493,7 +494,7 @@ def test_upload_and_job_status_with_inline_executor(monkeypatch, tmp_path):
         assert settled_queue.status_code == 200
         assert "Recent activity" in settled_queue.text
         assert "Completed" in settled_queue.text
-
+        assert "All documents handled." in settled_queue.text
 
 def test_save_and_skip_review_actions(monkeypatch, tmp_path):
     db_path = tmp_path / "process-save-skip.db"
@@ -1309,6 +1310,7 @@ def test_multi_file_upload_creates_jobs_and_populates_queue(monkeypatch, tmp_pat
         queue_page = client.get(location)
         assert queue_page.status_code == 200
         assert "Extraction queue" in queue_page.text
+        assert "Ready" in queue_page.text
         assert "first.pdf" in queue_page.text
         assert "second.pdf" in queue_page.text
         assert queue_page.text.count("Save") >= 2

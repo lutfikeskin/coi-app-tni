@@ -67,52 +67,103 @@
 {%- endmacro %}
 
 {% macro review_coverage_editor(editor) -%}
-<section class="record-section review-data-section" data-coverage-editor aria-labelledby="review-coverages-heading">
-  <div class="section-heading"><h3 id="review-coverages-heading">Coverages</h3></div>
+{% set limit_fields = [
+  ('per_person', 'Per person'),
+  ('per_accident', 'Per accident'),
+  ('per_occurrence', 'Per occ'),
+  ('combined_single_limit', 'CSL'),
+  ('aggregate', 'Aggregate'),
+  ('deductible', 'Deductible'),
+  ('limit_descriptor', 'Descriptor'),
+] %}
+<section class="review-data-section" data-coverage-editor aria-labelledby="review-coverages-heading">
+  <div class="section-heading"><h3 id="review-coverages-heading">Line coverages</h3></div>
+  <p class="section-hint">Vehicle-linked and per-line rows. Policy-wide limits are above.</p>
   {% if editor.blocked_reason %}
   <p class="section-empty">{{ editor.blocked_reason }}</p>
   {% else %}
   {% if editor.collection_error %}<p class="field-error" role="alert">{{ editor.collection_error }}</p>{% endif %}
   <input type="hidden" name="coverages_present" value="1">
-  <div class="coverage-editor-rows" data-coverage-rows>
+  <div class="coverage-sheet" data-coverage-rows>
     {% for row in editor.rows %}
-    <fieldset class="coverage-editor-row" data-coverage-row>
-      <legend>Coverage {{ loop.index }}</legend>
-      <button type="button" class="remove-coverage quiet-button" data-remove-coverage>Remove</button>
-      <label class="{% if row.errors.get('coverage_code') %}has-error{% endif %}">Coverage
-        <select name="coverages.{{ row.index }}.coverage_code" data-field="coverage_code">
-          <option value="">Select…</option>
-          {% for code, label in editor.code_options %}
-          <option value="{{ code }}" {% if row.values.get('coverage_code') == code %}selected{% endif %}>{{ label }}</option>
-          {% endfor %}
-        </select>
-        {% if row.errors.get('coverage_code') %}<span class="field-error">{{ row.errors['coverage_code'] }}</span>{% endif %}
-      </label>
-      {% for field, label in [('vehicle_vin','Vehicle VIN'),('per_person','Per person'),('per_accident','Per accident'),('per_occurrence','Per occurrence'),('combined_single_limit','CSL'),('aggregate','Aggregate'),('deductible','Deductible'),('limit_descriptor','Descriptor')] %}
-      <label class="{% if row.errors.get(field) %}has-error{% endif %}">{{ label }}
-        <input name="coverages.{{ row.index }}.{{ field }}" value="{{ row.values.get(field, '') }}">
-        {% if row.errors.get(field) %}<span class="field-error">{{ row.errors[field] }}</span>{% endif %}
-      </label>
-      {% endfor %}
-    </fieldset>
+    {% set row_n = loop.index %}
+    <article class="coverage-sheet-row{% if row.errors %} has-error{% endif %}" data-coverage-row>
+      <div class="coverage-sheet-primary">
+        <div class="coverage-sheet-cell">
+          <label class="coverage-sheet-label" for="coverage-{{ row.index }}-coverage_code">Coverage</label>
+          <select
+            id="coverage-{{ row.index }}-coverage_code"
+            class="review-field-input"
+            name="coverages.{{ row.index }}.coverage_code"
+            {% if row.errors.get('coverage_code') %}aria-invalid="true"{% endif %}
+          >
+            <option value="">Select…</option>
+            {% for code, label in editor.code_options %}
+            <option value="{{ code }}" {% if row.values.get('coverage_code') == code %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+          {% if row.errors.get('coverage_code') %}<span class="field-error">{{ row.errors['coverage_code'] }}</span>{% endif %}
+        </div>
+        <button type="button" class="quiet-button remove-coverage" data-remove-coverage aria-label="Remove coverage {{ row_n }}">Remove</button>
+      </div>
+      <div class="coverage-sheet-cell coverage-sheet-vin">
+        <label class="coverage-sheet-label" for="coverage-{{ row.index }}-vehicle_vin">VIN</label>
+        <input
+          id="coverage-{{ row.index }}-vehicle_vin"
+          class="review-field-input"
+          name="coverages.{{ row.index }}.vehicle_vin"
+          value="{{ row.values.get('vehicle_vin', '') }}"
+          placeholder="—"
+          {% if row.errors.get('vehicle_vin') %}aria-invalid="true"{% endif %}
+        >
+        {% if row.errors.get('vehicle_vin') %}<span class="field-error">{{ row.errors['vehicle_vin'] }}</span>{% endif %}
+      </div>
+      <div class="coverage-sheet-limits">
+        {% for field, label in limit_fields %}
+        <div class="coverage-sheet-cell{% if field == 'limit_descriptor' %} coverage-sheet-cell-wide{% endif %}">
+          <label class="coverage-sheet-label" for="coverage-{{ row.index }}-{{ field }}">{{ label }}</label>
+          <input
+            id="coverage-{{ row.index }}-{{ field }}"
+            class="review-field-input"
+            name="coverages.{{ row.index }}.{{ field }}"
+            value="{{ row.values.get(field, '') }}"
+            placeholder="—"
+            {% if row.errors.get(field) %}aria-invalid="true"{% endif %}
+          >
+          {% if row.errors.get(field) %}<span class="field-error">{{ row.errors[field] }}</span>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </article>
     {% endfor %}
   </div>
   <template data-coverage-template>
-    <fieldset class="coverage-editor-row" data-coverage-row>
-      <legend>New coverage</legend>
-      <button type="button" class="remove-coverage quiet-button" data-remove-coverage>Remove</button>
-      <label>Coverage
-        <select data-field="coverage_code">
-          <option value="">Select…</option>
-          {% for code, label in editor.code_options %}
-          <option value="{{ code }}">{{ label }}</option>
-          {% endfor %}
-        </select>
-      </label>
-      {% for field, label in [('vehicle_vin','Vehicle VIN'),('per_person','Per person'),('per_accident','Per accident'),('per_occurrence','Per occurrence'),('combined_single_limit','CSL'),('aggregate','Aggregate'),('deductible','Deductible'),('limit_descriptor','Descriptor')] %}
-      <label>{{ label }}<input data-field="{{ field }}"></label>
-      {% endfor %}
-    </fieldset>
+    <article class="coverage-sheet-row" data-coverage-row>
+      <div class="coverage-sheet-primary">
+        <div class="coverage-sheet-cell">
+          <label class="coverage-sheet-label">Coverage</label>
+          <select class="review-field-input" data-field="coverage_code" aria-label="New coverage type">
+            <option value="">Select…</option>
+            {% for code, label in editor.code_options %}
+            <option value="{{ code }}">{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <button type="button" class="quiet-button remove-coverage" data-remove-coverage aria-label="Remove coverage">Remove</button>
+      </div>
+      <div class="coverage-sheet-cell coverage-sheet-vin">
+        <label class="coverage-sheet-label">VIN</label>
+        <input class="review-field-input" data-field="vehicle_vin" placeholder="—" aria-label="New coverage VIN">
+      </div>
+      <div class="coverage-sheet-limits">
+        {% for field, label in limit_fields %}
+        <div class="coverage-sheet-cell{% if field == 'limit_descriptor' %} coverage-sheet-cell-wide{% endif %}">
+          <label class="coverage-sheet-label">{{ label }}</label>
+          <input class="review-field-input" data-field="{{ field }}" placeholder="—" aria-label="New coverage {{ label }}">
+        </div>
+        {% endfor %}
+      </div>
+    </article>
   </template>
   <button type="button" class="secondary-button collection-add-button" data-add-coverage>Add coverage</button>
   {% endif %}

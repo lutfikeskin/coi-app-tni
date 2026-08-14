@@ -773,6 +773,13 @@ def process_policies_job_review_draft_discard(
     )
 
 
+def _process_saved_redirect(policy_id: int | None) -> str:
+    """Return to Process Policies with an optional deep-link to the saved policy."""
+    if policy_id is None:
+        return "/policies/process?saved=1"
+    return f"/policies/process?saved=1&policy_id={int(policy_id)}"
+
+
 def _oldest_pending_review_job_uuid(
     request: Request, context: RequestContext, *, exclude_job_uuid: str
 ) -> str | None:
@@ -849,13 +856,13 @@ async def process_policies_job_save(
                 f"/policies/process/jobs/{next_job_uuid}",
                 status_code=303,
             )
-        return RedirectResponse("/policies/process?saved=1", status_code=303)
+        return RedirectResponse(_process_saved_redirect(result.policy_id), status_code=303)
     if next_job_uuid and not is_queue_save:
         return RedirectResponse(
             f"/policies/process/jobs/{next_job_uuid}",
             status_code=303,
         )
-    return RedirectResponse("/policies/process?saved=1", status_code=303)
+    return RedirectResponse(_process_saved_redirect(result.policy_id), status_code=303)
 
 
 @router.post("/policies/process/jobs/{job_uuid}/skip")

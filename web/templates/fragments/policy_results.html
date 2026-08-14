@@ -59,9 +59,9 @@
           {% elif column.key == "insured" %}
           <td data-label="Insured"><div class="policy-insured-cell"><span class="policy-avatar" aria-hidden="true">{{ row.insured_name[:1]|upper if row.insured_name else "?" }}</span><div class="policy-insured-meta"><strong>{{ row.insured_name }}</strong>{% if row.policy_type %}<small>{{ row.policy_type|replace('_',' ')|title }}</small>{% endif %}</div></div></td>
           {% elif column.key == "carrier" %}
-          <td data-label="Carrier"><span class="carrier-pill">{{ row.carrier }}</span></td>
+          <td data-label="Carrier">{{ row.carrier }}</td>
           {% elif column.key == "type" %}
-          <td data-label="Type"><span class="type-pill">{{ row.policy_type }}</span></td>
+          <td data-label="Type">{{ row.policy_type }}</td>
           {% elif column.key == "term" %}
           <td data-label="Term"><span class="term-cell">{{ row.term }}</span></td>
           {% elif column.key == "status" %}
