@@ -1,9 +1,12 @@
-streamlit>=1.58,<2
+# Pin Streamlit + Authlib for native Google OAuth. Newer Streamlit can emit
+# "Missing provider for OAuth callback" on stale/replayed /oauth2callback hits
+# (browser back/forward). Known-good pair: 1.56.0 + Authlib 1.6.11.
+streamlit==1.56.0
 # Starlette 1.4.0 made GZipResponder.thread_minimum_size required; Streamlit's
 # MediaAwareGZipMiddleware still constructs responders without it, which
 # crashes ASGI requests on Streamlit Cloud. Pin until Streamlit catches up.
 starlette>=1.3,<1.4
-authlib>=1.3.2
+authlib==1.6.11
 cryptography>=42
 google-genai
 google-auth-oauthlib
