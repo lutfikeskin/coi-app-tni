@@ -12,5 +12,6 @@ Living execution plans follow [`.agent/PLANS.md`](../../.agent/PLANS.md). Keep e
 | [`customer_servicing_identity_application_lifecycle.md`](customer_servicing_identity_application_lifecycle.md) | Preserve servicing-customer identity for commercial policies and accept Application documents as bound policies. |
 | [`document_identity_account_assignment.md`](document_identity_account_assignment.md) | Organize named-insured accounts and servicing customers from extracted-document facts without name-based identity claims. |
 | [`postgres_htmx_local_beta.md`](postgres_htmx_local_beta.md) | Bootstrap PostgreSQL safely, convert one authoritative legacy backup, and run the HTMX application as a local beta. |
+| [`policy_detail_workbench_layout.md`](policy_detail_workbench_layout.md) | Restyle the policy detail workbench to the mockup layout without changing routes or colors. |
 
 Current architecture and policy remain in the root guides and authoritative documentation.

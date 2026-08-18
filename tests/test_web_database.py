@@ -495,15 +495,46 @@ def test_database_tabs_swap_workspace_content_without_full_page(monkeypatch, tmp
     for response in (customers, assignment, reports):
         assert response.status_code == 200
         assert "<html" not in response.text
+        assert 'id="database-page-header"' in response.text
+        assert 'class="workspace-heading database-hero"' in response.text
         assert 'id="database-tabs"' in response.text
         assert 'hx-swap-oob="outerHTML"' in response.text
 
     assert 'aria-current="page">Customers' in customers.text
     assert 'id="customer-results"' in customers.text
+    assert "db-toolbar" in customers.text
     assert 'aria-current="page">Needs customer assignment' in assignment.text
     assert 'id="policy-results"' in assignment.text
     assert 'aria-current="page">Reports' in reports.text
     assert 'id="report-estimate"' in reports.text
+
+
+def test_database_tabs_share_page_shell(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-database-shell.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    session = _seed(init_db(str(db_path)), count=2)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        pages = {
+            "policies": client.get("/database/policies"),
+            "customers": client.get("/database/customers"),
+            "assignment": client.get("/database/needs-customer-assignment"),
+            "reports": client.get("/database/reports"),
+        }
+
+    for response in pages.values():
+        assert response.status_code == 200
+        assert 'class="database-page"' in response.text
+        assert 'id="database-page-header"' in response.text
+        assert 'class="workspace-heading database-hero"' in response.text
+        assert 'class="database-tabs database-page-tabs"' in response.text
+
+    assert "Process new policy" in pages["policies"].text
+    assert "Process new policy" not in pages["customers"].text
+    assert "db-toolbar" in pages["policies"].text
+    assert "db-toolbar" in pages["customers"].text
+    assert "Download CSV" in pages["reports"].text
 
 
 def test_policy_column_visibility_and_sort_headers_are_url_backed(monkeypatch, tmp_path):
@@ -1464,6 +1495,11 @@ def test_policy_detail_is_detached_and_exposes_controlled_edit(monkeypatch, tmp_
     assert "Taylor Morgan" in detail.text
     assert "Controlled-write migration slice" in detail.text
     assert f'/database/policies/{policy_id}/edit' in detail.text
+    assert 'id="policy-details"' in detail.text
+    assert 'id="policy-coverages"' in detail.text
+    assert 'class="coverage-row"' in detail.text
+    assert f'/database/policies/{policy_id}/coverages/edit' in detail.text
+    assert f'/database/policies/{policy_id}/vehicles/edit' in detail.text
     assert missing.status_code == 404
     assert missing.json()["error_code"] == "policy.not_found"
 

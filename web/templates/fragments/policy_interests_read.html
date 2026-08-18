@@ -1,1 +1,22 @@
-<section id="policy-interests" class="record-section" aria-live="polite"><div class="section-heading"><div><h2>Additional interests</h2><a href="/database/policies/{{ detail.policy.id }}/interests/edit" hx-get="/database/policies/{{ detail.policy.id }}/interests/edit" hx-target="#policy-interests" hx-swap="outerHTML">Edit interests</a></div><span>{{ detail.policy.additional_interests | length }}</span></div>{% if interest_notice %}<p class="form-notice notice-success" role="status">{{ interest_notice }}</p>{% endif %}{% if detail.policy.additional_interests %}<ul class="record-list">{% for interest in detail.policy.additional_interests %}<li><strong>{{ interest.name }}</strong><span>{{ interest.interest_type or 'Additional interest' }}{% if interest.address %} · {{ interest.address }}{% endif %}</span></li>{% endfor %}</ul>{% else %}<p class="section-empty">No additional interests recorded.</p>{% endif %}</section>
+<section id="policy-interests" class="record-section" aria-live="polite">
+  <div class="section-heading">
+    <div class="section-heading-title">
+      <h2>Additional interests</h2>
+      <span>{{ detail.policy.additional_interests | length }}</span>
+    </div>
+    <a class="policy-edit-icon" href="/database/policies/{{ detail.policy.id }}/interests/edit" hx-get="/database/policies/{{ detail.policy.id }}/interests/edit" hx-target="#policy-interests" hx-swap="outerHTML"><span class="visually-hidden">Edit interests</span></a>
+  </div>
+  {% if interest_notice %}<p class="form-notice notice-success" role="status">{{ interest_notice }}</p>{% endif %}
+  {% if detail.policy.additional_interests %}
+  <ul class="record-list">
+    {% for interest in detail.policy.additional_interests %}
+    <li>
+      <strong>{{ interest.name }}</strong>
+      <span>{{ interest.interest_type or 'Additional interest' }}{% if interest.address %} · {{ interest.address }}{% endif %}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="section-empty">No additional interests recorded.</p>
+  {% endif %}
+</section>

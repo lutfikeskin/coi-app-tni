@@ -142,6 +142,7 @@ def test_streamlit_visual_shell_reflows_without_page_overflow(
             canvas: root.getPropertyValue('--canvas').trim(),
             railBackground: rail.backgroundColor,
             overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            pageOverflowY: document.documentElement.scrollHeight - document.documentElement.clientHeight,
           };
         }"""
     )
@@ -150,3 +151,5 @@ def test_streamlit_visual_shell_reflows_without_page_overflow(
     assert metrics["canvas"] == "#f8f9fa"
     assert metrics["railBackground"] == "rgb(255, 255, 255)"
     assert metrics["overflow"] <= 1
+    if width >= 821:
+        assert metrics["pageOverflowY"] <= 1

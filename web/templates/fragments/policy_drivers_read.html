@@ -1,1 +1,22 @@
-<section id="policy-drivers" class="record-section" aria-live="polite"><div class="section-heading"><div><h2>Drivers</h2><a href="/database/policies/{{ detail.policy.id }}/drivers/edit" hx-get="/database/policies/{{ detail.policy.id }}/drivers/edit" hx-target="#policy-drivers" hx-swap="outerHTML">Edit drivers</a></div><span>{{ detail.policy.drivers | length }}</span></div>{% if driver_notice %}<p class="form-notice notice-success" role="status">{{ driver_notice }}</p>{% endif %}{% if detail.policy.drivers %}<ul class="record-list">{% for driver in detail.policy.drivers %}<li><strong>{{ driver.full_name }}</strong><span>{% if driver.is_excluded %}Excluded driver{% else %}Listed driver{% endif %}{% if driver.license_number %} · License {{ driver.license_number }}{% endif %}</span></li>{% endfor %}</ul>{% else %}<p class="section-empty">No drivers recorded.</p>{% endif %}</section>
+<section id="policy-drivers" class="record-section" aria-live="polite">
+  <div class="section-heading">
+    <div class="section-heading-title">
+      <h2>Drivers</h2>
+      <span>{{ detail.policy.drivers | length }}</span>
+    </div>
+    <a class="policy-edit-icon" href="/database/policies/{{ detail.policy.id }}/drivers/edit" hx-get="/database/policies/{{ detail.policy.id }}/drivers/edit" hx-target="#policy-drivers" hx-swap="outerHTML"><span class="visually-hidden">Edit drivers</span></a>
+  </div>
+  {% if driver_notice %}<p class="form-notice notice-success" role="status">{{ driver_notice }}</p>{% endif %}
+  {% if detail.policy.drivers %}
+  <ul class="record-list">
+    {% for driver in detail.policy.drivers %}
+    <li>
+      <strong>{{ driver.full_name }}</strong>
+      <span>{% if driver.is_excluded %}Excluded driver{% else %}Listed driver{% endif %}{% if driver.license_number %} · License {{ driver.license_number }}{% endif %}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="section-empty">No drivers recorded.</p>
+  {% endif %}
+</section>

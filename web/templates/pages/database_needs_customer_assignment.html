@@ -1,13 +1,7 @@
 {% extends "shell/base.html" %}
 {% block content %}
 <div class="database-page">
-<header class="workspace-heading">
-  <div>
-    <p class="page-kicker">Follow-up queue</p>
-    <h1>Database</h1>
-    <p>Search and inspect policies, customers, assignments, and operational reports.</p>
-  </div>
-</header>
+{% include "fragments/database_page_header.html" %}
 {% set database_tab_target = true %}
 {% include "fragments/database_tabs.html" %}
 <div id="database-page-content">

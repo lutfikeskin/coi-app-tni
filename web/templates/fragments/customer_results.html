@@ -1,9 +1,11 @@
 <section id="customer-results" class="policy-results customer-results" aria-live="polite" aria-busy="false">
-  <div class="result-summary">
-    {% if results.total_items %}
-    <p>Showing <strong>{{ results.start_item }}–{{ results.end_item }}</strong> of <strong>{{ results.total_items }}</strong> customers</p>
-    {% else %}<p>0 customers</p>{% endif %}
-    <span>Page {{ results.page }}{% if results.total_pages %} of {{ results.total_pages }}{% endif %}</span>
+  <div class="result-summary db-result-bar">
+    <div class="result-summary-copy">
+      {% if results.total_items %}
+      <p>Showing <strong>{{ results.start_item }}–{{ results.end_item }}</strong> of <strong>{{ results.total_items }}</strong> customers</p>
+      {% else %}<p>0 customers</p>{% endif %}
+      <span>Page {{ results.page }}{% if results.total_pages %} of {{ results.total_pages }}{% endif %}</span>
+    </div>
   </div>
 
   {% if results.rows %}

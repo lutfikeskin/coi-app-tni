@@ -1,6 +1,9 @@
 <section id="policy-details" aria-live="polite">
   {% if detail.notice %}<p class="form-notice notice-{{ detail.notice_tone }}" role="status">{{ detail.notice }}</p>{% endif %}
-  <div class="detail-actions"><h2>Policy details</h2><a href="/database/policies/{{ detail.policy.id }}/edit" hx-get="/database/policies/{{ detail.policy.id }}/edit" hx-target="#policy-details" hx-swap="outerHTML">Edit details</a></div>
+  <div class="detail-actions">
+    <h2>Policy details</h2>
+    <a href="/database/policies/{{ detail.policy.id }}/edit" hx-get="/database/policies/{{ detail.policy.id }}/edit" hx-target="#policy-details" hx-swap="outerHTML">Edit details</a>
+  </div>
   <section class="detail-grid" aria-label="Policy summary">
     <div><span>Carrier</span><strong>{{ detail.policy.carrier_name or 'Not recorded' }}</strong></div>
     <div><span>Underwriter</span><strong>{{ detail.policy.underwriter_name or 'Not recorded' }}</strong></div>

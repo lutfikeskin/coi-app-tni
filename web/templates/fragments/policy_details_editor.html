@@ -1,5 +1,5 @@
 <section id="policy-details" aria-live="polite">
-  <div class="detail-actions"><div><p class="page-kicker">Controlled edit</p><h2>Edit policy details</h2></div></div>
+  <div class="detail-actions"><h2>Policy details</h2></div>
   {% if editor.message %}<p class="form-notice notice-error" role="alert">{{ editor.message }}</p>{% endif %}
   {% if editor.errors.version %}<p class="field-error" role="alert">{{ editor.errors.version }}</p>{% endif %}
   <form class="policy-editor" method="post" action="/database/policies/{{ editor.policy_id }}" hx-post="/database/policies/{{ editor.policy_id }}" hx-target="#policy-details" hx-swap="outerHTML" hx-disabled-elt="find button[type='submit']">

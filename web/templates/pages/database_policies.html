@@ -1,17 +1,7 @@
 {% extends "shell/base.html" %}
 {% block content %}
 <div class="database-page">
-<header class="workspace-heading database-hero">
-  <div>
-    <p class="page-kicker">Customer operations</p>
-    <h1>Database</h1>
-    <p>Manage every customer policy — search by insured, policy number, VIN or interest, then open to review and edit.</p>
-  </div>
-  <div class="database-hero-actions">
-    <a class="primary-button" href="/policies/process">Process new policy</a>
-    <a class="secondary-button" href="/database/needs-customer-assignment">Assignment queue</a>
-  </div>
-</header>
+{% include "fragments/database_page_header.html" %}
 {% set database_tab_target = true %}
 {% include "fragments/database_tabs.html" %}
 <div id="database-page-content">
