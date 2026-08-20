@@ -141,6 +141,19 @@ def _build_policy_table_rows(
     return data_list
 
 
+def _selected_table_row(df: pd.DataFrame, selected_indices) -> pd.Series | None:
+    """Return the source row for a Streamlit dataframe single-row selection."""
+    if not selected_indices:
+        return None
+    try:
+        index = int(selected_indices[0])
+    except (TypeError, ValueError):
+        return None
+    if index < 0 or index >= len(df):
+        return None
+    return df.iloc[index]
+
+
 def _customer_is_organization(customer) -> bool:
     party = getattr(customer, "party", None)
     if party and (party.party_type or "").lower() == "organization":
@@ -389,8 +402,6 @@ def _policy_database_workspace(app_runtime):
             st.warning("No policy rows to display.")
             return
 
-        from st_aggrid import AgGrid, GridOptionsBuilder, GridUpdateMode, DataReturnMode
-
         df = pd.DataFrame(data_list)
 
         all_cols = list(df.columns)
@@ -427,45 +438,25 @@ def _policy_database_workspace(app_runtime):
             st.warning("Please select at least one column to display.")
             return
 
-        df_visible = df[cols_to_show]
-
-        gb = GridOptionsBuilder.from_dataframe(df_visible)
-        gb.configure_pagination(paginationAutoPageSize=False, paginationPageSize=20)
-        gb.configure_side_bar()
-        gb.configure_default_column(
-            groupable=True,
-            valueFormatter="x.toLocaleString()",
-            filterable=True,
-            sortable=True,
-            resizable=True,
-        )
-        gb.configure_selection("single", use_checkbox=True)
-        gridOptions = gb.build()
-
-        grid_response = AgGrid(
-            df,
-            gridOptions=gridOptions,
-            update_mode=GridUpdateMode.SELECTION_CHANGED,
-            data_return_mode=DataReturnMode.FILTERED_AND_SORTED,
-            fit_columns_on_grid_load=False,
+        # Native dataframe: streamlit-aggrid CCv1 stays blank on Streamlit 1.56
+        # with pandas 3.x (invalid NaN JSON / custom-component serialization).
+        grid_state = st.dataframe(
+            df[cols_to_show],
+            hide_index=True,
+            width="stretch",
             height=600,
-            width="100%",
-            theme="streamlit",
+            key="db_policy_records",
+            on_select="rerun",
+            selection_mode="single-row",
         )
-
-        selected = grid_response["selected_rows"]
+        selected_indices = []
+        if grid_state is not None:
+            selection = grid_state.get("selection") or {}
+            selected_indices = selection.get("rows") or []
+        sel_row = _selected_table_row(df, selected_indices)
+        has_selection = sel_row is not None
 
         st.divider()
-
-        has_selection = False
-        sel_row = None
-        if selected is not None:
-            if isinstance(selected, pd.DataFrame) and not selected.empty:
-                has_selection = True
-                sel_row = selected.iloc[0]
-            elif isinstance(selected, list) and len(selected) > 0:
-                has_selection = True
-                sel_row = selected[0]
 
         if has_selection:
             p_id = sel_row.get("ID")

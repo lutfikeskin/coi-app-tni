@@ -17,7 +17,6 @@ openpyxl
 pypdf
 requests
 streamlit-pdf-viewer
-streamlit-aggrid
 loguru
 pytest
 pytest-mock

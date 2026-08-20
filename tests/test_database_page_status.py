@@ -1,7 +1,10 @@
 from datetime import date
+from pathlib import Path
+
+import pandas as pd
 
 from core.database import AdditionalInterest, Policy
-from views.database_page import _build_policy_table_rows
+from views.database_page import _build_policy_table_rows, _selected_table_row
 
 
 def _completeness_stub(_policy_data, _document_type):
@@ -76,3 +79,27 @@ def test_policy_table_rows_show_only_matching_additional_interests():
     )[0]
     assert policy_match["Additional Interest"] == ""
     assert policy_match["Interest Type"] == ""
+
+
+def test_selected_table_row_uses_original_dataframe_index():
+    df = pd.DataFrame(
+        [
+            {"ID": 11, "Policy#": "A"},
+            {"ID": 22, "Policy#": "B"},
+            {"ID": 33, "Policy#": "C"},
+        ]
+    )
+
+    selected = _selected_table_row(df, [1])
+    assert selected is not None
+    assert int(selected["ID"]) == 22
+    assert selected["Policy#"] == "B"
+    assert _selected_table_row(df, []) is None
+    assert _selected_table_row(df, [-1]) is None
+    assert _selected_table_row(df, [99]) is None
+
+
+def test_database_page_does_not_use_aggrid():
+    source = Path("views/database_page.py").read_text(encoding="utf-8")
+    assert "st_aggrid" not in source
+    assert "AgGrid" not in source
