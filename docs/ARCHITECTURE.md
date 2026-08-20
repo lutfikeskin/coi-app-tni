@@ -118,7 +118,7 @@ The active architecture migration is `pipeline-migration`. Later milestones requ
 
 ## Target architecture (not implemented)
 
-This is the accepted future architecture. None of it is implemented yet. Current extraction and persistence behavior in [`EXTRACTION.md`](EXTRACTION.md) and [`DATABASE.md`](DATABASE.md) remain authoritative until later milestones land.
+This is the accepted future architecture and is not yet implemented as an integrated design. The current pipeline has an `ExtractionProductProfile` seam for `personal_auto` and `commercial_auto`, as described in [`EXTRACTION.md`](EXTRACTION.md). That seam is the present-state starting point, not the completed product-module boundary. Current extraction and persistence behavior in [`EXTRACTION.md`](EXTRACTION.md) and [`DATABASE.md`](DATABASE.md) remain authoritative until later milestones land.
 
 Target extraction runtime:
 
@@ -126,7 +126,7 @@ Target extraction runtime:
 preflight → route → product module → AI provider → validate → optional verifier → canonicalize
 ```
 
-- Small extraction runtime with product modules for schema, prompt/profile, validators, routing metadata, and ontology constraints.
+- Small extraction runtime with full product-module ownership of schema, prompt/profile, validators, routing metadata, and ontology constraints.
 - Thin Gemini adapter. Gemini-specific SDK types stay inside the adapter.
 - Deterministic validation with `PASS` / `REVIEW` / `BLOCK` reason codes. Validators detect. They do not invent document facts.
 - At most one targeted verifier pass per extraction run, then one revalidation.

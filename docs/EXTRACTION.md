@@ -69,11 +69,11 @@ Operational telemetry and evaluation reports must not store or emit expected/ext
 
 ## Target architecture (not implemented)
 
-None of the following exists in the current pipeline.
+The current pipeline has an initial product-profile seam in `modules/extraction/product_profiles.py`. Its `ExtractionProductProfile` contract has registered `personal_auto` and `commercial_auto` profiles. Those profiles obtain schemas from the global builders, and their validation/enrichment hook is a no-op. This seam is a starting point, not full product-module ownership or the integrated target architecture.
 
 Later milestones will route by the effective `(product_type, document_type)` pair, keep product schema/prompt/validator concerns in product modules, emit deterministic validation findings, and derive `PASS`, `REVIEW`, or `BLOCK` from system signals rather than model self-confidence. After that validation, at most one bounded targeted verification pass may run, followed by one revalidation. There is no repeated verifier loop.
 
-The current code does not implement product modules, structured PASS/REVIEW/BLOCK disposition, or a targeted verifier.
+The current code does not implement full product-module ownership, structured `PASS` / `REVIEW` / `BLOCK` disposition, or a targeted verifier.
 
 ## Evidence
 
