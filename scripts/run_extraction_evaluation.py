@@ -25,13 +25,16 @@ from core.extraction_contract import (
     extraction_contract_fingerprint,
 )
 
-REPORT_SCHEMA_VERSION = 3
+REPORT_SCHEMA_VERSION = 4
 COHORT_AUTHORITY = "accuracy_manifest"
 COHORT_PATH = "tests/accuracy_manifest.json"
 METRICS_CONTRACT = {
     "critical_scalars": {"category": "policy"},
     "collections": {"category": "collection_count"},
-    "coverage": {"metrics": ["precision", "recall"]},
+    "coverage": {
+        "metrics": ["precision", "recall"],
+        "precision_scope": "exhaustive_structured",
+    },
     "cost": {"field": "estimated_cost"},
     "latency": {"field": "p95_duration_ms", "aggregation": "p95"},
     "correction_burden": {
@@ -39,6 +42,35 @@ METRICS_CONTRACT = {
         "observed_reviewer_corrections_available": False,
     },
 }
+_FROZEN_METRIC_PATHS = (
+    "document_accuracy",
+    "field_accuracy",
+    "critical_error_count",
+    "estimated_cost",
+    "p95_duration_ms",
+    "critical_scalars.accuracy",
+    "critical_scalars.compared_field_count",
+    "critical_scalars.correct_field_count",
+    "critical_scalars.critical_error_count",
+    "critical_scalars.warning_count",
+    "collections.accuracy",
+    "collections.compared_field_count",
+    "collections.correct_field_count",
+    "collections.critical_error_count",
+    "collections.warning_count",
+    "coverage.precision",
+    "coverage.recall",
+    "correction_burden.mismatch_count",
+    "correction_burden.critical_mismatch_count",
+    "correction_burden.warning_mismatch_count",
+    "correction_burden.documents_with_mismatch",
+    "correction_burden.mismatches_per_document",
+)
+
+
+def _safe_fingerprint(*parts: Any) -> str:
+    payload = "|".join("" if part is None else str(part) for part in parts)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
 def _contract_identity() -> dict[str, Any]:
@@ -52,6 +84,73 @@ def _contract_identity() -> dict[str, Any]:
         "config_fingerprint": extraction_contract_fingerprint(),
         "cache_version": CACHE_VERSION,
     }
+
+
+def _report_identity(contract: dict[str, Any] | None) -> str:
+    contract = contract or {}
+    return _safe_fingerprint(
+        contract.get("config_fingerprint"),
+        contract.get("cache_version"),
+    )
+
+
+def _contract_changed(
+    baseline_contract: dict[str, Any] | None,
+    current_contract: dict[str, Any] | None,
+) -> bool:
+    baseline_contract = baseline_contract or {}
+    current_contract = current_contract or {}
+    return (
+        baseline_contract.get("config_fingerprint")
+        != current_contract.get("config_fingerprint")
+        or baseline_contract.get("cache_version")
+        != current_contract.get("cache_version")
+    )
+
+
+def _manifest_fingerprint() -> str:
+    path = ROOT / COHORT_PATH
+    try:
+        content = path.read_bytes()
+    except OSError:
+        content = b""
+    return hashlib.sha256(content).hexdigest()[:16]
+
+
+def _public_readiness(readiness: dict[str, Any]) -> dict[str, Any]:
+    missing_ids = readiness.get("missing_or_invalid_fixture_ids") or []
+    return {
+        "schema_version": readiness.get("schema_version"),
+        "sanitized_count": readiness.get("sanitized_count"),
+        "available_sanitized_count": readiness.get("available_sanitized_count"),
+        "required_release_fixture_count": readiness.get(
+            "required_release_fixture_count"
+        ),
+        "missing_or_invalid_fixture_count": len(missing_ids),
+        "private_holdout_count": readiness.get("private_holdout_count"),
+        "required_private_holdout_count": readiness.get(
+            "required_private_holdout_count"
+        ),
+        "sanitized_ready": readiness.get("sanitized_ready"),
+        "private_holdout_ready": readiness.get("private_holdout_ready"),
+        "release_ready": readiness.get("release_ready"),
+    }
+
+
+def _public_live_metrics(metrics: dict[str, Any]) -> dict[str, Any]:
+    public = {
+        key: value for key, value in metrics.items() if key != "cases"
+    }
+    public["failures"] = [
+        {
+            "carrier": failure.get("carrier"),
+            "document_type": failure.get("document_type"),
+            "policy_type": failure.get("policy_type"),
+            "fields": list(failure.get("fields") or []),
+        }
+        for failure in public.get("failures") or []
+    ]
+    return public
 
 
 def _live_cases(tier: str = "sanitized") -> list[dict[str, Any]]:
@@ -258,7 +357,71 @@ def _summarize_checks(checks: list[dict[str, Any]]) -> dict[str, Any]:
             "false_positive": coverage_false_positive,
             "precision": _ratio(coverage_true_positive, coverage_precision_denominator),
             "recall": _ratio(coverage_true_positive, coverage_recall_denominator),
+            "precision_scope": "checks",
         },
+    }
+
+
+def _coverage_presence_counts(
+    checks: list[dict[str, Any]],
+) -> tuple[int, int, int]:
+    true_positive = 0
+    false_negative = 0
+    false_positive = 0
+    for check in checks:
+        if check.get("category") != "coverage_presence":
+            continue
+        if check.get("unexpected"):
+            false_positive += 1
+        elif check.get("status") == "correct":
+            true_positive += 1
+        else:
+            false_negative += 1
+    return true_positive, false_negative, false_positive
+
+
+def _coverage_metrics_from_cases(cases: list[dict[str, Any]]) -> dict[str, Any]:
+    exhaustive_checks: list[dict[str, Any]] = []
+    declared_checks: list[dict[str, Any]] = []
+    exhaustive_case_count = 0
+    non_exhaustive_case_count = 0
+    for case in cases:
+        checks = [
+            check
+            for check in case.get("checks", [])
+            if check.get("category") == "coverage_presence"
+        ]
+        if not checks:
+            continue
+        if case.get("compare_mode") == "structured":
+            exhaustive_case_count += 1
+            exhaustive_checks.extend(checks)
+        else:
+            non_exhaustive_case_count += 1
+        declared_checks.extend(
+            check for check in checks if not check.get("unexpected")
+        )
+
+    exhaustive_tp, _exhaustive_fn, exhaustive_fp = _coverage_presence_counts(
+        exhaustive_checks
+    )
+    declared_tp, declared_fn, _declared_fp = _coverage_presence_counts(declared_checks)
+    if exhaustive_case_count == 0:
+        precision = None
+        precision_scope = "unavailable"
+    else:
+        precision = _ratio(exhaustive_tp, exhaustive_tp + exhaustive_fp)
+        precision_scope = "exhaustive_structured"
+    return {
+        "true_positive": exhaustive_tp,
+        "false_negative": declared_fn,
+        "false_positive": exhaustive_fp,
+        "precision": precision,
+        "recall": _ratio(declared_tp, declared_tp + declared_fn),
+        "precision_scope": precision_scope,
+        "exhaustive_case_count": exhaustive_case_count,
+        "non_exhaustive_case_count": non_exhaustive_case_count,
+        "declared_true_positive": declared_tp,
     }
 
 
@@ -271,6 +434,7 @@ def _summarize_cases(cases: list[dict[str, Any]]) -> dict[str, Any]:
         "passed": passed,
         "document_accuracy": _ratio(passed, len(cases)),
         **summary,
+        "coverage": _coverage_metrics_from_cases(cases),
         "correction_burden": _correction_burden(cases, checks),
     }
 
@@ -373,7 +537,6 @@ def _run_live_cases(api_key: str, max_cases: int, tier: str = "sanitized") -> di
         checks = comparison_data["checks"]
         case_results.append(
             {
-                "fixture_id": case.get("id") or golden_path.stem,
                 "tier": case.get("tier") or tier,
                 **dimensions,
                 "compare_mode": comparison_data["compare_mode"],
@@ -389,7 +552,6 @@ def _run_live_cases(api_key: str, max_cases: int, tier: str = "sanitized") -> di
     summary = _summarize_cases(case_results)
     failures = [
         {
-            "fixture_id": case["fixture_id"],
             "carrier": case["carrier"],
             "document_type": case["document_type"],
             "policy_type": case["policy_type"],
@@ -425,27 +587,29 @@ def _run_live_cases(api_key: str, max_cases: int, tier: str = "sanitized") -> di
             for values in sorted(run_contracts, key=lambda row: str(row))
         ],
         "failures": failures[:25],
-        "cases": case_results,
     }
+
+
+def _nested_metric(metrics: dict[str, Any], path: str) -> Any:
+    current: Any = metrics
+    for part in path.split("."):
+        if not isinstance(current, dict):
+            return None
+        current = current.get(part)
+    return current
 
 
 def _metric_deltas(current: dict, baseline: dict) -> dict[str, Any]:
     current_metrics = current.get("metrics") or {}
     baseline_metrics = baseline.get("metrics") or {}
     deltas = {}
-    for field in (
-        "document_accuracy",
-        "field_accuracy",
-        "critical_error_count",
-        "estimated_cost",
-        "p95_duration_ms",
-    ):
-        current_value = current_metrics.get(field)
-        baseline_value = baseline_metrics.get(field)
+    for path in _FROZEN_METRIC_PATHS:
+        current_value = _nested_metric(current_metrics, path)
+        baseline_value = _nested_metric(baseline_metrics, path)
         if isinstance(current_value, (int, float)) and isinstance(
             baseline_value, (int, float)
         ):
-            deltas[field] = round(current_value - baseline_value, 6)
+            deltas[path] = round(current_value - baseline_value, 6)
     return deltas
 
 
@@ -501,6 +665,10 @@ def _render_markdown(report: dict) -> str:
     metrics = report.get("metrics")
     if metrics:
         coverage = metrics.get("coverage") or {}
+        precision = coverage.get("precision")
+        precision_display = (
+            "unavailable" if precision is None else precision
+        )
         lines.extend(
             [
                 "",
@@ -513,7 +681,8 @@ def _render_markdown(report: dict) -> str:
                 f"(`{metrics['field_accuracy']}`)",
                 f"- Critical errors: `{metrics['critical_error_count']}`",
                 f"- Coverage precision / recall: "
-                f"`{coverage.get('precision')}` / `{coverage.get('recall')}`",
+                f"`{precision_display}` / `{coverage.get('recall')}` "
+                f"(`{coverage.get('precision_scope') or 'unavailable'}`)",
                 f"- Estimated cost: `${metrics['estimated_cost']}`",
                 f"- P95 duration: `{metrics['p95_duration_ms']} ms`",
             ]
@@ -568,9 +737,9 @@ def _persist_report(report: dict, output_dir: Path = Path("artifacts")) -> dict:
         if baseline:
             report["baseline_comparison"] = {
                 "report": baseline_path.name,
-                "contract_changed": (
-                    baseline.get("contract", {}).get("config_fingerprint")
-                    != report["contract"]["config_fingerprint"]
+                "contract_changed": _contract_changed(
+                    baseline.get("contract"),
+                    report.get("contract"),
                 ),
                 "metric_deltas": _metric_deltas(report, baseline),
             }
@@ -582,8 +751,8 @@ def _persist_report(report: dict, output_dir: Path = Path("artifacts")) -> dict:
         .replace(".", "")
         .replace("+", "_")
     )
-    fingerprint = report["contract"]["config_fingerprint"]
-    history_path = history_dir / f"{stamp}_{report['tier']}_{fingerprint}.json"
+    identity = _report_identity(report.get("contract"))
+    history_path = history_dir / f"{stamp}_{report['tier']}_{identity}.json"
     latest_json = output_dir / "extraction_accuracy_readiness.json"
     latest_markdown = output_dir / "extraction_accuracy_readiness.md"
     report["artifacts"] = {
@@ -615,8 +784,9 @@ def main() -> int:
             "authority": COHORT_AUTHORITY,
             "path": COHORT_PATH,
             "tier": tier,
+            "manifest_fingerprint": _manifest_fingerprint(),
         },
-        "readiness": manifest_readiness(private_root),
+        "readiness": _public_readiness(manifest_readiness(private_root)),
         "private_root_configured": bool(private_root),
         "live_execution": False,
     }
@@ -639,7 +809,9 @@ def main() -> int:
             int(os.getenv("ACCURACY_MAX_CASES", str(default_max_cases))),
         )
         report["live_execution"] = True
-        report["metrics"] = _run_live_cases(api_key, max_cases, tier=tier)
+        report["metrics"] = _public_live_metrics(
+            _run_live_cases(api_key, max_cases, tier=tier)
+        )
 
     output_dir = Path(os.getenv("ACCURACY_OUTPUT_DIR", "artifacts"))
     _persist_report(report, output_dir)

@@ -12,9 +12,13 @@ from scripts.run_extraction_evaluation import (
     _default_max_cases,
     _durable_run_usage,
     _live_cases,
+    _metric_deltas,
     _nearest_rank_percentile,
     _persist_report,
+    _public_live_metrics,
+    _public_readiness,
     _render_markdown,
+    _report_identity,
     _summarize_cases,
     _summarize_checks,
 )
@@ -98,6 +102,7 @@ def test_check_summary_emits_field_accuracy_and_coverage_precision_recall():
         "false_positive": 1,
         "precision": 0.5,
         "recall": 0.5,
+        "precision_scope": "checks",
     }
     assert summary["by_field"]["policy.policy_number"]["accuracy"] == 1.0
     assert summary["critical_scalars"] == {
@@ -160,6 +165,7 @@ def _sample_report(generated_at: str, field_accuracy: float) -> dict:
             "routing_model": "routing-model",
             "extraction_model": "extraction-model",
             "config_fingerprint": "test-fingerprint",
+            "cache_version": "v_auto_testcache",
         },
         "readiness": {
             "sanitized_count": 5,
@@ -179,7 +185,32 @@ def _sample_report(generated_at: str, field_accuracy: float) -> dict:
             "field_accuracy": field_accuracy,
             "critical_error_count": 0,
             "complete_case_set": True,
-            "coverage": {"precision": 1.0, "recall": 1.0},
+            "coverage": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "precision_scope": "exhaustive_structured",
+            },
+            "critical_scalars": {
+                "compared_field_count": 6,
+                "correct_field_count": 6,
+                "critical_error_count": 0,
+                "warning_count": 0,
+                "accuracy": 1.0,
+            },
+            "collections": {
+                "compared_field_count": 2,
+                "correct_field_count": 2,
+                "critical_error_count": 0,
+                "warning_count": 0,
+                "accuracy": 1.0,
+            },
+            "correction_burden": {
+                "mismatch_count": 0,
+                "critical_mismatch_count": 0,
+                "warning_mismatch_count": 0,
+                "documents_with_mismatch": 0,
+                "mismatches_per_document": 0.0,
+            },
             "estimated_cost": 0.01,
             "p95_duration_ms": 100,
         },
@@ -419,6 +450,7 @@ def test_metrics_contract_does_not_claim_observed_reviewer_corrections():
     assert METRICS_CONTRACT["critical_scalars"]["category"] == "policy"
     assert METRICS_CONTRACT["collections"]["category"] == "collection_count"
     assert METRICS_CONTRACT["coverage"]["metrics"] == ["precision", "recall"]
+    assert METRICS_CONTRACT["coverage"]["precision_scope"] == "exhaustive_structured"
     assert METRICS_CONTRACT["cost"]["field"] == "estimated_cost"
     assert METRICS_CONTRACT["latency"]["field"] == "p95_duration_ms"
 
@@ -447,9 +479,267 @@ def test_readiness_report_records_frozen_evaluation_contract(tmp_path, monkeypat
     assert report["metrics_contract"] == METRICS_CONTRACT
     assert report["cohort"]["authority"] == COHORT_AUTHORITY
     assert report["cohort"]["path"] == "tests/accuracy_manifest.json"
-    assert "9300089751" not in serialized
-    assert "ABC EXPRESS" not in serialized
-    assert "W1Y40BHY3NT108525" not in serialized
+    assert report["cohort"]["manifest_fingerprint"]
+    assert report["readiness"]["missing_or_invalid_fixture_count"] == 0
+    assert "fixtures" not in report["readiness"]
+    assert "missing_or_invalid_fixture_ids" not in report["readiness"]
+    assert "fixture_id" not in serialized
+    assert "pdf_path" not in serialized
+    assert "golden_path" not in serialized
     assert "layout_fingerprint" not in serialized
+    for row in fixture_inventory():
+        fixture_id = str(row.get("id") or "")
+        if fixture_id:
+            assert fixture_id not in serialized
+        for key in ("pdf_path", "golden_path"):
+            value = str(row.get(key) or "")
+            if not value:
+                continue
+            assert value not in serialized
+            assert Path(value).name not in serialized
     assert "Cache version:" in markdown
     assert "Correction burden" not in markdown
+
+
+def test_cache_only_contract_change_is_detected_in_history_identity(tmp_path):
+    first = _sample_report("2026-07-19T10:00:00+00:00", 0.8)
+    first["contract"]["cache_version"] = "v_auto_cacheaaa"
+    first_paths = _persist_report(first, tmp_path)
+
+    second = _sample_report("2026-07-19T11:00:00+00:00", 0.8)
+    second["contract"]["cache_version"] = "v_auto_cachebbb"
+    _persist_report(second, tmp_path)
+
+    assert (
+        first["contract"]["config_fingerprint"]
+        == second["contract"]["config_fingerprint"]
+    )
+    assert second["baseline_comparison"]["contract_changed"] is True
+    assert Path(first_paths["history"]).name != Path(
+        second["artifacts"]["history"]
+    ).name
+    assert _report_identity(first["contract"]) != _report_identity(
+        second["contract"]
+    )
+
+
+def test_metric_deltas_include_frozen_nested_metrics():
+    current = {
+        "metrics": {
+            "document_accuracy": 1.0,
+            "field_accuracy": 0.9,
+            "critical_error_count": 1,
+            "estimated_cost": 0.02,
+            "p95_duration_ms": 120,
+            "critical_scalars": {
+                "accuracy": 0.8,
+                "compared_field_count": 10,
+                "correct_field_count": 8,
+                "critical_error_count": 1,
+                "warning_count": 0,
+            },
+            "collections": {
+                "accuracy": 1.0,
+                "compared_field_count": 2,
+                "correct_field_count": 2,
+                "critical_error_count": 0,
+                "warning_count": 0,
+            },
+            "coverage": {"precision": 0.5, "recall": 0.75},
+            "correction_burden": {
+                "mismatch_count": 4,
+                "critical_mismatch_count": 1,
+                "warning_mismatch_count": 1,
+                "documents_with_mismatch": 2,
+                "mismatches_per_document": 2.0,
+            },
+        }
+    }
+    baseline = {
+        "metrics": {
+            "document_accuracy": 0.9,
+            "field_accuracy": 0.8,
+            "critical_error_count": 2,
+            "estimated_cost": 0.01,
+            "p95_duration_ms": 100,
+            "critical_scalars": {
+                "accuracy": 0.7,
+                "compared_field_count": 10,
+                "correct_field_count": 7,
+                "critical_error_count": 2,
+                "warning_count": 1,
+            },
+            "collections": {
+                "accuracy": 0.5,
+                "compared_field_count": 2,
+                "correct_field_count": 1,
+                "critical_error_count": 1,
+                "warning_count": 0,
+            },
+            "coverage": {"precision": 1.0, "recall": 0.5},
+            "correction_burden": {
+                "mismatch_count": 2,
+                "critical_mismatch_count": 2,
+                "warning_mismatch_count": 0,
+                "documents_with_mismatch": 1,
+                "mismatches_per_document": 1.0,
+            },
+        }
+    }
+
+    deltas = _metric_deltas(current, baseline)
+
+    assert deltas["document_accuracy"] == 0.1
+    assert deltas["field_accuracy"] == 0.1
+    assert deltas["critical_error_count"] == -1
+    assert deltas["estimated_cost"] == 0.01
+    assert deltas["p95_duration_ms"] == 20
+    assert deltas["critical_scalars.accuracy"] == 0.1
+    assert deltas["critical_scalars.correct_field_count"] == 1
+    assert deltas["critical_scalars.critical_error_count"] == -1
+    assert deltas["collections.accuracy"] == 0.5
+    assert deltas["collections.correct_field_count"] == 1
+    assert deltas["coverage.precision"] == -0.5
+    assert deltas["coverage.recall"] == 0.25
+    assert deltas["correction_burden.mismatch_count"] == 2
+    assert deltas["correction_burden.documents_with_mismatch"] == 1
+    assert deltas["correction_burden.mismatches_per_document"] == 1.0
+
+
+def test_coverage_precision_uses_exhaustive_cohort_only():
+    summary = _summarize_cases(
+        [
+            {
+                "passed": True,
+                "compare_mode": "structured",
+                "checks": [
+                    {
+                        "field": "coverages.AUTO_LIAB_CSL.presence",
+                        "category": "coverage_presence",
+                        "status": "correct",
+                    },
+                    {
+                        "field": "coverages.MED_PAY.presence",
+                        "category": "coverage_presence",
+                        "status": "warning",
+                        "unexpected": True,
+                    },
+                ],
+            },
+            {
+                "passed": True,
+                "compare_mode": "flat",
+                "checks": [
+                    {
+                        "field": "coverages.AUTO_LIAB_CSL.presence",
+                        "category": "coverage_presence",
+                        "status": "correct",
+                    }
+                ],
+            },
+        ]
+    )
+
+    coverage = summary["coverage"]
+    assert coverage["precision"] == 0.5
+    assert coverage["recall"] == 1.0
+    assert coverage["precision_scope"] == "exhaustive_structured"
+    assert coverage["true_positive"] == 1
+    assert coverage["false_positive"] == 1
+    assert coverage["declared_true_positive"] == 2
+    assert coverage["precision"] != round(2 / 3, 6)
+
+
+def test_coverage_precision_unavailable_for_non_exhaustive_only_cohort():
+    summary = _summarize_cases(
+        [
+            {
+                "passed": True,
+                "compare_mode": "flat",
+                "checks": [
+                    {
+                        "field": "coverages.AUTO_LIAB_CSL.presence",
+                        "category": "coverage_presence",
+                        "status": "correct",
+                    }
+                ],
+            }
+        ]
+    )
+
+    assert summary["coverage"]["precision"] is None
+    assert summary["coverage"]["precision_scope"] == "unavailable"
+    assert summary["coverage"]["recall"] == 1.0
+    assert summary["coverage"]["false_positive"] == 0
+
+
+def test_public_readiness_drops_fixture_identifiers_and_paths():
+    public = _public_readiness(
+        {
+            "schema_version": 2,
+            "sanitized_count": 1,
+            "available_sanitized_count": 0,
+            "required_release_fixture_count": 40,
+            "missing_or_invalid_fixture_ids": ["named-fixture"],
+            "private_holdout_count": 0,
+            "required_private_holdout_count": 25,
+            "sanitized_ready": False,
+            "private_holdout_ready": False,
+            "release_ready": False,
+            "fixtures": [
+                {
+                    "id": "named-fixture",
+                    "pdf_path": "tests/data/example.pdf",
+                    "golden_path": "tests/data/example.json",
+                }
+            ],
+        }
+    )
+    serialized = json.dumps(public)
+
+    assert public["missing_or_invalid_fixture_count"] == 1
+    assert "fixtures" not in public
+    assert "missing_or_invalid_fixture_ids" not in public
+    assert "named-fixture" not in serialized
+    assert "pdf_path" not in serialized
+    assert "golden_path" not in serialized
+    assert "tests/data/example" not in serialized
+
+
+def test_public_live_metrics_drop_case_identifiers():
+    public = _public_live_metrics(
+        {
+            "case_count": 1,
+            "failures": [
+                {
+                    "fixture_id": "named-fixture",
+                    "carrier": "geico",
+                    "document_type": "memorandum",
+                    "policy_type": "commercial_auto",
+                    "fields": ["policy.policy_number"],
+                }
+            ],
+            "cases": [
+                {
+                    "fixture_id": "named-fixture",
+                    "pdf_path": "tests/data/example.pdf",
+                    "golden_path": "tests/data/example.json",
+                }
+            ],
+        }
+    )
+    serialized = json.dumps(public)
+
+    assert "cases" not in public
+    assert "fixture_id" not in serialized
+    assert "named-fixture" not in serialized
+    assert "pdf_path" not in serialized
+    assert "golden_path" not in serialized
+    assert public["failures"] == [
+        {
+            "carrier": "geico",
+            "document_type": "memorandum",
+            "policy_type": "commercial_auto",
+            "fields": ["policy.policy_number"],
+        }
+    ]
