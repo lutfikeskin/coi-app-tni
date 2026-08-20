@@ -20,7 +20,7 @@ from core.application.dto.reports import (
 from core.application.portfolio import PortfolioService
 from core.audit import AuditActor, AuditEvent
 from core.database import AdditionalInterest, Customer, CustomerEntity, Policy
-from core.services import PolicyService
+from tests.policy_app import PolicyService
 from utils.exporter import (
     create_additional_interests_csv,
     create_customer_directory_csv,

@@ -7,6 +7,7 @@ never in web routes or presenters.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -196,3 +197,110 @@ def coverage_fingerprint_fields(
     for _key, payload_key, _label, _default in GL_CUSTOM_FIELD_SPECS:
         fingerprint[payload_key] = applied.get(payload_key) or ""
     return fingerprint
+
+
+def parse_bool_form(raw: str | None) -> bool:
+    return str(raw or "").strip().lower() in {"1", "true", "on", "yes"}
+
+
+def parse_coverage_form(
+    *,
+    has_general_liability: str = "",
+    gl_limits_preset: str = "",
+    has_auto_liability: str = "",
+    liability_limit: str = "",
+    has_cargo: str = "",
+    cargo_limit: str = "",
+    cargo_deductible: str = "",
+    has_reefer: str = "",
+    reefer_limit: str = "",
+    reefer_deductible: str = "",
+    comp_deductible: str = "",
+    coll_deductible: str = "",
+    gl_occurrence_limit: str = "",
+    gl_fire_damage_limit: str = "",
+    gl_med_exp_limit: str = "",
+    gl_personal_adv_limit: str = "",
+    gl_general_aggregate: str = "",
+    gl_products_aggregate: str = "",
+) -> CoiCoverageFormInput:
+    preset = (gl_limits_preset or "").strip() or GL_LIMITS_DEFAULT
+    if preset not in WEB_GL_LIMITS_OPTIONS:
+        preset = GL_LIMITS_DEFAULT
+    gl_custom_values = {
+        "gl_occurrence_limit": (gl_occurrence_limit or "").strip(),
+        "gl_fire_damage_limit": (gl_fire_damage_limit or "").strip(),
+        "gl_med_exp_limit": (gl_med_exp_limit or "").strip(),
+        "gl_personal_adv_limit": (gl_personal_adv_limit or "").strip(),
+        "gl_general_aggregate": (gl_general_aggregate or "").strip(),
+        "gl_products_aggregate": (gl_products_aggregate or "").strip(),
+    }
+    return CoiCoverageFormInput(
+        has_general_liability=parse_bool_form(has_general_liability),
+        gl_limits_preset=preset,
+        gl_custom_values=gl_custom_values,
+        has_auto_liability=parse_bool_form(has_auto_liability),
+        liability_limit=(liability_limit or "").strip(),
+        has_cargo=parse_bool_form(has_cargo),
+        cargo_limit=(cargo_limit or "").strip(),
+        cargo_deductible=(cargo_deductible or "").strip(),
+        has_reefer=parse_bool_form(has_reefer),
+        reefer_limit=(reefer_limit or "").strip(),
+        reefer_deductible=(reefer_deductible or "").strip(),
+        comp_deductible=(comp_deductible or "").strip(),
+        coll_deductible=(coll_deductible or "").strip(),
+    )
+
+
+def parse_insured_overrides(
+    *,
+    insured_name: str = "",
+    insured_address: str = "",
+    insured_city: str = "",
+    insured_state_code: str = "",
+    insured_zip: str = "",
+    carrier_name: str = "",
+    naic_number: str = "",
+) -> dict[str, str]:
+    raw = {
+        "insured_name": insured_name,
+        "insured_address": insured_address,
+        "insured_city": insured_city,
+        "insured_state_code": insured_state_code,
+        "insured_zip": insured_zip,
+        "carrier_name": carrier_name,
+        "naic_number": naic_number,
+    }
+    return {key: (value or "").strip() for key, value in raw.items() if (value or "").strip()}
+
+
+def parse_holder_overrides(
+    *,
+    holder_name: str = "",
+    holder_address: str = "",
+    holder_city: str = "",
+    holder_state: str = "",
+    holder_zip: str = "",
+    holder_email: str = "",
+) -> dict[str, str]:
+    raw = {
+        "name": holder_name,
+        "address": holder_address,
+        "city": holder_city,
+        "state": holder_state,
+        "zip": holder_zip,
+        "email": holder_email,
+    }
+    return {key: (value or "").strip() for key, value in raw.items() if (value or "").strip()}
+
+
+@dataclass(frozen=True)
+class CoiIssueCommand:
+    policy_id: int
+    holder_names: tuple[str, ...]
+    coverage: CoiCoverageFormInput | None = None
+    insured_overrides: Mapping[str, str] | None = None
+    holder_overrides: Mapping[str, str] | None = None
+    desc_font_size: int = 8
+    idempotency_key: str = ""
+    mode: str = "single"

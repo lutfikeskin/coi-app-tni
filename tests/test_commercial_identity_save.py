@@ -2,7 +2,7 @@ import core.history_model  # noqa: F401 - registers PolicyHistory for SQLAlchemy
 
 from core.customer_resolver import CustomerResolver
 from core.database import Account, AccountPartyRole, Customer, Party, Policy
-from core.services import PolicyService
+from tests.policy_app import PolicyService
 
 
 def _commercial_extraction(policy_number: str, insured_name: str, business_name: str | None = None):

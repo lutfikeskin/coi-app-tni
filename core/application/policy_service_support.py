@@ -41,6 +41,7 @@ class PolicySaveContext:
     source: str
     extraction_result: dict
     link_customer: bool = True
+    review_identity: object | None = None
 
 
 def build_manual_extraction_result(policy_payload: dict) -> dict:

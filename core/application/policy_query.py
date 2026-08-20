@@ -7,9 +7,7 @@ import re
 from collections.abc import Iterator
 from datetime import date, timedelta
 
-from google import genai
-from google.genai import types
-from sqlalchemy import case, func, or_, text
+from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session, selectinload
 
 from core.application.dto.common import PageResult
@@ -38,14 +36,12 @@ from core.application.dto.policies import (
 from core.application.policy_factory import normalize_policy_data
 from core.collection_compare import policy_collection_payload
 from core.application.policy_lifecycle import resolve_policy_status
-from core.application.policy_normalization import SQL_SCHEMA_CONTEXT
 from core.application.policy_service_support import (
     RELATIONSHIP_CANDIDATE_LIMIT,
     RELATIONSHIP_SCORE_THRESHOLD,
     score_policy_relationship,
     preview_orphan_customer_cleanup,
 )
-from core.application.usage_service import UsageService
 from core.audit import AuditActor
 from core.database import (
     Account,
@@ -1077,48 +1073,3 @@ class PolicyQueryService:
                 )
 
         return sorted(scored, key=lambda item: item["score"], reverse=True)[:RELATIONSHIP_CANDIDATE_LIMIT]
-
-    def ask_your_data(self, user_query, api_key):
-        if not api_key:
-            return None, "API Key missing."
-
-        client = genai.Client(api_key=api_key)
-
-        try:
-            response = client.models.generate_content(
-                model="gemini-3.1-flash-lite",
-                contents=[
-                    SQL_SCHEMA_CONTEXT,
-                    f"User Question: {user_query}\nSQL:",
-                ],
-                config=types.GenerateContentConfig(
-                    thinking_config=types.ThinkingConfig(thinking_budget=0)
-                ),
-            )
-            usage_md = getattr(response, "usage_metadata", None)
-            if usage_md:
-                UsageService(self.session).log_usage(
-                    model_name="gemini-3.1-flash-lite",
-                    input_tokens=usage_md.prompt_token_count or 0,
-                    output_tokens=usage_md.candidates_token_count or 0,
-                    request_type="query_sql",
-                )
-            generated_sql = response.text.strip()
-
-            generated_sql = generated_sql.replace("```sql", "").replace("```", "").strip()
-            if generated_sql.endswith(";"):
-                generated_sql = generated_sql[:-1].strip()
-
-            if not generated_sql.lower().startswith("select"):
-                return None, f"Safety Error: Only SELECT queries are allowed. Generated: {generated_sql}"
-            if ";" in generated_sql:
-                return None, f"Safety Error: Multiple statements (;) are not allowed. Generated: {generated_sql}"
-
-            result = self.session.execute(text(generated_sql))
-            columns = result.keys()
-            rows = [dict(zip(columns, row)) for row in result.fetchall()]
-
-            return rows, generated_sql
-
-        except Exception as e:
-            return None, f"Error: {e}"

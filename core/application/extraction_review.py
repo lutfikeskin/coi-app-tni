@@ -29,11 +29,7 @@ from core.application.policy_collection_edits import (
     COVERAGE_LIMIT_FIELDS,
     INTEREST_FIELDS,
     VEHICLE_FIELDS,
-    eligible_coverage_vins,
-    parse_coverage_rows,
-    parse_driver_rows,
-    parse_interest_rows,
-    parse_vehicle_rows,
+    parse_named_collections,
 )
 from core.application.policy_review import PolicyReviewPreview
 from core.coverage_ontology import COVERAGE_REGISTRY
@@ -305,68 +301,33 @@ def parse_review_collection_overrides(
     flags: Mapping[str, bool],
 ) -> ReviewCollectionOverrides:
     """Parse collection form fields using shared policy_collection_edits validators."""
-    collection_error: str | None = None
-    vehicles = None
-    drivers = None
-    coverages = None
-    interests = None
-    vehicle_drafts: list[dict[str, str]] = []
-    driver_drafts: list[dict[str, str]] = []
-    coverage_drafts: list[dict[str, str]] = []
-    interest_drafts: list[dict[str, str]] = []
-    vehicle_errors: dict[int, dict[str, str]] = {}
-    driver_errors: dict[int, dict[str, str]] = {}
-    coverage_errors: dict[int, dict[str, str]] = {}
-    interest_errors: dict[int, dict[str, str]] = {}
-
-    if flags.get("vehicles"):
-        parsed = parse_vehicle_rows(items)
-        vehicle_drafts = parsed.drafts
-        vehicles = parsed.normalized
-        vehicle_errors = parsed.errors
-        collection_error = collection_error or parsed.collection_error
-    if flags.get("drivers"):
-        parsed = parse_driver_rows(items)
-        driver_drafts = parsed.drafts
-        drivers = parsed.normalized
-        driver_errors = parsed.errors
-        collection_error = collection_error or parsed.collection_error
-    if flags.get("coverages"):
-        if vehicles is not None:
-            eligible = eligible_coverage_vins(row.get("vin") for row in vehicles)
-        else:
-            raw_vins = [
-                value
-                for key, value in items
-                if key.startswith("vehicles.") and key.endswith(".vin")
-            ]
-            eligible = eligible_coverage_vins(raw_vins)
-        parsed = parse_coverage_rows(items, eligible_vins=eligible)
-        coverage_drafts = parsed.drafts
-        coverages = parsed.normalized
-        coverage_errors = parsed.errors
-        collection_error = collection_error or parsed.collection_error
-    if flags.get("interests"):
-        parsed = parse_interest_rows(items)
-        interest_drafts = parsed.drafts
-        interests = parsed.normalized
-        interest_errors = parsed.errors
-        collection_error = collection_error or parsed.collection_error
-
+    kinds = tuple(kind for kind in ("vehicles", "drivers", "coverages", "interests") if flags.get(kind))
+    parsed = parse_named_collections(items, kinds=kinds) if kinds else {}
+    vehicles = parsed.get("vehicles")
+    drivers = parsed.get("drivers")
+    coverages = parsed.get("coverages")
+    interests = parsed.get("interests")
     return ReviewCollectionOverrides(
-        vehicles=vehicles,
-        drivers=drivers,
-        coverages=coverages,
-        interests=interests,
-        vehicle_drafts=vehicle_drafts,
-        driver_drafts=driver_drafts,
-        coverage_drafts=coverage_drafts,
-        interest_drafts=interest_drafts,
-        vehicle_errors=vehicle_errors,
-        driver_errors=driver_errors,
-        coverage_errors=coverage_errors,
-        interest_errors=interest_errors,
-        collection_error=collection_error,
+        vehicles=None if vehicles is None else vehicles.normalized,
+        drivers=None if drivers is None else drivers.normalized,
+        coverages=None if coverages is None else coverages.normalized,
+        interests=None if interests is None else interests.normalized,
+        vehicle_drafts=[] if vehicles is None else vehicles.drafts,
+        driver_drafts=[] if drivers is None else drivers.drafts,
+        coverage_drafts=[] if coverages is None else coverages.drafts,
+        interest_drafts=[] if interests is None else interests.drafts,
+        vehicle_errors={} if vehicles is None else vehicles.errors,
+        driver_errors={} if drivers is None else drivers.errors,
+        coverage_errors={} if coverages is None else coverages.errors,
+        interest_errors={} if interests is None else interests.errors,
+        collection_error=next(
+            (
+                result.collection_error
+                for result in (vehicles, drivers, coverages, interests)
+                if result is not None and result.collection_error
+            ),
+            None,
+        ),
     )
 
 
@@ -1074,6 +1035,7 @@ def build_extraction_review_read(
     review_policy_id: int | None = None,
     save_idempotency_key: str = "",
     skip_idempotency_key: str = "",
+    allow_skip: bool = True,
     draft_version: int = 0,
     has_draft: bool = False,
     policy_field_errors: Mapping[str, str] | None = None,
@@ -1110,7 +1072,7 @@ def build_extraction_review_read(
             review_disposition=review_disposition,
             review_policy_id=review_policy_id,
             can_save=False,
-            can_skip=False,
+            can_skip=allow_skip and not disposed,
             save_idempotency_key=save_idempotency_key,
             skip_idempotency_key=skip_idempotency_key,
             draft_version=0,
@@ -1173,7 +1135,7 @@ def build_extraction_review_read(
     if extractable is not None:
         extractable = bool(extractable)
 
-    can_skip = not disposed
+    can_skip = allow_skip and not disposed
     can_save = not disposed and extractable is not False
     is_endorsement = is_endorsement_payload(cleaned)
     can_edit_scalars = can_save and not is_endorsement

@@ -11,6 +11,8 @@
 | Backend sources | `views/process_policies_extraction.py`, `views/process_policies_review*.py`, `views/process_policies_endorsement.py`, `core/application/extraction_jobs.py`, `core/application/extraction_review.py`, `web/routes/process_policies.py`, extraction/application services |
 
 > **Progress note (reconciled 2026-07-28):** Wave 3 upload/job, bounded multi-file queue/cancel/retry, PDF/evidence/confidence review, scalar/collection/flat-limit editors, owner-scoped drafts, manual/endorsement paths, customer and duplicate decisions, full update diff, explicit update-versus-create, relationship actions, and per-document save/skip continuation are present. Existing-policy updates require `confirm_existing_update=True` (see `EXTRACTION.md` re-extraction semantics). Status remains Approved (not Implemented) pending focused scenario coverage, operator parity, staging telemetry, per-workflow flags, rollback, platform soak/recovery, and cutover evidence.
+>
+> **Happy-path note (2026-08-19):** Operators save clean documents from the workspace Ready list. Review is optional unless an existing policy must be confirmed. Succeeded job URLs redirect into review; review-save of a remaining batch item opens the next review, not another job interstitial.
 
 ## Goal and boundaries
 
@@ -42,7 +44,7 @@ Focused upload panel; semantic active-job list; collapsed settled activity and t
 
 ## User flows
 
-Primary: batch upload → per-item extraction → per-item Save/Review decision → optional review/evidence → duplicate preview → save → next. Each file keeps an independent decision even when uploaded in one batch. Changed existing policies require the operator to view/affirm the update comparison before persistence. Branches: retry failure; skip non-extractable quote; select one policy from multi-policy doc; application saves Active; endorsement; exact duplicate no-op link; renewal/replacement/same-customer; cancel/resume batch.
+Primary: batch upload → per-item extraction on the workspace → save from the Ready list, or open review when editing or confirming an update → save → next review or back to the workspace. Each file keeps an independent decision even when uploaded in one batch. Changed existing policies require the operator to view/affirm the update comparison on the review form before persistence. Branches: retry failure; skip non-extractable quote; select one policy from multi-policy doc; application saves Active; endorsement; exact duplicate no-op link; renewal/replacement/same-customer; cancel/resume batch.
 
 ## State model
 
@@ -74,7 +76,7 @@ Textual progress and statuses, accessible file selection/removal, native disclos
 - [x] Applications are bound evidence and save Active; quotes remain non-extractable.
 - [ ] Human correction semantics are preserved.
 - [ ] Idempotent save reconciliation prevents duplicate mutations.
-- [x] Successful web extraction stops at a per-document Save/Review decision instead of redirecting automatically.
+- [x] Successful web extraction stays on the workspace Ready list (Save plus Review) instead of auto-saving. A succeeded job URL with a usable review payload continues into review.
 - [x] Changed existing-policy saves require explicit server-enforced update confirmation via `confirm_existing_update` and expose a collapsed changed-only comparison.
 
 ## Dependencies, sources, and decisions

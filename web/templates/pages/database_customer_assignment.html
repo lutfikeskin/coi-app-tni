@@ -1,45 +1,44 @@
 {% extends "shell/base.html" %}
 {% block content %}
-<div class="database-page">
-<a class="back-link" href="{{ assignment.back_href }}">← Back to assignment queue</a>
-<header class="workspace-heading">
-  <div>
-    <p class="page-kicker">Needs customer assignment</p>
+<div class="database-page assignment-workspace">
+<nav class="policy-breadcrumb" aria-label="Breadcrumb">
+  <a class="back-link" href="{{ assignment.back_href }}">← Back to assignment queue</a>
+  <span class="policy-breadcrumb-sep" aria-hidden="true">/</span>
+  <span>{{ assignment.policy_number }}</span>
+</nav>
+
+<header class="assignment-hero">
+  <div class="assignment-hero-copy">
+    <p class="page-kicker">Assignment queue</p>
     <h1>{{ assignment.policy_number }}</h1>
-    <p>Confirm servicing customer and commercial account by selecting durable IDs. Names are suggestions only.</p>
+    <p class="assignment-hero-insured">{{ assignment.named_insured }}</p>
+    <p>Choose the person who services this policy.</p>
   </div>
+  <span class="status-badge status-expired">No servicing person</span>
 </header>
-{% include "fragments/database_tabs.html" %}
 
 {% if assignment.message %}
 <p class="form-notice notice-{{ assignment.message_tone }}" role="alert">{{ assignment.message }}</p>
 {% endif %}
 
-<section class="policy-results" aria-labelledby="assignment-facts">
-  <h2 id="assignment-facts" class="visually-hidden">Document facts</h2>
-  <dl class="impact-grid">
-    <div><dt>Named insured</dt><dd>{{ assignment.named_insured }}</dd></div>
-    <div><dt>Linked commercial account</dt><dd>{{ assignment.account_display_name }}{% if assignment.account_id %} <small>#{{ assignment.account_id }}</small>{% endif %}</dd></div>
-    <div><dt>Policy version</dt><dd>{{ assignment.version }}</dd></div>
-  </dl>
-</section>
+<dl class="assignment-facts">
+  <div>
+    <dt>Named insured</dt>
+    <dd>{{ assignment.named_insured }}</dd>
+  </div>
+  <div>
+    <dt>Commercial account</dt>
+    <dd>
+      {% if assignment.account_id %}
+      {{ assignment.account_display_name }} <small>#{{ assignment.account_id }}</small>
+      {% else %}
+      None linked yet
+      {% endif %}
+    </dd>
+  </div>
+</dl>
 
-<section class="collection-columns" aria-label="Candidate search">
-  <form method="get" action="{{ assignment.form_action }}" class="editor-panel">
-    <input type="hidden" name="back" value="{{ assignment.back_href }}">
-    <label>Search servicing customers
-      <input name="customer_q" value="{{ assignment.customer_query }}" autocomplete="off" placeholder="Person name">
-    </label>
-    <label>Search commercial accounts
-      <input name="account_q" value="{{ assignment.account_query }}" autocomplete="off" placeholder="Company or account name">
-    </label>
-    <div class="editor-actions">
-      <button type="submit">Search candidates</button>
-    </div>
-  </form>
-</section>
-
-<form method="post" action="{{ assignment.form_action }}" class="editor-panel">
+<form method="post" action="{{ assignment.form_action }}" class="assignment-form">
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <input type="hidden" name="version" value="{{ assignment.version }}">
   <input type="hidden" name="idempotency_key" value="{{ assignment.idempotency_key }}">
@@ -47,8 +46,20 @@
   <input type="hidden" name="customer_q" value="{{ assignment.customer_query }}">
   <input type="hidden" name="account_q" value="{{ assignment.account_query }}">
 
-  <fieldset>
-    <legend>Servicing customer</legend>
+  <section class="assignment-section" aria-labelledby="assignment-customer-heading">
+    <header class="assignment-section-heading">
+      <p class="assignment-step">1</p>
+      <div>
+        <h2 id="assignment-customer-heading">Confirm servicing customer</h2>
+        <p>Required. Select an existing person or add someone new.</p>
+      </div>
+    </header>
+    <div class="assignment-search">
+      <label for="assignment-customer-q">Search servicing customers
+        <input id="assignment-customer-q" form="assignment-customer-search" name="customer_q" value="{{ assignment.customer_query }}" autocomplete="off" placeholder="Person name">
+      </label>
+      <button type="submit" form="assignment-customer-search">Search candidates</button>
+    </div>
     {% if assignment.errors.customer_id %}<p class="field-error">{{ assignment.errors.customer_id }}</p>{% endif %}
     {% if assignment.customer_candidates %}
     <div class="policy-table-wrap">
@@ -70,29 +81,49 @@
         </tbody>
       </table>
     </div>
+    {% elif assignment.customer_query %}
+    <p class="assignment-empty">No people matched "{{ assignment.customer_query }}". Add a new person below, or try another name.</p>
     {% else %}
-    <p class="read-only-note">Search for an existing person customer, or create a new person below. Names never auto-select identity.</p>
+    <p class="assignment-empty">Search for an existing person, or add a new person below.</p>
     {% endif %}
-    <div class="form-grid" aria-label="Create new servicing contact">
-      <label for="new-customer-first-name">First name
-        <input id="new-customer-first-name" type="text" name="new_customer_first_name"
-               value="{{ assignment.create_first_name }}" autocomplete="given-name">
-      </label>
-      <label for="new-customer-last-name">Last name
-        <input id="new-customer-last-name" type="text" name="new_customer_last_name"
-               value="{{ assignment.create_last_name }}" autocomplete="family-name">
-      </label>
+    <div class="assignment-create">
+      <h3>Or add a new person</h3>
+      <div class="form-grid" aria-label="Create new servicing contact">
+        <label for="new-customer-first-name">First name
+          <input id="new-customer-first-name" type="text" name="new_customer_first_name"
+                 value="{{ assignment.create_first_name }}" autocomplete="given-name">
+        </label>
+        <label for="new-customer-last-name">Last name
+          <input id="new-customer-last-name" type="text" name="new_customer_last_name"
+                 value="{{ assignment.create_last_name }}" autocomplete="family-name">
+        </label>
+      </div>
+      {% if assignment.errors.new_customer_first_name %}<p class="field-error">{{ assignment.errors.new_customer_first_name }}</p>{% endif %}
+      {% if assignment.errors.new_customer_last_name %}<p class="field-error">{{ assignment.errors.new_customer_last_name }}</p>{% endif %}
     </div>
-    {% if assignment.errors.new_customer_first_name %}<p class="field-error">{{ assignment.errors.new_customer_first_name }}</p>{% endif %}
-    {% if assignment.errors.new_customer_last_name %}<p class="field-error">{{ assignment.errors.new_customer_last_name }}</p>{% endif %}
-  </fieldset>
+  </section>
 
-  <fieldset>
-    <legend>Commercial account</legend>
+  <section class="assignment-section" aria-labelledby="assignment-account-heading">
+    <header class="assignment-section-heading">
+      <p class="assignment-step">2</p>
+      <div>
+        <h2 id="assignment-account-heading">Commercial account</h2>
+        {% if assignment.account_id %}
+        <p>Keep {{ assignment.account_display_name }} unless the named insured is a different company.</p>
+        {% else %}
+        <p>Optional. Link an existing commercial account or create one from the named insured.</p>
+        {% endif %}
+      </div>
+    </header>
     {% if assignment.errors.account_id %}<p class="field-error">{{ assignment.errors.account_id }}</p>{% endif %}
-    {% if assignment.account_id and not assignment.account_candidates %}
-    <p>Retain linked account <strong>#{{ assignment.account_id }}</strong> ({{ assignment.account_display_name }}) unless you select a different candidate or create a separate account.</p>
-    {% endif %}
+
+    <div class="assignment-account-search">
+      <label for="assignment-account-q">Search commercial accounts
+        <input id="assignment-account-q" form="assignment-account-search" name="account_q" value="{{ assignment.account_query }}" autocomplete="off" placeholder="Company or account name">
+      </label>
+      <button type="submit" form="assignment-account-search">Search accounts</button>
+    </div>
+
     {% if assignment.account_candidates %}
     <div class="policy-table-wrap">
       <table class="policy-table">
@@ -114,22 +145,30 @@
       </table>
     </div>
     {% endif %}
-    <label>
+    <label class="assignment-separate">
       <input type="checkbox" name="create_separate_account" value="1"
              {% if assignment.create_separate_account %}checked{% endif %}>
-      Create a separate commercial account from named insured “{{ assignment.named_insured }}”
+      Create a separate commercial account from named insured "{{ assignment.named_insured }}"
     </label>
-    <p class="read-only-note">Do not select an existing account when creating a separate account. Same-name companies stay separate unless an operator selects an existing account ID.</p>
-  </fieldset>
+  </section>
 
   {% if assignment.errors.version %}<p class="field-error">{{ assignment.errors.version }}</p>{% endif %}
   {% if assignment.errors.idempotency_key %}<p class="field-error">{{ assignment.errors.idempotency_key }}</p>{% endif %}
   {% if assignment.errors.form %}<p class="field-error">{{ assignment.errors.form }}</p>{% endif %}
 
-  <div class="editor-actions">
+  <div class="editor-actions assignment-actions">
     <button type="submit">Save assignment</button>
     <a href="{{ assignment.back_href }}">Cancel</a>
   </div>
+</form>
+
+<form id="assignment-customer-search" method="get" action="{{ assignment.form_action }}" hidden>
+  <input type="hidden" name="back" value="{{ assignment.back_href }}">
+  <input type="hidden" name="account_q" value="{{ assignment.account_query }}">
+</form>
+<form id="assignment-account-search" method="get" action="{{ assignment.form_action }}" hidden>
+  <input type="hidden" name="back" value="{{ assignment.back_href }}">
+  <input type="hidden" name="customer_q" value="{{ assignment.customer_query }}">
 </form>
 </div>
 {% endblock %}

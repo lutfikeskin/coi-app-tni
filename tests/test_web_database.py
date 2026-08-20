@@ -182,6 +182,8 @@ def test_dashboard_and_database_assignment_queue_have_full_page_and_htmx_parity(
     assert policies_tab < customers_tab < assignment_tab < reports_tab
     assert "TNI-0002" in full_page.text and "TNI-0003" in full_page.text
     assert "TNI-0001" not in full_page.text
+    assert "No servicing person" in full_page.text
+    assert ">Assign<" in full_page.text or "Assign<span" in full_page.text
     assert fragment.status_code == 200
     assert 'id="policy-results"' in fragment.text
     assert "TNI-0002" in fragment.text and "TNI-0001" not in fragment.text
@@ -225,7 +227,7 @@ def test_needs_customer_assignment_page_two_preserves_safe_return_url(monkeypatc
         )
 
     assert full_page.status_code == 200
-    assert "Showing <strong>26–26</strong> of <strong>26</strong> policies" in full_page.text
+    assert "Showing <strong>26–26</strong> of <strong>26</strong> waiting" in full_page.text
     assert "TNI-0002" in full_page.text
     assert full_page.text.count(
         f"/database/needs-customer-assignment/2?back={encoded_queue_url}"
@@ -327,9 +329,10 @@ def test_assignment_queue_detail_and_post_resolve_customer(monkeypatch, tmp_path
         assert resolved.status_code == 303
         assert resolved.headers["location"] == "/database/needs-customer-assignment?assigned=1"
 
-        queue = client.get("/database/needs-customer-assignment")
+        queue = client.get("/database/needs-customer-assignment?assigned=1")
         assert queue.status_code == 200
         assert "No policies need customer assignment" in queue.text
+        assert "Customer assigned. That policy left the queue." in queue.text
 
     with UnitOfWork(engine) as uow:
         saved = uow.session.get(Policy, policy_id)

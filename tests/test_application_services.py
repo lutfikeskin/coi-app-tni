@@ -44,7 +44,7 @@ from core.database import (
 )
 from core.platform.runtime import AppRuntime
 from core.platform.streamlit_adapter import runtime_settings_from_streamlit
-from core.services import PolicyService
+from tests.policy_app import PolicyService
 from core.history_model import PolicyHistory
 
 
@@ -198,6 +198,54 @@ def test_policy_review_save_reviewed_copies_payload_and_sets_duplicate_action(mo
     assert result.updated_existing is True
     assert existing.premium == "$250"
     assert "_duplicate_action" not in payload
+
+
+def test_reviewed_coi_summary_saves_as_single_policy_update(mock_db_session):
+    existing = Policy(
+        policy_number="OWENS-1",
+        carrier_name="Old Carrier",
+        insured_name="Owens Logistics",
+        premium="$100",
+    )
+    mock_db_session.add(existing)
+    mock_db_session.commit()
+    payload = {
+        "classification": {"policy_type": "commercial_auto", "document_type": "memorandum"},
+        "document_type": "memorandum",
+        "policy_data_source": "coi_summary",
+        "policy": {
+            "policy_number": "OWENS-1",
+            "carrier_name": "New Carrier",
+            "insured_name": "Owens Logistics",
+            "premium": "$250",
+        },
+        "coi_summary": {
+            "policies": [
+                {
+                    "policy_number": "OWENS-1",
+                    "carrier_name": "Old Carrier",
+                    "insured_name": "Owens Logistics",
+                    "premium": "$100",
+                }
+            ]
+        },
+        "vehicles": [],
+        "drivers": [],
+        "coverages": [],
+        "additional_interests": [],
+    }
+
+    result = PolicyReviewService(mock_db_session).save_reviewed(
+        payload,
+        has_existing_policy=True,
+        duplicate_action="update_existing",
+    )
+
+    mock_db_session.refresh(existing)
+    assert result.success is True
+    assert "COI summary save skipped" not in result.message
+    assert existing.carrier_name == "New Carrier"
+    assert existing.premium == "$250"
 
 
 def test_policy_review_bulk_save_counts_new_updated_skipped_and_review(mock_db_session):

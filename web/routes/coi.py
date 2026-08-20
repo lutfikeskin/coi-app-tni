@@ -20,6 +20,10 @@ from core.application.coi_coverage_overrides import (
     GL_LIMITS_DEFAULT,
     WEB_GL_LIMITS_OPTIONS,
     CoiCoverageFormInput,
+    parse_bool_form,
+    parse_coverage_form,
+    parse_holder_overrides,
+    parse_insured_overrides,
 )
 from core.application.coi_query import normalize_holder_names
 from core.application.dto.coi import COI_DESC_FONT_DEFAULT, COI_DESC_FONT_SIZES, CoiPageRead
@@ -43,103 +47,6 @@ from web.security.authorization import require_http_capability
 
 router = APIRouter(tags=["create-coi"])
 templates = Jinja2Templates(directory="web/templates")
-
-
-def _parse_bool_form(raw: str | None) -> bool:
-    return str(raw or "").strip().lower() in {"1", "true", "on", "yes"}
-
-
-def _parse_coverage_form(
-    *,
-    has_general_liability: str = "",
-    gl_limits_preset: str = "",
-    has_auto_liability: str = "",
-    liability_limit: str = "",
-    has_cargo: str = "",
-    cargo_limit: str = "",
-    cargo_deductible: str = "",
-    has_reefer: str = "",
-    reefer_limit: str = "",
-    reefer_deductible: str = "",
-    comp_deductible: str = "",
-    coll_deductible: str = "",
-    gl_occurrence_limit: str = "",
-    gl_fire_damage_limit: str = "",
-    gl_med_exp_limit: str = "",
-    gl_personal_adv_limit: str = "",
-    gl_general_aggregate: str = "",
-    gl_products_aggregate: str = "",
-) -> CoiCoverageFormInput:
-    preset = (gl_limits_preset or "").strip() or GL_LIMITS_DEFAULT
-    if preset not in WEB_GL_LIMITS_OPTIONS:
-        preset = GL_LIMITS_DEFAULT
-    gl_custom_values = {
-        "gl_occurrence_limit": (gl_occurrence_limit or "").strip(),
-        "gl_fire_damage_limit": (gl_fire_damage_limit or "").strip(),
-        "gl_med_exp_limit": (gl_med_exp_limit or "").strip(),
-        "gl_personal_adv_limit": (gl_personal_adv_limit or "").strip(),
-        "gl_general_aggregate": (gl_general_aggregate or "").strip(),
-        "gl_products_aggregate": (gl_products_aggregate or "").strip(),
-    }
-    return CoiCoverageFormInput(
-        has_general_liability=_parse_bool_form(has_general_liability),
-        gl_limits_preset=preset,
-        gl_custom_values=gl_custom_values,
-        has_auto_liability=_parse_bool_form(has_auto_liability),
-        liability_limit=(liability_limit or "").strip(),
-        has_cargo=_parse_bool_form(has_cargo),
-        cargo_limit=(cargo_limit or "").strip(),
-        cargo_deductible=(cargo_deductible or "").strip(),
-        has_reefer=_parse_bool_form(has_reefer),
-        reefer_limit=(reefer_limit or "").strip(),
-        reefer_deductible=(reefer_deductible or "").strip(),
-        comp_deductible=(comp_deductible or "").strip(),
-        coll_deductible=(coll_deductible or "").strip(),
-    )
-
-
-def _parse_insured_overrides(
-    *,
-    insured_name: str = "",
-    insured_address: str = "",
-    insured_city: str = "",
-    insured_state_code: str = "",
-    insured_zip: str = "",
-    carrier_name: str = "",
-    naic_number: str = "",
-) -> dict[str, str]:
-    """Certificate-only insured/carrier overlay; never written back to the policy row."""
-    raw = {
-        "insured_name": insured_name,
-        "insured_address": insured_address,
-        "insured_city": insured_city,
-        "insured_state_code": insured_state_code,
-        "insured_zip": insured_zip,
-        "carrier_name": carrier_name,
-        "naic_number": naic_number,
-    }
-    return {key: (value or "").strip() for key, value in raw.items() if (value or "").strip()}
-
-
-def _parse_holder_overrides(
-    *,
-    holder_name: str = "",
-    holder_address: str = "",
-    holder_city: str = "",
-    holder_state: str = "",
-    holder_zip: str = "",
-    holder_email: str = "",
-) -> dict[str, str]:
-    """Ad-hoc holder field edits for the current certificate only."""
-    raw = {
-        "name": holder_name,
-        "address": holder_address,
-        "city": holder_city,
-        "state": holder_state,
-        "zip": holder_zip,
-        "email": holder_email,
-    }
-    return {key: (value or "").strip() for key, value in raw.items() if (value or "").strip()}
 
 
 def _parse_policy_id(raw: str | int | None) -> int | None:
@@ -552,8 +459,8 @@ def create_coi_page(
         request,
         context,
         job_uuid=job,
-        auto_download=_parse_bool_form(download),
-        draft_notice=_parse_bool_form(draft),
+        auto_download=parse_bool_form(download),
+        draft_notice=parse_bool_form(draft),
         draft_error=draft_error,
     )
     return _render_create_coi(
@@ -819,7 +726,7 @@ def create_coi_compose_defaults(
     cleaned_mode = _normalize_mode(mode)
     holders = _holders_from_query(holder)
     holder_name = holders[0] if holders else ""
-    coverage = _parse_coverage_form(
+    coverage = parse_coverage_form(
         has_general_liability=has_general_liability,
         gl_limits_preset=gl_limits_preset,
         has_auto_liability=has_auto_liability,
@@ -853,9 +760,9 @@ def create_coi_compose_defaults(
             selected_vehicle_ids=vehicle_ids,
             coverage=coverage,
             description=description,
-            description_dirty=_parse_bool_form(description_dirty),
+            description_dirty=parse_bool_form(description_dirty),
             desc_font_size=_parse_desc_font_size(desc_font_size),
-            reset_description=_parse_bool_form(reset_description),
+            reset_description=parse_bool_form(reset_description),
         )
         page = query_service.build_page(
             policy_id=parsed_id,
@@ -882,7 +789,7 @@ def create_coi_compose_defaults(
     )
     fragment = (
         "fragments/create_coi_operations.html"
-        if _parse_bool_form(reset_description)
+        if parse_bool_form(reset_description)
         else "fragments/create_coi_coverage.html"
     )
     return templates.TemplateResponse(
@@ -947,7 +854,7 @@ def create_coi_preview(
     holders = _holders_from_query(holder)
     cleaned_mode = _normalize_mode(mode)
     preview_holder = holders[0] if holders else ""
-    coverage = _parse_coverage_form(
+    coverage = parse_coverage_form(
         has_general_liability=has_general_liability,
         gl_limits_preset=gl_limits_preset,
         has_auto_liability=has_auto_liability,
@@ -967,7 +874,7 @@ def create_coi_preview(
         gl_general_aggregate=gl_general_aggregate,
         gl_products_aggregate=gl_products_aggregate,
     )
-    insured_overrides = _parse_insured_overrides(
+    insured_overrides = parse_insured_overrides(
         insured_name=insured_name,
         insured_address=insured_address,
         insured_city=insured_city,
@@ -976,7 +883,7 @@ def create_coi_preview(
         carrier_name=carrier_name,
         naic_number=naic_number,
     )
-    holder_overrides = _parse_holder_overrides(
+    holder_overrides = parse_holder_overrides(
         holder_name=holder_name,
         holder_address=holder_address,
         holder_city=holder_city,
@@ -1131,7 +1038,7 @@ def create_coi_generate(
     holders = _holders_from_query(holder)
     cleaned_mode = _normalize_mode(mode)
     key = (idempotency_key or "").strip() or str(uuid4())
-    coverage = _parse_coverage_form(
+    coverage = parse_coverage_form(
         has_general_liability=has_general_liability,
         gl_limits_preset=gl_limits_preset,
         has_auto_liability=has_auto_liability,
@@ -1151,7 +1058,7 @@ def create_coi_generate(
         gl_general_aggregate=gl_general_aggregate,
         gl_products_aggregate=gl_products_aggregate,
     )
-    insured_overrides = _parse_insured_overrides(
+    insured_overrides = parse_insured_overrides(
         insured_name=insured_name,
         insured_address=insured_address,
         insured_city=insured_city,
@@ -1160,7 +1067,7 @@ def create_coi_generate(
         carrier_name=carrier_name,
         naic_number=naic_number,
     )
-    holder_overrides = _parse_holder_overrides(
+    holder_overrides = parse_holder_overrides(
         holder_name=holder_name,
         holder_address=holder_address,
         holder_city=holder_city,
@@ -1374,7 +1281,7 @@ def create_coi_job_gmail_draft(
                     recipient_text=recipient,
                     credentials_info=credentials_info,
                     account_email=account_email,
-                    allow_blank_recipient=_parse_bool_form(allow_blank_recipient),
+                    allow_blank_recipient=parse_bool_form(allow_blank_recipient),
                     ignored_uuid=(ignored_uuid or "").strip() or None,
                 )
             except ApplicationValidationError as exc:

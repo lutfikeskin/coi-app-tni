@@ -74,7 +74,7 @@
           <td data-label="Interest Type">{{ row.matched_interest_types or "—" }}</td>
           {% endif %}
           {% endfor %}
-          <td class="policy-actions-cell"><a class="row-action policy-view-button" href="{{ row.detail_href }}?back={{ results_url | urlencode }}">Manage<span class="visually-hidden"> {{ row.policy_number }}</span></a></td>
+          <td class="policy-actions-cell"><a class="row-action policy-view-button" href="{{ row.detail_href }}?back={{ results_url | urlencode }}">Open<span class="visually-hidden"> {{ row.policy_number }}</span></a></td>
         </tr>
       {% endfor %}
       </tbody>

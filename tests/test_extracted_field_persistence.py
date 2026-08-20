@@ -2,7 +2,7 @@ import core.history_model  # noqa: F401
 
 from core.application.document_provenance import DocumentProvenanceService
 from core.database import Document, ExtractedField, Policy
-from core.services import PolicyService
+from tests.policy_app import PolicyService
 
 
 def test_extraction_save_persists_document_and_fields(mock_db_session):

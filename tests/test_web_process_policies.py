@@ -113,6 +113,16 @@ def _csrf_and_idempotency(html: str) -> tuple[str, str | None]:
     return csrf.group(1), idem.group(1) if idem else None
 
 
+def _job_uuid_from_html(html: str) -> str:
+    match = re.search(r"/policies/process/jobs/([a-f0-9\-]+)", html)
+    assert match, "expected job href in page"
+    return match.group(1)
+
+
+def _job_uuids_from_html(html: str) -> list[str]:
+    return list(dict.fromkeys(re.findall(r"/policies/process/jobs/([a-f0-9\-]+)", html)))
+
+
 def test_anonymous_process_policies_is_unauthorized(monkeypatch, tmp_path):
     monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "process-anon.db"))
 
@@ -434,23 +444,20 @@ def test_upload_and_job_status_with_inline_executor(monkeypatch, tmp_path):
         )
         assert response.status_code == 303
         location = response.headers["location"]
-        # Stay on Process Policies — queue shows 3 options when ready
+        # Stay on Process Policies — queue shows Save and Review when ready
         assert location.startswith("/policies/process?uploaded=")
-        # Discover job via queued process page
         queued = client.get("/policies/process")
         assert queued.status_code == 200
-        import re as _re
-        m = _re.search(r'/policies/process/jobs/([a-f0-9\-]+)', queued.text)
-        assert m, "expected job href in queue"
-        location = f"/policies/process/jobs/{m.group(1)}"
+        assert ">Save</button>" in queued.text
+        assert "Review" in queued.text
+        assert "Save and create documents" not in queued.text
+        job_uuid = _job_uuid_from_html(queued.text)
+        location = f"/policies/process/jobs/{job_uuid}"
+        assert f"{location}/review" in queued.text
         status = client.get(location, follow_redirects=False)
-        assert status.status_code == 200
-        assert "Extraction complete" in status.text
-        # New 3-option labels
-        assert ">Save</button>" in status.text
-        assert "Save and create documents" in status.text
-        assert "Review and save" in status.text
-        review_location = f"{location}/review"
+        assert status.status_code == 303
+        assert status.headers["location"] == f"{location}/review"
+        review_location = status.headers["location"]
         review = client.get(review_location)
         assert review.status_code == 200
         assert "Save" in review.text
@@ -473,25 +480,28 @@ def test_upload_and_job_status_with_inline_executor(monkeypatch, tmp_path):
             headers={"HX-Request": "true"},
             follow_redirects=False,
         )
-        assert poll.status_code == 200
-        assert "Extraction complete" in poll.text
-        assert "HX-Redirect" not in poll.headers
+        assert poll.status_code == 204
+        assert poll.headers["HX-Redirect"] == review_location
 
-        _, direct_save_key = _csrf_and_idempotency(status.text)
+        _, direct_save_key = _csrf_and_idempotency(queued.text)
         direct_saved = client.post(
             f"{location}/save",
             data={
                 "_csrf": session.csrf_token,
                 "idempotency_key": direct_save_key,
+                "return_to": "queue",
             },
             headers={"X-CSRF-Token": session.csrf_token},
             follow_redirects=False,
         )
         assert direct_saved.status_code == 303
         assert "saved=1" in direct_saved.headers["location"]
+        assert "policy_id=" in direct_saved.headers["location"]
 
-        settled_queue = client.get("/policies/process")
+        settled_queue = client.get(direct_saved.headers["location"])
         assert settled_queue.status_code == 200
+        assert "Create a COI" in settled_queue.text
+        assert "/coi/create?policy_id=" in settled_queue.text
         assert "Recent activity" in settled_queue.text
         assert "Completed" in settled_queue.text
         assert "All documents handled." in settled_queue.text
@@ -750,7 +760,101 @@ def test_review_without_result_artifact_shows_reupload_guidance(monkeypatch, tmp
         response = client.get(f"/policies/process/jobs/{job_uuid}/review")
     assert response.status_code == 200
     assert "Re-upload" in response.text
+    assert "Remove from queue" not in response.text
     assert "SECRET_MODEL_TEXT" not in response.text
+
+
+def test_missing_result_bytes_can_be_removed_from_queue(monkeypatch, tmp_path):
+    db_path = tmp_path / "process-review-gone.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    session = _session(init_db(str(db_path)), role="user", email="operator@example.com")
+    pdf = _blank_pdf()
+    sha = hashlib.sha256(pdf).hexdigest()
+
+    settings = _settings(extraction_jobs_inline_enabled=True)
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        runtime = client.app.state.runtime
+        with UnitOfWork(runtime.engine) as uow:
+            user = uow.session.query(AppUser).filter_by(email="operator@example.com").one()
+            actor = AuditActor(user_id=int(user.id), email=user.email, role=user.role)
+            created = ExtractionJobService(
+                uow.session, runtime.artifact_store(), actor=actor
+            ).create_process_pdf_job(
+                content=pdf,
+                filename="stale-memo.pdf",
+                content_type="application/pdf",
+                sha256=sha,
+                idempotency_key="stale-snapshot",
+            )
+            uow.commit()
+            job_uuid = str(created.snapshot.job_id)
+
+        def _saveable(content, api_key, **kwargs):
+            run = ExtractionRun(
+                correlation_id=kwargs["correlation_id"],
+                document_sha256=sha,
+                status="succeeded",
+                started_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                steps_json=[],
+            )
+            kwargs["session"].add(run)
+            kwargs["session"].flush()
+            return (
+                {
+                    "document_type": "policy",
+                    "extractable": True,
+                    "policy": {
+                        "insured_name": "Ada Lovelace",
+                        "policy_number": "STALE-1",
+                    },
+                },
+                {"source": "test"},
+                None,
+            )
+
+        executor = ExtractionJobExecutor(
+            runtime.engine,
+            runtime.artifact_store(),
+            malware_scanner=AllowAllMalwareScanner(),
+            api_key="test-key",
+            process_pdf=_saveable,
+        )
+        assert executor.execute(job_uuid) is True
+        with UnitOfWork(runtime.engine) as uow:
+            job = JobOperationsService(uow.session).get(job_uuid)
+            result = JobOperationsService(uow.session).result_artifact_for_job(job)
+            assert result is not None
+            runtime.artifact_store().delete(str(result.storage_key))
+
+        queue = client.get("/policies/process")
+        assert queue.status_code == 200
+        assert "stale-memo.pdf" in queue.text
+        assert "could not be loaded" in queue.text
+        assert f'action="/policies/process/jobs/{job_uuid}/discard"' in queue.text
+        assert ">Remove<" in queue.text
+        assert f'href="/policies/process/jobs/{job_uuid}/review"' not in queue.text
+
+        review = client.get(f"/policies/process/jobs/{job_uuid}/review")
+        assert review.status_code == 200
+        assert "Review unavailable" in review.text
+        assert "Remove from queue" in review.text
+
+        removed = client.post(
+            f"/policies/process/jobs/{job_uuid}/discard",
+            data={
+                "_csrf": session.csrf_token,
+                "abandon": "1",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert removed.status_code == 303
+        assert removed.headers["location"].startswith("/policies/process")
+
+        after = client.get("/policies/process")
+        assert "stale-memo.pdf" not in after.text
 
 
 def test_operator_seeded_run_list_and_detail(monkeypatch, tmp_path):
@@ -1244,7 +1348,11 @@ def test_review_draft_refresh_survival_and_csrf(monkeypatch, tmp_path):
 
         after = client.get(saved.headers["location"])
         assert after.status_code == 200
-        assert "Draft Ada" in after.text or "Saved" in after.text
+        assert (
+            "Draft Ada" in after.text
+            or "Policy saved" in after.text
+            or "Saved" in after.text
+        )
         assert 'data-review-draft-autosave' not in after.text
 
 
@@ -1315,8 +1423,101 @@ def test_multi_file_upload_creates_jobs_and_populates_queue(monkeypatch, tmp_pat
         assert "second.pdf" in queue_page.text
         assert queue_page.text.count("Save") >= 2
         assert queue_page.text.count("Review") >= 2
+        assert "Save and create documents" not in queue_page.text
         for marker in FORBIDDEN_PAYLOAD_MARKERS:
             assert marker not in queue_page.text
+
+
+def test_review_save_advances_to_next_review(monkeypatch, tmp_path):
+    db_path = tmp_path / "process-next-review.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+
+    def _patched(
+        self,
+        file_bytes,
+        api_key,
+        status_callback=None,
+        force_refresh=False,
+        user_policy_type=None,
+        correlation_id=None,
+    ):
+        sha = hashlib.sha256(file_bytes).hexdigest()
+        run = ExtractionRun(
+            correlation_id=correlation_id or "extract-next",
+            document_sha256=sha,
+            status="succeeded",
+            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            steps_json=[],
+        )
+        self.session.add(run)
+        self.session.flush()
+        return (
+            {
+                "document_type": "policy",
+                "classification": {
+                    "policy_type": "commercial_auto",
+                    "document_type": "policy_declaration",
+                },
+                "policy": {
+                    "insured_name": "Ada Lovelace",
+                    "policy_number": f"WEB-NEXT-{sha[:8]}",
+                    "carrier_name": "Example Mutual",
+                    "effective_date": "2026-01-01",
+                    "expiration_date": "2027-01-01",
+                },
+                "coverages": [{"coverage_type": "AL", "limit_amount": 1000000}],
+            },
+            {"source": "test"},
+            None,
+        )
+
+    monkeypatch.setattr("core.extraction_service.ExtractionService.process_pdf", _patched)
+    settings = _settings(extraction_jobs_inline_enabled=True)
+    session = _session(init_db(str(db_path)), role="user", email="operator@example.com")
+    pdf_one = _blank_pdf(width=72, height=72)
+    pdf_two = _blank_pdf(width=144, height=144)
+
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get("/policies/process")
+        _, idem = _csrf_and_idempotency(page.text)
+        upload = client.post(
+            "/policies/process/uploads",
+            data={"_csrf": session.csrf_token, "idempotency_key": idem},
+            files=[
+                ("file", ("first.pdf", pdf_one, "application/pdf")),
+                ("file", ("second.pdf", pdf_two, "application/pdf")),
+            ],
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert upload.status_code == 303
+        queue_page = client.get("/policies/process")
+        job_uuids = _job_uuids_from_html(queue_page.text)
+        assert len(job_uuids) >= 2
+        first_job = job_uuids[0]
+        review = client.get(f"/policies/process/jobs/{first_job}/review")
+        assert review.status_code == 200
+        _, save_idem = _csrf_and_idempotency(review.text)
+        saved = client.post(
+            f"/policies/process/jobs/{first_job}/save",
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": save_idem,
+                "insured_name": "Ada Lovelace",
+                "duplicate_action": "create_new",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert saved.status_code == 303
+        next_location = saved.headers["location"]
+        assert next_location.endswith("/review")
+        next_job = _job_uuid_from_html(next_location)
+        assert next_job != first_job
+        assert next_job in job_uuids
 
 
 def test_multi_file_upload_skips_invalid_sibling_files(monkeypatch, tmp_path):
@@ -1772,22 +1973,22 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
             job_path = f"/policies/process/jobs/{_mm2.group(1)}"
         else:
             job_path = _loc2
-        completion = client.get(job_path)
-        assert completion.status_code == 200
-        assert "Existing policy found" in completion.text
-        assert "View differences" in completion.text
-        assert "confirm_existing_update" in completion.text
-        assert "premium" in completion.text.lower()
+        completion = client.get(job_path, follow_redirects=False)
+        assert completion.status_code == 303
+        assert completion.headers["location"] == f"{job_path}/review"
         review = client.get(f"{job_path}/review")
         assert review.status_code == 200
         assert "Existing policy found" in review.text
+        assert "View differences" in review.text
+        assert "confirm_existing_update" in review.text
+        assert "premium" in review.text.lower()
         assert "Update existing policy" in review.text
         assert "Create as new policy" in review.text
         assert "disabled" in review.text
-        assert "Customer match" in review.text
+        assert "Customer assignment" in review.text
         assert "No customer match — needs assignment" in review.text
         assert "Create new customer and save" in review.text
-        assert review.text.count("Save without customer") >= 1
+        assert review.text.count("Save without customer") == 1
         assert 'name="new_customer_first_name"' in review.text
         assert 'name="new_customer_last_name"' in review.text
 

@@ -51,6 +51,16 @@ class CollectionParseResult:
     collection_error: str | None
 
 
+COLLECTION_KINDS = ("vehicles", "drivers", "coverages", "interests")
+_FIELDS_BY_KIND = {
+    "vehicles": VEHICLE_FIELDS,
+    "drivers": DRIVER_FIELDS,
+    "coverages": COVERAGE_FIELDS,
+    "interests": INTEREST_FIELDS,
+}
+_TRUTHY = frozenset({"1", "true", "on", "yes"})
+
+
 def form_items(form: Any) -> list[tuple[str, str]]:
     """Normalize Starlette FormData / mapping into (key, value) pairs."""
     if hasattr(form, "multi_items"):
@@ -58,6 +68,73 @@ def form_items(form: Any) -> list[tuple[str, str]]:
     if isinstance(form, Mapping):
         return [(str(key), str(value)) for key, value in form.items()]
     raise TypeError("form must provide multi_items() or Mapping items")
+
+
+def _cell_to_form_text(kind: str, field: str, value: Any) -> str:
+    if value is None:
+        return ""
+    if kind == "drivers" and field == "is_excluded":
+        if isinstance(value, bool):
+            return "1" if value else ""
+        return "1" if str(value).strip().lower() in _TRUTHY else ""
+    return str(value).strip()
+
+
+def records_to_form_items(
+    kind: str,
+    records: Sequence[Mapping[str, Any]],
+) -> list[tuple[str, str]]:
+    """Turn editor records into the prefixed pairs both presentations already post."""
+    fields = _FIELDS_BY_KIND.get(kind)
+    if fields is None:
+        raise ValueError(f"Unknown collection kind: {kind}")
+    items: list[tuple[str, str]] = []
+    for index, record in enumerate(records):
+        if not isinstance(record, Mapping):
+            continue
+        for field in fields:
+            items.append((f"{kind}.{index}.{field}", _cell_to_form_text(kind, field, record.get(field))))
+    return items
+
+
+def parse_named_collections(
+    items: list[tuple[str, str]],
+    *,
+    kinds: Iterable[str] | None = None,
+) -> dict[str, CollectionParseResult]:
+    """Parse one or more named collections from the same prefixed form items."""
+    if kinds is None:
+        present: list[str] = []
+        joined_keys = {key for key, _ in items}
+        for kind in COLLECTION_KINDS:
+            prefix = f"{kind}."
+            if any(key.startswith(prefix) for key in joined_keys):
+                present.append(kind)
+        requested = tuple(present)
+    else:
+        requested = tuple(kinds)
+        unknown = [kind for kind in requested if kind not in _FIELDS_BY_KIND]
+        if unknown:
+            raise ValueError(f"Unknown collection kind: {unknown[0]}")
+
+    parsed: dict[str, CollectionParseResult] = {}
+    if "vehicles" in requested:
+        parsed["vehicles"] = parse_vehicle_rows(items)
+    if "drivers" in requested:
+        parsed["drivers"] = parse_driver_rows(items)
+    if "coverages" in requested:
+        if "vehicles" in parsed:
+            eligible = eligible_coverage_vins(row.get("vin") for row in parsed["vehicles"].normalized)
+        else:
+            eligible = eligible_coverage_vins(
+                value
+                for key, value in items
+                if key.startswith("vehicles.") and key.endswith(".vin")
+            )
+        parsed["coverages"] = parse_coverage_rows(items, eligible_vins=eligible)
+    if "interests" in requested:
+        parsed["interests"] = parse_interest_rows(items)
+    return parsed
 
 
 def coverage_code_options() -> tuple[tuple[str, str], ...]:

@@ -8,7 +8,7 @@ from core.application.policy_lifecycle import (
     resolve_policy_status,
 )
 from core.database import Policy, PolicyMaster, PolicyTerm
-from core.services import PolicyService
+from tests.policy_app import PolicyService
 
 
 def test_save_policy_creates_master_and_term(mock_db_session):

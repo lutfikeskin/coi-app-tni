@@ -1,8 +1,7 @@
-<section id="process-policies-upload" class="process-upload" aria-labelledby="process-upload-heading">
+<section id="process-policies-upload" class="process-upload">
   <div class="section-heading">
     <div>
       <p class="page-kicker">Start here</p>
-      <h2 id="process-upload-heading">Upload policy documents</h2>
     </div>
     <span class="process-upload-limit">Up to {{ runs.upload.max_files }} PDFs · {{ runs.upload.max_bytes_label }} each</span>
   </div>
@@ -22,7 +21,6 @@
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="idempotency_key" value="{{ runs.upload.idempotency_key }}">
     <div class="process-upload-files">
-      <label class="process-field-label" for="process-policy-files">PDF documents</label>
       <div class="upload-dropzone" data-upload-dropzone tabindex="0" role="button"
         aria-label="Drag and drop PDFs here, or choose files">
         <span class="upload-dropzone-icon" aria-hidden="true">↑</span>
@@ -46,11 +44,20 @@
       </div>
     </div>
     <details class="process-advanced">
-      <summary>Advanced options</summary>
+      <summary class="process-advanced-summary">
+        <span class="process-advanced-summary-label">Advanced options</span>
+        <span class="process-advanced-policy-type" data-upload-policy-type-label>
+          {%- for option in runs.upload.policy_type_options if option.selected -%}
+          {{ option.label }}
+          {%- else -%}
+          Auto-detect (recommended)
+          {%- endfor -%}
+        </span>
+      </summary>
       <div class="process-advanced-body">
         <label class="process-policy-type">
           Policy type
-          <select name="requested_policy_type" aria-describedby="process-policy-type-help">
+          <select name="requested_policy_type" data-upload-policy-type aria-describedby="process-policy-type-help">
             {% for option in runs.upload.policy_type_options %}
             <option value="{{ option.value }}" {% if option.selected %}selected{% endif %}>{{ option.label }}</option>
             {% endfor %}

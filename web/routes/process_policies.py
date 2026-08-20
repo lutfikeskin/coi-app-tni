@@ -31,6 +31,8 @@ from core.application.job_operations import JobIdempotencyConflictError
 from core.application.pdf_upload import validate_pdf_magic_and_type
 from core.application.policy_collection_edits import form_items
 from web.pdfjs import pdfjs_available
+from core.application.identity_service import ReviewIdentityDecision
+from core.application.policy_review import ReviewSaveCommand
 from web.presenters.process_policies import (
     present_process_policies_detail,
     present_process_policies_job,
@@ -333,6 +335,20 @@ def _job_status_response(
                 # Keep the job page available when the review artifact is stale.
                 review = None
     view = present_process_policies_job(detail, review=review, action_error=action_error)
+    # Succeeded jobs with a usable review continue into the workbench instead of
+    # stopping on a second Save/Review decision page.
+    if (
+        view.review_href
+        and review is not None
+        and review.available
+        and not action_error
+    ):
+        if request.headers.get("HX-Request", "").lower() == "true":
+            return Response(
+                status_code=204,
+                headers={"HX-Redirect": view.review_href, "Vary": "HX-Request"},
+            )
+        return RedirectResponse(view.review_href, status_code=303)
     template_context = {
         "job": view,
         "csrf_token": request.state.web_session.csrf_token,
@@ -759,9 +775,9 @@ def process_policies_job_review_draft_discard(
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
     with request.app.state.runtime.unit_of_work() as uow:
-        review = request.app.state.runtime.extraction_jobs(
+        review = request.app.state.runtime.policy_review(
             uow.session, actor=context.actor
-        ).discard_review_draft(job_uuid)
+        ).discard_draft(job_uuid)
         uow.commit()
     return _review_page(
         request,
@@ -778,6 +794,10 @@ def _process_saved_redirect(policy_id: int | None) -> str:
     if policy_id is None:
         return "/policies/process?saved=1"
     return f"/policies/process?saved=1&policy_id={int(policy_id)}"
+
+
+def _next_review_location(job_uuid: str) -> str:
+    return f"/policies/process/jobs/{job_uuid}/review"
 
 
 def _oldest_pending_review_job_uuid(
@@ -797,6 +817,15 @@ async def process_policies_job_save(
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
     form = await request.form()
+    if str(form.get("abandon") or "").strip().lower() in {"1", "true", "yes", "on"}:
+        with request.app.state.runtime.unit_of_work() as uow:
+            request.app.state.runtime.extraction_jobs(
+                uow.session, actor=context.actor
+            ).discard_failed_job(job_uuid)
+            uow.commit()
+        if request.headers.get("HX-Request", "").lower() == "true":
+            return _queue_status_response(request, context)
+        return RedirectResponse("/policies/process?discarded=1", status_code=303)
     idempotency_key = str(form.get("idempotency_key") or "").strip()
     if not idempotency_key:
         raise ApplicationValidationError(
@@ -823,21 +852,25 @@ async def process_policies_job_save(
     }
     return_to = str(form.get("return_to") or "").strip()
     with request.app.state.runtime.unit_of_work() as uow:
-        result = request.app.state.runtime.extraction_jobs(
+        result = request.app.state.runtime.policy_review(
             uow.session, actor=context.actor
-        ).save_review_for_job(
-            job_uuid,
-            idempotency_key=idempotency_key,
-            policy_overrides=overrides or None,
-            collection_overrides=collections,
-            duplicate_action=duplicate_action,
-            confirm_existing_update=confirm_existing_update,
-            confirm_customer_id=int(confirm_customer_id) if confirm_customer_id is not None else None,
-            deny_customer_match=deny_customer_match,
-            commercial_owner_name=commercial_owner_name,
-            create_customer_name=create_customer_name,
-            related_policy_id=related_policy_id,
-            relationship_type=relationship_type,
+        ).save(
+            ReviewSaveCommand(
+                job_uuid=job_uuid,
+                idempotency_key=idempotency_key,
+                policy_overrides=overrides or None,
+                collections=collections,
+                duplicate_action=duplicate_action,
+                confirm_existing_update=confirm_existing_update,
+                review_identity=ReviewIdentityDecision(
+                    confirm_customer_id=int(confirm_customer_id) if confirm_customer_id is not None else None,
+                    deny_customer_match=deny_customer_match,
+                    create_customer_name=create_customer_name,
+                ),
+                commercial_owner_name=commercial_owner_name,
+                related_policy_id=related_policy_id,
+                relationship_type=relationship_type,
+            )
         )
         uow.commit()
     # "Save and create documents" → go directly to COI creation for the saved policy
@@ -853,13 +886,13 @@ async def process_policies_job_save(
     if result.disposition == "noop_acknowledged":
         if next_job_uuid and not is_queue_save:
             return RedirectResponse(
-                f"/policies/process/jobs/{next_job_uuid}",
+                _next_review_location(next_job_uuid),
                 status_code=303,
             )
         return RedirectResponse(_process_saved_redirect(result.policy_id), status_code=303)
     if next_job_uuid and not is_queue_save:
         return RedirectResponse(
-            f"/policies/process/jobs/{next_job_uuid}",
+            _next_review_location(next_job_uuid),
             status_code=303,
         )
     return RedirectResponse(_process_saved_redirect(result.policy_id), status_code=303)
@@ -870,17 +903,21 @@ def process_policies_job_skip(
     job_uuid: str,
     request: Request,
     idempotency_key: str = Form(...),
+    return_to: str = Form(""),
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
     with request.app.state.runtime.unit_of_work() as uow:
-        request.app.state.runtime.extraction_jobs(
+        request.app.state.runtime.policy_review(
             uow.session, actor=context.actor
-        ).skip_review_for_job(job_uuid, idempotency_key=idempotency_key)
+        ).skip(job_uuid, idempotency_key=idempotency_key)
         uow.commit()
+    if request.headers.get("HX-Request", "").lower() == "true":
+        return _queue_status_response(request, context)
+    is_queue = return_to == "queue"
     next_job_uuid = _oldest_pending_review_job_uuid(request, context, exclude_job_uuid=job_uuid)
-    if next_job_uuid:
+    if next_job_uuid and not is_queue:
         return RedirectResponse(
-            f"/policies/process/jobs/{next_job_uuid}",
+            _next_review_location(next_job_uuid),
             status_code=303,
         )
     return RedirectResponse("/policies/process?discarded=1", status_code=303)

@@ -16,7 +16,7 @@ Search, inspect, export, and maintain policy/customer records. Entry is navigati
 
 ## Parity baseline
 
-- Policies, Customers, Needs customer assignment, and Reports areas. Needs customer assignment is a read-only queue for policies with null `customer_id`; it uses no name, driver, VIN, address, or extracted-suggestion heuristic.
+- Policies, Customers, Needs customer assignment, and Reports areas. Needs customer assignment is a work queue for policies with null `customer_id`; it uses no name, driver, VIN, address, or extracted-suggestion heuristic. Operators open a queued policy and assign a servicing person, optionally keeping or changing the commercial account.
 - Policy search/filter, column selection, paginated table, selected-policy summary, related policies, endorsements, edit action, Create COI handoff, and confirmed deletion danger zone.
 - Customer search/filter (active/all/orphans), paging, customer identity updates, alternate entity management, and clear empty states.
 - Report selection, expiring-window choice, matching-policy export, size warning, generation, CSV/XLSX download, and export audit.
@@ -42,11 +42,12 @@ Workspace header with search/filter/actions; primary policies/customers/needs-cu
 | Delete policy | Explicit typed/strong confirmation | Remove policy and report customer cleanup | Audited portfolio mutation | Conflict/dependency error leaves record intact |
 | Generate/download report | Valid report parameters | Prepared download | Export generation and audit on download | Job/retry state; no duplicate audit from rerender |
 | Update customer/entity | Valid identity input | Refresh detail/list | Identity service mutation | Inline conflict/validation response |
-| Open Needs customer assignment | Authenticated; policy has null `customer_id` | Paginated read-only follow-up queue | Read query only | Empty state explains that confirmed servicing-customer assignment occurs in policy review |
+| Open Needs customer assignment | Authenticated; policy has null `customer_id` | Paginated work queue of unassigned policies | Read query only | Empty state says the queue is clear; `?assigned=1` confirms the last save |
+| Save assignment | Authenticated with `POLICY_WRITE`; policy still unassigned | Policy leaves the queue; operator returns to the list | Identity assignment command | Validation or stale-version errors redisplay the assignment form |
 
 ## User flows
 
-Primary: search policies → inspect detail → edit or open COI. Alternatives: browse customers and repair identity; inspect orphan profiles; generate report; delete with confirmation; follow related policy; restore URL state after refresh.
+Primary: search policies → inspect detail → edit or open COI. Alternatives: browse customers and repair identity; inspect orphan profiles; generate report; delete with confirmation; follow related policy; work the Needs customer assignment queue; restore URL state after refresh.
 
 ## State model
 

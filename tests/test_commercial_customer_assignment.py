@@ -7,7 +7,7 @@ import pytest
 from core.application.identity_service import IdentityService
 from core.application.policy_persistence import PolicyPersistenceService
 from core.database import AccountAssignmentDecision, AccountPartyRole, Customer, Party, Policy
-from core.services import PolicyService
+from tests.policy_app import PolicyService
 
 
 def _commercial_payload(number: str, *, customer_id: int | None = None) -> dict:
@@ -119,10 +119,10 @@ def test_assignment_failure_rolls_back_decision_role_and_policy(mock_db_session,
     mock_db_session.add(customer)
     mock_db_session.commit()
 
-    persistence = PolicyPersistenceService(mock_db_session)
-    monkeypatch.setattr(persistence, "_record_policy_event", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("injected audit failure")))
+    identity = IdentityService(mock_db_session)
+    monkeypatch.setattr(identity, "_record_policy_event", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("injected audit failure")))
     with pytest.raises(RuntimeError, match="injected audit failure"):
-        persistence.resolve_customer_assignment(
+        identity.resolve_customer_assignment(
             policy_id=policy.id, customer_id=customer.id, account_id=policy.account_id,
             expected_version=original_version, idempotency_key="rollback-assignment-1", tenant_id=1,
         )
@@ -324,6 +324,24 @@ def test_assignment_creates_person_and_separate_account(mock_db_session):
             tenant_id=1,
             create_first_name="Ayaz",
             create_last_name="LLC",
+        )
+
+
+def test_resolve_customer_assignment_requires_first_and_last_name(mock_db_session):
+    service = PolicyService(mock_db_session)
+    assert service.save_policy_from_extraction(_commercial_payload("ASSIGN-NAME-1"))[0] is True
+    policy = mock_db_session.query(Policy).filter_by(policy_number="ASSIGN-NAME-1").one()
+
+    with pytest.raises(ValueError, match="first and last"):
+        PolicyPersistenceService(mock_db_session).resolve_customer_assignment(
+            policy_id=policy.id,
+            customer_id=None,
+            account_id=policy.account_id,
+            expected_version=policy.version,
+            idempotency_key="assign-name-incomplete",
+            tenant_id=1,
+            create_first_name="Ari",
+            create_last_name="",
         )
 
 

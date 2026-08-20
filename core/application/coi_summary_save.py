@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from core.application.policy_service_support import clean_limit_text, clean_text, merge_coi_policy_rows
 from core.policy_limits import has_general_liability_from_flat
@@ -13,6 +14,26 @@ from modules.extraction.coverage_backfill import synthesize_missing_coverages
 class CoiSummaryGroupResult:
     grouped: dict[str, list[dict]]
     skipped_count: int
+
+
+def flatten_reviewed_coi_summary(payload: dict[str, Any]) -> dict[str, Any]:
+    """Save the operator-reviewed policy, not the raw multi-row COI summary."""
+    summary = payload.get("coi_summary")
+    has_summary_rows = isinstance(summary, dict) and bool(summary.get("policies"))
+    if payload.get("policy_data_source") != "coi_summary" and not has_summary_rows:
+        return payload
+    if not has_summary_rows:
+        return payload
+    flattened = dict(payload)
+    flattened.pop("coi_summary", None)
+    classification = flattened.get("classification")
+    document_type = None
+    if isinstance(classification, dict):
+        document_type = classification.get("document_type")
+    flattened["policy_data_source"] = (
+        document_type or flattened.get("document_type") or "certificate_of_insurance"
+    )
+    return flattened
 
 
 def group_coi_summary_policies(summary: dict) -> CoiSummaryGroupResult:

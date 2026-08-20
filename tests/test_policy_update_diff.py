@@ -5,7 +5,7 @@ from core.application.policy_persistence import PolicyPersistenceService
 from core.database import Coverage, Driver, Policy, Vehicle
 from core.history_model import PolicyHistory
 from core.history_service import HistoryService
-from core.services import PolicyService
+from tests.policy_app import PolicyService
 
 
 def test_update_preview_does_not_mutate_or_write_history(mock_db_session):

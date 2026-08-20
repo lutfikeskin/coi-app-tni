@@ -22,6 +22,7 @@ from core.application.extraction_jobs import (
     ExtractionJobService,
     RoutedJobExecutor,
 )
+from core.application.policy_review import PolicyReviewService, ReviewSaveCommand
 from core.application.job_operations import JobIdempotencyConflictError, JobOperationsService
 from core.application.malware_scan import (
     AllowAllMalwareScanner,
@@ -60,6 +61,23 @@ def _minimal_pdf() -> bytes:
 
 def _actor() -> AuditActor:
     return AuditActor(user_id=1, email="op@example.com", role="user")
+
+
+def _review_service(session, store) -> PolicyReviewService:
+    return PolicyReviewService(session, actor=_actor(), artifact_store=store)
+
+
+def _save_review_for_job(session, store, job_uuid: str, **kwargs):
+    if "collection_overrides" in kwargs:
+        kwargs["collections"] = kwargs.pop("collection_overrides")
+    return _review_service(session, store).save(
+        ReviewSaveCommand(job_uuid=job_uuid, **kwargs)
+    )
+
+
+def test_extraction_job_service_does_not_expose_review_save():
+    assert not hasattr(ExtractionJobService, "save_review_for_job")
+    assert hasattr(PolicyReviewService, "save")
 
 
 def _saveable_payload(*, policy_number: str = "POL-SAVE-1", extractable: bool | None = None) -> dict:
@@ -348,6 +366,41 @@ def test_get_review_without_result_artifact_is_unavailable(tmp_path):
         assert review is not None
         assert review.available is False
         assert "Re-upload" in (review.unavailable_reason or "")
+        assert review.can_skip is False
+
+
+def test_skip_review_without_result_artifact_removes_job_from_queue(tmp_path):
+    engine = init_db(str(tmp_path / "extract-skip-miss.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="skip-miss")
+    _execute_with_payload(engine, store, job_uuid, _saveable_payload(policy_number="POL-SKIP-MISS"))
+
+    with UnitOfWork(engine) as uow:
+        job = JobOperationsService(uow.session).get(job_uuid)
+        result_art = JobOperationsService(uow.session).result_artifact_for_job(job)
+        assert result_art is not None
+        store.delete(str(result_art.storage_key))
+        review = ExtractionJobService(
+            uow.session, store, actor=_actor()
+        ).get_review_for_job(job_uuid)
+        assert review is not None
+        assert review.available is False
+        assert review.can_skip is True
+
+    with UnitOfWork(engine) as uow:
+        result = _review_service(uow.session, store).skip(
+            job_uuid, idempotency_key="skip-missing-snapshot"
+        )
+        uow.commit()
+
+    assert result.disposition == "discarded"
+    with UnitOfWork(engine) as uow:
+        job = JobOperationsService(uow.session).get(job_uuid)
+        assert job.result_summary_json["review_disposition"] == "discarded"
+        replay = _review_service(uow.session, store).skip(
+            job_uuid, idempotency_key="skip-missing-snapshot"
+        )
+        assert replay.disposition == "discarded"
 
 
 def test_executor_fail_closed_malware_scan(tmp_path):
@@ -470,7 +523,7 @@ def test_save_review_for_job_creates_policy(tmp_path):
     _execute_with_payload(engine, store, job_uuid, _saveable_payload(policy_number="POL-SAVE-1"))
 
     with UnitOfWork(engine) as uow:
-        result = ExtractionJobService(uow.session, store, actor=_actor()).save_review_for_job(
+        result = _save_review_for_job(uow.session, store, 
             job_uuid, idempotency_key="save-key-1"
         )
         uow.commit()
@@ -498,7 +551,7 @@ def test_save_review_exact_noop_leaves_no_prohibited_rows(tmp_path):
     job1, _ = _seed_user_and_job(engine, store, idempotency_key="noop-1")
     _execute_with_payload(engine, store, job1, payload)
     with UnitOfWork(engine) as uow:
-        first = ExtractionJobService(uow.session, store, actor=_actor()).save_review_for_job(
+        first = _save_review_for_job(uow.session, store, 
             job1, idempotency_key="noop-save-1"
         )
         uow.commit()
@@ -514,7 +567,7 @@ def test_save_review_exact_noop_leaves_no_prohibited_rows(tmp_path):
     with UnitOfWork(engine) as uow:
         job = JobOperationsService(uow.session).get(job2)
         run_id = int(job.result_summary_json["extraction_run_id"])
-        second = ExtractionJobService(uow.session, store, actor=_actor()).save_review_for_job(
+        second = _save_review_for_job(uow.session, store, 
             job2, idempotency_key="noop-save-2"
         )
         uow.commit()
@@ -531,6 +584,55 @@ def test_save_review_exact_noop_leaves_no_prohibited_rows(tmp_path):
         assert job.result_summary_json["review_disposition"] == "noop_acknowledged"
 
 
+def test_save_reviewed_and_job_save_share_exact_duplicate_noop(tmp_path):
+    engine = init_db(str(tmp_path / "extract-shared-noop.db"))
+    store = InMemoryArtifactStore()
+    payload = _saveable_payload(policy_number="POL-SHARED-NOOP")
+
+    first_job, _ = _seed_user_and_job(engine, store, idempotency_key="shared-noop-1")
+    _execute_with_payload(engine, store, first_job, payload)
+    with UnitOfWork(engine) as uow:
+        first = _save_review_for_job(uow.session, store, 
+            first_job, idempotency_key="shared-noop-save-1"
+        )
+        uow.commit()
+    assert first.disposition == "saved"
+    policy_id = int(first.policy_id)
+
+    with UnitOfWork(engine) as uow:
+        docs_before = uow.session.query(Document).filter_by(policy_id=policy_id).count()
+        history_before = uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count()
+
+    with UnitOfWork(engine) as uow:
+        reviewed = PolicyReviewService(uow.session, actor=_actor()).save_reviewed(
+            payload,
+            commit=False,
+        )
+        uow.commit()
+    assert reviewed.success is True
+    assert reviewed.updated_existing is False
+    assert "no changes" in reviewed.message.lower()
+
+    second_job, _ = _seed_user_and_job(engine, store, idempotency_key="shared-noop-2")
+    _execute_with_payload(engine, store, second_job, payload)
+    with UnitOfWork(engine) as uow:
+        job = JobOperationsService(uow.session).get(second_job)
+        run_id = int(job.result_summary_json["extraction_run_id"])
+        second = _save_review_for_job(uow.session, store, 
+            second_job, idempotency_key="shared-noop-save-2"
+        )
+        uow.commit()
+
+    assert second.success is True
+    assert second.disposition == "noop_acknowledged"
+    assert second.policy_id == policy_id
+
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == history_before
+        assert uow.session.query(Document).filter_by(policy_id=policy_id).count() == docs_before
+        assert uow.session.query(ExtractedField).filter_by(extraction_run_id=run_id).count() == 0
+
+
 def test_noop_review_failure_before_disposition_rolls_back_link_audit_and_telemetry(tmp_path, monkeypatch):
     engine = init_db(str(tmp_path / "extract-noop-atomic.db"))
     store = InMemoryArtifactStore()
@@ -539,7 +641,7 @@ def test_noop_review_failure_before_disposition_rolls_back_link_audit_and_teleme
     first_job, _ = _seed_user_and_job(engine, store, idempotency_key="noop-atomic-first")
     _execute_with_payload(engine, store, first_job, payload)
     with UnitOfWork(engine) as uow:
-        ExtractionJobService(uow.session, store, actor=_actor()).save_review_for_job(
+        _save_review_for_job(uow.session, store, 
             first_job, idempotency_key="noop-atomic-first-save"
         )
         uow.commit()
@@ -548,13 +650,14 @@ def test_noop_review_failure_before_disposition_rolls_back_link_audit_and_teleme
     _execute_with_payload(engine, store, retry_job, payload)
     with pytest.raises(RuntimeError, match="injected noop failure"):
         with UnitOfWork(engine) as uow:
-            service = ExtractionJobService(uow.session, store, actor=_actor())
             monkeypatch.setattr(
-                service,
+                ExtractionJobService,
                 "_after_noop_match_recorded",
                 lambda *_args: (_ for _ in ()).throw(RuntimeError("injected noop failure")),
             )
-            service.save_review_for_job(retry_job, idempotency_key="noop-atomic-retry-save")
+            _save_review_for_job(
+                uow.session, store, retry_job, idempotency_key="noop-atomic-retry-save"
+            )
 
     with UnitOfWork(engine) as uow:
         job = JobOperationsService(uow.session).get(retry_job)
@@ -579,7 +682,7 @@ def test_exact_duplicate_review_actions_apply_customer_assignment_before_noop(tm
     first_job, _ = _seed_user_and_job(engine, store, idempotency_key="assign-first")
     _execute_with_payload(engine, store, first_job, payload)
     with UnitOfWork(engine) as uow:
-        created = ExtractionJobService(uow.session, store, actor=_actor()).save_review_for_job(
+        created = _save_review_for_job(uow.session, store, 
             first_job, idempotency_key="assign-first-save"
         )
         customer = Customer(full_name="Ari Galli")
@@ -592,7 +695,7 @@ def test_exact_duplicate_review_actions_apply_customer_assignment_before_noop(tm
     confirm_job, _ = _seed_user_and_job(engine, store, idempotency_key="assign-confirm")
     _execute_with_payload(engine, store, confirm_job, payload)
     with UnitOfWork(engine) as uow:
-        confirmed = ExtractionJobService(uow.session, store, actor=_actor()).save_review_for_job(
+        confirmed = _save_review_for_job(uow.session, store, 
             confirm_job,
             idempotency_key="assign-confirm-save",
             confirm_customer_id=customer_id,
@@ -603,7 +706,7 @@ def test_exact_duplicate_review_actions_apply_customer_assignment_before_noop(tm
     unassign_job, _ = _seed_user_and_job(engine, store, idempotency_key="assign-unassign")
     _execute_with_payload(engine, store, unassign_job, payload)
     with UnitOfWork(engine) as uow:
-        unassigned = ExtractionJobService(uow.session, store, actor=_actor()).save_review_for_job(
+        unassigned = _save_review_for_job(uow.session, store, 
             unassign_job,
             idempotency_key="assign-unassign-save",
             deny_customer_match=True,
@@ -614,7 +717,7 @@ def test_exact_duplicate_review_actions_apply_customer_assignment_before_noop(tm
     create_job, _ = _seed_user_and_job(engine, store, idempotency_key="assign-create")
     _execute_with_payload(engine, store, create_job, payload)
     with UnitOfWork(engine) as uow:
-        created_person = ExtractionJobService(uow.session, store, actor=_actor()).save_review_for_job(
+        created_person = _save_review_for_job(uow.session, store, 
             create_job,
             idempotency_key="assign-create-save",
             create_customer_name="Grace Hopper",
@@ -638,7 +741,7 @@ def test_skip_review_for_job_stamps_discarded(tmp_path):
     _execute_with_payload(engine, store, job_uuid, _saveable_payload())
 
     with UnitOfWork(engine) as uow:
-        result = ExtractionJobService(uow.session, store, actor=_actor()).skip_review_for_job(
+        result = _review_service(uow.session, store).skip(
             job_uuid, idempotency_key="skip-key-1"
         )
         uow.commit()
@@ -659,11 +762,10 @@ def test_save_review_idempotent_replay_and_conflict(tmp_path):
     _execute_with_payload(engine, store, job_uuid, _saveable_payload(policy_number="POL-IDEM-1"))
 
     with UnitOfWork(engine) as uow:
-        service = ExtractionJobService(uow.session, store, actor=_actor())
-        first = service.save_review_for_job(job_uuid, idempotency_key="same-key")
-        replay = service.save_review_for_job(job_uuid, idempotency_key="same-key")
+        first = _save_review_for_job(uow.session, store, job_uuid, idempotency_key="same-key")
+        replay = _save_review_for_job(uow.session, store, job_uuid, idempotency_key="same-key")
         with pytest.raises(IdempotencyConflictError):
-            service.save_review_for_job(job_uuid, idempotency_key="other-key")
+            _save_review_for_job(uow.session, store, job_uuid, idempotency_key="other-key")
         uow.commit()
 
     assert first.created is True
@@ -679,10 +781,9 @@ def test_skip_after_save_conflicts(tmp_path):
     _execute_with_payload(engine, store, job_uuid, _saveable_payload(policy_number="POL-SC-1"))
 
     with UnitOfWork(engine) as uow:
-        service = ExtractionJobService(uow.session, store, actor=_actor())
-        service.save_review_for_job(job_uuid, idempotency_key="save-first")
+        _save_review_for_job(uow.session, store, job_uuid, idempotency_key="save-first")
         with pytest.raises(IdempotencyConflictError):
-            service.skip_review_for_job(job_uuid, idempotency_key="skip-later")
+            _review_service(uow.session, store).skip(job_uuid, idempotency_key="skip-later")
         uow.commit()
 
 
@@ -698,10 +799,9 @@ def test_save_rejects_non_extractable(tmp_path):
     )
 
     with UnitOfWork(engine) as uow:
-        service = ExtractionJobService(uow.session, store, actor=_actor())
         with pytest.raises(ApplicationValidationError, match="not extractable"):
-            service.save_review_for_job(job_uuid, idempotency_key="save-ne")
-        skipped = service.skip_review_for_job(job_uuid, idempotency_key="skip-ne")
+            _save_review_for_job(uow.session, store, job_uuid, idempotency_key="save-ne")
+        skipped = _review_service(uow.session, store).skip(job_uuid, idempotency_key="skip-ne")
         uow.commit()
 
     assert skipped.disposition == "discarded"
@@ -714,7 +814,7 @@ def test_save_review_applies_policy_overrides(tmp_path):
     _execute_with_payload(engine, store, job_uuid, _saveable_payload(policy_number="POL-OV-1"))
 
     with UnitOfWork(engine) as uow:
-        result = ExtractionJobService(uow.session, store, actor=_actor()).save_review_for_job(
+        result = _save_review_for_job(uow.session, store, 
             job_uuid,
             idempotency_key="override-save",
             policy_overrides={
@@ -742,7 +842,7 @@ def test_save_review_rejects_unknown_override_keys(tmp_path):
 
     with UnitOfWork(engine) as uow:
         with pytest.raises(ApplicationValidationError, match="not editable"):
-            ExtractionJobService(uow.session, store, actor=_actor()).save_review_for_job(
+            _save_review_for_job(uow.session, store, 
                 job_uuid,
                 idempotency_key="bad-ov",
                 policy_overrides={"insured_name": "Ok", "secret_field": "nope"},
@@ -756,7 +856,7 @@ def test_save_review_identical_overrides_still_noop(tmp_path):
     job1, _ = _seed_user_and_job(engine, store, idempotency_key="ov-noop-1")
     _execute_with_payload(engine, store, job1, payload)
     with UnitOfWork(engine) as uow:
-        first = ExtractionJobService(uow.session, store, actor=_actor()).save_review_for_job(
+        first = _save_review_for_job(uow.session, store, 
             job1, idempotency_key="ov-noop-save-1"
         )
         uow.commit()
@@ -770,7 +870,7 @@ def test_save_review_identical_overrides_still_noop(tmp_path):
     with UnitOfWork(engine) as uow:
         job = JobOperationsService(uow.session).get(job2)
         run_id = int(job.result_summary_json["extraction_run_id"])
-        second = ExtractionJobService(uow.session, store, actor=_actor()).save_review_for_job(
+        second = _save_review_for_job(uow.session, store, 
             job2,
             idempotency_key="ov-noop-save-2",
             policy_overrides={
@@ -812,7 +912,7 @@ def test_save_review_applies_vehicle_collection_overrides(tmp_path):
         interests=[],
     )
     with UnitOfWork(engine) as uow:
-        result = ExtractionJobService(uow.session, store, actor=_actor()).save_review_for_job(
+        result = _save_review_for_job(uow.session, store, 
             job_uuid,
             idempotency_key="coll-ov-save",
             collection_overrides=collections,
@@ -841,7 +941,7 @@ def test_save_review_rejects_invalid_collection_overrides(tmp_path):
     )
     with UnitOfWork(engine) as uow:
         with pytest.raises(ApplicationValidationError, match="inventory"):
-            ExtractionJobService(uow.session, store, actor=_actor()).save_review_for_job(
+            _save_review_for_job(uow.session, store, 
                 job_uuid,
                 idempotency_key="coll-bad-save",
                 collection_overrides=bad,
@@ -905,7 +1005,7 @@ def test_review_draft_upsert_survives_reload_and_stale_version(tmp_path):
 
     with UnitOfWork(engine) as uow:
         service = ExtractionJobService(uow.session, store, actor=_actor())
-        discarded = service.discard_review_draft(job_uuid)
+        discarded = _review_service(uow.session, store).discard_draft(job_uuid)
         assert discarded.draft_version == 0
         assert discarded.has_draft is False
         assert any(
@@ -934,7 +1034,9 @@ def test_save_review_applies_server_draft_then_clears(tmp_path):
                 "carrier_name": "Example Mutual",
             },
         )
-        result = service.save_review_for_job(
+        result = _save_review_for_job(
+            uow.session,
+            store,
             job_uuid,
             idempotency_key="draft-save-key",
             policy_overrides=None,
@@ -970,7 +1072,7 @@ def test_skip_review_clears_draft(tmp_path):
             expected_draft_version=0,
             policy_overrides={"insured_name": "Will Discard"},
         )
-        service.skip_review_for_job(job_uuid, idempotency_key="skip-draft")
+        _review_service(uow.session, store).skip(job_uuid, idempotency_key="skip-draft")
         uow.commit()
 
     with UnitOfWork(engine) as uow:

@@ -7,7 +7,7 @@ import core.history_model  # noqa: F401
 
 from core.application.identity_service import IdentityService
 from core.database import Account, AccountPartyRole, Customer, CustomerEntity, Party, PartyAlias, Policy
-from core.services import PolicyService
+from tests.policy_app import PolicyService
 
 
 def test_commercial_save_creates_named_insured_account_without_customer(mock_db_session):
@@ -103,6 +103,44 @@ def test_commercial_save_rejects_business_as_new_servicing_customer(mock_db_sess
     assert success is False
     assert "person/contact" in message
     assert mock_db_session.query(Customer).count() == 0
+
+
+def test_apply_review_identity_confirms_without_payload_flags(mock_db_session):
+    svc = PolicyService(mock_db_session)
+    assert svc.save_policy_from_extraction(
+        {
+            "classification": {"policy_type": "commercial_auto"},
+            "policy": {
+                "policy_number": "APPLY-ID-1",
+                "carrier_name": "GEICO",
+                "insured_name": "Ayaz LLC",
+                "effective_date": "2026-03-04",
+                "expiration_date": "2027-03-04",
+            },
+            "vehicles": [],
+            "drivers": [],
+            "coverages": [],
+        }
+    )[0] is True
+    policy = mock_db_session.query(Policy).filter_by(policy_number="APPLY-ID-1").one()
+    ari = Customer(full_name="Ari Galli")
+    mock_db_session.add(ari)
+    mock_db_session.commit()
+
+    ok, error = IdentityService(mock_db_session).apply_review_identity(
+        policy=policy,
+        confirm_customer_id=ari.id,
+        deny_customer_match=False,
+        create_customer_name="",
+    )
+    mock_db_session.commit()
+
+    assert ok is True
+    assert error is None
+    assert policy.customer_id == ari.id
+    assert "_review_confirm_customer_id" not in {
+        key for key in dir(policy) if key.startswith("_review")
+    }
 
 
 def test_unmatched_personal_policy_stays_unassigned_without_explicit_create(mock_db_session):

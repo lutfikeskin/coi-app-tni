@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import copy
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from core.audit import AuditActor
+from core.application.dto.extraction_review import ReviewCollectionOverrides, ReviewDispositionResult
+from core.application.coi_summary_save import flatten_reviewed_coi_summary
+from core.application.identity_service import ReviewIdentityDecision
 from core.application.policy_normalization import ACCOUNT_TYPE_BY_POLICY, EXISTING_POLICY_STATUSES
 from core.application.policy_persistence import PolicyPersistenceService
 from core.application.policy_query import PolicyQueryService
@@ -61,14 +65,98 @@ class PolicyBatchSaveResult:
         return " • ".join(parts) if parts else "No changes made."
 
 
+@dataclass(frozen=True)
+class ReviewSaveCommand:
+    idempotency_key: str
+    extraction_result: dict[str, Any] | None = None
+    job_uuid: str | None = None
+    policy_overrides: Mapping[str, object] | None = None
+    collections: ReviewCollectionOverrides | None = None
+    duplicate_action: str | None = None
+    confirm_existing_update: bool = False
+    review_identity: ReviewIdentityDecision | None = None
+    confirm_customer_id: int | None = None
+    deny_customer_match: bool = False
+    create_customer_name: str = ""
+    commercial_owner_name: str = ""
+    related_policy_id: int | None = None
+    relationship_type: str | None = None
+    original_extraction_result: dict[str, Any] | None = None
+    has_existing_policy: bool | None = None
+    commit: bool = True
+
+
 class PolicyReviewService:
     """Application service for policy extraction review workflows."""
 
-    def __init__(self, session: Session, actor: AuditActor | None = None):
+    def __init__(self, session: Session, actor: AuditActor | None = None, artifact_store=None):
         self.session = session
         self.actor = actor
+        self.artifact_store = artifact_store
         self.queries = PolicyQueryService(session, actor=actor)
         self.persistence = PolicyPersistenceService(session, actor=actor)
+
+    def _jobs(self):
+        if self.artifact_store is None:
+            raise RuntimeError("Job-backed review requires an artifact store.")
+        from core.application.extraction_jobs import ExtractionJobService
+
+        return ExtractionJobService(self.session, self.artifact_store, actor=self.actor)
+
+    def save(self, command: ReviewSaveCommand) -> PolicyReviewSaveResult | ReviewDispositionResult:
+        identity = command.review_identity
+        if identity is None and any(
+            (
+                command.confirm_customer_id is not None,
+                command.deny_customer_match,
+                str(command.create_customer_name or "").strip(),
+            )
+        ):
+            identity = ReviewIdentityDecision(
+                confirm_customer_id=command.confirm_customer_id,
+                deny_customer_match=command.deny_customer_match,
+                create_customer_name=str(command.create_customer_name or "").strip(),
+            )
+        if command.job_uuid:
+            return self._jobs()._execute_review_save(
+                command.job_uuid,
+                idempotency_key=command.idempotency_key,
+                policy_overrides=command.policy_overrides,
+                collection_overrides=command.collections,
+                duplicate_action=command.duplicate_action,
+                confirm_existing_update=command.confirm_existing_update,
+                confirm_customer_id=(
+                    identity.confirm_customer_id if identity is not None else command.confirm_customer_id
+                ),
+                deny_customer_match=(
+                    identity.deny_customer_match if identity is not None else command.deny_customer_match
+                ),
+                commercial_owner_name=command.commercial_owner_name,
+                create_customer_name=(
+                    identity.create_customer_name if identity is not None else command.create_customer_name
+                ),
+                related_policy_id=command.related_policy_id,
+                relationship_type=command.relationship_type,
+            )
+        if command.extraction_result is None:
+            raise ValueError("Review save requires a job or an extraction payload.")
+        return self.save_reviewed(
+            command.extraction_result,
+            original_extraction_result=command.original_extraction_result,
+            has_existing_policy=command.has_existing_policy,
+            duplicate_action=command.duplicate_action,
+            commit=command.commit,
+            review_identity=identity,
+            confirm_customer_id=command.confirm_customer_id,
+            deny_customer_match=command.deny_customer_match,
+            create_customer_name=command.create_customer_name,
+        )
+
+    def skip(self, job_uuid: str, *, idempotency_key: str) -> ReviewDispositionResult:
+        return self._jobs()._execute_review_skip(job_uuid, idempotency_key=idempotency_key)
+
+    def discard_draft(self, job_uuid: str):
+        return self._jobs()._execute_discard_review_draft(job_uuid)
 
     def preview(self, extraction_result: dict[str, Any]) -> PolicyReviewPreview:
         duplicate_info = self.queries.detect_duplicate_for_extraction(extraction_result)
@@ -99,7 +187,12 @@ class PolicyReviewService:
         has_existing_policy: bool | None = None,
         duplicate_action: str | None = None,
         commit: bool = True,
+        review_identity: ReviewIdentityDecision | None = None,
+        confirm_customer_id: int | None = None,
+        deny_customer_match: bool = False,
+        create_customer_name: str = "",
     ) -> PolicyReviewSaveResult:
+        extraction_result = flatten_reviewed_coi_summary(extraction_result)
         preview = self.preview(extraction_result)
         if has_existing_policy is None:
             has_existing_policy = preview.has_existing_policy
@@ -108,17 +201,21 @@ class PolicyReviewService:
         )
         if action not in {"update_existing", "create_new"}:
             action = "update_existing" if has_existing_policy else "create_new"
-        payload = copy.deepcopy(extraction_result)
+        payload = flatten_reviewed_coi_summary(copy.deepcopy(extraction_result))
         if original_extraction_result is not None:
             payload["_original_extraction_result"] = copy.deepcopy(original_extraction_result)
         payload["_duplicate_action"] = action
-        has_assignment_decision = any(
-            (
-                payload.get("_review_confirm_customer_id") is not None,
-                bool(str(payload.get("_review_create_customer_name") or "").strip()),
-                bool(payload.get("_review_deny_customer_match")),
+        decision = review_identity
+        if decision is None and any(
+            (confirm_customer_id is not None, deny_customer_match, str(create_customer_name or "").strip())
+        ):
+            decision = ReviewIdentityDecision(
+                confirm_customer_id=confirm_customer_id,
+                deny_customer_match=deny_customer_match,
+                create_customer_name=str(create_customer_name or "").strip(),
             )
-        )
+        if decision is None:
+            decision = ReviewIdentityDecision.from_payload(payload)
         if (
             has_existing_policy
             and preview.duplicate_info.get("status") == "exact_policy_match"
@@ -126,9 +223,11 @@ class PolicyReviewService:
             and not preview.diff_preview.get("is_changed")
             and action == "update_existing"
         ):
-            if has_assignment_decision:
+            if decision.has_decision:
                 success, message = self.persistence.save_policy_from_extraction(
-                    payload, commit=commit
+                    payload,
+                    commit=commit,
+                    review_identity=decision,
                 )
                 return PolicyReviewSaveResult(
                     success=bool(success),
@@ -150,7 +249,9 @@ class PolicyReviewService:
                 updated_existing=False,
             )
         success, message = self.persistence.save_policy_from_extraction(
-            payload, commit=commit
+            payload,
+            commit=commit,
+            review_identity=decision,
         )
         return PolicyReviewSaveResult(
             success=bool(success),
@@ -229,12 +330,14 @@ class PolicyReviewService:
         relationship_type: str,
         *,
         commit: bool = True,
+        review_identity: ReviewIdentityDecision | None = None,
     ) -> tuple[bool, str]:
         return self.persistence.save_with_relationship(
             copy.deepcopy(extraction_result),
             related_policy_id,
             relationship_type,
             commit=commit,
+            review_identity=review_identity,
         )
 
     def completeness_score(self, policy_data, document_type) -> int:

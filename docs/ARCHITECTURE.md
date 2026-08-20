@@ -50,7 +50,7 @@ Business logic belongs in application services, not in views, routes, presenters
 
 `AppRuntime` constructs process-scoped resources once (database engine, settings, provider clients) and exposes application service factories per request or job. This keeps Streamlit pages, FastAPI routes, and workers on identical behavior without duplicating wiring or growing monolithic service modules.
 
-Presentation code loads input, calls a service through `AppRuntime`, and renders or serializes the result. Do not construct migrated backend services directly in views or routes; architecture tests enforce this boundary.
+Streamlit and FastAPI/HTMX are adapters over the same deepened application modules: Policy Review (`PolicyReviewService.save`), Policy collections (`parse_named_collections`), Customer identity (`IdentityService`), and Certificate issuance (`CoiCompositionService`). Presentation code loads input, calls a service through `AppRuntime`, and renders or serializes the result. Do not construct migrated backend services directly in views or routes; architecture tests enforce this boundary.
 
 Application services return detached DTOs. Presentation layers map HTTP/form syntax into commands and map results into view models—they do not decide normalization, recency, coverage structure, relationship type, or COI validity.
 

@@ -26,6 +26,7 @@ from core.application.extraction_quality import ExtractionQualityService
 from core.application.identity_service import IdentityService
 from core.application.job_dispatch import CeleryJobDispatcher, InlineJobDispatcher, JobDispatcher
 from core.application.policy_services import PolicyPersistenceService, PolicyQueryService
+from core.application.policy_ask import PolicyAskService
 from core.application.policy_review import PolicyReviewService
 from core.application.database_reports import DatabaseReportService
 from core.application.portfolio import PortfolioService
@@ -148,6 +149,9 @@ class AppRuntime:
     def policy_queries(self, session) -> PolicyQueryService:
         return PolicyQueryService(session)
 
+    def policy_ask(self, session) -> PolicyAskService:
+        return PolicyAskService(session)
+
     def policy_persistence(
         self,
         session,
@@ -160,7 +164,7 @@ class AppRuntime:
         session,
         actor: AuditActor | None = None,
     ) -> PolicyReviewService:
-        return PolicyReviewService(session, actor=actor)
+        return PolicyReviewService(session, actor=actor, artifact_store=self._artifact_store)
 
     def extraction_runs(
         self,

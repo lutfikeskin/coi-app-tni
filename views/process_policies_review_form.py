@@ -8,7 +8,9 @@ import pandas as pd
 import streamlit as st
 
 from core.audit import current_audit_actor
-from core.application.policy_review import PolicyReviewPreview
+from core.application.identity_service import ReviewIdentityDecision
+from core.application.policy_collection_edits import parse_named_collections, records_to_form_items
+from core.application.policy_review import PolicyReviewPreview, ReviewSaveCommand
 from core.constants import INTEREST_TYPES, VEHICLE_TYPES, VIN_REGEX
 from core.coverage_ontology import COVERAGE_REGISTRY
 from core.collection_compare import normalize_nullish_value
@@ -250,6 +252,14 @@ def _dataframe_to_record_list(df: pd.DataFrame) -> list:
             row[k] = normalize_nullish_value(v)
         out.append(row)
     return out
+
+
+def _normalized_collection_records(kind: str, records: list) -> list:
+    items = records_to_form_items(kind, records)
+    parsed = parse_named_collections(items, kinds=(kind,))[kind]
+    if parsed.errors or parsed.collection_error:
+        return records
+    return parsed.normalized
 
 
 def _coverages_from_editor_rows(c_data: list, edited_c: pd.DataFrame) -> list:
@@ -857,14 +867,18 @@ def render_review_form_column(app_runtime, current_item, fname) -> None:
             row.pop("comp_deductible", None)
             row.pop("coll_deductible", None)
             clean_vehicles.append(row)
-        review_extraction_result["vehicles"] = clean_vehicles
-        review_extraction_result["drivers"] = _dataframe_to_record_list(edited_d)
+        review_extraction_result["vehicles"] = _normalized_collection_records("vehicles", clean_vehicles)
+        review_extraction_result["drivers"] = _normalized_collection_records(
+            "drivers", _dataframe_to_record_list(edited_d)
+        )
         edited_covs = _coverages_from_editor_rows(c_data, edited_c)
         review_extraction_result["coverages"] = _merge_vehicle_deductible_edits(
             saved_vehicles,
             edited_covs,
         )
-        review_extraction_result["additional_interests"] = _dataframe_to_record_list(edited_ai)
+        review_extraction_result["additional_interests"] = _normalized_collection_records(
+            "interests", _dataframe_to_record_list(edited_ai)
+        )
         review_extraction_result["_review_confirm_customer_id"] = st.session_state.get(confirm_key)
         review_extraction_result["_review_commercial_owner_name"] = (
             (st.session_state.get(owner_storage_key) or "").strip()
@@ -963,10 +977,16 @@ def render_review_form_column(app_runtime, current_item, fname) -> None:
                     actor=current_audit_actor(st.session_state),
                 )
                 try:
-                    result = service.save_reviewed(
-                        review_extraction_result,
-                        original_extraction_result=original_extraction_result,
-                        has_existing_policy=has_existing_policy,
+                    result = service.save(
+                        ReviewSaveCommand(
+                            idempotency_key=f"streamlit-{fname}",
+                            extraction_result=review_extraction_result,
+                            original_extraction_result=original_extraction_result,
+                            has_existing_policy=has_existing_policy,
+                            review_identity=ReviewIdentityDecision.from_payload(
+                                review_extraction_result
+                            ),
+                        )
                     )
 
                     if result.success:

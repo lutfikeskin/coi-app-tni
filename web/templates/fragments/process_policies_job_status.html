@@ -90,14 +90,17 @@
     <p class="process-job-status-copy">The document is ready. Open review to check fields, or return to the queue for other uploads.</p>
     {% endif %}
     <div class="process-job-status-actions">
-      {% if job.review_href and not job.unavailable_reason %}
+      {% if job.can_remove %}
+      <form method="post" action="{{ job.discard_href }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="hidden" name="abandon" value="1">
+        <button type="submit" class="primary-button">Remove from queue</button>
+      </form>
+      {% elif job.review_href and not job.unavailable_reason %}
       <a class="primary-button" href="{{ job.review_href }}">Open extraction review</a>
       {% endif %}
-      <a class="{% if job.unavailable_reason or not job.review_href %}primary-button{% else %}secondary-button{% endif %}" href="{{ job.back_href }}">Return to extraction queue</a>
+      <a class="secondary-button" href="{{ job.back_href }}">Return to extraction queue</a>
       {% if job.run_href %}<a class="secondary-button" href="{{ job.run_href }}">View extraction details</a>{% endif %}
-      {% if job.review_href and job.unavailable_reason %}
-      <a class="secondary-button" href="{{ job.review_href }}">Try opening review</a>
-      {% endif %}
     </div>
 
     {% elif job.error_message and not job.poll %}

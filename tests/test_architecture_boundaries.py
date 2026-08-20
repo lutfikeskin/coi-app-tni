@@ -200,3 +200,42 @@ def test_views_do_not_import_gmail_or_telemetry_directly():
                     offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}: from {module}")
 
     assert offenders == []
+
+
+def test_production_code_does_not_define_or_import_policy_service_facade():
+    offenders: list[str] = []
+    for path in _python_files(ROOT / "core", ROOT / "web", ROOT / "views", ROOT / "app.py"):
+        text = path.read_text(encoding="utf-8")
+        rel = str(path.relative_to(ROOT))
+        if "class PolicyService" in text:
+            offenders.append(f"{rel}: defines PolicyService")
+        if "from core.services import PolicyService" in text:
+            offenders.append(f"{rel}: imports PolicyService from core.services")
+    assert offenders == []
+
+
+def test_policy_query_does_not_own_ask_your_data():
+    from core.application.policy_query import PolicyQueryService
+
+    assert not hasattr(PolicyQueryService, "ask_your_data")
+
+
+def test_web_routes_and_presenters_do_not_import_identity_or_provider_adapters():
+    forbidden_modules = {
+        "core.customer_resolver",
+        "modules.coi.generator",
+        "core.gmail_service",
+    }
+    offenders: list[str] = []
+    for path in _python_files(ROOT / "web" / "routes", ROOT / "web" / "presenters"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name in forbidden_modules:
+                        offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}: import {alias.name}")
+            elif isinstance(node, ast.ImportFrom):
+                module = node.module or ""
+                if module in forbidden_modules:
+                    offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}: from {module}")
+    assert offenders == []

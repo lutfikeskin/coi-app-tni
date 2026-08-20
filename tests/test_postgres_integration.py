@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from uuid import uuid4
 
 from core.database import Document, Policy, PolicyTransaction
-from core.services import PolicyService
+from tests.policy_app import PolicyService
 
 
 pytestmark = pytest.mark.postgres

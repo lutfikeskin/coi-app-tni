@@ -101,6 +101,7 @@ class ProcessPoliciesQueueRowView:
     error_message: str
     review_href: str | None
     job_href: str
+    open_href: str
     can_cancel: bool
     can_retry: bool
     can_discard: bool
@@ -201,6 +202,9 @@ class ProcessPoliciesJobView:
     completion_message: str = ""
     completion_warning: str = ""
     unavailable_reason: str = ""
+    can_remove: bool = False
+    skip_action: str = ""
+    skip_idempotency_key: str = ""
     diff_rows: tuple["ProcessPoliciesReviewDiffRowView", ...] = ()
 
 
@@ -482,17 +486,14 @@ def present_process_policies_queue(
             poll = True
         if status_key == "queued":
             waiting_count += 1
-        review_href = (
-            f"/policies/process/jobs/{snapshot.job_id}/review"
-            if detail.has_review_payload and snapshot.status == JobStatus.SUCCEEDED
-            else None
-        )
         decision = None
-        if status_key == "reviewing" and reviews.get(str(snapshot.job_id)) is not None:
+        if status_key == "reviewing":
             decision = present_process_policies_decision(
                 detail,
                 review=reviews.get(str(snapshot.job_id)),
             )
+        review_href = decision.review_href if decision is not None else None
+        job_href = f"/policies/process/jobs/{snapshot.job_id}"
         row = ProcessPoliciesQueueRowView(
             job_uuid=str(snapshot.job_id),
             filename=detail.display_filename or "document.pdf",
@@ -502,7 +503,8 @@ def present_process_policies_queue(
             created_at=_fmt_dt(snapshot.created_at),
             error_message=snapshot.safe_error_message or "",
             review_href=review_href,
-            job_href=f"/policies/process/jobs/{snapshot.job_id}",
+            job_href=job_href,
+            open_href=review_href or job_href,
             can_cancel=snapshot.status in {JobStatus.QUEUED, JobStatus.RUNNING},
             can_retry=detail.can_retry,
             can_discard=snapshot.status == JobStatus.FAILED,
@@ -574,9 +576,9 @@ def present_process_policies_list(
         ),
         empty=result.total_items == 0,
         migration_note=(
-            "Each completed document has its own Save or Review decision. The review workspace "
-            "includes the source PDF, editable policy fields, inventory collections, differences, "
-            "relationships, and protected save actions."
+            "Each completed document can be saved from the queue or opened in review. The review "
+            "workspace includes the source PDF, editable policy fields, inventory collections, "
+            "differences, relationships, and protected save actions."
         ),
         upload=upload,
     )
@@ -637,8 +639,10 @@ def present_process_policies_job(
         else None
     )
     decision = present_process_policies_decision(detail, review=review)
-    if status == JobStatus.SUCCEEDED:
-        note = "Choose what to do with this document. Other uploaded documents remain independent."
+    if status == JobStatus.SUCCEEDED and decision.can_remove:
+        note = "The extracted snapshot is gone. Remove this item from the queue or re-upload the PDF."
+    elif status == JobStatus.SUCCEEDED:
+        note = "This document is ready. Open review if the workbench did not open automatically."
     elif status in {JobStatus.FAILED, JobStatus.CANCELLED}:
         note = "Return to Recent uploads to choose another document or monitor other jobs."
     else:
@@ -674,6 +678,9 @@ def present_process_policies_job(
         completion_message=decision.completion_message,
         completion_warning=decision.completion_warning,
         unavailable_reason=decision.unavailable_reason,
+        can_remove=decision.can_remove,
+        skip_action=decision.skip_action,
+        skip_idempotency_key=decision.skip_idempotency_key,
         diff_rows=decision.diff_rows,
     )
 

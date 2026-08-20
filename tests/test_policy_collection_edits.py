@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+from core.application.extraction_review import parse_review_collection_overrides
 from core.application.policy_collection_edits import (
     coverage_edit_blocker,
     eligible_coverage_vins,
     parse_coverage_rows,
     parse_driver_rows,
     parse_interest_rows,
+    parse_named_collections,
     parse_vehicle_rows,
+    records_to_form_items,
 )
 from core.coverage_ontology import COVERAGE_REGISTRY
 
@@ -125,3 +128,77 @@ def test_parse_interest_rows_rejects_duplicate_and_bad_type():
     )
     assert result.errors[1]["name"] == "Duplicate additional-interest row."
     assert result.errors[2]["interest_type"]
+
+
+def test_workbench_and_review_reject_the_same_slash_limit_and_unmatched_vin():
+    code = next(iter(COVERAGE_REGISTRY))
+    items = [
+        ("vehicles.0.year", "2020"),
+        ("vehicles.0.make", "Ford"),
+        ("vehicles.0.model", "F150"),
+        ("vehicles.0.vin", "1FTFW1ET5DFC10312"),
+        ("vehicles.0.gvw", "8500"),
+        ("vehicles.0.type", "Truck"),
+        ("vehicles.0.chassis", ""),
+        ("vehicles.0.body", ""),
+        ("coverages.0.coverage_code", code),
+        ("coverages.0.vehicle_vin", "HHHHHHHHHHHHHHHHH"),
+        ("coverages.0.per_person", ""),
+        ("coverages.0.per_accident", ""),
+        ("coverages.0.per_occurrence", "100/300"),
+        ("coverages.0.combined_single_limit", ""),
+        ("coverages.0.aggregate", ""),
+        ("coverages.0.deductible", ""),
+        ("coverages.0.limit_descriptor", ""),
+    ]
+    vehicles = parse_vehicle_rows(items)
+    workbench = parse_coverage_rows(
+        items,
+        eligible_vins=eligible_coverage_vins(row.get("vin") for row in vehicles.normalized),
+    )
+    review = parse_review_collection_overrides(
+        items,
+        flags={"vehicles": True, "coverages": True},
+    )
+
+    assert workbench.errors[0]["per_occurrence"] == "Enter one non-negative monetary amount."
+    assert workbench.errors[0]["vehicle_vin"] == (
+        "Select one of this policy's uniquely identified vehicles."
+    )
+    assert review.coverage_errors[0] == workbench.errors[0]
+    assert review.has_errors is True
+    shared = parse_named_collections(items, kinds=("vehicles", "coverages"))
+    assert shared["coverages"].errors[0] == workbench.errors[0]
+
+
+def test_records_to_form_items_round_trip_normalizes_driver_exclusion():
+    items = records_to_form_items(
+        "drivers",
+        [{"full_name": "Ada Lovelace", "license_number": "D1", "is_excluded": True}],
+    )
+    parsed = parse_named_collections(items, kinds=("drivers",))["drivers"]
+    assert parsed.errors == {}
+    assert parsed.normalized[0]["is_excluded"] is True
+    assert parsed.normalized[0]["full_name"] == "Ada Lovelace"
+
+
+def test_streamlit_collection_helper_normalizes_vin_through_shared_parser():
+    from views.process_policies_review_form import _normalized_collection_records
+
+    rows = _normalized_collection_records(
+        "vehicles",
+        [
+            {
+                "year": "2020",
+                "make": "Ford",
+                "model": "F150",
+                "vin": "1ftfw1et5dfc10312",
+                "gvw": "8500",
+                "type": "Truck",
+                "chassis": "",
+                "body": "",
+            }
+        ],
+    )
+    assert rows[0]["vin"] == "1FTFW1ET5DFC10312"
+    assert rows[0]["year"] == 2020

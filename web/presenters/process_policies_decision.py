@@ -34,6 +34,9 @@ class ProcessPoliciesDecisionView:
     completion_message: str = ""
     completion_warning: str = ""
     unavailable_reason: str = ""
+    can_remove: bool = False
+    skip_action: str = ""
+    skip_idempotency_key: str = ""
     diff_rows: tuple[ProcessPoliciesReviewDiffRowView, ...] = ()
 
 
@@ -45,14 +48,26 @@ def present_process_policies_decision(
     """Format save/review decision fields from a job detail and optional review read."""
     snapshot = detail.snapshot
     status = snapshot.status
+    disposed = bool(review is not None and review.review_disposition)
+    review_available = bool(review is not None and review.available)
+    # Dead snapshots stay on the queue until skipped. Do not send the operator
+    # into a review page that can only say "re-upload".
     review_href = (
         f"/policies/process/jobs/{snapshot.job_id}/review"
-        if detail.has_review_payload and status == JobStatus.SUCCEEDED
+        if status == JobStatus.SUCCEEDED and review_available and not disposed
         else None
     )
     duplicate = review.duplicate if review is not None else None
     has_existing_policy = bool(duplicate and duplicate.has_existing_policy)
     is_noop_match = bool(duplicate and duplicate.is_noop)
+    if review is not None and review.unavailable_reason:
+        unavailable_reason = review.unavailable_reason
+    elif status == JobStatus.SUCCEEDED and not review_available and not disposed:
+        unavailable_reason = (
+            "The review snapshot could not be loaded. Re-upload the PDF to retry."
+        )
+    else:
+        unavailable_reason = ""
     return ProcessPoliciesDecisionView(
         job_uuid=str(snapshot.job_id),
         review_href=review_href,
@@ -86,10 +101,13 @@ def present_process_policies_decision(
                 else ""
             )
         ),
-        unavailable_reason=(review.unavailable_reason or "") if review is not None else (
-            "The review artifact is unavailable. Re-upload the document to continue."
-            if status == JobStatus.SUCCEEDED
-            else ""
+        unavailable_reason=unavailable_reason,
+        can_remove=bool(
+            status == JobStatus.SUCCEEDED and not review_available and not disposed
+        ),
+        skip_action=f"/policies/process/jobs/{snapshot.job_id}/skip",
+        skip_idempotency_key=(
+            (review.skip_idempotency_key or str(uuid4())) if review is not None else str(uuid4())
         ),
         diff_rows=tuple(
             ProcessPoliciesReviewDiffRowView(

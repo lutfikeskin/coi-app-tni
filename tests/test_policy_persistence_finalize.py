@@ -6,7 +6,7 @@ from datetime import date
 
 from core.application.policy_persistence import PolicyPersistenceService
 from core.database import Document, Party, Policy, PolicyMaster, PolicyTerm, PolicyTransaction
-from core.services import PolicyService
+from tests.policy_app import PolicyService
 
 
 def _extraction_payload(*, policy_number: str = "FIN-EXT-1") -> dict:

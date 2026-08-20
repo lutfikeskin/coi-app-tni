@@ -15,6 +15,8 @@
 > **UX remediation note (2026-07-17):** Failed-job status now prioritizes safe failure guidance, derives retry availability from the source artifact, and offers replay-safe retry actions for native and HTMX requests. The upload form exposes only canonical policy-type routing choices with Commercial Auto as the Streamlit-parity default. Live tester-document memorandum reproduction remains blocked; deterministic memorandum routing tests remain green.
 >
 > **UX overhaul note (2026-07-20):** Process Policies presentation now uses a focused upload surface, actionable-vs-settled queue rails, a shared completion fragment, and a PDF-left / form-right review workbench with same-origin PDF iframe embedding. See FC-03 and `docs/execplans/process_policies_ux_overhaul.md`.
+>
+> **Happy-path note (2026-08-19):** A clean extraction is saved from the workspace Ready list (Save plus Review). Succeeded job URLs with a usable review payload continue into `/review`. Existing-policy updates still require review and `confirm_existing_update`. Create COI is offered on the post-save banner, not as a third queue action. See `docs/execplans/process_policies_happy_path_simplification.md`.
 
 ## Goal and boundaries
 
@@ -51,7 +53,7 @@ Page-level mode switch; upload zone/manual form; queue rail; selected-document p
 
 ## User flows
 
-Primary upload: add PDFs → extraction jobs → review first result → resolve duplicate/relationship → save → continue queue. Alternatives: partial batch failure; non-extractable quote skip; application Active save; endorsement path; no-op duplicate link; manual entry; navigation with unsaved edits.
+Primary upload: add PDFs → extraction jobs on the workspace → save a clean result from the Ready list, or open review to edit or confirm an existing-policy update → continue remaining items. A succeeded job URL continues into review rather than a second decision page. Alternatives: partial batch failure; non-extractable quote skip; application Active save; endorsement path; no-op duplicate link; manual entry; navigation with unsaved edits.
 
 ## State model
 

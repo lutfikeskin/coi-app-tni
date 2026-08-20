@@ -1,0 +1,64 @@
+<section id="policy-results" class="policy-results assignment-queue" aria-live="polite" aria-busy="false">
+  {% if results.rows %}
+  <div class="result-summary db-result-bar">
+    <div class="result-summary-copy">
+      <p>Showing <strong>{{ results.start_item }}–{{ results.end_item }}</strong> of <strong>{{ results.total_items }}</strong> waiting</p>
+      <span>Page {{ results.page }}{% if results.total_pages %} of {{ results.total_pages }}{% endif %}</span>
+    </div>
+  </div>
+  <div class="policy-table-wrap">
+    <table class="policy-table">
+      <caption class="visually-hidden">Policies that need a servicing customer</caption>
+      <thead>
+        <tr>
+          <th scope="col">Policy</th>
+          <th scope="col">Named insured</th>
+          <th scope="col">Carrier</th>
+          <th scope="col">Last updated</th>
+          <th scope="col"><span class="visually-hidden">Assign customer</span></th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for row in results.rows %}
+        <tr class="policy-row">
+          <td data-label="Policy">
+            <div class="policy-cell-policy">
+              <a class="policy-number" href="{{ row.detail_href }}?back={{ results_url | urlencode }}">{{ row.policy_number }}</a>
+              <small>Record #{{ row.id }}</small>
+            </div>
+          </td>
+          <td data-label="Named insured">
+            <div class="policy-insured-cell">
+              <span class="policy-avatar" aria-hidden="true">{{ row.insured_name[:1]|upper if row.insured_name else "?" }}</span>
+              <div class="policy-insured-meta">
+                <strong>{{ row.insured_name }}</strong>
+                <small>No servicing person</small>
+              </div>
+            </div>
+          </td>
+          <td data-label="Carrier">{{ row.carrier }}</td>
+          <td data-label="Last updated"><span class="updated-cell">{{ row.updated_label }}</span></td>
+          <td class="policy-actions-cell">
+            <a class="row-action policy-view-button" href="{{ row.detail_href }}?back={{ results_url | urlencode }}">Assign<span class="visually-hidden"> customer for {{ row.policy_number }}</span></a>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="database-empty">
+    <p class="page-kicker">Assignment queue</p>
+    <h2>{{ results.empty_title }}</h2>
+    <p>{{ results.empty_message }}</p>
+  </div>
+  {% endif %}
+
+  {% if results.previous_href or results.next_href %}
+  <nav class="pagination" aria-label="Assignment queue pages">
+    {% if results.previous_href %}<a href="{{ results.previous_href }}" hx-get="{{ results.previous_href }}" hx-target="#policy-results" hx-swap="outerHTML" hx-push-url="true">Previous</a>{% else %}<span aria-disabled="true">Previous</span>{% endif %}
+    <span>Page {{ results.page }} of {{ results.total_pages }}</span>
+    {% if results.next_href %}<a href="{{ results.next_href }}" hx-get="{{ results.next_href }}" hx-target="#policy-results" hx-swap="outerHTML" hx-push-url="true">Next</a>{% else %}<span aria-disabled="true">Next</span>{% endif %}
+  </nav>
+  {% endif %}
+</section>

@@ -1,7 +1,7 @@
 import core.history_model  # noqa: F401 - registers PolicyHistory for SQLAlchemy mappers
 
 from core.database import Customer, CustomerEntity, Policy
-from core.services import PolicyService
+from tests.policy_app import PolicyService
 
 
 def _customer_with_entity(mock_db_session, name="Owner", source="extraction"):

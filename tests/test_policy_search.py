@@ -8,7 +8,7 @@ from core.application.dto.policies import PolicySearchQuery
 from core.application.policy_query import PolicyQueryService
 from core.constants import POLICY_SEARCH_PAGE_LIMIT
 from core.database import AdditionalInterest, Customer, Policy, Vehicle
-from core.services import PolicyService
+from tests.policy_app import PolicyService
 
 
 def test_search_policies_empty_term_returns_recent(mock_db_session):

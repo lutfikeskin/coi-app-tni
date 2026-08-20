@@ -2,7 +2,7 @@ import core.history_model  # noqa: F401 - registers PolicyHistory for SQLAlchemy
 
 from core.database import Policy
 from core.duplicate_detection import normalize_policy_number
-from core.services import PolicyService
+from tests.policy_app import PolicyService
 
 
 def test_normalized_policy_number_exact_match(mock_db_session):

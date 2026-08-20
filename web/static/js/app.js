@@ -259,6 +259,13 @@
     if (form) describeUploadSelection(form);
   });
 
+  document.body.addEventListener('change', (event) => {
+    const select = event.target;
+    if (!(select instanceof HTMLSelectElement) || !select.hasAttribute('data-upload-policy-type')) return;
+    const label = select.closest('.process-advanced')?.querySelector('[data-upload-policy-type-label]');
+    if (label) label.textContent = select.options[select.selectedIndex]?.text || '';
+  });
+
   document.body.addEventListener('click', (event) => {
     const clear = event.target.closest?.('[data-upload-clear]');
     const remove = event.target.closest?.('[data-upload-remove]');
@@ -558,16 +565,25 @@
     if (dirtyField) dirtyField.value = '1';
   });
 
+  // Save-time-only controls. Checking them must not mark the review dirty or
+  // trigger draft autosave, or the HTMX swap unchecks the box and Save looks dead.
+  const REVIEW_SAVE_ONLY_FIELDS = new Set(['confirm_existing_update']);
+
   const serializeForm = (form) => {
     const data = new FormData(form);
     const parts = [];
     for (const [key, value] of data.entries()) {
       if (key === '_csrf' || key === 'idempotency_key') continue;
+      if (REVIEW_SAVE_ONLY_FIELDS.has(key)) continue;
       parts.push(`${key}=${String(value)}`);
     }
     parts.sort();
     return parts.join('&');
   };
+
+  const isReviewSaveOnlyControl = (target) => (
+    target instanceof HTMLInputElement && REVIEW_SAVE_ONLY_FIELDS.has(target.name)
+  );
 
   const dirtyLeaveForms = () => [...document.querySelectorAll('form[data-dirty-leave]')];
 
@@ -620,6 +636,7 @@
   let draftAutosaveRetryCount = 0;
   let queuedReviewDraftValues = null;
   let activeReviewDraftAutosaveForm = null;
+  let reviewSaveInProgress = false;
 
   const reviewDraftForm = (form) => (
     form instanceof HTMLFormElement && form.hasAttribute('data-review-draft-autosave')
@@ -681,7 +698,14 @@
     }
   };
 
+  const cancelPendingReviewDraftAutosave = () => {
+    if (draftAutosaveTimer) window.clearTimeout(draftAutosaveTimer);
+    draftAutosaveTimer = null;
+    queuedReviewDraftValues = null;
+  };
+
   const sendReviewDraftAutosave = (form) => {
+    if (reviewSaveInProgress) return;
     if (!reviewDraftForm(form) || typeof htmx === 'undefined' || !isDirtyLeaveForm(form)) return;
     if (draftAutosaveInFlight) {
       queueReviewDraftValues(form);
@@ -702,6 +726,7 @@
   };
 
   const scheduleReviewDraftAutosave = (form, delay = 700) => {
+    if (reviewSaveInProgress) return;
     if (!reviewDraftForm(form) || typeof htmx === 'undefined') return;
     if (draftAutosaveInFlight) {
       queueReviewDraftValues(form);
@@ -718,6 +743,10 @@
     if (form !== activeReviewDraftAutosaveForm) return;
     activeReviewDraftAutosaveForm = null;
     draftAutosaveInFlight = false;
+    if (reviewSaveInProgress) {
+      queuedReviewDraftValues = null;
+      return;
+    }
     const current = document.querySelector('form[data-review-draft-autosave]');
     const retryable = status === 0 || status >= 500;
     if (status >= 200 && status < 300) {
@@ -746,19 +775,38 @@
   };
 
   document.body.addEventListener('input', (event) => {
+    if (isReviewSaveOnlyControl(event.target)) return;
     const form = event.target?.closest?.('form[data-review-draft-autosave]');
     if (form) scheduleChangedReviewDraftAutosave(form);
   });
   document.body.addEventListener('change', (event) => {
+    if (isReviewSaveOnlyControl(event.target)) {
+      event.target.closest('.update-confirmation')?.classList.remove('is-invalid');
+      return;
+    }
     const form = event.target?.closest?.('form[data-review-draft-autosave]');
     if (form) scheduleChangedReviewDraftAutosave(form);
   });
   document.body.addEventListener('focusout', (event) => {
+    if (isReviewSaveOnlyControl(event.target)) return;
     const form = event.target?.closest?.('form[data-review-draft-autosave]');
     if (!reviewDraftForm(form) || !isDirtyLeaveForm(form)) return;
     if (draftAutosaveTimer) window.clearTimeout(draftAutosaveTimer);
     draftAutosaveTimer = null;
     sendReviewDraftAutosave(form);
+  }, true);
+
+  document.body.addEventListener('htmx:beforeSwap', (event) => {
+    if (!reviewSaveInProgress) return;
+    if (event.detail?.target?.id === 'process-policies-review') {
+      event.preventDefault();
+    }
+  });
+
+  document.body.addEventListener('invalid', (event) => {
+    const input = event.target;
+    if (!isReviewSaveOnlyControl(input)) return;
+    input.closest('.update-confirmation')?.classList.add('is-invalid');
   }, true);
 
   const preserveRestoreFocus = (event) => {
@@ -857,6 +905,10 @@
   document.body.addEventListener('submit', (event) => {
     const form = event.target;
     if (!(form instanceof HTMLFormElement)) return;
+    if (form.hasAttribute('data-review-draft-autosave')) {
+      reviewSaveInProgress = true;
+      cancelPendingReviewDraftAutosave();
+    }
     if (form.hasAttribute('data-dirty-leave')) {
       form.dataset.dirty = '0';
       form.dataset.dirtyBaseline = serializeForm(form);

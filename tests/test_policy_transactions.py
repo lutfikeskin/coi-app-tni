@@ -3,7 +3,7 @@ import core.history_model  # noqa: F401
 import pytest
 
 from core.database import Policy, PolicyEndorsement, PolicyLink, PolicyRelationship, PolicyTransaction
-from core.services import PolicyService
+from tests.policy_app import PolicyService
 
 
 def test_endorsement_save_creates_transaction(mock_db_session):

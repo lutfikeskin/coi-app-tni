@@ -119,6 +119,7 @@ def database_root():
 def needs_customer_assignment_list(
     request: Request,
     page: int = 1,
+    assigned: str = "",
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
 ):
     try:
@@ -139,7 +140,15 @@ def needs_customer_assignment_list(
         base_path="/database/needs-customer-assignment",
         detail_base_path="/database/needs-customer-assignment",
         empty_title="No policies need customer assignment",
-        empty_message="Policies saved without a confirmed servicing customer appear here.",
+        empty_message="Every saved policy has a servicing person. New ones appear here when they are saved without one.",
+    )
+    assignment_notice = (
+        "Customer assigned. That policy left the queue."
+        if assigned.strip().lower() in {"1", "true", "yes"}
+        else None
+    )
+    results_url = "/database/needs-customer-assignment" + (
+        f"?page={page}" if page > 1 else ""
     )
     if (
         request.headers.get("HX-Request", "").lower() == "true"
@@ -154,18 +163,17 @@ def needs_customer_assignment_list(
                 "database_tab_target": True,
                 "active_database_tab": "needs_customer_assignment",
                 "results": view,
-                "results_url": "/database/needs-customer-assignment"
-                + (f"?page={page}" if page > 1 else ""),
+                "results_url": results_url,
+                "assignment_notice": assignment_notice,
             },
         )
     if request.headers.get("HX-Request", "").lower() == "true":
         return templates.TemplateResponse(
             request=request,
-            name="fragments/policy_results.html",
+            name="fragments/database_assignment_results.html",
             context={
                 "results": view,
-                "results_url": "/database/needs-customer-assignment"
-                + (f"?page={page}" if page > 1 else ""),
+                "results_url": results_url,
             },
         )
 
@@ -174,8 +182,8 @@ def needs_customer_assignment_list(
         {
             "page_title": "Needs customer assignment",
             "results": view,
-            "results_url": "/database/needs-customer-assignment"
-            + (f"?page={page}" if page > 1 else ""),
+            "results_url": results_url,
+            "assignment_notice": assignment_notice,
             "active_database_tab": "needs_customer_assignment",
             "database_tab_target": True,
         }
@@ -364,7 +372,7 @@ def needs_customer_assignment_resolve(
 
     try:
         with request.app.state.runtime.unit_of_work() as uow:
-            request.app.state.runtime.policy_persistence(
+            request.app.state.runtime.identity(
                 uow.session,
                 actor=context.actor,
             ).resolve_customer_assignment(

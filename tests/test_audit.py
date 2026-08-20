@@ -12,7 +12,7 @@ from sqlalchemy import create_engine, inspect
 from core.audit import AuditActor, AuditService, current_audit_actor, sanitize_audit_metadata
 from core.backup_bundle import export_telemetry_payload, merge_telemetry_payload
 from core.database import AppEvent, AppUser, AuditEvent, Base, Policy, get_session, init_db
-from core.services import PolicyService
+from tests.policy_app import PolicyService
 from core.telemetry import persist_event
 
 

@@ -1,5 +1,4 @@
-<div class="read-only-note" role="status">
-  Open a queue item to assign an existing servicing customer and optional commercial account by ID. Names never prove identity.
-</div>
-
-{% include "fragments/policy_results.html" %}
+{% if assignment_notice %}
+<p class="form-notice notice-success" role="status">{{ assignment_notice }}</p>
+{% endif %}
+{% include "fragments/database_assignment_results.html" %}

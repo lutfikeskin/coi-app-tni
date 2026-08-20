@@ -251,7 +251,7 @@ def test_review_reflows_without_clipping(admin_page, base_url, e2e_seed):
 
 
 def test_upload_submits_without_auth_or_csrf_failure(admin_page, base_url, tmp_path):
-    """Upload reaches a job page; extraction may fail without Gemini — not 403."""
+    """Upload stays on the workspace queue; extraction may fail without Gemini — not 403."""
     pdf_path = tmp_path / "upload-e2e.pdf"
     pdf_path.write_bytes(blank_pdf())
 
@@ -260,7 +260,7 @@ def test_upload_submits_without_auth_or_csrf_failure(admin_page, base_url, tmp_p
     admin_page.locator("form[data-upload-form]").get_by_role(
         "button", name="Start Extraction"
     ).click()
-    admin_page.wait_for_url("**/policies/process/**", timeout=60_000)
+    admin_page.wait_for_url("**/policies/process?uploaded=1*", timeout=60_000)
 
     assert "csrf.invalid_origin" not in admin_page.content()
     assert "auth.unauthorized" not in admin_page.content()

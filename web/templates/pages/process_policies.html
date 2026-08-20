@@ -7,7 +7,7 @@
       <span>Process Policies</span>
     </div>
     <h1>Process Policies</h1>
-    <p class="page-lede">Turn PDFs into save-ready policies. Drop files, we extract in the background, you decide to save or review.</p>
+    <p class="page-lede">Drop PDFs. They extract in the background, then you can save them here or open review first.</p>
   </div>
   <div class="h-actions">
     <a class="process-manual-link refresh-label" href="/policies/process/manual">Enter a policy manually</a>
@@ -17,7 +17,7 @@
 <ol class="process-stepper" aria-label="Workflow steps">
   <li class="is-active"><span>1</span><div><strong>Upload</strong><small>Choose PDFs</small></div></li>
   <li><span>2</span><div><strong>Extract</strong><small>Runs automatically</small></div></li>
-  <li><span>3</span><div><strong>Decide</strong><small>Save or review</small></div></li>
+  <li><span>3</span><div><strong>Save</strong><small>Or review first</small></div></li>
 </ol>
 
 {% if request.query_params.get('discarded') == '1' %}
@@ -31,7 +31,8 @@
 <p class="form-notice notice-success" role="status">
   Policy saved.
   {% if saved_policy_id %}
-  <a href="/database/policies/{{ saved_policy_id }}">Open saved policy</a>
+  <a href="/database/policies/{{ saved_policy_id }}">Open saved policy</a>,
+  <a href="/coi/create?policy_id={{ saved_policy_id }}">Create a COI</a>,
   or browse the
   <a href="/database/policies">Database</a>.
   {% else %}

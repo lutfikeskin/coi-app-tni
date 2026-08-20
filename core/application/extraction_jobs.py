@@ -59,6 +59,8 @@ from core.application.pdf_upload import (
     store_quarantine_pdf,
     validate_pdf_structure,
 )
+from core.application.identity_service import ReviewIdentityDecision
+from core.application.coi_summary_save import flatten_reviewed_coi_summary
 from core.application.policy_review import PolicyReviewService
 from core.audit import AuditActor, AuditService
 from core.database import AppUser, Artifact, ExtractionRun, Job
@@ -262,15 +264,21 @@ class ExtractionJobService:
         return self.operations.request_cancel(job_uuid)
 
     def discard_failed_job(self, job_uuid: str) -> JobSnapshot:
-        """Remove a failed intake's transient bytes while retaining its audit trail."""
+        """Drop a failed or unreviewable job from the queue without loading its snapshot."""
         job = self._visible_extraction_job(job_uuid)
         if job is None:
             raise ResourceNotFoundError("Extraction job was not found.")
         status = JobStatus(job.status)
         if status == JobStatus.CANCELLED and job.error_code == "discarded_by_user":
             return self.operations.snapshot(job)
-        if status != JobStatus.FAILED:
-            raise OperationNotRetryableError("Only failed extraction jobs can be discarded.")
+        if status == JobStatus.SUCCEEDED:
+            summary = dict(job.result_summary_json or {})
+            if summary.get("review_disposition"):
+                raise OperationNotRetryableError("This extraction was already handled.")
+        elif status != JobStatus.FAILED:
+            raise OperationNotRetryableError(
+                "Only failed or unreviewed extraction jobs can be discarded."
+            )
 
         now = datetime.utcnow()
         job.status = JobStatus.CANCELLED.value
@@ -289,7 +297,7 @@ class ExtractionJobService:
             actor=self.actor,
             object_type="job",
             object_id=str(job.job_uuid),
-            metadata={"prior_status": JobStatus.FAILED.value},
+            metadata={"prior_status": status.value},
             commit=False,
         )
         self._dispose_extraction_artifacts(job)
@@ -489,6 +497,7 @@ class ExtractionJobService:
             review_policy_id_int = None
         save_key = str(uuid4())
         skip_key = str(uuid4())
+        allow_skip = job.status == JobStatus.SUCCEEDED.value
 
         loaded = self._load_result_payload(job)
         if loaded is None:
@@ -507,6 +516,7 @@ class ExtractionJobService:
                 review_policy_id=review_policy_id_int,
                 save_idempotency_key=save_key,
                 skip_idempotency_key=skip_key,
+                allow_skip=allow_skip,
             )
         payload, load_error = loaded
         if payload is None:
@@ -523,6 +533,7 @@ class ExtractionJobService:
                 review_policy_id=review_policy_id_int,
                 save_idempotency_key=save_key,
                 skip_idempotency_key=skip_key,
+                allow_skip=allow_skip,
             )
         return self._build_hydrated_review(
             job,
@@ -686,7 +697,7 @@ class ExtractionJobService:
             raise ResourceNotFoundError("Extraction job was not found.")
         return review
 
-    def discard_review_draft(self, job_uuid: str) -> ExtractionReviewRead:
+    def _execute_discard_review_draft(self, job_uuid: str) -> ExtractionReviewRead:
         job = self._require_succeeded_job(job_uuid)
         summary = dict(job.result_summary_json or {})
         if summary.get("review_disposition"):
@@ -699,7 +710,7 @@ class ExtractionJobService:
             raise ResourceNotFoundError("Extraction job was not found.")
         return review
 
-    def save_review_for_job(
+    def _execute_review_save(
         self,
         job_uuid: str,
         *,
@@ -795,16 +806,15 @@ class ExtractionJobService:
             raise ApplicationValidationError(
                 "Choose one customer action: existing customer, new servicing customer, or save without customer."
             )
-        if confirm_id is not None:
-            reviewed["_review_confirm_customer_id"] = int(confirm_id)
-        if deny:
-            reviewed["_review_confirm_customer_id"] = None
-            reviewed["_review_deny_customer_match"] = True
+        review_identity = ReviewIdentityDecision(
+            confirm_customer_id=int(confirm_id) if confirm_id is not None else None,
+            deny_customer_match=bool(deny),
+            create_customer_name=create_name,
+        )
         if owner:
             reviewed["_review_commercial_owner_name"] = owner
-        if create_name:
-            reviewed["_review_create_customer_name"] = create_name
 
+        reviewed = flatten_reviewed_coi_summary(reviewed)
         review = PolicyReviewService(self.session, actor=self.actor)
         preview = review.preview(reviewed)
 
@@ -814,6 +824,7 @@ class ExtractionJobService:
                 int(related_policy_id),
                 str(relationship_type),
                 commit=False,
+                review_identity=review_identity,
             )
             if not success:
                 raise ApplicationValidationError(message or "Related policy save failed.")
@@ -879,6 +890,7 @@ class ExtractionJobService:
             has_existing_policy=preview.has_existing_policy,
             duplicate_action=action,
             commit=False,
+            review_identity=review_identity,
         )
         if not result.success:
             raise ApplicationValidationError(
@@ -930,7 +942,7 @@ class ExtractionJobService:
         """Failure-injection seam; caller UnitOfWork owns no-op persistence."""
         return None
 
-    def skip_review_for_job(
+    def _execute_review_skip(
         self,
         job_uuid: str,
         *,
@@ -941,12 +953,6 @@ class ExtractionJobService:
         existing = self._replay_or_conflict_disposition(job, key, expected_actions=("discarded",))
         if existing is not None:
             return existing
-
-        loaded = self._load_result_payload(job)
-        if loaded is None or loaded[0] is None:
-            raise ApplicationValidationError(
-                loaded[1] if loaded else "This job has no durable review snapshot.",
-            )
 
         message = "Review discarded without saving."
         self._stamp_review_disposition(
@@ -1182,6 +1188,7 @@ class ExtractionJobService:
             review_policy_id=review_policy_id_int,
             save_idempotency_key=save_key,
             skip_idempotency_key=skip_key,
+            allow_skip=job.status == JobStatus.SUCCEEDED.value,
             draft_version=draft_version,
             has_draft=has_draft,
             policy_field_errors=policy_field_errors,
