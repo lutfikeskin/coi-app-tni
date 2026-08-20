@@ -28,6 +28,40 @@ from core.extraction_contract import (
 REPORT_SCHEMA_VERSION = 4
 COHORT_AUTHORITY = "accuracy_manifest"
 COHORT_PATH = "tests/accuracy_manifest.json"
+DEFAULT_BASELINE_REPORT = ROOT / "tests" / "accuracy_baseline.json"
+_TRACKED_COHORT_KEYS = ("authority", "tier", "manifest_fingerprint")
+_TRACKED_READINESS_KEYS = (
+    "schema_version",
+    "sanitized_count",
+    "available_sanitized_count",
+    "required_release_fixture_count",
+    "missing_or_invalid_fixture_count",
+    "private_holdout_count",
+    "required_private_holdout_count",
+    "sanitized_ready",
+    "private_holdout_ready",
+    "release_ready",
+)
+_TRACKED_METRIC_KEYS = (
+    "case_count",
+    "passed",
+    "document_accuracy",
+    "compared_field_count",
+    "correct_field_count",
+    "field_accuracy",
+    "critical_error_count",
+    "warning_count",
+    "available_case_count",
+    "complete_case_set",
+    "coverage_error_count",
+    "token_totals",
+    "estimated_cost",
+    "p95_duration_ms",
+    "critical_scalars",
+    "collections",
+    "coverage",
+    "correction_burden",
+)
 METRICS_CONTRACT = {
     "critical_scalars": {"category": "policy"},
     "collections": {"category": "collection_count"},
@@ -151,6 +185,39 @@ def _public_live_metrics(metrics: dict[str, Any]) -> dict[str, Any]:
         for failure in public.get("failures") or []
     ]
     return public
+
+
+def _tracked_baseline_payload(report: dict[str, Any]) -> dict[str, Any]:
+    """Return the minimized schema-4 aggregate that may be committed."""
+    contract = report.get("contract") or {}
+    cohort = report.get("cohort") or {}
+    readiness = report.get("readiness") or {}
+    metrics = report.get("metrics") or {}
+    return {
+        "schema_version": report.get("schema_version"),
+        "live_execution": True,
+        "tier": report.get("tier"),
+        "contract": {
+            "version": contract.get("version"),
+            "routing_model": contract.get("routing_model"),
+            "extraction_model": contract.get("extraction_model"),
+            "thinking_budget": contract.get("thinking_budget"),
+            "config_fingerprint": contract.get("config_fingerprint"),
+            "cache_version": contract.get("cache_version"),
+        },
+        "metrics_contract": report.get("metrics_contract"),
+        "cohort": {
+            key: cohort.get(key) for key in _TRACKED_COHORT_KEYS if key in cohort
+        },
+        "readiness": {
+            key: readiness.get(key)
+            for key in _TRACKED_READINESS_KEYS
+            if key in readiness
+        },
+        "metrics": {
+            key: metrics.get(key) for key in _TRACKED_METRIC_KEYS if key in metrics
+        },
+    }
 
 
 def _live_cases(tier: str = "sanitized") -> list[dict[str, Any]]:
@@ -615,12 +682,11 @@ def _metric_deltas(current: dict, baseline: dict) -> dict[str, Any]:
 
 def _find_baseline(output_dir: Path, tier: str) -> Path | None:
     configured = os.getenv("ACCURACY_BASELINE_REPORT")
-    candidates = []
     if configured:
-        candidates.append(Path(configured))
+        candidates = [Path(configured)]
     else:
-        history_dir = output_dir / "extraction_evaluations"
-        candidates.extend(sorted(history_dir.glob(f"*_{tier}_*.json"), reverse=True))
+        candidates = [DEFAULT_BASELINE_REPORT]
+    del output_dir, tier
 
     for path in candidates:
         if not path.is_file():

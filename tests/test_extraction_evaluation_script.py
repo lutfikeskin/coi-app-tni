@@ -2,10 +2,13 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 import scripts.run_extraction_evaluation as evaluation_script
 from accuracy_harness import fixture_inventory
 from scripts.run_extraction_evaluation import (
     COHORT_AUTHORITY,
+    DEFAULT_BASELINE_REPORT,
     METRICS_CONTRACT,
     REPORT_SCHEMA_VERSION,
     _cohort_metrics,
@@ -22,6 +25,7 @@ from scripts.run_extraction_evaluation import (
     _report_identity,
     _summarize_cases,
     _summarize_checks,
+    _tracked_baseline_payload,
 )
 
 
@@ -218,7 +222,9 @@ def _sample_report(generated_at: str, field_accuracy: float) -> dict:
     }
 
 
-def test_persist_report_writes_history_latest_markdown_and_baseline_delta(tmp_path):
+def test_persist_report_writes_history_latest_markdown_and_baseline_delta(
+    tmp_path, monkeypatch
+):
     first = _sample_report("2026-07-19T10:00:00+00:00", 0.8)
     first_paths = _persist_report(first, tmp_path)
 
@@ -226,6 +232,7 @@ def test_persist_report_writes_history_latest_markdown_and_baseline_delta(tmp_pa
     assert Path(first_paths["latest_json"]).is_file()
     assert Path(first_paths["latest_markdown"]).is_file()
 
+    monkeypatch.setenv("ACCURACY_BASELINE_REPORT", first_paths["history"])
     second = _sample_report("2026-07-19T11:00:00+00:00", 0.9)
     _persist_report(second, tmp_path)
 
@@ -288,45 +295,63 @@ def test_release_default_includes_every_sanitized_and_private_case(tmp_path, mon
     assert _default_max_cases("release") == len(cases)
 
 
-def test_readiness_only_history_is_not_used_as_live_baseline(tmp_path):
+def test_readiness_only_configured_report_is_not_used_as_live_baseline(
+    tmp_path, monkeypatch
+):
     live = _sample_report("2026-07-19T10:00:00+00:00", 0.8)
-    _persist_report(live, tmp_path)
+    live_paths = _persist_report(live, tmp_path)
     readiness = _sample_report("2026-07-19T11:00:00+00:00", 0.0)
     readiness["live_execution"] = False
     readiness.pop("metrics")
-    _persist_report(readiness, tmp_path)
+    readiness_paths = _persist_report(readiness, tmp_path)
 
-    current = _sample_report("2026-07-19T12:00:00+00:00", 0.9)
+    monkeypatch.setenv("ACCURACY_BASELINE_REPORT", readiness_paths["history"])
+    skipped = _sample_report("2026-07-19T12:00:00+00:00", 0.9)
+    _persist_report(skipped, tmp_path)
+    assert "baseline_comparison" not in skipped
+
+    monkeypatch.setenv("ACCURACY_BASELINE_REPORT", live_paths["history"])
+    current = _sample_report("2026-07-19T13:00:00+00:00", 0.9)
     _persist_report(current, tmp_path)
 
     assert current["baseline_comparison"]["report"] == Path(
-        live["artifacts"]["history"]
+        live_paths["history"]
     ).name
     assert current["baseline_comparison"]["metric_deltas"]["field_accuracy"] == 0.1
 
 
-def test_incomplete_live_history_is_not_used_as_baseline(tmp_path):
+def test_incomplete_configured_report_is_not_used_as_baseline(tmp_path, monkeypatch):
     complete = _sample_report("2026-07-19T10:00:00+00:00", 0.8)
     complete["metrics"]["complete_case_set"] = True
-    _persist_report(complete, tmp_path)
+    complete_paths = _persist_report(complete, tmp_path)
     incomplete = _sample_report("2026-07-19T11:00:00+00:00", 0.2)
     incomplete["metrics"]["complete_case_set"] = False
-    _persist_report(incomplete, tmp_path)
+    incomplete_paths = _persist_report(incomplete, tmp_path)
 
-    current = _sample_report("2026-07-19T12:00:00+00:00", 0.9)
+    monkeypatch.setenv("ACCURACY_BASELINE_REPORT", incomplete_paths["history"])
+    skipped = _sample_report("2026-07-19T12:00:00+00:00", 0.9)
+    skipped["metrics"]["complete_case_set"] = True
+    _persist_report(skipped, tmp_path)
+    assert "baseline_comparison" not in skipped
+
+    monkeypatch.setenv("ACCURACY_BASELINE_REPORT", complete_paths["history"])
+    current = _sample_report("2026-07-19T13:00:00+00:00", 0.9)
     current["metrics"]["complete_case_set"] = True
     _persist_report(current, tmp_path)
 
     assert current["baseline_comparison"]["report"] == Path(
-        complete["artifacts"]["history"]
+        complete_paths["history"]
     ).name
     assert current["baseline_comparison"]["metric_deltas"]["field_accuracy"] == 0.1
 
 
-def test_live_history_without_completeness_marker_is_not_a_baseline(tmp_path):
+def test_configured_report_without_completeness_marker_is_not_a_baseline(
+    tmp_path, monkeypatch
+):
     legacy = _sample_report("2026-07-19T10:00:00+00:00", 0.2)
     legacy["metrics"].pop("complete_case_set")
-    _persist_report(legacy, tmp_path)
+    legacy_paths = _persist_report(legacy, tmp_path)
+    monkeypatch.setenv("ACCURACY_BASELINE_REPORT", legacy_paths["history"])
 
     current = _sample_report("2026-07-19T11:00:00+00:00", 0.9)
     _persist_report(current, tmp_path)
@@ -342,9 +367,15 @@ def _schema3_live_report(generated_at: str, field_accuracy: float) -> dict:
     return report
 
 
-def test_schema3_live_history_is_not_compared_to_schema4(tmp_path):
+def test_schema3_default_baseline_is_not_compared_to_schema4(tmp_path, monkeypatch):
     schema3 = _schema3_live_report("2026-07-19T10:00:00+00:00", 0.8)
-    _persist_report(schema3, tmp_path)
+    schema3_paths = _persist_report(schema3, tmp_path)
+    monkeypatch.delenv("ACCURACY_BASELINE_REPORT", raising=False)
+    monkeypatch.setattr(
+        evaluation_script,
+        "DEFAULT_BASELINE_REPORT",
+        Path(schema3_paths["history"]),
+    )
 
     current = _sample_report("2026-07-19T11:00:00+00:00", 0.8)
     current["metrics"]["coverage"]["precision"] = 0.5
@@ -378,18 +409,26 @@ def test_configured_schema3_baseline_is_not_compared_to_schema4(
     assert "baseline_comparison" not in current
 
 
-def test_schema4_history_is_used_when_newer_schema3_report_exists(tmp_path):
+def test_default_tracked_schema4_is_used_when_history_has_newer_schema3(
+    tmp_path, monkeypatch
+):
     compatible = _sample_report("2026-07-19T10:00:00+00:00", 0.8)
-    _persist_report(compatible, tmp_path)
+    compatible_paths = _persist_report(compatible, tmp_path)
     schema3 = _schema3_live_report("2026-07-19T11:00:00+00:00", 0.2)
     _persist_report(schema3, tmp_path)
+    monkeypatch.delenv("ACCURACY_BASELINE_REPORT", raising=False)
+    monkeypatch.setattr(
+        evaluation_script,
+        "DEFAULT_BASELINE_REPORT",
+        Path(compatible_paths["history"]),
+    )
 
     current = _sample_report("2026-07-19T12:00:00+00:00", 0.9)
     current["metrics"]["coverage"]["precision"] = 0.5
     _persist_report(current, tmp_path)
 
     assert current["baseline_comparison"]["report"] == Path(
-        compatible["artifacts"]["history"]
+        compatible_paths["history"]
     ).name
     assert current["baseline_comparison"]["contract_changed"] is False
     assert current["baseline_comparison"]["metric_deltas"]["field_accuracy"] == 0.1
@@ -564,10 +603,13 @@ def test_readiness_report_records_frozen_evaluation_contract(tmp_path, monkeypat
     assert "Correction burden" not in markdown
 
 
-def test_cache_only_contract_change_is_detected_in_history_identity(tmp_path):
+def test_cache_only_contract_change_is_detected_in_history_identity(
+    tmp_path, monkeypatch
+):
     first = _sample_report("2026-07-19T10:00:00+00:00", 0.8)
     first["contract"]["cache_version"] = "v_auto_cacheaaa"
     first_paths = _persist_report(first, tmp_path)
+    monkeypatch.setenv("ACCURACY_BASELINE_REPORT", first_paths["history"])
 
     second = _sample_report("2026-07-19T11:00:00+00:00", 0.8)
     second["contract"]["cache_version"] = "v_auto_cachebbb"
@@ -806,3 +848,134 @@ def test_public_live_metrics_drop_case_identifiers():
             "fields": ["policy.policy_number"],
         }
     ]
+
+
+def test_default_baseline_path_is_tracked_aggregate_file():
+    assert DEFAULT_BASELINE_REPORT.name == "accuracy_baseline.json"
+    assert DEFAULT_BASELINE_REPORT.parent.name == "tests"
+
+
+def test_unset_env_uses_tracked_baseline_not_history(tmp_path, monkeypatch):
+    monkeypatch.delenv("ACCURACY_BASELINE_REPORT", raising=False)
+    tracked = _sample_report("2026-07-19T09:00:00+00:00", 0.5)
+    tracked_path = tmp_path / "accuracy_baseline.json"
+    tracked_path.write_text(
+        json.dumps(_tracked_baseline_payload(tracked)), encoding="utf-8"
+    )
+    monkeypatch.setattr(evaluation_script, "DEFAULT_BASELINE_REPORT", tracked_path)
+
+    history = _sample_report("2026-07-19T10:00:00+00:00", 0.8)
+    _persist_report(history, tmp_path)
+
+    current = _sample_report("2026-07-19T12:00:00+00:00", 0.9)
+    _persist_report(current, tmp_path)
+
+    assert current["baseline_comparison"]["report"] == "accuracy_baseline.json"
+    assert current["baseline_comparison"]["metric_deltas"]["field_accuracy"] == 0.4
+
+
+def test_explicit_baseline_env_overrides_tracked_default(tmp_path, monkeypatch):
+    tracked = _sample_report("2026-07-19T09:00:00+00:00", 0.5)
+    tracked_path = tmp_path / "accuracy_baseline.json"
+    tracked_path.write_text(
+        json.dumps(_tracked_baseline_payload(tracked)), encoding="utf-8"
+    )
+    monkeypatch.setattr(evaluation_script, "DEFAULT_BASELINE_REPORT", tracked_path)
+
+    override = _sample_report("2026-07-19T10:00:00+00:00", 0.8)
+    override_paths = _persist_report(override, tmp_path)
+    monkeypatch.setenv("ACCURACY_BASELINE_REPORT", override_paths["history"])
+
+    current = _sample_report("2026-07-19T12:00:00+00:00", 0.9)
+    _persist_report(current, tmp_path)
+
+    assert current["baseline_comparison"]["report"] == Path(
+        override_paths["history"]
+    ).name
+    assert current["baseline_comparison"]["metric_deltas"]["field_accuracy"] == 0.1
+
+
+def test_tracked_baseline_payload_omits_identifiers_and_values():
+    report = _sample_report("2026-07-19T10:00:00+00:00", 0.8)
+    report["cohort"] = {
+        "authority": COHORT_AUTHORITY,
+        "path": "tests/accuracy_manifest.json",
+        "tier": "sanitized",
+        "manifest_fingerprint": "abcd1234abcd1234",
+    }
+    report["metrics"]["cases"] = [
+        {
+            "fixture_id": "named-fixture",
+            "pdf_path": "tests/data/example.pdf",
+            "expected": "POLICY-123",
+            "actual": "POLICY-123",
+        }
+    ]
+    report["metrics"]["failures"] = [
+        {
+            "fixture_id": "named-fixture",
+            "carrier": "geico",
+            "fields": ["policy.policy_number"],
+        }
+    ]
+    report["metrics"]["by_field"] = {"policy.policy_number": {"accuracy": 1.0}}
+    report["metrics"]["cohorts"] = {"by_carrier": {"geico": {"case_count": 1}}}
+    report["artifacts"] = {
+        "history": "artifacts/extraction_evaluations/named-fixture.json"
+    }
+    report["readiness"]["missing_or_invalid_fixture_ids"] = ["named-fixture"]
+
+    payload = _tracked_baseline_payload(report)
+    serialized = json.dumps(payload)
+
+    assert payload["schema_version"] == REPORT_SCHEMA_VERSION
+    assert payload["live_execution"] is True
+    assert payload["metrics"]["complete_case_set"] is True
+    assert payload["metrics"]["field_accuracy"] == 0.8
+    assert payload["cohort"]["manifest_fingerprint"] == "abcd1234abcd1234"
+    assert "path" not in payload["cohort"]
+    assert "cases" not in payload["metrics"]
+    assert "failures" not in payload["metrics"]
+    assert "by_field" not in payload["metrics"]
+    assert "cohorts" not in payload["metrics"]
+    assert "artifacts" not in payload
+    assert "named-fixture" not in serialized
+    assert "example.pdf" not in serialized
+    assert "POLICY-123" not in serialized
+    assert "accuracy_manifest.json" not in serialized
+    assert "missing_or_invalid_fixture_ids" not in serialized
+
+
+def test_tracked_accuracy_baseline_file_is_schema4_compatible_and_privacy_safe():
+    if not DEFAULT_BASELINE_REPORT.is_file():
+        pytest.skip("tracked baseline has not been captured yet")
+
+    payload = json.loads(DEFAULT_BASELINE_REPORT.read_text(encoding="utf-8"))
+    serialized = json.dumps(payload)
+    metrics = payload.get("metrics") or {}
+
+    assert payload.get("schema_version") == REPORT_SCHEMA_VERSION
+    assert payload.get("live_execution") is True
+    assert metrics.get("complete_case_set") is True
+    assert metrics.get("case_count") == 5
+    assert "cases" not in metrics
+    assert "failures" not in metrics
+    assert "by_field" not in metrics
+    assert "cohorts" not in metrics
+    assert "artifacts" not in payload
+    assert "path" not in (payload.get("cohort") or {})
+    assert "fixture_id" not in serialized
+    assert "pdf_path" not in serialized
+    assert "golden_path" not in serialized
+    assert "expected" not in serialized
+    assert "actual" not in serialized
+    for row in fixture_inventory():
+        fixture_id = str(row.get("id") or "")
+        if fixture_id:
+            assert fixture_id not in serialized
+        for key in ("pdf_path", "golden_path"):
+            value = str(row.get(key) or "")
+            if not value:
+                continue
+            assert value not in serialized
+            assert Path(value).name not in serialized

@@ -1,0 +1,111 @@
+{
+  "schema_version": 4,
+  "live_execution": true,
+  "tier": "sanitized",
+  "contract": {
+    "version": "2026.07.09.1",
+    "routing_model": "gemini-3.1-flash-lite",
+    "extraction_model": "gemini-3.1-flash-lite",
+    "thinking_budget": 0,
+    "config_fingerprint": "7e8431a70ed34411",
+    "cache_version": "v_auto_32282daa"
+  },
+  "metrics_contract": {
+    "critical_scalars": {
+      "category": "policy"
+    },
+    "collections": {
+      "category": "collection_count"
+    },
+    "coverage": {
+      "metrics": [
+        "precision",
+        "recall"
+      ],
+      "precision_scope": "exhaustive_structured"
+    },
+    "cost": {
+      "field": "estimated_cost"
+    },
+    "latency": {
+      "field": "p95_duration_ms",
+      "aggregation": "p95"
+    },
+    "correction_burden": {
+      "source": "golden_reference_proxy",
+      "observed_reviewer_corrections_available": false
+    }
+  },
+  "cohort": {
+    "authority": "accuracy_manifest",
+    "tier": "sanitized",
+    "manifest_fingerprint": "67178f5926b73a80"
+  },
+  "readiness": {
+    "schema_version": 2,
+    "sanitized_count": 5,
+    "available_sanitized_count": 5,
+    "required_release_fixture_count": 40,
+    "missing_or_invalid_fixture_count": 0,
+    "private_holdout_count": 0,
+    "required_private_holdout_count": 25,
+    "sanitized_ready": false,
+    "private_holdout_ready": false,
+    "release_ready": false
+  },
+  "metrics": {
+    "case_count": 5,
+    "passed": 4,
+    "document_accuracy": 0.8,
+    "compared_field_count": 140,
+    "correct_field_count": 136,
+    "field_accuracy": 0.971429,
+    "critical_error_count": 1,
+    "warning_count": 3,
+    "available_case_count": 5,
+    "complete_case_set": true,
+    "coverage_error_count": 0,
+    "token_totals": {
+      "input": 18210,
+      "cached_input": 7910,
+      "output": 7561,
+      "total": 25771
+    },
+    "estimated_cost": 0.014114,
+    "p95_duration_ms": 17000,
+    "critical_scalars": {
+      "compared_field_count": 49,
+      "correct_field_count": 48,
+      "critical_error_count": 1,
+      "warning_count": 0,
+      "accuracy": 0.979592
+    },
+    "collections": {
+      "compared_field_count": 11,
+      "correct_field_count": 10,
+      "critical_error_count": 0,
+      "warning_count": 1,
+      "accuracy": 0.909091
+    },
+    "coverage": {
+      "true_positive": 18,
+      "false_negative": 0,
+      "false_positive": 2,
+      "precision": 0.9,
+      "recall": 1.0,
+      "precision_scope": "exhaustive_structured",
+      "exhaustive_case_count": 2,
+      "non_exhaustive_case_count": 1,
+      "declared_true_positive": 38
+    },
+    "correction_burden": {
+      "source": "golden_reference_proxy",
+      "observed_reviewer_corrections_available": false,
+      "mismatch_count": 4,
+      "critical_mismatch_count": 1,
+      "warning_mismatch_count": 3,
+      "documents_with_mismatch": 4,
+      "mismatches_per_document": 0.8
+    }
+  }
+}
