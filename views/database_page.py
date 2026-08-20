@@ -44,7 +44,7 @@ def _build_policy_table_rows(
     search_term: str | None = None,
     today: date | None = None,
 ) -> list[dict]:
-    """Build AgGrid rows for policy table pages."""
+    """Build table rows for the Database policy records view."""
     data_list: list[dict] = []
     normalized_term = (search_term or "").strip().casefold()
 
