@@ -7,6 +7,7 @@ from accuracy_harness import fixture_inventory
 from scripts.run_extraction_evaluation import (
     COHORT_AUTHORITY,
     METRICS_CONTRACT,
+    REPORT_SCHEMA_VERSION,
     _cohort_metrics,
     _contract_identity,
     _default_max_cases,
@@ -157,7 +158,7 @@ def test_cohort_metrics_roll_up_each_declared_dimension():
 
 def _sample_report(generated_at: str, field_accuracy: float) -> dict:
     return {
-        "schema_version": 2,
+        "schema_version": REPORT_SCHEMA_VERSION,
         "generated_at": generated_at,
         "tier": "sanitized",
         "contract": {
@@ -331,6 +332,68 @@ def test_live_history_without_completeness_marker_is_not_a_baseline(tmp_path):
     _persist_report(current, tmp_path)
 
     assert "baseline_comparison" not in current
+
+
+def _schema3_live_report(generated_at: str, field_accuracy: float) -> dict:
+    report = _sample_report(generated_at, field_accuracy)
+    report["schema_version"] = 3
+    report["metrics"]["coverage"]["precision"] = round(2 / 3, 6)
+    report["metrics"]["coverage"]["precision_scope"] = "checks"
+    return report
+
+
+def test_schema3_live_history_is_not_compared_to_schema4(tmp_path):
+    schema3 = _schema3_live_report("2026-07-19T10:00:00+00:00", 0.8)
+    _persist_report(schema3, tmp_path)
+
+    current = _sample_report("2026-07-19T11:00:00+00:00", 0.8)
+    current["metrics"]["coverage"]["precision"] = 0.5
+    _persist_report(current, tmp_path)
+
+    assert current["schema_version"] == REPORT_SCHEMA_VERSION
+    assert (
+        schema3["contract"]["config_fingerprint"]
+        == current["contract"]["config_fingerprint"]
+    )
+    assert schema3["contract"]["cache_version"] == current["contract"]["cache_version"]
+    assert "baseline_comparison" not in current
+
+
+def test_configured_schema3_baseline_is_not_compared_to_schema4(
+    tmp_path, monkeypatch
+):
+    schema3 = _schema3_live_report("2026-07-19T10:00:00+00:00", 0.8)
+    paths = _persist_report(schema3, tmp_path)
+    monkeypatch.setenv("ACCURACY_BASELINE_REPORT", paths["history"])
+
+    current = _sample_report("2026-07-19T11:00:00+00:00", 0.8)
+    current["metrics"]["coverage"]["precision"] = 0.5
+    _persist_report(current, tmp_path)
+
+    assert (
+        schema3["contract"]["config_fingerprint"]
+        == current["contract"]["config_fingerprint"]
+    )
+    assert schema3["contract"]["cache_version"] == current["contract"]["cache_version"]
+    assert "baseline_comparison" not in current
+
+
+def test_schema4_history_is_used_when_newer_schema3_report_exists(tmp_path):
+    compatible = _sample_report("2026-07-19T10:00:00+00:00", 0.8)
+    _persist_report(compatible, tmp_path)
+    schema3 = _schema3_live_report("2026-07-19T11:00:00+00:00", 0.2)
+    _persist_report(schema3, tmp_path)
+
+    current = _sample_report("2026-07-19T12:00:00+00:00", 0.9)
+    current["metrics"]["coverage"]["precision"] = 0.5
+    _persist_report(current, tmp_path)
+
+    assert current["baseline_comparison"]["report"] == Path(
+        compatible["artifacts"]["history"]
+    ).name
+    assert current["baseline_comparison"]["contract_changed"] is False
+    assert current["baseline_comparison"]["metric_deltas"]["field_accuracy"] == 0.1
+    assert "coverage.precision" in current["baseline_comparison"]["metric_deltas"]
 
 
 def test_case_summary_labels_golden_reference_correction_burden_as_proxy():

@@ -634,6 +634,7 @@ def _find_baseline(output_dir: Path, tier: str) -> Path | None:
             candidate.get("live_execution")
             and metrics
             and metrics.get("complete_case_set") is True
+            and candidate.get("schema_version") == REPORT_SCHEMA_VERSION
         ):
             return path
     return None
