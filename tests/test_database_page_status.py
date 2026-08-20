@@ -5,7 +5,11 @@ import pandas as pd
 from streamlit.testing.v1 import AppTest
 
 from core.database import AdditionalInterest, Policy
-from views.database_page import _build_policy_table_rows, _selected_table_row
+from views.database_page import (
+    _build_policy_table_rows,
+    _dataframe_selected_indices,
+    _selected_table_row,
+)
 
 
 def _completeness_stub(_policy_data, _document_type):
@@ -98,6 +102,12 @@ def test_selected_table_row_uses_original_dataframe_index():
     assert _selected_table_row(df, []) is None
     assert _selected_table_row(df, [-1]) is None
     assert _selected_table_row(df, [99]) is None
+
+
+def test_dataframe_selected_indices_reads_streamlit_selection_state():
+    assert _dataframe_selected_indices(None) == []
+    assert _dataframe_selected_indices({"selection": {"rows": [2, 5]}}) == [2, 5]
+    assert _dataframe_selected_indices({"selection": {}}) == []
 
 
 def test_database_page_does_not_use_aggrid():

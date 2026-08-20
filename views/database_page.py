@@ -154,6 +154,19 @@ def _selected_table_row(df: pd.DataFrame, selected_indices) -> pd.Series | None:
     return df.iloc[index]
 
 
+def _dataframe_selected_indices(grid_state) -> list[int]:
+    """Read selected row indexes from st.dataframe(on_select=...) state."""
+    if not grid_state:
+        return []
+    getter = getattr(grid_state, "get", None)
+    grid_selection = getter("selection") if callable(getter) else None
+    if not grid_selection:
+        return []
+    row_getter = getattr(grid_selection, "get", None)
+    rows = row_getter("rows") if callable(row_getter) else None
+    return list(rows or [])
+
+
 def _customer_is_organization(customer) -> bool:
     party = getattr(customer, "party", None)
     if party and (party.party_type or "").lower() == "organization":
@@ -449,10 +462,7 @@ def _policy_database_workspace(app_runtime):
             on_select="rerun",
             selection_mode="single-row",
         )
-        selected_indices = []
-        if grid_state is not None:
-            selection = grid_state.get("selection") or {}
-            selected_indices = selection.get("rows") or []
+        selected_indices = _dataframe_selected_indices(grid_state)
         sel_row = _selected_table_row(df, selected_indices)
         has_selection = sel_row is not None
 
