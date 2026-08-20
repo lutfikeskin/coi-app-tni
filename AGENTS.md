@@ -1,82 +1,466 @@
-# Insurance Document Platform — Agent Guide
+# AGENTS.md
 
-Agent context for Codex, Cursor, and other coding agents. **Production branch:** `main`. **Active frontend-migration branch:** `feat/htmx-jinja-migration`.
+## Project
 
-This file contains the rules that must be visible before making changes. Detailed architecture and domain guidance live under [`docs/`](docs/README.md).
+Repository baseline:
 
-## Repository and branch safety
+```text
+feat/htmx-jinja-migration
+```
 
-- `main` is the canonical production line and continues to deploy the Streamlit + SQLite application.
-- Build FastAPI/Jinja/HTMX on `feat/htmx-jinja-migration` (canonical migration line). Reviewed child branches (for example `htmx-extraction-improvement`) may land focused work and must merge back into that line; do not push unfinished migration work to `main`, repoint production, or merge retired branches `feat/htmx-parity`, `codex/htmx-ui-polish`, or `coi-app-tni-htmx`.
-- Hosted migration previews require a separate staging service and hostname. Cut over one approved workflow at a time per [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
-- Never commit credential-shaped filenames or path-pointer files at the repo root (including Gemini-key-named artifacts); use env vars or ignored `.streamlit/secrets.toml` only.
-- Production-safe fixes for this internal COI app land here. Larger product work starts in the main `InsuranceProject` repository and is ported selectively.
-- Sample policy PDFs are not committed. Use local PDFs or golden fixtures under `tests/`; `assets/` is for static application files.
+Migration integration branch:
 
-## Using project documentation
+```text
+pipeline-migration
+```
 
-Documentation records architectural intent, decisions, and operational context. For implementation details, verify current runtime behavior, configuration, code, migrations, and tests before relying on prose. Consult only the task-relevant document from [`docs/README.md`](docs/README.md); do not treat file lists or plans as instructions to modify every named component. Use code and reference inspection to determine actual change impact before editing.
+Active migration plan:
 
-| If touching | Read |
-|---|---|
-| Repository navigation or active plans | [`docs/README.md`](docs/README.md) |
-| System boundaries, runtime composition, migration architecture | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) |
-| Current state, sequencing, gates, deferred work | [`docs/ROADMAP.md`](docs/ROADMAP.md) |
-| Focused tests, local runs, closure gates | [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) |
-| Extraction, prompts, canonicalization, cache, accuracy | [`docs/EXTRACTION.md`](docs/EXTRACTION.md) |
-| ORM, persistence, audit, provenance, backfills | [`docs/DATABASE.md`](docs/DATABASE.md) |
-| Authentication, authorization, CSRF, secrets | [`docs/SECURITY.md`](docs/SECURITY.md) |
-| Workers, artifacts, deployment, rollback | [`docs/OPERATIONS.md`](docs/OPERATIONS.md) |
-| Complex features or significant refactors | [`.agent/PLANS.md`](.agent/PLANS.md), [`docs/execplans/README.md`](docs/execplans/README.md) |
+```text
+docs/execplans/pipeline-migration-execplan.md
+```
 
-## Non-negotiable rules
+This file contains **project-specific architectural and migration rules**.
 
-### Data, migrations, and runtime safety
+Reusable subagents should remain role-specific and implementation-agnostic. They are expected to read this file, the active ExecPlan, the current task, and the repository before acting.
 
-- Extract only what the source document contains. Missing values stay null/empty; never invent data.
-- Never commit `.streamlit/secrets.toml`, credentials, OAuth tokens, API keys, local databases, logs, extraction caches, generated COI PDFs, or other runtime/customer artifacts. Gmail credentials remain excluded from downloadable backups.
-- Existing Alembic migration files are immutable. Add a new migration for schema changes.
-- Finish and verify the documented legacy coverage/vehicle/NAIC backfill gate before production PostgreSQL/schema promotion.
-- Keep token and context use efficient. Prefer focused reads/searches and reuse existing services and contracts.
+---
 
-### Extraction truth and canonical limits
+## Product Goal
 
-- Preserve the one-shot `GeminiExtractionPipeline` architecture. Routing/extraction model selection is owned by `core/extraction_contract.py`; do not duplicate model or cache-fingerprint logic.
-- When `coverages[]` is non-empty, integer coverage rows and `limit_structure` are authoritative. Flat `policy.*` limits are derived views; do not compare or golden raw LLM limit strings independently.
-- Do not change coverage-ontology validation unless the task explicitly requires an ontology change; update its tests and extraction documentation when doing so.
-- Exact duplicate re-extraction links the existing `ExtractionRun` only—no new `PolicyHistory`, `Document`, or `ExtractedField` rows.
-- Human correction deltas establish extraction quality. Model confidence and unchanged saves are not verified ground truth.
+Build a modular insurance policy data platform in which document extraction is one ingestion source into a source-neutral canonical policy domain.
 
-### Application and presentation boundaries
+The target direction is:
 
-- Keep business logic in `core/application/` and shared domain services. Streamlit and FastAPI adapters use `AppRuntime` factories; do not regrow monolithic `core/services.py`.
-- `views/` and `app.py` must not construct migrated backend services directly or call `log_event()`; architecture tests enforce the current boundary.
-- `web/routes/`, `web/presenters/`, templates, and browser code must not own insurance rules, authorization truth, transactions, provider calls, artifact paths, or secrets. Jinja presenters format DTOs only.
-- Full-page and HTMX requests use the same canonical route and backend service.
-- Keep first-party JavaScript as progressive enhancement for the narrowly documented behaviors. Do not add a client state/validation authority or duplicate backend validation; vendor HTMX and PDF.js locally.
+```text
+document / API / manual / import
+        ↓
+CanonicalPolicyDraft
+        ↓
+validation / review
+        ↓
+CanonicalPolicyWriter
+        ↓
+PolicyRevision + current operational projection
+```
 
-### Web mutations and integrations
+For document ingestion:
 
-- Every mutation requires server-side authorization, CSRF, typed validation, safe errors, and idempotency where applicable.
-- UUID secrecy is not authorization. Jobs, artifacts, provider operations, and admin actions require actor/resource checks.
-- Add Bitrix/EZLynx/IVANS-style work through adapters, durable idempotent records, audit events, and review screens. Provider logic does not belong in views, routes, presenters, or templates.
+```text
+PDF
+  ↓
+light preflight
+  ↓
+product + document routing
+  ↓
+product module
+  ↓
+structured AI provider
+  ↓
+deterministic validation
+  ↓
+optional one-pass targeted verification
+  ↓
+CanonicalPolicyDraft
+```
 
-### Lifecycle semantics
+---
 
-- Application documents are bound evidence: extract and save them as Active policies, same as declaration pages. Quotes remain non-extractable.
-- Personal name is the customer anchor, document type is classified before policy type, customer resolution remains confirmed/suggested/none, and confidence remains per-field.
+## Preserve Existing Investments
 
-## Verification
+Do not turn this migration into a rewrite of unrelated application layers.
 
-Before merging or closing work:
+Preserve unless a milestone explicitly changes them:
 
-1. Run the deterministic suite: `pytest tests/ -v --ignore=tests/test_accuracy.py`.
-2. Run focused tests for every affected subsystem using [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
-3. Exercise the relevant Streamlit or FastAPI/HTMX workflow when presentation, wiring, or runtime behavior changes.
-4. If extraction behavior changes, run `pytest tests/test_accuracy.py -v` with `GEMINI_API_KEY` and record the pass count; use `ACCURACY_FORCE_REFRESH=1` only when deliberately re-baselining.
-5. Update authoritative documentation when behavior, schemas, operations, or durable contracts change.
-6. Report skipped checks and failing output accurately; do not call work complete while required verification is failing.
+- FastAPI / Jinja / HTMX presentation boundaries;
+- `AppRuntime`;
+- `core/application/`;
+- durable jobs;
+- artifact storage;
+- authorization boundaries;
+- extraction job lifecycle;
+- extraction review workflow;
+- duplicate / no-op handling;
+- document provenance;
+- `ExtractionRun`;
+- `ExtractedField`;
+- `PolicyMaster`;
+- `PolicyTerm`;
+- `Account`;
+- `Party`;
+- coverage canonicalization;
+- coverage ontology;
+- normalization utilities;
+- PostgreSQL / Alembic ownership;
+- regression comparison utilities;
+- extraction correction analytics.
 
-## ExecPlans
+---
 
-Use an ExecPlan for complex features, migrations, cross-subsystem changes, and significant refactors. Follow [`.agent/PLANS.md`](.agent/PLANS.md) and keep `Progress`, `Surprises & Discoveries`, `Decision Log`, and `Outcomes & Retrospective` current at every stopping point.
+## Extraction Architecture Rules
+
+The extraction system is not the product.
+
+Keep the runtime small:
+
+```text
+preflight
+→ route
+→ product module
+→ AI provider
+→ validate
+→ optional verifier
+→ canonicalize
+```
+
+### Product routing
+
+- User-selected product type is the strongest routing signal when present.
+- Product type and document type are separate concepts.
+- Classifier disagreement should be recorded, not silently override the user.
+- Route using the effective `(product_type, document_type)` combination.
+
+### Product modules
+
+Product-specific concerns should live in product modules:
+
+```text
+schema
+prompt / profile
+validators
+routing metadata
+ontology constraints
+evaluation configuration
+```
+
+The core extraction pipeline should not accumulate product-specific conditionals when they can live in a product module.
+
+### Provider boundary
+
+Gemini remains the primary provider for this migration.
+
+Keep provider abstraction thin.
+
+Gemini-specific SDK types should remain inside the Gemini adapter and should not leak into product modules or higher-level orchestration.
+
+Do not add another provider merely to prove abstraction.
+
+### Validation
+
+Validators detect invalid, inconsistent, or suspicious results.
+
+Validators do not:
+
+```text
+invent
+guess
+silently manufacture document facts
+```
+
+System review authority should come from deterministic/system signals, not model self-confidence.
+
+Use:
+
+```text
+PASS
+REVIEW
+BLOCK
+```
+
+with reason codes.
+
+### Targeted verification
+
+Maximum one targeted verifier pass per extraction run.
+
+Flow:
+
+```text
+initial extraction
+→ deterministic validation
+→ optional targeted verification
+→ deterministic validation
+→ PASS / REVIEW / BLOCK
+```
+
+Do not create repeated verification loops.
+
+### Extraction strategy
+
+Initial strategies:
+
+```text
+ONE_SHOT
+TARGETED
+```
+
+`ONE_SHOT` remains the default.
+
+`TARGETED` should only be introduced or expanded when evaluation proves a measurable benefit.
+
+### PDF preflight
+
+Keep preflight minimal.
+
+Acceptable signals include:
+
+```text
+file validity
+file size
+page count
+basic native text availability
+optional scanned/native/mixed hint
+```
+
+Prefer existing utilities unless one lightweight adapter materially improves a real routing decision.
+
+---
+
+## Explicit Extraction Non-Goals
+
+Do not introduce during this migration:
+
+- full OCR infrastructure;
+- generic document page/region graphs;
+- extraction candidate graphs;
+- evidence graphs;
+- several PDF parsing frameworks;
+- generalized candidate-resolution engines;
+- custom extraction model training;
+- a second AI provider merely for abstraction;
+- repeated AI verifier loops.
+
+Do not build a generic document-intelligence platform.
+
+---
+
+## Canonical Policy Domain
+
+The canonical policy domain must be source-neutral.
+
+Possible ingestion sources include:
+
+```text
+AI document extraction
+carrier API
+AMS / CRM
+manual edit
+import
+endorsement
+renewal
+```
+
+All should converge on a versioned canonical contract such as:
+
+```text
+CanonicalPolicyDraft
+```
+
+The canonical writer must not depend on Gemini.
+
+---
+
+## Policy Revision Rules
+
+Long-term historical authority:
+
+```text
+PolicyMaster
+    ↓
+PolicyTerm
+    ↓
+PolicyRevision
+```
+
+During migration:
+
+```text
+PolicyRevision
+    = historical authority
+
+Policy / Vehicle / Driver / Coverage / AdditionalInterest
+    = current operational projection
+```
+
+Rules:
+
+- canonical no-op must not create a new revision;
+- revision creation must be deterministic;
+- revision provenance must identify source / actor / time where available;
+- backfill is a representation migration, not a data-cleaning project;
+- do not reinterpret legacy values during backfill;
+- renewal normally creates a new `PolicyTerm`;
+- current projection and immutable revision should remain transactionally consistent.
+
+---
+
+## Database Rules
+
+PostgreSQL + Alembic are authoritative.
+
+- Never edit an existing Alembic migration.
+- Add schema changes through new migrations.
+- Preserve tenant isolation on every tenant-owned relationship.
+- Define uniqueness, indexes, checks, and `ON DELETE` behavior explicitly.
+- Keep provider calls outside open database transactions.
+- Avoid unnecessary JSON when a stable relational identity is required.
+- Do not claim migration verification that was not actually run.
+
+The active target SQL is a design baseline, not a direct migration script. Reconcile it against the current ORM and Alembic head before implementation.
+
+---
+
+## Deferred Platform Work
+
+Do not launch these migrations unless a concrete dependency or approved milestone requires them:
+
+- broad Customer / Account / Party identity redesign;
+- `AccountServiceAssignment` migration beyond current operational needs;
+- carrier / AMS / CRM integration tables;
+- external identity framework;
+- large analytics/reporting schema expansion.
+
+Architect for extension without implementing hypothetical infrastructure prematurely.
+
+---
+
+## Security / Data Handling
+
+- Preserve tenant isolation.
+- Do not log raw policy documents.
+- Do not log policy numbers, VINs, names, addresses, or raw provider responses unless an approved secure diagnostic path explicitly requires it.
+- Keep secrets out of source control and logs.
+- Preserve authorization boundaries during refactors.
+
+---
+
+## Testing / Verification
+
+Use the repository’s existing testing conventions.
+
+At minimum, implementation milestones should use focused tests and the project closure suite where applicable.
+
+Current closure command:
+
+```bash
+pytest tests/ -v --ignore=tests/test_accuracy.py
+```
+
+For schema work:
+
+- run relevant Alembic upgrade tests;
+- verify current-head → new-head migration;
+- verify clean DB upgrade where supported;
+- test tenant and uniqueness invariants;
+- test idempotent/no-op behavior.
+
+For extraction work:
+
+- compare against the frozen evaluation baseline;
+- report critical-field results;
+- report cost / latency where relevant;
+- do not claim universal accuracy from a finite fixture corpus.
+
+Live provider tests require explicit authorization and suitable credentials/fixtures.
+
+---
+
+## Git / Migration Workflow
+
+Each migration milestone should normally be:
+
+```text
+1–2 meaningful implementation steps
+1 short-lived branch
+1 bounded PR
+```
+
+Child branches should start from:
+
+```text
+pipeline-migration
+```
+
+Do not:
+
+- start the next milestone automatically;
+- push;
+- create a PR;
+- merge;
+- change production authority;
+
+without explicit authorization where required by the active workflow.
+
+---
+
+## Agent Workflow
+
+Main Pi session acts as the Orchestrator.
+
+Default flow:
+
+```text
+Orchestrator
+    ↓
+[Scout when useful]
+    ↓
+Planner
+    ↓
+Worker + Tester
+    ↓
+Reviewer
+```
+
+If Reviewer returns `CORRECTION_REQUIRED`:
+
+```text
+Worker + Tester — one bounded correction pass
+    ↓
+Reviewer — final review
+```
+
+If the second review still has a major issue:
+
+```text
+BLOCKED
+```
+
+### Scout usage
+
+Scout is conditional.
+
+Use Scout when repository discovery materially reduces implementation risk, such as:
+
+- cross-cutting refactors;
+- database migrations;
+- unfamiliar subsystems;
+- authority/history changes;
+- dependency-sensitive changes;
+- legacy behavior rationalization.
+
+Skip Scout for narrow, already-localized tasks.
+
+### Specialist usage
+
+Specialist is optional and should only be used for a precise exceptional-risk question, such as:
+
+- non-trivial database migration safety;
+- tenant/security boundary;
+- risky data backfill;
+- dependency/runtime decision;
+- production authority cutover.
+
+---
+
+## Milestone Completion Report
+
+After Reviewer approval, the Orchestrator should report:
+
+1. **What changed**
+2. **Why it matters**
+3. **Architecture impact**
+4. **Verification performed**
+5. **Remaining risks / deferred work**
+6. **Next milestone**
+
+Then stop.
