@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Fixture Studio</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="top">
+    <h1>Fixture Studio</h1>
+    <p class="sub">Extract a PDF, review fields, save PDF + raw.json + corrected.json</p>
+  </header>
+
+  <main class="layout">
+    <section class="panel" id="inputs">
+      <h2>1. Inputs</h2>
+      <div class="grid-2">
+        <label>
+          PDF
+          <input type="file" id="pdfFile" accept="application/pdf,.pdf" />
+        </label>
+        <label>
+          Policy type
+          <select id="policyType"></select>
+        </label>
+        <label>
+          Fixture ID
+          <input type="text" id="fixtureId" placeholder="auto from policy type + filename" />
+        </label>
+        <label>
+          Carrier bucket
+          <input type="text" id="carrier" placeholder="progressive / geico / generic" />
+        </label>
+        <label>
+          Document type
+          <input type="text" id="documentType" placeholder="declarations_page / certificate_of_insurance / …" />
+        </label>
+        <label>
+          Correction tag
+          <input type="text" id="correctionTag" value="human_corrected" />
+        </label>
+        <label class="span-2">
+          Notes (optional)
+          <input type="text" id="notes" placeholder="short note stored in _meta" />
+        </label>
+        <label class="check">
+          <input type="checkbox" id="forceRefresh" />
+          Force refresh (bypass extraction cache)
+        </label>
+      </div>
+      <div class="actions">
+        <button type="button" id="btnExtract" class="primary">Process PDF</button>
+        <span id="extractStatus" class="status"></span>
+      </div>
+    </section>
+
+    <section class="panel hidden" id="results">
+      <h2>2. Results</h2>
+      <div class="split">
+        <div class="pdf-pane">
+          <h3>PDF</h3>
+          <iframe id="pdfFrame" title="PDF preview"></iframe>
+        </div>
+        <div class="fields-pane">
+          <h3>Extracted fields</h3>
+          <div class="tabs">
+            <button type="button" class="tab active" data-tab="overview">Overview</button>
+            <button type="button" class="tab" data-tab="limits">Limits</button>
+            <button type="button" class="tab" data-tab="vehicles">Vehicles</button>
+            <button type="button" class="tab" data-tab="drivers">Drivers</button>
+            <button type="button" class="tab" data-tab="coverages">Coverages</button>
+            <button type="button" class="tab" data-tab="interests">Additional Interests</button>
+          </div>
+          <div id="tab-overview" class="tab-panel active"></div>
+          <div id="tab-limits" class="tab-panel"></div>
+          <div id="tab-vehicles" class="tab-panel"></div>
+          <div id="tab-drivers" class="tab-panel"></div>
+          <div id="tab-coverages" class="tab-panel"></div>
+          <div id="tab-interests" class="tab-panel"></div>
+        </div>
+      </div>
+
+      <details class="json-block" open>
+        <summary>Full JSON (raw pipeline output)</summary>
+        <pre id="rawJson"></pre>
+      </details>
+      <details class="json-block">
+        <summary>Corrected JSON (from editors)</summary>
+        <pre id="correctedJson"></pre>
+      </details>
+
+      <div class="actions save-row">
+        <button type="button" id="btnSavePack" class="primary">Save PDF + raw.json</button>
+        <button type="button" id="btnSaveCorrected">Save corrected.json</button>
+        <button type="button" id="btnRefreshCorrectedPreview">Refresh corrected preview</button>
+        <span id="saveStatus" class="status"></span>
+      </div>
+      <pre id="savePaths" class="paths"></pre>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
