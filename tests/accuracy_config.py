@@ -1,3 +1,5 @@
+COLLECTION_FIELDS = ("drivers", "vehicles", "coverages")
+
 CARRIER_FIELD_WEIGHTS = {
     "default": {
         "critical": [
@@ -7,8 +9,9 @@ CARRIER_FIELD_WEIGHTS = {
             "carrier_name",
             "insured_name",
             "liability_limit",
+            "underwriter_name",
         ],
-        "variable": ["drivers", "vehicles", "coverages", "underwriter_name"],
+        "variable": ["drivers", "vehicles", "coverages"],
         "skip": [],
     },
     "progressive": {

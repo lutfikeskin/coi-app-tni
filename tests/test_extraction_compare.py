@@ -1,3 +1,4 @@
+from accuracy_config import CARRIER_FIELD_WEIGHTS, COLLECTION_FIELDS
 from core.extraction_compare import (
     compare_coverage_limits,
     compare_extraction_details,
@@ -228,3 +229,39 @@ def test_one_extracted_coverage_cannot_satisfy_two_golden_rows():
         if check.category == "coverage_presence"
     ]
     assert [check.status for check in presence_checks] == ["correct", "critical"]
+
+
+def test_default_underwriter_name_is_critical_scalar_not_collection():
+    config = dict(CARRIER_FIELD_WEIGHTS["default"])
+    config["variable_count_tolerance"] = 1
+
+    comparison = compare_extraction_details(
+        {
+            "policy": {"underwriter_name": "GEICO Marine Insurance Company"},
+            "drivers": [],
+            "vehicles": [],
+            "coverages": [],
+        },
+        {
+            "_meta": {"compare_mode": "flat"},
+            "policy": {"underwriter_name": "United Financial Casualty Company"},
+            "drivers": [],
+            "vehicles": [],
+            "coverages": [],
+        },
+        carrier_config=config,
+    )
+
+    fields = [check.field for check in comparison.checks]
+    underwriter = next(
+        check for check in comparison.checks if check.field == "policy.underwriter_name"
+    )
+
+    assert "policy.underwriter_name" in fields
+    assert "collections.underwriter_name.count" not in fields
+    assert set(config["variable"]) <= set(COLLECTION_FIELDS)
+    assert underwriter.category == "policy"
+    assert underwriter.critical is True
+    assert underwriter.status == "critical"
+    assert "United Financial Casualty Company" not in str(comparison.safe_dict())
+    assert "GEICO Marine Insurance Company" not in str(comparison.safe_dict())

@@ -21,11 +21,41 @@ from core.extraction_contract import (
     EXTRACTION_CONTRACT_VERSION,
     EXTRACTION_MODEL,
     ROUTING_MODEL,
+    THINKING_BUDGET,
     extraction_contract_fingerprint,
 )
 
+REPORT_SCHEMA_VERSION = 3
+COHORT_AUTHORITY = "accuracy_manifest"
+COHORT_PATH = "tests/accuracy_manifest.json"
+METRICS_CONTRACT = {
+    "critical_scalars": {"category": "policy"},
+    "collections": {"category": "collection_count"},
+    "coverage": {"metrics": ["precision", "recall"]},
+    "cost": {"field": "estimated_cost"},
+    "latency": {"field": "p95_duration_ms", "aggregation": "p95"},
+    "correction_burden": {
+        "source": "golden_reference_proxy",
+        "observed_reviewer_corrections_available": False,
+    },
+}
+
+
+def _contract_identity() -> dict[str, Any]:
+    from modules.extraction.cache_version import CACHE_VERSION
+
+    return {
+        "version": EXTRACTION_CONTRACT_VERSION,
+        "routing_model": ROUTING_MODEL,
+        "extraction_model": EXTRACTION_MODEL,
+        "thinking_budget": THINKING_BUDGET,
+        "config_fingerprint": extraction_contract_fingerprint(),
+        "cache_version": CACHE_VERSION,
+    }
+
 
 def _live_cases(tier: str = "sanitized") -> list[dict[str, Any]]:
+    """Return the live cohort from the accuracy manifest, not directory discovery."""
     cases = []
     for fixture in fixture_inventory():
         include_sanitized = tier in {"sanitized", "release"}
@@ -135,6 +165,42 @@ def _nearest_rank_percentile(values: list[int], percentile: float) -> int:
     return ordered[min(len(ordered) - 1, rank - 1)]
 
 
+def _group_metrics(checks: list[dict[str, Any]], category: str) -> dict[str, Any]:
+    selected = [check for check in checks if check.get("category") == category]
+    correct = sum(1 for check in selected if check.get("status") == "correct")
+    critical_errors = sum(1 for check in selected if check.get("status") == "critical")
+    warnings = sum(1 for check in selected if check.get("status") == "warning")
+    return {
+        "compared_field_count": len(selected),
+        "correct_field_count": correct,
+        "critical_error_count": critical_errors,
+        "warning_count": warnings,
+        "accuracy": _ratio(correct, len(selected)),
+    }
+
+
+def _correction_burden(cases: list[dict[str, Any]], checks: list[dict[str, Any]]) -> dict[str, Any]:
+    mismatched = [check for check in checks if check.get("status") != "correct"]
+    documents_with_mismatch = sum(
+        1
+        for case in cases
+        if any(check.get("status") != "correct" for check in case.get("checks", []))
+    )
+    return {
+        "source": "golden_reference_proxy",
+        "observed_reviewer_corrections_available": False,
+        "mismatch_count": len(mismatched),
+        "critical_mismatch_count": sum(
+            1 for check in mismatched if check.get("status") == "critical"
+        ),
+        "warning_mismatch_count": sum(
+            1 for check in mismatched if check.get("status") == "warning"
+        ),
+        "documents_with_mismatch": documents_with_mismatch,
+        "mismatches_per_document": _ratio(len(mismatched), len(cases)),
+    }
+
+
 def _summarize_checks(checks: list[dict[str, Any]]) -> dict[str, Any]:
     field_counts: dict[str, dict[str, int]] = defaultdict(
         lambda: {"correct": 0, "total": 0, "critical_errors": 0, "warnings": 0}
@@ -184,6 +250,8 @@ def _summarize_checks(checks: list[dict[str, Any]]) -> dict[str, Any]:
         "critical_error_count": critical_errors,
         "warning_count": warnings,
         "by_field": field_accuracy,
+        "critical_scalars": _group_metrics(checks, "policy"),
+        "collections": _group_metrics(checks, "collection_count"),
         "coverage": {
             "true_positive": coverage_true_positive,
             "false_negative": coverage_false_negative,
@@ -203,6 +271,7 @@ def _summarize_cases(cases: list[dict[str, Any]]) -> dict[str, Any]:
         "passed": passed,
         "document_accuracy": _ratio(passed, len(cases)),
         **summary,
+        "correction_burden": _correction_burden(cases, checks),
     }
 
 
@@ -408,12 +477,17 @@ def _find_baseline(output_dir: Path, tier: str) -> Path | None:
 
 def _render_markdown(report: dict) -> str:
     readiness = report["readiness"]
+    contract = report.get("contract") or {}
     lines = [
         "# Extraction accuracy evaluation",
         "",
         f"Tier: `{report['tier']}`",
         "",
-        f"Contract: `{report['contract']['version']}` / `{report['contract']['config_fingerprint']}`",
+        f"Contract: `{contract.get('version')}` / `{contract.get('config_fingerprint')}`",
+        "",
+        f"Cache version: `{contract.get('cache_version') or 'unknown'}`",
+        "",
+        f"Cohort: `{report.get('cohort', {}).get('authority') or COHORT_AUTHORITY}`",
         "",
         f"Sanitized fixtures: `{readiness['sanitized_count']}` declared, "
         f"`{readiness['available_sanitized_count']}` available / "
@@ -426,6 +500,7 @@ def _render_markdown(report: dict) -> str:
     ]
     metrics = report.get("metrics")
     if metrics:
+        coverage = metrics.get("coverage") or {}
         lines.extend(
             [
                 "",
@@ -438,11 +513,32 @@ def _render_markdown(report: dict) -> str:
                 f"(`{metrics['field_accuracy']}`)",
                 f"- Critical errors: `{metrics['critical_error_count']}`",
                 f"- Coverage precision / recall: "
-                f"`{metrics['coverage']['precision']}` / `{metrics['coverage']['recall']}`",
+                f"`{coverage.get('precision')}` / `{coverage.get('recall')}`",
                 f"- Estimated cost: `${metrics['estimated_cost']}`",
                 f"- P95 duration: `{metrics['p95_duration_ms']} ms`",
             ]
         )
+        critical_scalars = metrics.get("critical_scalars") or {}
+        if critical_scalars:
+            lines.append(
+                f"- Critical scalars: `{critical_scalars.get('correct_field_count')}` / "
+                f"`{critical_scalars.get('compared_field_count')}` "
+                f"(`{critical_scalars.get('accuracy')}`)",
+            )
+        collections = metrics.get("collections") or {}
+        if collections:
+            lines.append(
+                f"- Collections: `{collections.get('correct_field_count')}` / "
+                f"`{collections.get('compared_field_count')}` "
+                f"(`{collections.get('accuracy')}`)",
+            )
+        correction_burden = metrics.get("correction_burden") or {}
+        if correction_burden:
+            lines.append(
+                "- Correction burden (golden-reference proxy, not observed reviewer corrections): "
+                f"`{correction_burden.get('mismatch_count')}` mismatches / "
+                f"`{correction_burden.get('documents_with_mismatch')}` documents",
+            )
     baseline = report.get("baseline_comparison")
     if baseline:
         lines.extend(
@@ -503,21 +599,22 @@ def _persist_report(report: dict, output_dir: Path = Path("artifacts")) -> dict:
 
 
 def _default_max_cases(tier: str) -> int:
-    return len(_live_cases(tier)) if tier == "release" else 10
+    return len(_live_cases(tier))
 
 
 def main() -> int:
     tier = os.getenv("ACCURACY_TIER", "sanitized")
     private_root = os.getenv("EXTRACTION_PRIVATE_ACCURACY_ROOT")
     report = {
-        "schema_version": 2,
+        "schema_version": REPORT_SCHEMA_VERSION,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "tier": tier,
-        "contract": {
-            "version": EXTRACTION_CONTRACT_VERSION,
-            "routing_model": ROUTING_MODEL,
-            "extraction_model": EXTRACTION_MODEL,
-            "config_fingerprint": extraction_contract_fingerprint(),
+        "contract": _contract_identity(),
+        "metrics_contract": METRICS_CONTRACT,
+        "cohort": {
+            "authority": COHORT_AUTHORITY,
+            "path": COHORT_PATH,
+            "tier": tier,
         },
         "readiness": manifest_readiness(private_root),
         "private_root_configured": bool(private_root),

@@ -1,14 +1,21 @@
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
 import scripts.run_extraction_evaluation as evaluation_script
+from accuracy_harness import fixture_inventory
 from scripts.run_extraction_evaluation import (
+    COHORT_AUTHORITY,
+    METRICS_CONTRACT,
     _cohort_metrics,
+    _contract_identity,
     _default_max_cases,
     _durable_run_usage,
     _live_cases,
     _nearest_rank_percentile,
     _persist_report,
+    _render_markdown,
+    _summarize_cases,
     _summarize_checks,
 )
 
@@ -93,6 +100,14 @@ def test_check_summary_emits_field_accuracy_and_coverage_precision_recall():
         "recall": 0.5,
     }
     assert summary["by_field"]["policy.policy_number"]["accuracy"] == 1.0
+    assert summary["critical_scalars"] == {
+        "compared_field_count": 1,
+        "correct_field_count": 1,
+        "critical_error_count": 0,
+        "warning_count": 0,
+        "accuracy": 1.0,
+    }
+    assert summary["collections"]["compared_field_count"] == 0
 
 
 def test_cohort_metrics_roll_up_each_declared_dimension():
@@ -285,3 +300,156 @@ def test_live_history_without_completeness_marker_is_not_a_baseline(tmp_path):
     _persist_report(current, tmp_path)
 
     assert "baseline_comparison" not in current
+
+
+def test_case_summary_labels_golden_reference_correction_burden_as_proxy():
+    summary = _summarize_cases(
+        [
+            {
+                "passed": False,
+                "checks": [
+                    {
+                        "field": "policy.policy_number",
+                        "category": "policy",
+                        "status": "critical",
+                    },
+                    {
+                        "field": "collections.vehicles.count",
+                        "category": "collection_count",
+                        "status": "warning",
+                    },
+                ],
+            },
+            {
+                "passed": True,
+                "checks": [
+                    {
+                        "field": "policy.carrier_name",
+                        "category": "policy",
+                        "status": "correct",
+                    }
+                ],
+            },
+        ]
+    )
+
+    assert summary["critical_scalars"]["accuracy"] == 0.5
+    assert summary["collections"]["warning_count"] == 1
+    assert summary["correction_burden"] == {
+        "source": "golden_reference_proxy",
+        "observed_reviewer_corrections_available": False,
+        "mismatch_count": 2,
+        "critical_mismatch_count": 1,
+        "warning_mismatch_count": 1,
+        "documents_with_mismatch": 1,
+        "mismatches_per_document": 1.0,
+    }
+
+
+def test_markdown_labels_correction_burden_as_golden_reference_proxy():
+    report = _sample_report("2026-07-19T10:00:00+00:00", 0.8)
+    report["contract"]["cache_version"] = "v_auto_testhash"
+    report["cohort"] = {"authority": COHORT_AUTHORITY}
+    report["metrics"]["critical_scalars"] = {
+        "compared_field_count": 6,
+        "correct_field_count": 6,
+        "accuracy": 1.0,
+    }
+    report["metrics"]["collections"] = {
+        "compared_field_count": 2,
+        "correct_field_count": 2,
+        "accuracy": 1.0,
+    }
+    report["metrics"]["correction_burden"] = {
+        "source": "golden_reference_proxy",
+        "observed_reviewer_corrections_available": False,
+        "mismatch_count": 0,
+        "documents_with_mismatch": 0,
+    }
+
+    markdown = _render_markdown(report)
+
+    assert "Cache version: `v_auto_testhash`" in markdown
+    assert "Cohort: `accuracy_manifest`" in markdown
+    assert "Critical scalars: `6` / `6` (`1.0`)" in markdown
+    assert "Collections: `2` / `2` (`1.0`)" in markdown
+    assert (
+        "Correction burden (golden-reference proxy, not observed reviewer corrections)"
+        in markdown
+    )
+
+
+def test_contract_identity_includes_cache_version_with_extraction_contract():
+    from core.extraction_contract import EXTRACTION_CONTRACT_VERSION
+
+    identity = _contract_identity()
+
+    assert identity["version"] == EXTRACTION_CONTRACT_VERSION
+    assert identity["routing_model"]
+    assert identity["extraction_model"]
+    assert identity["thinking_budget"] == 0
+    assert identity["config_fingerprint"]
+    assert identity["cache_version"].startswith("v_auto_")
+    assert "sha256" not in identity["cache_version"]
+
+
+def test_sanitized_live_cases_use_available_manifest_fixtures_only(monkeypatch):
+    monkeypatch.delenv("EXTRACTION_PRIVATE_ACCURACY_ROOT", raising=False)
+    inventory_ids = [
+        row["id"]
+        for row in fixture_inventory()
+        if row.get("tier") == "sanitized" and row.get("available")
+    ]
+
+    cases = _live_cases("sanitized")
+
+    assert [case["id"] for case in cases] == inventory_ids
+    assert _default_max_cases("sanitized") == len(cases)
+    assert all(case.get("tier") == "sanitized" for case in cases)
+
+
+def test_metrics_contract_does_not_claim_observed_reviewer_corrections():
+    assert METRICS_CONTRACT["correction_burden"]["source"] == "golden_reference_proxy"
+    assert (
+        METRICS_CONTRACT["correction_burden"][
+            "observed_reviewer_corrections_available"
+        ]
+        is False
+    )
+    assert METRICS_CONTRACT["critical_scalars"]["category"] == "policy"
+    assert METRICS_CONTRACT["collections"]["category"] == "collection_count"
+    assert METRICS_CONTRACT["coverage"]["metrics"] == ["precision", "recall"]
+    assert METRICS_CONTRACT["cost"]["field"] == "estimated_cost"
+    assert METRICS_CONTRACT["latency"]["field"] == "p95_duration_ms"
+
+
+def test_readiness_report_records_frozen_evaluation_contract(tmp_path, monkeypatch):
+    monkeypatch.setenv("ACCURACY_OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setenv("ACCURACY_TIER", "sanitized")
+    monkeypatch.delenv("ACCURACY_ALLOW_LIVE", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("EXTRACTION_PRIVATE_ACCURACY_ROOT", raising=False)
+
+    assert evaluation_script.main() == 0
+
+    report_path = tmp_path / "extraction_accuracy_readiness.json"
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    serialized = report_path.read_text(encoding="utf-8")
+    markdown = (tmp_path / "extraction_accuracy_readiness.md").read_text(
+        encoding="utf-8"
+    )
+
+    assert report["live_execution"] is False
+    assert "metrics" not in report
+    assert report["contract"]["cache_version"].startswith("v_auto_")
+    assert report["contract"]["config_fingerprint"]
+    assert report["contract"]["thinking_budget"] == 0
+    assert report["metrics_contract"] == METRICS_CONTRACT
+    assert report["cohort"]["authority"] == COHORT_AUTHORITY
+    assert report["cohort"]["path"] == "tests/accuracy_manifest.json"
+    assert "9300089751" not in serialized
+    assert "ABC EXPRESS" not in serialized
+    assert "W1Y40BHY3NT108525" not in serialized
+    assert "layout_fingerprint" not in serialized
+    assert "Cache version:" in markdown
+    assert "Correction burden" not in markdown

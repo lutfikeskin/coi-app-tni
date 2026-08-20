@@ -1,6 +1,8 @@
 import json
+from pathlib import Path
 
 import accuracy_harness
+from accuracy_config import CARRIER_FIELD_WEIGHTS, COLLECTION_FIELDS
 from accuracy_harness import fixture_inventory, load_accuracy_manifest, manifest_readiness
 
 
@@ -275,3 +277,31 @@ def test_malformed_private_pairs_do_not_count_toward_readiness(tmp_path, monkeyp
     assert readiness["private_holdout_count"] == 0
     assert readiness["private_holdout_ready"] is False
     assert readiness["release_ready"] is False
+
+
+def test_variable_fields_are_collections_not_scalars():
+    for config in CARRIER_FIELD_WEIGHTS.values():
+        assert set(config["variable"]) <= set(COLLECTION_FIELDS)
+        assert "underwriter_name" not in config["variable"]
+        assert not (set(config["critical"]) & set(COLLECTION_FIELDS))
+
+
+def test_manifest_declares_every_sanitized_pdf_golden_pair():
+    declared = {
+        (
+            Path(row["pdf_path"]).as_posix(),
+            Path(row["golden_path"]).as_posix(),
+        )
+        for row in load_accuracy_manifest()["fixtures"]
+        if row.get("tier") == "sanitized"
+    }
+    discovered = set()
+    data_dir = Path("tests/data")
+    for json_path in data_dir.rglob("*.json"):
+        if json_path.name == "ontology_golden.json":
+            continue
+        pdf_path = json_path.with_suffix(".pdf")
+        if pdf_path.is_file():
+            discovered.add((pdf_path.as_posix(), json_path.as_posix()))
+
+    assert discovered == declared
