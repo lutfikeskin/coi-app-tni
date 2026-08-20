@@ -1,8 +1,13 @@
 # Insurance Policy Platform — Architecture Refactor & Migration Plan
 
-**Baseline repository branch:** `feat/htmx-jinja-migration`  
-**Target integration branch:** `pipeline-migration`  
-**Primary architectural direction:** AI-first extraction + product modules + deterministic validation + targeted AI verification + immutable policy revisions.
+- **Baseline repository branch:** `feat/htmx-jinja-migration`
+- **Accepted repository baseline SHA:** `e192565a830b3d3a20d9e9f572bd45e56206f5b0`
+- **Target integration branch:** `pipeline-migration`
+- **M0 child-branch starting point:** local `pipeline-migration` HEAD `201b2e9679e51d59f638a077d3b6ef24d3bfd87e`
+- **M0 working branch:** `pipeline-migration-m00-architecture-baseline`
+- **Primary architectural direction:** AI-first extraction + product modules + deterministic validation + targeted AI verification + immutable policy revisions.
+
+Git cannot create nested `pipeline-migration/m00-*` refs while the integration branch `pipeline-migration` exists. Milestone 0 therefore uses `pipeline-migration-m00-architecture-baseline`. This plan is the accepted future architecture. It is not a description of current runtime behavior.
 
 ---
 
@@ -182,6 +187,8 @@ These should not be deleted blindly. They should be measured and retired only wh
 ---
 
 # 3. Target Architecture
+
+This section is the future architecture. Current extraction still uses the centralized Gemini pipeline. Current persistence still uses mutable Policy plus PolicyHistory.
 
 ```mermaid
 flowchart TD
@@ -933,17 +940,19 @@ Do not begin the next milestone automatically.
 **Branch**
 
 ```text
-pipeline-migration/m00-architecture-baseline
+pipeline-migration-m00-architecture-baseline
 ```
+
+The nested name `pipeline-migration/m00-architecture-baseline` cannot be created while `pipeline-migration` exists as a Git branch.
 
 ### Steps
 
-1. Create `pipeline-migration` from the accepted `feat/htmx-jinja-migration` commit and record the baseline SHA.
-2. Reconcile architecture docs around the AI-first target, product modules, immutable revisions, deterministic validation, and explicit non-goals.
+1. Record the accepted `feat/htmx-jinja-migration` baseline SHA `e192565a830b3d3a20d9e9f572bd45e56206f5b0` and the M0 starting point `201b2e9679e51d59f638a077d3b6ef24d3bfd87e` (local `pipeline-migration` HEAD).
+2. Reconcile architecture docs around the AI-first target, product modules, immutable revisions, deterministic validation, and explicit non-goals. Do not imply that this target is already implemented.
 
 ### Exit Gate
 
-No runtime behavior changes. Documentation describes one consistent target.
+No runtime behavior changes. Documentation describes one consistent future target.
 
 ---
 

@@ -2,12 +2,16 @@
 
 This document records durable architectural decisions and boundaries for the Insurance Document Platform. It describes constraints and rationale, not a file inventory. Verify current behavior in runtime configuration, code, migrations, and tests before implementing.
 
+The Streamlit and FastAPI/Jinja/HTMX material below is present-state and cutover context. The pipeline-migration target is labeled separately and is not implemented yet.
+
 ## System context
 
 Two presentation surfaces share the same backend:
 
 - **Production:** Streamlit on `main`, deployed for CCM operators today.
 - **Migration:** FastAPI, Jinja2, and HTMX on `feat/htmx-jinja-migration` (reviewed child branches merge back there). Production continues on Streamlit until each workflow passes page-contract cutover gates.
+
+The active architecture migration is `pipeline-migration`, started from `feat/htmx-jinja-migration`. Living detail is [`execplans/pipeline-migration-execplan.md`](execplans/pipeline-migration-execplan.md). Milestone 0 records the baseline and documentation target only. Runtime extraction and policy persistence are unchanged.
 
 Workers handle long-running or retryable work outside the browser request. Managed PostgreSQL, Redis, and private object storage are required before web write cutover; SQLite remains acceptable for the current Streamlit deployment until then.
 
@@ -108,4 +112,27 @@ Before the first web write reaches production, both presentations must share man
 
 The migration branch may deploy only to a separate staging service and hostname with non-production secrets and isolated storage. Production continues to track `main` until cutover gates pass. See [`OPERATIONS.md`](OPERATIONS.md) for deployment topology and recovery.
 
-Implementation detail for the active migration lives in [`execplans/htmx_jinja_migration.md`](execplans/htmx_jinja_migration.md) and related living ExecPlans indexed in [`execplans/README.md`](execplans/README.md).
+Frontend production-readiness and page-contract cutover remain unresolved. Implementation detail for that presentation migration lives in [`execplans/htmx_jinja_migration.md`](execplans/htmx_jinja_migration.md) and related living ExecPlans indexed in [`execplans/README.md`](execplans/README.md).
+
+The active architecture migration is `pipeline-migration`. Later milestones require explicit authorization. Milestone 1 has not begun.
+
+## Target architecture (not implemented)
+
+This is the accepted future architecture. None of it is implemented yet. Current extraction and persistence behavior in [`EXTRACTION.md`](EXTRACTION.md) and [`DATABASE.md`](DATABASE.md) remain authoritative until later milestones land.
+
+Target extraction runtime:
+
+```text
+preflight → route → product module → AI provider → validate → optional verifier → canonicalize
+```
+
+- Small extraction runtime with product modules for schema, prompt/profile, validators, routing metadata, and ontology constraints.
+- Thin Gemini adapter. Gemini-specific SDK types stay inside the adapter.
+- Deterministic validation with `PASS` / `REVIEW` / `BLOCK` reason codes. Validators detect. They do not invent document facts.
+- At most one targeted verifier pass per extraction run, then one revalidation.
+- Source-neutral canonical policy draft and writer. The writer must not depend on Gemini.
+- Immutable `PolicyRevision` as historical authority in later milestones. Existing `Policy` and child tables remain the current operational projection.
+
+### Explicit non-goals
+
+Do not introduce during this migration: full OCR infrastructure, document page/region graphs, extraction candidate graphs, evidence graphs, several PDF parsing frameworks, custom extraction model training, a second AI provider merely for abstraction, or repeated AI verifier loops. Do not launch a broad Customer/Account/Party identity redesign, carrier/AMS/CRM integration tables, or a wholesale greenfield schema unless a later approved milestone requires it.

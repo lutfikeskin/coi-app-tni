@@ -12,6 +12,23 @@ Existing Alembic migration files are immutable; schema changes require a new mig
 
 Application callers obtain sessions through `get_db_engine()` / `AppRuntime.session_scope()`; this boundary does not change schema history.
 
+## Persistence authority
+
+Present-state persistence is mutable `Policy` plus `PolicyHistory`. Current search, recency, COI generation, review saves, and history diffs use those tables. This is not immutable revision history.
+
+Later milestones introduce `PolicyRevision` as immutable historical authority. Existing `policies` and child tables remain the current operational projection. This document does not add revision columns. Schema changes land only through new Alembic migrations in later authorized milestones.
+
+Until that cutover:
+
+- a canonical no-op re-extraction still creates no new `PolicyHistory`, `Document`, or `ExtractedField` row
+- extraction provenance remains on `ExtractionRun`, `Document`, and `ExtractedField`
+- related policy, collection, history, provenance, and audit writes succeed or fail together
+- renewal continues to use `PolicyMaster` / `PolicyTerm` effective windows
+- tenant isolation remains required on every tenant-owned relationship
+- existing Alembic files stay immutable
+
+Production Streamlit remains on SQLite until documented PostgreSQL cutover gates pass. Those datastore roles do not change in Milestone 0.
+
 ## Authoritative data concepts
 
 **Policy recency and search.** `policies.created_at` records first creation; `updated_at` records latest successful mutation. Default lists order by recency. Policy-number, insured-name, vehicle-VIN, Additional Interest name, and Additional Interest type lookup is case-insensitive with literal wildcard handling via `PolicyService.search_policies()` / `PolicyQueryService`. VIN and Additional Interest matching use relationship existence filters so multi-match policies are not duplicated. Additional Interest addresses are not searchable.

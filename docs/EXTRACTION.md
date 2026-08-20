@@ -6,7 +6,7 @@ This document states durable extraction invariants. Prompts, schemas, routing, a
 
 ## Architecture
 
-The one-shot `GeminiExtractionPipeline` orchestrates PDF extraction. Callers use `ExtractionService.process_pdf` (injected session) or `modules.extraction.process_pdf` (tests/scripts). Both return `(data, usage_metadata, error_message)`.
+The current one-shot `GeminiExtractionPipeline` orchestrates PDF extraction. Global prompts and schemas, deterministic local-text repairs, and one-shot Gemini invocation are present-state behavior, not the target architecture. Callers use `ExtractionService.process_pdf` (injected session) or `modules.extraction.process_pdf` (tests/scripts). Both return `(data, usage_metadata, error_message)`.
 
 High-level flow:
 
@@ -39,7 +39,7 @@ Do not change coverage-ontology validation unless the task explicitly requires a
 
 ## Deterministic repairs and audit
 
-Local-text repairs and coverage audits are deterministic, ontology-validated, and warning-only where documented. They never invent evidence, never block saves, and never trigger a second Gemini call. Audit entries record repair decisions without storing sensitive document content.
+Local-text repairs and coverage audits are deterministic, ontology-validated, and warning-only where documented. In this present-state repair path they never invent evidence, never block saves, and never trigger a second Gemini call. That second-call restriction applies to current deterministic repairs only. It does not describe the future targeted verifier. Audit entries record repair decisions without storing sensitive document content.
 
 Slash-limit strings such as `$500,000/$1,000,000` are parsed once; coercion must not silently take only the left side.
 
@@ -66,6 +66,14 @@ Local extraction cache keys include an auto-derived `CACHE_VERSION` from prompts
 ## Privacy and evaluation
 
 Operational telemetry and evaluation reports must not store or emit expected/extracted field values, document text, or customer identifiers. Provider-backed accuracy evaluation is optional and budget-gated; fixture manifests and compare modes are defined in `tests/accuracy_manifest.json`, `tests/accuracy_config.py`, and accuracy tests—not narrated here.
+
+## Target architecture (not implemented)
+
+None of the following exists in the current pipeline.
+
+Later milestones will route by the effective `(product_type, document_type)` pair, keep product schema/prompt/validator concerns in product modules, emit deterministic validation findings, and derive `PASS`, `REVIEW`, or `BLOCK` from system signals rather than model self-confidence. After that validation, at most one bounded targeted verification pass may run, followed by one revalidation. There is no repeated verifier loop.
+
+The current code does not implement product modules, structured PASS/REVIEW/BLOCK disposition, or a targeted verifier.
 
 ## Evidence
 

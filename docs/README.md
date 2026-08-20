@@ -1,6 +1,6 @@
 # Documentation index
 
-This is the sole router for current documentation. Mandatory safety and boundary rules remain in [`AGENTS.md`](../AGENTS.md) and [`CLAUDE.md`](../CLAUDE.md).
+This is the sole router for current documentation. Mandatory safety and boundary rules remain in root [`AGENTS.md`](../AGENTS.md), the sole agent guide.
 
 ## Evidence and intent
 
