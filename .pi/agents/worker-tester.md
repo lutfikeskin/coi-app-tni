@@ -1,8 +1,9 @@
 ---
 name: worker-tester
 description: Implements one approved task and owns the directly associated tests and verification.
-model: xai/grok-4.6
+model: openrouter/stealth/ox-alpha
 fallbackModels:
+  - xai/grok-4.6
   - openai-codex/gpt-5.6-luna:xhigh
 thinking: high
 systemPromptMode: append
