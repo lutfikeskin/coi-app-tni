@@ -3,8 +3,10 @@
 ``CanonicalPolicyDraft`` and ``CanonicalPolicySnapshot`` are pure in-memory
 write shapes. They are not production write authority: current persistence
 remains mutable ``Policy`` plus ``PolicyHistory``. Adapters in this module
-perform no database queries, network calls, mutation, or raw extraction
-normalization.
+perform no explicit database queries, network calls, mutation, or raw
+extraction normalization. Callers must supply already loaded or detached
+projection relationships; fallback attribute access can otherwise trigger
+SQLAlchemy lazy loads.
 
 Hashing is an accelerator for equality checks. It is not identity,
 authorization, or a cross-tenant lookup key. Full canonical bytes remain
@@ -138,7 +140,23 @@ def _canonical_value(value: Any) -> Any:
     if isinstance(value, date):
         return value.isoformat()
     if isinstance(value, Mapping):
-        return {str(key): _canonical_value(item) for key, item in value.items()}
+        encoded: dict[str, Any] = {}
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise CanonicalPolicyError(
+                    "canonical mapping keys must be strings"
+                )
+            normalized_key = key.strip()
+            if not normalized_key:
+                raise CanonicalPolicyError(
+                    "canonical mapping keys must be non-empty strings"
+                )
+            if normalized_key in encoded:
+                raise CanonicalPolicyError(
+                    "canonical mapping keys collide after normalization"
+                )
+            encoded[normalized_key] = _canonical_value(item)
+        return encoded
     if isinstance(value, (list, tuple)):
         return [_canonical_value(item) for item in value]
     raise CanonicalPolicyError(
@@ -330,6 +348,48 @@ def _first_present(*values: Any) -> Any:
     return None
 
 
+def _freeze_extension_value(value: Any, *, name: str) -> Any:
+    """Deep-copy and freeze a JSON-safe extension value."""
+    if value is None or isinstance(value, (str, bool, int)):
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise CanonicalPolicyError("non-finite float is not JSON-safe")
+        return value
+    if isinstance(value, Decimal):
+        text = _decimal_text(value)
+        if text is None:
+            raise CanonicalPolicyError("non-finite decimal is not JSON-safe")
+        return text
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, Mapping):
+        frozen: dict[str, Any] = {}
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise CanonicalPolicyError(
+                    f"{name} nested mapping keys must be strings"
+                )
+            normalized_key = key.strip()
+            if not normalized_key:
+                raise CanonicalPolicyError(
+                    f"{name} nested mapping keys must be non-empty strings"
+                )
+            if normalized_key in frozen:
+                raise CanonicalPolicyError(
+                    f"{name} has colliding nested mapping keys after normalization"
+                )
+            frozen[normalized_key] = _freeze_extension_value(item, name=name)
+        return MappingProxyType(frozen)
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze_extension_value(item, name=name) for item in value)
+    raise CanonicalPolicyError(
+        f"unsupported type for canonical serialization: {type(value).__name__}"
+    )
+
+
 def _normalize_product_extensions(value: Any) -> Mapping[str, Any]:
     if value is None:
         return MappingProxyType({})
@@ -341,7 +401,14 @@ def _normalize_product_extensions(value: Any) -> Mapping[str, Any]:
                 "product extension keys must be explicitly namespaced "
                 "(example: commercial_auto.fleet_rating)"
             )
-        normalized[key.strip()] = _canonical_value(item)
+        normalized_key = key.strip()
+        if normalized_key in normalized:
+            raise CanonicalPolicyError(
+                "product extension keys collide after normalization"
+            )
+        normalized[normalized_key] = _freeze_extension_value(
+            item, name="product_extensions"
+        )
     return MappingProxyType(normalized)
 
 
@@ -395,6 +462,7 @@ class CanonicalNamedInsured:
 class CanonicalPremium:
     amount: str | None = None
     currency: str | None = None
+    display: str | None = None
 
 
 @dataclass(frozen=True)
@@ -451,6 +519,13 @@ class CanonicalPolicyContent:
     product_extensions: Mapping[str, Any] = field(
         default_factory=lambda: MappingProxyType({})
     )
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "product_extensions",
+            _normalize_product_extensions(self.product_extensions),
+        )
 
 
 @dataclass(frozen=True)
@@ -567,13 +642,25 @@ def _coverage_from_record(
         family=_normalize_text(_attr(record, "family")),
         type=_normalize_text(_attr(record, "type", "display_name")),
         per_person=_normalize_int(
-            _first_present(_attr(record, "per_person"), limits.get("per_person"))
+            _first_present(
+                _attr(record, "per_person"),
+                limits.get("per_person"),
+                _attr(record, "limit_per_person"),
+            )
         ),
         per_accident=_normalize_int(
-            _first_present(_attr(record, "per_accident"), limits.get("per_accident"))
+            _first_present(
+                _attr(record, "per_accident"),
+                limits.get("per_accident"),
+                _attr(record, "limit_per_accident"),
+            )
         ),
         per_occurrence=_normalize_int(
-            _first_present(_attr(record, "per_occurrence"), limits.get("per_occurrence"))
+            _first_present(
+                _attr(record, "per_occurrence"),
+                limits.get("per_occurrence"),
+                _attr(record, "limit_property_damage"),
+            )
         ),
         combined_single_limit=_normalize_int(
             _first_present(
@@ -632,13 +719,16 @@ def _named_insured_from_policy(policy: Any) -> CanonicalNamedInsured:
     )
 
 
-def _premium_from_policy(policy: Any) -> CanonicalPremium:
-    amount, currency = _normalize_premium(
-        amount=_attr(policy, "premium_amount"),
-        currency=_attr(policy, "premium_currency"),
-        display=_attr(policy, "premium"),
+def _premium_from_record(record: Any) -> CanonicalPremium:
+    display = _normalize_text(
+        _first_present(_attr(record, "display"), _attr(record, "premium"))
     )
-    return CanonicalPremium(amount=amount, currency=currency)
+    amount, currency = _normalize_premium(
+        amount=_attr(record, "amount", "premium_amount"),
+        currency=_attr(record, "currency", "premium_currency"),
+        display=display,
+    )
+    return CanonicalPremium(amount=amount, currency=currency, display=display)
 
 
 def _content_from_parts(
@@ -661,7 +751,7 @@ def _content_from_parts(
         identity=_identity_from_policy(policy, policy_number=policy_number),
         term=_term_from_policy(policy),
         named_insured=_named_insured_from_policy(policy),
-        premium=_premium_from_policy(policy),
+        premium=_premium_from_record(policy),
         vehicles=vehicle_records,
         drivers=tuple(_driver_from_record(item) for item in drivers),
         coverages=tuple(
@@ -731,10 +821,7 @@ def _content_from_dict(data: Mapping[str, Any]) -> CanonicalPolicyContent:
             insured_state_code=_normalize_text(named_insured.get("insured_state_code")),
             insured_zip=_normalize_text(named_insured.get("insured_zip")),
         ),
-        premium=CanonicalPremium(
-            amount=_normalize_premium(amount=premium.get("amount"))[0],
-            currency=_normalize_premium(currency=premium.get("currency"))[1],
-        ),
+        premium=_premium_from_record(premium),
         vehicles=tuple(
             _vehicle_from_record(item)
             for item in _records(data.get("vehicles"), name="vehicles")
@@ -904,8 +991,11 @@ def snapshot_from_policy_projection(
     policy attributes. Child collections are taken from the explicit keyword
     arguments when provided; otherwise the adapter reads already-present
     ``policy.vehicles`` / ``drivers`` / ``coverages`` / ``additional_interests``
-    attributes. It never issues a database query and never infers ``tenant_id``
-    from ``Policy.id`` or any other policy field.
+    attributes. The adapter performs no explicit database query and never
+    infers ``tenant_id`` from ``Policy.id`` or any other policy field.
+    Callers must pass already loaded or detached relationships (or explicit
+    child collections). Accessing unloaded SQLAlchemy relationships can
+    trigger implicit lazy loads.
     """
     if policy is None:
         raise CanonicalPolicyError("policy projection is required")
@@ -984,6 +1074,7 @@ def snapshot_to_policy_projection(snapshot: CanonicalPolicySnapshot) -> dict[str
             "insured_city": insured["insured_city"],
             "insured_state_code": insured["insured_state_code"],
             "insured_zip": insured["insured_zip"],
+            "premium": premium["display"],
             "premium_amount": premium["amount"],
             "premium_currency": premium["currency"],
         },

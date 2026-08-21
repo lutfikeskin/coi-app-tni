@@ -116,7 +116,7 @@ Frontend production-readiness and page-contract cutover remain unresolved. Imple
 
 The active architecture migration is `pipeline-migration`. Later milestones require explicit authorization.
 
-Milestone 2 adds a source-neutral `CanonicalPolicyDraft` / `CanonicalPolicySnapshot` contract in `core/canonical_policy.py`. That module is a pure in-memory write shape plus hash/no-op and Policy-projection adapters. It is not production write authority: current persistence remains mutable `Policy` plus `PolicyHistory`. No routes, imports, writers, or database schema are cut over to this contract in this milestone.
+Milestone 2 adds a source-neutral `CanonicalPolicyDraft` / `CanonicalPolicySnapshot` contract in `core/canonical_policy.py`. That module is a pure in-memory write shape plus hash/no-op and Policy-projection adapters. The adapters perform no explicit database query, but callers must provide loaded or detached child relationships to avoid implicit SQLAlchemy lazy loads. It is not production write authority: current persistence remains mutable `Policy` plus `PolicyHistory`. No routes, imports, writers, or database schema are cut over to this contract in this milestone.
 
 ## Target architecture (not implemented)
 

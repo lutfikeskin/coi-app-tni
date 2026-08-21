@@ -208,6 +208,7 @@ def test_full_replacement_semantics_include_missing_scalars_and_empty_collection
     assert content["identity"]["carrier_name"] is None
     assert content["named_insured"]["insured_name"] is None
     assert content["premium"]["amount"] is None
+    assert content["premium"]["display"] is None
     assert "policy_number" in content["identity"]
     encoded = json.dumps(content)
     assert "carrier_name" in encoded
@@ -215,6 +216,7 @@ def test_full_replacement_semantics_include_missing_scalars_and_empty_collection
     projection = snapshot_to_policy_projection(snapshot)
     assert projection["vehicles"] == []
     assert projection["policy"]["carrier_name"] is None
+    assert projection["policy"]["premium"] is None
 
 
 def test_adapters_do_not_mutate_input_payload():
@@ -263,7 +265,7 @@ def test_cross_tenant_snapshots_are_not_noops():
 
 
 def test_policy_number_date_vin_and_premium_normalization_are_equivalent():
-    baseline = _snapshot()
+    baseline = _snapshot(policy=_policy_facts(premium="$1,500.00|USD"))
     equivalent = _snapshot(
         policy=_policy_facts(
             policy_number="abc 1001",
@@ -409,6 +411,46 @@ def test_product_extensions_are_namespaced_and_hashed():
         _snapshot(product_extensions={"fleet_rating": "A"})
 
 
+def test_product_extensions_are_deep_frozen_and_hash_stable_after_caller_mutation():
+    nested = {"tier": "A", "notes": ["one"]}
+    extensions = {"commercial_auto.fleet_rating": nested}
+    snapshot = _snapshot(product_extensions=extensions)
+    digest = canonical_snapshot_hash(snapshot)
+
+    nested["tier"] = "Z"
+    nested["notes"].append("two")
+    extensions["commercial_auto.extra"] = 1
+
+    assert canonical_snapshot_hash(snapshot) == digest
+    frozen = snapshot.content.product_extensions["commercial_auto.fleet_rating"]
+    assert frozen["tier"] == "A"
+    assert frozen["notes"] == ("one",)
+    with pytest.raises(TypeError):
+        snapshot.content.product_extensions["commercial_auto.fleet_rating"] = "no"
+    with pytest.raises(TypeError):
+        frozen["tier"] = "no"
+    with pytest.raises(TypeError):
+        frozen["notes"][0] = "no"
+
+
+def test_product_extensions_reject_unsafe_or_colliding_nested_keys():
+    with pytest.raises(CanonicalPolicyError, match="must be strings"):
+        _snapshot(product_extensions={"commercial_auto.meta": {1: "a"}})
+    with pytest.raises(CanonicalPolicyError, match="must be strings"):
+        _snapshot(product_extensions={"commercial_auto.meta": {True: "a"}})
+    with pytest.raises(CanonicalPolicyError, match="colliding nested mapping keys"):
+        _snapshot(product_extensions={"commercial_auto.meta": {"a": 1, " a ": 2}})
+    with pytest.raises(CanonicalPolicyError, match="collide after normalization"):
+        _snapshot(
+            product_extensions={
+                "commercial_auto.x": 1,
+                " commercial_auto.x ": 2,
+            }
+        )
+    with pytest.raises(CanonicalPolicyError, match="must be non-empty"):
+        _snapshot(product_extensions={"commercial_auto.meta": {"": 1}})
+
+
 def test_projection_adapters_round_trip_canonical_facts_with_supplied_children():
     policy = Policy(
         id=5,
@@ -467,7 +509,7 @@ def test_projection_adapters_round_trip_canonical_facts_with_supplied_children()
     assert is_canonical_noop(snapshot, rebuilt) is True
 
 
-def test_projection_reads_loaded_child_attributes_without_a_query():
+def test_projection_reads_loaded_child_attributes_without_an_explicit_query():
     policy = SimpleNamespace(
         policy_number="ABC-1001",
         carrier_name="Acme Mutual",
@@ -508,3 +550,99 @@ def test_snapshot_round_trip_dict_preserves_equality_authority():
     assert is_canonical_noop(snapshot, restored) is True
     assert draft_to_dict(_draft())["version"] == DRAFT_VERSION
     assert snapshot_to_dict(snapshot)["version"] == SNAPSHOT_VERSION
+
+
+def test_premium_only_projection_preserves_authoritative_display():
+    policy = Policy(policy_number="ABC-1001", premium="$1,500.00")
+    snapshot = snapshot_from_policy_projection(policy, 7, _source())
+    assert snapshot.content.premium.display == "$1,500.00"
+    assert snapshot.content.premium.amount == "1500"
+    assert snapshot.content.premium.currency == "USD"
+    projection = snapshot_to_policy_projection(snapshot)
+    assert projection["policy"]["premium"] == "$1,500.00"
+    assert projection["policy"]["premium_amount"] == "1500"
+    assert projection["policy"]["premium_currency"] == "USD"
+
+
+def test_legacy_coverage_limits_are_projected_without_reinterpretation():
+    policy = Policy(policy_number="ABC-1001")
+    snapshot = snapshot_from_policy_projection(
+        policy,
+        7,
+        _source(),
+        coverages=[
+            Coverage(
+                type="Auto Liability",
+                limit_per_person=250_000,
+                limit_per_accident=500_000,
+                limit_property_damage=100_000,
+            )
+        ],
+    )
+    coverage = snapshot.content.coverages[0]
+    assert coverage.per_person == 250_000
+    assert coverage.per_accident == 500_000
+    assert coverage.per_occurrence == 100_000
+    assert coverage.combined_single_limit is None
+
+    mixed = snapshot_from_policy_projection(
+        policy,
+        7,
+        _source(),
+        coverages=[
+            Coverage(
+                per_person=1,
+                per_accident=2,
+                per_occurrence=3,
+                limit_per_person=250_000,
+                limit_per_accident=500_000,
+                limit_property_damage=100_000,
+            )
+        ],
+    )
+    assert mixed.content.coverages[0].per_person == 1
+    assert mixed.content.coverages[0].per_accident == 2
+    assert mixed.content.coverages[0].per_occurrence == 3
+
+
+def test_projection_round_trip_preserves_premium_display_and_legacy_limits():
+    policy = Policy(policy_number="ABC-1001", premium="$1,500.00")
+    snapshot = snapshot_from_policy_projection(
+        policy,
+        7,
+        _source(),
+        coverages=[
+            Coverage(
+                type="Auto Liability",
+                limit_per_person=250_000,
+                limit_per_accident=500_000,
+                limit_property_damage=100_000,
+            )
+        ],
+        product_extensions={
+            "commercial_auto.fleet_rating": {"tier": "A", "notes": ["one"]}
+        },
+    )
+    projection = snapshot_to_policy_projection(snapshot)
+    rebuilt = snapshot_from_draft(
+        draft_from_normalized_payload(
+            {
+                "tenant_id": 7,
+                "source": _source(source_kind="manual"),
+                "policy": projection["policy"],
+                "vehicles": projection["vehicles"],
+                "drivers": projection["drivers"],
+                "coverages": projection["coverages"],
+                "additional_interests": projection["additional_interests"],
+                "product_extensions": projection["product_extensions"],
+            }
+        )
+    )
+    assert rebuilt.content.premium.display == "$1,500.00"
+    assert rebuilt.content.coverages[0].per_person == 250_000
+    assert rebuilt.content.coverages[0].per_accident == 500_000
+    assert rebuilt.content.coverages[0].per_occurrence == 100_000
+    assert rebuilt.content.product_extensions["commercial_auto.fleet_rating"]["notes"] == (
+        "one",
+    )
+    assert is_canonical_noop(snapshot, rebuilt) is True
