@@ -16,6 +16,8 @@ Application callers obtain sessions through `get_db_engine()` / `AppRuntime.sess
 
 Present-state persistence is mutable `Policy` plus `PolicyHistory`. Current search, recency, COI generation, review saves, and history diffs use those tables. This is not immutable revision history.
 
+A versioned `CanonicalPolicyDraft` / `CanonicalPolicySnapshot` contract exists in `core/canonical_policy.py` for source-neutral in-memory comparison and future writer input. It is not production write authority and does not change schema, Alembic history, or current `Policy` / `PolicyHistory` persistence.
+
 Later milestones introduce `PolicyRevision` as immutable historical authority. Existing `policies` and child tables remain the current operational projection. This document does not add revision columns. Schema changes land only through new Alembic migrations in later authorized milestones.
 
 Until that cutover:

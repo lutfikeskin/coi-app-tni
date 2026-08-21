@@ -114,7 +114,9 @@ The migration branch may deploy only to a separate staging service and hostname 
 
 Frontend production-readiness and page-contract cutover remain unresolved. Implementation detail for that presentation migration lives in [`execplans/htmx_jinja_migration.md`](execplans/htmx_jinja_migration.md) and related living ExecPlans indexed in [`execplans/README.md`](execplans/README.md).
 
-The active architecture migration is `pipeline-migration`. Later milestones require explicit authorization. Milestone 1 has not begun.
+The active architecture migration is `pipeline-migration`. Later milestones require explicit authorization.
+
+Milestone 2 adds a source-neutral `CanonicalPolicyDraft` / `CanonicalPolicySnapshot` contract in `core/canonical_policy.py`. That module is a pure in-memory write shape plus hash/no-op and Policy-projection adapters. It is not production write authority: current persistence remains mutable `Policy` plus `PolicyHistory`. No routes, imports, writers, or database schema are cut over to this contract in this milestone.
 
 ## Target architecture (not implemented)
 
@@ -130,7 +132,7 @@ preflight → route → product module → AI provider → validate → optional
 - Thin Gemini adapter. Gemini-specific SDK types stay inside the adapter.
 - Deterministic validation with `PASS` / `REVIEW` / `BLOCK` reason codes. Validators detect. They do not invent document facts.
 - At most one targeted verifier pass per extraction run, then one revalidation.
-- Source-neutral canonical policy draft and writer. The writer must not depend on Gemini.
+- Source-neutral canonical policy draft and writer. The v1 contract lives in `core/canonical_policy.py` and is not production write authority. The writer must not depend on Gemini and is not implemented yet.
 - Immutable `PolicyRevision` as historical authority in later milestones. Existing `Policy` and child tables remain the current operational projection.
 
 ### Explicit non-goals
