@@ -27,6 +27,7 @@ from core.application.identity_service import IdentityService
 from core.application.job_dispatch import CeleryJobDispatcher, InlineJobDispatcher, JobDispatcher
 from core.application.policy_services import PolicyPersistenceService, PolicyQueryService
 from core.application.policy_ask import PolicyAskService
+from core.application.policy_revisions import PolicyRevisionService
 from core.application.policy_review import PolicyReviewService
 from core.application.database_reports import DatabaseReportService
 from core.application.portfolio import PortfolioService
@@ -158,6 +159,13 @@ class AppRuntime:
         actor: AuditActor | None = None,
     ) -> PolicyPersistenceService:
         return PolicyPersistenceService(session, actor=actor)
+
+    def policy_revisions(
+        self,
+        session,
+        actor: AuditActor | None = None,
+    ) -> PolicyRevisionService:
+        return PolicyRevisionService(session, actor=actor)
 
     def policy_review(
         self,

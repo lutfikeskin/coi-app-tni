@@ -59,6 +59,10 @@ class IdempotencyConflictError(ConflictError):
     default_error_code = "idempotency.conflict"
 
 
+class CanonicalNoOpError(ApplicationError):
+    default_error_code = "policy_revision.canonical_noop"
+
+
 class PayloadTooLargeError(ApplicationError):
     default_error_code = "payload.too_large"
 

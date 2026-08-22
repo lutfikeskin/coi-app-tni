@@ -10,6 +10,7 @@ from core.application.coi_workflow import COIWorkflowService
 from core.coi_draft_operations import COIDraftOperationService
 from core.gmail_credentials import GmailCredentialService
 from core.application.policy_services import PolicyPersistenceService, PolicyQueryService
+from core.application.policy_revisions import PolicyRevisionService
 from core.application.policy_review import PolicyReviewService
 from core.application.database_reports import DatabaseReportService
 from core.application.identity_service import IdentityService
@@ -89,6 +90,7 @@ def test_runtime_service_factories(mock_db_session):
 
     assert isinstance(runtime.policy_queries(mock_db_session), PolicyQueryService)
     assert isinstance(runtime.policy_persistence(mock_db_session), PolicyPersistenceService)
+    assert isinstance(runtime.policy_revisions(mock_db_session), PolicyRevisionService)
     assert isinstance(runtime.policy_review(mock_db_session), PolicyReviewService)
     assert isinstance(runtime.extraction(mock_db_session), ExtractionService)
     assert isinstance(runtime.portfolio(mock_db_session), PortfolioService)

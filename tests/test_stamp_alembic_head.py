@@ -39,13 +39,14 @@ def test_stamp_head_if_current_dry_run(tmp_path, monkeypatch):
 def test_schema_matches_head_requires_extraction_runs(tmp_path):
     from scripts.stamp_alembic_head_if_current import ALEMBIC_HEAD_REVISION, ENTERPRISE_TABLES
 
-    assert ALEMBIC_HEAD_REVISION == "n0o1p2q3r4s5"
+    assert ALEMBIC_HEAD_REVISION == "o0p1q2r3s4t5"
     assert "extraction_runs" in ENTERPRISE_TABLES
     assert "jobs" in ENTERPRISE_TABLES
     assert "job_outbox" in ENTERPRISE_TABLES
     assert "artifacts" in ENTERPRISE_TABLES
     assert "web_sessions" in ENTERPRISE_TABLES
     assert "web_auth_attempts" in ENTERPRISE_TABLES
+    assert "policy_revisions" in ENTERPRISE_TABLES
     engine = init_db(str(tmp_path / "with_runs.db"))
     try:
         assert schema_matches_head(engine) is True

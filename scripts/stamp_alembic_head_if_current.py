@@ -18,6 +18,7 @@ ENTERPRISE_TABLES = (
     "accounts",
     "policy_masters",
     "policy_terms",
+    "policy_revisions",
     "documents",
     "extracted_fields",
     "extraction_runs",

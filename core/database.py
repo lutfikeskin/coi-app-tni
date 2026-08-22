@@ -1,4 +1,4 @@
-from sqlalchemy import create_engine, Column, Integer, String, Date, Boolean, ForeignKey, Float, DateTime, Text, JSON, Index, LargeBinary, CheckConstraint, UniqueConstraint, inspect, text
+from sqlalchemy import create_engine, Column, Integer, String, Date, Boolean, ForeignKey, Float, DateTime, Text, JSON, Index, LargeBinary, CheckConstraint, UniqueConstraint, ForeignKeyConstraint, inspect, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import declarative_base, relationship, sessionmaker
 import os
@@ -556,6 +556,10 @@ class PolicyMaster(Base):
 
 class PolicyTerm(Base):
     __tablename__ = 'policy_terms'
+    __table_args__ = (
+        # Tenant-safe composite FK target for policy_revisions.
+        Index("uq_policy_terms_tenant_id", "tenant_id", "id", unique=True),
+    )
 
     id = Column(Integer, primary_key=True)
     tenant_id = Column(Integer, nullable=False, default=1)
@@ -574,6 +578,97 @@ class PolicyTerm(Base):
     policies = relationship("Policy", back_populates="policy_term", foreign_keys="Policy.policy_term_id")
     documents = relationship("Document", back_populates="policy_term", foreign_keys="Document.policy_term_id")
     transactions = relationship("PolicyTransaction", back_populates="policy_term", cascade="all, delete-orphan")
+
+
+class PolicyRevision(Base):
+    """Immutable historical authority for one canonical policy state.
+
+    M3 foundation only: current operational write authority remains mutable
+    ``Policy`` plus child tables. Composite foreign keys enforce tenant
+    ownership of the term and of the predecessor revision; document and
+    extraction provenance links stay out until a later milestone.
+    """
+
+    __tablename__ = "policy_revisions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "policy_term_id"],
+            ["policy_terms.tenant_id", "policy_terms.id"],
+            ondelete="RESTRICT",
+            name="fk_policy_revisions_term_tenant",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "policy_term_id", "previous_revision_id"],
+            [
+                "policy_revisions.tenant_id",
+                "policy_revisions.policy_term_id",
+                "policy_revisions.id",
+            ],
+            ondelete="RESTRICT",
+            name="fk_policy_revisions_previous_revision",
+        ),
+        ForeignKeyConstraint(
+            ["actor_user_id"],
+            ["app_users.id"],
+            ondelete="SET NULL",
+            name="fk_policy_revisions_actor_user",
+        ),
+        UniqueConstraint(
+            "tenant_id",
+            "policy_term_id",
+            "id",
+            name="uq_policy_revisions_tenant_term_id",
+        ),
+        UniqueConstraint(
+            "tenant_id",
+            "policy_term_id",
+            "revision_number",
+            name="uq_policy_revisions_revision_number",
+        ),
+        CheckConstraint("tenant_id > 0", name="ck_policy_revisions_tenant_positive"),
+        CheckConstraint(
+            "revision_number > 0", name="ck_policy_revisions_number_positive"
+        ),
+        CheckConstraint(
+            "length(content_hash) = 64 AND content_hash = lower(content_hash)",
+            name="ck_policy_revisions_hash_format",
+        ),
+        CheckConstraint(
+            "length(snapshot_schema_version) > 0",
+            name="ck_policy_revisions_schema_version_nonempty",
+        ),
+        CheckConstraint(
+            "length(source_kind) > 0", name="ck_policy_revisions_source_nonempty"
+        ),
+        CheckConstraint(
+            "length(change_kind) > 0", name="ck_policy_revisions_change_nonempty"
+        ),
+        CheckConstraint(
+            "previous_revision_id IS NULL OR previous_revision_id <> id",
+            name="ck_policy_revisions_no_self_predecessor",
+        ),
+        Index("ix_policy_revisions_previous", "previous_revision_id"),
+        Index("ix_policy_revisions_actor_user", "actor_user_id"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False)
+    policy_term_id = Column(Integer, nullable=False)
+    revision_number = Column(Integer, nullable=False)
+    previous_revision_id = Column(Integer, nullable=True)
+    snapshot_schema_version = Column(String, nullable=False)
+    canonical_snapshot = Column(JSON, nullable=False)
+    content_hash = Column(String(64), nullable=False)
+    change_kind = Column(String, nullable=False)
+    effective_at = Column(DateTime, nullable=True)
+    recorded_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    source_kind = Column(String, nullable=False)
+    source_system = Column(String, nullable=True)
+    source_occurred_at = Column(String, nullable=True)
+    actor_user_id = Column(Integer, nullable=True)
+    source_correlation_id = Column(String, nullable=True)
+
+    policy_term = relationship("PolicyTerm")
 
 
 class Document(Base):
@@ -1146,6 +1241,14 @@ def init_db(db_name="insurance_data.db"):
         if engine.dialect.name == "sqlite":
             _acquire_sqlite_schema_lock(connection, sqlite_db_name)
         try:
+            # Existing SQLite files never receive new unique indexes through
+            # create_all. Create the tenant-safe policy_terms index before the
+            # policy_revisions composite foreign key can require it.
+            if "policy_terms" in set(inspect(connection).get_table_names()):
+                connection.exec_driver_sql(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_policy_terms_tenant_id "
+                    "ON policy_terms (tenant_id, id)"
+                )
             Base.metadata.create_all(connection)
             if engine.dialect.name == "sqlite":
                 _apply_sqlite_compatibility_upgrades(connection)

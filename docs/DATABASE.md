@@ -18,7 +18,7 @@ Present-state persistence is mutable `Policy` plus `PolicyHistory`. Current sear
 
 A versioned `CanonicalPolicyDraft` / `CanonicalPolicySnapshot` contract exists in `core/canonical_policy.py` for source-neutral in-memory comparison and future writer input. It is not production write authority and does not change schema, Alembic history, or current `Policy` / `PolicyHistory` persistence.
 
-Later milestones introduce `PolicyRevision` as immutable historical authority. Existing `policies` and child tables remain the current operational projection. This document does not add revision columns. Schema changes land only through new Alembic migrations in later authorized milestones.
+The immutable `policy_revisions` table now exists through Alembic migration `o0p1q2r3s4t5_add_policy_revisions.py` (Milestone 3), together with a minimal tenant-scoped create/read service (`PolicyRevisionService`) that derives deterministic revision numbers, validates same-term predecessors, rejects canonical no-ops (matching snapshot schema version plus equal canonical bytes), and takes actor attribution only from its trusted service actor. No web, view, or production write path calls it yet: existing `policies` and child tables remain the current operational projection, and revision rows are appended only by explicitly authorized callers inside their own transaction. Schema changes continue to land only through new Alembic migrations.
 
 Until that cutover:
 
