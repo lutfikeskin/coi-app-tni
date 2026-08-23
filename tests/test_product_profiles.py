@@ -1,4 +1,55 @@
-from modules.extraction.product_profiles import get_product_profile, registered_product_types
+import hashlib
+import inspect
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from core.coverage_ontology import POLICY_TYPE_CONSTRAINTS, is_coverage_allowed_for_policy_type
+from core.document_taxonomy import DOCUMENT_TYPES
+from modules.extraction.coverage_registry_minify import get_cached_registry_json
+from modules.extraction.product_profiles import (
+    COMMERCIAL_AUTO_PROFILE,
+    get_product_profile,
+    registered_product_types,
+)
+from modules.extraction.products.commercial_auto import (
+    COMMERCIAL_AUTO_CONSTRAINT,
+    COMMERCIAL_AUTO_FULL_POLICY_SCHEMA,
+)
+from modules.extraction.prompts import (
+    get_extract_all_prompt,
+    get_extract_coi_prompt,
+    get_extract_endorsement_prompt,
+)
+from modules.extraction.schemas import (
+    COI_SUMMARY_SCHEMA,
+    COMPLETE_POLICY_SCHEMA,
+    ENDORSEMENT_SCHEMA,
+    build_complete_policy_schema,
+)
+
+EXPECTED_PARITY_HASHES = {
+    "full_prompt_unpinned": "4db4dc40e7b4e00ffeb384ac5ff5e9897ea12573244f60b28c4493171de49fd8",
+    "full_prompt_pinned_with_hint": "f83009e72d1bcd924f3429a448e4cf595b3e22dbc7330d829b9d522f9954f733",
+    "coi_prompt_pinned_with_hint": "97ceab1aebf9a954b38b408cae8fce2b7336ed1d00226b9eb759f5a5601bc697",
+    "endorsement_prompt_pinned_with_hint": "579e892727f1360fb7a4a90d6d42fb27aff382de6eadac4d038bb0ac72460948",
+    "full_policy_schema": "143c5903ba112726f68fdaaa799ac0cd10790f096e2ac27bf4e372094edaba5f",
+    "coi_schema": "95508a83f97a42e94f4e3fc2aca182afc1bb382db3347f19a9626776fa0da7ab",
+    "endorsement_schema": "ef5134fe4d313885e944282ac438073ceee498dc666c7eeabf0512b8e240ac84",
+    "compact_registry": "bf0e647c6516889bf71ce66e09d8470d55780e95a816775688222104a5f8b9a9",
+}
+
+
+def _sha256_text(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _sha256_json(value: dict) -> str:
+    return hashlib.sha256(
+        json.dumps(value, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
 
 
 def test_auto_product_profiles_are_registered_and_scope_schemas():
@@ -6,9 +57,172 @@ def test_auto_product_profiles_are_registered_and_scope_schemas():
     personal = get_product_profile("personal_auto")
     commercial = get_product_profile("commercial_auto")
     assert personal is not None and commercial is not None
+    assert commercial is COMMERCIAL_AUTO_PROFILE
     assert "compliance" not in personal.response_schema("full_policy")["properties"]
     assert "compliance" in commercial.response_schema("full_policy")["properties"]
 
 
 def test_unregistered_products_are_not_certified_profiles():
     assert get_product_profile("workers_comp") is None
+
+
+def test_commercial_auto_module_is_schema_and_ontology_authority():
+    assert COMPLETE_POLICY_SCHEMA is COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
+    assert build_complete_policy_schema("commercial_auto") is COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
+    assert POLICY_TYPE_CONSTRAINTS["commercial_auto"] is COMMERCIAL_AUTO_CONSTRAINT
+    assert COMMERCIAL_AUTO_PROFILE.response_schema("full_policy") is COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
+
+
+def test_get_product_profile_one_argument_compatibility():
+    assert get_product_profile("commercial_auto") is COMMERCIAL_AUTO_PROFILE
+    signature = inspect.signature(get_product_profile)
+    assert list(signature.parameters) == ["policy_type", "document_type"]
+    assert signature.parameters["document_type"].default is None
+
+
+def test_commercial_auto_resolves_for_every_extractable_document_type():
+    extractable = [
+        doc_type
+        for doc_type, meta in DOCUMENT_TYPES.items()
+        if meta.get("extractable") is not False
+    ]
+    assert extractable
+    for doc_type in extractable:
+        assert (
+            get_product_profile("commercial_auto", doc_type) is COMMERCIAL_AUTO_PROFILE
+        ), doc_type
+    assert get_product_profile("commercial_auto", "quote") is None
+    assert get_product_profile("commercial_auto", "not_a_document") is None
+
+
+def test_validate_and_enrich_remains_noop_and_evaluation_requirements_are_unchanged():
+    payload = {"touched": False}
+    assert COMMERCIAL_AUTO_PROFILE.validate_and_enrich(payload, None, None) is None
+    assert payload == {"touched": False}
+    assert COMMERCIAL_AUTO_PROFILE.evaluation_requirements() == {
+        "requires_live_fixture": True,
+        "product": "commercial_auto",
+    }
+
+
+def test_commercial_auto_ontology_alias_preserves_allowed_and_rejected_coverages():
+    assert is_coverage_allowed_for_policy_type("AUTO_LIAB_CSL", "commercial_auto")
+    assert is_coverage_allowed_for_policy_type("CARGO_LEGAL_LIAB", "commercial_auto")
+    assert not is_coverage_allowed_for_policy_type("GL_OCCURRENCE", "commercial_auto")
+    assert COMMERCIAL_AUTO_PROFILE.allowed_coverage_families() == [
+        "auto_liability",
+        "uninsured_motorist",
+        "underinsured_motorist",
+        "physical_damage",
+        "medical_payments",
+        "pip",
+        "cargo",
+    ]
+
+
+def test_commercial_auto_request_contract_hashes_remain_frozen():
+    registry = get_cached_registry_json("commercial_auto")
+    observed = {
+        "full_prompt_unpinned": _sha256_text(
+            get_extract_all_prompt(
+                "__REGISTRY_PLACEHOLDER__",
+                scoped_policy_type="commercial_auto",
+                unreliable_fields=["__UNRELIABLE_FIELD__"],
+            )
+        ),
+        "full_prompt_pinned_with_hint": _sha256_text(
+            get_extract_all_prompt(
+                "__REGISTRY_PLACEHOLDER__",
+                user_policy_type="commercial_auto",
+                carrier_hints_suffix="__HINT__",
+                unreliable_fields=["__UNRELIABLE_FIELD__"],
+            )
+        ),
+        "coi_prompt_pinned_with_hint": _sha256_text(
+            get_extract_coi_prompt(
+                user_policy_type="commercial_auto",
+                carrier_hints_suffix="__HINT__",
+            )
+        ),
+        "endorsement_prompt_pinned_with_hint": _sha256_text(
+            get_extract_endorsement_prompt(
+                user_policy_type="commercial_auto",
+                carrier_hints_suffix="__HINT__",
+            )
+        ),
+        "full_policy_schema": _sha256_json(
+            COMMERCIAL_AUTO_PROFILE.response_schema("full_policy")
+        ),
+        "coi_schema": _sha256_json(COI_SUMMARY_SCHEMA),
+        "endorsement_schema": _sha256_json(ENDORSEMENT_SCHEMA),
+        "compact_registry": _sha256_text(registry),
+    }
+    assert observed == EXPECTED_PARITY_HASHES
+    assert _sha256_text(COMMERCIAL_AUTO_PROFILE.compact_registry_json()) == (
+        EXPECTED_PARITY_HASHES["compact_registry"]
+    )
+
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+
+_IMPORT_ISOLATION_SCRIPTS = (
+    "import core.coverage_ontology; print('ok')",
+    (
+        "import modules.extraction\n"
+        "import modules.extraction.product_profiles\n"
+        "from modules.extraction.products.commercial_auto.ontology "
+        "import COMMERCIAL_AUTO_CONSTRAINT\n"
+        "import core.coverage_ontology\n"
+        "assert (\n"
+        "    core.coverage_ontology.POLICY_TYPE_CONSTRAINTS['commercial_auto']\n"
+        "    is COMMERCIAL_AUTO_CONSTRAINT\n"
+        ")\n"
+        "print('ok')"
+    ),
+    (
+        "import core.coverage_ontology\n"
+        "import modules.extraction\n"
+        "import modules.extraction.product_profiles\n"
+        "from modules.extraction.products.commercial_auto.ontology "
+        "import COMMERCIAL_AUTO_CONSTRAINT\n"
+        "assert (\n"
+        "    core.coverage_ontology.POLICY_TYPE_CONSTRAINTS['commercial_auto']\n"
+        "    is COMMERCIAL_AUTO_CONSTRAINT\n"
+        ")\n"
+        "print('ok')"
+    ),
+    (
+        "from modules.extraction.products.commercial_auto.ontology "
+        "import COMMERCIAL_AUTO_CONSTRAINT\n"
+        "import modules.extraction.product_profiles\n"
+        "import core.coverage_ontology\n"
+        "assert (\n"
+        "    core.coverage_ontology.POLICY_TYPE_CONSTRAINTS['commercial_auto']\n"
+        "    is COMMERCIAL_AUTO_CONSTRAINT\n"
+        ")\n"
+        "print('ok')"
+    ),
+)
+
+
+def _fresh_python(script: str) -> subprocess.CompletedProcess:
+    env = os.environ.copy()
+    existing = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = (
+        os.pathsep.join([str(_REPO_ROOT), existing]) if existing else str(_REPO_ROOT)
+    )
+    return subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=_REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_coverage_ontology_import_is_isolated_from_extraction_package_init():
+    for script in _IMPORT_ISOLATION_SCRIPTS:
+        result = _fresh_python(script)
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip().splitlines()[-1] == "ok"

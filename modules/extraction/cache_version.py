@@ -27,6 +27,9 @@ from .prompts import (
     get_extract_coi_prompt,
     get_extract_endorsement_prompt,
 )
+from .products.commercial_auto.ontology import COMMERCIAL_AUTO_CONSTRAINT
+from .products.commercial_auto.prompts import commercial_auto_policy_scope_block
+from .products.commercial_auto.schema import COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
 
 POLICY_TYPE_ENUM: Tuple[str, ...] = tuple(
     CLASSIFICATION_SCHEMA["properties"]["policy_type"]["enum"]
@@ -50,6 +53,11 @@ _ASSEMBLY_HASH_FILES = (
     _REPO_ROOT / "core" / "policy_limits.py",
     _REPO_ROOT / "core" / "extraction_canonical.py",
     _REPO_ROOT / "utils" / "vehicle_utils.py",
+    Path(__file__).resolve().parent / "products" / "commercial_auto" / "schema.py",
+    Path(__file__).resolve().parent / "products" / "commercial_auto" / "prompts.py",
+    Path(__file__).resolve().parent / "products" / "commercial_auto" / "ontology.py",
+    Path(__file__).resolve().parent / "products" / "commercial_auto" / "profile.py",
+    Path(__file__).resolve().parent / "products" / "commercial_auto" / "routing.py",
 )
 
 
@@ -73,6 +81,9 @@ def _compute_cache_version() -> str:
         + get_extract_endorsement_prompt()
         + full_prompt_variants
         + json.dumps(COMPLETE_POLICY_SCHEMA, sort_keys=True)
+        + json.dumps(COMMERCIAL_AUTO_FULL_POLICY_SCHEMA, sort_keys=True)
+        + json.dumps(COMMERCIAL_AUTO_CONSTRAINT, sort_keys=True)
+        + commercial_auto_policy_scope_block()
         + json.dumps(PERSONAL_AUTO_POLICY_SCHEMA, sort_keys=True)
         + json.dumps(COI_SUMMARY_SCHEMA, sort_keys=True)
         + json.dumps(ENDORSEMENT_SCHEMA, sort_keys=True)

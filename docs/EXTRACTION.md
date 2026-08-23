@@ -61,27 +61,31 @@ Saving a review that updates an existing policy with a non-empty diff requires e
 
 ## Cache versioning
 
-Local extraction cache keys include an auto-derived `CACHE_VERSION` from prompts, schemas, and assembly/routing/postprocess behavior. Changing prompts, schemas, vocabulary, routing, or canonicalization invalidates cached results. Runtime confidence profiles are not prompt input. Cache writes are atomic and lock-protected.
+Local extraction cache keys include an auto-derived `CACHE_VERSION` from prompts, schemas, assembly/routing/postprocess behavior, and Commercial Auto product-module inputs. Changing prompts, schemas, vocabulary, routing, canonicalization, or that module authority invalidates cached results. Runtime confidence profiles are not prompt input. Cache writes are atomic and lock-protected.
 
 ## Privacy and evaluation
 
 Operational telemetry and evaluation reports must not store or emit expected/extracted field values, document text, or customer identifiers. Provider-backed accuracy evaluation is optional and budget-gated; fixture manifests and compare modes are defined in `tests/accuracy_manifest.json`, `tests/accuracy_config.py`, and accuracy tests—not narrated here.
 
-## Target architecture (not implemented)
+## Product modules
 
-The current pipeline has an initial product-profile seam in `modules/extraction/product_profiles.py`. Its `ExtractionProductProfile` contract has registered `personal_auto` and `commercial_auto` profiles. Those profiles obtain schemas from the global builders, and their validation/enrichment hook is a no-op. This seam is a starting point, not full product-module ownership or the integrated target architecture.
+Commercial Auto is the reference product module at `modules/extraction/products/commercial_auto/`. It owns the composed full-policy schema, full-policy prompt scope, supported document routing metadata and text hints, allowed coverage-family constraint, compact registry access, and existing evaluation requirements. `modules/extraction/product_profiles.py` exposes `COMMERCIAL_AUTO_PROFILE` through the existing `ExtractionProductProfile` seam. Shared classification, document taxonomy, COI and endorsement contracts, normalization, repairs, assembly, and registry machinery stay shared. Compatibility builders such as `build_complete_policy_schema('commercial_auto')` and `POLICY_TYPE_CONSTRAINTS['commercial_auto']` alias the module. They do not keep a second copy.
 
-Later milestones will route by the effective `(product_type, document_type)` pair, keep product schema/prompt/validator concerns in product modules, emit deterministic validation findings, and derive `PASS`, `REVIEW`, or `BLOCK` from system signals rather than model self-confidence. After that validation, at most one bounded targeted verification pass may run, followed by one revalidation. There is no repeated verifier loop.
+Routing resolves Commercial Auto through the effective `(product_type, document_type)` pair for every currently extractable goal. User-selected product remains the strongest signal. Document type stays separate. Classifier disagreement stays recorded. One-argument `get_product_profile` remains compatible. `validate_and_enrich` is still a no-op; there is no validation runtime yet.
 
-The current code does not implement full product-module ownership, structured `PASS` / `REVIEW` / `BLOCK` disposition, or a targeted verifier.
+This milestone did not collect fresh provider metrics. The frozen schema-4 Commercial Auto baseline covers five sanitized fixtures and remains bounded, not a universal accuracy claim. A separate live-comparison gate requires explicit authorization, environment credentials, and an approved budget; it must compare critical-field, cost, and latency results with the frozen baseline.
+
+Later milestones still add deterministic validation findings, `PASS` / `REVIEW` / `BLOCK` disposition, and at most one targeted verification pass. There is no repeated verifier loop.
+
+The current code does not implement structured `PASS` / `REVIEW` / `BLOCK` disposition or a targeted verifier.
 
 ## Evidence
 
 | Concern | Authority |
 |---------|-----------|
-| Prompts and response schemas | `modules/extraction/prompts.py`, `schemas.py` |
-| Routing and dispatch | `modules/extraction/document_routing.py`, `extraction_invoke.py` |
+| Prompts and response schemas | `modules/extraction/prompts.py`, `schemas.py`; Commercial Auto full-policy schema/scope in `modules/extraction/products/commercial_auto/` |
+| Routing and dispatch | `modules/extraction/document_routing.py`, `extraction_invoke.py`, `product_profiles.py` |
 | Canonical assembly | `modules/extraction/extraction_assembly.py`, `core/extraction_canonical.py` |
-| Coverage ontology | `core/coverage_ontology.py`, `core/coverage_extraction_vocabulary.py` |
+| Coverage ontology | `core/coverage_ontology.py`, `core/coverage_extraction_vocabulary.py`; Commercial Auto allowed families in `modules/extraction/products/commercial_auto/ontology.py` |
 | Contract and models | `core/extraction_contract.py` |
 | Accuracy fixtures and compare | `tests/test_accuracy.py`, `tests/accuracy_manifest.json` |

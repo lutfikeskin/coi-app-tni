@@ -70,6 +70,15 @@ CLASSIFY_POLICY_PROMPT = GLOBAL_EXTRACTION_PRINCIPLES + """
     - motor_truck_cargo: dedicated motor truck cargo hauler policy as primary; if primary form is commercial auto with a cargo endorsement, use commercial_auto (dominance).
     """
 
+AUTO_POLICY_SCOPE_BLOCK = """
+    --- AUTO POLICY DETAILS ---
+    - Extract ALL visible vehicles: VIN, Year, Make, Model, GVW, Type.
+    - Extract ALL visible drivers: Name, License #, Excluded status.
+    - Link vehicle-specific coverages to vehicle_vin.
+    - Extract COMP/COLL deductibles from schedules, tables, and endorsement pages.
+    - Michigan PPI is not PD liability; use MI_PPI when clearly PPI.
+    """
+
 
 def get_extract_all_prompt(
     registry_text: str,
@@ -207,18 +216,13 @@ def get_extract_all_prompt(
 
 def _get_policy_scope_block(policy_type: Optional[str]) -> str:
     policy_type = policy_type or "unknown"
-    auto_block = """
-    --- AUTO POLICY DETAILS ---
-    - Extract ALL visible vehicles: VIN, Year, Make, Model, GVW, Type.
-    - Extract ALL visible drivers: Name, License #, Excluded status.
-    - Link vehicle-specific coverages to vehicle_vin.
-    - Extract COMP/COLL deductibles from schedules, tables, and endorsement pages.
-    - Michigan PPI is not PD liability; use MI_PPI when clearly PPI.
-    """
-    commercial_auto_block = """
-    - BAP: copy covered auto designation symbols to covered_auto_symbols when visible, e.g. 1,7.
-    - Hired/Non-Owned: use HIRED_AUTO / NON_OWNED_AUTO; set hnoa_basis and hnoa_attached_to only when stated.
-    """
+    from .product_profiles import get_product_profile
+
+    profile = get_product_profile(policy_type)
+    scope_fn = getattr(profile, "policy_scope_block", None) if profile else None
+    if callable(scope_fn):
+        return scope_fn()
+
     gl_block = """
     --- LIABILITY POLICY DETAILS ---
     - Focus on General Liability, BOP, package, or umbrella limits explicitly shown.
@@ -243,8 +247,8 @@ def _get_policy_scope_block(policy_type: Optional[str]) -> str:
     - Extract visible coverages, limits, deductibles, and vehicle links when explicitly present.
     """
 
-    if policy_type in {"personal_auto", "commercial_auto"}:
-        return auto_block + (commercial_auto_block if policy_type == "commercial_auto" else "")
+    if policy_type == "personal_auto":
+        return AUTO_POLICY_SCOPE_BLOCK
     if policy_type in {"general_liability", "bop", "commercial_package"}:
         return gl_block
     if policy_type == "motor_truck_cargo":

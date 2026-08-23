@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable, Protocol
+from typing import Protocol
 
 from .coverage_registry_minify import get_cached_registry_json
+from .products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
 from .schemas import build_complete_policy_schema
 
 
@@ -43,12 +44,40 @@ class AutoProductProfile:
 
 _PROFILES: dict[str, ExtractionProductProfile] = {
     "personal_auto": AutoProductProfile("personal_auto"),
-    "commercial_auto": AutoProductProfile("commercial_auto"),
+    "commercial_auto": COMMERCIAL_AUTO_PROFILE,
 }
 
 
-def get_product_profile(policy_type: str | None) -> ExtractionProductProfile | None:
-    return _PROFILES.get(policy_type or "")
+def get_product_profile(
+    policy_type: str | None,
+    document_type: str | None = None,
+) -> ExtractionProductProfile | None:
+    """Return the registered profile for a product, optionally scoped by document type.
+
+    One-argument calls stay compatible. When ``document_type`` is supplied, a
+    profile that declares supported document types is returned only for those
+    types.
+    """
+    profile = _PROFILES.get(policy_type or "")
+    if profile is None:
+        return None
+    if not document_type:
+        return profile
+    supported = getattr(profile, "supported_document_types", None)
+    if supported is None:
+        return profile
+    if document_type not in supported:
+        return None
+    return profile
+
+
+def match_registered_policy_text(text: str) -> str | None:
+    """Return a registered policy type when its module owns the text hint."""
+    for policy_type, profile in _PROFILES.items():
+        matcher = getattr(profile, "matches_policy_text", None)
+        if callable(matcher) and matcher(text):
+            return policy_type
+    return None
 
 
 def registered_product_types() -> tuple[str, ...]:

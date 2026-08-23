@@ -180,7 +180,10 @@ class GeminiExtractionPipeline:
             if status_callback:
                 status_callback(" PerformingExtraction (Universal One-Shot)...")
 
-            profile = get_product_profile(decision.scoped_policy_type)
+            profile = get_product_profile(
+                decision.scoped_policy_type,
+                decision.classification.get("document_type"),
+            )
             registry_json = (
                 profile.compact_registry_json()
                 if profile is not None
@@ -206,6 +209,7 @@ class GeminiExtractionPipeline:
                 registry_json=registry_json,
                 unreliable_fields=carrier_ctx.unreliable_fields,
                 correlation_id=ctx.correlation_id,
+                profile=profile,
             )
             self._record_run_step(ctx, "invocation", "success", metadata={"model": EXTRACTION_MODEL})
             self._record_llm_usage(ctx, response)

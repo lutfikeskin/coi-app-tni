@@ -204,3 +204,53 @@ class TestEffectiveExtractionGoal:
         assert decision.extractable is False
         assert decision.extraction_goal is None
         assert decision.skip_reason == "user_pinned"
+
+
+class TestCommercialAutoModuleRouting:
+    def test_user_selected_product_stays_strongest_and_records_disagreement_signals(
+        self, stub_pdf_processor
+    ):
+        decision = resolve_routing(
+            processor=stub_pdf_processor(
+                "personal auto policy your car automobile insurance"
+            ),
+            user_policy_type="commercial_auto",
+            classify_fn=lambda: pytest.fail("user pin must skip classifier"),
+        )
+        assert decision.scoped_policy_type == "commercial_auto"
+        assert decision.classification["policy_type"] == "commercial_auto"
+        assert decision.classification["signals"][0] == "user_selected"
+        assert decision.skip_reason == "user_pinned"
+
+    def test_module_text_hints_cover_extractable_commercial_auto_goals(
+        self, stub_pdf_processor
+    ):
+        from modules.extraction.product_profiles import get_product_profile
+
+        cases = [
+            ("commercial auto declarations page named insured", "declarations_page", "full_policy"),
+            (
+                "certificate holder acord 25 certificate of liability insurance commercial auto",
+                "certificate_of_insurance",
+                "coi_summary",
+            ),
+            (
+                "ENDORSEMENT This endorsement modifies insurance provided under the policy. Form CA 99 10 03 06 commercial auto",
+                "endorsement",
+                "endorsement_summary",
+            ),
+        ]
+        for text, document_type, goal in cases:
+            decision = resolve_routing(
+                processor=stub_pdf_processor(text),
+                user_policy_type=None,
+                classify_fn=lambda: pytest.fail("hints must skip classifier"),
+            )
+            assert decision.scoped_policy_type == "commercial_auto"
+            assert decision.classification["document_type"] == document_type
+            assert decision.extraction_goal == goal
+            assert decision.extractable is True
+            assert (
+                get_product_profile(decision.scoped_policy_type, document_type)
+                is not None
+            )

@@ -1,3 +1,6 @@
+from modules.extraction.products.commercial_auto.ontology import COMMERCIAL_AUTO_CONSTRAINT
+
+
 class LineOfBusiness:
     AUTO = "auto"
     GENERAL_LIABILITY = "general_liability"
@@ -24,7 +27,8 @@ class LimitStructure:
     DEDUCTIBLE_ONLY = "deductible_only"
     SCHEDULED = "scheduled"
 
-# Constraints on what families/codes are valid for specific policy classifications
+# Constraints on what families/codes are valid for specific policy classifications.
+# commercial_auto is a compatibility alias to the product-module constraint.
 POLICY_TYPE_CONSTRAINTS = {
     "personal_auto": {
         "allowed_families": [
@@ -37,17 +41,7 @@ POLICY_TYPE_CONSTRAINTS = {
         ],
         "forbidden_codes": ["CARGO_LEGAL_LIAB", "CARGO_REEFER"]
     },
-    "commercial_auto": {
-        "allowed_families": [
-            CoverageFamily.AUTO_LIABILITY, 
-            CoverageFamily.UNINSURED_MOTORIST, 
-            CoverageFamily.UNDERINSURED_MOTORIST,
-            CoverageFamily.PHYSICAL_DAMAGE,
-            CoverageFamily.MEDICAL_PAYMENTS,
-            CoverageFamily.PIP,
-            CoverageFamily.CARGO
-        ]
-    },
+    "commercial_auto": COMMERCIAL_AUTO_CONSTRAINT,
     "general_liability": {
         "allowed_families": [CoverageFamily.GENERAL_LIABILITY]
     }

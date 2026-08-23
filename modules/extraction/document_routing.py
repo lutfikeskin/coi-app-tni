@@ -43,23 +43,13 @@ def infer_policy_type_hint(processor: PdfProcessor) -> Optional[str]:
     text = processor.early_page_text_lower()
     if not text:
         return None
-    if "commercial auto" in text or "commercial automobile" in text:
-        return "commercial_auto"
-    if (
-        "motor truck cargo" in text
-        and (
-            "auto coverage part" in text
-            or "auto coverage schedule" in text
-            or "liability to others" in text
-        )
-    ):
-        return "commercial_auto"
+    from .product_profiles import match_registered_policy_text
+
+    matched = match_registered_policy_text(text)
+    if matched:
+        return matched
     if "motor truck cargo" in text or "motor carrier cargo" in text:
         return "motor_truck_cargo"
-    if "commercial auto" in text or "motor carrier" in text:
-        return "commercial_auto"
-    if "cargo" in text:
-        return "commercial_auto"
     if (
         "personal auto" in text
         or "personal automobile" in text

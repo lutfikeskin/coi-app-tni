@@ -65,6 +65,7 @@ def invoke_extraction(
     registry_json: str = "",
     unreliable_fields: Optional[list[str]] = None,
     correlation_id: Optional[str] = None,
+    profile=None,
 ):
     """Run the one-shot extraction LLM call for the given taxonomy goal."""
     dispatch_key = extraction_goal if extraction_goal in _EXTRACTION_DISPATCH else "full_policy"
@@ -76,8 +77,17 @@ def invoke_extraction(
         "registry_json": registry_json,
         "unreliable_fields": unreliable_fields,
     }
-    prompt = prompt_fn(**prompt_kwargs)
-    schema = schema_fn(scoped_policy_type)
+    if profile is None:
+        profile = get_product_profile(scoped_policy_type)
+    build_prompt = getattr(profile, "build_prompt", None) if profile is not None else None
+    if callable(build_prompt):
+        prompt = build_prompt(dispatch_key, **prompt_kwargs)
+    else:
+        prompt = prompt_fn(**prompt_kwargs)
+    if dispatch_key == "full_policy" and profile is not None:
+        schema = profile.response_schema("full_policy")
+    else:
+        schema = schema_fn(scoped_policy_type)
 
     config = types.GenerateContentConfig(
         response_mime_type="application/json",

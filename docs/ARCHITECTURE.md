@@ -120,7 +120,7 @@ Milestone 2 adds a source-neutral `CanonicalPolicyDraft` / `CanonicalPolicySnaps
 
 ## Target architecture (not implemented)
 
-This is the accepted future architecture and is not yet implemented as an integrated design. The current pipeline has an `ExtractionProductProfile` seam for `personal_auto` and `commercial_auto`, as described in [`EXTRACTION.md`](EXTRACTION.md). That seam is the present-state starting point, not the completed product-module boundary. Current extraction and persistence behavior in [`EXTRACTION.md`](EXTRACTION.md) and [`DATABASE.md`](DATABASE.md) remain authoritative until later milestones land.
+This is the accepted future architecture and is not yet implemented as an integrated design. Commercial Auto now lives as the reference product module behind the existing `ExtractionProductProfile` seam, as described in [`EXTRACTION.md`](EXTRACTION.md). Personal Auto still uses the thin shared profile. Validation findings, review disposition, and a targeted verifier are not implemented. Current extraction and persistence behavior in [`EXTRACTION.md`](EXTRACTION.md) and [`DATABASE.md`](DATABASE.md) remain authoritative until later milestones land. This milestone did not collect fresh provider metrics. The frozen schema-4 Commercial Auto baseline covers five sanitized fixtures and remains bounded, not a universal accuracy claim. A separate live-comparison gate requires explicit authorization, environment credentials, and an approved budget; it must compare critical-field, cost, and latency results with the frozen baseline.
 
 Target extraction runtime:
 

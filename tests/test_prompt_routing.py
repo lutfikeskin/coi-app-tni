@@ -98,6 +98,8 @@ def test_manual_policy_type_preserves_detected_document_type():
 
 
 def test_full_policy_prompt_scopes_auto_instructions():
+    from modules.extraction.product_profiles import COMMERCIAL_AUTO_PROFILE
+
     prompt = get_extract_all_prompt(
         "{}",
         scoped_policy_type="commercial_auto",
@@ -106,6 +108,7 @@ def test_full_policy_prompt_scopes_auto_instructions():
     assert "--- AUTO POLICY DETAILS ---" in prompt
     assert "covered auto designation symbols" in prompt
     assert "--- LIABILITY POLICY DETAILS ---" not in prompt
+    assert COMMERCIAL_AUTO_PROFILE.policy_scope_block() in prompt
 
 
 def test_full_policy_prompt_scopes_general_liability_instructions():

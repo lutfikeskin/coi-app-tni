@@ -268,19 +268,6 @@ DRIVER_SCHEMA = {
 }
 
 
-COMPLETE_POLICY_SCHEMA = {
-    "type": "OBJECT",
-    "properties": {
-        "classification": CLASSIFICATION_SCHEMA,
-        "policy": DECLARATIONS_SCHEMA,
-        "compliance": COMPLIANCE_SCHEMA,
-        "coverages": COVERAGE_SCHEMA["properties"]["coverages"],
-        "vehicles": VEHICLE_SCHEMA["properties"]["vehicles"],
-        "drivers": DRIVER_SCHEMA["properties"]["drivers"]
-    },
-    "required": ["classification", "policy", "compliance", "coverages", "vehicles", "drivers"]
-}
-
 PERSONAL_AUTO_POLICY_SCHEMA = {
     "type": "OBJECT",
     "properties": {
@@ -300,10 +287,13 @@ def build_complete_policy_schema(policy_type: Optional[str]) -> dict:
     Personal auto strips commercial-only fields (compliance block, motor_carrier_id,
     hnoa, fl_pip_tier, covered_auto_symbols, etc.) so Gemini doesn't waste output
     tokens emitting null placeholders for fields that never apply.
+    Commercial Auto's composed schema is owned by the product module; this builder
+    aliases that object for compatibility.
     """
     if policy_type == "personal_auto":
         return PERSONAL_AUTO_POLICY_SCHEMA
-    return COMPLETE_POLICY_SCHEMA
+    from .products.commercial_auto.schema import COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
+    return COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
 
 
 COI_SUMMARY_SCHEMA = {
@@ -436,3 +426,14 @@ ENDORSEMENT_SCHEMA = {
     },
     "required": ["parent_policy_number", "endorsement_type", "effective_date"],
 }
+
+
+def __getattr__(name: str):
+    if name == "COMPLETE_POLICY_SCHEMA":
+        from .products.commercial_auto.schema import COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
+        return COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__():
+    return sorted(set(globals()) | {"COMPLETE_POLICY_SCHEMA"})
