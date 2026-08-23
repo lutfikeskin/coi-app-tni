@@ -191,6 +191,8 @@ Alembic changes follow expand-and-contract sequencing: add nullable structures f
 
 Existing migration files are immutable. If a migration fails before commit, repair the cause and rerun when idempotent; do not stamp complete without verification. Do not use schema downgrade as the default incident response when newer data depends on the expanded schema—prefer feature rollback and forward repair.
 
+The Milestone 5 revision backfill (`scripts/backfill_policy_revisions.py`) is operator-invoked only. It requires an explicit `--db-url` target (ambient `DATABASE_URL` is never used as a fallback), runs in dry-run by default (`--apply` to write), prints aggregate counts only, reports every failure as fixed aggregate-safe text without exception details (driver errors can embed credentials or row data), is idempotent (an exact prior run is skipped; any conflicting revision state aborts with a nonzero exit code and no commit), and never modifies existing policy projection rows. Rollback after an applied backfill is restore-based: the backfill adds rows only to `policy_revisions` / `policy_revision_changes` inside one transaction.
+
 ## Job and worker operations
 
 Operational dashboards must expose queue depth, oldest queued age, running duration, retries, stale leases, failed/ambiguous outcomes, and worker heartbeat.
