@@ -13,6 +13,14 @@ from sqlalchemy import create_engine, inspect
 from core.database import init_db
 from core.postgres_schema import repository_heads
 
+# Milestone 4 revision-provenance structures that compatibility
+# initialization cannot fully create on an existing policy_revisions table.
+REVISION_SOURCE_FOREIGN_KEYS = (
+    "fk_policy_revisions_source_document",
+    "fk_policy_revisions_source_extraction_run",
+)
+REVISION_SOURCE_CHECK = "ck_policy_revisions_source_run_implies_document"
+
 ENTERPRISE_TABLES = (
     "parties",
     "accounts",
@@ -20,6 +28,8 @@ ENTERPRISE_TABLES = (
     "policy_terms",
     "policy_revisions",
     "documents",
+    "policy_revision_changes",
+    "document_links",
     "extracted_fields",
     "extraction_runs",
     "policy_transactions",
@@ -36,10 +46,34 @@ ENTERPRISE_TABLES = (
 ALEMBIC_HEAD_REVISION = repository_heads()[0]
 
 
+def revision_provenance_complete(inspector) -> bool:
+    """Return True when policy_revisions carries the M4 source constraints.
+
+    Compatibility initialization can add the nullable source columns and
+    their query indexes without the composite foreign keys or check
+    constraint; such a partial schema must not be stamped or reported as
+    current head. ``alembic upgrade head`` repairs it to full parity.
+    """
+    if not inspector.has_table("policy_revisions"):
+        return False
+    foreign_keys = {
+        fk.get("name") for fk in inspector.get_foreign_keys("policy_revisions")
+    }
+    checks = {
+        c["name"] for c in inspector.get_check_constraints("policy_revisions")
+    }
+    return set(REVISION_SOURCE_FOREIGN_KEYS) <= foreign_keys and (
+        REVISION_SOURCE_CHECK in checks
+    )
+
+
 def schema_matches_head(engine) -> bool:
-    """Return True when all enterprise tables expected at Alembic head exist."""
-    table_names = set(inspect(engine).get_table_names())
-    return all(table in table_names for table in ENTERPRISE_TABLES)
+    """Return True when the schema is complete for Alembic head."""
+    inspector = inspect(engine)
+    table_names = set(inspector.get_table_names())
+    if not all(table in table_names for table in ENTERPRISE_TABLES):
+        return False
+    return revision_provenance_complete(inspector)
 
 
 def stamp_head_if_current(db_path: str | Path, *, dry_run: bool = False) -> bool:

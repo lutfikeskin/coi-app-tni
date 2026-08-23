@@ -583,10 +583,10 @@ class PolicyTerm(Base):
 class PolicyRevision(Base):
     """Immutable historical authority for one canonical policy state.
 
-    M3 foundation only: current operational write authority remains mutable
-    ``Policy`` plus child tables. Composite foreign keys enforce tenant
-    ownership of the term and of the predecessor revision; document and
-    extraction provenance links stay out until a later milestone.
+    Current operational write authority remains mutable ``Policy`` plus child
+    tables. Composite foreign keys enforce tenant ownership of the term, of
+    the predecessor revision, and (since M4) of the optional source document
+    and extraction run recorded on newly created revisions.
     """
 
     __tablename__ = "policy_revisions"
@@ -612,6 +612,27 @@ class PolicyRevision(Base):
             ["app_users.id"],
             ondelete="SET NULL",
             name="fk_policy_revisions_actor_user",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "source_document_id"],
+            ["documents.tenant_id", "documents.id"],
+            ondelete="RESTRICT",
+            name="fk_policy_revisions_source_document",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "source_extraction_run_id"],
+            ["extraction_runs.tenant_id", "extraction_runs.id"],
+            ondelete="RESTRICT",
+            name="fk_policy_revisions_source_extraction_run",
+        ),
+        # A referenced extraction run must always resolve to the stored
+        # source document as well.
+        CheckConstraint(
+            "source_extraction_run_id IS NULL OR source_document_id IS NOT NULL",
+            name="ck_policy_revisions_source_run_implies_document",
+        ),
+        Index(
+            "uq_policy_revisions_tenant_id", "tenant_id", "id", unique=True
         ),
         UniqueConstraint(
             "tenant_id",
@@ -649,6 +670,16 @@ class PolicyRevision(Base):
         ),
         Index("ix_policy_revisions_previous", "previous_revision_id"),
         Index("ix_policy_revisions_actor_user", "actor_user_id"),
+        Index(
+            "ix_policy_revisions_source_document",
+            "tenant_id",
+            "source_document_id",
+        ),
+        Index(
+            "ix_policy_revisions_source_run",
+            "tenant_id",
+            "source_extraction_run_id",
+        ),
     )
 
     id = Column(Integer, primary_key=True)
@@ -667,12 +698,130 @@ class PolicyRevision(Base):
     source_occurred_at = Column(String, nullable=True)
     actor_user_id = Column(Integer, nullable=True)
     source_correlation_id = Column(String, nullable=True)
+    # M4 provenance: validated same-tenant source references. Nullable so
+    # sources without durable document/run identifiers stay supported.
+    source_document_id = Column(Integer, nullable=True)
+    source_extraction_run_id = Column(Integer, nullable=True)
 
     policy_term = relationship("PolicyTerm")
 
 
+class PolicyRevisionChange(Base):
+    """Bounded predecessor-change metadata for exactly one revision.
+
+    Both endpoints are composite tenant- and term-safe foreign keys into
+    ``policy_revisions``: the declared tenant and policy term must own both
+    revisions. One row exists per target revision (revision 1 stores a null
+    ``from_revision_id``). Storage is deterministic and bounded: canonical
+    field paths plus a fixed non-sensitive summary; never changed values.
+    """
+
+    __tablename__ = "policy_revision_changes"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "policy_term_id"],
+            ["policy_terms.tenant_id", "policy_terms.id"],
+            ondelete="RESTRICT",
+            name="fk_policy_revision_changes_term_tenant",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "policy_term_id", "from_revision_id"],
+            [
+                "policy_revisions.tenant_id",
+                "policy_revisions.policy_term_id",
+                "policy_revisions.id",
+            ],
+            ondelete="RESTRICT",
+            name="fk_policy_revision_changes_from_revision",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "policy_term_id", "to_revision_id"],
+            [
+                "policy_revisions.tenant_id",
+                "policy_revisions.policy_term_id",
+                "policy_revisions.id",
+            ],
+            ondelete="CASCADE",
+            name="fk_policy_revision_changes_to_revision",
+        ),
+        UniqueConstraint(
+            "tenant_id",
+            "to_revision_id",
+            name="uq_policy_revision_changes_to_revision",
+        ),
+        CheckConstraint(
+            "tenant_id > 0", name="ck_policy_revision_changes_tenant_positive"
+        ),
+        CheckConstraint(
+            "from_revision_id IS NULL OR from_revision_id <> to_revision_id",
+            name="ck_policy_revision_changes_distinct_endpoints",
+        ),
+        Index(
+            "ix_policy_revision_changes_from_revision", "from_revision_id"
+        ),
+        Index(
+            "ix_policy_revision_changes_term",
+            "tenant_id",
+            "policy_term_id",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False)
+    policy_term_id = Column(Integer, nullable=False)
+    from_revision_id = Column(Integer, nullable=True)
+    to_revision_id = Column(Integer, nullable=False)
+    changed_paths = Column(JSON, nullable=False)
+    change_summary_json = Column(JSON, nullable=False)
+
+
+class DocumentLink(Base):
+    """Deliberately narrow document-to-revision source link (M4 only).
+
+    Only ``document -> policy_revision`` with ``link_role='source'`` exists;
+    account / party / master / term targets remain out of scope until a later
+    milestone requires them. Both parents are tenant-composite foreign keys,
+    so a link can never cross tenants.
+    """
+
+    __tablename__ = "document_links"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "document_id"],
+            ["documents.tenant_id", "documents.id"],
+            ondelete="CASCADE",
+            name="fk_document_links_document_tenant",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "policy_revision_id"],
+            ["policy_revisions.tenant_id", "policy_revisions.id"],
+            ondelete="CASCADE",
+            name="fk_document_links_revision_tenant",
+        ),
+        CheckConstraint(
+            "link_role = 'source'", name="ck_document_links_source_role"
+        ),
+        UniqueConstraint(
+            "tenant_id",
+            "policy_revision_id",
+            name="uq_document_links_revision_source",
+        ),
+        Index("ix_document_links_document", "tenant_id", "document_id"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False)
+    document_id = Column(Integer, nullable=False)
+    policy_revision_id = Column(Integer, nullable=False)
+    link_role = Column(String, nullable=False, default="source")
+
+
 class Document(Base):
     __tablename__ = 'documents'
+    __table_args__ = (
+        # Tenant-safe composite FK target for policy-revision provenance.
+        Index("uq_documents_tenant_id", "tenant_id", "id", unique=True),
+    )
 
     id = Column(Integer, primary_key=True)
     tenant_id = Column(Integer, nullable=False, default=1)
@@ -716,6 +865,10 @@ class ExtractionRun(Base):
     __table_args__ = (
         Index("ix_extraction_runs_document_status", "document_sha256", "status"),
         Index("ix_extraction_runs_completed_status", "completed_at", "status"),
+        # Tenant-safe composite FK target for policy-revision provenance.
+        Index(
+            "uq_extraction_runs_tenant_id", "tenant_id", "id", unique=True
+        ),
     )
 
     id = Column(Integer, primary_key=True)
@@ -1218,6 +1371,56 @@ def _apply_sqlite_compatibility_upgrades(connection) -> None:
         Base.metadata.tables["integration_sync_runs"].create(connection)
     if "external_premium_snapshots" not in table_names:
         Base.metadata.tables["external_premium_snapshots"].create(connection)
+
+    # Milestone 4 revision provenance: legacy SQLite files receive the new
+    # nullable source columns and composite tenant-safe FK-target indexes
+    # additively. (Foreign keys on an existing policy_revisions table can
+    # only arrive through `alembic upgrade head`; see docs/DATABASE.md.)
+    if "policy_revisions" in table_names:
+        revision_cols = {c["name"] for c in insp.get_columns("policy_revisions")}
+        if "source_document_id" not in revision_cols:
+            connection.execute(
+                text("ALTER TABLE policy_revisions ADD COLUMN source_document_id INTEGER")
+            )
+        if "source_extraction_run_id" not in revision_cols:
+            connection.execute(
+                text(
+                    "ALTER TABLE policy_revisions "
+                    "ADD COLUMN source_extraction_run_id INTEGER"
+                )
+            )
+        connection.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_policy_revisions_tenant_id "
+                "ON policy_revisions (tenant_id, id)"
+            )
+        )
+        connection.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_policy_revisions_source_document "
+                "ON policy_revisions (tenant_id, source_document_id)"
+            )
+        )
+        connection.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_policy_revisions_source_run "
+                "ON policy_revisions (tenant_id, source_extraction_run_id)"
+            )
+        )
+    if "documents" in table_names:
+        connection.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_documents_tenant_id "
+                "ON documents (tenant_id, id)"
+            )
+        )
+    if "extraction_runs" in table_names:
+        connection.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_extraction_runs_tenant_id "
+                "ON extraction_runs (tenant_id, id)"
+            )
+        )
 
 
 def init_db(db_name="insurance_data.db"):

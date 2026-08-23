@@ -13,6 +13,7 @@ from sqlalchemy import MetaData, create_engine, event, inspect, text
 from sqlalchemy.orm import class_mapper
 
 from core.database import Base, PolicyRevision, PolicyTerm
+from tests.test_policy_revision_provenance_migration import _run_migration_step
 
 
 MIGRATION_PATH = (
@@ -20,6 +21,13 @@ MIGRATION_PATH = (
     / "alembic"
     / "versions"
     / "o0p1q2r3s4t5_add_policy_revisions.py"
+)
+
+PROVENANCE_MIGRATION_PATH = (
+    Path(__file__).parents[1]
+    / "alembic"
+    / "versions"
+    / "p1q2r3s4t5u6_add_revision_provenance.py"
 )
 
 EXPECTED_COLUMNS = {
@@ -39,16 +47,22 @@ EXPECTED_COLUMNS = {
     "source_occurred_at",
     "actor_user_id",
     "source_correlation_id",
+    # Milestone 4 provenance columns on the same table.
+    "source_document_id",
+    "source_extraction_run_id",
 }
 
 EXPECTED_INDEXES = {
     "ix_policy_revisions_previous",
     "ix_policy_revisions_actor_user",
+    "ix_policy_revisions_source_document",
+    "ix_policy_revisions_source_run",
 }
 
 EXPECTED_UNIQUE = {
     "uq_policy_revisions_tenant_term_id",
     "uq_policy_revisions_revision_number",
+    "uq_policy_revisions_tenant_id",
 }
 
 EXPECTED_CHECKS = {
@@ -59,6 +73,7 @@ EXPECTED_CHECKS = {
     "ck_policy_revisions_source_nonempty",
     "ck_policy_revisions_change_nonempty",
     "ck_policy_revisions_no_self_predecessor",
+    "ck_policy_revisions_source_run_implies_document",
 }
 
 TERM_INDEX = "uq_policy_terms_tenant_id"
@@ -72,12 +87,24 @@ def _migration():
     return migration
 
 
+def _provenance_migration():
+    spec = spec_from_file_location(
+        "policy_revision_provenance_migration_chain", PROVENANCE_MIGRATION_PATH
+    )
+    assert spec is not None and spec.loader is not None
+    migration = module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    return migration
+
+
 def _metadata_without_new_objects():
     """ORM metadata as it looked at the previous Alembic head."""
 
     metadata = MetaData()
+    # policy_revision_changes / document_links arrive only in Milestone 4.
+    excluded = {"policy_revisions", "policy_revision_changes", "document_links"}
     for table in Base.metadata.sorted_tables:
-        if table.name != "policy_revisions":
+        if table.name not in excluded:
             table.to_metadata(metadata)
     metadata.tables["policy_terms"].indexes.clear()
     return metadata
@@ -163,10 +190,15 @@ def test_orm_schema_matches_migration(tmp_path):
         migrated_engine = create_engine(f"sqlite:///{tmp_path / 'migrated.db'}")
         _metadata_without_new_objects().create_all(migrated_engine)
         migration = _migration()
+        # Chain the Milestone 4 migration so the migrated schema matches the
+        # current ORM at the current Alembic head.
+        provenance_migration = _provenance_migration()
         try:
-            with migrated_engine.begin() as connection:
-                migration.op = Operations(MigrationContext.configure(connection))
-                migration.upgrade()
+            # The M4 migration uses an autocommit block for its SQLite FK
+            # pragma handling, so steps run through the Alembic-style runner
+            # instead of a raw engine.begin() wrapper.
+            _run_migration_step(migrated_engine, migration, "upgrade")
+            _run_migration_step(migrated_engine, provenance_migration, "upgrade")
             migrated_inspector = inspect(migrated_engine)
         finally:
             migrated_engine.dispose()

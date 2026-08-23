@@ -152,13 +152,10 @@ def test_first_revision_is_number_one_without_predecessor(db_session):
     assert detail.source_system == "extraction"
     assert detail.actor_user_id == 9
     assert detail.source_correlation_id == "corr-1"
-    # Document/extraction provenance stays out until M4.
+    # No document/extraction provenance was declared, so none is stored.
     stored = db_session.query(PolicyRevision).one()
-    assert set(stored.__dict__) & {
-        "source_document_id",
-        "document_id",
-        "extraction_run_id",
-    } == set()
+    assert stored.source_document_id is None
+    assert stored.source_extraction_run_id is None
 
 
 def test_subsequent_revisions_auto_link_and_increment(db_session):
@@ -772,3 +769,622 @@ def test_caller_rollback_discards_flushed_revision():
             assert int(uow.session.query(PolicyRevision).count()) == 0
     finally:
         engine.dispose()
+
+
+# ---------------------------------------------------------------------------
+# Milestone 4: revision provenance (change rows, changed paths, source links)
+# ---------------------------------------------------------------------------
+
+from core.database import Document, DocumentLink, ExtractionRun, PolicyRevisionChange
+
+
+def _make_document(session, term, *, tenant_id: int = 7, sha256: str | None = None):
+    document = Document(
+        tenant_id=tenant_id,
+        sha256=sha256 or ("b" * 64),
+        document_type="declaration",
+        policy_term_id=term.id,
+    )
+    session.add(document)
+    session.flush()
+    return document
+
+
+def _make_run(
+    session,
+    document,
+    *,
+    tenant_id: int = 7,
+    correlation_id: str = "run-1",
+    sha256: str | None = None,
+):
+    run = ExtractionRun(
+        tenant_id=tenant_id,
+        correlation_id=correlation_id,
+        document_sha256=sha256 or document.sha256,
+        status="completed",
+        document_id=document.id,
+    )
+    session.add(run)
+    session.flush()
+    return run
+
+
+def test_revision_one_gets_null_predecessor_change_row(db_session):
+    term = _make_term(db_session)
+
+    detail = _service(db_session).create_revision(
+        tenant_id=7,
+        policy_term_id=term.id,
+        snapshot=_snapshot(),
+        change_kind="initial",
+    )
+
+    assert detail.changed_paths == ("$",)
+    assert dict(detail.change_summary) == {
+        "initial": True,
+        "changed_path_count": 1,
+    }
+    change = db_session.query(PolicyRevisionChange).one()
+    assert change.from_revision_id is None
+    assert change.to_revision_id == detail.id
+    assert change.tenant_id == 7
+    assert change.policy_term_id == term.id
+    assert change.changed_paths == ["$"]
+
+
+def test_scalar_change_derives_stable_section_path(db_session):
+    term = _make_term(db_session)
+    service = _service(db_session)
+    service.create_revision(
+        tenant_id=7,
+        policy_term_id=term.id,
+        snapshot=_snapshot(),
+        change_kind="initial",
+    )
+
+    detail = service.create_revision(
+        tenant_id=7,
+        policy_term_id=term.id,
+        snapshot=_snapshot(policy=_policy_facts(insured_name="Updated Name")),
+        change_kind="endorsement",
+    )
+
+    assert detail.changed_paths == ("named_insured.insured_name",)
+    assert dict(detail.change_summary) == {
+        "initial": False,
+        "changed_path_count": 1,
+    }
+
+
+def test_collection_change_is_atomic_path_without_index_diffing(db_session):
+    term = _make_term(db_session)
+    service = _service(db_session)
+    base_vehicles = [
+        {"year": 2020, "make": "Honda", "vin": VALID_VIN},
+        {"year": 2019, "make": "Ford", "vin": VALID_VIN},
+    ]
+    service.create_revision(
+        tenant_id=7,
+        policy_term_id=term.id,
+        snapshot=_snapshot(vehicles=base_vehicles),
+        change_kind="initial",
+    )
+    # Reordering an equal collection must not report a change at all.
+    reordered = snapshot_from_draft(
+        draft_from_normalized_payload(
+            dict(_payload(), vehicles=list(reversed(base_vehicles)))
+        )
+    )
+    with pytest.raises(CanonicalNoOpError):
+        service.create_revision(
+            tenant_id=7,
+            policy_term_id=term.id,
+            snapshot=reordered,
+            change_kind="reorder",
+        )
+
+    detail = service.create_revision(
+        tenant_id=7,
+        policy_term_id=term.id,
+        snapshot=_snapshot(
+            vehicles=base_vehicles + [{"year": 2021, "make": "Toyota", "vin": VALID_VIN}]
+        ),
+        change_kind="endorsement",
+    )
+
+    assert "vehicles" in detail.changed_paths
+    assert not any(path.startswith("vehicles.") for path in detail.changed_paths)
+
+
+def test_product_extensions_change_is_atomic_path(db_session):
+    term = _make_term(db_session)
+    service = _service(db_session)
+    service.create_revision(
+        tenant_id=7,
+        policy_term_id=term.id,
+        snapshot=_snapshot(),
+        change_kind="initial",
+    )
+
+    detail = service.create_revision(
+        tenant_id=7,
+        policy_term_id=term.id,
+        snapshot=_snapshot(product_extensions={"commercial_auto.fleet_size": 12}),
+        change_kind="endorsement",
+    )
+
+    assert detail.changed_paths == ("product_extensions",)
+
+
+def test_read_detail_metadata_is_detached_and_immutable(db_session):
+    term = _make_term(db_session)
+    service = _service(db_session)
+    created = service.create_revision(
+        tenant_id=7,
+        policy_term_id=term.id,
+        snapshot=_snapshot(),
+        change_kind="initial",
+    )
+
+    detail = service.get_revision(tenant_id=7, revision_id=created.id)
+    assert isinstance(detail.changed_paths, tuple)
+    with pytest.raises(TypeError):
+        detail.changed_paths[0] = "$tampered"  # type: ignore[index]
+    assert isinstance(detail.change_summary, MappingProxyType)
+    with pytest.raises(TypeError):
+        detail.change_summary["initial"] = False  # type: ignore[index]
+
+
+def test_valid_document_and_run_provenance_persisted_with_link(db_session):
+    term = _make_term(db_session)
+    document = _make_document(db_session, term)
+    run = _make_run(db_session, document)
+
+    payload = dict(
+        _payload(),
+        source=dict(
+            _payload()["source"],
+            document_id=document.id,
+            extraction_run_id=run.id,
+        ),
+    )
+    detail = _service(db_session).create_revision(
+        tenant_id=7,
+        policy_term_id=term.id,
+        snapshot=snapshot_from_draft(draft_from_normalized_payload(payload)),
+        change_kind="initial",
+    )
+
+    stored = db_session.query(PolicyRevision).one()
+    assert stored.source_document_id == document.id
+    assert stored.source_extraction_run_id == run.id
+    link = db_session.query(DocumentLink).one()
+    assert link.document_id == document.id
+    assert link.policy_revision_id == detail.id
+    assert link.tenant_id == 7
+    assert link.link_role == "source"
+    assert detail.source_document_id == document.id
+    assert detail.source_extraction_run_id == run.id
+
+
+def test_document_derived_from_run_when_declared_id_omitted(db_session):
+    term = _make_term(db_session)
+    document = _make_document(db_session, term)
+    run = _make_run(db_session, document)
+
+    payload = dict(
+        _payload(),
+        source=dict(_payload()["source"], extraction_run_id=run.id),
+    )
+    detail = _service(db_session).create_revision(
+        tenant_id=7,
+        policy_term_id=term.id,
+        snapshot=snapshot_from_draft(draft_from_normalized_payload(payload)),
+        change_kind="initial",
+    )
+
+    stored = db_session.query(PolicyRevision).one()
+    assert stored.source_document_id == document.id
+    assert stored.source_extraction_run_id == run.id
+
+
+def test_mismatched_declared_document_vs_run_rejected(db_session):
+    term = _make_term(db_session)
+    document = _make_document(db_session, term)
+    other_document = _make_document(db_session, term)
+    run = _make_run(db_session, document)
+
+    payload = dict(
+        _payload(),
+        source=dict(
+            _payload()["source"],
+            document_id=other_document.id,
+            extraction_run_id=run.id,
+        ),
+    )
+    with pytest.raises(ApplicationValidationError):
+        _service(db_session).create_revision(
+            tenant_id=7,
+            policy_term_id=term.id,
+            snapshot=snapshot_from_draft(draft_from_normalized_payload(payload)),
+            change_kind="initial",
+        )
+    assert _revision_count(db_session) == 0
+    assert db_session.query(PolicyRevisionChange).count() == 0
+    assert db_session.query(DocumentLink).count() == 0
+
+
+def test_missing_run_treated_as_absent(db_session):
+    term = _make_term(db_session)
+    document = _make_document(db_session, term)
+
+    payload = dict(
+        _payload(),
+        source=dict(
+            _payload()["source"],
+            document_id=document.id,
+            extraction_run_id=999999,
+        ),
+    )
+    with pytest.raises(ResourceNotFoundError):
+        _service(db_session).create_revision(
+            tenant_id=7,
+            policy_term_id=term.id,
+            snapshot=snapshot_from_draft(draft_from_normalized_payload(payload)),
+            change_kind="initial",
+        )
+    assert _revision_count(db_session) == 0
+
+
+def test_cross_tenant_document_and_run_treated_as_absent(db_session):
+    """A foreign-tenant document/run pair is indistinguishable from missing."""
+
+    term = _make_term(db_session)
+    other_master = PolicyMaster(
+        tenant_id=8,
+        carrier_name="Carrier",
+        policy_number_raw="PM-8",
+        policy_number_normalized="PM8",
+        lob_code="commercial_auto",
+    )
+    db_session.add(other_master)
+    db_session.flush()
+    other_term = PolicyTerm(
+        tenant_id=8, policy_master_id=other_master.id, term_sequence=1
+    )
+    db_session.add(other_term)
+    db_session.flush()
+    foreign_document = _make_document(db_session, other_term, tenant_id=8)
+    foreign_run = _make_run(
+        db_session, foreign_document, tenant_id=8, correlation_id="run-8"
+    )
+
+    payload = dict(
+        _payload(),
+        source=dict(
+            _payload()["source"],
+            document_id=foreign_document.id,
+            extraction_run_id=foreign_run.id,
+        ),
+    )
+    with pytest.raises(ResourceNotFoundError):
+        _service(db_session).create_revision(
+            tenant_id=7,
+            policy_term_id=term.id,
+            snapshot=snapshot_from_draft(draft_from_normalized_payload(payload)),
+            change_kind="initial",
+        )
+    assert _revision_count(db_session) == 0
+
+
+def test_document_of_wrong_term_rejected(db_session):
+    term_a = _make_term(db_session)
+    other_master = PolicyMaster(
+        tenant_id=7,
+        carrier_name="Carrier",
+        policy_number_raw="PM-B2",
+        policy_number_normalized="PMB2",
+        lob_code="commercial_auto",
+    )
+    db_session.add(other_master)
+    db_session.flush()
+    term_b = PolicyTerm(
+        tenant_id=7, policy_master_id=other_master.id, term_sequence=1
+    )
+    db_session.add(term_b)
+    db_session.flush()
+    # Same tenant, different term.
+    wrong_term_document = _make_document(db_session, term_b)
+
+    payload = dict(
+        _payload(),
+        source=dict(_payload()["source"], document_id=wrong_term_document.id),
+    )
+    with pytest.raises(ApplicationValidationError):
+        _service(db_session).create_revision(
+            tenant_id=7,
+            policy_term_id=term_a.id,
+            snapshot=snapshot_from_draft(draft_from_normalized_payload(payload)),
+            change_kind="initial",
+        )
+    assert _revision_count(db_session) == 0
+
+
+def test_hash_mismatch_against_document_rejected(db_session):
+    term = _make_term(db_session)
+    document = _make_document(db_session, term, sha256="c" * 64)
+
+    payload = dict(
+        _payload(),
+        source=dict(
+            _payload()["source"],
+            document_id=document.id,
+            source_document_sha256="d" * 64,
+        ),
+    )
+    with pytest.raises(ApplicationValidationError):
+        _service(db_session).create_revision(
+            tenant_id=7,
+            policy_term_id=term.id,
+            snapshot=snapshot_from_draft(draft_from_normalized_payload(payload)),
+            change_kind="initial",
+        )
+
+
+def test_hash_mismatch_between_declaration_and_run_rejected(db_session):
+    term = _make_term(db_session)
+    document = _make_document(db_session, term, sha256="c" * 64)
+    run = _make_run(db_session, document, sha256="e" * 64)
+
+    payload = dict(
+        _payload(),
+        source=dict(
+            _payload()["source"],
+            document_id=document.id,
+            extraction_run_id=run.id,
+            source_document_sha256="c" * 64,
+        ),
+    )
+    with pytest.raises(ApplicationValidationError):
+        _service(db_session).create_revision(
+            tenant_id=7,
+            policy_term_id=term.id,
+            snapshot=snapshot_from_draft(draft_from_normalized_payload(payload)),
+            change_kind="initial",
+        )
+
+
+def test_conflicting_stored_hashes_rejected_without_declaration(db_session):
+    """Hash agreement holds even when the caller declares no hash."""
+
+    term = _make_term(db_session)
+    document = _make_document(db_session, term, sha256="c" * 64)
+    run = _make_run(db_session, document, sha256="d" * 64)
+
+    payload = dict(
+        _payload(),
+        source=dict(
+            _payload()["source"],
+            document_id=document.id,
+            extraction_run_id=run.id,
+            # No declared source_document_sha256: stored hashes must still
+            # agree before provenance can be persisted.
+        ),
+    )
+    with pytest.raises(ApplicationValidationError):
+        _service(db_session).create_revision(
+            tenant_id=7,
+            policy_term_id=term.id,
+            snapshot=snapshot_from_draft(draft_from_normalized_payload(payload)),
+            change_kind="initial",
+        )
+
+    assert _revision_count(db_session) == 0
+    assert db_session.query(PolicyRevisionChange).count() == 0
+    assert db_session.query(DocumentLink).count() == 0
+
+
+def test_matching_stored_hashes_accepted_without_declaration(db_session):
+    term = _make_term(db_session)
+    document = _make_document(db_session, term, sha256="c" * 64)
+    run = _make_run(db_session, document, sha256="c" * 64)
+
+    payload = dict(
+        _payload(),
+        source=dict(
+            _payload()["source"],
+            document_id=document.id,
+            extraction_run_id=run.id,
+        ),
+    )
+    detail = _service(db_session).create_revision(
+        tenant_id=7,
+        policy_term_id=term.id,
+        snapshot=snapshot_from_draft(draft_from_normalized_payload(payload)),
+        change_kind="initial",
+    )
+    assert detail.source_document_id == document.id
+    assert detail.source_extraction_run_id == run.id
+
+
+def test_empty_document_stored_hash_rejected_with_no_rows(db_session):
+    """An empty stored document hash is missing data, not agreement."""
+
+    term = _make_term(db_session)
+    document = _make_document(db_session, term)
+    document.sha256 = ""
+    run = _make_run(db_session, document)
+    run.document_sha256 = ""
+    db_session.flush()
+
+    payload = dict(
+        _payload(),
+        source=dict(
+            _payload()["source"],
+            document_id=document.id,
+            extraction_run_id=run.id,
+        ),
+    )
+    with pytest.raises(ApplicationValidationError):
+        _service(db_session).create_revision(
+            tenant_id=7,
+            policy_term_id=term.id,
+            snapshot=snapshot_from_draft(draft_from_normalized_payload(payload)),
+            change_kind="initial",
+        )
+
+    assert _revision_count(db_session) == 0
+    assert db_session.query(PolicyRevisionChange).count() == 0
+    assert db_session.query(DocumentLink).count() == 0
+
+
+def test_empty_run_stored_hash_rejected_with_no_rows(db_session):
+    term = _make_term(db_session)
+    document = _make_document(db_session, term, sha256="c" * 64)
+    run = _make_run(db_session, document)
+    run.document_sha256 = ""
+    db_session.flush()
+
+    payload = dict(
+        _payload(),
+        source=dict(
+            _payload()["source"],
+            document_id=document.id,
+            extraction_run_id=run.id,
+        ),
+    )
+    with pytest.raises(ApplicationValidationError):
+        _service(db_session).create_revision(
+            tenant_id=7,
+            policy_term_id=term.id,
+            snapshot=snapshot_from_draft(draft_from_normalized_payload(payload)),
+            change_kind="initial",
+        )
+
+    assert _revision_count(db_session) == 0
+    assert db_session.query(PolicyRevisionChange).count() == 0
+    assert db_session.query(DocumentLink).count() == 0
+
+
+def test_empty_and_unequal_stored_hashes_rejected_with_no_rows(db_session):
+    term = _make_term(db_session)
+    document = _make_document(db_session, term)
+    document.sha256 = ""
+    run = _make_run(db_session, document, sha256="d" * 64)
+    db_session.flush()
+
+    payload = dict(
+        _payload(),
+        source=dict(
+            _payload()["source"],
+            document_id=document.id,
+            extraction_run_id=run.id,
+        ),
+    )
+    with pytest.raises(ApplicationValidationError):
+        _service(db_session).create_revision(
+            tenant_id=7,
+            policy_term_id=term.id,
+            snapshot=snapshot_from_draft(draft_from_normalized_payload(payload)),
+            change_kind="initial",
+        )
+
+    assert _revision_count(db_session) == 0
+    assert db_session.query(PolicyRevisionChange).count() == 0
+    assert db_session.query(DocumentLink).count() == 0
+
+
+def test_canonical_noop_creates_no_provenance_rows(db_session):
+    term = _make_term(db_session)
+    service = _service(db_session)
+    service.create_revision(
+        tenant_id=7,
+        policy_term_id=term.id,
+        snapshot=_snapshot(),
+        change_kind="initial",
+    )
+
+    with pytest.raises(CanonicalNoOpError):
+        service.create_revision(
+            tenant_id=7,
+            policy_term_id=term.id,
+            snapshot=_snapshot(),
+            change_kind="re-extraction",
+        )
+
+    assert db_session.query(PolicyRevisionChange).count() == 1
+    assert db_session.query(DocumentLink).count() == 0
+
+
+def test_caller_rollback_discards_revision_change_and_link_together():
+    engine = sa.create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    runtime = AppRuntime(engine=engine, settings=RuntimeSettings())
+    try:
+        with UnitOfWork(runtime.engine) as uow:
+            master = PolicyMaster(
+                tenant_id=7,
+                carrier_name="Carrier",
+                policy_number_raw="UOW-3",
+                policy_number_normalized="UOW3",
+                lob_code="commercial_auto",
+            )
+            uow.session.add(master)
+            uow.session.flush()
+            term = PolicyTerm(
+                tenant_id=7, policy_master_id=master.id, term_sequence=1
+            )
+            uow.session.add(term)
+            uow.session.flush()
+            document = Document(
+                tenant_id=7,
+                sha256="f" * 64,
+                document_type="declaration",
+                policy_term_id=term.id,
+            )
+            uow.session.add(document)
+            uow.session.flush()
+            payload = dict(
+                _payload(),
+                source=dict(_payload()["source"], document_id=document.id),
+            )
+            runtime.policy_revisions(
+                uow.session, actor=_DEFAULT_ACTOR
+            ).create_revision(
+                tenant_id=7,
+                policy_term_id=term.id,
+                snapshot=snapshot_from_draft(
+                    draft_from_normalized_payload(payload)
+                ),
+                change_kind="initial",
+            )
+            uow.rollback()
+
+            assert int(uow.session.query(PolicyRevision).count()) == 0
+            assert int(uow.session.query(PolicyRevisionChange).count()) == 0
+            assert int(uow.session.query(DocumentLink).count()) == 0
+    finally:
+        engine.dispose()
+
+
+def test_pre_m4_revision_reads_with_empty_provenance_metadata(db_session):
+    """Existing M3 rows without change rows keep working after M4."""
+
+    term = _make_term(db_session)
+    service = _service(db_session)
+    created = service.create_revision(
+        tenant_id=7,
+        policy_term_id=term.id,
+        snapshot=_snapshot(),
+        change_kind="initial",
+    )
+    # Simulate a historical M3 row: strip its M4 metadata.
+    db_session.query(PolicyRevisionChange).delete()
+    db_session.flush()
+
+    detail = service.get_revision(tenant_id=7, revision_id=created.id)
+    assert detail is not None
+    assert detail.changed_paths == ()
+    assert dict(detail.change_summary) == {}
+    assert detail.source_document_id is None

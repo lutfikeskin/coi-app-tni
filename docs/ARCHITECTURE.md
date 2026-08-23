@@ -133,7 +133,7 @@ preflight → route → product module → AI provider → validate → optional
 - Deterministic validation with `PASS` / `REVIEW` / `BLOCK` reason codes. Validators detect. They do not invent document facts.
 - At most one targeted verifier pass per extraction run, then one revalidation.
 - Source-neutral canonical policy draft and writer. The v1 contract lives in `core/canonical_policy.py` and is not production write authority. The writer must not depend on Gemini and is not implemented yet.
-- Immutable `PolicyRevision` as historical authority: the `policy_revisions` table and its minimal tenant-scoped create/read/canonical-no-op service landed in Milestone 3, but production writes are not cut over. Existing `Policy` and child tables remain the current operational projection.
+- Immutable `PolicyRevision` as historical authority: the `policy_revisions` table and its minimal tenant-scoped create/read/canonical-no-op service landed in Milestone 3, and Milestone 4 added tenant-safe source document/extraction-run provenance plus bounded predecessor-change metadata (`policy_revision_changes`, revision-only `document_links`) for newly created revisions. Production writes are still not cut over, and existing rows are not backfilled. Existing `Policy` and child tables remain the current operational projection.
 
 ### Explicit non-goals
 

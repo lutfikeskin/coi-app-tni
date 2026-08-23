@@ -31,10 +31,35 @@ from core.canonical_policy import (
     canonical_snapshot_json,
 )
 from core.audit import AuditActor
-from core.database import PolicyRevision, PolicyTerm
+from core.database import (
+    Document,
+    DocumentLink,
+    ExtractionRun,
+    PolicyRevision,
+    PolicyRevisionChange,
+    PolicyTerm,
+)
 
 
 _REVISION_NUMBER_CONSTRAINT = "uq_policy_revisions_revision_number"
+
+# Bounded, deterministic changed-path storage. Rejection (never truncation)
+# keeps stored metadata predictable.
+_MAX_CHANGED_PATHS = 128
+_MAX_PATH_LENGTH = 255
+_INITIAL_PATH = "$"
+_SCHEMA_ONLY_PATH = "$schema_version"
+# Collections and product extensions are compared atomically; there is no
+# list-index diffing.
+_ATOMIC_CONTENT_SECTIONS = frozenset(
+    {
+        "vehicles",
+        "drivers",
+        "coverages",
+        "additional_interests",
+        "product_extensions",
+    }
+)
 
 
 def _is_revision_number_conflict(exc: IntegrityError) -> bool:
@@ -82,9 +107,90 @@ def _canonical_bytes(value: Mapping[str, Any]) -> bytes:
     ).encode("utf-8")
 
 
-def _detail_from_row(row: PolicyRevision) -> PolicyRevisionDetail:
+def _content_mapping(value: Any) -> Mapping[str, Any]:
+    """Return stored snapshot content as a plain mapping."""
+
+    return value if isinstance(value, Mapping) else {}
+
+
+def _bounded_changed_paths(paths: frozenset[str]) -> tuple[str, ...]:
+    """Sort, validate, and freeze derived paths; never truncate."""
+
+    ordered = tuple(sorted(paths))
+    if len(ordered) > _MAX_CHANGED_PATHS:
+        raise ApplicationValidationError(
+            f"derived changed paths exceed {_MAX_CHANGED_PATHS} entries"
+        )
+    for path in ordered:
+        if len(path) > _MAX_PATH_LENGTH:
+            raise ApplicationValidationError(
+                f"derived changed path exceeds {_MAX_PATH_LENGTH} characters"
+            )
+    return ordered
+
+
+def _derive_changed_paths(
+    previous_content: Mapping[str, Any] | None,
+    new_content: Mapping[str, Any],
+) -> tuple[str, ...]:
+    """Deterministically derive bounded canonical field paths.
+
+    Scalar mapping sections recurse to stable ``section.field`` paths;
+    collections and ``product_extensions`` are atomic section paths. An
+    initial revision records ``$``; a structurally identical successor under
+    a new schema version records ``$schema_version``. Values are never
+    inspected beyond equality, so nothing sensitive is derivable from
+    storage.
+    """
+
+    if previous_content is None:
+        return (_INITIAL_PATH,)
+    changed: frozenset[str] = set()
+    for key in sorted(set(previous_content) | set(new_content)):
+        old_value = previous_content.get(key)
+        new_value = new_content.get(key)
+        if key in _ATOMIC_CONTENT_SECTIONS:
+            if old_value != new_value:
+                changed.add(key)
+        elif isinstance(new_value, Mapping) and isinstance(old_value, Mapping):
+            for leaf in sorted(set(old_value) | set(new_value)):
+                if old_value.get(leaf) != new_value.get(leaf):
+                    changed.add(f"{key}.{leaf}")
+        elif old_value != new_value:
+            changed.add(key)
+    if not changed:
+        # Identical content cannot reach this point as a no-op unless the
+        # supported schema version moved; attribute the revision to that.
+        return (_SCHEMA_ONLY_PATH,)
+    return _bounded_changed_paths(frozenset(changed))
+
+
+def _detail_from_row(row: PolicyRevision, session: Session) -> PolicyRevisionDetail:
     raw_snapshot = row.canonical_snapshot
     detached = json.loads(json.dumps(raw_snapshot)) if isinstance(raw_snapshot, dict) else {}
+    change = (
+        session.query(PolicyRevisionChange)
+        .filter(
+            PolicyRevisionChange.tenant_id == row.tenant_id,
+            PolicyRevisionChange.to_revision_id == row.id,
+        )
+        .one_or_none()
+    )
+    if change is None:
+        # Revisions created before Milestone 4 carry no change metadata.
+        changed_paths: tuple[str, ...] = ()
+        change_summary: Mapping[str, Any] = MappingProxyType({})
+    else:
+        stored_paths = change.changed_paths
+        changed_paths = (
+            tuple(str(path) for path in stored_paths)
+            if isinstance(stored_paths, (list, tuple))
+            else ()
+        )
+        stored_summary = change.change_summary_json
+        change_summary = _frozen_snapshot(
+            stored_summary if isinstance(stored_summary, dict) else {}
+        )
     return PolicyRevisionDetail(
         id=int(row.id),
         tenant_id=int(row.tenant_id),
@@ -106,6 +212,18 @@ def _detail_from_row(row: PolicyRevision) -> PolicyRevisionDetail:
         source_occurred_at=row.source_occurred_at,
         actor_user_id=row.actor_user_id,
         source_correlation_id=row.source_correlation_id,
+        source_document_id=(
+            int(row.source_document_id)
+            if row.source_document_id is not None
+            else None
+        ),
+        source_extraction_run_id=(
+            int(row.source_extraction_run_id)
+            if row.source_extraction_run_id is not None
+            else None
+        ),
+        changed_paths=changed_paths,
+        change_summary=change_summary,
     )
 
 
@@ -115,6 +233,118 @@ class PolicyRevisionService:
     def __init__(self, session: Session, actor: AuditActor | None = None):
         self.session = session
         self.actor = actor
+
+    def _resolve_source_references(
+        self,
+        *,
+        tenant_id: int,
+        policy_term_id: int,
+        source: Any,
+    ) -> tuple[int | None, int | None]:
+        """Validate and resolve declared source document / run references.
+
+        Ownership is proven only from existing tenant-scoped rows: a missing
+        or cross-tenant document/run is indistinguishable from absent. The
+        resolved document must belong to the target policy term, a declared
+        document must agree exactly with the referenced run's document, any
+        claimed content hash must match both stored hashes, and a resolved
+        run/document pair must carry complete, equal stored hashes before it
+        can become provenance. Nothing is created or relinked here; sources
+        must already exist.
+        """
+
+        document_id = source.document_id
+        extraction_run_id = source.extraction_run_id
+        if document_id is None and extraction_run_id is None:
+            return None, None
+
+        run: ExtractionRun | None = None
+        if extraction_run_id is not None:
+            run = (
+                self.session.query(ExtractionRun)
+                .filter(
+                    ExtractionRun.id == extraction_run_id,
+                    ExtractionRun.tenant_id == tenant_id,
+                )
+                .one_or_none()
+            )
+            if run is None:
+                raise ResourceNotFoundError(
+                    "source extraction run not found",
+                    field_errors=[
+                        FieldError(
+                            field="source.extraction_run_id", message="not found"
+                        )
+                    ],
+                )
+            if run.document_id is None:
+                raise ApplicationValidationError(
+                    "source extraction run has no linked document"
+                )
+            if document_id is None:
+                document_id = int(run.document_id)
+            elif int(document_id) != int(run.document_id):
+                raise ApplicationValidationError(
+                    "declared source document does not match the extraction "
+                    "run's linked document"
+                )
+
+        document = (
+            self.session.query(Document)
+            .filter(
+                Document.id == int(document_id),
+                Document.tenant_id == tenant_id,
+            )
+            .one_or_none()
+        )
+        if document is None:
+            raise ResourceNotFoundError(
+                "source document not found",
+                field_errors=[
+                    FieldError(field="source.document_id", message="not found")
+                ],
+            )
+        if (
+            document.policy_term_id is None
+            or int(document.policy_term_id) != int(policy_term_id)
+        ):
+            raise ApplicationValidationError(
+                "source document does not belong to the target policy term"
+            )
+
+        claimed_hash = (
+            str(source.source_document_sha256).lower()
+            if source.source_document_sha256 is not None
+            else None
+        )
+        stored_document_hash = str(document.sha256 or "").lower()
+        if claimed_hash is not None and claimed_hash != stored_document_hash:
+            raise ApplicationValidationError(
+                "declared source document hash does not match the stored "
+                "document"
+            )
+        if run is not None:
+            stored_run_hash = str(run.document_sha256 or "").lower()
+            if claimed_hash is not None and claimed_hash != stored_run_hash:
+                raise ApplicationValidationError(
+                    "declared source document hash does not match the "
+                    "extraction run"
+                )
+            # A resolved run/document pair must carry complete, agreeing
+            # stored hashes. An empty stored hash is missing data, not
+            # agreement, and cannot become trusted provenance.
+            if not stored_run_hash or not stored_document_hash:
+                raise ApplicationValidationError(
+                    "source extraction run and document must both record a "
+                    "non-empty document hash"
+                )
+            if stored_run_hash != stored_document_hash:
+                raise ApplicationValidationError(
+                    "extraction run hash does not match the stored document"
+                )
+        return int(document_id), (
+            int(extraction_run_id) if extraction_run_id is not None else None
+        )
 
     def create_revision(
         self,
@@ -246,6 +476,25 @@ class PolicyRevisionService:
             actor_user_id=trusted_actor_id,
             source_correlation_id=snapshot.source.correlation_id,
         )
+        # Source provenance resolves only after canonical no-op/conflict
+        # handling so existing no-op behavior stays unchanged; invalid
+        # references are still rejected before any row is inserted.
+        resolved_document_id, resolved_run_id = self._resolve_source_references(
+            tenant_id=resolved_tenant,
+            policy_term_id=policy_term_id,
+            source=snapshot.source,
+        )
+        new_content = json.loads(content_text)
+        previous_content = (
+            _content_mapping(latest.canonical_snapshot) if latest else None
+        )
+        changed_paths = _derive_changed_paths(previous_content, new_content)
+        change_summary = {
+            "initial": latest is None,
+            "changed_path_count": len(changed_paths),
+        }
+        revision.source_document_id = resolved_document_id
+        revision.source_extraction_run_id = resolved_run_id
         self.session.add(revision)
         try:
             self.session.flush()
@@ -256,7 +505,31 @@ class PolicyRevisionService:
             raise ConflictError(
                 "policy revision conflicts with an existing revision number"
             ) from exc
-        return _detail_from_row(revision)
+
+        # Every successfully created revision records exactly one bounded
+        # predecessor-change row (revision 1 stores a null predecessor), plus
+        # one source document link when a source document was resolved.
+        self.session.add(
+            PolicyRevisionChange(
+                tenant_id=resolved_tenant,
+                policy_term_id=policy_term_id,
+                from_revision_id=latest.id if latest else None,
+                to_revision_id=revision.id,
+                changed_paths=list(changed_paths),
+                change_summary_json=change_summary,
+            )
+        )
+        if resolved_document_id is not None:
+            self.session.add(
+                DocumentLink(
+                    tenant_id=resolved_tenant,
+                    document_id=resolved_document_id,
+                    policy_revision_id=revision.id,
+                    link_role="source",
+                )
+            )
+        self.session.flush()
+        return _detail_from_row(revision, self.session)
 
     def get_revision(
         self,
@@ -274,7 +547,7 @@ class PolicyRevisionService:
             )
             .one_or_none()
         )
-        return None if row is None else _detail_from_row(row)
+        return None if row is None else _detail_from_row(row, self.session)
 
     def list_revisions(
         self,
@@ -293,4 +566,4 @@ class PolicyRevisionService:
             .order_by(PolicyRevision.revision_number.asc())
             .all()
         )
-        return tuple(_detail_from_row(row) for row in rows)
+        return tuple(_detail_from_row(row, self.session) for row in rows)

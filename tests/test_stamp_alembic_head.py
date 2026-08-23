@@ -1,6 +1,17 @@
 from pathlib import Path
 
-from scripts.stamp_alembic_head_if_current import schema_matches_head, stamp_head_if_current
+from sqlalchemy import create_engine
+
+from scripts.stamp_alembic_head_if_current import (
+    ENTERPRISE_TABLES,
+    schema_matches_head,
+    stamp_head_if_current,
+)
+from tests.test_policy_revision_provenance_migration import (
+    _make_partial_compatibility_schema,
+    _migration,
+    _run_migration_step,
+)
 from core.database import init_db, get_session, Policy
 from datetime import date
 
@@ -39,7 +50,7 @@ def test_stamp_head_if_current_dry_run(tmp_path, monkeypatch):
 def test_schema_matches_head_requires_extraction_runs(tmp_path):
     from scripts.stamp_alembic_head_if_current import ALEMBIC_HEAD_REVISION, ENTERPRISE_TABLES
 
-    assert ALEMBIC_HEAD_REVISION == "o0p1q2r3s4t5"
+    assert ALEMBIC_HEAD_REVISION == "p1q2r3s4t5u6"
     assert "extraction_runs" in ENTERPRISE_TABLES
     assert "jobs" in ENTERPRISE_TABLES
     assert "job_outbox" in ENTERPRISE_TABLES
@@ -52,3 +63,44 @@ def test_schema_matches_head_requires_extraction_runs(tmp_path):
         assert schema_matches_head(engine) is True
     finally:
         engine.dispose()
+
+
+def test_enterprise_tables_include_m4_provenance_tables():
+    assert "policy_revision_changes" in ENTERPRISE_TABLES
+    assert "document_links" in ENTERPRISE_TABLES
+
+
+def test_partial_compatibility_schema_is_not_stamped(tmp_path):
+    """init_db()-style partial M4 schemas must never be stamped as head."""
+
+    db_path = tmp_path / "partial.db"
+    engine = create_engine(f"sqlite:///{db_path}")
+    try:
+        _make_partial_compatibility_schema(engine)
+        # The additive pieces alone do not reach migration parity: the
+        # source foreign keys and check constraint are missing.
+        assert schema_matches_head(engine) is False
+    finally:
+        engine.dispose()
+
+    assert stamp_head_if_current(db_path, dry_run=True) is False
+
+
+def test_repaired_partial_schema_matches_head_and_stamps(tmp_path):
+    """alembic upgrade completes a partial schema to full parity."""
+
+    db_path = tmp_path / "repaired.db"
+    engine = create_engine(f"sqlite:///{db_path}")
+    try:
+        _make_partial_compatibility_schema(engine)
+    finally:
+        engine.dispose()
+
+    repair_engine = create_engine(f"sqlite:///{db_path}")
+    try:
+        _run_migration_step(repair_engine, _migration(), "upgrade")
+        assert schema_matches_head(repair_engine) is True
+    finally:
+        repair_engine.dispose()
+
+    assert stamp_head_if_current(db_path, dry_run=True) is True

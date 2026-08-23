@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
+from types import MappingProxyType
 from typing import Any, Mapping
 
 
@@ -27,3 +28,11 @@ class PolicyRevisionDetail:
     source_occurred_at: str | None
     actor_user_id: int | None
     source_correlation_id: str | None
+    # M4 provenance (None for revisions created before this milestone or for
+    # sources without durable document/run identifiers).
+    source_document_id: int | None = None
+    source_extraction_run_id: int | None = None
+    changed_paths: tuple[str, ...] = ()
+    change_summary: Mapping[str, Any] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
