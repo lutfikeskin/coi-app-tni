@@ -305,6 +305,33 @@ def test_kimpho_shaped_noop_reextraction_links_run_without_history_or_provenance
         event_name="extraction_noop_matched", correlation_id=run.correlation_id
     ).count() == 1
 
+    from core.application.policy_revision_backfill import (
+        BACKFILL_CHANGE_KIND,
+        BACKFILL_SOURCE_SYSTEM,
+    )
+    from core.application.policy_revisions import PolicyRevisionService
+    from core.canonical_policy import SOURCE_KIND_IMPORT, SourceProvenance, snapshot_from_policy_projection
+
+    mock_db_session.refresh(policy)
+    PolicyRevisionService(mock_db_session).create_revision(
+        tenant_id=int(policy.policy_term.tenant_id),
+        policy_term_id=int(policy.policy_term_id),
+        snapshot=snapshot_from_policy_projection(
+            policy,
+            int(policy.policy_term.tenant_id),
+            SourceProvenance(
+                source_kind=SOURCE_KIND_IMPORT,
+                source_system=BACKFILL_SOURCE_SYSTEM,
+            ),
+            vehicles=tuple(policy.vehicles),
+            drivers=tuple(policy.drivers),
+            coverages=tuple(policy.coverages),
+            additional_interests=tuple(policy.additional_interests),
+        ),
+        change_kind=BACKFILL_CHANGE_KIND,
+    )
+    mock_db_session.commit()
+
     edited = _kimpho_shaped_payload(premium="$2,900")
     edited["_source_document_sha256"] = source_hash
     edited["_extraction_run_id"] = run.id

@@ -12,8 +12,19 @@ from core.application.artifact_storage import InMemoryArtifactStore
 from core.application.extraction_jobs import ExtractionJobExecutor, ExtractionJobService
 from core.application.job_operations import JobOperationsService
 from core.application.malware_scan import AllowAllMalwareScanner
+from core.application.policy_lifecycle import PolicyLifecycleService
+from core.application.policy_revision_backfill import (
+    BACKFILL_CHANGE_KIND,
+    BACKFILL_SOURCE_SYSTEM,
+)
+from core.application.policy_revisions import PolicyRevisionService
 from core.application.web_sessions import WebSessionService
 from core.audit import AuditActor
+from core.canonical_policy import (
+    SOURCE_KIND_IMPORT,
+    SourceProvenance,
+    snapshot_from_policy_projection,
+)
 from core.database import (
     AppUser,
     Customer,
@@ -397,7 +408,7 @@ def test_upload_and_job_status_with_inline_executor(monkeypatch, tmp_path):
                  user_policy_type=None, correlation_id=None):
         run = ExtractionRun(
             correlation_id=correlation_id or "extract-test",
-            document_sha256="b" * 64,
+            document_sha256=hashlib.sha256(file_bytes).hexdigest(),
             status="succeeded",
             started_at=datetime.now(timezone.utc).replace(tzinfo=None),
             completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
@@ -1887,16 +1898,35 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
         legacy_customer = Customer(full_name="Ada Lovelace LLC", party_id=legacy_party.id)
         uow.session.add(legacy_customer)
         uow.session.flush()
-        uow.session.add(
-            Policy(
-                policy_number="MATCH-EXACT-1",
-                insured_name="Ada Lovelace",
-                carrier_name="Example Mutual",
-                effective_date=datetime(2026, 1, 1).date(),
-                expiration_date=datetime(2027, 1, 1).date(),
-                status="active",
-                customer_id=legacy_customer.id,
-            )
+        policy = Policy(
+            policy_number="MATCH-EXACT-1",
+            insured_name="Ada Lovelace",
+            carrier_name="Example Mutual",
+            effective_date=datetime(2026, 1, 1).date(),
+            expiration_date=datetime(2027, 1, 1).date(),
+            status="active",
+            customer_id=legacy_customer.id,
+        )
+        uow.session.add(policy)
+        uow.session.flush()
+        PolicyLifecycleService(uow.session).ensure_master_and_term(policy)
+        uow.session.flush()
+        PolicyRevisionService(uow.session).create_revision(
+            tenant_id=int(policy.policy_term.tenant_id),
+            policy_term_id=int(policy.policy_term_id),
+            snapshot=snapshot_from_policy_projection(
+                policy,
+                int(policy.policy_term.tenant_id),
+                SourceProvenance(
+                    source_kind=SOURCE_KIND_IMPORT,
+                    source_system=BACKFILL_SOURCE_SYSTEM,
+                ),
+                vehicles=tuple(policy.vehicles),
+                drivers=tuple(policy.drivers),
+                coverages=tuple(policy.coverages),
+                additional_interests=tuple(policy.additional_interests),
+            ),
+            change_kind=BACKFILL_CHANGE_KIND,
         )
         uow.commit()
 

@@ -177,17 +177,15 @@ def test_policy_review_preview_detects_existing_policy(mock_db_session):
 
 
 def test_policy_review_save_reviewed_copies_payload_and_sets_duplicate_action(mock_db_session):
-    existing = Policy(
-        policy_number="REV-SAVE",
-        carrier_name="Review Carrier",
-        insured_name="Review Logistics LLC",
-        premium="$100",
+    review = PolicyReviewService(mock_db_session)
+    created = review.save_reviewed(
+        _review_extraction(policy_number="REV-SAVE", premium="$100")
     )
-    mock_db_session.add(existing)
-    mock_db_session.commit()
+    assert created.success is True
+    existing = mock_db_session.query(Policy).filter_by(policy_number="REV-SAVE").one()
     payload = _review_extraction(policy_number="REV-SAVE", premium="$250")
 
-    result = PolicyReviewService(mock_db_session).save_reviewed(
+    result = review.save_reviewed(
         payload,
         has_existing_policy=True,
     )
@@ -201,14 +199,24 @@ def test_policy_review_save_reviewed_copies_payload_and_sets_duplicate_action(mo
 
 
 def test_reviewed_coi_summary_saves_as_single_policy_update(mock_db_session):
-    existing = Policy(
-        policy_number="OWENS-1",
-        carrier_name="Old Carrier",
-        insured_name="Owens Logistics",
-        premium="$100",
+    review = PolicyReviewService(mock_db_session)
+    created = review.save_reviewed(
+        {
+            "classification": {"policy_type": "commercial_auto", "document_type": "memorandum"},
+            "policy": {
+                "policy_number": "OWENS-1",
+                "carrier_name": "Old Carrier",
+                "insured_name": "Owens Logistics",
+                "premium": "$100",
+            },
+            "vehicles": [],
+            "drivers": [],
+            "coverages": [],
+            "additional_interests": [],
+        }
     )
-    mock_db_session.add(existing)
-    mock_db_session.commit()
+    assert created.success is True
+    existing = mock_db_session.query(Policy).filter_by(policy_number="OWENS-1").one()
     payload = {
         "classification": {"policy_type": "commercial_auto", "document_type": "memorandum"},
         "document_type": "memorandum",

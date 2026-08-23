@@ -50,6 +50,7 @@ from core.application.identity_service import IdentityService, ReviewIdentityDec
 from core.application.policy_lifecycle import PolicyLifecycleService
 from core.application.policy_transactions import PolicyTransactionService
 from core.customer_resolver import CustomerResolver
+from core.logger import logger
 from core.database import (
     AdditionalInterest,
     Account,
@@ -92,6 +93,7 @@ class PolicyPersistenceService:
         self._lifecycle_svc: PolicyLifecycleService | None = None
         self._provenance_svc: DocumentProvenanceService | None = None
         self._transaction_svc: PolicyTransactionService | None = None
+        self._last_persisted_document: Document | None = None
 
     @property
     def _identity(self) -> IdentityService:
@@ -280,12 +282,14 @@ class PolicyPersistenceService:
         extraction_result: dict,
         *,
         source_channel: str = "extraction",
-    ) -> None:
-        self._provenance.persist_extraction_document(
+    ) -> Document | None:
+        document = self._provenance.persist_extraction_document(
             policy,
             extraction_result,
             source_channel=source_channel,
         )
+        self._last_persisted_document = document
+        return document
 
     @staticmethod
     def _is_application_payload(extraction_result: dict) -> bool:
@@ -393,16 +397,6 @@ class PolicyPersistenceService:
 
         if existing:
             if duplicate_action == "create_new":
-                self._record_policy_event(
-                    "policy_save_skipped_duplicate",
-                    status="skipped",
-                    policy=existing,
-                    commit=False,
-                    metadata={
-                        "reason": "create_new_conflict",
-                        "duplicate_action": duplicate_action,
-                    },
-                )
                 return (
                     False,
                     "Cannot create a new policy with the same policy number. Edit the policy number or update the existing policy.",
@@ -506,12 +500,30 @@ class PolicyPersistenceService:
         except Exception as exc:
             if commit:
                 self.session.rollback()
-                self._record_policy_event(
-                    "policy_save_failed",
-                    status="failure",
-                    metadata={"source": "extraction", "error_class": type(exc).__name__},
-                )
+            logger.warning(
+                "Extraction policy save failed ({})",
+                type(exc).__name__,
+            )
             raise
+
+    def _persist_reviewed_extraction(
+        self,
+        extraction_result,
+        *,
+        review_identity: ReviewIdentityDecision | None = None,
+    ) -> tuple[bool, str, Policy | None, Document | None]:
+        """Reviewed dual-write seam: persist projection and return the exact document."""
+        self._last_persisted_document = None
+        success, message = self._save_policy_from_extraction_impl(
+            extraction_result,
+            review_identity=review_identity,
+        )
+        policy = None
+        if success:
+            policy_number = (extraction_result.get("policy") or {}).get("policy_number")
+            if policy_number:
+                policy = self._queries.get_policy_by_number(policy_number)
+        return success, message, policy, self._last_persisted_document
 
     def _save_policy_from_extraction_impl(
         self,

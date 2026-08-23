@@ -10,14 +10,24 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from core.audit import AuditActor
+from core.application.canonical_policy_writer import (
+    CanonicalPolicyWriter,
+    CanonicalProjectionResult,
+    UnsuccessfulProjectionError,
+)
+from core.application.errors import ConflictError
 from core.application.dto.extraction_review import ReviewCollectionOverrides, ReviewDispositionResult
 from core.application.coi_summary_save import flatten_reviewed_coi_summary
 from core.application.identity_service import ReviewIdentityDecision
+from core.application.policy_factory import create_policy_instance, normalize_policy_data
+from core.application.policy_lifecycle import PolicyLifecycleService
 from core.application.policy_normalization import ACCOUNT_TYPE_BY_POLICY, EXISTING_POLICY_STATUSES
 from core.application.policy_persistence import PolicyPersistenceService
 from core.application.policy_query import PolicyQueryService
 from core.application.extraction_runs import ExtractionRunService
-from core.database import Document
+from core.canonical_policy import SOURCE_KIND_DOCUMENT, draft_from_normalized_payload
+from core.database import Document, PolicyTerm
+from core.logger import logger
 
 
 @dataclass(frozen=True)
@@ -248,16 +258,217 @@ class PolicyReviewService:
                 duplicate_action=action,
                 updated_existing=False,
             )
-        success, message = self.persistence.save_policy_from_extraction(
+        if action == "create_new" and has_existing_policy:
+            try:
+                success, message = self.persistence.save_policy_from_extraction(
+                    payload,
+                    commit=False,
+                    review_identity=decision,
+                )
+            except Exception as exc:
+                if commit:
+                    self.session.rollback()
+                logger.warning(
+                    "Reviewed policy save failed ({})",
+                    type(exc).__name__,
+                )
+                raise
+            if not success:
+                if commit:
+                    self.session.rollback()
+                    return PolicyReviewSaveResult(
+                        success=False,
+                        message=message or "",
+                        duplicate_action=action,
+                        updated_existing=False,
+                    )
+                raise UnsuccessfulProjectionError(message or "")
+            if commit:
+                self.session.commit()
+            return PolicyReviewSaveResult(
+                success=True,
+                message=message or "",
+                duplicate_action=action,
+                updated_existing=False,
+            )
+        if payload.get("policy_data_source") == "endorsement_summary":
+            success, message = self.persistence.save_policy_from_extraction(
+                payload,
+                commit=commit,
+                review_identity=decision,
+            )
+            return PolicyReviewSaveResult(
+                success=bool(success),
+                message=message or "",
+                duplicate_action=action,
+                updated_existing=False,
+            )
+        return self._save_reviewed_through_writer(
             payload,
-            commit=commit,
+            action=action,
+            has_existing_policy=bool(has_existing_policy),
+            preview=preview,
             review_identity=decision,
+            commit=commit,
         )
-        return PolicyReviewSaveResult(
-            success=bool(success),
+
+    def _save_reviewed_through_writer(
+        self,
+        payload: dict[str, Any],
+        *,
+        action: str,
+        has_existing_policy: bool,
+        preview: PolicyReviewPreview,
+        review_identity: ReviewIdentityDecision | None,
+        commit: bool,
+    ) -> PolicyReviewSaveResult:
+        try:
+            if has_existing_policy:
+                result = self._write_reviewed_update(
+                    payload,
+                    preview=preview,
+                    review_identity=review_identity,
+                )
+            else:
+                result = self._write_reviewed_create(
+                    payload,
+                    review_identity=review_identity,
+                )
+            if not result.success:
+                raise UnsuccessfulProjectionError(result.message or "")
+            if commit:
+                self.session.commit()
+            return PolicyReviewSaveResult(
+                success=True,
+                message=result.message or "",
+                duplicate_action=action,
+                updated_existing=bool(
+                    has_existing_policy and action == "update_existing"
+                ),
+            )
+        except UnsuccessfulProjectionError as exc:
+            if commit:
+                self.session.rollback()
+                return PolicyReviewSaveResult(
+                    success=False,
+                    message=str(exc) or "",
+                    duplicate_action=action,
+                    updated_existing=False,
+                )
+            raise
+        except Exception as exc:
+            if commit:
+                self.session.rollback()
+            logger.warning(
+                "Reviewed policy save failed ({})",
+                type(exc).__name__,
+            )
+            raise
+
+    def _write_reviewed_create(
+        self,
+        payload: dict[str, Any],
+        *,
+        review_identity: ReviewIdentityDecision | None,
+    ) -> CanonicalProjectionResult:
+        transient = create_policy_instance(payload)
+        PolicyLifecycleService(self.session).ensure_master_and_term(transient)
+        self.session.flush()
+        if transient.policy_term_id is None:
+            raise ValueError("Reviewed create could not establish a policy term.")
+        term = self.session.get(PolicyTerm, transient.policy_term_id)
+        if term is None:
+            raise ValueError("Reviewed create could not load the established policy term.")
+        draft = self._draft_from_reviewed_payload(payload, tenant_id=int(term.tenant_id))
+        return CanonicalPolicyWriter(self.session, actor=self.actor).write(
+            draft,
+            lambda: self._persist_reviewed_projection(
+                payload, review_identity=review_identity
+            ),
+            policy_term_id=int(term.id),
+        )
+
+    def _write_reviewed_update(
+        self,
+        payload: dict[str, Any],
+        *,
+        preview: PolicyReviewPreview,
+        review_identity: ReviewIdentityDecision | None,
+    ) -> CanonicalProjectionResult:
+        policy_id = preview.duplicate_info.get("existing_policy_id")
+        existing = self.queries.get_policy_by_id(policy_id) if policy_id else None
+        if existing is None or existing.policy_term_id is None:
+            raise ConflictError(
+                "latest policy revision is required before updating the projection"
+            )
+        term = self.session.get(PolicyTerm, existing.policy_term_id)
+        if term is None:
+            raise ConflictError(
+                "latest policy revision is required before updating the projection"
+            )
+        draft = self._draft_from_reviewed_payload(payload, tenant_id=int(term.tenant_id))
+        return CanonicalPolicyWriter(self.session, actor=self.actor).write(
+            draft,
+            lambda: self._persist_reviewed_projection(
+                payload, review_identity=review_identity
+            ),
+            policy_term_id=int(term.id),
+            existing_policy=existing,
+        )
+
+    def _persist_reviewed_projection(
+        self,
+        payload: dict[str, Any],
+        *,
+        review_identity: ReviewIdentityDecision | None,
+    ) -> CanonicalProjectionResult:
+        success, message, policy, document = self.persistence._persist_reviewed_extraction(
+            payload,
+            review_identity=review_identity,
+        )
+        if not success:
+            return CanonicalProjectionResult(success=False, message=message or "")
+        return CanonicalProjectionResult(
+            success=True,
             message=message or "",
-            duplicate_action=action,
-            updated_existing=bool(has_existing_policy and success and action == "update_existing"),
+            policy=policy,
+            document=document,
+        )
+
+    def _draft_from_reviewed_payload(
+        self,
+        payload: dict[str, Any],
+        *,
+        tenant_id: int,
+    ):
+        normalized = normalize_policy_data(copy.deepcopy(payload))
+        run_id = payload.get("_extraction_run_id")
+        if not isinstance(run_id, int) or isinstance(run_id, bool) or run_id < 1:
+            run_id = None
+        digest = payload.get("_source_document_sha256")
+        if not isinstance(digest, str) or not digest.strip():
+            digest = None
+        return draft_from_normalized_payload(
+            {
+                "tenant_id": tenant_id,
+                "source": {
+                    "source_kind": SOURCE_KIND_DOCUMENT,
+                    "source_system": "extraction",
+                    "actor_user_id": (
+                        self.actor.user_id if self.actor is not None else None
+                    ),
+                    "extraction_run_id": run_id,
+                    "source_document_sha256": digest,
+                    "document_type": (payload.get("classification") or {}).get(
+                        "document_type"
+                    ),
+                },
+                "policy": normalized["policy"],
+                "vehicles": normalized["vehicles"],
+                "drivers": normalized["drivers"],
+                "coverages": normalized["coverages"],
+                "additional_interests": normalized["additional_interests"],
+            }
         )
 
     def record_noop_match(
