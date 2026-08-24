@@ -1,4 +1,4 @@
-"""Shared policy search selectbox (Database + Create COI)."""
+"""Shared policy search UI (Database + Create COI / document pickers)."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ _POLICY_SEARCH_HELP = (
     "or Additional Interest name/type. Leave empty to show the "
     f"{POLICY_SEARCH_PAGE_LIMIT} most recently modified policies."
 )
+_POLICY_PICK_LABEL = "Matching policies"
 
 
 def _policy_suggestion_label(policy) -> str:
@@ -39,7 +40,7 @@ def _policy_number_counts(policies: list[Any]) -> Counter[str]:
 
 
 def policy_option_value(policy, number_counts: Counter[str]) -> str:
-    """Use policy numbers as option values so typed numbers match existing options."""
+    """Stable select option value; disambiguate duplicate policy numbers by id."""
     number = (policy.policy_number or "").strip()
     if number and number_counts.get(number, 0) == 1:
         return number
@@ -63,25 +64,6 @@ def _build_policy_option_maps(
     return options, policies_by_option, policies_by_id
 
 
-def _load_policy_select_options(
-    service: PolicyQueryPort,
-    *,
-    focus_policy_id: int | None = None,
-) -> tuple[list[str], dict[str, Any], dict[int, Any]]:
-    policies = list(
-        service.search_policies(None, limit=POLICY_SEARCH_PAGE_LIMIT, eager=False)
-    )
-    if focus_policy_id is not None:
-        focus = service.get_policy_by_id(focus_policy_id)
-        if focus is not None and not any(policy.id == focus.id for policy in policies):
-            policies = [focus] + [
-                policy for policy in policies if policy.id != focus.id
-            ][: POLICY_SEARCH_PAGE_LIMIT - 1]
-    if not policies:
-        return [], {}, {}
-    return _build_policy_option_maps(policies)
-
-
 def _parse_disambiguated_policy_id(option: str) -> int | None:
     marker = " · id "
     if marker not in option:
@@ -98,19 +80,32 @@ def resolve_policy_search_selection(
     selected: object | None,
     policies_by_option: dict[str, Any],
     policies_by_id: dict[int, Any],
+    *,
+    term: str | None = None,
 ) -> PolicySearchSelection:
+    """Map a picker selection to term + optional policy id.
+
+    ``term`` is the text-box query (drives Database table / server search).
+    When a match is picked, ``policy_id`` is set; the search term is preserved.
+    """
+    cleaned_term = term.strip() if isinstance(term, str) and term.strip() else None
+
     if selected is None:
-        return PolicySearchSelection()
+        return PolicySearchSelection(term=cleaned_term, policy_id=None)
 
     policy = policies_by_option.get(selected)
     if policy is None and isinstance(selected, str):
         disambiguated_id = _parse_disambiguated_policy_id(selected)
         if disambiguated_id is not None:
             policy = policies_by_id.get(disambiguated_id)
+            if policy is None:
+                policy = service.get_policy_by_id(disambiguated_id)
     if policy is not None:
-        term = (policy.policy_number or policy.insured_name or "").strip() or None
-        return PolicySearchSelection(term=term, policy_id=policy.id)
+        return PolicySearchSelection(term=cleaned_term, policy_id=policy.id)
 
+    # Unknown picker value: treat as free text only if no explicit term was provided.
+    if cleaned_term is not None:
+        return PolicySearchSelection(term=cleaned_term, policy_id=None)
     cleaned = str(selected).strip()
     return PolicySearchSelection(term=cleaned or None, policy_id=None)
 
@@ -132,6 +127,18 @@ def option_value_for_policy_id(
     return policy_option_value(policy, number_counts)
 
 
+def _query_key(key: str) -> str:
+    return f"{key}_query"
+
+
+def _pick_key(key: str) -> str:
+    return f"{key}_pick"
+
+
+def _last_query_key(key: str) -> str:
+    return f"{key}_last_query"
+
+
 def init_policy_search_widget_state(
     *,
     key: str,
@@ -140,23 +147,41 @@ def init_policy_search_widget_state(
     default_policy_id: int | None,
     focus_policy_id: int | None = None,
 ) -> None:
-    """Seed the combobox once so users can select, edit, and paste the default value."""
-    if key in session_state or default_policy_id is None:
+    """Seed the search text box once with the default policy number."""
+    query_key = _query_key(key)
+    if query_key in session_state or default_policy_id is None:
         return
-    option_values, policies_by_option, policies_by_id = _load_policy_select_options(
-        service,
-        focus_policy_id=focus_policy_id or default_policy_id,
-    )
-    if not option_values:
+    policy = service.get_policy_by_id(default_policy_id)
+    if policy is None and focus_policy_id is not None:
+        policy = service.get_policy_by_id(focus_policy_id)
+    if policy is None:
         return
-    default_query = option_value_for_policy_id(
-        service,
-        policies_by_option,
-        policies_by_id,
-        default_policy_id,
+    number = (policy.policy_number or "").strip()
+    if number:
+        session_state[query_key] = number
+    else:
+        session_state[query_key] = f"id:{policy.id}"
+
+
+def _load_search_matches(
+    service: PolicyQueryPort,
+    term: str | None,
+    *,
+    focus_policy_id: int | None = None,
+) -> list[Any]:
+    policies = list(
+        service.search_policies(term, limit=POLICY_SEARCH_PAGE_LIMIT, eager=False)
     )
-    if default_query:
-        session_state[key] = default_query
+    if focus_policy_id is None:
+        return policies
+    focus = service.get_policy_by_id(focus_policy_id)
+    if focus is None:
+        return policies
+    if any(policy.id == focus.id for policy in policies):
+        return policies
+    return [focus] + [policy for policy in policies if policy.id != focus.id][
+        : POLICY_SEARCH_PAGE_LIMIT - 1
+    ]
 
 
 def render_policy_search_selectbox(
@@ -165,40 +190,68 @@ def render_policy_search_selectbox(
     key: str,
     focus_policy_id: int | None = None,
 ) -> PolicySearchSelection:
-    """Native Streamlit selectbox with type-to-filter dropdown and free-text search."""
-    option_values, policies_by_option, policies_by_id = _load_policy_select_options(
+    """Text search against the full DB, then pick from matching policies.
+
+    Typing updates server-side results (policy #, insured, VIN, Additional Interest).
+    The match selectbox lists those results — not a static recent-only dropdown.
+    """
+    query_key = _query_key(key)
+    pick_key = _pick_key(key)
+    last_query_key = _last_query_key(key)
+
+    term_raw = st.text_input(
+        _POLICY_SEARCH_LABEL,
+        placeholder=_POLICY_SEARCH_PLACEHOLDER,
+        key=query_key,
+        help=_POLICY_SEARCH_HELP,
+    )
+    term = term_raw.strip() or None
+
+    # Reset the picker when the query changes so a stale id is not kept.
+    if st.session_state.get(last_query_key) != term_raw:
+        st.session_state[last_query_key] = term_raw
+        st.session_state.pop(pick_key, None)
+
+    policies = _load_search_matches(
         service,
+        term,
         focus_policy_id=focus_policy_id,
     )
+    if not policies:
+        if term:
+            st.caption("No matching policies.")
+        else:
+            st.caption("No policies in the database yet.")
+        return PolicySearchSelection(term=term, policy_id=None)
 
-    if not option_values:
-        st.selectbox(
-            _POLICY_SEARCH_LABEL,
-            options=[],
-            index=None,
-            placeholder="No policies in the database yet",
-            disabled=True,
-            key=key,
-            help=_POLICY_SEARCH_HELP,
-        )
-        return PolicySearchSelection()
+    option_values, policies_by_option, policies_by_id = _build_policy_option_maps(
+        policies
+    )
 
+    def _format(option: str) -> str:
+        policy = policies_by_option.get(option)
+        if policy is None:
+            return str(option)
+        return _policy_suggestion_label(policy)
+
+    # Single match: default the picker so COI can resolve without an extra click.
+    default_index = 0 if len(option_values) == 1 else None
     selected = st.selectbox(
-        _POLICY_SEARCH_LABEL,
+        _POLICY_PICK_LABEL,
         options=option_values,
-        index=None,
-        format_func=lambda option: _policy_suggestion_label(policies_by_option[option]),
-        placeholder=_POLICY_SEARCH_PLACEHOLDER,
-        accept_new_options=True,
-        filter_mode="contains",
-        key=key,
-        help=_POLICY_SEARCH_HELP,
+        index=default_index,
+        format_func=_format,
+        placeholder="Select a policy…",
+        key=pick_key,
+        help="Results from the search above (up to "
+        f"{POLICY_SEARCH_PAGE_LIMIT}). Pick one for COI / document flows.",
     )
     return resolve_policy_search_selection(
         service,
         selected,
         policies_by_option,
         policies_by_id,
+        term=term,
     )
 
 
