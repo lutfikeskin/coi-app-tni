@@ -1963,6 +1963,82 @@ def test_authorized_m07_main_sets_live_execution_before_gate_invocation(
     assert captured["current_report"]["live_execution"] is True
 
 
+@pytest.mark.parametrize(
+    "mutated_key,mutated_value",
+    [
+        ("version", "mutated-contract-version"),
+        ("routing_model", "mutated-routing-model"),
+        ("extraction_model", "mutated-extraction-model"),
+        ("thinking_budget", 1),
+        ("config_fingerprint", "mutated-config-fingerprint"),
+    ],
+)
+def test_authorized_m07_main_blocks_semantic_contract_change_before_live_flag(
+    tmp_path, monkeypatch, mutated_key, mutated_value
+):
+    baseline = _configure_authorized_m07_main(monkeypatch, tmp_path)
+    reports: list[dict] = []
+    monkeypatch.setattr(
+        evaluation_script,
+        "_persist_report",
+        lambda report, _output_dir: reports.append(report) or {},
+    )
+    mutated_contract = dict(baseline["contract"])
+    mutated_contract[mutated_key] = mutated_value
+    monkeypatch.setattr(
+        evaluation_script,
+        "_contract_identity",
+        lambda: mutated_contract,
+    )
+    monkeypatch.setattr(
+        evaluation_script,
+        "_run_m07_gate",
+        lambda **_kwargs: pytest.fail("provider gate must not run"),
+    )
+
+    exit_code = evaluation_script.main()
+
+    assert exit_code == 1
+    report = reports[-1]
+    assert report["live_execution"] is False
+    gate = report["m07_live_gate"]
+    assert "semantic_contract_changed" in gate["decision"]["reasons"]
+    assert gate["baseline"]["semantic_contract_changed"] is True
+    assert gate["samples"] == []
+    assert gate["provider_cost"]["aggregate_spent_usd"] == 0.0
+
+
+@pytest.mark.parametrize("bad_p95", [None, "100", True])
+def test_authorized_m07_main_blocks_invalid_baseline_latency_before_live_flag(
+    tmp_path, monkeypatch, bad_p95
+):
+    baseline = _configure_authorized_m07_main(monkeypatch, tmp_path)
+    reports: list[dict] = []
+    monkeypatch.setattr(
+        evaluation_script,
+        "_persist_report",
+        lambda report, _output_dir: reports.append(report) or {},
+    )
+    baseline["metrics"]["p95_duration_ms"] = bad_p95
+    baseline_path = tmp_path / "baseline.json"
+    baseline_path.write_text(json.dumps(baseline), encoding="utf-8")
+    monkeypatch.setattr(
+        evaluation_script,
+        "_run_m07_gate",
+        lambda **_kwargs: pytest.fail("provider gate must not run"),
+    )
+
+    exit_code = evaluation_script.main()
+
+    assert exit_code == 1
+    report = reports[-1]
+    assert report["live_execution"] is False
+    gate = report["m07_live_gate"]
+    assert "latency_baseline_unavailable" in gate["decision"]["reasons"]
+    assert gate["samples"] == []
+    assert gate["provider_cost"]["aggregate_spent_usd"] == 0.0
+
+
 def test_m07_diagnostic_mode_passes_when_safe_aggregates_present():
     baseline = _gate_report(_gate_metrics(p95_duration_ms=100))
     current = _gate_report(_gate_metrics(p95_duration_ms=100))

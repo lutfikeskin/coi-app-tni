@@ -1383,6 +1383,15 @@ def main() -> int:
                 or baseline_metrics.get("case_count") != available_count
             ):
                 reasons.append("baseline_cohort_incomplete")
+            if _semantic_contract_changed(
+                baseline.get("contract") or {}, report["contract"]
+            ):
+                reasons.append("semantic_contract_changed")
+            baseline_p95 = baseline_metrics.get("p95_duration_ms")
+            if not isinstance(baseline_p95, (int, float)) or isinstance(
+                baseline_p95, bool
+            ):
+                reasons.append("latency_baseline_unavailable")
 
         def blocked_gate() -> dict[str, Any]:
             baseline_contract = (baseline or {}).get("contract") or {}
