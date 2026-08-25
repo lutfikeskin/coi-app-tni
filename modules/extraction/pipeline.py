@@ -50,6 +50,17 @@ from .extraction_evidence import build_field_evidence
 from .pdf_ops import PdfProcessor
 
 
+def _elapsed_ms(started_at: float) -> int:
+    """Nonnegative integer milliseconds measured with the existing monotonic clock."""
+    return max(0, round((time.perf_counter() - started_at) * 1000))
+
+
+def _gemini_context_status(uploaded_file, active_cache) -> str:
+    if not active_cache:
+        return "unavailable"
+    return "created" if uploaded_file else "reused"
+
+
 class GeminiExtractionPipeline:
     def __init__(self, api_key: str, session):
         self.client = genai.Client(api_key=api_key)
@@ -112,10 +123,14 @@ class GeminiExtractionPipeline:
         started_at = time.perf_counter()
 
         cache_system = ExtractionCache()
+        lookup_started = time.perf_counter()
         cached_result = cache_system.get(ctx.file_hash, cache_scope)
         self._record_run_step(
-            ctx, "cache_lookup", "hit" if cached_result and not force_refresh else "miss",
+            ctx,
+            "cache_lookup",
+            "hit" if cached_result and not force_refresh else "miss",
             metadata={"source": cache_scope},
+            duration_ms=_elapsed_ms(lookup_started),
         )
         if cached_result and not force_refresh:
             outcome = cache_hit_outcome(
@@ -131,11 +146,16 @@ class GeminiExtractionPipeline:
         extraction_goal = None
         raw_data = None
         try:
+            context_started = time.perf_counter()
             uploaded_file, active_cache = self._prepare_gemini_context(
                 file_bytes, processor, ctx, cache_system, status_callback
             )
-            self._record_run_step(ctx, "gemini_context", "success")
-
+            self._record_run_step(
+                ctx,
+                "gemini_context",
+                _gemini_context_status(uploaded_file, active_cache),
+                duration_ms=_elapsed_ms(context_started),
+            )
             if routing_needs_llm_classifier(
                 user_policy_type,
                 infer_document_type_hint(processor),
@@ -144,6 +164,7 @@ class GeminiExtractionPipeline:
                 if status_callback:
                     status_callback(" Classifying Policy Type...")
 
+            routing_started = time.perf_counter()
             decision = resolve_routing(
                 processor=processor,
                 user_policy_type=user_policy_type,
@@ -160,9 +181,12 @@ class GeminiExtractionPipeline:
                 ctx,
                 "routing",
                 "success",
-                metadata={"routing_source": decision.skip_reason, "goal": extraction_goal},
+                metadata={
+                    "routing_source": decision.skip_reason,
+                    "goal": extraction_goal
+                },
+                duration_ms=_elapsed_ms(routing_started),
             )
-
             if not decision.extractable:
                 outcome = non_extractable_outcome(
                     self.session,
@@ -198,6 +222,7 @@ class GeminiExtractionPipeline:
             )
             ctx.carrier_hints = carrier_ctx.carrier_hint_block
 
+            invocation_started = time.perf_counter()
             response = invoke_extraction(
                 extraction_goal,
                 transport=self._transport,
@@ -211,17 +236,34 @@ class GeminiExtractionPipeline:
                 correlation_id=ctx.correlation_id,
                 profile=profile,
             )
-            self._record_run_step(ctx, "invocation", "success", metadata={"model": EXTRACTION_MODEL})
+            self._record_run_step(
+                ctx,
+                "invocation",
+                "success",
+                metadata={"model": EXTRACTION_MODEL},
+                duration_ms=_elapsed_ms(invocation_started),
+            )
             self._record_llm_usage(ctx, response)
 
+            parse_started = time.perf_counter()
             raw_data = parse_json_response(response.text, ctx)
+            parse_duration_ms = _elapsed_ms(parse_started)
             if not raw_data:
                 outcome = parse_error_outcome(self.session, ctx, started_at)
-                self._record_run_step(ctx, "response_parse", "failed", metadata={"error_class": "parse_error"})
+                self._record_run_step(
+                    ctx,
+                    "response_parse",
+                    "failed",
+                    metadata={"error_class": "parse_error"},
+                    duration_ms=parse_duration_ms,
+                )
                 self._fail_run(ctx, "parse_error", outcome.usage)
                 return outcome.data, outcome.usage, outcome.error
-            self._record_run_step(ctx, "response_parse", "success")
+            self._record_run_step(
+                ctx, "response_parse", "success", duration_ms=parse_duration_ms
+            )
 
+            post_started = time.perf_counter()
             post_error = apply_parsed_extraction(
                 raw_data,
                 ctx,
@@ -230,10 +272,21 @@ class GeminiExtractionPipeline:
             )
             if post_error:
                 outcome = unknown_policy_outcome(self.session, ctx, started_at)
-                self._record_run_step(ctx, "postprocess", "failed", metadata={"error_class": "unknown_policy_type"})
+                self._record_run_step(
+                    ctx,
+                    "postprocess",
+                    "failed",
+                    metadata={"error_class": "unknown_policy_type"},
+                    duration_ms=_elapsed_ms(post_started),
+                )
                 self._fail_run(ctx, "unknown_policy_type", outcome.usage)
                 return outcome.data, outcome.usage, outcome.error
-            self._record_run_step(ctx, "postprocess", "success")
+            self._record_run_step(
+                ctx,
+                "postprocess",
+                "success",
+                duration_ms=_elapsed_ms(post_started),
+            )
 
             ctx.variant_status = self._track_variant(processor, ctx)
 
@@ -244,10 +297,18 @@ class GeminiExtractionPipeline:
 
         finally:
             if uploaded_file:
+                cleanup_started = time.perf_counter()
                 try:
                     self.client.files.delete(name=uploaded_file.name)
+                    cleanup_status = "success"
                 except Exception:
-                    pass
+                    cleanup_status = "failed"
+                self._record_run_step(
+                    ctx,
+                    "gemini_file_cleanup",
+                    cleanup_status,
+                    duration_ms=_elapsed_ms(cleanup_started),
+                )
 
         if extraction_goal == "endorsement_summary":
             final_result = {
@@ -257,8 +318,14 @@ class GeminiExtractionPipeline:
                 "variant_status": ctx.variant_status,
             }
         else:
+            assembly_started = time.perf_counter()
             final_result = assemble_extraction_result(ctx, processor)
-            self._record_run_step(ctx, "assembly", "success")
+            self._record_run_step(
+                ctx,
+                "assembly",
+                "success",
+                duration_ms=_elapsed_ms(assembly_started),
+            )
             if extraction_goal == "full_policy":
                 final_policy_type = (
                     (final_result.get("classification") or {}).get("policy_type")
@@ -286,12 +353,24 @@ class GeminiExtractionPipeline:
             )
             final_result["variant_status"] = ctx.variant_status
 
+        save_started = time.perf_counter()
         try:
             cache_system.save(ctx.file_hash, final_result, cache_scope)
-            self._record_run_step(ctx, "local_cache_save", "success")
+            self._record_run_step(
+                ctx,
+                "local_cache_save",
+                "success",
+                duration_ms=_elapsed_ms(save_started),
+            )
         except Exception as e:
             logger.error(f"Failed to save cache: {e}")
-            self._record_run_step(ctx, "local_cache_save", "failed", metadata={"error_class": type(e).__name__})
+            self._record_run_step(
+                ctx,
+                "local_cache_save",
+                "failed",
+                metadata={"error_class": type(e).__name__},
+                duration_ms=_elapsed_ms(save_started),
+            )
 
         outcome = success_outcome(self.session, ctx, started_at, final_result)
         self._finish_run(ctx, "success", outcome.usage, extraction_goal=extraction_goal, routing_source=decision.skip_reason, final_result=final_result)
@@ -299,11 +378,25 @@ class GeminiExtractionPipeline:
         final_result["_source_document_sha256"] = ctx.file_hash
         return outcome.data, outcome.usage, outcome.error
 
-    def _record_run_step(self, ctx: ExtractionContext, name: str, status: str, *, metadata: dict | None = None) -> None:
+    def _record_run_step(
+        self,
+        ctx: ExtractionContext,
+        name: str,
+        status: str,
+        *,
+        metadata: dict | None = None,
+        duration_ms: int | None = None,
+    ) -> None:
         if not ctx.extraction_run_id:
             return
         try:
-            self.run_service.record_pipeline_step(ctx.extraction_run_id, name, status, metadata=metadata)
+            self.run_service.record_pipeline_step(
+                ctx.extraction_run_id,
+                name,
+                status,
+                duration_ms=duration_ms,
+                metadata=metadata,
+            )
         except Exception as exc:
             logger.warning(f"Extraction run step unavailable: {exc}")
 

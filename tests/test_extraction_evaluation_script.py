@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -10,22 +11,34 @@ from scripts.run_extraction_evaluation import (
     COHORT_AUTHORITY,
     DEFAULT_BASELINE_REPORT,
     METRICS_CONTRACT,
+    M07_DIAGNOSTIC_PROTOCOL_VERSION,
+    M07_DIAGNOSTIC_STAGES,
     REPORT_SCHEMA_VERSION,
+    _baseline_comparison,
+    _cache_identity_changed,
     _cohort_metrics,
+    _cohort_m07_stage_aggregates,
     _contract_identity,
     _default_max_cases,
     _durable_run_usage,
     _live_cases,
     _metric_deltas,
+    _m07_stage_aggregates,
     _nearest_rank_percentile,
-    _persist_report,
     _public_live_metrics,
+    _public_m07_gate,
     _public_readiness,
+    _quality_gate,
     _render_markdown,
     _report_identity,
+    _run_m07_gate,
+    _safe_m07_stage_aggregates,
+    _safe_repeat_metrics,
+    _semantic_contract_changed,
     _summarize_cases,
     _summarize_checks,
     _tracked_baseline_payload,
+    _persist_report,
 )
 
 
@@ -236,7 +249,8 @@ def test_persist_report_writes_history_latest_markdown_and_baseline_delta(
     second = _sample_report("2026-07-19T11:00:00+00:00", 0.9)
     _persist_report(second, tmp_path)
 
-    assert second["baseline_comparison"]["contract_changed"] is False
+    assert second["baseline_comparison"]["semantic_contract_changed"] is False
+    assert second["baseline_comparison"]["cache_identity_changed"] is False
     assert second["baseline_comparison"]["metric_deltas"]["field_accuracy"] == 0.1
     assert "Baseline comparison" in Path(
         second["artifacts"]["latest_markdown"]
@@ -430,7 +444,8 @@ def test_default_tracked_schema4_is_used_when_history_has_newer_schema3(
     assert current["baseline_comparison"]["report"] == Path(
         compatible_paths["history"]
     ).name
-    assert current["baseline_comparison"]["contract_changed"] is False
+    assert current["baseline_comparison"]["semantic_contract_changed"] is False
+    assert current["baseline_comparison"]["cache_identity_changed"] is False
     assert current["baseline_comparison"]["metric_deltas"]["field_accuracy"] == 0.1
     assert "coverage.precision" in current["baseline_comparison"]["metric_deltas"]
 
@@ -603,7 +618,7 @@ def test_readiness_report_records_frozen_evaluation_contract(tmp_path, monkeypat
     assert "Correction burden" not in markdown
 
 
-def test_cache_only_contract_change_is_detected_in_history_identity(
+def test_cache_only_identity_change_is_not_semantic_contract_change(
     tmp_path, monkeypatch
 ):
     first = _sample_report("2026-07-19T10:00:00+00:00", 0.8)
@@ -619,13 +634,598 @@ def test_cache_only_contract_change_is_detected_in_history_identity(
         first["contract"]["config_fingerprint"]
         == second["contract"]["config_fingerprint"]
     )
-    assert second["baseline_comparison"]["contract_changed"] is True
+    assert second["baseline_comparison"]["semantic_contract_changed"] is False
+    assert second["baseline_comparison"]["cache_identity_changed"] is True
     assert Path(first_paths["history"]).name != Path(
         second["artifacts"]["history"]
     ).name
     assert _report_identity(first["contract"]) != _report_identity(
         second["contract"]
     )
+
+    for key, value in (
+        ("version", "changed-contract"),
+        ("routing_model", "changed-routing"),
+        ("extraction_model", "changed-extraction"),
+        ("thinking_budget", 1),
+        ("config_fingerprint", "changed-fingerprint"),
+    ):
+        current = _sample_report("2026-07-19T12:00:00+00:00", 0.8)
+        current["contract"]["cache_version"] = first["contract"]["cache_version"]
+        current["contract"][key] = value
+        comparison = _baseline_comparison(current, first)
+        assert comparison["semantic_contract_changed"] is True
+        assert comparison["cache_identity_changed"] is False
+
+
+def _gate_metrics(
+    *,
+    critical_error_count: int = 1,
+    field_accuracy: float = 0.8,
+    p95_duration_ms: int = 100,
+    complete_case_set: bool = True,
+) -> dict:
+    metrics = _sample_report("2026-07-19T10:00:00+00:00", field_accuracy)[
+        "metrics"
+    ]
+    metrics["critical_error_count"] = critical_error_count
+    metrics["p95_duration_ms"] = p95_duration_ms
+    metrics["available_case_count"] = metrics["case_count"]
+    metrics["complete_case_set"] = complete_case_set
+    return metrics
+
+
+def _gate_report(metrics: dict) -> dict:
+    report = _sample_report("2026-07-19T10:00:00+00:00", 0.8)
+    report["metrics"] = metrics
+    report["cohort"] = {"manifest_fingerprint": "cohort-fingerprint"}
+    return report
+
+
+def test_quality_gate_accepts_inherited_one_critical_error_and_rejects_regressions():
+    baseline = _gate_metrics()
+
+    parity = _quality_gate(_gate_metrics(), baseline)
+    assert parity["passed"] is True
+    assert parity["inherited_critical_parity"] is True
+    assert "zero" not in json.dumps(parity).lower()
+
+    critical_regression = _quality_gate(
+        _gate_metrics(critical_error_count=2), baseline
+    )
+    assert critical_regression["passed"] is False
+    assert "critical_error_count" in critical_regression["regressions"]
+
+    accuracy_regression = _quality_gate(
+        _gate_metrics(field_accuracy=0.7), baseline
+    )
+    assert accuracy_regression["passed"] is False
+    assert "field_accuracy" in accuracy_regression["regressions"]
+
+    semantic_regression = _quality_gate(
+        _gate_metrics(),
+        baseline,
+        semantic_contract_changed=True,
+    )
+    assert semantic_regression["passed"] is False
+    assert "semantic_contract_changed" in semantic_regression["regressions"]
+
+
+def test_m07_gate_runs_three_isolated_cold_and_warm_trials_with_primer():
+    baseline_metrics = _gate_metrics()
+    baseline = _gate_report(baseline_metrics)
+    current = _gate_report(_gate_metrics())
+    directories = iter(
+        [f"cold-{ordinal}" for ordinal in range(1, 4)]
+        + [f"warm-{ordinal}" for ordinal in range(1, 4)]
+    )
+    calls = []
+    cleaned = []
+    durations = {
+        "cold-1": 100,
+        "cold-2": 900,
+        "cold-3": 100,
+        "warm-1": 100,
+        "warm-2": 100,
+        "warm-3": 100,
+    }
+
+    def runner(api_key, max_cases, **kwargs):
+        cache_dir = os.environ["EXTRACTION_CACHE_DIR"]
+        calls.append((api_key, max_cases, cache_dir, kwargs))
+        result = dict(_gate_metrics(p95_duration_ms=durations[cache_dir]))
+        result["estimated_cost"] = 0.01
+        return result
+
+    original_cache_dir = "prior-cache"
+    os.environ["EXTRACTION_CACHE_DIR"] = original_cache_dir
+    try:
+        gate, current_metrics = _run_m07_gate(
+            current_report=current,
+            baseline=baseline,
+            api_key="environment-only-key",
+            max_cases=1,
+            authorized_cap_usd=10.0,
+            runner=runner,
+            directory_factory=lambda: next(directories),
+            cleanup=cleaned.append,
+        )
+    finally:
+        os.environ["EXTRACTION_CACHE_DIR"] = original_cache_dir
+
+    assert current_metrics["complete_case_set"] is True
+    assert len(calls) == 9
+    assert [call[2] for call in calls] == [
+        "cold-1",
+        "cold-2",
+        "cold-3",
+        "warm-1",
+        "warm-1",
+        "warm-2",
+        "warm-2",
+        "warm-3",
+        "warm-3",
+    ]
+    assert all(call[3]["force_refresh"] is True for call in calls)
+    assert len(cleaned) == 6
+    assert gate["repeat_count"] == 3
+    assert gate["decision"]["passed"] is True
+    assert gate["latency"]["cold"]["p95_duration_ms_samples"] == [100, 900, 100]
+    assert gate["latency"]["cold"]["median_p95_duration_ms"] == 100
+    assert gate["latency"]["warm"]["median_p95_duration_ms"] == 100
+    assert sum(sample["role"] == "primer" for sample in gate["samples"]) == 3
+    assert sum(sample["role"] == "measured" for sample in gate["samples"]) == 6
+    assert os.environ["EXTRACTION_CACHE_DIR"] == original_cache_dir
+
+
+def test_m07_gate_persists_only_safe_repeat_aggregates(tmp_path, monkeypatch):
+    metrics = _gate_metrics()
+    metrics["cases"] = [{"fixture_id": "fixture-sensitive", "duration_ms": 99}]
+    metrics["failures"] = [{"policy_number": "POLICY-SENSITIVE"}]
+    metrics["raw_provider_response"] = "provider-sensitive"
+    metrics["secret"] = "secret-sensitive"
+
+    safe = _safe_repeat_metrics(metrics)
+    serialized = json.dumps(safe)
+
+    assert "fixture-sensitive" not in serialized
+    assert "POLICY-SENSITIVE" not in serialized
+    assert "provider-sensitive" not in serialized
+    assert "secret-sensitive" not in serialized
+    assert safe["field_accuracy"] == 0.8
+    assert safe["critical_scalars"]["accuracy"] == 1.0
+    gate = {
+        "protocol_id": "ignored",
+        "protocol_version": 999,
+        "repeat_count": 99,
+        "cohort": {
+            "manifest_fingerprint": "cohort-fingerprint",
+            "case_count": 5,
+            "fixture_path": "path-sensitive",
+        },
+        "baseline": {
+            "semantic_contract_changed": False,
+            "cache_identity_changed": True,
+            "inherited_critical_parity": True,
+        },
+        "samples": [
+            {
+                "condition": "cold",
+                "ordinal": 1,
+                "role": "measured",
+                "complete_case_set": True,
+                "metrics": metrics,
+                "estimated_cost": 0.01,
+                "p95_duration_ms": 100,
+                "cache_directory": "cache-sensitive",
+            }
+        ],
+        "latency": {
+            "cold": {
+                "p95_duration_ms_samples": [100, 100, 100],
+                "median_p95_duration_ms": 100,
+            },
+            "warm": {
+                "p95_duration_ms_samples": [100, 100, 100],
+                "median_p95_duration_ms": 100,
+            },
+        },
+        "quality": {"passed": True, "regressions": ["secret-sensitive"]},
+        "decision": {"passed": True, "reasons": ["secret-sensitive"]},
+        "provider_cost": {
+            "authorized_cap_usd": 1.0,
+            "aggregate_spent_usd": 0.01,
+            "secret": "secret-sensitive",
+        },
+    }
+    public = _public_m07_gate(gate)
+    report = _sample_report("2026-07-19T13:00:00+00:00", 0.8)
+    report["m07_live_gate"] = gate
+    monkeypatch.setattr(evaluation_script, "_find_baseline", lambda *_: None)
+    paths = _persist_report(report, tmp_path)
+    persisted = Path(paths["latest_json"]).read_text(encoding="utf-8")
+
+    assert json.dumps(public) == json.dumps(report["m07_live_gate"])
+    assert "fixture-sensitive" not in persisted
+    assert "POLICY-SENSITIVE" not in persisted
+    assert "provider-sensitive" not in persisted
+    assert "secret-sensitive" not in persisted
+    assert "path-sensitive" not in persisted
+    assert "cache-sensitive" not in persisted
+    assert report["m07_live_gate"]["protocol_id"] == "m07_live_gate"
+    assert report["m07_live_gate"]["protocol_version"] == 1
+
+
+@pytest.mark.parametrize(
+    ("cold", "warm", "reason"),
+    [
+        ([180, 180, 100], [100, 100, 100], "cold_latency_regression"),
+        ([100, 100, 100], [180, 180, 100], "warm_latency_regression"),
+    ],
+)
+def test_m07_gate_compares_separate_median_latency_series(
+    cold, warm, reason
+):
+    baseline = _gate_report(_gate_metrics(p95_duration_ms=100))
+    current = _gate_report(_gate_metrics(p95_duration_ms=100))
+    directories = iter(
+        [f"cold-{index}" for index in range(3)]
+        + [f"warm-{index}" for index in range(3)]
+    )
+    values = iter(
+        cold
+        + [value for duration in warm for value in (100, duration)]
+    )
+
+    def runner(api_key, max_cases, **kwargs):
+        result = dict(_gate_metrics(p95_duration_ms=next(values)))
+        result["estimated_cost"] = 0.01
+        return result
+
+    gate, _ = _run_m07_gate(
+        current_report=current,
+        baseline=baseline,
+        api_key="environment-only-key",
+        max_cases=1,
+        authorized_cap_usd=10.0,
+        runner=runner,
+        directory_factory=lambda: next(directories),
+        cleanup=lambda _path: None,
+    )
+
+    assert reason in gate["decision"]["reasons"]
+    assert gate["decision"]["passed"] is False
+
+
+def test_m07_gate_stops_after_completed_sample_reaches_cost_cap():
+    baseline = _gate_report(_gate_metrics())
+    current = _gate_report(_gate_metrics())
+    directories = iter(["cold-1", "cold-2", "cold-3"])
+    calls = []
+
+    def runner(api_key, max_cases, **kwargs):
+        calls.append(kwargs["max_provider_cost_usd"])
+        result = dict(_gate_metrics())
+        result["estimated_cost"] = 0.6
+        return result
+
+    gate, _ = _run_m07_gate(
+        current_report=current,
+        baseline=baseline,
+        api_key="environment-only-key",
+        max_cases=1,
+        authorized_cap_usd=1.0,
+        runner=runner,
+        directory_factory=lambda: next(directories),
+        cleanup=lambda _path: None,
+    )
+
+    assert len(calls) == 2
+    assert calls == [1.0, 0.4]
+    assert gate["provider_cost"] == {
+        "authorized_cap_usd": 1.0,
+        "aggregate_spent_usd": 1.2,
+    }
+    assert "provider_cost_cap_reached" in gate["decision"]["reasons"]
+    assert gate["decision"]["passed"] is False
+
+
+def test_run_live_cases_stops_mid_cohort_after_completed_fixture_reaches_cost_cap(
+    tmp_path, monkeypatch
+):
+    cases = []
+    for index in range(3):
+        golden_path = tmp_path / f"golden-{index}.json"
+        pdf_path = tmp_path / f"fixture-{index}.pdf"
+        golden_path.write_text(
+            json.dumps({"_meta": {"carrier": "default"}}),
+            encoding="utf-8",
+        )
+        pdf_path.write_bytes(b"%PDF-fake")
+        cases.append(
+            {
+                "tier": "sanitized",
+                "golden_path": str(golden_path),
+                "pdf_path": str(pdf_path),
+                "carrier": "default",
+                "document_type": "commercial_auto",
+                "policy_type": "commercial_auto",
+            }
+        )
+
+    calls = []
+
+    def process_pdf(pdf_bytes, *, api_key, force_refresh):
+        calls.append((pdf_bytes, api_key, force_refresh))
+        return (
+            {"fake": "extraction-result"},
+            {"duration_ms": 100, "cost": 0.6},
+            None,
+        )
+
+    class FakeComparison:
+        def safe_dict(self):
+            return {"compare_mode": "exact", "checks": []}
+
+    from core import extraction_canonical, extraction_compare
+    from modules import extraction
+
+    monkeypatch.setattr(evaluation_script, "_live_cases", lambda _tier: cases)
+    monkeypatch.setattr(
+        extraction_canonical,
+        "canonicalize_extraction_payload",
+        lambda payload: payload,
+    )
+    monkeypatch.setattr(
+        extraction_compare,
+        "compare_extraction_details",
+        lambda *args, **kwargs: FakeComparison(),
+    )
+    monkeypatch.setattr(extraction, "process_pdf", process_pdf)
+
+    report = evaluation_script._run_live_cases(
+        "environment-only-key",
+        max_cases=3,
+        max_provider_cost_usd=1.0,
+    )
+
+    assert len(calls) == 2
+    assert [call[1:] for call in calls] == [
+        ("environment-only-key", True),
+        ("environment-only-key", True),
+    ]
+    assert report["available_case_count"] == 3
+    assert report["case_count"] == 2
+    assert report["complete_case_set"] is False
+    assert report["cost_cap_reached"] is True
+    assert report["estimated_cost"] == 1.2
+
+
+@pytest.mark.parametrize(
+    ("tier", "max_cases", "repeat_count", "cost_cap", "expected_reason"),
+    [
+        ("release", "5", "3", "1.0", "sanitized_tier_required"),
+        ("sanitized", "4", "3", "1.0", "complete_sanitized_cohort_required"),
+        ("sanitized", "5", "2", "1.0", "repeat_count_must_be_three"),
+        ("sanitized", "5", "3", None, "positive_provider_cost_cap_required"),
+        ("sanitized", "5", "3", "0", "positive_provider_cost_cap_required"),
+        ("sanitized", "5", "3", "-1", "positive_provider_cost_cap_required"),
+    ],
+)
+def test_m07_gate_blocks_invalid_protocol_configuration_before_provider_call(
+    tmp_path,
+    monkeypatch,
+    tier,
+    max_cases,
+    repeat_count,
+    cost_cap,
+    expected_reason,
+):
+    monkeypatch.setenv("ACCURACY_OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setenv("ACCURACY_M07_LIVE_GATE", "true")
+    monkeypatch.setenv("ACCURACY_ALLOW_LIVE", "true")
+    monkeypatch.setenv("ACCURACY_M07_REPEAT_AUTHORIZED", "true")
+    monkeypatch.setenv("GEMINI_API_KEY", "environment-only-key")
+    monkeypatch.setenv("ACCURACY_TIER", tier)
+    monkeypatch.setenv("ACCURACY_MAX_CASES", max_cases)
+    monkeypatch.setenv("ACCURACY_M07_REPEAT_COUNT", repeat_count)
+    if cost_cap is None:
+        monkeypatch.delenv("ACCURACY_MAX_PROVIDER_COST_USD", raising=False)
+    else:
+        monkeypatch.setenv("ACCURACY_MAX_PROVIDER_COST_USD", cost_cap)
+
+    monkeypatch.setattr(
+        evaluation_script,
+        "_live_cases",
+        lambda _tier: [{"tier": "sanitized"} for _ in range(5)],
+    )
+    monkeypatch.setattr(evaluation_script, "_find_baseline", lambda *_: None)
+    monkeypatch.setattr(
+        evaluation_script,
+        "_run_m07_gate",
+        lambda **_kwargs: pytest.fail("provider gate must not run"),
+    )
+
+    assert evaluation_script.main() == 1
+
+    report = json.loads(
+        (tmp_path / "extraction_accuracy_readiness.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert expected_reason in report["m07_live_gate"]["decision"]["reasons"]
+    assert report["live_execution"] is False
+
+
+def _configure_authorized_m07_main(monkeypatch, tmp_path):
+    monkeypatch.setenv("ACCURACY_OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setenv("ACCURACY_M07_LIVE_GATE", "true")
+    monkeypatch.setenv("ACCURACY_ALLOW_LIVE", "true")
+    monkeypatch.setenv("ACCURACY_M07_REPEAT_AUTHORIZED", "true")
+    monkeypatch.setenv("GEMINI_API_KEY", "environment-only-key")
+    monkeypatch.setenv("ACCURACY_TIER", "sanitized")
+    monkeypatch.setenv("ACCURACY_MAX_CASES", "5")
+    monkeypatch.setenv("ACCURACY_M07_REPEAT_COUNT", "3")
+    monkeypatch.setenv("ACCURACY_MAX_PROVIDER_COST_USD", "1.0")
+    monkeypatch.setattr(
+        evaluation_script,
+        "_live_cases",
+        lambda _tier: [{"tier": "sanitized"} for _ in range(5)],
+    )
+    monkeypatch.setattr(
+        evaluation_script,
+        "_public_readiness",
+        lambda _readiness: {"release_ready": True},
+    )
+    monkeypatch.setattr(
+        evaluation_script,
+        "_manifest_fingerprint",
+        lambda: "cohort-fingerprint",
+    )
+    baseline = _gate_report(_gate_metrics())
+    baseline["metrics"]["case_count"] = 5
+    baseline["metrics"]["available_case_count"] = 5
+    baseline_path = tmp_path / "baseline.json"
+    baseline_path.write_text(json.dumps(baseline), encoding="utf-8")
+    monkeypatch.setattr(
+        evaluation_script,
+        "_find_baseline",
+        lambda *_args: baseline_path,
+    )
+    monkeypatch.setattr(
+        evaluation_script,
+        "_contract_identity",
+        lambda: dict(baseline["contract"]),
+    )
+    monkeypatch.setattr(
+        evaluation_script,
+        "_persist_report",
+        lambda report, _output_dir: report.get("artifacts", {}),
+    )
+    return baseline
+
+
+@pytest.mark.parametrize(
+    ("passed", "reason"),
+    [
+        (True, None),
+        (False, "semantic_contract_changed"),
+        (False, "quality_comparison_failed"),
+        (False, "incomplete_measured_samples"),
+        (False, "cold_latency_regression"),
+        (False, "warm_latency_regression"),
+    ],
+)
+def test_authorized_m07_main_exit_requires_complete_inherited_parity_and_latency(
+    tmp_path, monkeypatch, passed, reason
+):
+    baseline = _configure_authorized_m07_main(monkeypatch, tmp_path)
+    gate = {
+        "baseline": {
+            "semantic_contract_changed": reason == "semantic_contract_changed",
+            "cache_identity_changed": False,
+            "inherited_critical_parity": passed,
+        },
+        "quality": {"passed": passed, "regressions": []},
+        "samples": [
+            {"complete_case_set": passed}
+            for _ in range(6 if passed else 5)
+        ],
+        "latency": {
+            "cold": {"median_p95_duration_ms": 100},
+            "warm": {"median_p95_duration_ms": 100},
+        },
+        "decision": {
+            "passed": passed,
+            "reasons": [] if reason is None else [reason],
+        },
+    }
+    captured = {}
+
+    def fake_gate(**kwargs):
+        captured.update(kwargs)
+        return gate, _gate_metrics()
+
+    monkeypatch.setattr(evaluation_script, "_run_m07_gate", fake_gate)
+
+    exit_code = evaluation_script.main()
+
+    assert captured["api_key"] == "environment-only-key"
+    assert captured["max_cases"] == 5
+    assert exit_code == (0 if passed else 1)
+    assert (exit_code == 0) is (reason is None)
+    if passed:
+        assert gate["baseline"]["inherited_critical_parity"] is True
+        assert baseline["metrics"]["critical_error_count"] == 1
+
+
+def test_ordinary_non_gate_live_critical_error_exit_remains_nonzero(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("ACCURACY_OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setenv("ACCURACY_ALLOW_LIVE", "true")
+    monkeypatch.delenv("ACCURACY_M07_LIVE_GATE", raising=False)
+    monkeypatch.setenv("ACCURACY_TIER", "sanitized")
+    monkeypatch.setenv("ACCURACY_MAX_CASES", "1")
+    monkeypatch.setenv("GEMINI_API_KEY", "environment-only-key")
+    monkeypatch.setattr(
+        evaluation_script,
+        "_public_readiness",
+        lambda _readiness: {"release_ready": True},
+    )
+    monkeypatch.setattr(
+        evaluation_script,
+        "_live_cases",
+        lambda _tier: [{"tier": "sanitized"}],
+    )
+    monkeypatch.setattr(
+        evaluation_script,
+        "_run_live_cases",
+        lambda *_args, **_kwargs: _gate_metrics(critical_error_count=1),
+    )
+    monkeypatch.setattr(
+        evaluation_script,
+        "_persist_report",
+        lambda report, _output_dir: report.get("artifacts", {}),
+    )
+
+    assert evaluation_script.main() == 1
+
+
+def test_m07_gate_blocks_without_authorization_or_provider_call(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("ACCURACY_OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setenv("ACCURACY_M07_LIVE_GATE", "true")
+    monkeypatch.setenv("ACCURACY_TIER", "sanitized")
+    monkeypatch.setenv("ACCURACY_MAX_CASES", "5")
+    monkeypatch.setenv("ACCURACY_M07_REPEAT_COUNT", "3")
+    monkeypatch.setenv("ACCURACY_MAX_PROVIDER_COST_USD", "1.00")
+    monkeypatch.delenv("ACCURACY_ALLOW_LIVE", raising=False)
+    monkeypatch.delenv("ACCURACY_M07_REPEAT_AUTHORIZED", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr(
+        evaluation_script,
+        "_live_cases",
+        lambda tier: [{"tier": "sanitized"}] * 5,
+    )
+    monkeypatch.setattr(evaluation_script, "_find_baseline", lambda *_: None)
+    monkeypatch.setattr(
+        evaluation_script,
+        "_run_m07_gate",
+        lambda **_kwargs: pytest.fail("provider gate must not run"),
+    )
+
+    assert evaluation_script.main() == 1
+    report = json.loads(
+        (tmp_path / "extraction_accuracy_readiness.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    reasons = report["m07_live_gate"]["decision"]["reasons"]
+    assert "live_authorization_required" in reasons
+    assert "repeat_authorization_required" in reasons
+    assert "gemini_api_key_required" in reasons
 
 
 def test_metric_deltas_include_frozen_nested_metrics():
@@ -979,3 +1579,558 @@ def test_tracked_accuracy_baseline_file_is_schema4_compatible_and_privacy_safe()
                 continue
             assert value not in serialized
             assert Path(value).name not in serialized
+
+
+def test_m07_stage_aggregates_filter_invalid_durable_steps():
+    steps = [
+        {"name": "validated", "status": "success"},
+        {"name": "cache_lookup", "status": "miss", "duration_ms": 10},
+        {"name": "cache_lookup", "status": "miss", "duration_ms": 99},
+        {"name": "gemini_context", "status": "created"},
+        {"name": "routing", "status": "success", "duration_ms": -4},
+        {"name": "invocation", "status": "success", "duration_ms": True},
+        {"name": "response_parse", "status": "success", "duration_ms": "30"},
+        {"name": "postprocess", "status": "success", "duration_ms": 8},
+        "not-a-dict",
+        {"name": "assembly", "status": "success", "duration_ms": 12},
+        {"name": "local_cache_save", "status": "success", "duration_ms": 3},
+        {"name": "gemini_file_cleanup", "status": "success", "duration_ms": 6},
+        {"fixture_id": "fixture-sensitive", "duration_ms": 5},
+    ]
+
+    aggregates = _m07_stage_aggregates(steps)
+
+    assert set(aggregates) == {
+        "cache_lookup",
+        "postprocess",
+        "assembly",
+        "local_cache_save",
+        "gemini_file_cleanup",
+    }
+    assert aggregates["cache_lookup"] == {
+        "completed_step_count": 1,
+        "total_duration_ms": 10,
+        "maximum_duration_ms": 10,
+    }
+    assert aggregates["postprocess"]["total_duration_ms"] == 8
+    assert "fixture-sensitive" not in json.dumps(aggregates)
+    assert _m07_stage_aggregates(None) == {}
+    assert _m07_stage_aggregates("not-a-list") == {}
+    for stage in M07_DIAGNOSTIC_STAGES:
+        entry = aggregates.get(stage)
+        if entry is None:
+            continue
+        assert set(entry) == {
+            "completed_step_count",
+            "total_duration_ms",
+            "maximum_duration_ms",
+        }
+
+    cohort = _cohort_m07_stage_aggregates(
+        [
+            aggregates,
+            _m07_stage_aggregates(
+                [{"name": "cache_lookup", "status": "hit", "duration_ms": 30}]
+            ),
+        ]
+    )
+    assert cohort["cache_lookup"] == {
+        "completed_step_count": 2,
+        "total_duration_ms": 40,
+        "maximum_duration_ms": 30,
+    }
+
+
+def test_non_gate_evaluation_does_not_publish_stage_aggregates(
+    tmp_path, monkeypatch
+):
+    golden_path = tmp_path / "golden.json"
+    pdf_path = tmp_path / "fixture.pdf"
+    golden_path.write_text(
+        json.dumps({"_meta": {"carrier": "default"}}), encoding="utf-8"
+    )
+    pdf_path.write_bytes(b"%PDF-fake")
+
+    def process_pdf(pdf_bytes, *, api_key, force_refresh):
+        return (
+            {"fake": "extraction-result"},
+            {"duration_ms": 100, "cost": 0.1},
+            None,
+        )
+
+    class FakeComparison:
+        def safe_dict(self):
+            return {"compare_mode": "exact", "checks": []}
+
+    from core import extraction_canonical, extraction_compare
+    from modules import extraction
+
+    monkeypatch.setattr(
+        evaluation_script,
+        "_live_cases",
+        lambda _tier: [
+            {
+                "tier": "sanitized",
+                "golden_path": str(golden_path),
+                "pdf_path": str(pdf_path),
+                "carrier": "default",
+            }
+        ],
+    )
+    monkeypatch.setattr(
+        extraction_canonical,
+        "canonicalize_extraction_payload",
+        lambda payload: payload,
+    )
+    monkeypatch.setattr(
+        extraction_compare,
+        "compare_extraction_details",
+        lambda *args, **kwargs: FakeComparison(),
+    )
+    monkeypatch.setattr(extraction, "process_pdf", process_pdf)
+
+    report = evaluation_script._run_live_cases(
+        "environment-only-key", max_cases=1
+    )
+
+    assert "diagnostic_stage_aggregates" not in report
+    assert report["p95_duration_ms"] == _nearest_rank_percentile([100], 0.95)
+    assert report["complete_case_set"] is True
+    assert report["estimated_cost"] == 0.1
+
+
+def _diagnostic_gate_runner(metrics_variants):
+    variants = iter(metrics_variants)
+
+    def runner(api_key, max_cases, **kwargs):
+        result = dict(_gate_metrics(p95_duration_ms=100))
+        result["estimated_cost"] = 0.01
+        result.update(next(variants))
+        return result
+
+    return runner
+
+
+def test_public_m07_gate_serializes_only_complete_safe_stage_aggregates():
+    baseline = _gate_report(_gate_metrics(p95_duration_ms=100))
+    current = _gate_report(_gate_metrics(p95_duration_ms=100))
+    directories = iter(f"dir-{index}" for index in range(9))
+    aggregates = {
+        "invocation": {
+            "completed_step_count": 1,
+            "total_duration_ms": 300,
+            "maximum_duration_ms": 300,
+        },
+        "gemini_context": {
+            "completed_step_count": 1,
+            "total_duration_ms": 25,
+            "maximum_duration_ms": 25,
+        },
+    }
+
+    gate, _current_metrics = _run_m07_gate(
+        current_report=current,
+        baseline=baseline,
+        api_key="environment-only-key",
+        max_cases=1,
+        authorized_cap_usd=10.0,
+        runner=_diagnostic_gate_runner(
+            [{"diagnostic_stage_aggregates": aggregates}] * 9
+        ),
+        directory_factory=lambda: next(directories),
+        cleanup=lambda _path: None,
+    )
+
+    assert gate["diagnostic"] == {
+        "protocol_version": M07_DIAGNOSTIC_PROTOCOL_VERSION
+    }
+    for sample in gate["samples"]:
+        assert sample["diagnostic_stage_aggregates"] == aggregates
+
+    public = _public_m07_gate(gate)
+
+    assert public["protocol_version"] == 1
+    assert public["diagnostic"] == {
+        "protocol_version": M07_DIAGNOSTIC_PROTOCOL_VERSION
+    }
+    assert len(public["samples"]) == 9
+    for sample in public["samples"]:
+        assert sample["diagnostic_stage_aggregates"] == aggregates
+    for field in (
+        "repeat_count",
+        "cohort",
+        "baseline",
+        "samples",
+        "latency",
+        "quality",
+        "decision",
+        "provider_cost",
+    ):
+        assert field in public
+    assert public["decision"]["passed"] is True
+
+    partial = _public_m07_gate(
+        {
+            **gate,
+            "samples": [
+                {
+                    "condition": "cold",
+                    "ordinal": 1,
+                    "role": "measured",
+                    "complete_case_set": False,
+                    "metrics": {},
+                    "estimated_cost": 0.01,
+                    "p95_duration_ms": None,
+                    "diagnostic_stage_aggregates": aggregates,
+                }
+            ],
+        }
+    )
+    assert partial["samples"][0]["diagnostic_stage_aggregates"] == {}
+
+
+def test_m07_stage_aggregate_sanitization_drops_sensitive_sentinels(
+    tmp_path, monkeypatch
+):
+    metrics = _gate_metrics()
+    metrics["raw_provider_response"] = "provider-sensitive"
+    sentinel_aggregates = {
+        "invocation": {
+            "completed_step_count": 1,
+            "total_duration_ms": 100,
+            "maximum_duration_ms": 100,
+            "fixture_path": "path-sensitive",
+            "cases": [{"case_id": "case-sensitive", "duration_ms": 1}],
+            "cache_name": "cache-sensitive",
+        },
+        "secret_stage": {
+            "completed_step_count": 1,
+            "total_duration_ms": 1,
+            "maximum_duration_ms": 1,
+        },
+        "routing": {
+            "completed_step_count": "two",
+            "total_duration_ms": -1,
+            "maximum_duration_ms": None,
+        },
+    }
+    gate = {
+        "protocol_id": "ignored",
+        "protocol_version": 999,
+        "repeat_count": 99,
+        "cohort": {"manifest_fingerprint": "cohort-fingerprint"},
+        "baseline": {
+            "semantic_contract_changed": False,
+            "cache_identity_changed": False,
+            "inherited_critical_parity": True,
+        },
+        "samples": [
+            {
+                "condition": "cold",
+                "ordinal": 1,
+                "role": "measured",
+                "complete_case_set": True,
+                "metrics": metrics,
+                "estimated_cost": 0.01,
+                "p95_duration_ms": 100,
+                "diagnostic_stage_aggregates": sentinel_aggregates,
+            },
+            {
+                "condition": "warm",
+                "ordinal": 1,
+                "role": "primer",
+                "complete_case_set": False,
+                "metrics": {},
+                "estimated_cost": 0.0,
+                "p95_duration_ms": None,
+                "diagnostic_stage_aggregates": sentinel_aggregates,
+            },
+        ],
+        "latency": {
+            "cold": {
+                "p95_duration_ms_samples": [100],
+                "median_p95_duration_ms": 100,
+            },
+            "warm": {
+                "p95_duration_ms_samples": [],
+                "median_p95_duration_ms": None,
+            },
+        },
+        "quality": {"passed": True, "regressions": []},
+        "decision": {"passed": True, "reasons": []},
+        "provider_cost": {
+            "authorized_cap_usd": 1.0,
+            "aggregate_spent_usd": 0.01,
+        },
+    }
+
+    public = _public_m07_gate(gate)
+
+    complete_sample = public["samples"][0]
+    assert complete_sample["diagnostic_stage_aggregates"] == {
+        "invocation": {
+            "completed_step_count": 1,
+            "total_duration_ms": 100,
+            "maximum_duration_ms": 100,
+        }
+    }
+    partial_sample = public["samples"][1]
+    assert partial_sample["diagnostic_stage_aggregates"] == {}
+    serialized = json.dumps(public)
+    for sentinel in (
+        "path-sensitive",
+        "case-sensitive",
+        "cache-sensitive",
+        "provider-sensitive",
+        "secret_stage",
+    ):
+        assert sentinel not in serialized
+
+    report = _sample_report("2026-07-19T14:00:00+00:00", 0.8)
+    report["m07_live_gate"] = gate
+    monkeypatch.setattr(evaluation_script, "_find_baseline", lambda *_: None)
+    paths = _persist_report(report, tmp_path)
+    persisted = Path(paths["latest_json"]).read_text(encoding="utf-8")
+    rendered = Path(paths["latest_markdown"]).read_text(encoding="utf-8")
+    for sentinel in (
+        "path-sensitive",
+        "case-sensitive",
+        "cache-sensitive",
+        "provider-sensitive",
+        "secret_stage",
+    ):
+        assert sentinel not in persisted
+        assert sentinel not in rendered
+
+
+def test_m07_diagnostics_do_not_change_latency_or_quality_decision():
+    baseline = _gate_report(_gate_metrics(p95_duration_ms=100))
+    current = _gate_report(_gate_metrics(p95_duration_ms=100))
+    divergent_aggregates = {
+        "invocation": {
+            "completed_step_count": 9,
+            "total_duration_ms": 999_999,
+            "maximum_duration_ms": 999_999,
+        }
+    }
+
+    def run_gate(with_diagnostics):
+        directories = iter(f"dir-{index}" for index in range(9))
+        extra = (
+            [{"diagnostic_stage_aggregates": divergent_aggregates}] * 9
+            if with_diagnostics
+            else [{}]
+        )
+        if not with_diagnostics:
+            extra = extra * 9
+        gate, _metrics = _run_m07_gate(
+            current_report=current,
+            baseline=baseline,
+            api_key="environment-only-key",
+            max_cases=1,
+            authorized_cap_usd=10.0,
+            runner=_diagnostic_gate_runner(extra),
+            directory_factory=lambda: next(directories),
+            cleanup=lambda _path: None,
+        )
+        return gate
+
+    plain_gate = run_gate(False)
+    diagnostic_gate = run_gate(True)
+
+    assert plain_gate["decision"] == diagnostic_gate["decision"]
+    assert plain_gate["latency"] == diagnostic_gate["latency"]
+    assert plain_gate["quality"] == diagnostic_gate["quality"]
+    assert plain_gate["provider_cost"] == diagnostic_gate["provider_cost"]
+    assert diagnostic_gate["decision"]["passed"] is True
+
+
+def test_authorized_m07_main_sets_live_execution_before_gate_invocation(
+    tmp_path, monkeypatch
+):
+    _configure_authorized_m07_main(monkeypatch, tmp_path)
+    captured = {}
+
+    def fake_gate(**kwargs):
+        captured["current_report"] = kwargs["current_report"]
+        return {"decision": {"passed": True, "reasons": []}}, _gate_metrics()
+
+    monkeypatch.setattr(evaluation_script, "_run_m07_gate", fake_gate)
+
+    exit_code = evaluation_script.main()
+
+    assert exit_code == 0
+    assert captured["current_report"]["live_execution"] is True
+
+
+def test_m07_diagnostic_mode_passes_when_safe_aggregates_present():
+    baseline = _gate_report(_gate_metrics(p95_duration_ms=100))
+    current = _gate_report(_gate_metrics(p95_duration_ms=100))
+    directories = iter(f"dir-{index}" for index in range(9))
+    aggregates = {
+        "invocation": {
+            "completed_step_count": 1,
+            "total_duration_ms": 300,
+            "maximum_duration_ms": 300,
+        },
+        "gemini_context": {
+            "completed_step_count": 1,
+            "total_duration_ms": 25,
+            "maximum_duration_ms": 25,
+        },
+    }
+
+    gate, _metrics = _run_m07_gate(
+        current_report=current,
+        baseline=baseline,
+        api_key="environment-only-key",
+        max_cases=1,
+        authorized_cap_usd=10.0,
+        runner=_diagnostic_gate_runner(
+            [{"diagnostic_stage_aggregates": aggregates}] * 9
+        ),
+        directory_factory=lambda: next(directories),
+        cleanup=lambda _path: None,
+        steps_lookup=lambda _run_id: [],
+    )
+
+    assert gate["decision"]["passed"] is True
+    assert gate["decision"]["reasons"] == []
+    assert len(gate["samples"]) == 9
+
+
+@pytest.mark.parametrize(
+    "aggregates",
+    [
+        None,
+        {},
+        {
+            "undeclared_stage": {
+                "completed_step_count": 1,
+                "total_duration_ms": 5,
+                "maximum_duration_ms": 5,
+            }
+        },
+    ],
+    ids=["absent", "empty", "sanitizes-to-empty"],
+)
+def test_m07_diagnostic_gate_fails_closed_on_missing_safe_aggregates(
+    aggregates,
+):
+    baseline = _gate_report(_gate_metrics(p95_duration_ms=100))
+    current = _gate_report(_gate_metrics(p95_duration_ms=100))
+    directories = iter(f"dir-{index}" for index in range(9))
+    extra = [{}] * 9
+    if aggregates is not None:
+        extra = [{"diagnostic_stage_aggregates": aggregates}] * 9
+    calls = []
+    inner_runner = _diagnostic_gate_runner(extra)
+
+    def counting_runner(*args, **kwargs):
+        calls.append(kwargs.get("max_provider_cost_usd"))
+        return inner_runner(*args, **kwargs)
+
+    gate, _metrics = _run_m07_gate(
+        current_report=current,
+        baseline=baseline,
+        api_key="environment-only-key",
+        max_cases=1,
+        authorized_cap_usd=10.0,
+        runner=counting_runner,
+        directory_factory=lambda: next(directories),
+        cleanup=lambda _path: None,
+        steps_lookup=lambda _run_id: [],
+    )
+
+    # The first non-diagnostic sample stops the authorized one-shot budget.
+    assert len(calls) == 1
+    assert gate["decision"]["passed"] is False
+    assert "missing_diagnostic_aggregates" in gate["decision"]["reasons"]
+    public = _public_m07_gate(gate)
+    assert "missing_diagnostic_aggregates" in public["decision"]["reasons"]
+
+
+@pytest.mark.parametrize("regressed_role", ["primer", "measured"])
+def test_m07_gate_quality_parity_covers_all_nine_samples(regressed_role):
+    baseline = _gate_report(_gate_metrics(p95_duration_ms=100))
+    current = _gate_report(_gate_metrics(p95_duration_ms=100))
+    variants = [{}, {}, {}]
+    for ordinal in range(1, 4):
+        primer = {"field_accuracy": 0.7} if (
+            regressed_role == "primer" and ordinal == 2
+        ) else {}
+        measured = {"field_accuracy": 0.7} if (
+            regressed_role == "measured" and ordinal == 2
+        ) else {}
+        variants.extend([primer, measured])
+    directories = iter(f"dir-{index}" for index in range(9))
+
+    gate, _metrics = _run_m07_gate(
+        current_report=current,
+        baseline=baseline,
+        api_key="environment-only-key",
+        max_cases=1,
+        authorized_cap_usd=10.0,
+        runner=_diagnostic_gate_runner(variants),
+        directory_factory=lambda: next(directories),
+        cleanup=lambda _path: None,
+    )
+
+    assert gate["quality"]["passed"] is False
+    assert "field_accuracy" in gate["quality"]["regressions"]
+    assert "quality:field_accuracy" in gate["decision"]["reasons"]
+    assert gate["decision"]["passed"] is False
+    # Latency statistics stay limited to the six measured samples.
+    assert gate["latency"]["cold"]["p95_duration_ms_samples"] == [100, 100, 100]
+    assert gate["latency"]["warm"]["p95_duration_ms_samples"] == [100, 100, 100]
+    assert gate["latency"]["warm"]["median_p95_duration_ms"] == 100
+
+
+def test_m07_gate_authorization_and_cost_cap_remain_provider_free(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("ACCURACY_OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setenv("ACCURACY_M07_LIVE_GATE", "true")
+    monkeypatch.delenv("ACCURACY_ALLOW_LIVE", raising=False)
+    monkeypatch.delenv("ACCURACY_M07_REPEAT_AUTHORIZED", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("ACCURACY_TIER", "sanitized")
+    monkeypatch.setenv("ACCURACY_MAX_CASES", "5")
+    monkeypatch.setenv("ACCURACY_M07_REPEAT_COUNT", "3")
+    monkeypatch.delenv("ACCURACY_MAX_PROVIDER_COST_USD", raising=False)
+    monkeypatch.setattr(
+        evaluation_script,
+        "_live_cases",
+        lambda _tier: [{"tier": "sanitized"} for _ in range(5)],
+    )
+    monkeypatch.setattr(evaluation_script, "_find_baseline", lambda *_: None)
+    monkeypatch.setattr(
+        evaluation_script,
+        "_run_live_cases",
+        lambda *_args, **_kwargs: pytest.fail(
+            "no provider call is authorized"
+        ),
+    )
+    monkeypatch.setattr(
+        evaluation_script,
+        "_run_m07_gate",
+        lambda **_kwargs: pytest.fail("no provider call is authorized"),
+    )
+
+    assert evaluation_script.main() == 1
+
+    report = json.loads(
+        (tmp_path / "extraction_accuracy_readiness.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    reasons = report["m07_live_gate"]["decision"]["reasons"]
+    for expected in (
+        "live_authorization_required",
+        "repeat_authorization_required",
+        "gemini_api_key_required",
+        "positive_provider_cost_cap_required",
+    ):
+        assert expected in reasons
+    assert report["m07_live_gate"]["samples"] == []
+    assert report["live_execution"] is False

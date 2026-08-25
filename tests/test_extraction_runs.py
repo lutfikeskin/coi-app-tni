@@ -378,3 +378,59 @@ def test_provenance_save_links_run_via_guarded_apply(mock_db_session):
     assert run.document_id is not None
     document = mock_db_session.query(Document).filter_by(id=run.document_id).one()
     assert document.policy_id == policy.id
+
+
+def test_record_pipeline_step_persists_bounded_duration_without_metadata(
+    mock_db_session,
+):
+    runs = ExtractionRunService(mock_db_session)
+    run = runs.start_pipeline_run(
+        correlation_id="extract_diagnostic_run",
+        document_sha256="c" * 64,
+        requested_policy_type="commercial_auto",
+    )
+    runs.record_pipeline_step(
+        run.id, "gemini_context", "created", duration_ms=42.6
+    )
+    runs.record_pipeline_step(
+        run.id, "gemini_file_cleanup", "failed", duration_ms=7
+    )
+    runs.record_pipeline_step(
+        run.id,
+        "gemini_context",
+        "reused",
+        metadata={"cache_name": "sensitive-cache-name"},
+        duration_ms=0,
+    )
+
+    saved = mock_db_session.get(ExtractionRun, run.id)
+    gemini_entries = [
+        entry
+        for entry in saved.steps_json
+        if entry["name"].startswith("gemini")
+    ]
+    assert len(gemini_entries) == 3
+    assert saved.steps_json[0] == {
+        "name": "gemini_context",
+        "status": "created",
+        "duration_ms": 42,
+    }
+    assert saved.steps_json[1] == {
+        "name": "gemini_file_cleanup",
+        "status": "failed",
+        "duration_ms": 7,
+    }
+    assert saved.steps_json[2] == {
+        "name": "gemini_context",
+        "status": "reused",
+        "duration_ms": 0,
+        "metadata": {},
+    }
+    for entry in gemini_entries:
+        assert isinstance(entry["duration_ms"], int)
+
+    for index in range(25):
+        runs.record_pipeline_step(run.id, f"step-{index}", "success")
+    saved = mock_db_session.get(ExtractionRun, run.id)
+    assert len(saved.steps_json) == 20
+    assert saved.steps_json[-1]["name"] == "step-24"

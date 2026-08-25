@@ -3,7 +3,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+import modules.extraction.pipeline as pipeline_module
+from core.database import ExtractionRun
 from modules.extraction.pipeline import GeminiExtractionPipeline
+
 
 
 @pytest.fixture
@@ -77,3 +80,251 @@ class TestPipelineParseError:
         assert error_msg == "Extraction Parse Error"
         assert usage is not None
         assert usage.get("duration_ms") is not None
+
+
+class FakeClock:
+    """Deterministic stand-in for the pipeline module's monotonic clock."""
+
+    def __init__(self, ticks):
+        self._ticks = iter(ticks)
+        self._last = 0.0
+
+    def perf_counter(self):
+        self._last = next(self._ticks, self._last)
+        return self._last
+
+
+SUCCESS_CLOCK_TICKS = [
+    0.000,
+    0.010, 0.020,  # cache_lookup: 10ms
+    0.045, 0.070,  # gemini_context: 25ms
+    0.110, 0.150,  # routing: 40ms
+    0.450, 0.750,  # invocation: 300ms
+    0.755, 0.760,  # response_parse: 5ms
+    0.768, 0.776,  # postprocess: 8ms
+    0.780, 0.784,  # gemini_file_cleanup: 4ms (skipped when no upload)
+    0.788, 0.800,  # assembly: 12ms
+    0.803, 0.806,  # local_cache_save: 3ms
+]
+
+
+def _run_instrumented_pipeline(
+    pipeline,
+    *,
+    ticks=SUCCESS_CLOCK_TICKS,
+    reusable_cache=None,
+    uploaded_file=None,
+    created_cache=None,
+    delete_error=None,
+    attempt_cache=True,
+):
+    from modules.extraction.document_routing import RoutingDecision
+
+    transport = MagicMock()
+    transport.get_reusable_cache.return_value = reusable_cache
+    transport.upload_to_gemini.return_value = uploaded_file
+    transport.create_cache.return_value = created_cache
+    transport.retries_for.return_value = 0
+    transport._last_call_retries = 0
+
+    processor = MagicMock()
+    processor.get_hash.return_value = "abc123"
+    processor.get_page_count.return_value = 2
+    processor.early_page_text_lower.return_value = "carrier text"
+    processor.early_page_text.return_value = "carrier text"
+
+    decision = RoutingDecision(
+        classification={
+            "document_type": "declarations_page",
+            "policy_type": "commercial_auto",
+            "confidence": "high",
+        },
+        scoped_policy_type="commercial_auto",
+        extraction_goal="full_policy",
+        extractable=True,
+        skip_reason="text_hints",
+    )
+
+    cache = MagicMock()
+    cache.get.return_value = None
+    cache.is_marked_non_cacheable.return_value = False
+
+    client = MagicMock()
+    if delete_error is not None:
+        client.files.delete.side_effect = delete_error
+
+    with patch(
+        "modules.extraction.pipeline.ExtractionCache", return_value=cache
+    ), patch(
+        "modules.extraction.pipeline.PdfProcessor", return_value=processor
+    ), patch(
+        "modules.extraction.pipeline.resolve_routing", return_value=decision
+    ), patch(
+        "modules.extraction.pipeline.routing_needs_llm_classifier",
+        return_value=False,
+    ), patch(
+        "modules.extraction.pipeline.get_product_profile", return_value=None
+    ), patch(
+        "modules.extraction.pipeline.get_cached_registry_json",
+        return_value="{}",
+    ), patch(
+        "modules.extraction.pipeline.build_carrier_context",
+        return_value=SimpleNamespace(carrier_hint_block="", unreliable_fields=[]),
+    ), patch(
+        "modules.extraction.pipeline.invoke_extraction",
+        return_value=SimpleNamespace(text='{"policy": {}}', usage_metadata=None),
+    ), patch(
+        "modules.extraction.pipeline.parse_json_response",
+        return_value={"policy": {"policy_number": "P-1"}},
+    ), patch(
+        "modules.extraction.pipeline.apply_parsed_extraction", return_value=None
+    ), patch(
+        "modules.extraction.pipeline.VariantTracker"
+    ) as variant_cls, patch(
+        "modules.extraction.pipeline.assemble_extraction_result",
+        return_value={
+            "classification": {"policy_type": "commercial_auto"},
+            "coverages": [],
+        },
+    ), patch(
+        "modules.extraction.pipeline.collect_coverage_text_signals",
+        return_value=[],
+    ), patch(
+        "modules.extraction.pipeline.audit_coverage_signal_gaps",
+        return_value=[],
+    ), patch(
+        "modules.extraction.pipeline.build_field_evidence", return_value={}
+    ), patch(
+        "modules.extraction.pipeline.GeminiTransport", return_value=transport
+    ), patch.object(
+        pipeline_module, "time", FakeClock(ticks)
+    ), patch.object(
+        pipeline, "_should_attempt_cache", return_value=attempt_cache
+    ):
+        variant_cls.return_value.check_and_record.return_value = {
+            "status": "known"
+        }
+        pipeline.client = client
+        pipeline._transport = transport
+        data, usage, error = pipeline.run(b"%PDF-mock-bytes", force_refresh=True)
+    return data, usage, error, transport, client
+
+
+def _steps_by_name(steps_json):
+    return {step["name"]: step for step in steps_json}
+
+
+class TestPipelineDiagnosticStages:
+    def test_pipeline_records_declared_stage_durations_without_changing_transport_calls(
+        self, pipeline, mock_db_session
+    ):
+        uploaded_file = SimpleNamespace(name="files/mock-upload")
+        created_cache = SimpleNamespace(name="caches/mock-cache")
+        data, usage, error, transport, client = _run_instrumented_pipeline(
+            pipeline,
+            reusable_cache=None,
+            uploaded_file=uploaded_file,
+            created_cache=created_cache,
+        )
+
+        assert error is None
+        assert data["classification"] == {"policy_type": "commercial_auto"}
+        assert usage is not None
+
+        saved = mock_db_session.get(ExtractionRun, data["_extraction_run_id"])
+        steps = _steps_by_name(saved.steps_json)
+        assert steps["validated"]["status"] == "success"
+        assert "duration_ms" not in steps["validated"]
+        expected_durations = {
+            "cache_lookup": 10,
+            "gemini_context": 25,
+            "routing": 40,
+            "invocation": 300,
+            "response_parse": 5,
+            "postprocess": 8,
+            "assembly": 12,
+            "local_cache_save": 3,
+        }
+        for name, duration in expected_durations.items():
+            step = steps[name]
+            assert step["duration_ms"] == duration
+            assert isinstance(step["duration_ms"], int)
+            assert step["duration_ms"] >= 0
+        assert steps["completed"]["status"] == "success"
+
+        transport.get_reusable_cache.assert_called_once()
+        transport.upload_to_gemini.assert_called_once_with(b"%PDF-mock-bytes")
+        transport.create_cache.assert_called_once_with(uploaded_file)
+        client.files.delete.assert_called_once_with(name="files/mock-upload")
+
+    @pytest.mark.parametrize(
+        ("scenario", "expected_status"),
+        [
+            ("reused", "reused"),
+            ("created", "created"),
+            ("unavailable", "unavailable"),
+        ],
+    )
+    def test_pipeline_records_safe_context_outcomes_and_uploaded_file_cleanup(
+        self, pipeline, mock_db_session, scenario, expected_status
+    ):
+        kwargs = {}
+        if scenario == "reused":
+            kwargs["reusable_cache"] = SimpleNamespace(name="caches/reused")
+        else:
+            kwargs["uploaded_file"] = SimpleNamespace(name="files/mock-upload")
+            kwargs["created_cache"] = (
+                SimpleNamespace(name="caches/new")
+                if scenario == "created"
+                else None
+            )
+        if scenario == "unavailable":
+            kwargs["attempt_cache"] = False
+
+        data, _usage, error, transport, client = _run_instrumented_pipeline(
+            pipeline, **kwargs
+        )
+
+        assert error is None
+        saved = mock_db_session.get(ExtractionRun, data["_extraction_run_id"])
+        steps = _steps_by_name(saved.steps_json)
+        assert steps["gemini_context"] == {
+            "name": "gemini_context",
+            "status": expected_status,
+            "duration_ms": 25,
+        }
+
+        if scenario == "reused":
+            transport.upload_to_gemini.assert_not_called()
+            transport.create_cache.assert_not_called()
+            client.files.delete.assert_not_called()
+            assert "gemini_file_cleanup" not in steps
+        else:
+            transport.upload_to_gemini.assert_called_once()
+            cleanup = steps["gemini_file_cleanup"]
+            assert set(cleanup) == {"name", "status", "duration_ms"}
+            assert cleanup["name"] == "gemini_file_cleanup"
+            assert cleanup["status"] == "success"
+            assert isinstance(cleanup["duration_ms"], int)
+            assert cleanup["duration_ms"] >= 0
+            client.files.delete.assert_called_once_with(
+                name="files/mock-upload"
+            )
+
+    def test_failed_upload_deletion_records_failed_cleanup_step(
+        self, pipeline, mock_db_session
+    ):
+        data, _usage, error, _transport, client = _run_instrumented_pipeline(
+            pipeline,
+            uploaded_file=SimpleNamespace(name="files/mock-upload"),
+            created_cache=SimpleNamespace(name="caches/new"),
+            delete_error=RuntimeError("delete failed"),
+        )
+
+        assert error is None
+        saved = mock_db_session.get(ExtractionRun, data["_extraction_run_id"])
+        steps = _steps_by_name(saved.steps_json)
+        cleanup = steps["gemini_file_cleanup"]
+        assert set(cleanup) == {"name", "status", "duration_ms"}
+        assert cleanup["status"] == "failed"
+        client.files.delete.assert_called_once()
