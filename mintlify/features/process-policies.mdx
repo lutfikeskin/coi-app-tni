@@ -1,0 +1,118 @@
+---
+title: "Extract and save policies"
+sidebarTitle: "Process Policies"
+description: "Upload insurance PDFs, review Gemini extraction, resolve duplicates, and save or update policy records."
+keywords: ["extraction", "review", "duplicates", "applications"]
+---
+
+Process Policies is where PDFs become searchable policy records. You upload a declarations page, renewal dec, COI, memorandum, application, or endorsement. The pipeline returns a review form. You verify, correct uncertain fields, and save.
+
+<Note>
+  Extraction requires a valid Gemini API key. Without one, **Start Extraction** is disabled. When the daily budget is reached, new Gemini calls are blocked; identical cached files still return.
+</Note>
+
+## Supported documents
+
+| Document type | What you get |
+|---|---|
+| **Declarations / renewal declarations** | Full policy fields, vehicles, drivers, coverages, additional interests |
+| **Certificate of Insurance / memorandum** | Summary coverage data, plus vehicle and driver schedules when present. GEICO-style memos also run local cargo, reefer, physical damage, and GL repairs |
+| **Application** | Full extraction, saved as **Pending** until you promote it with bound-evidence confirmation |
+| **Endorsement** | Metadata only — type, parent policy number, form number, effective date, changes summary |
+| **Quote / proposal** | Not extracted |
+
+See [Document types](/extraction/document-types) for routing details.
+
+## Uploading PDFs
+
+<Steps>
+  <Step title="Choose a policy type (optional)">
+    The default is auto-detect. Picking a type (for example Commercial Auto) skips classification and scopes the coverage registry.
+  </Step>
+  <Step title="Upload PDFs">
+    Drop one or more files onto **Drop PDF files here**.
+  </Step>
+  <Step title="Configure options">
+    - **Parallel extraction** — adaptive workers for batches larger than a handful of files.
+    - **Force Refresh (Bypass Cache)** — ignore the local hash cache and call Gemini again.
+  </Step>
+  <Step title="Start extraction">
+    Click **Start Extraction**. A batch table shows status, cache source, retries, and error class. You can download the batch report as CSV.
+  </Step>
+</Steps>
+
+Exact duplicate re-uploads that match an existing extraction **link the existing ExtractionRun only** — no extra history, document, or extracted-field rows (noop re-extraction).
+
+## Reviewing extracted data
+
+Choose **Review Individually (Side-by-Side)** unless you have a reason to skip review. The PDF sits on the left; the form on the right.
+
+### Confidence badges
+
+| Badge | Meaning |
+|---|---|
+| **High** | Clear value. Still spot-check policy number and premium. |
+| **Medium** | Likely value with some uncertainty. Verify against the PDF. |
+| **Low** | Often pre-cleared by the quality gate. Type the value from the document. |
+
+Confidence is a review hint, not verified ground truth. Only a human correction delta is recorded as a quality signal.
+
+### Review tabs
+
+<AccordionGroup>
+  <Accordion title="Vehicles">
+    Year, make, model, VIN, type, and GVW. VINs are validated against the 17-character contract. You can add or delete rows.
+  </Accordion>
+  <Accordion title="Drivers">
+    Name, license number, and excluded flag.
+  </Accordion>
+  <Accordion title="Coverages">
+    Coverage type/code plus integer limits (occurrence, aggregate, CSL, deductible). Reefer Breakdown (`CARGO_REEFER`) is a separate cargo-family row — it is not folded into Motor Truck Cargo.
+  </Accordion>
+  <Accordion title="Additional interests">
+    Additional insureds, loss payees, lienholders, certificate holders, mortgagees, and other types.
+  </Accordion>
+</AccordionGroup>
+
+## Duplicate detection and update diffs
+
+Before save, the policy number is checked against the book:
+
+<Columns cols={2}>
+  <Card title="New policy" icon="circle-plus">
+    No matching number. Saving creates a new row.
+  </Card>
+  <Card title="Exact match — update preview" icon="rotate">
+    Saving updates the existing record. Expand the preview to see field and collection diffs (including derived GL and reefer limits).
+  </Card>
+  <Card title="Same-number conflict" icon="triangle-exclamation">
+    Same number, but identity fields such as carrier or insured differ. Review carefully.
+  </Card>
+  <Card title="Possible related policy" icon="link">
+    No number match, but a likely renewal/rewrite/same-customer relationship. You can link or ignore.
+  </Card>
+</Columns>
+
+There is no standalone Compare Policies page. The update preview on this screen is the diff.
+
+## Saving
+
+Click **Create New Policy** or **Update Current Policy**. On success:
+
+- The policy is inserted or updated.
+- A customer is created or linked. Matching uses the **personal name** as the customer anchor.
+- The record is available in [Database](/features/database) and [Create Documents](/coi/overview).
+
+**Create & Next** / **Update & Next** advances the batch queue.
+
+### Application promotion
+
+Application-sourced policies stay **Pending**. They do not become Active until you confirm separate bound coverage evidence (**Promote application to active** in the policy edit dialog). Do not treat an extracted application as a bound policy.
+
+## Manual policy type override
+
+Supported types: Personal Auto, Commercial Auto, General Liability, BOP, Commercial Package, Umbrella, Motor Truck Cargo, and Unknown.
+
+<Tip>
+  If results look stale after you replaced a PDF, enable **Force Refresh**. Cache keys include file hash and extraction contract version, so prompt/schema changes already bust the cache automatically.
+</Tip>

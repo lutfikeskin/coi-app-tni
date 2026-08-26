@@ -1,0 +1,59 @@
+---
+title: "Policy query and persistence"
+sidebarTitle: "Policy services"
+description: "PolicyQueryService, PolicyPersistenceService, and the PolicyService facade for search, save, duplicates, and dashboard metrics."
+keywords: ["PolicyQueryService", "PolicyPersistenceService", "search"]
+---
+
+Policy reads and writes are split:
+
+- `AppRuntime.policy_queries(session)` → `PolicyQueryService`
+- `AppRuntime.policy_persistence(session, actor=...)` → `PolicyPersistenceService`
+- `AppRuntime.policy_review(session, actor=...)` → `PolicyReviewService`
+
+`core.services.PolicyService` forwards to query + persistence for older scripts.
+
+```python
+from core.platform.runtime import AppRuntime
+
+runtime = AppRuntime()
+with runtime.session_scope() as session:
+    queries = runtime.policy_queries(session)
+    total_policies, total_vehicles, total_premium = queries.get_dashboard_metrics()
+```
+
+### `search_policies(term, limit=100, offset=0, eager=False)`
+
+Case-insensitive search over **policy number**, **insured name**, **VIN**, and **additional interest name/type**. Empty term returns the most recent rows. Ordered by `updated_at` desc, then `id` desc.
+
+```python
+results = queries.search_policies("Progressive", limit=25)
+for policy in results:
+    print(policy.policy_number, policy.insured_name)
+```
+
+Use `count_policies(term)` for totals and `iter_policy_search_pages` for full exports.
+
+### `get_policy_by_id` / `get_policy_by_number`
+
+Return a `Policy` or `None`. `get_policy_for_edit` eager-loads collections for the edit dialog.
+
+### `get_expiring_policies(days=30)`
+
+Policies with expiration dates in the window used by the Dashboard and reports.
+
+### `detect_duplicate_for_extraction` / `preview_update_from_extraction`
+
+Used by Process Policies before save. The preview includes derived GL and reefer limit diffs.
+
+### Persistence highlights
+
+| Method | Purpose |
+|---|---|
+| `save_policy_from_extraction` | Insert or update from a reviewed extraction payload |
+| `promote_application_to_active` | Bound-evidence promotion for application-sourced pending policies |
+| `delete_policy` | Delete with customer orphan cleanup rules |
+
+<Note>
+  `ask_your_data(user_query, api_key)` still exists on `PolicyQueryService` for scripts. It is not shown on the Database page.
+</Note>

@@ -1,0 +1,27 @@
+---
+title: "Statement of No Loss"
+sidebarTitle: "No Loss Statement"
+description: "Generate a Statement of No Loss PDF from a saved policy, with optional removal-of-coverage cancellation date."
+keywords: ["no loss", "statement of no loss", "cancellation date"]
+---
+
+**Create Documents → No Loss Statement** fills a Statement of No Loss from an existing policy. The flow reuses the same policy picker and insured editor as COI.
+
+<Steps>
+  <Step title="Search and select a policy">
+    Use the same search as COI (insured, policy number, VIN, additional interest).
+  </Step>
+  <Step title="Review insured details">
+    Name, address, city, state, ZIP, insurer, and NAIC are editable for this PDF only. Policy number is read-only.
+  </Step>
+  <Step title="Optional: removal of coverage or vehicle">
+    Check **Removal of Coverage/Vehicle** to show **Cancellation date** (defaults to today). Leave it unchecked for a standard no-loss statement without a removal date.
+  </Step>
+  <Step title="Preview and download">
+    The right pane shows a live flattened PDF preview. Click **Download PDF**. The filename is derived from insured name and policy number. Download is audit-logged as `no_loss.downloaded`.
+  </Step>
+</Steps>
+
+<Info>
+  Switching policies clears the insured form and removal date for the previous policy so leftover values do not leak into the next document.
+</Info>

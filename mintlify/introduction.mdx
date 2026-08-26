@@ -1,0 +1,51 @@
+---
+title: "Your policy operations hub"
+sidebarTitle: "Introduction"
+description: "Insurance Doc Intelligence extracts policy data, stores the book, and generates COIs, no-loss statements, and cancellation requests in one Streamlit app."
+keywords: ["introduction", "Streamlit", "TNI", "policy operations"]
+---
+
+Insurance Doc Intelligence is the production Streamlit app for Truckers National Insurance CCM teams. Upload a policy PDF and Gemini extracts structured data — insureds, carriers, dates, coverages, vehicles, drivers, and additional interests. You review and correct the result, save it to SQLite, then generate certificates and related documents from the same record.
+
+The app runs on Streamlit Cloud with SQLite today. Business logic lives in `core/application/` behind `AppRuntime` factories so a future React UI can share the same services.
+
+## Current sidebar
+
+<Columns cols={2}>
+  <Card title="Dashboard" icon="house" href="/features/dashboard">
+    Portfolio counts, 30- and 60-day expiration alerts, carrier mix, and quick lookup.
+  </Card>
+  <Card title="Process Policies" icon="cloud-arrow-up" href="/features/process-policies">
+    Upload PDFs, review extraction, resolve duplicates, and save or update policies.
+  </Card>
+  <Card title="Database" icon="database" href="/features/database">
+    Search policies and customers, edit records, and download whole-book reports.
+  </Card>
+  <Card title="Create Documents" icon="folder" href="/coi/overview">
+    Nested group: **COI**, **No Loss Statement**, and **Cancellation**.
+  </Card>
+  <Card title="Extraction engine" icon="wand-magic-sparkles" href="/extraction/overview">
+    One-shot Gemini 3.1 Flash-Lite pipeline with local cache, provenance, and coverage repairs.
+  </Card>
+  <Card title="Admin" icon="shield" href="/features/admin">
+    Admins also see **Bitrix Premiums**, **Telemetry**, and **Audit Log**. Backup lives in **Settings**.
+  </Card>
+</Columns>
+
+## How it works
+
+1. **Sign in** — Google OIDC in production, or `APP_PASSWORD` for local development.
+2. **Upload** — Drop a PDF on **Process Policies**. The file hash is checked against the local extraction cache.
+3. **Extract** — The pipeline classifies document type, then runs one structured Gemini pass. Applications extract like declarations but stay **Pending** until you promote them with bound-evidence confirmation.
+4. **Review** — Confidence badges highlight uncertain fields. Duplicate detection shows an update preview when the policy number already exists.
+5. **Save** — The record lands in SQLite with coverage rows, vehicles, drivers, and additional interests. Customer matching uses the personal name as the anchor.
+6. **Generate** — Open **Create Documents** to fill an ACORD 25, Statement of No Loss, or cancellation request from the saved policy. COIs can also become Gmail drafts.
+
+Expiration alerts and expiring-policy reports sit on top of the same database. Field-by-field diffs appear on the Process Policies review screen when you re-extract an existing policy — there is no separate Compare or Renewals page.
+
+## What you need
+
+- **Python 3.11** (the Docker image is `python:3.11-slim`).
+- A **Google Gemini API key** for extraction.
+- The app running locally (`streamlit run app.py`) or on Streamlit Cloud.
+- For production: Google OAuth client, `GMAIL_TOKEN_ENCRYPTION_KEY` if you use Gmail drafts, and optional `BITRIX_WEBHOOK_URL`.

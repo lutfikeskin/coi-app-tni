@@ -1,0 +1,43 @@
+---
+title: "Bulk COI generation"
+sidebarTitle: "Bulk COI"
+description: "Generate ACORD 25 PDFs for many holders at once, download a ZIP, or create sequential Gmail drafts."
+keywords: ["bulk COI", "ZIP", "Gmail drafts"]
+---
+
+Bulk mode generates one COI per selected holder from the same policy. Coverage settings and the operations description apply to every file.
+
+<Steps>
+  <Step title="Select the policy">
+    Open **Create Documents → COI** and search as in single mode.
+  </Step>
+  <Step title="Switch to bulk mode">
+    Toggle **Bulk Mode**. The holder form becomes a multi-select of the holder library. Toggling bulk off and on resets the selection.
+  </Step>
+  <Step title="Select holders">
+    Pick every company you need. Only library entries appear here — add missing holders first (single mode **Add new holder**) or generate those COIs individually.
+  </Step>
+  <Step title="Choose type and coverages">
+    The same **COI Type** and coverage toggles (including Reefer Breakdown) apply to the whole batch. Lienholder bulk COIs require vehicle selection. `[Certificate Holder Name]` in the description is replaced per company.
+  </Step>
+  <Step title="Generate">
+    Click **Generate Bulk COIs**. PDFs are built sequentially, then packed into:
+
+    ```text
+    COIs - Insured Name - Bulk.zip
+    ```
+
+    Each file inside uses `COI - Insured Name - Certificate Holder Name.pdf`.
+  </Step>
+  <Step title="Optional: Gmail drafts">
+    Bulk Gmail drafts also run sequentially and are resumable. Use **Resume pending Gmail draft(s)** if a run was interrupted. Invalid recipients are skipped; blank recipients need confirmation.
+  </Step>
+</Steps>
+
+## Batch size
+
+There is no hard holder cap. Time scales linearly. Very large batches (50–100+ holders) take noticeably longer. Split by region or client type if you need to isolate failures.
+
+<Note>
+  Bulk mode only uses the saved holder library. For a one-off address, use [Single COI](/coi/single-coi).
+</Note>

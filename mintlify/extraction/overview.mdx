@@ -1,0 +1,64 @@
+---
+title: "How extraction works"
+sidebarTitle: "Overview"
+description: "One-shot Gemini 3.1 Flash-Lite pipeline: cache, classify, extract, assemble canonical coverages, and record an ExtractionRun."
+keywords: ["Gemini", "extraction", "cache", "ExtractionRun"]
+---
+
+Insurance Doc Intelligence uses **Gemini 3.1 Flash-Lite** (`gemini-3.1-flash-lite`) for both routing and extraction. You upload a PDF; the engine returns a normalized policy record with coverages, vehicles, drivers, and insured data.
+
+The public entry points are `core.extraction_service.ExtractionService.process_pdf` (UI, injected session) and `modules.extraction.process_pdf` (scripts and tests).
+
+## What gets extracted
+
+<Columns cols={2}>
+  <Card title="Policy information" icon="file-contract">
+    Carrier, underwriter, policy number, effective and expiration dates, premium, state of issuance.
+  </Card>
+  <Card title="Insured information" icon="user">
+    Personal name (customer anchor), address, business name / DBA when present.
+  </Card>
+  <Card title="Vehicles and drivers" icon="car">
+    Year, make, model, VIN, type, GVW. Per-vehicle physical damage linked by VIN. Driver names and licenses.
+  </Card>
+  <Card title="Coverages and interests" icon="shield-check">
+    Ontology-validated coverage rows with integer limits. Cargo and Reefer Breakdown stay separate. Additional interests by type.
+  </Card>
+</Columns>
+
+When `coverages[]` is non-empty, those rows plus `limit_structure` are authoritative. Flat `policy.*` limit strings are **derived** in assembly — do not treat raw LLM limit text as the source of truth.
+
+## Extraction flow
+
+<Steps>
+  <Step title="Create an ExtractionRun">
+    Every attempt creates a run before cache lookup. The run follows the PDF SHA-256 through the pipeline and stores model/contract identity, tokens, cost, latency, and step status. It never stores PDF bytes, raw model text, names, VINs, or policy numbers in operational telemetry.
+  </Step>
+  <Step title="Local cache lookup">
+    File hash + extraction contract version. Identical files return immediately. Prompt/schema/assembly changes bump the cache version automatically.
+  </Step>
+  <Step title="Classify and route">
+    Regex hints from the first pages can skip the LLM classifier. Otherwise the routing model classifies document type and policy type. Quotes exit as non-extractable. Applications use the full-policy goal.
+  </Step>
+  <Step title="One-shot extract">
+    A single structured Gemini pass uses a schema for that document type. This is not a multi-prompt chain.
+  </Step>
+  <Step title="Normalize, audit, repair">
+    Ontology validation, vehicle refinement, coverage backfill, VIN bind, and derived limit display. Full-policy runs also apply local-text coverage audits and high-confidence text candidate repairs. Memoranda get deterministic cargo/reefer, Comp/Coll, and GL header repairs.
+  </Step>
+  <Step title="Review and save">
+    The review form shows confidence badges. Saving records extracted-field provenance. Only canonical differences between extraction and the reviewed save are verified corrections.
+  </Step>
+</Steps>
+
+Noop re-extraction (exact duplicate of an existing run) **links the existing ExtractionRun only** — no extra `PolicyHistory`, `Document`, or `ExtractedField` rows.
+
+## Caching and budget
+
+**Force Refresh** bypasses the local cache and re-runs Gemini.
+
+Every Gemini call is logged by `UsageService`. Default daily budget is **$2.50** (`EXTRACTION_DAILY_BUDGET`). When the limit is reached, **new calls are blocked** (`llm_budget_blocked`). Cache hits still succeed.
+
+<Tip>
+  Prefer digital carrier PDFs over scans. Clear native PDFs extract more accurately than image-only scans.
+</Tip>

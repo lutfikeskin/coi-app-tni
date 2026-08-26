@@ -1,0 +1,106 @@
+---
+title: "Coverage codes and families"
+sidebarTitle: "Coverage types"
+description: "Canonical coverage families including auto, UM/UIM, GL, cargo, Reefer Breakdown, and umbrella, plus CSL supremacy and GL flat repairs."
+keywords: ["coverage ontology", "CARGO_REEFER", "GL limits"]
+---
+
+The engine maps document wording to canonical coverage codes. Limits are integers on each row (`per_occurrence`, `aggregate`, `combined_single_limit`, `deductible`). Wording aliases live in `core/coverage_extraction_vocabulary.py`; allowed codes and limit structures stay in `core/coverage_ontology.py`.
+
+## Coverage families and codes
+
+<Tabs>
+  <Tab title="Auto liability">
+    Applies to `personal_auto` and `commercial_auto`.
+
+    | Code | Description |
+    |---|---|
+    | `AUTO_LIAB_CSL` | Combined single limit |
+    | `AUTO_LIAB_BI` | Bodily injury split limit |
+    | `AUTO_LIAB_PD` | Property damage split limit |
+    | `HIRED_AUTO` | Hired auto liability |
+    | `NON_OWNED_AUTO` | Non-owned auto liability |
+    | `HIRED_AUTO_PD` | Physical damage for hired autos |
+    | `TRAILER_INTERCHANGE` | Trailer interchange |
+  </Tab>
+  <Tab title="UM/UIM">
+    | Code | Description |
+    |---|---|
+    | `UM_BI` / `UM_CSL` / `UM_PD` | Uninsured motorist |
+    | `UIM_BI` / `UIM_CSL` | Underinsured motorist |
+    | `UMUIM_CSL` / `UMUIM_BI` / `UMUIM_PD` | Combined UM/UIM (common in TX, OH) |
+  </Tab>
+  <Tab title="Physical damage">
+    Usually VIN-linked.
+
+    | Code | Description |
+    |---|---|
+    | `COMP` | Comprehensive |
+    | `COLL` | Collision |
+    | `RENTAL` | Rental reimbursement |
+    | `TOWING` | Towing and labor |
+    | `GAP` | GAP |
+    | `FULL_SAFETY_GLASS` | Full glass |
+    | `LOAN_LEASE_COVERAGE` | Loan/lease payoff |
+  </Tab>
+  <Tab title="Medical / PIP">
+    | Code | Description |
+    |---|---|
+    | `MED_PAY` | Medical payments |
+    | `PIP` | Personal injury protection |
+  </Tab>
+  <Tab title="General liability">
+    Applies to `general_liability`, `bop`, and `commercial_package`.
+
+    | Code | Description |
+    |---|---|
+    | `GL_OCCURRENCE` | Each occurrence |
+    | `GL_AGGREGATE` | General aggregate |
+    | `GL_PRODUCTS_COMP_OPS` | Products and completed operations |
+    | `GL_PERSONAL_ADV_INJURY` | Personal and advertising injury |
+    | `GL_DAMAGE_RENTED_PREM` | Damage to rented premises |
+    | `GL_MEDICAL_EXPENSE` | Medical expense |
+    | `GL_EMPLOYEE_BENEFITS` | Employee benefits liability |
+  </Tab>
+  <Tab title="Cargo and reefer">
+    Cargo legal liability and Reefer Breakdown are **different codes**. Flat Motor Truck Cargo display (`cargo_limit` / `has_cargo`) resolves from `CARGO_LEGAL_LIAB` only. Reefer uses `reefer_limit` / `has_reefer` from `CARGO_REEFER`.
+
+    | Code | Description |
+    |---|---|
+    | `CARGO_LEGAL_LIAB` | Cargo legal liability |
+    | `CARGO_BROAD_FORM` | Broad form cargo |
+    | `CARGO_REEFER` | Reefer Breakdown — temperature-sensitive cargo |
+  </Tab>
+  <Tab title="Umbrella / excess">
+    | Code | Description |
+    |---|---|
+    | `UMBRELLA_OCCURRENCE` | Umbrella each occurrence |
+    | `UMBRELLA_AGGREGATE` | Umbrella aggregate |
+    | `EXCESS_LIABILITY` | Excess liability |
+  </Tab>
+</Tabs>
+
+## Auto liability CSL supremacy
+
+If both `AUTO_LIAB_CSL` and split `AUTO_LIAB_BI` / `AUTO_LIAB_PD` appear, split rows are pruned. CSL is kept as the authoritative record.
+
+## GL flat repairs
+
+`gl_flat_limits.py` repairs Commercial General Liability section limits from local PDF text (including collapsed memo headers) into canonical `policy.gl_*` fields. Full-policy outputs synthesize `coverages[]` immediately. Multi-policy COI summaries copy repaired GL into the matching `coi_summary.policies[]` row when the policy number is unambiguous.
+
+## State-specific hints
+
+Hints improve mapping; they do not enforce statutory minimums.
+
+- **TX / OH** — prefer combined `UMUIM_*` when listed as one item.
+- **FL** — PIP common; UM and UIM usually separate.
+- **NY** — UIM may appear as `SUM`; PIP common.
+- **NJ** — Basic/Standard naming variants.
+- **PA** — Full Tort / Limited Tort preserved when present.
+- **CA** — UM and UIM often listed separately.
+
+## Eligibility
+
+Coverage codes that are illegal for the policy type (for example `COMP` on a pure GL policy) are excluded during ontology validation. Cross-line contamination from mixed PDFs is dropped, not saved.
+
+To add a coverage type, update the ontology first, then vocabulary aliases and tests. Do not paste long carrier wording lists into `prompts.py`. See the repo README section **Adding Extractable Coverage Types**.

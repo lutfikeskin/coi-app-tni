@@ -1,0 +1,30 @@
+---
+title: "Customers and identity"
+sidebarTitle: "Customer services"
+description: "Search and manage customer profiles through PolicyQueryService and IdentityService. Personal name is the customer anchor."
+keywords: ["IdentityService", "customers", "aliases"]
+---
+
+Customer search still goes through `PolicyQueryService`. Matching and party/account identity go through `AppRuntime.identity(session)` → `IdentityService`.
+
+The **personal name** is the customer anchor. Business names and DBAs are aliases (`CustomerEntity` / party aliases), not a separate primary customer.
+
+```python
+with runtime.session_scope() as session:
+    queries = runtime.policy_queries(session)
+    customers = queries.search_customers("Smith", orphan_filter="active", limit=25)
+```
+
+### `search_customers(term, orphan_filter="active", limit=25, offset=0)`
+
+Matches `Customer.full_name` and associated entity names.
+
+| `orphan_filter` | Meaning |
+|---|---|
+| `active` | At least one linked policy |
+| `all` | Every profile |
+| `orphans` | No linked policies |
+
+Use `count_customers` and `iter_customer_pages` for reports.
+
+Customers are created during policy save via identity resolution (confirmed auto-link, suggested review, or create new). Do not insert `Customer` rows from views.

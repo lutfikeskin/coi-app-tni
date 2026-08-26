@@ -1,0 +1,36 @@
+---
+title: "Authentication and secrets"
+sidebarTitle: "Authentication"
+description: "Google OIDC login, optional APP_PASSWORD, Gemini API key, and Gmail compose OAuth for drafts."
+keywords: ["OAuth", "Gemini", "Gmail", "APP_PASSWORD"]
+---
+
+Two different Google OAuth uses exist: **app login** (OIDC) and **Gmail compose** (separate connect). Extraction uses a Gemini API key. None of these is an HTTP API token.
+
+## App login
+
+Production uses Streamlit native Google OIDC. See [Configuration](/configuration) for the full secrets block (`[auth]`, `GOOGLE_OAUTH_*`, `ADMIN_EMAILS`, `AUTO_APPROVED_DOMAINS`).
+
+When OIDC is not configured, set `APP_PASSWORD`. Password login grants **local admin**.
+
+## Gemini API key
+
+Required for `ExtractionService.process_pdf` and `PolicyQueryService.ask_your_data`. Policy search, CRUD, and PDF generation from saved rows work without it.
+
+Create a key in [Google AI Studio](https://aistudio.google.com). Resolution order:
+
+1. Settings dialog (current browser session)
+2. `GEMINI_API_KEY` environment variable
+3. `.streamlit/secrets.toml`
+
+Pass the key explicitly into `process_pdf(..., api_key=...)`. Routing and extraction both use `gemini-3.1-flash-lite`.
+
+## Gmail compose
+
+Gmail is optional. Set `GMAIL_TOKEN_ENCRYPTION_KEY` and the Gmail OAuth client. Users click **Connect Gmail** to grant compose scope. Tokens are encrypted at rest and omitted from backup zips.
+
+`COIDeliveryService` / `COIDraftOperationService` create drafts only.
+
+<Warning>
+  Never commit secrets. Rotate any key that lands in git history.
+</Warning>

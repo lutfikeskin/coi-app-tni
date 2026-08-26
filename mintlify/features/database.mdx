@@ -1,0 +1,86 @@
+---
+title: "Policy database"
+sidebarTitle: "Database"
+description: "Search policies and customers, edit records, filter additional interests, and download whole-book reports."
+keywords: ["database", "search", "reports", "additional interest"]
+---
+
+The Database page is the registry for every saved policy. It has three tabs: **Policies**, **Customers**, and **Reports**.
+
+## Searching policies
+
+The search box is server-driven. Results rank by recency (`updated_at`, then `id`). The table shows up to 100 rows at a time (`POLICY_SEARCH_PAGE_LIMIT`).
+
+Search matches:
+
+- Policy number
+- Insured name
+- Vehicle VIN
+- Additional interest **name** or **interest type**
+
+Leave the box empty to see the most recent policies. Partial strings work (`Progressive`, `ABC-`). When more records match than the display limit, a caption tells you the total so you can refine the query.
+
+Click a row to select it. Keep the search text intact when you do — selection no longer wipes the filter.
+
+Default columns include Status, Policy #, Carrier, Insured, Effective, Premium, Auto Liability, Cargo, Vehicles, Drivers, Eligibility, and **Additional Interest**. Use the columns popover to show or hide fields.
+
+## Policy detail and edit
+
+Select a row to enable the action panel:
+
+<Steps>
+  <Step title="Edit the policy">
+    **Edit Policy** opens every field — carrier, insured, dates, limits, vehicles, drivers, coverages, additional interests. Changes write policy history. Application-sourced pending policies can be promoted here after you confirm bound evidence.
+  </Step>
+  <Step title="Open in Create COI">
+    Jumps to **Create Documents → COI** with the policy pre-loaded.
+  </Step>
+</Steps>
+
+Linked endorsements appear under the selected policy when they exist.
+
+## Customer portfolio
+
+The **Customers** tab lists one row per customer: active policy count, total policies, types, most recent effective date, and profile created time.
+
+| Filter | Shows |
+|---|---|
+| **Active customers** (default) | At least one active policy |
+| **All customers** | Every profile |
+| **Orphans only** | Profiles with no remaining policies |
+
+Search matches personal name, business name, and DBA aliases. Pagination is 25 customers per page. Expand a row to see policies grouped by status and to add a business name, DBA, or alias.
+
+The **personal name** is the customer anchor. Business names are aliases on that profile.
+
+## Reports
+
+The **Reports** tab builds whole-database exports server-side (not just the 100-row table). Each download is audit-logged.
+
+| Report | Contents |
+|---|---|
+| **Full Policy Database** | Every policy |
+| **Search Results (All Matches)** | All rows matching the Policies tab search, not just the visible page |
+| **Portfolio Summary** | Book-level summary |
+| **Expiring Policies** | 30 / 60 / 90 day windows |
+| **Customer Directory** | Customer profiles |
+| **Additional Interests** | Filter by name and interest type |
+
+Generate once, then download Excel and CSV. Large reports show a warning above 500 estimated rows.
+
+Footer **Export Current View** still downloads the visible grid only.
+
+## Deleting policies
+
+The **Danger Zone** expander (when search is empty) requires you to type matching policy numbers before delete is enabled.
+
+- Last policy for an extraction-only customer (no manual aliases or contact data) also deletes the customer profile.
+- Profiles with manual aliases or contact data are retained.
+
+## Backup
+
+Full SQLite / bundle backup is in **Settings**, not on this page. See [Configuration](/configuration).
+
+<Note>
+  Natural-language “chat with your data” is not on the Database screen. `PolicyQueryService.ask_your_data()` still exists for scripts. Everyday search uses the search box above.
+</Note>

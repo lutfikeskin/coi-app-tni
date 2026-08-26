@@ -1,0 +1,48 @@
+---
+title: "Generate a single COI"
+sidebarTitle: "Single COI"
+description: "Create one ACORD 25 from a saved policy, including holder library, Reefer Breakdown, and Gmail draft."
+keywords: ["COI", "certificate holder", "Gmail"]
+---
+
+**Create Documents → COI** generates one ACORD 25 for one holder from a saved policy.
+
+<Steps>
+  <Step title="Open COI">
+    Expand **Create Documents** in the sidebar and click **COI**.
+  </Step>
+  <Step title="Search and select the policy">
+    Type in **Search policies**. Matches include insured name, policy number, VIN, and additional interest. Click the policy to load it. An info banner confirms insured and policy number.
+  </Step>
+  <Step title="Enter holder details">
+    Fill **Holder Name**, **Address**, **City**, **State**, and **ZIP**, or use **Quick fill from holder library**. Use **Add new holder** to save a company into the library (optional email for drafts). Fields stay editable after quick-fill.
+  </Step>
+  <Step title="Choose the COI type">
+    - **Additional Insured** — ADDL INSD is Y; description includes the additional insured clause.
+    - **Certificate Holder** — drops the additional insured clause.
+    - **Lienholder** — cargo is replaced with Comp/Coll deductibles; select the vehicles covered by the loss payee clause.
+  </Step>
+  <Step title="Toggle coverages">
+    Confirm **General Liability**, **Automobile Liability**, **Motor Truck Cargo**, and **Reefer Breakdown**. Reefer only prints when cargo is enabled. GL aggregate radio buttons appear when GL is on.
+  </Step>
+  <Step title="Customize operations description (optional)">
+    Edit the description built from vehicles, drivers, radius, and type-specific clauses. Use **Description Font Size** (4–12 pt, default 8) if the text is long.
+  </Step>
+  <Step title="Review insured details">
+    Insured name, address, city, state, ZIP, and NAIC are pre-filled. Edits apply only to this PDF.
+  </Step>
+  <Step title="Download or create a Gmail draft">
+    Generate the flattened PDF and click **Download**. Holder name is required. Lienholder COIs need at least one vehicle.
+
+    If Gmail is connected, create a draft instead of (or after) downloading. The draft is persisted; resume it if the request is interrupted. The app does not send the message.
+  </Step>
+</Steps>
+
+## Insurer name on the COI
+
+1. Legal entity / underwriter name when present.
+2. Carrier brand name otherwise.
+
+<Tip>
+  Verify coverage toggles against the policy before you generate. A COI that shows coverage the policy does not include creates agency liability.
+</Tip>

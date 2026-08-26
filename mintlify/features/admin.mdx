@@ -1,0 +1,41 @@
+---
+title: "Admin: Bitrix, telemetry, and audit"
+sidebarTitle: "Admin"
+description: "Admin-only Bitrix premium sync, telemetry, audit log, and user approval for Insurance Doc Intelligence."
+keywords: ["admin", "bitrix", "telemetry", "audit"]
+---
+
+Admins see three extra sidebar pages: **Bitrix Premiums**, **Telemetry**, and **Audit Log**. User approval and backup also live in **Settings**.
+
+## Bitrix Premiums
+
+Preview Bitrix deal premiums, run scheduled sync, and import exact policy-number matches.
+
+- Configure `BITRIX_WEBHOOK_URL` in secrets for production. You can paste a session-only webhook override on the page for testing.
+- Set `BITRIX_AUTO_SYNC=1` to sync in a background thread while the app runs. The first cycle runs at startup, then every `BITRIX_SYNC_INTERVAL_HOURS` (default 6).
+- Auto-apply happens only for **exact policy number** matches. Extraction- and manual-sourced display premiums are never overwritten. Bitrix still caches CRM premium in `bitrix_premium*` and `external_premium_snapshots` for comparison.
+- Use **Sync now** plus filters (status, changed-only) to review non-auto matches.
+- CLI: `python scripts/run_bitrix_sync.py`. Legacy rows with premium but no source: `python scripts/backfill_premium_source.py --apply`.
+
+On SQLite, the scheduler and Streamlit pages share one database file with a single writer lock. Each sync cycle uses a short-lived session.
+
+## Telemetry
+
+**Telemetry** shows operational `app_events` (extraction outcomes, budget blocks, COI generation). Default retention is 90 days. Events store correlation IDs and safe metadata — not PDFs, VINs, or policy payloads.
+
+## Audit Log
+
+**Audit Log** is the user-action trail (`audit_events`): login, policy save/edit, COI/Gmail draft activity, backup export/import, report downloads. Default retention is 365 days (`AUDIT_RETENTION_DAYS`).
+
+Audit records include actor, action, result, and redacted object references. They never include OAuth tokens, API keys, email bodies, recipient addresses, complete policy payloads, policy numbers, VINs, or license numbers. Gmail activity records **draft creation only** because send happens in Gmail.
+
+## Settings: users and backup
+
+Open **Settings** from the sidebar footer.
+
+- **User approval** — Google accounts outside `ADMIN_EMAILS` and `AUTO_APPROVED_DOMAINS` wait here.
+- **Backup and restore** — prepare a zip, then download. Gmail credentials are excluded from bundles. Import replaces or merges according to the backup service prompts; run post-import backfills when restoring production data.
+
+<Tip>
+  If Settings used to feel slow, that was the backup zip building on every open. The zip is now built only when you ask to prepare a download.
+</Tip>

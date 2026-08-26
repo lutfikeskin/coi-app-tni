@@ -1,0 +1,69 @@
+---
+title: "Troubleshooting"
+sidebarTitle: "Troubleshooting"
+description: "Fixes for extraction errors, budget blocks, OAuth, Gmail drafts, duplicates, and document generation."
+keywords: ["troubleshooting", "budget", "gmail", "oauth"]
+---
+
+Find the symptom that matches what you see.
+
+<AccordionGroup>
+  <Accordion title="Extraction returns empty or wrong data">
+    1. Upload a declarations page, renewal, memorandum, COI, or application — not a quote, binder, or loss run.
+    2. Confirm the sidebar shows **API Active**.
+    3. Enable **Force Refresh** if you replaced the PDF or suspect a stale cache.
+    4. Scanned image-only PDFs extract less accurately than native digital files.
+    5. Override policy type on the review form if classification is wrong.
+    6. For GEICO-style memos, confirm cargo/reefer and GL after the deterministic repairs — Force Refresh if the PDF text is new.
+  </Accordion>
+
+  <Accordion title="API key missing or extraction disabled">
+    Set `GEMINI_API_KEY` in the environment or `.streamlit/secrets.toml`, or paste it in **Settings** for this session only. Session keys vanish on refresh. Restart the app after changing env vars.
+  </Accordion>
+
+  <Accordion title="Daily budget limit reached">
+    Default is **$2.50** per Eastern day (`EXTRACTION_DAILY_BUDGET`). This **blocks new Gemini calls**, including Force Refresh. Cache hits still work. Raise the env var and restart, or wait until midnight Eastern. Resetting the Settings meter does not raise the configured cap.
+  </Accordion>
+
+  <Accordion title="Cannot sign in / OAuth callback error">
+    Streamlit is pinned at 1.56.0 with Authlib 1.6.11. Register both the Gmail root redirect and `/oauth2callback` on the Google client. For local work without OIDC, set `APP_PASSWORD` and use the password screen.
+  </Accordion>
+
+  <Accordion title="Gmail drafts fail">
+    1. Set `GMAIL_TOKEN_ENCRYPTION_KEY` (stable Fernet key).
+    2. Click **Connect Gmail** on Create COI — compose scope is separate from login.
+    3. Move the OAuth consent screen to Production to avoid seven-day test-token expiry.
+    4. Resume pending draft operations instead of creating duplicates.
+    5. The app never sends mail; finish in Gmail.
+  </Accordion>
+
+  <Accordion title="COI, No Loss, or Cancellation PDF is blank or wrong">
+    Save the policy first. Confirm coverage toggles (cargo vs reefer). Holder name is required for COIs. Templates live under `data/` (`COI Example.pdf`, `statement_of_no_loss.pdf`, `cancellation_form.pdf`). Switch policies to reset insured fields so values do not leak.
+  </Accordion>
+
+  <Accordion title="Duplicate policy rows">
+    On re-extract, choose **Update Current Policy** when the number matches. Delete extras from Database **Danger Zone** (type the policy numbers to confirm). Unusual punctuation in numbers can evade matching — compare the two strings carefully.
+  </Accordion>
+
+  <Accordion title="Application saved but not usable as in-force">
+    Application extractions stay **Pending** until you promote them in the edit dialog after verifying bound evidence. That is intentional.
+  </Accordion>
+
+  <Accordion title="I cannot find Renewals or Compare Policies">
+    Those sidebar pages are not in this build. Use **Dashboard** expiration alerts, **Database → Reports → Expiring Policies**, and the Process Policies **update preview**.
+  </Accordion>
+
+  <Accordion title="Export is missing rows / backup is slow">
+    **Export Current View** is the visible grid only. Use **Reports** for whole-book files. Full backup is in **Settings** and is prepared on demand, not on every Settings open.
+  </Accordion>
+
+  <Accordion title="Settings crashed or Bitrix did not apply a premium">
+    Backup zip build is deferred until download. Bitrix auto-apply skips extraction- and manual-sourced premiums; check **Bitrix Premiums** for unmatched deals and exact policy-number matching.
+  </Accordion>
+</AccordionGroup>
+
+## Getting help
+
+- Feature pages in this site for the screen you are on
+- Admin **Audit Log** and **Telemetry** for action and extraction outcomes
+- `logs/app.log` on local runs for stack traces

@@ -1,0 +1,108 @@
+---
+title: "Configuration"
+sidebarTitle: "Configuration"
+description: "Gemini, Google OAuth, Gmail drafts, Bitrix sync, extraction budget, holders, and backup settings for Insurance Doc Intelligence."
+keywords: ["secrets", "oauth", "gmail", "bitrix", "budget"]
+---
+
+Day-to-day controls live in the **Settings** dialog at the bottom of the sidebar. Deployed environments should set secrets in `.streamlit/secrets.toml` or the process environment. Do not commit secrets, local SQLite files, extraction cache, OAuth tokens, or generated PDFs.
+
+## Gemini API key
+
+The Gemini key authenticates extraction (and the unused natural-language query helper on `PolicyQueryService`).
+
+| Source | When to use |
+|---|---|
+| **Settings dialog** | Paste a key for the current browser session. Closing the tab clears it. |
+| **`GEMINI_API_KEY` env var** | Local shells and containers. |
+| **`.streamlit/secrets.toml`** | Streamlit Cloud and shared servers. |
+
+The first non-empty value wins: Settings session → environment → secrets file.
+
+<Warning>
+  Never commit the API key. If it appears in git history, rotate it in Google AI Studio.
+</Warning>
+
+## Google login
+
+Production uses native Streamlit Google OIDC. Register both redirect URIs on the same OAuth web client:
+
+- Root `GOOGLE_OAUTH_REDIRECT_URI` for **Gmail connection**
+- `/oauth2callback` for **app login**
+
+```toml
+GOOGLE_OAUTH_CLIENT_ID = "<id>.apps.googleusercontent.com"
+GOOGLE_OAUTH_CLIENT_SECRET = "<secret>"
+GOOGLE_OAUTH_REDIRECT_URI = "https://<your-app>.streamlit.app"
+GMAIL_TOKEN_ENCRYPTION_KEY = "<url-safe-fernet-key>"
+
+ADMIN_EMAILS = "owner@example.com"
+AUTO_APPROVED_DOMAINS = "trusted-domain.com"
+
+[auth]
+redirect_uri = "https://<your-app>.streamlit.app/oauth2callback"
+cookie_secret = "<strong-random-cookie-secret>"
+client_id = "<id>.apps.googleusercontent.com"
+client_secret = "<secret>"
+server_metadata_url = "https://accounts.google.com/.well-known/openid-configuration"
+```
+
+`ADMIN_EMAILS` become admins automatically. `AUTO_APPROVED_DOMAINS` become users automatically. Everyone else waits in the Settings approval queue.
+
+When OIDC is not configured, the app falls back to `APP_PASSWORD`. Password login is local-admin.
+
+## Gmail drafts
+
+COI delivery creates Gmail drafts. It never sends messages.
+
+- Click **Connect Gmail** on Create COI to request compose scope separately from login.
+- Refresh tokens are encrypted with `GMAIL_TOKEN_ENCRYPTION_KEY`. Generate one with:
+
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+Keep the Fernet key stable. Logout keeps Gmail authorization; **Disconnect Gmail** revokes it. Draft PDF bytes are retained for `COI_DRAFT_PDF_RETENTION_DAYS` (default 30); operation metadata for `COI_DRAFT_OPERATION_RETENTION_DAYS` (default 365). Gmail credentials are excluded from downloadable backups.
+
+## Extraction quality gate
+
+| Setting | Behavior |
+|---|---|
+| **Off** | Pre-fill every extracted value. |
+| **Clear low-confidence fields** | Default. Blank `low` fields on the review form. |
+| **Clear low + medium-confidence fields** | Only `high` fields stay pre-filled. |
+
+Saving is never blocked by confidence. Human edits are the only verified corrections — model confidence is not treated as ground truth.
+
+## Daily usage budget
+
+Gemini spend is tracked per Eastern calendar day.
+
+- Default limit: `$2.50`, overridable with `EXTRACTION_DAILY_BUDGET`.
+- The sidebar meter shows spend, call count, and tokens.
+- **This is a hard stop.** When spend reaches the limit, new Gemini calls are blocked until the next day or you raise the budget. Cached extractions still return.
+
+Reset the on-screen meter from **Settings → Usage Management**. That does not raise the configured limit.
+
+## Bitrix premium sync
+
+Set `BITRIX_WEBHOOK_URL` to an inbound REST webhook. `BITRIX_AUTO_SYNC=1` runs scheduled sync in a background thread while the app is up (first cycle immediately, then every `BITRIX_SYNC_INTERVAL_HOURS`, default 6).
+
+Exact policy-number matches apply automatically unless the display premium is already extraction- or manual-sourced. Admins review unmatched rows on **Bitrix Premiums**. One-shot CLI: `python scripts/run_bitrix_sync.py`.
+
+## Certificate holders
+
+Holders start from `data/coi_holders.json` and can be **saved from the Create COI page**. Use **Add new holder** to append to the library without editing files. `data/carrier_hints.json` still supplies static extraction hints for unusual declarations layouts.
+
+## Backup and import
+
+Full database backup and restore live in **Settings**, not on the Database page. Prepare the zip first, then download it — the zip is not built on every Settings open. Gmail OAuth credentials are stripped from backup bundles. After import, run the documented backfill scripts if you restore into a schema that expects them.
+
+## Audit and telemetry retention
+
+| Store | Default retention | Who can see it |
+|---|---|---|
+| `audit_events` | 365 days (`AUDIT_RETENTION_DAYS`) | Admins on **Audit Log** |
+| `app_events` | 90 days | Admins on **Telemetry** |
+
+Audit rows store identity, action, result, and redacted object references. They never store OAuth tokens, API keys, PDFs, email bodies, recipient addresses, full policy payloads, policy numbers, VINs, or license numbers.

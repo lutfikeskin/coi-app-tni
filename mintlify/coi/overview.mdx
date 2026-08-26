@@ -1,0 +1,56 @@
+---
+title: "ACORD 25 Certificate of Insurance"
+sidebarTitle: "COI overview"
+description: "Generate ACORD 25 COIs from saved policies, including Reefer Breakdown, persistable holders, flattened PDFs, and Gmail drafts."
+keywords: ["COI", "ACORD 25", "Gmail", "reefer"]
+---
+
+Open **Create Documents → COI** in the sidebar. The app fills an ACORD 25 from a saved policy so you do not re-key limits, dates, or insured data.
+
+## How it works
+
+1. **Select the policy** — search by insured name, policy number, VIN, or additional interest.
+2. **Choose a certificate holder** — quick-fill from the holder library, add a new holder in place, or type details.
+3. **Configure coverage sections** — General Liability, Automobile Liability, Motor Truck Cargo, and **Reefer Breakdown** (cargo must be on for reefer to print).
+4. **Download or draft** — generate a flattened PDF, or create a Gmail draft. The app never sends mail.
+
+## What goes on the COI
+
+Pulled from the policy record:
+
+- Insurer legal entity name when present, otherwise carrier brand
+- Insured name and address
+- Policy number, effective date, expiration date
+- Coverage sections and limits, including cargo and reefer when enabled
+- Certificate holder name, address, and optional email for Gmail drafts
+
+You can edit insured name, address, and NAIC on the page without changing the stored policy.
+
+## Coverage sections
+
+| Section | Behavior |
+|---|---|
+| **General Liability** | Pre-checked from GL evidence. Choose general aggregate when enabled. |
+| **Automobile Liability** | Pre-checked from auto liability evidence. |
+| **Motor Truck Cargo** | Pre-checked from cargo legal liability (`CARGO_LEGAL_LIAB`). Disabled for Lienholder COIs. |
+| **Reefer Breakdown** | Separate from cargo. Uses `CARGO_REEFER` / `reefer_limit`. Only prints when cargo is also enabled. |
+
+Toggles are pre-set from extraction. Always verify before generating.
+
+## Holder library
+
+Holders load from `data/coi_holders.json` and from holders you save in the UI (**Add new holder**). Saved holders persist for later single and bulk runs. Include email when you want Gmail drafts pre-addressed.
+
+## File naming and flattening
+
+```text
+COI - Insured Name - Certificate Holder Name.pdf
+```
+
+Invalid Windows filename characters are replaced with spaces. Generated PDFs are flattened like the No Loss and Cancellation forms so fields are not left fillable when the flattener is available.
+
+## Gmail drafts
+
+Connect Gmail from the Create COI prompt or the sidebar. Draft operations are persisted and resumable, use deterministic message IDs to avoid duplicates after interrupted responses, and process bulk work sequentially. Invalid recipients are blocked; a blank-recipient draft needs explicit confirmation.
+
+See [Single COI](/coi/single-coi) and [Bulk COI](/coi/bulk-coi). Related documents: [Statement of No Loss](/documents/no-loss) and [Cancellation](/documents/cancellation).

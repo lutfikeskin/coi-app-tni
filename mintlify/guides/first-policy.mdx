@@ -1,0 +1,43 @@
+---
+title: "Upload and save your first policy"
+sidebarTitle: "First policy"
+description: "Walkthrough: upload a PDF, review extraction, handle duplicates, and save the first policy record."
+keywords: ["first policy", "upload", "save"]
+---
+
+This guide walks through uploading a PDF, reviewing extraction, and saving your first record.
+
+<Steps>
+  <Step title="Open Process Policies">
+    Click **Process Policies** in the sidebar. Nothing is written to the database until you save.
+  </Step>
+  <Step title="Upload a PDF">
+    Prefer a **declarations page** or carrier **memorandum**. Supported lines include personal auto, commercial auto, general liability, BOP, commercial package, umbrella, and motor truck cargo. Applications extract too but stay pending. Quotes are skipped.
+  </Step>
+  <Step title="Wait for extraction">
+    A spinner runs while Gemini 3.1 Flash-Lite processes the file. Cached identical files return immediately. Do not navigate away mid-run.
+  </Step>
+  <Step title="Review identity fields">
+    Check insured name, policy number, carrier, dates, and premium. Red badges are low confidence — confirm those against the PDF.
+  </Step>
+  <Step title="Review schedules">
+    Open Vehicles, Drivers, Coverages, and Additional Interests. Confirm VINs, cargo vs reefer limits, and GL aggregates.
+  </Step>
+  <Step title="Check duplicate status">
+    **New policy**, **exact match with update preview**, **same-number conflict**, or **possible related policy**. Expand the diff before updating an existing number.
+  </Step>
+  <Step title="Save">
+    Click **Create New Policy** or **Update Current Policy**. A success banner confirms the write. The record appears on **Database** and in **Create Documents** search.
+  </Step>
+</Steps>
+
+## After saving
+
+- **Database** — search, edit, or run reports.
+- **Create Documents → COI** — certificate for a holder.
+- **No Loss Statement** / **Cancellation** — related PDFs from the same policy.
+- **Dashboard** — counts and expiration alerts update on the next load.
+
+<Note>
+  Re-uploading the same PDF hits the local cache unless you enable **Force Refresh**. Exact duplicate matches also noop-link the existing extraction run.
+</Note>

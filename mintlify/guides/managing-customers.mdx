@@ -1,0 +1,47 @@
+---
+title: "Manage customer profiles"
+sidebarTitle: "Managing customers"
+description: "How customer profiles are created from personal names, linked to policies, searched, and cleaned up."
+keywords: ["customers", "personal name", "aliases"]
+---
+
+Customer profiles are created when you save a policy. The **personal name** is the customer anchor — not the business name. Business names, DBAs, and aliases hang off that profile so one person or principal can carry multiple commercial policies.
+
+## How customers are created
+
+On save, the system matches the insured personal name to an existing profile (normalization and variants, including DBA and business aliases).
+
+- **Confirmed match** — auto-link.
+- **Suggested match** — you confirm on the review screen.
+- **No match** — create a new profile.
+
+## Customer portfolio
+
+Open **Database → Customers**.
+
+| Filter | Shows |
+|---|---|
+| **Active customers** | At least one policy (default) |
+| **All customers** | Every profile |
+| **Orphans only** | No remaining policies |
+
+Search matches personal name, business name, and aliases. Expand a row to add a business name, DBA, or alias so future extractions match correctly.
+
+## Orphan cleanup
+
+- Last policy deleted for an **extraction-only** customer (no manual aliases or contact data) → profile is removed.
+- Profile has **manual aliases or contact data** → it is retained and shows under Orphans.
+
+## Reassigning a policy
+
+If matching linked the wrong person:
+
+1. Find the policy on **Database → Policies**.
+2. Open **Edit Policy**.
+3. Reassign the customer and confirm.
+
+If the old profile has no other policies and no manual data, it is cleaned up.
+
+<Tip>
+  Add business-name aliases as soon as you know the DBA. That improves later auto-link quality more than putting the DBA in the personal-name field.
+</Tip>

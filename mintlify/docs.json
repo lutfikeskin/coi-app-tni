@@ -1,0 +1,129 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "name": "Insurance Doc Intelligence",
+  "theme": "luma",
+  "colors": {
+    "primary": "#005AA9",
+    "light": "#4aa7ee",
+    "dark": "#003366"
+  },
+  "favicon": "/favicon.svg",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "configuration"
+            ]
+          },
+          {
+            "group": "Core Features",
+            "pages": [
+              "features/dashboard",
+              "features/process-policies",
+              "features/database",
+              "features/admin"
+            ]
+          },
+          {
+            "group": "Create Documents",
+            "pages": [
+              "coi/overview",
+              "coi/single-coi",
+              "coi/bulk-coi",
+              "documents/no-loss",
+              "documents/cancellation"
+            ]
+          },
+          {
+            "group": "Extraction Engine",
+            "pages": [
+              "extraction/overview",
+              "extraction/document-types",
+              "extraction/coverage-types",
+              "extraction/confidence-quality"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/first-policy",
+              "guides/managing-customers",
+              "guides/renewal-workflow",
+              "guides/troubleshooting"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Overview",
+            "pages": [
+              "api/overview",
+              "api/authentication"
+            ]
+          },
+          {
+            "group": "Application services",
+            "pages": [
+              "api/policy-service",
+              "api/customer-service",
+              "api/extraction-service"
+            ]
+          },
+          {
+            "group": "Documents and usage",
+            "pages": [
+              "api/coi-service",
+              "api/usage-service"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "navbar": {
+    "primary": {
+      "type": "github",
+      "href": "https://github.com/lutfikeskin/coi-app-tni"
+    }
+  },
+  "logo": {
+    "light": "/images/logo.png",
+    "dark": "/images/logo.png"
+  },
+  "appearance": {
+    "default": "light",
+    "strict": true
+  },
+  "background": {
+    "color": {
+      "light": "#ffffff",
+      "dark": "#ffffff"
+    }
+  },
+  "redirects": [
+    {
+      "source": "/features/renewals",
+      "destination": "/guides/renewal-workflow",
+      "permanent": true
+    },
+    {
+      "source": "/features/compare-policies",
+      "destination": "/features/process-policies",
+      "permanent": true
+    },
+    {
+      "source": "/features/review-history",
+      "destination": "/features/process-policies",
+      "permanent": true
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+---
+title: "In-process Python services"
+sidebarTitle: "Overview"
+description: "Call AppRuntime factories for policies, extraction, COI, usage, and admin. There is no HTTP REST API in this release."
+keywords: ["AppRuntime", "Python API", "services"]
+---
+
+Insurance Doc Intelligence exposes an **in-process Python service layer**. Streamlit views call `AppRuntime` factories. Scripts and tests should do the same. There is no HTTP REST API in the current release.
+
+`core.services.PolicyService` still exists as a **compatibility facade** over `PolicyQueryService` and `PolicyPersistenceService`. New code should use `AppRuntime`.
+
+## Getting a runtime
+
+```python
+from core.database import get_db_engine, get_session
+from core.platform.runtime import AppRuntime
+
+runtime = AppRuntime(engine=get_db_engine())
+session = get_session(runtime.engine)
+
+queries = runtime.policy_queries(session)
+usage = runtime.usage(session)
+```
+
+Prefer `runtime.session_scope()` when you want commit/rollback:
+
+```python
+with runtime.session_scope() as session:
+    metrics = runtime.policy_queries(session).get_dashboard_metrics()
+```
+
+## Factory map
+
+| Factory | Returns | Use for |
+|---|---|---|
+| `policy_queries` | `PolicyQueryService` | Search, dashboard metrics, duplicate detection, update preview |
+| `policy_persistence` | `PolicyPersistenceService` | Save, update, delete, application promotion |
+| `policy_review` | `PolicyReviewService` | Review-queue save paths and promotion |
+| `extraction` | `ExtractionService` | `process_pdf` with injected session |
+| `extraction_runs` | `ExtractionRunService` | Run lifecycle / provenance |
+| `identity` | `IdentityService` | Customer / party matching |
+| `portfolio` | `PortfolioService` | Database/dashboard aggregations and export audit |
+| `database_reports` | `DatabaseReportService` | Whole-book Excel/CSV reports |
+| `coi_workflow` | `COIWorkflowService` | COI payload + PDF generation |
+| `coi_delivery` | `COIDeliveryService` | Gmail draft audit/telemetry |
+| `usage` | `UsageService` | Gemini spend and budget |
+| `backup` | `BackupService` | Zip export/import and holder library |
+| `bitrix_sync` | `BitrixSyncService` | Scheduled premium sync |
+
+PDF generators also exist outside the runtime: `modules.coi.generator.COIGenerator`, `modules.no_loss.generator.NoLossGenerator`, `modules.cancellation.generator.CancellationGenerator`.
+
+## Error handling
+
+- Query methods return lists, objects, or `None`.
+- Save/delete methods return `(success: bool, message: str)` or a metadata dict.
+- `ExtractionService.process_pdf` / `modules.extraction.process_pdf` return `(data, usage_metadata, error_message)`.
+- Budget exhaustion surfaces as an extraction error (`llm_budget_blocked`), not a raised exception from the transport wrapper.
+
+<Note>
+  Views must not construct `AuditService`, `TelemetryService`, or `PolicyService` directly. Route audit and telemetry through application services. Architecture tests in `tests/test_architecture_boundaries.py` enforce this.
+</Note>

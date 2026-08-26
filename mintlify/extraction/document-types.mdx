@@ -1,0 +1,57 @@
+---
+title: "Supported document types"
+sidebarTitle: "Document types"
+description: "How declarations, COIs, memoranda, applications, endorsements, and quotes are classified and extracted."
+keywords: ["document types", "memorandum", "application", "endorsement"]
+---
+
+Before extraction, the engine classifies the PDF and chooses an extraction goal: `full_policy`, `coi_summary`, `endorsement_summary`, or skip.
+
+## Supported document types
+
+| Document type | Extractable | Goal | Result |
+|---|---|---|---|
+| `declarations_page` | Yes | `full_policy` | Full fields, vehicles, drivers, coverages, additional interests |
+| `renewal_declarations` | Yes | `full_policy` | Same as declarations |
+| `application` | Yes | `full_policy` | Same extraction shape; saved **Pending** until bound-evidence promotion |
+| `certificate_of_insurance` | Yes | `coi_summary` | Summary coverage; vehicles/drivers when present |
+| `memorandum` | Yes | `coi_summary` | Same as COI, plus deterministic memo repairs |
+| `endorsement` | Yes | `endorsement_summary` | Metadata only |
+| `quote` | No | skip | Pre-bind; limits may change |
+| `unknown` | Yes | `full_policy` | Fallback full extraction |
+
+## COI and memorandum notes
+
+Certificates and memoranda use a smaller COI-summary schema, then normalize to the standard policy shape.
+
+- Insured address fields are preserved; combined lines are split when the US format is clear.
+- Med Pay “included” wording is kept as textual `med_pay_limit` rather than dropped.
+- `has_general_liability` and `has_auto_liability` come from visible rows and limits.
+- Single-policy memoranda (0–1 `coi_summary.policies` rows) synthesize Auto/Cargo/Reefer/GL/Med Pay rows for review. Multi-policy certificates skip shared synthesize; per-policy save backfill owns that path.
+
+GEICO-style memos also run local-text repairs after Gemini:
+
+- GL collapsed headers (`INCLSchedule`, `LIABILITYEach`)
+- Cargo / Reefer from `With Refrigeration` slash pairs
+- ACTIVE VEHICLES Comp/Coll stanzas onto VIN-scoped `COMP`/`COLL` rows
+
+## Applications
+
+Applications **are extractable**. They are not quotes. After save they remain **Pending** until you promote them in the edit dialog with confirmation of separate bound coverage evidence. Do not treat an application as an in-force policy.
+
+## Endorsements
+
+Endorsement extraction captures effective date, form number, description, and a changes summary. It does **not** automatically rewrite the parent policy. Review alongside the original record and apply updates yourself.
+
+## Policy type override
+
+Document type (routing) and policy type (schema + coverage eligibility) are independent. You can override policy type on the review form:
+
+- Personal: `personal_auto`, `umbrella`
+- Commercial: `commercial_auto`, `general_liability`, `bop`, `commercial_package`, `motor_truck_cargo`, `unknown`
+
+Changing policy type does not reclassify a COI as a declarations page.
+
+<Warning>
+  Quotes are not extractable. Upload a bound declarations page, renewal, memorandum, or application instead.
+</Warning>

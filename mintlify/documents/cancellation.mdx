@@ -1,0 +1,29 @@
+---
+title: "Cancellation request"
+sidebarTitle: "Cancellation"
+description: "Generate a cancellation request PDF from a saved policy, including policy type, term dates, and agency code."
+keywords: ["cancellation", "policy type", "agency code"]
+---
+
+**Create Documents → Cancellation** fills a cancellation request from an existing policy. Layout matches the COI / No Loss editor: form on the left, flattened PDF preview on the right.
+
+<Steps>
+  <Step title="Search and select a policy">
+    Use the shared policy picker.
+  </Step>
+  <Step title="Review insured details">
+    Edit insured name and address for this PDF only. Policy number and term dates are read-only.
+  </Step>
+  <Step title="Set cancellation details">
+    - **Policy type** — pre-filled from the policy account type; you can edit the label.
+    - **Cancellation date** — defaults to today.
+    - **Agency code** — derived from the carrier / underwriter mapping and is read-only.
+  </Step>
+  <Step title="Preview and download">
+    Download the flattened PDF. The filename uses insured name and policy number. Download is audit-logged as `cancellation.downloaded`.
+  </Step>
+</Steps>
+
+<Note>
+  This page generates a cancellation **request form**. It does not change the policy status in the database. Update status from the Database edit dialog if the policy is actually cancelled.
+</Note>

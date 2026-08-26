@@ -1,0 +1,57 @@
+---
+title: "Portfolio dashboard"
+sidebarTitle: "Dashboard"
+description: "Live policy, vehicle, and premium counts plus 30- and 60-day expiration alerts and quick lookup."
+keywords: ["dashboard", "expirations", "portfolio"]
+---
+
+The Dashboard is the default landing page. It shows a live snapshot of the book: policy count, vehicles on file, total premium, and which policies expire soon.
+
+## Key metrics
+
+Three cards at the top update as you save or edit policies.
+
+<Columns cols={3}>
+  <Card title="Total policies" icon="file-contract">
+    Count of every policy record, regardless of status or type.
+  </Card>
+  <Card title="Total vehicles" icon="truck">
+    Sum of vehicles attached to every policy.
+  </Card>
+  <Card title="Total premium" icon="circle-dollar-to-slot">
+    Aggregate premium across all policies, parsed from stored currency strings.
+  </Card>
+</Columns>
+
+## Expiration alerts
+
+Upcoming expirations split into two buckets:
+
+<Columns cols={2}>
+  <Card title="Expiring within 30 days" icon="circle-exclamation">
+    Red banner. Each row shows policy number, insured, carrier, expiration date, and days remaining.
+  </Card>
+  <Card title="Expiring in 31–60 days" icon="triangle-exclamation">
+    Warning banner. Start renewal conversations while there is still runway.
+  </Card>
+</Columns>
+
+Expand **View expiring policies** or **View upcoming expirations** for the full list. There is no separate Renewals sidebar page. For a downloadable expiration list, use **Database → Reports → Expiring Policies** (30 / 60 / 90 day windows).
+
+When no policies expire in the next 60 days, a green confirmation replaces the alert section.
+
+## Policy timeline and carrier mix
+
+**Expiration Timeline (Next 6 Months)** charts how many policies expire each month. Months with zero expirations are omitted.
+
+**Policies by Carrier** shows concentration across carriers.
+
+## Recent activity and quick lookup
+
+Recent Activity lists the five most recently saved or updated policies (number, insured, carrier, timestamp).
+
+**Quick Lookup** searches by policy number or insured name. Select a match to edit it or jump to COI creation without leaving the Dashboard.
+
+<Tip>
+  Open the Dashboard at the start of the day. The 30-day bucket tells you which accounts crossed into the red zone overnight. Generate documents from **Create Documents** after you confirm the policy record.
+</Tip>

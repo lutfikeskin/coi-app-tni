@@ -1,0 +1,36 @@
+---
+title: "UsageService"
+sidebarTitle: "Usage service"
+description: "Track Gemini token spend per Eastern day and enforce EXTRACTION_DAILY_BUDGET."
+keywords: ["UsageService", "budget", "tokens"]
+---
+
+`AppRuntime.usage(session)` → `UsageService`. Every Gemini call from the extraction transport is logged here.
+
+```python
+with runtime.session_scope() as session:
+    usage = runtime.usage(session)
+    spend = usage.get_daily_usage()
+    over = usage.is_over_budget(daily_limit=2.5)
+```
+
+`core.services.UsageService` is the same class (re-exported).
+
+### Daily window
+
+Costs are summed for the current **US Eastern** calendar day.
+
+| Method | Returns |
+|---|---|
+| `get_daily_usage()` | `float` USD spend today |
+| `get_todays_call_count()` | `int` |
+| `get_todays_token_stats()` | `(input_tokens, output_tokens)` |
+| `is_over_budget(daily_limit=1.0)` | `bool` — transport uses `DEFAULT_DAILY_BUDGET` (default `2.5`, env `EXTRACTION_DAILY_BUDGET`) |
+| `get_recent_usage(limit=10)` | Recent log rows |
+| `clear_usage()` | Clears the meter (Settings reset). Does not change the configured cap. |
+
+When `is_over_budget` is true, `gemini_transport` **does not call Gemini**. Extraction returns a budget error. Cached results still return.
+
+<Info>
+  `core.services.PolicyService` is not required to log usage. The extraction pipeline logs through the injected session’s `UsageService`.
+</Info>

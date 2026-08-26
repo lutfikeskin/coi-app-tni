@@ -1,0 +1,37 @@
+---
+title: "Handle expirations and renewals"
+sidebarTitle: "Renewal workflow"
+description: "Use Dashboard alerts, Database expiration reports, and Process Policies update diffs — there is no separate Renewals page."
+keywords: ["renewals", "expirations", "update preview"]
+---
+
+There is **no Renewals sidebar page**. Expiration work uses the Dashboard, Database reports, and the Process Policies update preview.
+
+<Steps>
+  <Step title="See what is expiring">
+    Open **Dashboard**. Expand the 30-day and 31–60-day buckets. For a spreadsheet, go to **Database → Reports → Expiring Policies** and pick a 30 / 60 / 90 day window.
+  </Step>
+  <Step title="Confirm the live record">
+    Search the policy on **Database**. Fix insured, dates, or limits if the stored row is wrong before you generate documents or upload a renewal dec.
+  </Step>
+  <Step title="Reach out outside the app">
+    The app does not send renewal reminder emails. Use Gmail (including COI drafts) or your usual agency mail. Contact logging on a dedicated renewals screen is not available in this build.
+  </Step>
+  <Step title="Upload the renewal document">
+    On **Process Policies**, upload the new declarations page or memorandum. If the policy number matches, expand **Preview changes before updating**.
+  </Step>
+  <Step title="Read the update diff">
+    Changed scalar fields sort first (premium, dates, GL, cargo, reefer). Collection sections show vehicles, drivers, coverages, and additional interests added, removed, or with limit changes.
+  </Step>
+  <Step title="Update the existing record">
+    Click **Update Current Policy**. History is recorded. Then generate a fresh COI from **Create Documents** if holders need current certificates.
+  </Step>
+</Steps>
+
+<Note>
+  If a policy is missing from expiration views, it likely has a blank expiration date or a status that is not treated as in-force. Edit the record on the Database page.
+</Note>
+
+<Tip>
+  Check the Dashboard 30-day bucket daily. Use the Reports tab when you need an export for the whole window, not just the cards on the Dashboard.
+</Tip>

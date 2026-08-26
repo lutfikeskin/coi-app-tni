@@ -1,0 +1,56 @@
+---
+title: "Confidence, quality, and provenance"
+sidebarTitle: "Confidence and quality"
+description: "Field confidence badges, quality gates, ExtractionRun provenance, and why only human corrections count as ground truth."
+keywords: ["confidence", "quality gate", "provenance", "corrections"]
+---
+
+Every extracted field carries `high`, `medium`, or `low` confidence. The quality gate can pre-clear risky fields on the review form. Saving is never blocked by confidence.
+
+## Confidence levels
+
+<Columns cols={3}>
+  <Card title="High" icon="circle-check">
+    Clear value in the document. Green badge. Still spot-check identity fields.
+  </Card>
+  <Card title="Medium" icon="circle-minus">
+    Reasonable certainty with some ambiguity. Yellow badge. Verify.
+  </Card>
+  <Card title="Low" icon="circle-exclamation">
+    Uncertain or poorly evidenced. Red badge. Often blanked by the default gate.
+  </Card>
+</Columns>
+
+## Quality gate
+
+Configured in **Settings**:
+
+| UI label | Setting | Effect |
+|---|---|---|
+| Off | `off` | Show every extracted value |
+| Clear low-confidence fields | `medium` (default) | Blank `low` fields |
+| Clear low + medium | `high` | Only `high` fields stay pre-filled |
+
+## What is not ground truth
+
+The system **does not** treat model confidence or an unchanged save as verified truth. `ExtractionQualityService` records **human correction deltas only** — canonical differences between the original extraction and the reviewed save (normalized whitespace, dates, integer limits, coverage row order ignored).
+
+Do not feed runtime carrier-profile files back into prompts from those scores.
+
+## Provenance
+
+- Each attempt creates an `ExtractionRun` (model, contract version, tokens, cost, steps).
+- `ExtractedField` rows keep raw value, saved value, correction flag, producing run, and conservative page evidence from local-text matching or deterministic repairs — never invented evidence, never a second model call.
+- Noop re-extraction links the existing run only.
+
+## Force Refresh
+
+Use **Force Refresh** when the PDF changed, the last result was wrong, or you pinned a different policy type and need a new Gemini pass. Cache version already invalidates when prompts, schema, or assembly hashing change.
+
+## Carrier hints
+
+Static `data/carrier_hints.json` plus unreliable-field context from prior **correction** history can be injected into the prompt. Unusual carriers start with no history. This does not rewrite the ontology.
+
+<Note>
+  When the daily Gemini budget is reached, Force Refresh is also blocked. Wait for the Eastern day reset or raise `EXTRACTION_DAILY_BUDGET`.
+</Note>

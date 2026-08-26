@@ -1,0 +1,40 @@
+---
+title: "COI and document generators"
+sidebarTitle: "Document services"
+description: "COIWorkflowService, COIGenerator, NoLossGenerator, and CancellationGenerator for filled PDFs."
+keywords: ["COIWorkflowService", "NoLossGenerator", "CancellationGenerator"]
+---
+
+Use `AppRuntime.coi_workflow(session, actor=...)` to build generation payloads from a `Policy`. Low-level PDF fill lives in the generators.
+
+```python
+from modules.coi.generator import COIGenerator
+from modules.no_loss.generator import NoLossGenerator
+from modules.cancellation.generator import CancellationGenerator
+
+with runtime.session_scope() as session:
+    workflow = runtime.coi_workflow(session)
+    policy = runtime.policy_queries(session).get_policy_by_id(policy_id)
+    payload = workflow.build_generation_payload(policy)
+```
+
+`core.coi_payload.COIService.prepare_coi_data(policy)` still builds the ACORD field dict and operations-description lines (also re-exported from `core.services`). Prefer the workflow helper so limits, NAIC, and reefer flags stay consistent with the UI.
+
+## COIGenerator
+
+Fills the ACORD 25 template. Pass policy data plus holder fields (`name`, `address`, `city`, `state`, `zip`, `description`). Include `has_reefer`, `reefer_limit`, and `reefer_deductible` when cargo and reefer should print. Output is flattened when the flattening library is available.
+
+Gmail drafts go through `COIDeliveryService` / `COIDraftOperationService` — generators only return PDF bytes.
+
+## NoLossGenerator / CancellationGenerator
+
+```python
+pdf = NoLossGenerator().generate({
+    "insured_name": payload["insured_name"],
+    "policy_number": payload["policy_number"],
+    "cancellation_date": None,  # set when Removal of Coverage/Vehicle is checked
+    # address / NAIC / carrier fields as in the UI payload
+})
+```
+
+Cancellation payloads also include `policy_type`, term dates, and carrier fields used for agency code. These generators do not change policy status in the database.

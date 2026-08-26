@@ -1,0 +1,100 @@
+---
+title: "Extract your first policy"
+sidebarTitle: "Quickstart"
+description: "Install Insurance Doc Intelligence from main, configure secrets, and extract your first insurance policy PDF."
+keywords: ["quickstart", "install", "streamlit", "gemini"]
+---
+
+This guide walks you through installing the app from `main`, wiring secrets, and running your first extraction.
+
+<Steps>
+  <Step title="Check out main">
+    Clone [`coi-app-tni`](https://github.com/lutfikeskin/coi-app-tni) and work from **`main`**. Feature branches start from this line.
+
+    ```bash
+    git clone https://github.com/lutfikeskin/coi-app-tni.git
+    cd coi-app-tni
+    git checkout main
+    ```
+  </Step>
+
+  <Step title="Install dependencies">
+    Use **Python 3.11**, then install from the project root:
+
+    ```bash
+    pip install -r requirements.txt
+    ```
+
+    Streamlit is pinned at **1.56.0** with Authlib **1.6.11** for Google OAuth. Starlette is pinned below 1.4 to avoid a Streamlit Cloud GZip crash.
+  </Step>
+
+  <Step title="Configure your Gemini API key">
+    Extraction calls Gemini 3.1 Flash-Lite, so the key must be available before you upload a PDF.
+
+    **Option A — environment variable**
+
+    <CodeGroup>
+    ```powershell PowerShell
+    $env:GEMINI_API_KEY="your_key"
+    $env:APP_PASSWORD="123"
+    ```
+
+    ```bash Bash
+    export GEMINI_API_KEY="your_key"
+    export APP_PASSWORD="123"
+    ```
+    </CodeGroup>
+
+    **Option B — Streamlit secrets (recommended for shared deploys)**
+
+    Add the key to `.streamlit/secrets.toml`. Never commit that file.
+
+    ```toml
+    GEMINI_API_KEY = "your_key"
+    ```
+
+    You can also paste a key in **Settings** for the current browser session. Session keys are not written to disk.
+  </Step>
+
+  <Step title="Run the application">
+    From the project root:
+
+    ```bash
+    streamlit run app.py
+    ```
+
+    Streamlit prints a local URL — usually `http://localhost:8501`. When Google OIDC is not configured, sign in with `APP_PASSWORD` (local teams often use `123`). Password login grants local admin.
+  </Step>
+
+  <Step title="Upload your first PDF">
+    In the sidebar, click **Process Policies**:
+
+    1. Leave **Policy type** on auto-detect unless you already know the line of business.
+    2. Drop a declarations page, renewal dec, COI, or memorandum PDF.
+    3. Click **Start Extraction**. Cached identical files return immediately; new files typically take several seconds.
+  </Step>
+
+  <Step title="Review and save">
+    The review form shows extracted fields with confidence badges. Blank fields were cleared by the quality gate — type those in from the PDF.
+
+    Check **Vehicles**, **Drivers**, **Coverages**, and **Additional Interests**. If the policy number already exists, expand the update preview before you click **Update Current Policy**.
+
+    Application-sourced records stay **Pending** until you promote them with bound-evidence confirmation.
+  </Step>
+
+  <Step title="Generate a COI">
+    1. Open **Create Documents** in the sidebar and choose **COI**.
+    2. Search by insured name, policy number, VIN, or additional interest.
+    3. Select a holder from the library or add one in place.
+    4. Confirm coverage toggles (including Reefer Breakdown when cargo is on).
+    5. Download the PDF, or connect Gmail and create a draft.
+  </Step>
+</Steps>
+
+<Note>
+  Extraction requires `GEMINI_API_KEY`. You can still search the database and generate documents from saved policies without a key.
+</Note>
+
+<Tip>
+  For OAuth, Gmail, Bitrix, budget, and backup settings, see [Configuration](/configuration).
+</Tip>
