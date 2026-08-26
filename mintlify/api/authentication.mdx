@@ -5,11 +5,13 @@ description: "Google OIDC login, optional APP_PASSWORD, Gemini API key, and Gmai
 keywords: ["OAuth", "Gemini", "Gmail", "APP_PASSWORD"]
 ---
 
-Two different Google OAuth uses exist: **app login** (OIDC) and **Gmail compose** (separate connect). Extraction uses a Gemini API key. None of these is an HTTP API token.
+Two different Google OAuth uses exist: **app login** (OIDC) and **Gmail compose** (separate connect). Extraction uses a Gemini API key. None of these is an HTTP API token. There is no public REST API.
 
 ## App login
 
-Production uses Streamlit native Google OIDC. See [Configuration](/configuration) for the full secrets block (`[auth]`, `GOOGLE_OAUTH_*`, `ADMIN_EMAILS`, `AUTO_APPROVED_DOMAINS`).
+The target HTMX app (`feat/htmx-jinja-migration`) uses server sessions, CSRF on mutations, and capability checks. Login, pending/denied gates, and `POST /auth/logout` live under `web/routes/auth.py`. Unauthorized destinations are rejected by the server — they never flash then hide.
+
+Production Streamlit still uses native Google OIDC. See [Configuration](/configuration) for the secrets block (`[auth]`, `GOOGLE_OAUTH_*`, `ADMIN_EMAILS`, `AUTO_APPROVED_DOMAINS`).
 
 When OIDC is not configured, set `APP_PASSWORD`. Password login grants **local admin**.
 
@@ -29,7 +31,11 @@ Pass the key explicitly into `process_pdf(..., api_key=...)`. Routing and extrac
 
 Gmail is optional. Set `GMAIL_TOKEN_ENCRYPTION_KEY` and the Gmail OAuth client. Users click **Connect Gmail** to grant compose scope. Tokens are encrypted at rest and omitted from backup zips.
 
-`COIDeliveryService` / `COIDraftOperationService` create drafts only.
+`COIDeliveryService` / `CoiGmailDraftService` / `COIDraftOperationService` create drafts only.
+
+## What is not an API
+
+Do not send programmatic traffic at Streamlit page URLs or expect a JSON REST surface. HTML-canonical routes live under [HTTP routes](/api/http-routes). Views and HTMX routers call `AppRuntime` factories. They must not construct `AuditService`, `TelemetryService`, or `PolicyService` themselves.
 
 <Warning>
   Never commit secrets. Rotate any key that lands in git history.

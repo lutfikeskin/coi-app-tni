@@ -22,17 +22,20 @@
             ]
           },
           {
-            "group": "Core Features",
+            "group": "Workspace",
             "pages": [
+              "features/navigation",
               "features/dashboard",
               "features/process-policies",
               "features/database",
+              "features/policy-history",
               "features/admin"
             ]
           },
           {
-            "group": "Create Documents",
+            "group": "Documents",
             "pages": [
+              "documents/overview",
               "coi/overview",
               "coi/single-coi",
               "coi/bulk-coi",
@@ -67,7 +70,8 @@
             "group": "Overview",
             "pages": [
               "api/overview",
-              "api/authentication"
+              "api/authentication",
+              "api/http-routes"
             ]
           },
           {
@@ -117,12 +121,12 @@
     },
     {
       "source": "/features/compare-policies",
-      "destination": "/features/process-policies",
+      "destination": "/features/policy-history",
       "permanent": true
     },
     {
       "source": "/features/review-history",
-      "destination": "/features/process-policies",
+      "destination": "/features/policy-history",
       "permanent": true
     }
   ]

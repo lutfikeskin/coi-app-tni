@@ -47,7 +47,7 @@ When `coverages[]` is non-empty, those rows plus `limit_structure` are authorita
     Ontology validation, vehicle refinement, coverage backfill, VIN bind, and derived limit display. Full-policy runs also apply local-text coverage audits and high-confidence text candidate repairs. Memoranda get deterministic cargo/reefer, Comp/Coll, and GL header repairs.
   </Step>
   <Step title="Review and save">
-    The review form shows confidence badges. Saving records extracted-field provenance. Only canonical differences between extraction and the reviewed save are verified corrections.
+    The review form shows confidence badges. Saving records extracted-field provenance and a [policy history](/features/policy-history) event. Only canonical differences between extraction and the reviewed save are verified corrections. On the migration branch, extraction also uses durable jobs (`ExtractionJobService`) so the queue survives a refresh.
   </Step>
 </Steps>
 

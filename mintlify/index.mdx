@@ -1,23 +1,27 @@
 ---
 title: "Insurance Doc Intelligence"
-description: "Extract policy data, manage the book, and generate COIs, Statements of No Loss, and cancellation requests for Truckers National Insurance."
-keywords: ["COI", "policy extraction", "Streamlit", "Gemini", "TNI"]
+description: "TNI policy extraction, database, Documents (COI, No Loss, Cancellation), and FastAPI/HTMX migration backend."
+keywords: ["COI", "HTMX", "FastAPI", "Gemini", "TNI", "Documents"]
 ---
 
-Insurance Doc Intelligence is the internal Streamlit workspace for Truckers National Insurance. Upload policy PDFs, review structured extraction, save records to the book, and generate certificates and related documents from the same policy data.
+Insurance Doc Intelligence is the Truckers National Insurance workspace for extracting policy PDFs, maintaining the book, and generating certificates and related forms.
+
+<Note>
+  **Production** is still Streamlit on `main`. The **target product** is FastAPI + Jinja + HTMX on `feat/htmx-jinja-migration` (same tip as `pipeline-migration`). That line is in progress and not production. These docs describe that target, including the Streamlit **Documents** menu.
+</Note>
 
 <Columns cols={2}>
   <Card title="Quickstart" icon="rocket" href="/quickstart">
-    Install the app, set secrets, and extract your first policy.
+    Run Streamlit production or the FastAPI/HTMX migration locally.
   </Card>
-  <Card title="Process Policies" icon="cloud-arrow-up" href="/features/process-policies">
-    Upload PDFs and review Gemini extraction before you save.
+  <Card title="Navigation" icon="bars" href="/features/navigation">
+    Workspace rail plus the Documents group: COI, No Loss, Cancellation.
   </Card>
-  <Card title="Create Documents" icon="file-pdf" href="/coi/overview">
-    Generate ACORD 25 COIs, Statements of No Loss, and cancellation requests.
+  <Card title="Documents" icon="file-pdf" href="/documents/overview">
+    ACORD 25 COIs, Statements of No Loss, and cancellation requests.
   </Card>
-  <Card title="Application services" icon="code" href="/api/overview">
-    Call `AppRuntime` factories from scripts — there is no HTTP API yet.
+  <Card title="Backend services" icon="code" href="/api/overview">
+    `AppRuntime` factories and HTML-canonical FastAPI routes — not a public REST API.
   </Card>
 </Columns>
 
@@ -25,42 +29,21 @@ Insurance Doc Intelligence is the internal Streamlit workspace for Truckers Nati
 
 <Columns cols={3}>
   <Card title="Extract policies" icon="wand-magic-sparkles" href="/extraction/overview">
-    One-shot Gemini 3.1 Flash-Lite extraction for declarations, memos, COIs, applications, and endorsements.
+    One-shot Gemini 3.1 Flash-Lite extraction with durable jobs on the migration branch.
   </Card>
   <Card title="Manage the database" icon="database" href="/features/database">
-    Search by insured, policy number, VIN, or additional interest. Export reports from a dedicated Reports tab.
+    Search by insured, policy number, VIN, or additional interest. Open policy detail and reports.
   </Card>
-  <Card title="Watch expirations" icon="bell" href="/features/dashboard">
-    Dashboard alerts for the next 30 and 60 days, plus expiring-policy reports.
+  <Card title="Policy history" icon="clock-rotate-left" href="/features/policy-history">
+    Timeline of saves and updates with before/after field diffs. Compare Policies is not part of the product.
   </Card>
-  <Card title="Review diffs" icon="arrows-left-right" href="/features/process-policies">
-    Re-extraction shows field-by-field changes before you update an existing policy.
+  <Card title="Documents" icon="folder" href="/documents/overview">
+    COI, No Loss Statement, and Cancellation from the same saved policy.
   </Card>
-  <Card title="Draft COIs in Gmail" icon="envelope" href="/coi/single-coi">
-    Create resumable Gmail drafts from generated PDFs. The app never sends mail itself.
+  <Card title="Gmail drafts" icon="envelope" href="/coi/single-coi">
+    Create resumable Gmail drafts from generated COIs. The app never sends mail.
   </Card>
-  <Card title="Admin controls" icon="shield" href="/features/admin">
-    Bitrix premium sync, telemetry, audit log, and backup/import in Settings.
+  <Card title="Admin" icon="shield" href="/features/admin">
+    Bitrix premiums, telemetry, and audit log for admins.
   </Card>
 </Columns>
-
-## Get started in four steps
-
-<Steps>
-  <Step title="Install and run the app">
-    Check out `main`, install dependencies, and start Streamlit. See the [Quickstart](/quickstart).
-  </Step>
-  <Step title="Configure secrets">
-    Set `GEMINI_API_KEY` for extraction. Production also needs Google OAuth, Gmail encryption, and optional Bitrix webhook values. See [Configuration](/configuration).
-  </Step>
-  <Step title="Upload your first policy PDF">
-    Open **Process Policies**, extract a declarations page or memorandum, review the form, and save.
-  </Step>
-  <Step title="Generate a document">
-    Open **Create Documents → COI**, search for the saved policy, choose a holder, and download the ACORD 25 PDF or create a Gmail draft.
-  </Step>
-</Steps>
-
-<Note>
-  Extraction requires a Google Gemini API key. Search, database management, and document generation from already-saved policies work without one. When the daily extraction budget is reached, new Gemini calls are blocked until the next Eastern calendar day or until you raise `EXTRACTION_DAILY_BUDGET`.
-</Note>

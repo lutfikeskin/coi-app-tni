@@ -16,8 +16,8 @@ runtime = AppRuntime()
 with open("policy.pdf", "rb") as handle:
     file_bytes = handle.read()
 
-with runtime.session_scope() as session:
-    data, metadata, error = runtime.extraction(session).process_pdf(
+with runtime.unit_of_work() as uow:
+    data, metadata, error = runtime.extraction(uow.session).process_pdf(
         file_bytes,
         api_key="your-gemini-api-key",
         force_refresh=False,
@@ -58,6 +58,6 @@ with runtime.session_scope() as session:
 
 When `coverages[]` is non-empty, integer coverage rows are authoritative. Flat `policy.*` limits are derived in assembly.
 
-Quotes return a non-extractable error. Applications extract as `full_policy` and should stay pending until promotion. Budget exhaustion returns an error and does not call Gemini.
+Quotes return a non-extractable error. Applications extract as `full_policy`. On the HTMX target they save as Active when bound evidence is present; Streamlit production still keeps them Pending until promotion. Budget exhaustion returns an error and does not call Gemini.
 
 See [Extraction overview](/extraction/overview) for pipeline phases and provenance.

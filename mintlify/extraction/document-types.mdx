@@ -13,7 +13,7 @@ Before extraction, the engine classifies the PDF and chooses an extraction goal:
 |---|---|---|---|
 | `declarations_page` | Yes | `full_policy` | Full fields, vehicles, drivers, coverages, additional interests |
 | `renewal_declarations` | Yes | `full_policy` | Same as declarations |
-| `application` | Yes | `full_policy` | Same extraction shape; saved **Pending** until bound-evidence promotion |
+| `application` | Yes | `full_policy` | Same extraction shape. HTMX target: save as **Active** when bound evidence is present. Streamlit production: **Pending** until promotion |
 | `certificate_of_insurance` | Yes | `coi_summary` | Summary coverage; vehicles/drivers when present |
 | `memorandum` | Yes | `coi_summary` | Same as COI, plus deterministic memo repairs |
 | `endorsement` | Yes | `endorsement_summary` | Metadata only |
@@ -37,7 +37,7 @@ GEICO-style memos also run local-text repairs after Gemini:
 
 ## Applications
 
-Applications **are extractable**. They are not quotes. After save they remain **Pending** until you promote them in the edit dialog with confirmation of separate bound coverage evidence. Do not treat an application as an in-force policy.
+Applications **are extractable**. They are not quotes. On the HTMX target backend they save as **Active** when bound evidence is present. Streamlit production still keeps them **Pending** until you promote them in the edit dialog with confirmation of separate bound coverage evidence. Do not treat an application as in-force until that bound evidence exists.
 
 ## Endorsements
 

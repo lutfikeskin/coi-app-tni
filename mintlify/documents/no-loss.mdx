@@ -5,7 +5,9 @@ description: "Generate a Statement of No Loss PDF from a saved policy, with opti
 keywords: ["no loss", "statement of no loss", "cancellation date"]
 ---
 
-**Create Documents → No Loss Statement** fills a Statement of No Loss from an existing policy. The flow reuses the same policy picker and insured editor as COI.
+**Documents → No Loss Statement** fills a Statement of No Loss from an existing policy. The flow reuses the same policy picker and insured editor as COI.
+
+Streamlit production already ships this page. The HTMX migration currently exposes COI only; No Loss routes should join the Documents group using `modules/no_loss`.
 
 <Steps>
   <Step title="Search and select a policy">

@@ -5,7 +5,7 @@ description: "Admin-only Bitrix premium sync, telemetry, audit log, and user app
 keywords: ["admin", "bitrix", "telemetry", "audit"]
 ---
 
-Admins see three extra sidebar pages: **Bitrix Premiums**, **Telemetry**, and **Audit Log**. User approval and backup also live in **Settings**.
+Admins see an **Insights** group: **Bitrix Premiums**, **Telemetry**, and **Audit Log**. User approval and backup also live in **Settings**. On the HTMX shell these are capability-gated (`BITRIX_MANAGE`, `TELEMETRY_READ`, `AUDIT_READ`).
 
 ## Bitrix Premiums
 
@@ -31,7 +31,7 @@ Audit records include actor, action, result, and redacted object references. The
 
 ## Settings: users and backup
 
-Open **Settings** from the sidebar footer.
+Open **Settings** from the rail footer (HTMX: `/admin/settings`, still a placeholder on the migration branch; Streamlit Settings remains the production backup and user-approval surface).
 
 - **User approval** — Google accounts outside `ADMIN_EMAILS` and `AUTO_APPROVED_DOMAINS` wait here.
 - **Backup and restore** — prepare a zip, then download. Gmail credentials are excluded from bundles. Import replaces or merges according to the backup service prompts; run post-import backfills when restoring production data.

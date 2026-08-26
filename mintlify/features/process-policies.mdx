@@ -93,7 +93,7 @@ Before save, the policy number is checked against the book:
   </Card>
 </Columns>
 
-There is no standalone Compare Policies page. The update preview on this screen is the diff.
+There is no standalone Compare Policies page. Incoming re-extraction diffs live on this review screen. Already-saved changes live on [Policy history](/features/policy-history).
 
 ## Saving
 
@@ -101,13 +101,15 @@ Click **Create New Policy** or **Update Current Policy**. On success:
 
 - The policy is inserted or updated.
 - A customer is created or linked. Matching uses the **personal name** as the customer anchor.
-- The record is available in [Database](/features/database) and [Create Documents](/coi/overview).
+- The record is available in [Database](/features/database) and [Documents](/documents/overview).
 
 **Create & Next** / **Update & Next** advances the batch queue.
 
-### Application promotion
+### Application documents
 
-Application-sourced policies stay **Pending**. They do not become Active until you confirm separate bound coverage evidence (**Promote application to active** in the policy edit dialog). Do not treat an extracted application as a bound policy.
+On the **migration backend**, applications extract as `full_policy` and **save as Active** (bound evidence), same as declarations. Quotes stay non-extractable.
+
+Production Streamlit on `main` still keeps application-sourced rows **Pending** until explicit promotion. Treat the Active-on-save rule as the target.
 
 ## Manual policy type override
 

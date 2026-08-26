@@ -9,10 +9,10 @@ This guide walks through uploading a PDF, reviewing extraction, and saving your 
 
 <Steps>
   <Step title="Open Process Policies">
-    Click **Process Policies** in the sidebar. Nothing is written to the database until you save.
+    Click **Process Policies** in the rail (or Streamlit sidebar). Nothing is written to the database until you save.
   </Step>
   <Step title="Upload a PDF">
-    Prefer a **declarations page** or carrier **memorandum**. Supported lines include personal auto, commercial auto, general liability, BOP, commercial package, umbrella, and motor truck cargo. Applications extract too but stay pending. Quotes are skipped.
+    Prefer a **declarations page** or carrier **memorandum**. Supported lines include personal auto, commercial auto, general liability, BOP, commercial package, umbrella, and motor truck cargo. Applications extract too. On the HTMX target they save as **Active** when bound evidence is present; Streamlit production still keeps them **Pending** until you promote. Quotes are skipped.
   </Step>
   <Step title="Wait for extraction">
     A spinner runs while Gemini 3.1 Flash-Lite processes the file. Cached identical files return immediately. Do not navigate away mid-run.
@@ -27,15 +27,15 @@ This guide walks through uploading a PDF, reviewing extraction, and saving your 
     **New policy**, **exact match with update preview**, **same-number conflict**, or **possible related policy**. Expand the diff before updating an existing number.
   </Step>
   <Step title="Save">
-    Click **Create New Policy** or **Update Current Policy**. A success banner confirms the write. The record appears on **Database** and in **Create Documents** search.
+    Click **Create New Policy** or **Update Current Policy**. A green success banner confirms the write. The policy now appears in **Database** and is available across all other features in the workspace.
   </Step>
 </Steps>
 
 ## After saving
 
-- **Database** — search, edit, or run reports.
-- **Create Documents → COI** — certificate for a holder.
-- **No Loss Statement** / **Cancellation** — related PDFs from the same policy.
+- **Database** — search, edit, or run reports. Open [Policy history](/features/policy-history) from the policy record for saved diffs.
+- **Documents → COI** (`/coi/create`) — certificate for a holder.
+- **Documents → No Loss Statement** / **Cancellation** — related PDFs from the same policy (Streamlit production today; joining the HTMX Documents group).
 - **Dashboard** — counts and expiration alerts update on the next load.
 
 <Note>

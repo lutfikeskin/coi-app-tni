@@ -5,11 +5,11 @@ description: "Track Gemini token spend per Eastern day and enforce EXTRACTION_DA
 keywords: ["UsageService", "budget", "tokens"]
 ---
 
-`AppRuntime.usage(session)` → `UsageService`. Every Gemini call from the extraction transport is logged here.
+`AppRuntime.usage(uow.session)` → `UsageService`. Every Gemini call from the extraction transport is logged here.
 
 ```python
-with runtime.session_scope() as session:
-    usage = runtime.usage(session)
+with runtime.unit_of_work() as uow:
+    usage = runtime.usage(uow.session)
     spend = usage.get_daily_usage()
     over = usage.is_over_budget(daily_limit=2.5)
 ```

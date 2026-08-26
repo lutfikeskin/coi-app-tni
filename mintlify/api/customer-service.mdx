@@ -5,13 +5,13 @@ description: "Search and manage customer profiles through PolicyQueryService and
 keywords: ["IdentityService", "customers", "aliases"]
 ---
 
-Customer search still goes through `PolicyQueryService`. Matching and party/account identity go through `AppRuntime.identity(session)` → `IdentityService`.
+Customer search still goes through `PolicyQueryService`. Matching and party/account identity go through `AppRuntime.identity(uow.session)` → `IdentityService`.
 
 The **personal name** is the customer anchor. Business names and DBAs are aliases (`CustomerEntity` / party aliases), not a separate primary customer.
 
 ```python
-with runtime.session_scope() as session:
-    queries = runtime.policy_queries(session)
+with runtime.unit_of_work() as uow:
+    queries = runtime.policy_queries(uow.session)
     customers = queries.search_customers("Smith", orphan_filter="active", limit=25)
 ```
 

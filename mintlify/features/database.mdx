@@ -5,7 +5,9 @@ description: "Search policies and customers, edit records, filter additional int
 keywords: ["database", "search", "reports", "additional interest"]
 ---
 
-The Database page is the registry for every saved policy. It has three tabs: **Policies**, **Customers**, and **Reports**.
+The Database page is the registry for every saved policy. On Streamlit it uses **Policies**, **Customers**, and **Reports** tabs. On the HTMX migration branch those are URL-backed destinations under `/database`.
+
+Open a row to reach policy detail, then [Policy history](/features/policy-history) for the change timeline. There is no Compare Policies page.
 
 ## Searching policies
 
@@ -30,10 +32,13 @@ Select a row to enable the action panel:
 
 <Steps>
   <Step title="Edit the policy">
-    **Edit Policy** opens every field — carrier, insured, dates, limits, vehicles, drivers, coverages, additional interests. Changes write policy history. Application-sourced pending policies can be promoted here after you confirm bound evidence.
+    **Edit Policy** (Streamlit) or the policy detail editors (HTMX) change carrier, insured, dates, limits, vehicles, drivers, coverages, and additional interests. Successful saves write [policy history](/features/policy-history).
   </Step>
-  <Step title="Open in Create COI">
-    Jumps to **Create Documents → COI** with the policy pre-loaded.
+  <Step title="Open history">
+    On the migration branch: `/database/policies/{id}/history`. Timeline plus before/after field diffs.
+  </Step>
+  <Step title="Open in Documents">
+    Jump to **Documents → COI** (`/coi/create`) with the policy pre-loaded. No Loss and Cancellation use the same picker on Streamlit production.
   </Step>
 </Steps>
 

@@ -1,51 +1,61 @@
 ---
 title: "Your policy operations hub"
 sidebarTitle: "Introduction"
-description: "Insurance Doc Intelligence extracts policy data, stores the book, and generates COIs, no-loss statements, and cancellation requests in one Streamlit app."
-keywords: ["introduction", "Streamlit", "TNI", "policy operations"]
+description: "Shared AppRuntime backend with Streamlit production today and FastAPI/HTMX as the in-progress target, including the Documents menu."
+keywords: ["introduction", "HTMX", "FastAPI", "Documents", "TNI"]
 ---
 
-Insurance Doc Intelligence is the production Streamlit app for Truckers National Insurance CCM teams. Upload a policy PDF and Gemini extracts structured data — insureds, carriers, dates, coverages, vehicles, drivers, and additional interests. You review and correct the result, save it to SQLite, then generate certificates and related documents from the same record.
+Insurance Doc Intelligence extracts structured policy data from PDFs, stores the book, and generates certificates and related documents.
 
-The app runs on Streamlit Cloud with SQLite today. Business logic lives in `core/application/` behind `AppRuntime` factories so a future React UI can share the same services.
+Two presentation adapters share `core/application/` through `AppRuntime`:
 
-## Current sidebar
+| Surface | Branch | Status |
+|---|---|---|
+| Streamlit | `main` | **Production** for CCM teams (SQLite, Streamlit Cloud) |
+| FastAPI + Jinja + HTMX | `feat/htmx-jinja-migration` / `pipeline-migration` | **Target UI**, in progress, not production |
+
+These docs describe the target product. Where Streamlit still differs, the page says so.
+
+## Menus
+
+Target navigation matches the Streamlit **Documents** group and the HTMX workspace rail. See [Navigation](/features/navigation).
 
 <Columns cols={2}>
   <Card title="Dashboard" icon="house" href="/features/dashboard">
-    Portfolio counts, 30- and 60-day expiration alerts, carrier mix, and quick lookup.
+    Portfolio counts, expiration alerts, and quick lookup (`/dashboard`).
   </Card>
   <Card title="Process Policies" icon="cloud-arrow-up" href="/features/process-policies">
-    Upload PDFs, review extraction, resolve duplicates, and save or update policies.
+    Upload, queue, review, and save (`/policies/process`).
   </Card>
   <Card title="Database" icon="database" href="/features/database">
-    Search policies and customers, edit records, and download whole-book reports.
+    Search, policy detail, customers, reports (`/database`).
   </Card>
-  <Card title="Create Documents" icon="folder" href="/coi/overview">
-    Nested group: **COI**, **No Loss Statement**, and **Cancellation**.
+  <Card title="Documents" icon="folder" href="/documents/overview">
+    **COI**, **No Loss Statement**, and **Cancellation**.
   </Card>
-  <Card title="Extraction engine" icon="wand-magic-sparkles" href="/extraction/overview">
-    One-shot Gemini 3.1 Flash-Lite pipeline with local cache, provenance, and coverage repairs.
+  <Card title="Policy history" icon="clock-rotate-left" href="/features/policy-history">
+    Per-policy change timeline. Replaces Compare Policies.
   </Card>
   <Card title="Admin" icon="shield" href="/features/admin">
-    Admins also see **Bitrix Premiums**, **Telemetry**, and **Audit Log**. Backup lives in **Settings**.
+    Bitrix Premiums, Telemetry, Audit Log (capability-gated).
   </Card>
 </Columns>
 
 ## How it works
 
-1. **Sign in** — Google OIDC in production, or `APP_PASSWORD` for local development.
-2. **Upload** — Drop a PDF on **Process Policies**. The file hash is checked against the local extraction cache.
-3. **Extract** — The pipeline classifies document type, then runs one structured Gemini pass. Applications extract like declarations but stay **Pending** until you promote them with bound-evidence confirmation.
-4. **Review** — Confidence badges highlight uncertain fields. Duplicate detection shows an update preview when the policy number already exists.
-5. **Save** — The record lands in SQLite with coverage rows, vehicles, drivers, and additional interests. Customer matching uses the personal name as the anchor.
-6. **Generate** — Open **Create Documents** to fill an ACORD 25, Statement of No Loss, or cancellation request from the saved policy. COIs can also become Gmail drafts.
+1. **Sign in** — Google OIDC or local password. The HTMX shell uses server sessions, CSRF, and capability checks.
+2. **Upload** — **Process Policies** hashes the PDF against the extraction cache (and a durable job on the migration branch).
+3. **Extract** — One-shot Gemini 3.1 Flash-Lite. Quotes are skipped. On the migration backend, **applications save as Active** (bound evidence), same as declarations.
+4. **Review** — Confidence badges, duplicate detection, and an update preview when the policy number already exists.
+5. **Save** — Coverage rows, vehicles, drivers, additional interests, and a [policy history](/features/policy-history) event.
+6. **Generate** — Open **Documents** for a COI, Statement of No Loss, or cancellation request. COIs can become Gmail drafts.
 
-Expiration alerts and expiring-policy reports sit on top of the same database. Field-by-field diffs appear on the Process Policies review screen when you re-extract an existing policy — there is no separate Compare or Renewals page.
+There is no Compare Policies page. Use policy history for past diffs and the Process Policies update preview for an incoming re-extraction.
 
 ## What you need
 
-- **Python 3.11** (the Docker image is `python:3.11-slim`).
-- A **Google Gemini API key** for extraction.
-- The app running locally (`streamlit run app.py`) or on Streamlit Cloud.
-- For production: Google OAuth client, `GMAIL_TOKEN_ENCRYPTION_KEY` if you use Gmail drafts, and optional `BITRIX_WEBHOOK_URL`.
+- **Python 3.11**
+- **`GEMINI_API_KEY`** for extraction
+- Production Streamlit: `streamlit run app.py` from `main`
+- Migration preview: `uvicorn web.app:create_app --factory` from `feat/htmx-jinja-migration`
+- Google OAuth, `GMAIL_TOKEN_ENCRYPTION_KEY`, and optional Bitrix webhook for full workflows

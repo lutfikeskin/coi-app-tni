@@ -1,0 +1,54 @@
+---
+title: "Policy history"
+sidebarTitle: "Policy history"
+description: "Per-policy change timeline with before/after field diffs. Replaces Compare Policies."
+keywords: ["policy history", "diffs", "timeline"]
+---
+
+Policy history is the product’s change record. **Compare Policies is not in the product** — use this page for what changed on a saved policy, and the Process Policies update preview for an incoming re-extraction.
+
+Route (migration): `GET /database/policies/{policy_id}/history`
+
+## Open history
+
+1. Find the policy on **Database**.
+2. Open the policy detail.
+3. Open **Policy history** (`/database/policies/{id}/history`).
+
+The page header repeats policy number, insured, and status. A back link returns to the policy record.
+
+## Timeline and detail
+
+The workspace is a timeline plus a detail panel (HTMX swaps the detail without a full reload).
+
+Each event shows:
+
+- **Event type** (save, update, and related history kinds)
+- **Source** and version label
+- **Timestamp**
+
+Select an event to see a field table: **Field**, **Before**, **After**. Readable diffs are the default; a raw view exists for entries that only have low-level values.
+
+Pagination is in the URL (`page`, `entry`) so the selected event is shareable.
+
+## What writes history
+
+| Action | History |
+|---|---|
+| Create or update from Process Policies | New event with field and collection diffs |
+| Edit from Database / policy detail | New event after a successful save |
+| Exact duplicate re-extraction (noop) | **No** new `PolicyHistory` row — the existing extraction run is linked only |
+| Unchanged save | Not treated as verified ground truth |
+
+Backend: `HistoryService` plus `PortfolioService.list_policy_history`. Presentation formats DTOs in `web/presenters/history_display.py`. Templates must not recompute diffs.
+
+## Incoming extraction vs history
+
+- **Incoming re-extraction** — Process Policies **update preview** (existing vs incoming payload) before you choose Update vs Create.
+- **Already saved changes** — this history page.
+
+Do not send operators to a side-by-side Compare picker.
+
+<Tip>
+  Empty history means the policy has no recorded mutations yet (for example a brand-new save that has not been edited).
+</Tip>

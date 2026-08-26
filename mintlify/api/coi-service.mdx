@@ -5,18 +5,24 @@ description: "COIWorkflowService, COIGenerator, NoLossGenerator, and Cancellatio
 keywords: ["COIWorkflowService", "NoLossGenerator", "CancellationGenerator"]
 ---
 
-Use `AppRuntime.coi_workflow(session, actor=...)` to build generation payloads from a `Policy`. Low-level PDF fill lives in the generators.
+`COIWorkflowService` (`core/application/coi_workflow.py`) is the application service behind **Documents → COI**. On the HTMX backend, `CoiCompositionService` and `CoiGmailDraftService` sit in front of the same domain. `CoiDeliveryService` records Gmail draft, send, and download outcomes.
+
+Use `AppRuntime.coi_workflow(uow.session, actor=...)` to build generation payloads from a `Policy`. Low-level PDF fill lives in the generators.
 
 ```python
+from core.platform.runtime import AppRuntime
 from modules.coi.generator import COIGenerator
 from modules.no_loss.generator import NoLossGenerator
 from modules.cancellation.generator import CancellationGenerator
 
-with runtime.session_scope() as session:
-    workflow = runtime.coi_workflow(session)
-    policy = runtime.policy_queries(session).get_policy_by_id(policy_id)
+runtime = AppRuntime()
+with runtime.unit_of_work() as uow:
+    workflow = runtime.coi_workflow(uow.session)
+    policy = runtime.policy_queries(uow.session).get_policy_by_id(policy_id)
     payload = workflow.build_generation_payload(policy)
 ```
+
+Streamlit `main` still uses `session_scope()`. Prefer `unit_of_work()` for the target stack.
 
 `core.coi_payload.COIService.prepare_coi_data(policy)` still builds the ACORD field dict and operations-description lines (also re-exported from `core.services`). Prefer the workflow helper so limits, NAIC, and reefer flags stay consistent with the UI.
 

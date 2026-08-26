@@ -1,61 +1,60 @@
 ---
-title: "In-process Python services"
+title: "AppRuntime and FastAPI adapters"
 sidebarTitle: "Overview"
-description: "Call AppRuntime factories for policies, extraction, COI, usage, and admin. There is no HTTP REST API in this release."
-keywords: ["AppRuntime", "Python API", "services"]
+description: "Shared application services on the migration backend. HTML routes call AppRuntime; there is no public REST API."
+keywords: ["AppRuntime", "unit_of_work", "FastAPI", "capabilities"]
 ---
 
-Insurance Doc Intelligence exposes an **in-process Python service layer**. Streamlit views call `AppRuntime` factories. Scripts and tests should do the same. There is no HTTP REST API in the current release.
+The target backend is the FastAPI/HTMX line (`feat/htmx-jinja-migration` / `pipeline-migration`). Streamlit on `main` is still production, but new service work should match this runtime.
 
-`core.services.PolicyService` still exists as a **compatibility facade** over `PolicyQueryService` and `PolicyPersistenceService`. New code should use `AppRuntime`.
+There is **no public JSON REST API**. Browsers hit HTML routes. Scripts use `AppRuntime` in-process.
 
-## Getting a runtime
+`core.services.PolicyService` remains a compatibility facade. New code uses `AppRuntime`.
+
+## Unit of work
 
 ```python
-from core.database import get_db_engine, get_session
 from core.platform.runtime import AppRuntime
 
-runtime = AppRuntime(engine=get_db_engine())
-session = get_session(runtime.engine)
-
-queries = runtime.policy_queries(session)
-usage = runtime.usage(session)
+runtime = AppRuntime()
+with runtime.unit_of_work() as uow:
+    queries = runtime.policy_queries(uow.session)
+    metrics = queries.get_dashboard_metrics()
 ```
 
-Prefer `runtime.session_scope()` when you want commit/rollback:
+FastAPI routes take `RequestContext` plus a capability dependency, then open `request.app.state.runtime.unit_of_work()`. Do not commit from presenters or templates.
 
-```python
-with runtime.session_scope() as session:
-    metrics = runtime.policy_queries(session).get_dashboard_metrics()
-```
+On Streamlit `main`, older call sites still use `session_scope()`. Prefer `unit_of_work()` when describing the target stack.
 
-## Factory map
+## Factory map (migration)
 
 | Factory | Returns | Use for |
 |---|---|---|
-| `policy_queries` | `PolicyQueryService` | Search, dashboard metrics, duplicate detection, update preview |
-| `policy_persistence` | `PolicyPersistenceService` | Save, update, delete, application promotion |
-| `policy_review` | `PolicyReviewService` | Review-queue save paths and promotion |
-| `extraction` | `ExtractionService` | `process_pdf` with injected session |
-| `extraction_runs` | `ExtractionRunService` | Run lifecycle / provenance |
+| `policy_queries` | `PolicyQueryService` | Search, dashboard, duplicates, update preview |
+| `policy_persistence` | `PolicyPersistenceService` | Save, update, delete |
+| `policy_review` | `PolicyReviewService` | Review-queue save (`save`) |
+| `portfolio` | `PortfolioService` | Dashboard DTOs, policy detail, **policy history** |
 | `identity` | `IdentityService` | Customer / party matching |
-| `portfolio` | `PortfolioService` | Database/dashboard aggregations and export audit |
-| `database_reports` | `DatabaseReportService` | Whole-book Excel/CSV reports |
-| `coi_workflow` | `COIWorkflowService` | COI payload + PDF generation |
-| `coi_delivery` | `COIDeliveryService` | Gmail draft audit/telemetry |
-| `usage` | `UsageService` | Gemini spend and budget |
-| `backup` | `BackupService` | Zip export/import and holder library |
-| `bitrix_sync` | `BitrixSyncService` | Scheduled premium sync |
+| `extraction` | `ExtractionService` | `process_pdf` |
+| `extraction_runs` | `ExtractionRunService` | Run provenance |
+| `extraction_jobs` | `ExtractionJobService` | Durable upload/queue jobs |
+| `coi_workflow` / `coi_composition` | `COIWorkflowService` / `CoiCompositionService` | Certificate payload and generation |
+| `coi_delivery` / `coi_gmail_drafts` | delivery + Gmail draft services | Artifacts and drafts |
+| `database_reports` / `report_jobs` | reports + async report jobs | Excel/CSV exports |
+| `usage` | `UsageService` | Gemini spend |
+| `bitrix_sync` | `BitrixSyncService` | Premium sync |
 
-PDF generators also exist outside the runtime: `modules.coi.generator.COIGenerator`, `modules.no_loss.generator.NoLossGenerator`, `modules.cancellation.generator.CancellationGenerator`.
+PDF fill helpers: `COIGenerator`, `NoLossGenerator`, `CancellationGenerator`.
 
-## Error handling
+## Authorization
 
-- Query methods return lists, objects, or `None`.
-- Save/delete methods return `(success: bool, message: str)` or a metadata dict.
-- `ExtractionService.process_pdf` / `modules.extraction.process_pdf` return `(data, usage_metadata, error_message)`.
-- Budget exhaustion surfaces as an extraction error (`llm_budget_blocked`), not a raised exception from the transport wrapper.
+Capabilities are server-owned (`core.application.authorization.Capability`). Routes hide and reject; services check again. An opaque job UUID is not authorization.
 
-<Note>
-  Views must not construct `AuditService`, `TelemetryService`, or `PolicyService` directly. Route audit and telemetry through application services. Architecture tests in `tests/test_architecture_boundaries.py` enforce this.
-</Note>
+## Errors
+
+- Query methods return DTOs, lists, or `None`.
+- Web validation uses typed field errors; stale writes return HTTP 409.
+- `process_pdf` returns `(data, usage_metadata, error_message)`.
+- Budget exhaustion is `llm_budget_blocked`.
+
+See [HTTP routes](/api/http-routes) for the HTML surface.

@@ -5,7 +5,7 @@ description: "Generate ACORD 25 COIs from saved policies, including Reefer Break
 keywords: ["COI", "ACORD 25", "Gmail", "reefer"]
 ---
 
-Open **Create Documents → COI** in the sidebar. The app fills an ACORD 25 from a saved policy so you do not re-key limits, dates, or insured data.
+Open **Documents → COI** (HTMX: `/coi/create`; Streamlit: **Create Documents → COI**). The app fills an ACORD 25 from a saved policy so you do not re-key limits, dates, or insured data.
 
 ## How it works
 
@@ -51,6 +51,6 @@ Invalid Windows filename characters are replaced with spaces. Generated PDFs are
 
 ## Gmail drafts
 
-Connect Gmail from the Create COI prompt or the sidebar. Draft operations are persisted and resumable, use deterministic message IDs to avoid duplicates after interrupted responses, and process bulk work sequentially. Invalid recipients are blocked; a blank-recipient draft needs explicit confirmation.
+Connect Gmail from the Create COI prompt or the shell status area. Draft operations are persisted and resumable, use deterministic message IDs to avoid duplicates after interrupted responses, and process bulk work sequentially. Invalid recipients are blocked; a blank-recipient draft needs explicit confirmation.
 
 See [Single COI](/coi/single-coi) and [Bulk COI](/coi/bulk-coi). Related documents: [Statement of No Loss](/documents/no-loss) and [Cancellation](/documents/cancellation).
