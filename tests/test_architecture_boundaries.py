@@ -15,6 +15,36 @@ def _python_files(*roots: Path):
             yield from root.rglob("*.py")
 
 
+def test_extraction_gemini_sdk_is_confined_to_the_adapter():
+    allowed = {
+        ROOT / "modules" / "extraction" / "gemini_transport.py",
+        ROOT / "core" / "application" / "policy_ask.py",
+    }
+    offenders: list[str] = []
+    checked = [
+        *list(_python_files(ROOT / "modules" / "extraction")),
+        ROOT / "core" / "application" / "policy_ask.py",
+    ]
+    for path in checked:
+        if path in allowed:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                if any(alias.name == "google.genai" for alias in node.names):
+                    offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}")
+            elif isinstance(node, ast.ImportFrom):
+                if node.module == "google.genai" or (
+                    node.module == "google"
+                    and any(alias.name == "genai" for alias in node.names)
+                ):
+                    offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}")
+
+    # policy_ask.py is an explicit, independent direct-Gemini exception for
+    # this milestone; it is intentionally outside the extraction pipeline.
+    assert offenders == []
+
+
 def test_views_do_not_construct_migrated_backend_services_directly():
     forbidden_calls = {
         "PolicyService",

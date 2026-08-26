@@ -4,14 +4,17 @@ import re
 from dataclasses import dataclass
 from typing import Callable, Optional
 
-from google.genai import types
-
 from core.document_taxonomy import DOCUMENT_TYPES
 from core.logger import logger
 
 from .extraction_response import parse_json_response
-from .gemini_transport import GeminiTransport
 from .extraction_contract import ROUTING_MODEL, THINKING_BUDGET
+from .provider import (
+    OpaqueCacheReference,
+    OpaqueDocumentReference,
+    StructuredGenerationProvider,
+    StructuredGenerationRequest,
+)
 from .pdf_ops import PdfProcessor
 from .prompts import CLASSIFY_POLICY_PROMPT
 from .schemas import CLASSIFICATION_SCHEMA
@@ -162,31 +165,24 @@ def carrier_name_from_early_text(text_lower: str, carrier_keys: list[str]) -> st
 
 
 def classify_policy(
-    transport: GeminiTransport,
+    transport: StructuredGenerationProvider,
     *,
-    active_cache,
-    uploaded_file,
+    active_cache: OpaqueCacheReference | None,
+    uploaded_file: OpaqueDocumentReference | None,
     correlation_id: Optional[str] = None,
 ) -> dict:
     """Lightweight LLM classification pass using context cache when available."""
-    config = types.GenerateContentConfig(
-        response_mime_type="application/json",
-        response_schema=CLASSIFICATION_SCHEMA,
-        thinking_config=types.ThinkingConfig(thinking_budget=THINKING_BUDGET),
-    )
-    contents = [CLASSIFY_POLICY_PROMPT]
-    if active_cache:
-        config.cached_content = active_cache.name
-    elif uploaded_file:
-        contents.insert(0, uploaded_file)
-
-    response = transport.call_gemini(
+    request = StructuredGenerationRequest(
         model=ROUTING_MODEL,
-        contents=contents,
-        config=config,
+        prompt=CLASSIFY_POLICY_PROMPT,
+        response_schema=CLASSIFICATION_SCHEMA,
+        document=uploaded_file if not active_cache else None,
+        cache=active_cache,
+        thinking_budget=THINKING_BUDGET,
         request_type="classification",
         correlation_id=correlation_id,
     )
+    response = transport.generate_structured(request)
     return parse_json_response(response.text)
 
 

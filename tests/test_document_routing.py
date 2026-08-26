@@ -1,3 +1,5 @@
+from unittest.mock import MagicMock
+
 import pytest
 
 from modules.extraction.document_routing import (
@@ -6,6 +8,11 @@ from modules.extraction.document_routing import (
     infer_policy_type_hint,
     resolve_routing,
     routing_needs_llm_classifier,
+)
+from modules.extraction.provider import (
+    OpaqueCacheReference,
+    OpaqueDocumentReference,
+    StructuredGenerationResult,
 )
 
 
@@ -27,6 +34,31 @@ def stub_pdf_processor():
         return StubPdfProcessor(text)
 
     return _factory
+
+
+def test_classify_policy_uses_neutral_request_and_opaque_context_references():
+    from modules.extraction.document_routing import classify_policy
+
+    transport = MagicMock()
+    transport.generate_structured.return_value = StructuredGenerationResult(
+        text='{"policy_type": "commercial_auto"}'
+    )
+    document = OpaqueDocumentReference("document-1")
+    cache = OpaqueCacheReference("cache-1")
+
+    result = classify_policy(
+        transport,
+        active_cache=cache,
+        uploaded_file=document,
+        correlation_id="routing-1",
+    )
+
+    request = transport.generate_structured.call_args.args[0]
+    assert result["policy_type"] == "commercial_auto"
+    assert request.request_type == "classification"
+    assert request.correlation_id == "routing-1"
+    assert request.document is None
+    assert request.cache is cache
 
 
 class TestInferDocumentTypeHint:

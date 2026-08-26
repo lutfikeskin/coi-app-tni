@@ -1,6 +1,12 @@
 """Tests for extraction cache version derivation."""
 
+from core.extraction_contract import extraction_contract_fingerprint
 from modules.extraction.cache_version import CACHE_VERSION, _assembly_content_hash
+
+
+def test_m8_keeps_semantic_fingerprint_but_rotates_assembly_cache_identity():
+    assert extraction_contract_fingerprint() == "a73b6bd90a2505d8"
+    assert CACHE_VERSION != "v_auto_c1c03eb8"
 
 
 def test_cache_version_prefix():

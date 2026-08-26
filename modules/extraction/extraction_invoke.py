@@ -2,10 +2,13 @@
 
 from typing import Any, Callable, Optional
 
-from google.genai import types
-
-from .gemini_transport import GeminiTransport
 from .extraction_contract import EXTRACTION_MODEL, THINKING_BUDGET
+from .provider import (
+    OpaqueCacheReference,
+    OpaqueDocumentReference,
+    StructuredGenerationProvider,
+    StructuredGenerationRequest,
+)
 from .product_profiles import get_product_profile
 from .prompts import (
     get_extract_all_prompt,
@@ -56,9 +59,9 @@ _EXTRACTION_DISPATCH: dict[
 def invoke_extraction(
     extraction_goal: str,
     *,
-    transport: GeminiTransport,
-    active_cache,
-    uploaded_file,
+    transport: StructuredGenerationProvider,
+    active_cache: OpaqueCacheReference | None,
+    uploaded_file: OpaqueDocumentReference | None,
     user_policy_type: Optional[str],
     scoped_policy_type: Optional[str],
     carrier_hint_block: str,
@@ -89,21 +92,14 @@ def invoke_extraction(
     else:
         schema = schema_fn(scoped_policy_type)
 
-    config = types.GenerateContentConfig(
-        response_mime_type="application/json",
-        response_schema=schema,
-        thinking_config=types.ThinkingConfig(thinking_budget=THINKING_BUDGET),
-    )
-    contents = [prompt]
-    if active_cache:
-        config.cached_content = active_cache.name
-    else:
-        contents.insert(0, uploaded_file)
-
-    return transport.call_gemini(
+    request = StructuredGenerationRequest(
         model=EXTRACTION_MODEL,
-        contents=contents,
-        config=config,
+        prompt=prompt,
+        response_schema=schema,
+        document=uploaded_file if not active_cache else None,
+        cache=active_cache,
+        thinking_budget=THINKING_BUDGET,
         request_type=request_type,
         correlation_id=correlation_id,
     )
+    return transport.generate_structured(request)

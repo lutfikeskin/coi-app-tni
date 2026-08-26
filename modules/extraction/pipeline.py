@@ -1,8 +1,6 @@
 import time
 from typing import Optional
 
-from google import genai
-
 from core.database import get_db_engine, get_session
 from core.logger import logger
 from core.telemetry import persist_event, new_correlation_id, short_hash
@@ -44,8 +42,8 @@ from .document_routing import (
     resolve_routing,
     routing_needs_llm_classifier,
 )
-from .gemini_transport import GeminiTransport, EXTRACTION_MODEL
-from .extraction_contract import extraction_contract_fingerprint
+from .gemini_transport import GeminiTransport
+from .extraction_contract import EXTRACTION_MODEL, extraction_contract_fingerprint
 from .extraction_evidence import build_field_evidence
 from .pdf_ops import PdfProcessor
 
@@ -63,12 +61,14 @@ def _gemini_context_status(uploaded_file, active_cache) -> str:
 
 class GeminiExtractionPipeline:
     def __init__(self, api_key: str, session):
-        self.client = genai.Client(api_key=api_key)
         self.session = session
         self.usage_service = UsageService(self.session)
         self.run_service = ExtractionRunService(self.session)
         self.kb = CarrierKnowledgeBase()
-        self._transport = GeminiTransport(self.client, self.usage_service)
+        self._transport = GeminiTransport(
+            api_key=api_key,
+            usage_service=self.usage_service,
+        )
 
     def run(
         self,
@@ -299,7 +299,7 @@ class GeminiExtractionPipeline:
             if uploaded_file:
                 cleanup_started = time.perf_counter()
                 try:
-                    self.client.files.delete(name=uploaded_file.name)
+                    self._transport.delete_uploaded_file(uploaded_file)
                     cleanup_status = "success"
                 except Exception:
                     cleanup_status = "failed"
@@ -459,7 +459,7 @@ class GeminiExtractionPipeline:
             if status_callback:
                 status_callback(" Reading the Document...")
             uploaded_file = self._transport.upload_to_gemini(file_bytes)
-            logger.info(f"File uploaded: {uploaded_file.name}")
+            logger.info("File uploaded to Gemini")
 
             if status_callback:
                 status_callback(" Creating Context Cache...")
@@ -468,11 +468,8 @@ class GeminiExtractionPipeline:
             ) and self._should_attempt_cache(processor):
                 active_cache = self._transport.create_cache(uploaded_file)
                 if active_cache:
-                    cache_system.save_gemini_cache_meta(
-                        file_hash=ctx.file_hash,
-                        cache_name=active_cache.name,
-                        expire_time=getattr(active_cache, "expire_time", None),
-                        model=EXTRACTION_MODEL,
+                    self._transport.save_cache_metadata(
+                        ctx.file_hash, cache_system, active_cache
                     )
             else:
                 cache_system.mark_non_cacheable(
@@ -486,19 +483,13 @@ class GeminiExtractionPipeline:
         ctx.usage_metadata["llm_retries"] = ctx.usage_metadata.get(
             "llm_retries", 0
         ) + int(getattr(self._transport, "_last_call_retries", 0))
-        if response.usage_metadata:
-            ctx.usage_metadata["prompt_tokens"] = (
-                response.usage_metadata.prompt_token_count or 0
-            )
+        if response.usage:
+            ctx.usage_metadata["prompt_tokens"] = response.usage.input_tokens
             ctx.usage_metadata["cached_content_tokens"] = (
-                response.usage_metadata.cached_content_token_count or 0
+                response.usage.cached_input_tokens
             )
-            ctx.usage_metadata["output_tokens"] = (
-                response.usage_metadata.candidates_token_count or 0
-            )
-            ctx.usage_metadata["total_tokens"] = (
-                response.usage_metadata.total_token_count or 0
-            )
+            ctx.usage_metadata["output_tokens"] = response.usage.output_tokens
+            ctx.usage_metadata["total_tokens"] = response.usage.total_tokens
 
     def _track_variant(self, processor: PdfProcessor, ctx: ExtractionContext) -> str:
         try:

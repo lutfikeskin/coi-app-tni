@@ -1,26 +1,68 @@
-"""Gemini file upload, context cache lifecycle, and budgeted generate_content calls."""
+"""Gemini adapter for extraction structured generation and context lifecycle.
+
+All Gemini SDK request/response objects are deliberately confined to this
+module.  Extraction orchestration receives only the neutral contracts from
+``provider.py`` and opaque references for uploaded documents and caches.
+"""
+
+from __future__ import annotations
 
 import os
 import tempfile
 import time
+import uuid
 from datetime import datetime, timezone
+from typing import Any, Mapping
 
+from google import genai
 from google.genai import types
 
+from core.application.usage_service import UsageService
 from core.constants import DEFAULT_DAILY_BUDGET
 from core.logger import logger
 from core.telemetry import TelemetryService, log_event, new_correlation_id
-from core.application.usage_service import UsageService
 
+from .extraction_contract import EXTRACTION_MODEL
 from .extraction_local_cache import ExtractionCache
-from .extraction_contract import EXTRACTION_MODEL, ROUTING_MODEL, THINKING_BUDGET
+from .provider import (
+    CacheReference,
+    DocumentReference,
+    OpaqueCacheReference,
+    OpaqueDocumentReference,
+    StructuredGenerationRequest,
+    StructuredGenerationResult,
+    TokenUsage,
+)
 
 
 class GeminiTransport:
-    def __init__(self, client, usage_service: UsageService):
-        self.client = client
+    """Translate the neutral extraction boundary to the Gemini SDK.
+
+    ``client`` is an injection seam for offline tests.  Production callers
+    provide ``api_key`` and the adapter constructs the SDK client itself.
+    Native file/cache objects remain in adapter-owned maps and are addressed by
+    opaque references everywhere else in the extraction runtime.
+    """
+
+    def __init__(
+        self,
+        client=None,
+        usage_service: UsageService | None = None,
+        *,
+        api_key: str | None = None,
+    ):
+        if usage_service is None:
+            raise TypeError("usage_service is required")
+        if client is None:
+            if api_key is None:
+                raise TypeError("api_key is required when client is not injected")
+            client = genai.Client(api_key=api_key)
+
+        self._client = client
         self.usage_service = usage_service
         self.telemetry = TelemetryService(usage_service.session)
+        self._documents: dict[str, Any] = {}
+        self._caches: dict[str, Any] = {}
         self._last_call_retries = 0
         self._retries_by_correlation: dict[str, int] = {}
 
@@ -28,34 +70,70 @@ class GeminiTransport:
         """Return retries across every provider call belonging to one run."""
         return self._retries_by_correlation.get(correlation_id, 0)
 
-    def upload_to_gemini(self, file_bytes: bytes):
+    @staticmethod
+    def _new_reference(prefix: str) -> str:
+        return f"{prefix}_{uuid.uuid4().hex}"
+
+    def upload_to_gemini(self, file_bytes: bytes) -> OpaqueDocumentReference:
+        """Upload bytes and return an opaque adapter-owned document reference."""
         with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp:
             tmp.write(file_bytes)
             tmp_path = tmp.name
         try:
-            return self.client.files.upload(file=tmp_path)
+            uploaded_file = self._client.files.upload(file=tmp_path)
         finally:
             os.remove(tmp_path)
 
-    def create_cache(self, uploaded_file, ttl="300s"):
-        """Creates a temporary context cache for this document."""
+        reference = OpaqueDocumentReference(self._new_reference("document"))
+        self._documents[reference.token] = uploaded_file
+        return reference
+
+    def create_cache(
+        self, uploaded_file: DocumentReference, ttl: str = "300s"
+    ) -> OpaqueCacheReference | None:
+        """Create a temporary context cache for an uploaded document."""
+        sdk_file = self._documents[uploaded_file.token]
         try:
-            cache = self.client.caches.create(
+            cache = self._client.caches.create(
                 model=EXTRACTION_MODEL,
                 config=types.CreateCachedContentConfig(
                     display_name="insurance_extraction_ctx",
                     system_instruction="You are an expert insurance underwriter and data extraction specialist.",
-                    contents=[uploaded_file],
+                    contents=[sdk_file],
                     ttl=ttl,
                 ),
             )
+            reference = OpaqueCacheReference(self._new_reference("cache"))
+            self._caches[reference.token] = cache
             logger.info(f"CACHE CREATED: {cache.name} (TTL: {ttl})")
-            return cache
+            return reference
         except Exception as e:
             logger.warning(
                 f"Failed to create cache: {e}. Falling back to standard upload."
             )
             return None
+
+    def save_cache_metadata(
+        self,
+        file_hash: str,
+        cache_system: ExtractionCache,
+        cache_reference: CacheReference,
+    ) -> None:
+        """Persist local cache metadata without exposing the SDK cache object."""
+        cache = self._caches[cache_reference.token]
+        cache_system.save_gemini_cache_meta(
+            file_hash=file_hash,
+            cache_name=cache.name,
+            expire_time=getattr(cache, "expire_time", None),
+            model=EXTRACTION_MODEL,
+        )
+
+    def delete_uploaded_file(self, document: DocumentReference) -> None:
+        """Delete a temporary remote file and discard its adapter reference."""
+        sdk_file = self._documents.pop(document.token, None)
+        if sdk_file is None:
+            return
+        self._client.files.delete(name=sdk_file.name)
 
     def _is_retryable_error(self, exc: Exception) -> bool:
         msg = str(exc).lower()
@@ -71,8 +149,10 @@ class GeminiTransport:
         ]
         return any(m in msg for m in markers)
 
-    def get_reusable_cache(self, file_hash: str, cache_system: ExtractionCache):
-        """Attempts to reuse a live cache for the same file hash to save tokens and latency."""
+    def get_reusable_cache(
+        self, file_hash: str, cache_system: ExtractionCache
+    ) -> OpaqueCacheReference | None:
+        """Attempt to reuse a live cache for the same file hash."""
         meta = cache_system.get_gemini_cache_meta(file_hash)
         if not meta:
             return None
@@ -95,33 +175,78 @@ class GeminiTransport:
                 pass
 
         try:
-            cache = self.client.caches.get(name=cache_name)
+            cache = self._client.caches.get(name=cache_name)
+            reference = OpaqueCacheReference(self._new_reference("cache"))
+            self._caches[reference.token] = cache
             logger.info(f"CACHE REUSED: {cache_name}")
-            return cache
+            return reference
         except Exception as e:
             logger.info(f"Cache reuse miss: {e}")
             return None
 
-    def call_gemini(
-        self,
-        model: str,
-        contents: list,
-        config: types.GenerateContentConfig,
-        request_type: str = "extraction",
-        correlation_id: str | None = None,
-    ):
-        """Centralized wrapper to enforce daily budget and log usage."""
-        correlation_id = correlation_id or new_correlation_id("llm")
+    @staticmethod
+    def _thaw(value: Any) -> Any:
+        """Convert neutral immutable mappings back to SDK input containers."""
+        if isinstance(value, Mapping):
+            return {key: GeminiTransport._thaw(item) for key, item in value.items()}
+        if isinstance(value, (tuple, list)):
+            return [GeminiTransport._thaw(item) for item in value]
+        if isinstance(value, (frozenset, set)):
+            return [GeminiTransport._thaw(item) for item in value]
+        return value
+
+    def _sdk_request_parts(
+        self, request: StructuredGenerationRequest
+    ) -> tuple[list[Any], types.GenerateContentConfig]:
+        config = types.GenerateContentConfig(
+            response_mime_type=request.response_mime_type,
+            response_schema=self._thaw(request.response_schema),
+            thinking_config=types.ThinkingConfig(
+                thinking_budget=request.thinking_budget
+            ),
+        )
+        # The baseline deliberately forces deterministic generation in the
+        # adapter, regardless of any caller-facing request construction.
+        config.temperature = 0.0
+
+        contents: list[Any] = []
+        if request.cache is not None:
+            cache = self._caches[request.cache.token]
+            config.cached_content = cache.name
+        elif request.document is not None:
+            contents.append(self._documents[request.document.token])
+        contents.append(request.prompt)
+        return contents, config
+
+    @staticmethod
+    def _neutral_usage(usage_metadata: Any) -> TokenUsage | None:
+        if not usage_metadata:
+            return None
+        return TokenUsage(
+            input_tokens=getattr(usage_metadata, "prompt_token_count", 0) or 0,
+            cached_input_tokens=getattr(
+                usage_metadata, "cached_content_token_count", 0
+            )
+            or 0,
+            output_tokens=getattr(usage_metadata, "candidates_token_count", 0) or 0,
+            total_tokens=getattr(usage_metadata, "total_token_count", 0) or 0,
+        )
+
+    def generate_structured(
+        self, request: StructuredGenerationRequest
+    ) -> StructuredGenerationResult:
+        """Execute one neutral request while preserving baseline accounting."""
+        correlation_id = request.correlation_id or new_correlation_id("llm")
         if self.usage_service.is_over_budget(daily_limit=DEFAULT_DAILY_BUDGET):
             message = (
                 f"STOPS: API Daily Quota Exceeded (${DEFAULT_DAILY_BUDGET}). "
                 "Processing halted to prevent billing."
             )
             self.usage_service.log_usage(
-                model_name=model,
+                model_name=request.model,
                 input_tokens=0,
                 output_tokens=0,
-                request_type=request_type,
+                request_type=request.request_type,
                 cached_input_tokens=0,
                 status="budget_blocked",
                 correlation_id=correlation_id,
@@ -133,13 +258,16 @@ class GeminiTransport:
                 level="warning",
                 correlation_id=correlation_id,
                 status="budget_blocked",
-                metadata={"model": model, "request_type": request_type, "budget": DEFAULT_DAILY_BUDGET},
+                metadata={
+                    "model": request.model,
+                    "request_type": request.request_type,
+                    "budget": DEFAULT_DAILY_BUDGET,
+                },
                 message=message,
             )
             raise Exception(message)
 
-        config.temperature = 0.0
-
+        contents, config = self._sdk_request_parts(request)
         max_retries = 2
         attempt = 0
         response = None
@@ -147,8 +275,8 @@ class GeminiTransport:
         last_error: Exception | None = None
         while attempt <= max_retries:
             try:
-                response = self.client.models.generate_content(
-                    model=model,
+                response = self._client.models.generate_content(
+                    model=request.model,
                     contents=contents,
                     config=config,
                 )
@@ -157,10 +285,10 @@ class GeminiTransport:
                 last_error = e
                 if attempt >= max_retries or not self._is_retryable_error(e):
                     break
-                sleep_s = 1.5 ** attempt
+                sleep_s = 1.5**attempt
                 retry_metadata = {
-                    "model": model,
-                    "request_type": request_type,
+                    "model": request.model,
+                    "request_type": request.request_type,
                     "attempt": attempt + 1,
                     "error": str(e),
                 }
@@ -181,6 +309,7 @@ class GeminiTransport:
                 )
                 time.sleep(sleep_s)
                 attempt += 1
+
         elapsed_ms = int((time.perf_counter() - started_at) * 1000)
         self._retries_by_correlation[correlation_id] = (
             self._retries_by_correlation.get(correlation_id, 0) + attempt
@@ -189,10 +318,10 @@ class GeminiTransport:
         if response is None:
             error_message = str(last_error) if last_error else "LLM call failed"
             self.usage_service.log_usage(
-                model_name=model,
+                model_name=request.model,
                 input_tokens=0,
                 output_tokens=0,
-                request_type=request_type,
+                request_type=request.request_type,
                 cached_input_tokens=0,
                 status="failure",
                 correlation_id=correlation_id,
@@ -206,8 +335,8 @@ class GeminiTransport:
                 status="failure",
                 duration_ms=elapsed_ms,
                 metadata={
-                    "model": model,
-                    "request_type": request_type,
+                    "model": request.model,
+                    "request_type": request.request_type,
                     "retries": attempt,
                     "error": error_message,
                 },
@@ -217,35 +346,45 @@ class GeminiTransport:
                 raise last_error
             raise Exception(error_message)
 
-        if response.usage_metadata:
-            cached_tokens = (
-                response.usage_metadata.cached_content_token_count or 0
-            )
+        usage = self._neutral_usage(getattr(response, "usage_metadata", None))
+        if usage is not None:
             log_event(
                 "llm_usage",
                 correlation_id=correlation_id,
                 status="success",
                 duration_ms=elapsed_ms,
                 metadata={
-                    "model": model,
-                    "request_type": request_type,
-                    "input_tokens": response.usage_metadata.prompt_token_count or 0,
-                    "cached_tokens": cached_tokens,
-                    "output_tokens": response.usage_metadata.candidates_token_count or 0,
+                    "model": request.model,
+                    "request_type": request.request_type,
+                    "input_tokens": usage.input_tokens,
+                    "cached_tokens": usage.cached_input_tokens,
+                    "output_tokens": usage.output_tokens,
                     "retries": attempt,
                 },
             )
             self.usage_service.log_usage(
-                model_name=model,
-                input_tokens=response.usage_metadata.prompt_token_count or 0,
-                output_tokens=response.usage_metadata.candidates_token_count or 0,
-                request_type=request_type,
-                cached_input_tokens=cached_tokens,
-                total_tokens=response.usage_metadata.total_token_count or 0,
+                model_name=request.model,
+                input_tokens=usage.input_tokens,
+                output_tokens=usage.output_tokens,
+                request_type=request.request_type,
+                cached_input_tokens=usage.cached_input_tokens,
+                total_tokens=usage.total_tokens,
                 status="success",
                 correlation_id=correlation_id,
                 latency_ms=elapsed_ms,
             )
         self._last_call_retries = attempt
 
-        return response
+        provider_request_id = getattr(response, "response_id", None)
+        if not isinstance(provider_request_id, str):
+            provider_request_id = None
+        return StructuredGenerationResult(
+            text=getattr(response, "text", "") or "",
+            usage=usage,
+            provider_request_id=provider_request_id,
+            model=request.model,
+            latency_ms=elapsed_ms,
+        )
+
+
+__all__ = ["GeminiTransport"]
