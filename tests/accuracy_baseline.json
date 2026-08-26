@@ -7,8 +7,8 @@
     "routing_model": "gemini-3.1-flash-lite",
     "extraction_model": "gemini-3.1-flash-lite",
     "thinking_budget": 0,
-    "config_fingerprint": "7e8431a70ed34411",
-    "cache_version": "v_auto_32282daa"
+    "config_fingerprint": "a73b6bd90a2505d8",
+    "cache_version": "v_auto_c1c03eb8"
   },
   "metrics_contract": {
     "critical_scalars": {
@@ -72,7 +72,7 @@
       "total": 25771
     },
     "estimated_cost": 0.014114,
-    "p95_duration_ms": 17000,
+    "p95_duration_ms": 17304,
     "critical_scalars": {
       "compared_field_count": 49,
       "correct_field_count": 48,
