@@ -139,14 +139,14 @@ def test_root_agent_guides_do_not_contain_local_or_stale_examples():
         assert offenders == [], f"{path.name} contains forbidden content: {offenders}"
 
 
-def test_extraction_docs_state_bounded_no_live_commercial_auto_parity():
+def test_extraction_docs_state_bounded_commercial_auto_live_gate_result():
     extraction = (ROOT / "docs" / "EXTRACTION.md").read_text(encoding="utf-8")
     architecture = (ROOT / "docs" / "ARCHITECTURE.md").read_text(encoding="utf-8")
     required = (
-        "did not collect fresh provider metrics",
-        "frozen schema-4 Commercial Auto baseline covers five sanitized fixtures",
+        "authorized M7 live-comparison gate completed",
+        "five sanitized fixtures",
         "not a universal accuracy claim",
-        "separate live-comparison gate requires explicit authorization",
+        "does not establish release readiness",
     )
     for text in (extraction, architecture):
         missing = [marker for marker in required if marker not in text]

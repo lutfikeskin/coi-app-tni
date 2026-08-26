@@ -73,7 +73,7 @@ Commercial Auto is the reference product module at `modules/extraction/products/
 
 Routing resolves Commercial Auto through the effective `(product_type, document_type)` pair for every currently extractable goal. User-selected product remains the strongest signal. Document type stays separate. Classifier disagreement stays recorded. One-argument `get_product_profile` remains compatible. `validate_and_enrich` is still a no-op; there is no validation runtime yet.
 
-This milestone did not collect fresh provider metrics. The frozen schema-4 Commercial Auto baseline covers five sanitized fixtures and remains bounded, not a universal accuracy claim. A separate live-comparison gate requires explicit authorization, environment credentials, and an approved budget; it must compare critical-field, cost, and latency results with the frozen baseline.
+An authorized M7 live-comparison gate completed against the refreshed schema-4 Commercial Auto baseline and its five sanitized fixtures. It preserved quality parity, stayed within its approved cost cap, and recorded separate cold and warm latency decisions below the baseline. This finite corpus remains bounded, not a universal accuracy claim, and does not establish release readiness; private holdouts remain required.
 
 Later milestones still add deterministic validation findings, `PASS` / `REVIEW` / `BLOCK` disposition, and at most one targeted verification pass. There is no repeated verifier loop.
 
