@@ -17,6 +17,7 @@ class ExtractionProductProfile(Protocol):
     def compact_registry_json(self) -> str: ...
     def prompt_scope(self) -> str: ...
     def validate_and_enrich(self, final_result: dict, context, processor) -> None: ...
+    def validate_result(self, final_result: dict, context=None, processor=None): ...
     def evaluation_requirements(self) -> dict: ...
 
 
@@ -37,6 +38,11 @@ class AutoProductProfile:
         # Existing shared assembly remains authoritative; this hook is reserved
         # for new products so adding a product does not grow global conditionals.
         return None
+
+    def validate_result(self, final_result: dict, context=None, processor=None):
+        from .validation import ValidationResult
+
+        return ValidationResult()
 
     def evaluation_requirements(self) -> dict:
         return {"requires_live_fixture": True, "product": self.policy_type}

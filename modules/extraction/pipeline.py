@@ -46,6 +46,7 @@ from .gemini_transport import GeminiTransport
 from .extraction_contract import EXTRACTION_MODEL, extraction_contract_fingerprint
 from .extraction_evidence import build_field_evidence
 from .pdf_ops import PdfProcessor
+from .validation import ValidationResult, build_validation_metadata
 
 
 def _elapsed_ms(started_at: float) -> int:
@@ -133,10 +134,23 @@ class GeminiExtractionPipeline:
             duration_ms=_elapsed_ms(lookup_started),
         )
         if cached_result and not force_refresh:
+            if isinstance(cached_result, dict):
+                self._apply_cached_classification(cached_result, ctx)
+            self._apply_deterministic_validation(
+                cached_result,
+                ctx,
+                self._profile_for_result(cached_result, ctx),
+            )
             outcome = cache_hit_outcome(
                 self.session, cached_result, ctx, page_count, started_at
             )
-            self._finish_run(ctx, "cache_hit", outcome.usage, extraction_goal="cache")
+            self._finish_run(
+                ctx,
+                "cache_hit",
+                outcome.usage,
+                extraction_goal="cache",
+                final_result=outcome.data,
+            )
             if isinstance(outcome.data, dict):
                 outcome.data["_extraction_run_id"] = ctx.extraction_run_id
                 outcome.data["_source_document_sha256"] = ctx.file_hash
@@ -353,6 +367,10 @@ class GeminiExtractionPipeline:
             )
             final_result["variant_status"] = ctx.variant_status
 
+        # Validation must use the profile selected by routing.  The provider
+        # payload is evidence, not a new routing decision.
+        self._apply_deterministic_validation(final_result, ctx, profile)
+
         save_started = time.perf_counter()
         try:
             cache_system.save(ctx.file_hash, final_result, cache_scope)
@@ -377,6 +395,82 @@ class GeminiExtractionPipeline:
         final_result["_extraction_run_id"] = ctx.extraction_run_id
         final_result["_source_document_sha256"] = ctx.file_hash
         return outcome.data, outcome.usage, outcome.error
+
+    def _apply_cached_classification(
+        self, cached_result: dict, ctx: ExtractionContext
+    ) -> None:
+        """Keep cached model evidence while applying the effective selection."""
+        cached_classification = cached_result.get("classification")
+        if not isinstance(cached_classification, dict):
+            return
+
+        effective_classification = dict(cached_classification)
+        selected_policy_type = ctx.user_selected_policy_type
+        model_policy_type = cached_classification.get("policy_type")
+        if selected_policy_type:
+            if (
+                model_policy_type
+                and model_policy_type != "unknown"
+                and model_policy_type != selected_policy_type
+            ):
+                effective_classification["model_policy_type"] = model_policy_type
+                warning = (
+                    f"Model classification ({model_policy_type}) differs from "
+                    f"user-selected ({selected_policy_type})."
+                )
+                ctx.classification_warnings.append(warning)
+                audit = cached_result.setdefault("extraction_audit", {})
+                if isinstance(audit, dict):
+                    warnings = list(audit.get("classification_warnings") or [])
+                    warnings.append(warning)
+                    audit["classification_warnings"] = warnings
+            effective_classification["policy_type"] = selected_policy_type
+            effective_classification["confidence"] = "high"
+            audit = cached_result.setdefault("extraction_audit", {})
+            if isinstance(audit, dict):
+                audit["user_selected_policy_type"] = selected_policy_type
+
+        cached_result["classification"] = effective_classification
+        ctx.classification = effective_classification
+
+    def _profile_for_result(self, result: dict, ctx: ExtractionContext):
+        """Resolve a product profile for a cached result."""
+        classification = result.get("classification") if isinstance(result, dict) else {}
+        classification = classification if isinstance(classification, dict) else {}
+        policy_type = (
+            ctx.user_selected_policy_type
+            or classification.get("policy_type")
+            or ctx.policy_type
+        )
+        document_type = classification.get("document_type") or None
+        profile = get_product_profile(policy_type, document_type)
+        if profile is None and policy_type:
+            profile = get_product_profile(policy_type)
+        return profile
+
+    def _apply_deterministic_validation(
+        self,
+        final_result: dict,
+        ctx: ExtractionContext,
+        profile,
+    ) -> None:
+        """Attach profile validation metadata and record only its count."""
+        if not isinstance(final_result, dict) or profile is None:
+            return
+        validate_result = getattr(profile, "validate_result", None)
+        if not callable(validate_result):
+            return
+        result = validate_result(final_result, ctx, None)
+        if result is None:
+            result = ValidationResult()
+        metadata = build_validation_metadata(result)
+        final_result["validation"] = metadata
+        self._record_run_step(
+            ctx,
+            "deterministic_validation",
+            "success",
+            metadata={"count": len(result)},
+        )
 
     def _record_run_step(
         self,
@@ -415,10 +509,19 @@ class GeminiExtractionPipeline:
         result = final_result or {}
         usage = dict(usage or {})
         usage["llm_retries"] = self._transport.retries_for(ctx.correlation_id)
+        validation = result.get("validation") if isinstance(result, dict) else {}
+        validation_summary = (
+            validation.get("summary")
+            if isinstance(validation, dict)
+            and isinstance(validation.get("summary"), dict)
+            else None
+        )
         quality_flags = {
             "rejected_coverages": len((result.get("extraction_audit") or {}).get("rejected_coverages") or []),
             "signal_warnings": len((result.get("extraction_audit") or {}).get("coverage_signal_audit") or []),
         }
+        if validation_summary is not None:
+            quality_flags["validation"] = validation_summary
         try:
             self.run_service.record_pipeline_step(ctx.extraction_run_id, "completed", outcome)
             self.run_service.finish_pipeline_run(

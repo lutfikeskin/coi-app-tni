@@ -14,6 +14,7 @@ from .routing import (
     matches_commercial_auto_policy_text,
 )
 from .schema import COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
+from .validators import validate_commercial_auto
 
 
 @dataclass(frozen=True)
@@ -70,6 +71,9 @@ class CommercialAutoProductProfile:
 
     def validate_and_enrich(self, final_result: dict, context, processor) -> None:
         return None
+
+    def validate_result(self, final_result: dict, context=None, processor=None):
+        return validate_commercial_auto(final_result, context, processor)
 
     def evaluation_requirements(self) -> dict:
         return {"requires_live_fixture": True, "product": self.policy_type}
