@@ -1475,6 +1475,20 @@ def main() -> int:
             raise SystemExit(
                 "GEMINI_API_KEY is required when ACCURACY_ALLOW_LIVE is enabled"
             )
+        try:
+            max_provider_cost_usd = float(
+                os.getenv("ACCURACY_MAX_PROVIDER_COST_USD", "")
+            )
+        except (TypeError, ValueError):
+            max_provider_cost_usd = 0.0
+        if (
+            not math.isfinite(max_provider_cost_usd)
+            or max_provider_cost_usd <= 0
+        ):
+            raise SystemExit(
+                "ACCURACY_MAX_PROVIDER_COST_USD must be a positive finite "
+                "number when ACCURACY_ALLOW_LIVE is enabled"
+            )
         default_max_cases = _default_max_cases(tier)
         max_cases = max(
             1,
@@ -1482,7 +1496,12 @@ def main() -> int:
         )
         report["live_execution"] = True
         report["metrics"] = _public_live_metrics(
-            _run_live_cases(api_key, max_cases, tier=tier)
+            _run_live_cases(
+                api_key,
+                max_cases,
+                tier=tier,
+                max_provider_cost_usd=max_provider_cost_usd,
+            )
         )
 
     _persist_report(report, output_dir)

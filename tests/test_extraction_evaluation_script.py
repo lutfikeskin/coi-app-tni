@@ -1159,6 +1159,113 @@ def test_authorized_m07_main_exit_requires_complete_inherited_parity_and_latency
         assert baseline["metrics"]["critical_error_count"] == 1
 
 
+@pytest.mark.parametrize("cost_cap", [None, "invalid", "0", "-1", "nan", "inf"])
+def test_ordinary_non_gate_live_invalid_cost_cap_blocks_before_runner(
+    tmp_path, monkeypatch, cost_cap
+):
+    monkeypatch.setenv("ACCURACY_OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setenv("ACCURACY_ALLOW_LIVE", "true")
+    monkeypatch.delenv("ACCURACY_M07_LIVE_GATE", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "environment-only-key")
+    if cost_cap is None:
+        monkeypatch.delenv("ACCURACY_MAX_PROVIDER_COST_USD", raising=False)
+    else:
+        monkeypatch.setenv("ACCURACY_MAX_PROVIDER_COST_USD", cost_cap)
+    monkeypatch.setattr(
+        evaluation_script,
+        "_run_live_cases",
+        lambda *_args, **_kwargs: pytest.fail("live runner must not run"),
+    )
+
+    with pytest.raises(SystemExit, match="positive finite number"):
+        evaluation_script.main()
+
+
+def test_ordinary_non_gate_live_forwards_valid_cost_cap(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("ACCURACY_OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setenv("ACCURACY_ALLOW_LIVE", "true")
+    monkeypatch.delenv("ACCURACY_M07_LIVE_GATE", raising=False)
+    monkeypatch.setenv("ACCURACY_TIER", "sanitized")
+    monkeypatch.setenv("ACCURACY_MAX_CASES", "1")
+    monkeypatch.setenv("ACCURACY_MAX_PROVIDER_COST_USD", "1.25")
+    monkeypatch.setenv("GEMINI_API_KEY", "environment-only-key")
+    monkeypatch.setattr(
+        evaluation_script,
+        "_public_readiness",
+        lambda _readiness: {"release_ready": True},
+    )
+    monkeypatch.setattr(
+        evaluation_script,
+        "_live_cases",
+        lambda _tier: [{"tier": "sanitized"}],
+    )
+    captured = {}
+
+    def runner(api_key, max_cases, **kwargs):
+        captured.update(
+            api_key=api_key,
+            max_cases=max_cases,
+            **kwargs,
+        )
+        return _gate_metrics(critical_error_count=0)
+
+    monkeypatch.setattr(evaluation_script, "_run_live_cases", runner)
+    monkeypatch.setattr(
+        evaluation_script,
+        "_persist_report",
+        lambda report, _output_dir: report.get("artifacts", {}),
+    )
+
+    assert evaluation_script.main() == 0
+    assert captured == {
+        "api_key": "environment-only-key",
+        "max_cases": 1,
+        "tier": "sanitized",
+        "max_provider_cost_usd": 1.25,
+    }
+
+
+def test_ordinary_non_gate_live_persists_incomplete_cost_cap_result(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("ACCURACY_OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setenv("ACCURACY_ALLOW_LIVE", "true")
+    monkeypatch.delenv("ACCURACY_M07_LIVE_GATE", raising=False)
+    monkeypatch.setenv("ACCURACY_TIER", "sanitized")
+    monkeypatch.setenv("ACCURACY_MAX_CASES", "2")
+    monkeypatch.setenv("ACCURACY_MAX_PROVIDER_COST_USD", "1.00")
+    monkeypatch.setenv("GEMINI_API_KEY", "environment-only-key")
+    monkeypatch.setattr(
+        evaluation_script,
+        "_live_cases",
+        lambda _tier: [{"tier": "sanitized"}, {"tier": "sanitized"}],
+    )
+    metrics = _gate_metrics(critical_error_count=0, complete_case_set=False)
+    metrics["case_count"] = 1
+    metrics["available_case_count"] = 2
+    metrics["cost_cap_reached"] = True
+    monkeypatch.setattr(
+        evaluation_script,
+        "_run_live_cases",
+        lambda *_args, **_kwargs: metrics,
+    )
+    monkeypatch.setattr(evaluation_script, "_find_baseline", lambda *_: None)
+
+    assert evaluation_script.main() == 0
+
+    report = json.loads(
+        (tmp_path / "extraction_accuracy_readiness.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert report["metrics"]["cost_cap_reached"] is True
+    assert report["metrics"]["complete_case_set"] is False
+    assert report["metrics"]["case_count"] == 1
+    assert report["metrics"]["available_case_count"] == 2
+
+
 def test_ordinary_non_gate_live_critical_error_exit_remains_nonzero(
     tmp_path, monkeypatch
 ):
@@ -1167,6 +1274,7 @@ def test_ordinary_non_gate_live_critical_error_exit_remains_nonzero(
     monkeypatch.delenv("ACCURACY_M07_LIVE_GATE", raising=False)
     monkeypatch.setenv("ACCURACY_TIER", "sanitized")
     monkeypatch.setenv("ACCURACY_MAX_CASES", "1")
+    monkeypatch.setenv("ACCURACY_MAX_PROVIDER_COST_USD", "1.00")
     monkeypatch.setenv("GEMINI_API_KEY", "environment-only-key")
     monkeypatch.setattr(
         evaluation_script,
