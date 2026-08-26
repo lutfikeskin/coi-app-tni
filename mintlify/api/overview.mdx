@@ -1,13 +1,13 @@
 ---
-title: "AppRuntime and FastAPI adapters"
+title: "AppRuntime and services"
 sidebarTitle: "Overview"
-description: "Shared application services on the migration backend. HTML routes call AppRuntime; there is no public REST API."
-keywords: ["AppRuntime", "unit_of_work", "FastAPI", "capabilities"]
+description: "Application services behind the workspace. HTML pages call AppRuntime; there is no public REST API."
+keywords: ["AppRuntime", "unit_of_work", "services"]
 ---
 
-The target backend is the FastAPI/HTMX line (`feat/htmx-jinja-migration` / `pipeline-migration`). Streamlit on `main` is still production, but new service work should match this runtime.
+This tab is for developers and scripts. Coordinators can skip it.
 
-There is **no public JSON REST API**. Browsers hit HTML routes. Scripts use `AppRuntime` in-process.
+The workspace calls shared services through `AppRuntime`. There is **no public JSON REST API**. Browsers hit HTML pages. Scripts use `AppRuntime` in-process.
 
 `core.services.PolicyService` remains a compatibility facade. New code uses `AppRuntime`.
 
@@ -22,11 +22,9 @@ with runtime.unit_of_work() as uow:
     metrics = queries.get_dashboard_metrics()
 ```
 
-FastAPI routes take `RequestContext` plus a capability dependency, then open `request.app.state.runtime.unit_of_work()`. Do not commit from presenters or templates.
+Routes open `request.app.state.runtime.unit_of_work()`. Do not commit from presenters or templates.
 
-On Streamlit `main`, older call sites still use `session_scope()`. Prefer `unit_of_work()` when describing the target stack.
-
-## Factory map (migration)
+## Factory map
 
 | Factory | Returns | Use for |
 |---|---|---|

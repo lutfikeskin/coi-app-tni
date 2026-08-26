@@ -1,54 +1,90 @@
 ---
 title: "Policy history"
 sidebarTitle: "Policy history"
-description: "Per-policy change timeline with before/after field diffs. Replaces Compare Policies."
-keywords: ["policy history", "diffs", "timeline"]
+description: "A timeline of saved policy events — issuance, coverage changes, additional insureds, and more."
+keywords: ["policy history", "timeline", "coverage change", "additional insured"]
 ---
 
-Policy history is the product’s change record. **Compare Policies is not in the product** — use this page for what changed on a saved policy, and the Process Policies update preview for an incoming re-extraction.
+Policy history is the change record for one policy. Open it when you need to know *what* changed and *when* — a coverage limit edit, an additional insured, a vehicle add, a renewal save.
 
-Route (migration): `GET /database/policies/{policy_id}/history`
+There is no Compare Policies page. Incoming re-extract diffs stay on Process Policies until you save. After you save, they land here.
 
 ## Open history
 
 1. Find the policy on **Database**.
-2. Open the policy detail.
-3. Open **Policy history** (`/database/policies/{id}/history`).
+2. Open the policy record.
+3. Open **Policy history**.
 
-The page header repeats policy number, insured, and status. A back link returns to the policy record.
+The header repeats policy number, insured, and status. A back link returns to the policy.
 
-## Timeline and detail
+## How the timeline works
 
-The workspace is a timeline plus a detail panel (HTMX swaps the detail without a full reload).
+Events stack from oldest to newest. Each point is a saved change. Select a point to read the details on the right: field, before, and after.
 
-Each event shows:
+<div class="ph-card">
+  <p class="ph-card-title">Policy history</p>
+  <ol class="ph-timeline">
+    <li class="ph-item">
+      <span class="ph-dot"></span>
+      <div>
+        <p class="ph-date">March 1, 2026</p>
+        <p class="ph-title">Policy issued</p>
+        <p class="ph-note">First save from Process Policies</p>
+      </div>
+    </li>
+    <li class="ph-item">
+      <span class="ph-dot"></span>
+      <div>
+        <p class="ph-date">March 12, 2026</p>
+        <p class="ph-title">Additional insured added</p>
+        <p class="ph-note">Certificate holder / additional interest</p>
+      </div>
+    </li>
+    <li class="ph-item is-current">
+      <span class="ph-dot"></span>
+      <div>
+        <p class="ph-date">March 14, 2026</p>
+        <p class="ph-title">Coverage change</p>
+        <p class="ph-note">Selected — cargo limit and reefer deductible</p>
+      </div>
+    </li>
+    <li class="ph-item is-pending">
+      <span class="ph-dot"></span>
+      <div>
+        <p class="ph-date">Pending</p>
+        <p class="ph-title">Renewal update</p>
+        <p class="ph-note">Appears after the next saved term change</p>
+      </div>
+    </li>
+  </ol>
+</div>
 
-- **Event type** (save, update, and related history kinds)
-- **Source** and version label
-- **Timestamp**
+Green points already happened. The blue ring is the event you are looking at. Gray is not recorded yet.
 
-Select an event to see a field table: **Field**, **Before**, **After**. Readable diffs are the default; a raw view exists for entries that only have low-level values.
+Typical events:
 
-Pagination is in the URL (`page`, `entry`) so the selected event is shareable.
+- Policy issued or first saved
+- Coverage change (limits, cargo, reefer, GL)
+- Additional insured or other additional interest added
+- Vehicle or driver schedule change
+- Premium or term-date update
+- Renewal saved as an update to the same policy number
 
-## What writes history
+## After you click an event
 
-| Action | History |
+The detail panel lists each changed field with **Before** and **After**. Readable values are the default. A raw view exists for entries that only have low-level data.
+
+The selected event stays in the URL, so you can share a specific point in the timeline.
+
+## What writes a point
+
+| What you did | What history shows |
 |---|---|
-| Create or update from Process Policies | New event with field and collection diffs |
-| Edit from Database / policy detail | New event after a successful save |
-| Exact duplicate re-extraction (noop) | **No** new `PolicyHistory` row — the existing extraction run is linked only |
-| Unchanged save | Not treated as verified ground truth |
-
-Backend: `HistoryService` plus `PortfolioService.list_policy_history`. Presentation formats DTOs in `web/presenters/history_display.py`. Templates must not recompute diffs.
-
-## Incoming extraction vs history
-
-- **Incoming re-extraction** — Process Policies **update preview** (existing vs incoming payload) before you choose Update vs Create.
-- **Already saved changes** — this history page.
-
-Do not send operators to a side-by-side Compare picker.
+| Create or update from Process Policies | New point with field and schedule diffs |
+| Edit from Database | New point after a successful save |
+| Re-upload the exact same PDF (noop) | No new point — the existing extraction is linked only |
+| Save with nothing changed | Not treated as verified ground truth |
 
 <Tip>
-  Empty history means the policy has no recorded mutations yet (for example a brand-new save that has not been edited).
+  Empty history means nothing has been recorded yet — for example a brand-new save that has not been edited.
 </Tip>

@@ -5,9 +5,9 @@ description: "One-shot Gemini 3.1 Flash-Lite pipeline: cache, classify, extract,
 keywords: ["Gemini", "extraction", "cache", "ExtractionRun"]
 ---
 
-Insurance Doc Intelligence uses **Gemini 3.1 Flash-Lite** (`gemini-3.1-flash-lite`) for both routing and extraction. You upload a PDF; the engine returns a normalized policy record with coverages, vehicles, drivers, and insured data.
+Insurance Doc Intelligence uses **Gemini 3.1 Flash-Lite** to read the PDF you upload. You get back a policy record: coverages, vehicles, drivers, and insured data. You still review it before it becomes the book of record.
 
-The public entry points are `core.extraction_service.ExtractionService.process_pdf` (UI, injected session) and `modules.extraction.process_pdf` (scripts and tests).
+The code entry points are `ExtractionService.process_pdf` (the app) and `modules.extraction.process_pdf` (scripts and tests).
 
 ## What gets extracted
 
@@ -47,7 +47,7 @@ When `coverages[]` is non-empty, those rows plus `limit_structure` are authorita
     Ontology validation, vehicle refinement, coverage backfill, VIN bind, and derived limit display. Full-policy runs also apply local-text coverage audits and high-confidence text candidate repairs. Memoranda get deterministic cargo/reefer, Comp/Coll, and GL header repairs.
   </Step>
   <Step title="Review and save">
-    The review form shows confidence badges. Saving records extracted-field provenance and a [policy history](/features/policy-history) event. Only canonical differences between extraction and the reviewed save are verified corrections. On the migration branch, extraction also uses durable jobs (`ExtractionJobService`) so the queue survives a refresh.
+    The review form shows confidence badges. Saving records provenance and a [policy history](/features/policy-history) event. Only differences between extraction and the reviewed save count as verified corrections. Long runs use a job queue so a refresh does not lose the batch.
   </Step>
 </Steps>
 

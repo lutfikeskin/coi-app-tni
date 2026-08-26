@@ -1,27 +1,23 @@
 ---
 title: "Insurance Doc Intelligence"
-description: "TNI policy extraction, database, Documents (COI, No Loss, Cancellation), and FastAPI/HTMX migration backend."
-keywords: ["COI", "HTMX", "FastAPI", "Gemini", "TNI", "Documents"]
+description: "Extract policy data, keep the book current, and generate COIs, Statements of No Loss, and cancellation requests for Truckers National Insurance."
+keywords: ["COI", "policy extraction", "Gemini", "TNI", "Documents"]
 ---
 
-Insurance Doc Intelligence is the Truckers National Insurance workspace for extracting policy PDFs, maintaining the book, and generating certificates and related forms.
-
-<Note>
-  **Production** is still Streamlit on `main`. The **target product** is FastAPI + Jinja + HTMX on `feat/htmx-jinja-migration` (same tip as `pipeline-migration`). That line is in progress and not production. These docs describe that target, including the Streamlit **Documents** menu.
-</Note>
+Insurance Doc Intelligence is the workspace for Truckers National Insurance. Upload a policy PDF, review what was extracted, save it to the book, and generate certificates and related forms from the same record.
 
 <Columns cols={2}>
   <Card title="Quickstart" icon="rocket" href="/quickstart">
-    Run Streamlit production or the FastAPI/HTMX migration locally.
+    Sign in, extract your first policy, and open Documents.
   </Card>
-  <Card title="Navigation" icon="bars" href="/features/navigation">
-    Workspace rail plus the Documents group: COI, No Loss, Cancellation.
+  <Card title="Process Policies" icon="cloud-arrow-up" href="/features/process-policies">
+    Upload PDFs and review extraction before you save.
   </Card>
   <Card title="Documents" icon="file-pdf" href="/documents/overview">
-    ACORD 25 COIs, Statements of No Loss, and cancellation requests.
+    Generate ACORD 25 COIs, Statements of No Loss, and cancellation requests.
   </Card>
-  <Card title="Backend services" icon="code" href="/api/overview">
-    `AppRuntime` factories and HTML-canonical FastAPI routes — not a public REST API.
+  <Card title="Policy history" icon="clock-rotate-left" href="/features/policy-history">
+    See what changed on a policy, in order, with before and after values.
   </Card>
 </Columns>
 
@@ -29,21 +25,38 @@ Insurance Doc Intelligence is the Truckers National Insurance workspace for extr
 
 <Columns cols={3}>
   <Card title="Extract policies" icon="wand-magic-sparkles" href="/extraction/overview">
-    One-shot Gemini 3.1 Flash-Lite extraction with durable jobs on the migration branch.
+    Declarations, memos, COIs, applications, and endorsements become structured records.
   </Card>
-  <Card title="Manage the database" icon="database" href="/features/database">
-    Search by insured, policy number, VIN, or additional interest. Open policy detail and reports.
+  <Card title="Manage the book" icon="database" href="/features/database">
+    Search by insured, policy number, VIN, or additional interest. Run reports when you need a spreadsheet.
   </Card>
-  <Card title="Policy history" icon="clock-rotate-left" href="/features/policy-history">
-    Timeline of saves and updates with before/after field diffs. Compare Policies is not part of the product.
+  <Card title="Watch expirations" icon="bell" href="/features/dashboard">
+    Dashboard alerts for the next 30 and 60 days, plus expiring-policy reports.
   </Card>
-  <Card title="Documents" icon="folder" href="/documents/overview">
-    COI, No Loss Statement, and Cancellation from the same saved policy.
+  <Card title="Follow changes" icon="clock-rotate-left" href="/features/policy-history">
+    Policy history is a timeline of saved events — coverage edits, additional insureds, and more.
   </Card>
-  <Card title="Gmail drafts" icon="envelope" href="/coi/single-coi">
-    Create resumable Gmail drafts from generated COIs. The app never sends mail.
+  <Card title="Draft COIs in Gmail" icon="envelope" href="/coi/single-coi">
+    Create Gmail drafts from generated PDFs. The app never sends mail itself.
   </Card>
-  <Card title="Admin" icon="shield" href="/features/admin">
-    Bitrix premiums, telemetry, and audit log for admins.
+  <Card title="Admin controls" icon="shield" href="/features/admin">
+    Bitrix premium sync, telemetry, audit log, and backup in Settings.
   </Card>
 </Columns>
+
+## Get started in four steps
+
+<Steps>
+  <Step title="Run the app">
+    Install dependencies and start the workspace. See the [Quickstart](/quickstart).
+  </Step>
+  <Step title="Add a Gemini key">
+    Extraction needs `GEMINI_API_KEY`. Google sign-in, Gmail drafts, and Bitrix are optional until you need those flows. See [Configuration](/configuration).
+  </Step>
+  <Step title="Upload a policy PDF">
+    Open **Process Policies**, extract a declarations page or memorandum, review the form, and save.
+  </Step>
+  <Step title="Generate a document">
+    Open **Documents → COI**, find the saved policy, choose a holder, and download the ACORD 25 or create a Gmail draft.
+  </Step>
+</Steps>

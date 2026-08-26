@@ -1,19 +1,19 @@
 ---
 title: "Authentication and secrets"
 sidebarTitle: "Authentication"
-description: "Google OIDC login, optional APP_PASSWORD, Gemini API key, and Gmail compose OAuth for drafts."
+description: "Google sign-in, optional APP_PASSWORD, Gemini API key, and Gmail compose for drafts."
 keywords: ["OAuth", "Gemini", "Gmail", "APP_PASSWORD"]
 ---
 
-Two different Google OAuth uses exist: **app login** (OIDC) and **Gmail compose** (separate connect). Extraction uses a Gemini API key. None of these is an HTTP API token. There is no public REST API.
+Two different Google OAuth uses exist: **app login** and **Gmail compose** (separate connect). Extraction uses a Gemini API key. None of these is an HTTP API token. There is no public REST API.
 
 ## App login
 
-The target HTMX app (`feat/htmx-jinja-migration`) uses server sessions, CSRF on mutations, and capability checks. Login, pending/denied gates, and `POST /auth/logout` live under `web/routes/auth.py`. Unauthorized destinations are rejected by the server — they never flash then hide.
+The workspace uses server sessions and checks access on every protected page. Login, pending/denied gates, and logout live under `web/routes/auth.py`. Pages you cannot use are not shown as a tease — the server rejects them.
 
-Production Streamlit still uses native Google OIDC. See [Configuration](/configuration) for the secrets block (`[auth]`, `GOOGLE_OAUTH_*`, `ADMIN_EMAILS`, `AUTO_APPROVED_DOMAINS`).
+See [Configuration](/configuration) for the secrets block (`[auth]`, `GOOGLE_OAUTH_*`, `ADMIN_EMAILS`, `AUTO_APPROVED_DOMAINS`).
 
-When OIDC is not configured, set `APP_PASSWORD`. Password login grants **local admin**.
+When Google sign-in is not configured, set `APP_PASSWORD`. Password login grants **local admin**.
 
 ## Gemini API key
 
@@ -23,7 +23,7 @@ Create a key in [Google AI Studio](https://aistudio.google.com). Resolution orde
 
 1. Settings dialog (current browser session)
 2. `GEMINI_API_KEY` environment variable
-3. `.streamlit/secrets.toml`
+3. App secrets file
 
 Pass the key explicitly into `process_pdf(..., api_key=...)`. Routing and extraction both use `gemini-3.1-flash-lite`.
 
@@ -35,7 +35,7 @@ Gmail is optional. Set `GMAIL_TOKEN_ENCRYPTION_KEY` and the Gmail OAuth client. 
 
 ## What is not an API
 
-Do not send programmatic traffic at Streamlit page URLs or expect a JSON REST surface. HTML-canonical routes live under [HTTP routes](/api/http-routes). Views and HTMX routers call `AppRuntime` factories. They must not construct `AuditService`, `TelemetryService`, or `PolicyService` themselves.
+Do not send programmatic traffic at page URLs or expect a JSON REST surface. HTML routes live under [HTTP routes](/api/http-routes). Pages call `AppRuntime` factories. They must not construct `AuditService`, `TelemetryService`, or `PolicyService` themselves.
 
 <Warning>
   Never commit secrets. Rotate any key that lands in git history.

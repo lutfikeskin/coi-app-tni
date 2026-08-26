@@ -22,7 +22,7 @@ with runtime.unit_of_work() as uow:
     total_policies, total_vehicles, total_premium = queries.get_dashboard_metrics()
 ```
 
-Streamlit `main` still uses `session_scope()`. Prefer `unit_of_work()` for HTTP and worker callers. History timelines come from `PortfolioService.list_policy_history`, not a Compare service.
+History timelines come from `PortfolioService.list_policy_history`.
 
 ### `search_policies(term, limit=100, offset=0, eager=False)`
 

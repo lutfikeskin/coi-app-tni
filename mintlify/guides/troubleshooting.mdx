@@ -10,7 +10,7 @@ Find the symptom that matches what you see.
 <AccordionGroup>
   <Accordion title="Extraction returns empty or wrong data">
     1. Upload a declarations page, renewal, memorandum, COI, or application — not a quote, binder, or loss run.
-    2. Confirm the sidebar shows **API Active**.
+    2. Confirm the rail shows **API Active**.
     3. Enable **Force Refresh** if you replaced the PDF or suspect a stale cache.
     4. Scanned image-only PDFs extract less accurately than native digital files.
     5. Override policy type on the review form if classification is wrong.
@@ -18,7 +18,7 @@ Find the symptom that matches what you see.
   </Accordion>
 
   <Accordion title="API key missing or extraction disabled">
-    Set `GEMINI_API_KEY` in the environment or `.streamlit/secrets.toml`, or paste it in **Settings** for this session only. Session keys vanish on refresh. Restart the app after changing env vars.
+    Set `GEMINI_API_KEY` in the environment or the app secrets file, or paste it in **Settings** for this session only. Session keys vanish on refresh. Restart the app after changing env vars.
   </Accordion>
 
   <Accordion title="Daily budget limit reached">
@@ -26,7 +26,7 @@ Find the symptom that matches what you see.
   </Accordion>
 
   <Accordion title="Cannot sign in / OAuth callback error">
-    Streamlit is pinned at 1.56.0 with Authlib 1.6.11. Register both the Gmail root redirect and `/oauth2callback` on the Google client. For local work without OIDC, set `APP_PASSWORD` and use the password screen.
+    Register both the Gmail root redirect and `/oauth2callback` on the Google client. For local work without Google sign-in, set `APP_PASSWORD` and use the password screen.
   </Accordion>
 
   <Accordion title="Gmail drafts fail">
@@ -46,7 +46,7 @@ Find the symptom that matches what you see.
   </Accordion>
 
   <Accordion title="Application saved but not usable as in-force">
-    Streamlit production still holds applications as **Pending** until you promote them with bound evidence. On the HTMX migration backend, applications save as **Active** when bound evidence is already on the document. If you still see Pending on Streamlit, open the policy from Database and use **Promote to active**.
+    Applications save as **Active** when bound evidence is on the document. If a row is still Pending, open it from Database and use **Promote to active**.
   </Accordion>
 
   <Accordion title="I cannot find Renewals or Compare Policies">

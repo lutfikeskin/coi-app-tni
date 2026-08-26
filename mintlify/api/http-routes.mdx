@@ -1,56 +1,55 @@
 ---
-title: "HTML routes (FastAPI / HTMX)"
+title: "HTML routes"
 sidebarTitle: "HTTP routes"
-description: "Canonical HTML routes on the migration branch. Full page and HTMX fragments share the same URL, authorization, and AppRuntime call."
-keywords: ["FastAPI", "HTMX", "routes", "capabilities"]
+description: "App pages share one URL for the full screen and in-page updates. There is no public REST API."
+keywords: ["routes", "pages", "capabilities"]
 ---
 
-The migration app (`web.app:create_app` on `feat/htmx-jinja-migration`) exposes **HTML routes**, not a public JSON REST API. Full-page GET and HTMX fragment GET/POST use the same path, CSRF (mutations), capability guard, and service call.
+The app exposes **HTML pages**, not a public JSON REST API. The same path serves the full page and in-page updates, with the same authorization and `AppRuntime` call.
 
 Start locally:
 
 ```bash
-git checkout feat/htmx-jinja-migration
 python -m uvicorn web.app:create_app --factory --host 127.0.0.1 --port 8080
 ```
 
 ## Workspace
 
-| Method | Path | Capability | Page |
-|---|---|---|---|
-| GET | `/dashboard` | `POLICY_READ` | Dashboard |
-| GET | `/policies/process` | `POLICY_WRITE` | Process Policies |
-| GET | `/database` | `POLICY_READ` | Database |
-| GET | `/database/policies/{id}` | `POLICY_READ` | Policy detail |
-| GET | `/database/policies/{id}/history` | `POLICY_READ` | [Policy history](/features/policy-history) |
-| GET | `/coi/create` | `COI_COMPOSE` | COI (Documents) |
-
-Related COI POSTs generate artifacts and Gmail drafts through `CoiCompositionService` / `COIDeliveryService`. Job status routes exist for long-running generate and extraction work.
-
-## Documents still on Streamlit production
-
-| Document | Production | Migration |
+| Method | Path | Page |
 |---|---|---|
-| COI | Streamlit **Create Documents → COI** | `/coi/create` |
-| No Loss Statement | Streamlit **Create Documents → No Loss Statement** | Target Documents group; generator already in `modules/no_loss` |
-| Cancellation | Streamlit **Create Documents → Cancellation** | Target Documents group; generator already in `modules/cancellation` |
+| GET | `/dashboard` | Dashboard |
+| GET | `/policies/process` | Process Policies |
+| GET | `/database` | Database |
+| GET | `/database/policies/{id}` | Policy detail |
+| GET | `/database/policies/{id}/history` | [Policy history](/features/policy-history) |
+| GET | `/coi/create` | Documents → COI |
 
-## Insights
+Related COI posts generate artifacts and Gmail drafts through `CoiCompositionService`. Job status routes exist for long-running generate and extraction work.
 
-| Method | Path | Capability |
-|---|---|---|
-| GET | `/admin/bitrix-premiums` | `BITRIX_MANAGE` |
-| GET | `/admin/telemetry` | `TELEMETRY_READ` |
-| GET | `/admin/audit-log` | `AUDIT_READ` |
-| GET | `/admin/settings` | Admin capabilities (placeholder on the migration branch) |
+## Documents
+
+| Document | Path |
+|---|---|
+| COI | `/coi/create` |
+| No Loss Statement | Documents group (`modules/no_loss`) |
+| Cancellation | Documents group (`modules/cancellation`) |
+
+## Admin
+
+| Method | Path |
+|---|---|
+| GET | `/admin/bitrix-premiums` |
+| GET | `/admin/telemetry` |
+| GET | `/admin/audit-log` |
+| GET | `/admin/settings` |
 
 ## Auth
 
-Login, pending/denied gates, Gmail connect callback, and `POST /auth/logout` live under `web/routes/auth.py` and `web/routes/gmail.py`. See [Authentication](/api/authentication).
+Login, pending/denied gates, Gmail connect callback, and logout live under `web/routes/auth.py` and `web/routes/gmail.py`. See [Authentication](/api/authentication).
 
 ## Contract
 
 - UUID secrecy is not authorization. Jobs and artifacts check actor, resource, and purpose.
-- Successful native POSTs use Post/Redirect/Get. HTMX mutations return the updated fragment or a redirect.
+- Successful form posts redirect. In-page updates return the updated fragment or a redirect.
 - Validation errors preserve submitted values. Stale writes return HTTP 409.
-- Routes and presenters must not own insurance rules; they map HTTP into `AppRuntime` commands and DTOs into templates.
+- Routes map HTTP into `AppRuntime` commands. They must not own insurance rules.

@@ -1,8 +1,8 @@
 # Insurance Doc Intelligence docs
 
-Mintlify documentation for Insurance Doc Intelligence. Production is Streamlit on `main`. These pages describe the **target** FastAPI + HTMX product on `feat/htmx-jinja-migration` / `pipeline-migration`, including the **Documents** menu and **Policy history** (Compare Policies is cancelled).
+Mintlify documentation for Insurance Doc Intelligence. Written for coordinators first, with extraction and service detail on the Extraction and API tabs.
 
-Point the Mintlify GitHub app at the `mintlify/` subdirectory (or copy these files to the standalone [`lutfikeskin/docs`](https://github.com/lutfikeskin/docs) repo).
+Point the Mintlify GitHub app at this `mintlify/` subdirectory.
 
 ## Local preview
 
@@ -15,4 +15,4 @@ Open `http://localhost:3000`.
 
 ## Publishing
 
-Install the Mintlify GitHub app so pushes to the default branch deploy automatically.
+Install the Mintlify GitHub app so pushes to the default branch deploy automatically. Set **docs.json is in a subdirectory** to `/mintlify`.

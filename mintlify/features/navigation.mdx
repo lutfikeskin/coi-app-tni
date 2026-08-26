@@ -1,67 +1,43 @@
 ---
-title: "Navigation and Documents menu"
+title: "Menus and Documents"
 sidebarTitle: "Navigation"
-description: "Target workspace rail: Dashboard, Process Policies, Database, Documents (COI, No Loss, Cancellation), and admin Insights."
-keywords: ["navigation", "Documents", "shell", "HTMX"]
+description: "Dashboard, Process Policies, Database, Documents (COI, No Loss, Cancellation), and admin tools."
+keywords: ["navigation", "Documents", "menus"]
 ---
 
-The target information architecture is the Streamlit **Documents** group plus the FastAPI/HTMX shell on `feat/htmx-jinja-migration`.
-
-<Note>
-  The HTMX rail today lists a flat **Create COI** item at `/coi/create`. The intended menu is a **Documents** group with COI, No Loss Statement, and Cancellation — the same grouping operators already use on Streamlit `main`.
-</Note>
+The left rail is the whole workspace. Most coordinators live in **Process Policies**, **Database**, and **Documents**.
 
 ## Workspace
 
-| Item | HTMX route (today) | What it is |
-|---|---|---|
-| **Dashboard** | `/dashboard` | Counts, 30/60-day expirations, lookup |
-| **Process Policies** | `/policies/process` | Upload, job queue, review, save |
-| **Database** | `/database` | Search, detail, customers, reports |
-| **Documents** | see below | Certificate and related PDF generation |
+| Menu | What it is for |
+|---|---|
+| **Dashboard** | Counts, 30/60-day expirations, lookup |
+| **Process Policies** | Upload, review, save |
+| **Database** | Search, policy detail, customers, reports |
+| **Documents** | Certificates and related PDFs |
 
-Capability: operators need `POLICY_READ` / `POLICY_WRITE` / `COI_COMPOSE`. Unauthorized destinations never flash then hide — the server rejects them.
+If you do not have access to a page, it is not shown as a teasing link — the server simply will not open it.
 
-## Documents group
+## Documents
 
-This is the Streamlit sidebar group **Create Documents**, carried forward as **Documents**:
+Three document types share the same idea: pick a saved policy, adjust what prints on this PDF, preview, and download.
 
-| Item | Streamlit production | Migration target |
-|---|---|---|
-| **COI** | Implemented | `/coi/create` implemented (Wave 4, not cut over) |
-| **No Loss Statement** | Implemented | Same generator (`modules/no_loss`); join the Documents group |
-| **Cancellation** | Implemented | Same generator (`modules/cancellation`); join the Documents group |
-
-All three pick a saved policy, edit insured fields for the PDF only, preview a flattened form, and download. Only COI has Gmail drafts.
+| Item | Use it for |
+|---|---|
+| **COI** | ACORD 25 certificate. Holder library, Reefer Breakdown, Gmail drafts |
+| **No Loss Statement** | Statement of No Loss, with an optional removal-of-coverage date |
+| **Cancellation** | Cancellation request form. This does not change policy status in the book |
 
 See [Documents](/documents/overview).
 
-## Insights (admin)
+## Admin
 
-Shown when the actor has the matching capability:
+Admins also see **Bitrix Premiums**, **Telemetry**, and **Audit Log**. **Settings** is in the rail footer (user approval and backup).
 
-| Item | Route | Capability |
-|---|---|---|
-| **Bitrix Premiums** | `/admin/bitrix-premiums` | `BITRIX_MANAGE` |
-| **Telemetry** | `/admin/telemetry` | `TELEMETRY_READ` |
-| **Audit Log** | `/admin/audit-log` | `AUDIT_READ` |
-
-**Settings** is `/admin/settings` (admin capabilities). On the migration branch the page is still a placeholder; Streamlit Settings remains the production backup/user-approval surface.
-
-## Shell chrome
-
-The HTMX shell (`web/templates/shell/base.html`) is a branded side rail with:
-
-- Active route indication (policy-blue folio edge)
-- Collapsible rail (remembered in `localStorage` as a preference only)
-- Mobile drawer with focus trapping
-- Service status: Gemini configured, Gmail connect/disconnect, daily usage
-- Identity card, Settings (if allowed), logout (`POST /auth/logout` with CSRF)
-
-HTML is canonical: the same route serves full page and HTMX fragments. URL query holds search, paging, and selected resources — not cookies.
+The rail shows whether Gemini and Gmail are connected, plus daily usage. You can collapse it; that preference stays on this browser only.
 
 ## What is not in the menu
 
-- **Compare Policies** — cancelled. Use [Policy history](/features/policy-history).
-- **Renewals** — not a destination. Use Dashboard expiration alerts and Database expiring-policy reports.
-- Policy history itself — opened from a policy record at `/database/policies/{id}/history`, not from the rail.
+- **Compare Policies** — not in the product. Use [Policy history](/features/policy-history).
+- **Renewals** — use Dashboard expiration alerts and Database expiring-policy reports.
+- Policy history itself — open it from a policy record, not from the rail.

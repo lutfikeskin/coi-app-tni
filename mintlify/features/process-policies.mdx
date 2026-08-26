@@ -5,7 +5,7 @@ description: "Upload insurance PDFs, review Gemini extraction, resolve duplicate
 keywords: ["extraction", "review", "duplicates", "applications"]
 ---
 
-Process Policies is where PDFs become searchable policy records. You upload a declarations page, renewal dec, COI, memorandum, application, or endorsement. The pipeline returns a review form. You verify, correct uncertain fields, and save.
+Process Policies is where PDFs become records in the book. Upload a declarations page, renewal, COI, memorandum, application, or endorsement. Review what came back, correct uncertain fields, and save.
 
 <Note>
   Extraction requires a valid Gemini API key. Without one, **Start Extraction** is disabled. When the daily budget is reached, new Gemini calls are blocked; identical cached files still return.
@@ -17,7 +17,7 @@ Process Policies is where PDFs become searchable policy records. You upload a de
 |---|---|
 | **Declarations / renewal declarations** | Full policy fields, vehicles, drivers, coverages, additional interests |
 | **Certificate of Insurance / memorandum** | Summary coverage data, plus vehicle and driver schedules when present. GEICO-style memos also run local cargo, reefer, physical damage, and GL repairs |
-| **Application** | Full extraction, saved as **Pending** until you promote it with bound-evidence confirmation |
+| **Application** | Full extraction. Saves as **Active** when bound evidence is on the document |
 | **Endorsement** | Metadata only — type, parent policy number, form number, effective date, changes summary |
 | **Quote / proposal** | Not extracted |
 
@@ -93,7 +93,7 @@ Before save, the policy number is checked against the book:
   </Card>
 </Columns>
 
-There is no standalone Compare Policies page. Incoming re-extraction diffs live on this review screen. Already-saved changes live on [Policy history](/features/policy-history).
+Incoming re-extraction diffs live on this review screen. Already-saved changes live on [Policy history](/features/policy-history). There is no Compare Policies page.
 
 ## Saving
 
@@ -107,9 +107,7 @@ Click **Create New Policy** or **Update Current Policy**. On success:
 
 ### Application documents
 
-On the **migration backend**, applications extract as `full_policy` and **save as Active** (bound evidence), same as declarations. Quotes stay non-extractable.
-
-Production Streamlit on `main` still keeps application-sourced rows **Pending** until explicit promotion. Treat the Active-on-save rule as the target.
+Applications extract like declarations and **save as Active** when bound evidence is on the document. Quotes stay non-extractable. Do not treat an application as in-force until that bound evidence exists.
 
 ## Manual policy type override
 

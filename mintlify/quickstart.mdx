@@ -1,69 +1,43 @@
 ---
-title: "Run production or the migration preview"
+title: "Run the workspace"
 sidebarTitle: "Quickstart"
-description: "Run Streamlit from main, or the FastAPI/HTMX target from feat/htmx-jinja-migration."
-keywords: ["quickstart", "uvicorn", "streamlit", "htmx"]
+description: "Install the app, set a Gemini key, extract a policy, and generate a document."
+keywords: ["quickstart", "setup", "Gemini"]
 ---
 
-Production CCMs use Streamlit on `main`. The target UI is FastAPI + HTMX on `feat/htmx-jinja-migration` (same commit as `pipeline-migration`). That line is not production.
+This is enough to extract a policy and issue a COI on your machine.
 
-<Tabs>
-  <Tab title="Migration preview (target)">
-    <Steps>
-      <Step title="Check out the migration branch">
-        ```bash
-        git clone https://github.com/lutfikeskin/coi-app-tni.git
-        cd coi-app-tni
-        git checkout feat/htmx-jinja-migration
-        pip install -r requirements.txt
-        ```
-      </Step>
-      <Step title="Set secrets">
-        ```bash
-        export GEMINI_API_KEY="your_key"
-        export APP_PASSWORD="123"
-        ```
+<Steps>
+  <Step title="Clone and install">
+    ```bash
+    git clone https://github.com/lutfikeskin/coi-app-tni.git
+    cd coi-app-tni
+    pip install -r requirements.txt
+    ```
+  </Step>
+  <Step title="Set secrets">
+    ```bash
+    export GEMINI_API_KEY="your_key"
+    export APP_PASSWORD="123"
+    ```
 
-        See [Configuration](/configuration) for OAuth, Gmail, and Bitrix.
-      </Step>
-      <Step title="Start FastAPI">
-        ```bash
-        python -m uvicorn web.app:create_app --factory --host 127.0.0.1 --port 8080
-        ```
+    See [Configuration](/configuration) for Google sign-in, Gmail, and Bitrix.
+  </Step>
+  <Step title="Start the app">
+    ```bash
+    python -m uvicorn web.app:create_app --factory --host 127.0.0.1 --port 8080
+    ```
 
-        Open `http://127.0.0.1:8080`. Sign in, then use the rail: Dashboard, Process Policies, Database, Create COI (Documents group is the target IA).
-      </Step>
-      <Step title="Extract and save">
-        Open **Process Policies**, upload a declarations page or memorandum, review, and save. Open the policy on **Database**, then **Policy history** for the change record.
-      </Step>
-      <Step title="Generate a document">
-        Open **Create COI** (`/coi/create`) for an ACORD 25. On production Streamlit, **Documents** also includes No Loss and Cancellation.
-      </Step>
-    </Steps>
-  </Tab>
-  <Tab title="Streamlit production">
-    <Steps>
-      <Step title="Check out main">
-        ```bash
-        git checkout main
-        pip install -r requirements.txt
-        ```
-
-        Streamlit is pinned at **1.56.0** with Authlib **1.6.11**.
-      </Step>
-      <Step title="Run Streamlit">
-        ```bash
-        export GEMINI_API_KEY="your_key"
-        export APP_PASSWORD="123"
-        streamlit run app.py
-        ```
-
-        Expand **Create Documents** (target name: **Documents**) for COI, No Loss Statement, and Cancellation.
-      </Step>
-    </Steps>
-  </Tab>
-</Tabs>
+    Open `http://127.0.0.1:8080` and sign in.
+  </Step>
+  <Step title="Extract and save">
+    Open **Process Policies**, upload a declarations page or memorandum, review the form, and save. The record appears in **Database**. Open **Policy history** from that policy to see the saved change.
+  </Step>
+  <Step title="Generate a document">
+    Open **Documents** for **COI**, **No Loss Statement**, or **Cancellation**. For a certificate, search the saved policy, choose a holder, and download or create a Gmail draft.
+  </Step>
+</Steps>
 
 <Note>
-  Extraction requires `GEMINI_API_KEY`. Database search and document generation from saved policies work without it. When the daily budget is reached, new Gemini calls are blocked.
+  Extraction requires `GEMINI_API_KEY`. Searching the book and generating documents from saved policies work without it. When the daily Gemini budget is reached, new extractions are blocked.
 </Note>

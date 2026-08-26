@@ -1,0 +1,92 @@
+/* Policy history timeline (docs illustration) */
+
+.ph-card {
+  margin: 1.25rem 0 1.75rem;
+  padding: 1.35rem 1.5rem 1.1rem;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.ph-card-title {
+  margin: 0 0 1.15rem;
+  color: #111827;
+  font-size: 1.05rem;
+  font-weight: 650;
+}
+
+.ph-timeline {
+  position: relative;
+  margin: 0;
+  padding: 0.15rem 0 0.15rem 0.15rem;
+  list-style: none;
+}
+
+.ph-timeline::before {
+  content: "";
+  position: absolute;
+  top: 0.85rem;
+  bottom: 0.85rem;
+  left: 0.42rem;
+  width: 2px;
+  background: #e5e7eb;
+}
+
+.ph-item {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1.05rem 1fr;
+  gap: 0.85rem;
+  margin: 0;
+  padding: 0 0 1.35rem;
+}
+
+.ph-item:last-child {
+  padding-bottom: 0.2rem;
+}
+
+.ph-dot {
+  z-index: 1;
+  width: 0.85rem;
+  height: 0.85rem;
+  margin-top: 0.35rem;
+  border-radius: 999px;
+  background: #22c55e;
+  box-shadow: 0 0 0 3px #fff;
+}
+
+.ph-item.is-current .ph-dot {
+  background: #2563eb;
+  box-shadow: 0 0 0 3px #fff, 0 0 0 6px #dbeafe;
+}
+
+.ph-item.is-pending .ph-dot {
+  background: #9ca3af;
+  box-shadow: 0 0 0 3px #fff;
+}
+
+.ph-date {
+  margin: 0;
+  color: #6b7280;
+  font-size: 0.82rem;
+  line-height: 1.3;
+}
+
+.ph-title {
+  margin: 0.12rem 0 0;
+  color: #111827;
+  font-size: 1.02rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.ph-item.is-pending .ph-title {
+  color: #9ca3af;
+  font-weight: 650;
+}
+
+.ph-note {
+  margin: 0.2rem 0 0;
+  color: #6b7280;
+  font-size: 0.78rem;
+}

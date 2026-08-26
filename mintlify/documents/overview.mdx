@@ -1,21 +1,21 @@
 ---
 title: "Documents"
 sidebarTitle: "Overview"
-description: "Documents menu: ACORD 25 COI, Statement of No Loss, and cancellation request from a saved policy."
+description: "COI, Statement of No Loss, and cancellation request from a saved policy."
 keywords: ["Documents", "COI", "No Loss", "Cancellation"]
 ---
 
-**Documents** is the operator menu for filled PDFs. It matches Streamlit **Create Documents** and is the target grouping for the HTMX shell.
+**Documents** is where you generate filled PDFs from a policy already in the book. You do not re-key limits and dates.
 
 <Columns cols={3}>
   <Card title="COI" icon="file-pdf" href="/coi/overview">
-    ACORD 25 certificate. Single holder, bulk ZIP, Reefer Breakdown, Gmail drafts. Live on Streamlit and on `/coi/create` in the migration branch.
+    ACORD 25 certificate. Single holder, bulk ZIP, Reefer Breakdown, Gmail drafts.
   </Card>
   <Card title="No Loss Statement" icon="file-lines" href="/documents/no-loss">
     Statement of No Loss from a saved policy, with optional removal-of-coverage date.
   </Card>
   <Card title="Cancellation" icon="file-circle-xmark" href="/documents/cancellation">
-    Cancellation request form. Does not change policy status in the database.
+    Cancellation request form. Does not change policy status in the book.
   </Card>
 </Columns>
 
@@ -23,11 +23,7 @@ keywords: ["Documents", "COI", "No Loss", "Cancellation"]
 
 1. Search and select a policy (insured, policy number, VIN, additional interest).
 2. Review insured name and address for this PDF only.
-3. Set document-specific options (holder and coverages for COI; removal date for No Loss; cancellation date and policy type for Cancellation).
+3. Set document options (holder and coverages for COI; removal date for No Loss; cancellation date and policy type for Cancellation).
 4. Preview the flattened PDF and download. COI can also create a Gmail draft.
 
-Generators live in `modules/coi`, `modules/no_loss`, and `modules/cancellation`. The migration backend owns composition through `CoiCompositionService` / `COIWorkflowService` for certificates. No Loss and Cancellation should call the same `AppRuntime` path when those HTMX routes land — do not reimplement fill logic in templates.
-
-<Note>
-  Until HTMX grows the Documents group, Streamlit remains the production way to generate No Loss and Cancellation. COI is already on the migration branch at `/coi/create`.
-</Note>
+Edits on these pages apply to the PDF in front of you. They do not rewrite the stored policy unless you save from Database or Process Policies.
