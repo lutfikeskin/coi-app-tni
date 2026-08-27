@@ -17,6 +17,8 @@
 > **UX overhaul note (2026-07-20):** Process Policies presentation now uses a focused upload surface, actionable-vs-settled queue rails, a shared completion fragment, and a PDF-left / form-right review workbench with same-origin PDF iframe embedding. See FC-03 and `docs/execplans/process_policies_ux_overhaul.md`.
 >
 > **Happy-path note (2026-08-19):** A clean extraction is saved from the workspace Ready list (Save plus Review). Succeeded job URLs with a usable review payload continue into `/review`. Existing-policy updates still require review and `confirm_existing_update`. Create COI is offered on the post-save banner, not as a third queue action. See `docs/execplans/process_policies_happy_path_simplification.md`.
+>
+> **Review-disposition note (2026-08-27):** Ready items are ranked by deterministic system disposition (`BLOCK`, then `REVIEW`, then `PASS`). Queue direct-save is available only for `PASS`; `REVIEW` and `BLOCK` remain human-review paths. Bounded reason codes are shown without raw validation messages or source values. Model confidence is historical metadata only and does not affect order or save authority.
 
 ## Goal and boundaries
 
@@ -26,7 +28,7 @@ Create or update policies from uploaded insurance documents or manual entry whil
 
 - Two entry modes: Upload & Extract and Manual Entry.
 - Accept multiple PDFs, classify/extract with bounded parallelism, show per-file progress/errors, and retain successful items when others fail.
-- Review document type, policy details, confidence indicators, coverages/limits, vehicles, drivers, interests, and extraction repair notes.
+- Review document type, policy details, deterministic system disposition/reason codes, confidence indicators, coverages/limits, vehicles, drivers, interests, and extraction repair notes.
 - Handle non-extractable documents, multi-policy selection, duplicates/no-op updates, endorsements, renewals, replacements, same-customer links, and new policy saves.
 - Application documents are bound evidence and save Active; quotes remain non-extractable. Exact duplicate re-extraction must not create history/document/field rows.
 - Manual entry validates required identity/policy fields and saves through `PolicyReviewService`.

@@ -21,6 +21,11 @@ from core.application.policy_collection_edits import (
     interest_type_options,
 )
 from web.pdfjs import pdfjs_available
+from modules.extraction.validation import (
+    SystemReviewResult,
+    derive_system_review_disposition,
+    system_review_from_summary,
+)
 from web.presenters.process_policies_decision import (
     ProcessPoliciesDecisionView,
     ProcessPoliciesReviewDiffRowView,
@@ -110,6 +115,9 @@ class ProcessPoliciesQueueRowView:
     retry_idempotency_key: str
     discard_href: str
     decision: ProcessPoliciesDecisionView | None = None
+    system_review_disposition: str = "REVIEW"
+    system_review_priority: int = 2
+    system_reason_codes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -206,6 +214,9 @@ class ProcessPoliciesJobView:
     skip_action: str = ""
     skip_idempotency_key: str = ""
     diff_rows: tuple["ProcessPoliciesReviewDiffRowView", ...] = ()
+    system_review_disposition: str = "REVIEW"
+    system_review_priority: int = 2
+    system_reason_codes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -352,6 +363,9 @@ class ProcessPoliciesReviewView:
     diff_rows: tuple[ProcessPoliciesReviewDiffRowView, ...] = ()
     related_policies: tuple[ProcessPoliciesReviewRelatedPolicyView, ...] = ()
     has_existing_policy: bool = False
+    system_review_disposition: str = "REVIEW"
+    system_review_priority: int = 2
+    system_reason_codes: tuple[str, ...] = ()
 
 
 def _fmt_dt(value) -> str:
@@ -487,10 +501,19 @@ def present_process_policies_queue(
         if status_key == "queued":
             waiting_count += 1
         decision = None
+        review = reviews.get(str(snapshot.job_id))
         if status_key == "reviewing":
-            decision = present_process_policies_decision(
-                detail,
-                review=reviews.get(str(snapshot.job_id)),
+            decision = present_process_policies_decision(detail, review=review)
+        if review is not None:
+            system_review = SystemReviewResult(
+                review.system_review_disposition,
+                review.system_review_priority,
+                review.system_reason_codes,
+            )
+        else:
+            system_review = (
+                system_review_from_summary(snapshot.result_summary)
+                or derive_system_review_disposition(None, None)
             )
         review_href = decision.review_href if decision is not None else None
         job_href = f"/policies/process/jobs/{snapshot.job_id}"
@@ -512,6 +535,9 @@ def present_process_policies_queue(
             retry_href=f"/policies/process/jobs/{snapshot.job_id}/retry",
             retry_idempotency_key=str(uuid4()),
             discard_href=f"/policies/process/jobs/{snapshot.job_id}/discard",
+            system_review_disposition=system_review.disposition,
+            system_review_priority=system_review.priority,
+            system_reason_codes=system_review.reason_codes,
             decision=decision,
         )
         rows.append(row)
@@ -527,6 +553,9 @@ def present_process_policies_queue(
                 # Failed/cancelled/other active rows stay visible with inflight polling
                 # peers so cancel/retry remain available without a separate region.
                 inflight_rows.append(row)
+    # ``details`` are already newest-first.  A stable rank-only sort preserves
+    # created-at/id ordering inside each disposition rank.
+    decision_rows.sort(key=lambda row: -row.system_review_priority)
     return ProcessPoliciesQueueView(
         rows=tuple(rows),
         active_rows=tuple(active_rows),
@@ -682,6 +711,9 @@ def present_process_policies_job(
         skip_action=decision.skip_action,
         skip_idempotency_key=decision.skip_idempotency_key,
         diff_rows=decision.diff_rows,
+        system_review_disposition=decision.system_review_disposition,
+        system_review_priority=decision.system_review_priority,
+        system_reason_codes=decision.system_reason_codes,
     )
 
 
@@ -835,6 +867,9 @@ def present_process_policies_review(
         policy_type=review.policy_type,
         extractable_label=extractable_label,
         classification_summary=review.classification_summary,
+        system_review_disposition=review.system_review_disposition,
+        system_review_priority=review.system_review_priority,
+        system_reason_codes=review.system_reason_codes,
         policy_fields=tuple(
             ProcessPoliciesReviewFieldView(
                 label=field.label,

@@ -850,8 +850,24 @@ async def process_policies_job_save(
         "yes",
         "on",
     }
-    return_to = str(form.get("return_to") or "").strip()
+    return_to = str(form.get("return_to") or "").strip().lower()
     with request.app.state.runtime.unit_of_work() as uow:
+        # The queue's compact action is an automation affordance, not a human
+        # review override.  Only a deterministic PASS may use it; REVIEW and
+        # BLOCK must go through the existing review save path.
+        if return_to == "queue":
+            gate_review = request.app.state.runtime.extraction_jobs(
+                uow.session, actor=context.actor
+            ).get_review_for_job(job_uuid)
+            if (
+                gate_review is None
+                or not gate_review.available
+                or gate_review.system_review_disposition != "PASS"
+            ):
+                raise ApplicationValidationError(
+                    "This extraction requires review before it can be saved from the queue.",
+                    field_errors=(FieldError("return_to", "Open review before saving."),),
+                )
         result = request.app.state.runtime.policy_review(
             uow.session, actor=context.actor
         ).save(

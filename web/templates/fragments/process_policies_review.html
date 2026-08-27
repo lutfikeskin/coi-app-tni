@@ -17,7 +17,12 @@
   {% if not review.available %}
   <div class="process-queue-empty">
     <span aria-hidden="true">!</span>
-    <div><h3>Review unavailable</h3><p>{{ review.unavailable_reason }}</p></div>
+    <div>
+      <h3>Review unavailable</h3>
+      <p>{{ review.unavailable_reason }}</p>
+      <p>System disposition: <strong>{{ review.system_review_disposition }}</strong></p>
+      {% if review.system_reason_codes %}<p>System reason codes: {% for code in review.system_reason_codes %}<code>{{ code }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+    </div>
   </div>
   {% if review.can_skip %}
   <form method="post" action="/policies/process/jobs/{{ review.job_uuid }}/discard" class="review-unavailable-actions">
@@ -30,8 +35,12 @@
   <div class="review-context" aria-label="Document summary">
     <span><strong>{{ review.document_type }}</strong> document</span>
     <span><strong>{{ review.policy_type }}</strong> policy</span>
+    <span>System disposition: <strong>{{ review.system_review_disposition }}</strong></span>
     <span>{% if review.extractable_label == "Yes" %}Ready to save{% else %}Not extractable{% endif %}</span>
   </div>
+  {% if review.system_reason_codes %}
+  <p class="form-notice notice-warning" role="status">System reason codes: {% for code in review.system_reason_codes %}<code>{{ code }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+  {% endif %}
 
   {% if review.can_skip %}
   <form id="process-policies-skip-form" method="post" action="{{ review.skip_action }}" data-dirty-leave-guard>
@@ -201,7 +210,7 @@
                 <label class="review-field-label" for="review-field-{{ field.name }}">{{ field.label }}</label>
                 <div class="review-field-meta">
                   {% if field.confidence_label in ['Low', 'Medium', 'High'] %}
-                  <span class="confidence-badge confidence-badge-{{ field.confidence_label|lower }}">{{ field.confidence_label }}</span>
+                  <span class="confidence-badge confidence-badge-{{ field.confidence_label|lower }}" title="Historical model metadata; not used for disposition, ordering, or save authority">Model confidence: {{ field.confidence_label }}</span>
                   {% endif %}
                   {% if field.evidence_page %}
                   <button
@@ -241,17 +250,13 @@
           <div class="section-heading">
             <h3 id="review-policy-fields-heading">Policy details</h3>
             {% if review.low_confidence_count or review.medium_confidence_count %}
-            <a href="{% if review.confidence_filter == 'low' %}{{ review.confidence_filter_clear_href }}{% else %}{{ review.confidence_filter_href }}{% endif %}">
-              {% if review.confidence_filter == 'low' %}Show all fields{% else %}Review {{ review.low_confidence_count }} low-confidence{% endif %}
-            </a>
+            <small>Model confidence is historical metadata only; it does not control disposition, order, or save authority.</small>
             {% endif %}
           </div>
           {% if review.editable_identity_fields %}
           <div class="review-field-list" data-review-field-list>
           {% for field in review.editable_identity_fields %}{{ review_editable_field(field) }}{% endfor %}
           </div>
-          {% elif review.confidence_filter == "low" and not review.editable_limit_fields %}
-          <p class="section-empty">No low-confidence fields. <a href="{{ review.confidence_filter_clear_href }}">Show all fields</a></p>
           {% elif not review.editable_limit_fields %}
           <p class="section-empty">No editable policy fields were extracted.</p>
           {% endif %}

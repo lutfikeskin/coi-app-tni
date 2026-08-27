@@ -68,6 +68,12 @@ from core.extraction_service import ExtractionService
 from core.logger import logger
 from core.platform.unit_of_work import UnitOfWork
 from modules.extraction.schemas import CLASSIFICATION_SCHEMA
+from modules.extraction.validation import (
+    SystemReviewResult,
+    derive_system_review_disposition,
+    derive_system_review_from_payload,
+    system_review_from_summary,
+)
 
 
 EXTRACTION_PROCESS_PDF_JOB_TYPE = "extraction.process_pdf"
@@ -466,6 +472,19 @@ class ExtractionJobService:
             retry_unavailable_reason=retry_unavailable_reason,
         )
 
+    @staticmethod
+    def _system_review_for(
+        summary: Mapping[str, object] | None,
+        payload: Mapping[str, object] | None = None,
+    ) -> SystemReviewResult:
+        """Resolve additive M10 metadata, conservatively for legacy jobs."""
+        stored = system_review_from_summary(summary)
+        if stored is not None:
+            return stored
+        if payload is not None:
+            return derive_system_review_from_payload(payload)
+        return derive_system_review_disposition(None, None)
+
     def get_review_for_job(
         self, job_uuid: str, *, confidence_filter: str = ""
     ) -> ExtractionReviewRead | None:
@@ -489,6 +508,7 @@ class ExtractionJobService:
         disposition = summary.get("review_disposition")
         disposition_str = str(disposition) if disposition else None
         review_policy_id = summary.get("policy_id")
+        system_review = self._system_review_for(summary)
         try:
             review_policy_id_int = (
                 int(review_policy_id) if review_policy_id is not None else None
@@ -514,6 +534,7 @@ class ExtractionJobService:
                 ),
                 review_disposition=disposition_str,
                 review_policy_id=review_policy_id_int,
+                system_review=system_review,
                 save_idempotency_key=save_key,
                 skip_idempotency_key=skip_key,
                 allow_skip=allow_skip,
@@ -531,10 +552,12 @@ class ExtractionJobService:
                 or "The review snapshot could not be loaded. Re-upload the PDF to retry.",
                 review_disposition=disposition_str,
                 review_policy_id=review_policy_id_int,
+                system_review=system_review,
                 save_idempotency_key=save_key,
                 skip_idempotency_key=skip_key,
                 allow_skip=allow_skip,
             )
+        system_review = self._system_review_for(summary, payload)
         return self._build_hydrated_review(
             job,
             payload=payload,
@@ -542,6 +565,7 @@ class ExtractionJobService:
             extraction_run_id=extraction_run_id,
             disposition_str=disposition_str,
             review_policy_id_int=review_policy_id_int,
+            system_review=system_review,
             save_key=save_key,
             skip_key=skip_key,
             confidence_filter=confidence_filter,
@@ -581,6 +605,7 @@ class ExtractionJobService:
             .limit(50)
             .all()
         )
+        pending: list[tuple[int, object, int, str]] = []
         for job in candidates:
             if exclude_job_uuid and str(job.job_uuid) == exclude_job_uuid:
                 continue
@@ -590,8 +615,21 @@ class ExtractionJobService:
             result = self.operations.result_artifact_for_job(job)
             if result is None or result.status != ArtifactStatus.READY.value:
                 continue
-            return str(job.job_uuid)
-        return None
+            loaded = self._load_result_payload(job)
+            payload = loaded[0] if loaded is not None else None
+            system_review = self._system_review_for(summary, payload)
+            # The query is already oldest-first/id-first.  Keeping those
+            # values as tie-breakers makes the rank change deterministic.
+            pending.append(
+                (
+                    -system_review.priority,
+                    job.created_at,
+                    int(job.id),
+                    str(job.job_uuid),
+                )
+            )
+        pending.sort(key=lambda item: item[:3])
+        return pending[0][3] if pending else None
 
     def upsert_review_draft(
         self,
@@ -1068,6 +1106,7 @@ class ExtractionJobService:
         review_policy_id_int: int | None,
         save_key: str,
         skip_key: str,
+        system_review: SystemReviewResult | None = None,
         policy_field_errors: Mapping[str, str] | None = None,
         submitted_collections: ReviewCollectionOverrides | None = None,
         skip_server_draft: bool = False,
@@ -1186,6 +1225,7 @@ class ExtractionJobService:
             available=True,
             review_disposition=disposition_str,
             review_policy_id=review_policy_id_int,
+            system_review=system_review or self._system_review_for(summary, payload),
             save_idempotency_key=save_key,
             skip_idempotency_key=skip_key,
             allow_skip=job.status == JobStatus.SUCCEEDED.value,
@@ -1622,6 +1662,7 @@ class ExtractionJobExecutor:
                     purpose=ArtifactPurpose.PROCESSING,
                     result_slot="result",
                 )
+                system_review = derive_system_review_from_payload(payload)
                 summary = {
                     "extraction_run_id": int(run.id) if run is not None else None,
                     "outcome": "succeeded",
@@ -1630,6 +1671,11 @@ class ExtractionJobExecutor:
                         (usage or {}).get("source") if isinstance(usage, dict) else None
                     ),
                     "result_artifact_uuid": result_artifact_uuid,
+                    # M10 metadata is additive and intentionally excludes the
+                    # payload, findings, messages, and model confidence.
+                    "system_review_disposition": system_review.disposition,
+                    "system_review_priority": system_review.priority,
+                    "system_reason_codes": list(system_review.reason_codes),
                 }
                 operations.mark_succeeded(claim, result_summary=summary)
                 uow.commit()

@@ -117,6 +117,18 @@ def _blank_pdf(*, width: int = 72, height: int = 72) -> bytes:
     return buffer.getvalue()
 
 
+def _empty_validation_metadata() -> dict:
+    """Represent the M9 zero-finding metadata in provider test doubles."""
+    return {
+        "findings": [],
+        "summary": {
+            "total_count": 0,
+            "severity_counts": {"ERROR": 0, "WARNING": 0},
+            "reason_code_counts": {},
+        },
+    }
+
+
 def _csrf_and_idempotency(html: str) -> tuple[str, str | None]:
     csrf = re.search(r'name="_csrf" value="([^"]+)"', html)
     idem = re.search(r'name="idempotency_key" value="([^"]+)"', html)
@@ -425,6 +437,8 @@ def test_upload_and_job_status_with_inline_executor(monkeypatch, tmp_path):
                     "carrier_name": "Example Mutual",
                 },
                 "coverages": [{"coverage_type": "AL", "limit_amount": 1000000}],
+                "extractable": True,
+                "validation": _empty_validation_metadata(),
                 "raw_model": "SECRET_MODEL_TEXT",
             },
             {"source": "test"},
@@ -1394,6 +1408,8 @@ def test_multi_file_upload_creates_jobs_and_populates_queue(monkeypatch, tmp_pat
                     "carrier_name": "Multi Carrier",
                 },
                 "coverages": [{"coverage_type": "AL", "limit_amount": 1000000}],
+                "extractable": True,
+                "validation": _empty_validation_metadata(),
             },
             {"source": "test"},
             None,

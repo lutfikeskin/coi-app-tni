@@ -18,7 +18,11 @@
           <p class="process-decision-meta">
             Extracted {{ row.created_at }}
             {% if row.attempt_count > 1 %} · Attempt {{ row.attempt_count }}{% endif %}
+            · System {{ row.system_review_disposition }}
           </p>
+          {% if row.system_reason_codes %}
+          <p class="process-decision-note">Reason codes: {% for code in row.system_reason_codes %}<code>{{ code }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+          {% endif %}
           {% if row.decision and row.decision.completion_warning %}
           <p class="process-decision-note is-warning">{{ row.decision.completion_warning }}</p>
           {% elif row.decision and row.decision.unavailable_reason %}

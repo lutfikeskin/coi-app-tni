@@ -5,8 +5,11 @@
       <h3>Extraction complete</h3>
       <p>{{ job.completion_message }}</p>
     </div>
-    <span class="status-badge">Ready</span>
+    <span class="status-badge status-system-{{ job.system_review_disposition|lower }}">{{ job.system_review_disposition }}</span>
   </div>
+  {% if job.system_reason_codes %}
+  <p class="process-decision-note">System reason codes: {% for code in job.system_reason_codes %}<code>{{ code }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+  {% endif %}
   {% if job.completion_warning %}
   <div class="form-notice {% if job.requires_update_confirmation %}notice-warning{% else %}notice-success{% endif %}" role="status">
     <strong>{% if job.requires_update_confirmation %}Existing policy found{% else %}Already up to date{% endif %}</strong>

@@ -13,6 +13,8 @@
 > **Progress note (reconciled 2026-07-28):** Wave 3 upload/job, bounded multi-file queue/cancel/retry, PDF/evidence/confidence review, scalar/collection/flat-limit editors, owner-scoped drafts, manual/endorsement paths, customer and duplicate decisions, full update diff, explicit update-versus-create, relationship actions, and per-document save/skip continuation are present. Existing-policy updates require `confirm_existing_update=True` (see `EXTRACTION.md` re-extraction semantics). Status remains Approved (not Implemented) pending focused scenario coverage, operator parity, staging telemetry, per-workflow flags, rollback, platform soak/recovery, and cutover evidence.
 >
 > **Happy-path note (2026-08-19):** Operators save clean documents from the workspace Ready list. Review is optional unless an existing policy must be confirmed. Succeeded job URLs redirect into review; review-save of a remaining batch item opens the next review, not another job interstitial.
+>
+> **Review-disposition note (2026-08-27):** System disposition is deterministic (`BLOCK` > `REVIEW` > `PASS`) and uses bounded reason codes from extractability and M9 validation. Queue direct-save is PASS-only; human reviewed save/discard and duplicate/no-op behavior remain unchanged. Confidence remains historical model metadata and cannot affect ordering or authority.
 
 ## Goal and boundaries
 
@@ -20,7 +22,7 @@ Turn uploaded insurance PDFs into reviewed, correctly related policy records wit
 
 ## Parity baseline
 
-Validate/upload batches; show bounded parallel extraction status; friendly per-file errors; record extraction run lifecycle; retain successful results; review document/product classifications and multi-policy results; edit extracted scalars/collections with confidence/evidence; handle non-extractable skip, applications, endorsements, duplicate/no-op updates, renewal/replacement/same-customer relationships; save and advance queue.
+Validate/upload batches; show bounded parallel extraction status; friendly per-file errors; record extraction run lifecycle; retain successful results; review document/product classifications, deterministic system disposition/reason codes, and multi-policy results; edit extracted scalars/collections with confidence/evidence; handle non-extractable skip, applications, endorsements, duplicate/no-op updates, renewal/replacement/same-customer relationships; save and advance queue.
 
 ## Server-rendered UX improvements
 

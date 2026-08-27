@@ -145,6 +145,11 @@ class ExtractionReviewRead:
     diff_rows: tuple[ExtractionReviewDiffRow, ...] = ()
     related_policies: tuple[ExtractionReviewRelatedPolicy, ...] = ()
     selected_duplicate_action: str = ""
+    # System review authority is separate from the terminal operator action
+    # above.  These values are deterministic and safe for queue presentation.
+    system_review_disposition: str = "REVIEW"
+    system_review_priority: int = 2
+    system_reason_codes: tuple[str, ...] = ()
 
 
 TERMINAL_REVIEW_DISPOSITIONS = frozenset({"saved", "noop_acknowledged", "discarded"})

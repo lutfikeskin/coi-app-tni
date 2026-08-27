@@ -33,6 +33,11 @@ from core.application.policy_collection_edits import (
 )
 from core.application.policy_review import PolicyReviewPreview
 from core.coverage_ontology import COVERAGE_REGISTRY
+from modules.extraction.validation import (
+    SystemReviewResult,
+    derive_system_review_from_payload,
+    derive_system_review_disposition,
+)
 
 _STRIP_PAYLOAD_KEYS = frozenset(
     {
@@ -490,12 +495,11 @@ def _editable_policy_fields(
         else policy
     )
     errors = field_errors or {}
-    only_low = confidence_filter.strip().lower() == "low"
+    # The compatibility query is retained for links/bookmarks, but confidence
+    # is historical model metadata and must not alter review field authority.
     rows: list[ExtractionReviewEditableField] = []
     for key, label, input_type in REVIEW_POLICY_OVERRIDE_FIELDS:
         confidence = _field_confidence_level(key, data, policy)
-        if only_low and confidence != "low":
-            continue
         page, snippet = _field_evidence_entry(key, data)
         extracted_raw = _raw_policy_value(original_policy, key)
         current_raw = _raw_policy_value(policy, key)
@@ -556,6 +560,9 @@ _KNOWN_TOP_LEVEL_KEYS = frozenset(
         "_related_policy_candidates",
         "_duplicate_action",
         "_original_extraction_result",
+        # M9 validation is safe metadata; findings are presented through the
+        # bounded M10 disposition codes rather than as generic payload fields.
+        "validation",
     }
 )
 
@@ -1050,6 +1057,10 @@ def build_extraction_review_read(
     collection_editor_error: str = "",
     original_data: Mapping[str, Any] | None = None,
     confidence_filter: str = "",
+    system_review: SystemReviewResult | None = None,
+    system_review_disposition: str | None = None,
+    system_review_priority: int | None = None,
+    system_reason_codes: tuple[str, ...] | None = None,
     has_source_document: bool = False,
     document_href: str | None = None,
     customer_match: ExtractionReviewCustomerMatch | None = None,
@@ -1057,6 +1068,21 @@ def build_extraction_review_read(
     selected_duplicate_action: str = "",
 ) -> ExtractionReviewRead:
     disposed = bool(review_disposition)
+    if system_review is None and system_review_disposition is not None:
+        try:
+            system_review = SystemReviewResult(
+                system_review_disposition,
+                int(system_review_priority) if system_review_priority is not None else 2,
+                tuple(system_reason_codes or ()),
+            )
+        except (TypeError, ValueError):
+            system_review = None
+    if system_review is None:
+        system_review = (
+            derive_system_review_from_payload(data)
+            if data is not None
+            else derive_system_review_disposition(None, None)
+        )
     if not available:
         return ExtractionReviewRead(
             job_uuid=job_uuid,
@@ -1071,6 +1097,9 @@ def build_extraction_review_read(
             classification_summary="—",
             review_disposition=review_disposition,
             review_policy_id=review_policy_id,
+            system_review_disposition=system_review.disposition,
+            system_review_priority=system_review.priority,
+            system_reason_codes=system_review.reason_codes,
             can_save=False,
             can_skip=allow_skip and not disposed,
             save_idempotency_key=save_idempotency_key,
@@ -1254,6 +1283,9 @@ def build_extraction_review_read(
         interest_truncated=interest_truncated,
         review_disposition=review_disposition,
         review_policy_id=review_policy_id,
+        system_review_disposition=system_review.disposition,
+        system_review_priority=system_review.priority,
+        system_reason_codes=system_review.reason_codes,
         can_save=can_save,
         can_skip=can_skip,
         save_idempotency_key=save_idempotency_key,

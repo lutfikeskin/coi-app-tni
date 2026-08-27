@@ -47,7 +47,7 @@ Slash-limit strings such as `$500,000/$1,000,000` are parsed once; coercion must
 
 Every extraction attempt creates an `ExtractionRun` before cache lookup. Runs store contract/model identity, token/cost/latency metadata, bounded step statuses, and eventual policy/document links—not PDF bytes, raw model text, policy numbers, VINs, or names.
 
-`ExtractedField` rows retain raw extraction value, saved value, correction flag, producing run, and conservative page evidence from deterministic local-text matching or existing repair records only.
+`ExtractedField` rows retain raw extraction value, saved value, correction flag, producing run, and conservative page evidence from deterministic local-text matching or existing repair records only. Durable extraction jobs also retain only bounded system disposition, priority, and reason-code metadata; raw validation messages and findings stay in the private result artifact.
 
 Only a canonical difference between original extraction and reviewed save is a verified correction. Model confidence and unchanged saves are not verified ground truth. `ExtractionQualityService` groups correction deltas by carrier, document type, policy type, contract version, field, and deterministic repair source. The system never changes prompts from runtime carrier-profile files.
 
@@ -71,13 +71,11 @@ Operational telemetry and evaluation reports must not store or emit expected/ext
 
 Commercial Auto is the reference product module at `modules/extraction/products/commercial_auto/`. It owns the composed full-policy schema, full-policy prompt scope, supported document routing metadata and text hints, allowed coverage-family constraint, compact registry access, and existing evaluation requirements. `modules/extraction/product_profiles.py` exposes `COMMERCIAL_AUTO_PROFILE` through the existing `ExtractionProductProfile` seam. Shared classification, document taxonomy, COI and endorsement contracts, normalization, repairs, assembly, and registry machinery stay shared. Compatibility builders such as `build_complete_policy_schema('commercial_auto')` and `POLICY_TYPE_CONSTRAINTS['commercial_auto']` alias the module. They do not keep a second copy.
 
-Routing resolves Commercial Auto through the effective `(product_type, document_type)` pair for every currently extractable goal. User-selected product remains the strongest signal. Document type stays separate. Classifier disagreement stays recorded. One-argument `get_product_profile` remains compatible. `validate_and_enrich` is still a no-op; there is no validation runtime yet.
+Routing resolves Commercial Auto through the effective `(product_type, document_type)` pair for every currently extractable goal. User-selected product remains the strongest signal. Document type stays separate. Classifier disagreement stays recorded. One-argument `get_product_profile` remains compatible. `validate_and_enrich` remains a no-op for the legacy assembly hook; the product profile also exposes provider-free deterministic M9 validators. M10 derives a separate `PASS` / `REVIEW` / `BLOCK` system disposition from extractability and bounded validation metadata. Model confidence remains historical display metadata and is not review authority.
 
 An authorized M7 live-comparison gate completed against the refreshed schema-4 Commercial Auto baseline and its five sanitized fixtures. It preserved quality parity, stayed within its approved cost cap, and recorded separate cold and warm latency decisions below the baseline. This finite corpus remains bounded, not a universal accuracy claim, and does not establish release readiness; private holdouts remain required.
 
-Later milestones still add deterministic validation findings, `PASS` / `REVIEW` / `BLOCK` disposition, and at most one targeted verification pass. There is no repeated verifier loop.
-
-The current code does not implement structured `PASS` / `REVIEW` / `BLOCK` disposition or a targeted verifier.
+M9 emits deterministic validation findings and bounded summaries. M10 derives `PASS` / `REVIEW` / `BLOCK` from those summaries and extractability, persists only bounded disposition metadata on durable job summaries, and exposes safe reason codes in review. Missing or malformed validation metadata conservatively requires review. Model confidence remains historical metadata and cannot filter, reorder, or authorize saves. M11 may add at most one targeted verification pass; there is no repeated verifier loop.
 
 ## Evidence
 
