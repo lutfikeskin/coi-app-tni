@@ -63,7 +63,7 @@ from core.application.identity_service import ReviewIdentityDecision
 from core.application.coi_summary_save import flatten_reviewed_coi_summary
 from core.application.policy_review import PolicyReviewService
 from core.audit import AuditActor, AuditService
-from core.database import AppUser, Artifact, ExtractionRun, Job
+from core.database import AppUser, Artifact, ExtractionRun, Job, get_session
 from core.extraction_service import ExtractionService
 from core.logger import logger
 from core.platform.unit_of_work import UnitOfWork
@@ -1596,23 +1596,31 @@ class ExtractionJobExecutor:
                 return False
 
             stage = "extraction"
+            correlation_id = f"extract-job-{job_uuid}"
+            # The cancellation precheck must not hold its transaction across
+            # provider/extraction latency.  Commit and close this scope before
+            # invoking the standalone extraction session.
             with UnitOfWork(self.engine) as uow:
                 operations = JobOperationsService(uow.session, actor=actor, now=self._now)
                 if operations.is_cancellation_requested(job_uuid):
                     operations.complete_cancelled(claim)
                     uow.commit()
                     return True
-                correlation_id = f"extract-job-{job_uuid}"
-                result = self._run_extraction(
-                    uow.session,
-                    content,
-                    force_refresh=bool(request_payload.get("force_refresh")),
-                    user_policy_type=(
-                        str(request_payload.get("requested_policy_type") or "").strip() or None
-                    ),
-                    correlation_id=correlation_id,
-                )
-                data, usage, error = self._unpack_result(result)
+                uow.commit()
+
+            result = self._run_extraction_standalone(
+                content,
+                force_refresh=bool(request_payload.get("force_refresh")),
+                user_policy_type=(
+                    str(request_payload.get("requested_policy_type") or "").strip() or None
+                ),
+                correlation_id=correlation_id,
+            )
+            data, usage, error = self._unpack_result(result)
+            # Persist the extraction result only in a fresh transaction opened
+            # after provider work has completely returned.
+            with UnitOfWork(self.engine) as uow:
+                operations = JobOperationsService(uow.session, actor=actor, now=self._now)
                 run = (
                     uow.session.query(ExtractionRun)
                     .filter(ExtractionRun.correlation_id == correlation_id)
@@ -1761,6 +1769,34 @@ class ExtractionJobExecutor:
             user_policy_type=user_policy_type,
             correlation_id=correlation_id,
         )
+
+    def _run_extraction_standalone(
+        self,
+        content: bytes,
+        *,
+        force_refresh: bool,
+        user_policy_type: str | None,
+        correlation_id: str,
+    ):
+        """Run provider work on a short-lived session, not the job UoW."""
+        extraction_session = get_session(self.engine)
+        try:
+            result = self._run_extraction(
+                extraction_session,
+                content,
+                force_refresh=force_refresh,
+                user_policy_type=user_policy_type,
+                correlation_id=correlation_id,
+            )
+            # The extraction pipeline owns lifecycle persistence.  Do not
+            # commit here: a best-effort lifecycle failure may have left this
+            # session poisoned, and that must not overturn a successful result.
+            return result
+        except Exception:
+            extraction_session.rollback()
+            raise
+        finally:
+            extraction_session.close()
 
     @staticmethod
     def _unpack_result(result) -> tuple[object | None, object | None, str | None]:

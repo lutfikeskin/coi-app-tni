@@ -275,7 +275,7 @@ def test_endorsement_review_save_creates_parent_linked_transaction(monkeypatch, 
             steps_json=[],
         )
         self.session.add(run)
-        self.session.flush()
+        self.session.commit()
         return (
             {
                 "document_type": "endorsement",
@@ -427,7 +427,7 @@ def test_upload_and_job_status_with_inline_executor(monkeypatch, tmp_path):
             steps_json=[],
         )
         self.session.add(run)
-        self.session.flush()
+        self.session.commit()
         return (
             {
                 "document_type": "policy",
@@ -548,7 +548,7 @@ def test_save_and_skip_review_actions(monkeypatch, tmp_path):
             steps_json=[],
         )
         self.session.add(run)
-        self.session.flush()
+        self.session.commit()
         return (
             {
                 "document_type": "policy",
@@ -701,7 +701,7 @@ def test_non_extractable_cannot_save(monkeypatch, tmp_path):
             steps_json=[],
         )
         self.session.add(run)
-        self.session.flush()
+        self.session.commit()
         return (
             {
                 "document_type": "other",
@@ -964,7 +964,7 @@ def test_save_with_edited_scalars_persists_overrides(monkeypatch, tmp_path):
             steps_json=[],
         )
         self.session.add(run)
-        self.session.flush()
+        self.session.commit()
         return (
             {
                 "document_type": "policy",
@@ -1095,7 +1095,7 @@ def test_review_shows_inventory_editors_and_saves_vehicle(monkeypatch, tmp_path)
             steps_json=[],
         )
         self.session.add(run)
-        self.session.flush()
+        self.session.commit()
         return (
             {
                 "document_type": "policy",
@@ -1214,7 +1214,7 @@ def test_review_draft_refresh_survival_and_csrf(monkeypatch, tmp_path):
             steps_json=[],
         )
         self.session.add(run)
-        self.session.flush()
+        self.session.commit()
         return (
             {
                 "document_type": "policy",
@@ -1398,7 +1398,7 @@ def test_multi_file_upload_creates_jobs_and_populates_queue(monkeypatch, tmp_pat
             steps_json=[],
         )
         self.session.add(run)
-        self.session.flush()
+        self.session.commit()
         return (
             {
                 "document_type": "policy",
@@ -1479,7 +1479,7 @@ def test_review_save_advances_to_next_review(monkeypatch, tmp_path):
             steps_json=[],
         )
         self.session.add(run)
-        self.session.flush()
+        self.session.commit()
         return (
             {
                 "document_type": "policy",
@@ -1563,7 +1563,7 @@ def test_multi_file_upload_skips_invalid_sibling_files(monkeypatch, tmp_path):
             steps_json=[],
         )
         self.session.add(run)
-        self.session.flush()
+        self.session.commit()
         return (
             {"document_type": "policy", "policy": {"insured_name": "Ok", "policy_number": "WEB-OK-1"}},
             {"source": "test"},
@@ -1816,7 +1816,7 @@ def test_failed_job_with_extraction_run_still_shows_failure(monkeypatch, tmp_pat
                 steps_json=[],
             )
             kwargs["session"].add(run)
-            kwargs["session"].flush()
+            kwargs["session"].commit()
             return {}, {"source": "test"}, "provider failed"
 
         executor = ExtractionJobExecutor(
@@ -1965,7 +1965,7 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
             steps_json=[],
         )
         self.session.add(run)
-        self.session.flush()
+        self.session.commit()
         return (
             {
                 "document_type": "policy",

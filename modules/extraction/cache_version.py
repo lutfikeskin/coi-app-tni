@@ -1,4 +1,4 @@
-"""Auto-derived extraction cache version (prompt + schema + assembly hash)."""
+"""Auto-derived extraction cache version (prompt, schema, assembly, validation)."""
 
 import hashlib
 import json
@@ -60,10 +60,26 @@ _ASSEMBLY_HASH_FILES = (
     Path(__file__).resolve().parent / "products" / "commercial_auto" / "routing.py",
 )
 
+# Validation and one-pass verification are part of the cached-result contract,
+# but are kept separate from the historical assembly-file registry.
+_VERIFICATION_HASH_FILES = (
+    Path(__file__).resolve().parent / "products" / "commercial_auto" / "validators.py",
+    Path(__file__).resolve().parent / "products" / "commercial_auto" / "verification.py",
+    Path(__file__).resolve().parent / "validation" / "result.py",
+)
+
+
+def _content_hash(paths: tuple[Path, ...]) -> str:
+    content = "".join(path.read_text(encoding="utf-8") for path in paths)
+    return hashlib.md5(content.encode()).hexdigest()[:8]
+
 
 def _assembly_content_hash() -> str:
-    content = "".join(path.read_text(encoding="utf-8") for path in _ASSEMBLY_HASH_FILES)
-    return hashlib.md5(content.encode()).hexdigest()[:8]
+    return _content_hash(_ASSEMBLY_HASH_FILES)
+
+
+def _verification_content_hash() -> str:
+    return _content_hash(_VERIFICATION_HASH_FILES)
 
 
 def _compute_cache_version() -> str:
@@ -88,6 +104,7 @@ def _compute_cache_version() -> str:
         + json.dumps(COI_SUMMARY_SCHEMA, sort_keys=True)
         + json.dumps(ENDORSEMENT_SCHEMA, sort_keys=True)
         + _assembly_content_hash()
+        + _verification_content_hash()
         + EXTRACTION_CONTRACT_VERSION
         + EXTRACTION_MODEL
         + ROUTING_MODEL

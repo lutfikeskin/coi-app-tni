@@ -175,7 +175,19 @@ class ExtractionRunService:
             entry["metadata"] = {
                 str(k): v
                 for k, v in metadata.items()
-                if k in {"source", "routing_source", "model", "count", "error_class", "goal"}
+                if k in {
+                    "source",
+                    "routing_source",
+                    "model",
+                    "count",
+                    "error_class",
+                    "goal",
+                    "target_count",
+                    "call_count",
+                    "corrected_count",
+                    "latency_ms",
+                    "retries",
+                }
             }
         steps.append(entry)
         run.steps_json = steps
@@ -234,7 +246,7 @@ class ExtractionRunService:
             run.extraction_goal = result_summary.get("extraction_goal")
             run.routing_source = result_summary.get("routing_source")
             run.quality_flags_json = result_summary.get("quality_flags")
-        run.cost = float(usage_totals[4] or 0.0)
+        run.cost = float(usage_totals[4] or usage.get("cost") or 0.0)
         self.session.commit()
 
     def fail_pipeline_run(

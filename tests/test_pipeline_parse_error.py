@@ -108,9 +108,9 @@ SUCCESS_CLOCK_TICKS = [
     0.450, 0.750,  # invocation: 300ms
     0.755, 0.760,  # response_parse: 5ms
     0.768, 0.776,  # postprocess: 8ms
-    0.780, 0.784,  # gemini_file_cleanup: 4ms (skipped when no upload)
-    0.788, 0.800,  # assembly: 12ms
-    0.803, 0.806,  # local_cache_save: 3ms
+    0.780, 0.792,  # assembly: 12ms (context is retained through assembly)
+    0.795, 0.798,  # local_cache_save: 3ms
+    0.803, 0.807,  # gemini_file_cleanup: 4ms (after cache save)
 ]
 
 
@@ -254,6 +254,8 @@ class TestPipelineDiagnosticStages:
             assert isinstance(step["duration_ms"], int)
             assert step["duration_ms"] >= 0
         assert steps["completed"]["status"] == "success"
+        step_names = [step["name"] for step in saved.steps_json]
+        assert step_names.index("gemini_file_cleanup") < step_names.index("completed")
 
         transport.get_reusable_cache.assert_called_once()
         transport.upload_to_gemini.assert_called_once_with(b"%PDF-mock-bytes")
@@ -335,3 +337,26 @@ class TestPipelineDiagnosticStages:
         assert set(cleanup) == {"name", "status", "duration_ms"}
         assert cleanup["status"] == "failed"
         transport.delete_uploaded_file.assert_called_once()
+
+    def test_success_survives_lifecycle_session_failure_after_cleanup(
+        self, pipeline, mock_db_session, monkeypatch
+    ):
+        real_get = mock_db_session.get
+
+        def fail_extraction_run_lookup(entity, identifier, *args, **kwargs):
+            if entity is ExtractionRun:
+                raise RuntimeError("injected lifecycle session failure")
+            return real_get(entity, identifier, *args, **kwargs)
+
+        monkeypatch.setattr(mock_db_session, "get", fail_extraction_run_lookup)
+        data, _usage, error, transport, _client = _run_instrumented_pipeline(
+            pipeline,
+            uploaded_file=OpaqueDocumentReference("document-mock-upload"),
+            created_cache=OpaqueCacheReference("cache-new"),
+        )
+
+        assert error is None
+        assert data["classification"] == {"policy_type": "commercial_auto"}
+        transport.delete_uploaded_file.assert_called_once_with(
+            OpaqueDocumentReference("document-mock-upload")
+        )

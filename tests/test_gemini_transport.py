@@ -4,6 +4,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from core.application.usage_service import UsageService
+from core.constants import DEFAULT_DAILY_BUDGET
+from core.database import ApiUsage, get_session
 from modules.extraction.extraction_contract import (
     EXTRACTION_MODEL,
     ROUTING_MODEL,
@@ -268,3 +271,113 @@ def test_generate_preserves_success_without_provider_usage_metadata():
     assert result.usage is None
     assert result.text == "{}"
     assert usage.logged == []
+
+
+def test_provider_invocation_has_no_open_accounting_transaction(mock_db_session):
+    client = FakeClient()
+    scoped_sessions = []
+
+    def session_factory():
+        session = get_session(mock_db_session.get_bind())
+        scoped_sessions.append(session)
+        return session
+
+    def provider_call(**_kwargs):
+        assert scoped_sessions
+        assert all(not session.in_transaction() for session in scoped_sessions)
+        assert not mock_db_session.in_transaction()
+        return SimpleNamespace(
+            text="{}",
+            usage_metadata=SimpleNamespace(
+                prompt_token_count=11,
+                cached_content_token_count=7,
+                candidates_token_count=5,
+                total_token_count=23,
+            ),
+        )
+
+    client.models.generate_content.side_effect = provider_call
+    transport = GeminiTransport(
+        client=client,
+        usage_service=UsageService(mock_db_session),
+        session_factory=session_factory,
+    )
+
+    result = transport.generate_structured(_request(correlation_id="corr-boundary"))
+
+    assert result.text == "{}"
+    assert len(scoped_sessions) == 2  # budget read, then post-call usage write
+    assert all(not session.in_transaction() for session in scoped_sessions)
+    assert mock_db_session.query(ApiUsage).filter_by(
+        correlation_id="corr-boundary", status="success"
+    ).count() == 1
+
+
+def test_budget_block_uses_closed_read_and_fresh_accounting_scopes(
+    mock_db_session,
+):
+    mock_db_session.add(
+        ApiUsage(
+            model_name=EXTRACTION_MODEL,
+            input_tokens=0,
+            output_tokens=0,
+            total_tokens=0,
+            cached_input_tokens=0,
+            cost=DEFAULT_DAILY_BUDGET,
+            status="success",
+            request_type="test",
+            timestamp=datetime.utcnow(),
+        )
+    )
+    mock_db_session.commit()
+    client = FakeClient()
+    scoped_sessions = []
+
+    def session_factory():
+        session = get_session(mock_db_session.get_bind())
+        scoped_sessions.append(session)
+        return session
+
+    transport = GeminiTransport(
+        client=client,
+        usage_service=UsageService(mock_db_session),
+        session_factory=session_factory,
+    )
+
+    with pytest.raises(Exception, match=r"STOPS: API Daily Quota Exceeded"):
+        transport.generate_structured(_request(correlation_id="corr-budget-scoped"))
+
+    client.models.generate_content.assert_not_called()
+    assert len(scoped_sessions) == 2
+    assert all(not session.in_transaction() for session in scoped_sessions)
+    assert mock_db_session.query(ApiUsage).filter_by(
+        correlation_id="corr-budget-scoped", status="budget_blocked"
+    ).count() == 1
+
+
+def test_post_call_usage_is_committed_by_an_independent_session(mock_db_session):
+    client = FakeClient()
+    scoped_sessions = []
+
+    def session_factory():
+        session = get_session(mock_db_session.get_bind())
+        scoped_sessions.append(session)
+        return session
+
+    transport = GeminiTransport(
+        client=client,
+        usage_service=UsageService(mock_db_session),
+        session_factory=session_factory,
+    )
+
+    transport.generate_structured(_request(correlation_id="corr-usage"))
+
+    rows = mock_db_session.query(ApiUsage).filter_by(correlation_id="corr-usage").all()
+    assert len(rows) == 1
+    assert rows[0].status == "success"
+    assert rows[0].input_tokens == 11
+    assert rows[0].cached_input_tokens == 7
+    assert rows[0].output_tokens == 5
+    assert rows[0].total_tokens == 23
+    assert len(scoped_sessions) == 2
+    assert all(not session.in_transaction() for session in scoped_sessions)

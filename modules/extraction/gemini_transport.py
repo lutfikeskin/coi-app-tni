@@ -7,18 +7,21 @@ module.  Extraction orchestration receives only the neutral contracts from
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import os
 import tempfile
 import time
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Mapping
+from typing import Any, Callable, Iterator, Mapping
 
 from google import genai
 from google.genai import types
+from sqlalchemy.engine import Engine
 
 from core.application.usage_service import UsageService
 from core.constants import DEFAULT_DAILY_BUDGET
+from core.database import get_session
 from core.logger import logger
 from core.telemetry import TelemetryService, log_event, new_correlation_id
 
@@ -50,6 +53,7 @@ class GeminiTransport:
         usage_service: UsageService | None = None,
         *,
         api_key: str | None = None,
+        session_factory: Callable[[], Any] | None = None,
     ):
         if usage_service is None:
             raise TypeError("usage_service is required")
@@ -60,7 +64,7 @@ class GeminiTransport:
 
         self._client = client
         self.usage_service = usage_service
-        self.telemetry = TelemetryService(usage_service.session)
+        self._session_factory = session_factory or self._default_session_factory()
         self._documents: dict[str, Any] = {}
         self._caches: dict[str, Any] = {}
         self._last_call_retries = 0
@@ -69,6 +73,74 @@ class GeminiTransport:
     def retries_for(self, correlation_id: str) -> int:
         """Return retries across every provider call belonging to one run."""
         return self._retries_by_correlation.get(correlation_id, 0)
+
+    def _default_session_factory(self) -> Callable[[], Any] | None:
+        """Derive an independent session factory for real SQLAlchemy callers.
+
+        A few adapter-only tests inject a non-SQLAlchemy usage double.  Those
+        callers retain the old in-memory seam; production pipeline callers
+        pass a real engine-backed factory from ``pipeline.py``.
+        """
+        source_session = getattr(self.usage_service, "session", None)
+        try:
+            bind = source_session.get_bind()
+        except Exception:
+            return None
+        if not isinstance(bind, Engine):
+            return None
+        return lambda: get_session(bind)
+
+    @contextmanager
+    def _database_session_scope(self) -> Iterator[Any]:
+        """Yield a short-lived accounting session and always end its transaction."""
+        source_session = getattr(self.usage_service, "session", None)
+        session = self._session_factory() if self._session_factory else source_session
+        if session is None:
+            raise RuntimeError("A database session is required for usage accounting")
+        try:
+            yield session
+        except BaseException:
+            try:
+                session.rollback()
+            finally:
+                if session is not source_session:
+                    session.close()
+            raise
+        else:
+            # Reads start transactions too.  Roll back even after a successful
+            # commit so the scope is inert before the provider is invoked or
+            # before the session is returned to the pool.
+            try:
+                session.rollback()
+            finally:
+                if session is not source_session:
+                    session.close()
+
+    def _usage_service_for(self, session: Any):
+        if isinstance(self.usage_service, UsageService) and session is not self.usage_service.session:
+            return UsageService(session)
+        return self.usage_service
+
+    def _is_over_budget(self) -> bool:
+        with self._database_session_scope() as session:
+            return bool(
+                self._usage_service_for(session).is_over_budget(
+                    daily_limit=DEFAULT_DAILY_BUDGET
+                )
+            )
+
+    def _record_usage(self, **kwargs) -> None:
+        with self._database_session_scope() as session:
+            self._usage_service_for(session).log_usage(**kwargs)
+
+    def _record_telemetry(self, event_name: str, **kwargs) -> None:
+        try:
+            with self._database_session_scope() as session:
+                TelemetryService(session).record_event(event_name, **kwargs)
+        except Exception as exc:
+            # Retry telemetry is best effort; a temporary accounting-session
+            # failure must not disable the provider retry/backoff path.
+            logger.warning(f"Telemetry event write failed: {exc}")
 
     @staticmethod
     def _new_reference(prefix: str) -> str:
@@ -237,12 +309,12 @@ class GeminiTransport:
     ) -> StructuredGenerationResult:
         """Execute one neutral request while preserving baseline accounting."""
         correlation_id = request.correlation_id or new_correlation_id("llm")
-        if self.usage_service.is_over_budget(daily_limit=DEFAULT_DAILY_BUDGET):
+        if self._is_over_budget():
             message = (
                 f"STOPS: API Daily Quota Exceeded (${DEFAULT_DAILY_BUDGET}). "
                 "Processing halted to prevent billing."
             )
-            self.usage_service.log_usage(
+            self._record_usage(
                 model_name=request.model,
                 input_tokens=0,
                 output_tokens=0,
@@ -292,7 +364,7 @@ class GeminiTransport:
                     "attempt": attempt + 1,
                     "error": str(e),
                 }
-                self.telemetry.record_event(
+                self._record_telemetry(
                     "llm_retry",
                     category="llm",
                     status="retrying",
@@ -317,7 +389,7 @@ class GeminiTransport:
 
         if response is None:
             error_message = str(last_error) if last_error else "LLM call failed"
-            self.usage_service.log_usage(
+            self._record_usage(
                 model_name=request.model,
                 input_tokens=0,
                 output_tokens=0,
@@ -362,7 +434,7 @@ class GeminiTransport:
                     "retries": attempt,
                 },
             )
-            self.usage_service.log_usage(
+            self._record_usage(
                 model_name=request.model,
                 input_tokens=usage.input_tokens,
                 output_tokens=usage.output_tokens,

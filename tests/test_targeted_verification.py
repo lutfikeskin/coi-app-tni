@@ -1,0 +1,621 @@
+"""Provider-free M11 targeted verification contract and pipeline tests."""
+
+from copy import deepcopy
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from modules.extraction.provider import (
+    OpaqueCacheReference,
+    OpaqueDocumentReference,
+    StructuredGenerationResult,
+    TokenUsage,
+)
+from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
+from modules.extraction.products.commercial_auto.verification import (
+    MAX_VERIFICATION_TARGETS,
+    TARGETED_VERIFICATION_REQUEST_TYPE,
+    VerificationTarget,
+    build_targeted_verification_request,
+    eligible_verification_targets,
+    parse_and_apply_targeted_verification,
+)
+from modules.extraction.validation import ValidationFinding, ValidationResult
+
+
+VALID_VIN = "1HGCM82633A004352"
+
+
+def _payload():
+    return {
+        "classification": {
+            "policy_type": "commercial_auto",
+            "document_type": "declarations_page",
+        },
+        "policy": {"naic_number": "bad-naic"},
+        "vehicles": [{"vin": "bad-vin"}],
+        "coverages": [],
+    }
+
+
+def test_eligibility_is_allowlisted_ordered_and_capped():
+    payload = _payload()
+    findings = ValidationResult(
+        (
+            ValidationFinding("WARNING", "DUPLICATE_VIN", "vehicles[0].vin", "vehicle[0]", "safe"),
+            ValidationFinding("ERROR", "INVALID_NAIC", "policy.naic_number", "policy[0]", "safe"),
+            ValidationFinding("ERROR", "INVALID_VIN", "vehicles[0].vin", "vehicle[0]", "safe"),
+            ValidationFinding("ERROR", "MISSING_POLICY_NUMBER", "policy.policy_number", "policy[0]", "safe"),
+            ValidationFinding("ERROR", "INVALID_VIN", "coverages[0].vehicle_vin", "coverage[0]", "safe"),
+        )
+    )
+    targets = eligible_verification_targets(payload, findings)
+
+    assert [target.code for target in targets] == ["INVALID_VIN", "INVALID_NAIC"]
+    assert [target.field_path for target in targets] == [
+        "vehicles[0].vin",
+        "policy.naic_number",
+    ]
+    assert [target.target_id for target in targets] == ["target-0", "target-1"]
+
+    many = tuple(
+        ValidationFinding(
+            "ERROR", "INVALID_VIN", f"vehicles[{index}].vin", f"vehicle[{index}]", "safe"
+        )
+        for index in range(MAX_VERIFICATION_TARGETS + 3)
+    )
+    many_payload = {"vehicles": [{"vin": "invalid"} for _ in many]}
+    assert len(eligible_verification_targets(many_payload, many)) == MAX_VERIFICATION_TARGETS
+
+
+def test_request_is_neutral_bounded_and_keeps_context_opaque():
+    target = VerificationTarget("target-0", "INVALID_VIN", "vehicles[0].vin", "bad-vin")
+    document = OpaqueDocumentReference("opaque-document")
+    request = build_targeted_verification_request(
+        (target,), document=document, correlation_id="corr-verify"
+    )
+
+    assert request.request_type == TARGETED_VERIFICATION_REQUEST_TYPE
+    assert request.document == document
+    assert request.cache is None
+    assert request.correlation_id == "corr-verify"
+    assert request.response_schema["type"] == "ARRAY"
+    assert tuple(request.response_schema["items"]["required"]) == (
+        "target_id", "resolution", "document_value", "page_number"
+    )
+    assert request.metadata["target_count"] == 1
+    assert "google" not in type(request).__module__
+
+
+def test_valid_corrections_are_atomic_and_metadata_has_no_values():
+    payload = _payload()
+    original = deepcopy(payload)
+    targets = (
+        VerificationTarget("target-0", "INVALID_VIN", "vehicles[0].vin", "bad-vin"),
+        VerificationTarget("target-1", "INVALID_NAIC", "policy.naic_number", "bad-naic"),
+    )
+    text = (
+        '[{"target_id":"target-0","resolution":"CORRECTED",'
+        f'"document_value":"{VALID_VIN}","page_number":2}},'
+        '{"target_id":"target-1","resolution":"CORRECTED",'
+        '"document_value":"12345","page_number":1}]'
+    )
+
+    result = parse_and_apply_targeted_verification(text, payload, targets, page_count=2)
+
+    assert result.accepted is True
+    assert result.corrected_count == 2
+    assert [row["status"] for row in result.target_results] == ["CORRECTED", "CORRECTED"]
+    assert result.payload["vehicles"][0]["vin"] == VALID_VIN
+    assert result.payload["policy"]["naic_number"] == "12345"
+    assert payload == original
+    assert all(value not in str(result.corrections) for value in ("bad-vin", "bad-naic", VALID_VIN, "12345"))
+
+
+def test_malformed_or_unusable_output_never_mutates_payload():
+    payload = _payload()
+    targets = (VerificationTarget("target-0", "INVALID_VIN", "vehicles[0].vin", "bad-vin"),)
+    cases = (
+        "not-json",
+        "[]",
+        '[{"target_id":"unknown","resolution":"CORRECTED","document_value":"%s","page_number":1}]' % VALID_VIN,
+        '[{"target_id":"target-0","resolution":"CORRECTED","document_value":"not-a-vin","page_number":1}]',
+        '[{"target_id":"target-0","resolution":"CORRECTED","document_value":"%s","page_number":9}]' % VALID_VIN,
+    )
+    for text in cases:
+        original = deepcopy(payload)
+        result = parse_and_apply_targeted_verification(text, payload, targets, page_count=2)
+        assert result.accepted is False
+        assert result.status == "unusable_output"
+        assert result.payload == original
+        assert payload == original
+
+    accepted = parse_and_apply_targeted_verification(
+        '[{"target_id":"target-0","resolution":"CORRECTED","document_value":"%s","page_number":1}]' % VALID_VIN,
+        payload,
+        targets,
+        page_count=2,
+    )
+    assert accepted.accepted is True
+
+
+def test_cache_reference_is_supported_without_document_reference():
+    target = VerificationTarget("target-0", "INVALID_NAIC", "policy.naic_number", "bad")
+    request = build_targeted_verification_request(
+        (target,), cache=OpaqueCacheReference("opaque-cache")
+    )
+    assert request.cache == OpaqueCacheReference("opaque-cache")
+    assert request.document is None
+
+
+def test_cache_hit_resets_current_usage_without_losing_prior_correction_provenance():
+    from modules.extraction.pipeline import GeminiExtractionPipeline
+    from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
+
+    cached = {
+        "verification": {
+            "used_in_current_run": True,
+            "status": "corrected",
+            "target_count": 1,
+            "corrected_count": 1,
+            "verifier": {
+                "corrections": [{
+                    "target_id": "target-0",
+                    "field_path": "vehicles[0].vin",
+                    "validation_code": "INVALID_VIN",
+                    "source_stage": "targeted_verification",
+                    "page_number": 2,
+                }]
+            },
+        }
+    }
+
+    GeminiExtractionPipeline._mark_cached_verification(cached, COMMERCIAL_AUTO_PROFILE)
+
+    assert cached["verification"]["used_in_current_run"] is False
+    assert cached["verification"]["call_count"] == 0
+    assert cached["verification"]["usage"]["cost"] == 0.0
+    assert cached["verification"]["verifier"]["prior_corrections"] == [{
+        "target_id": "target-0",
+        "field_path": "vehicles[0].vin",
+        "validation_code": "INVALID_VIN",
+        "source_stage": "targeted_verification",
+        "page_number": 2,
+    }]
+    assert cached["verification"]["prior_run"]["status"] == "corrected"
+
+
+def _processor():
+    processor = MagicMock()
+    processor.get_hash.return_value = "m11-verification-hash"
+    processor.get_page_count.return_value = 2
+    processor.early_page_text_lower.return_value = "carrier declarations page"
+    processor.early_page_text.return_value = "carrier declarations page"
+    return processor
+
+
+def _decision():
+    from modules.extraction.document_routing import RoutingDecision
+
+    return RoutingDecision(
+        classification={
+            "document_type": "declarations_page",
+            "policy_type": "commercial_auto",
+            "confidence": "high",
+        },
+        scoped_policy_type="commercial_auto",
+        extraction_goal="full_policy",
+        extractable=True,
+        skip_reason="text_hints",
+    )
+
+
+def _pipeline_patches(cache, processor, assembled, profile, *, initial_response=None):
+    return [
+        patch("modules.extraction.pipeline.ExtractionCache", return_value=cache),
+        patch("modules.extraction.pipeline.PdfProcessor", return_value=processor),
+        patch("modules.extraction.pipeline.resolve_routing", return_value=_decision()),
+        patch("modules.extraction.pipeline.routing_needs_llm_classifier", return_value=False),
+        patch("modules.extraction.pipeline.get_product_profile", return_value=profile),
+        patch("modules.extraction.pipeline.build_carrier_context", return_value=SimpleNamespace(carrier_hint_block="", unreliable_fields=[])),
+        patch(
+            "modules.extraction.pipeline.invoke_extraction",
+            return_value=initial_response or StructuredGenerationResult(text="{}"),
+        ),
+        patch("modules.extraction.pipeline.parse_json_response", return_value={"policy": {}}),
+        patch("modules.extraction.pipeline.apply_parsed_extraction", return_value=None),
+        patch("modules.extraction.pipeline.VariantTracker"),
+        patch("modules.extraction.pipeline.assemble_extraction_result", return_value=assembled),
+        patch("modules.extraction.pipeline.collect_coverage_text_signals", return_value=[]),
+        patch("modules.extraction.pipeline.audit_coverage_signal_gaps", return_value=[]),
+        patch("modules.extraction.pipeline.build_field_evidence", return_value={}),
+    ]
+
+
+class _CountingCommercialAutoProfile:
+    def __init__(self):
+        from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
+
+        self.validation_calls = 0
+        self._profile = COMMERCIAL_AUTO_PROFILE
+
+    def compact_registry_json(self):
+        return self._profile.compact_registry_json()
+
+    def validate_result(self, final_result, context=None, processor=None):
+        self.validation_calls += 1
+        return self._profile.validate_result(final_result, context, processor)
+
+    verification_targets = COMMERCIAL_AUTO_PROFILE.verification_targets
+    build_targeted_verification_request = COMMERCIAL_AUTO_PROFILE.build_targeted_verification_request
+    apply_targeted_verification = COMMERCIAL_AUTO_PROFILE.apply_targeted_verification
+    verification_metadata = COMMERCIAL_AUTO_PROFILE.verification_metadata
+
+
+def _run_profiled_pipeline(
+    mock_db_session,
+    *,
+    assembled,
+    profile,
+    verifier_response=None,
+    initial_response=None,
+):
+    cache = MagicMock()
+    cache.get.return_value = None
+    cache.is_marked_non_cacheable.return_value = False
+    processor = _processor()
+    transport = MagicMock()
+    transport.get_reusable_cache.return_value = None
+    transport.upload_to_gemini.return_value = OpaqueDocumentReference("document-ref")
+    transport.create_cache.return_value = None
+    transport.retries_for.return_value = 0
+    transport._last_call_retries = 0
+    transport.generate_structured.return_value = verifier_response or StructuredGenerationResult(
+        text="not-json"
+    )
+    from modules.extraction.pipeline import GeminiExtractionPipeline
+
+    pipeline = GeminiExtractionPipeline(api_key="dummy", session=mock_db_session)
+    pipeline._transport = transport
+    patches = _pipeline_patches(
+        cache,
+        processor,
+        assembled,
+        profile,
+        initial_response=initial_response,
+    )
+    for context in patches:
+        context.__enter__()
+    try:
+        data, usage, error = pipeline.run(b"%PDF-m11", force_refresh=True)
+    finally:
+        for context in reversed(patches):
+            context.__exit__(None, None, None)
+    return data, usage, error, transport
+
+
+def test_pipeline_makes_one_batched_call_and_validates_once_after_it(mock_db_session):
+    from modules.extraction.pipeline import GeminiExtractionPipeline
+    from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
+
+    cache = MagicMock()
+    cache.get.return_value = None
+    cache.is_marked_non_cacheable.return_value = False
+    processor = _processor()
+    transport = MagicMock()
+    transport.get_reusable_cache.return_value = None
+    transport.upload_to_gemini.return_value = OpaqueDocumentReference("document-ref")
+    transport.create_cache.return_value = None
+    transport.retries_for.return_value = 0
+    transport._last_call_retries = 0
+    transport.generate_structured.return_value = StructuredGenerationResult(
+        text=(
+            '[{"target_id":"target-0","resolution":"CORRECTED",'
+            f'"document_value":"{VALID_VIN}","page_number":2}},'
+            '{"target_id":"target-1","resolution":"CORRECTED",'
+            '"document_value":"12345","page_number":1}]'
+        ),
+        usage=TokenUsage(input_tokens=10, output_tokens=4, total_tokens=14),
+        latency_ms=17,
+    )
+    pipeline = GeminiExtractionPipeline(api_key="dummy", session=mock_db_session)
+    pipeline._transport = transport
+    assembled = _payload()
+    assembled["policy"]["policy_number"] = "POL-1"
+    patches = _pipeline_patches(cache, processor, assembled, COMMERCIAL_AUTO_PROFILE)
+    for context in patches:
+        context.__enter__()
+    try:
+        data, usage, error = pipeline.run(b"%PDF-m11", force_refresh=True)
+    finally:
+        for context in reversed(patches):
+            context.__exit__(None, None, None)
+
+    assert error is None
+    assert usage["total_tokens"] == 14
+    assert data["vehicles"][0]["vin"] == VALID_VIN
+    assert data["policy"]["naic_number"] == "12345"
+    assert data["validation"]["summary"]["total_count"] == 0
+    assert data["verification"]["used_in_current_run"] is True
+    assert data["verification"]["call_count"] == 1
+    assert data["verification"]["corrected_count"] == 2
+    assert [row["status"] for row in data["verification"]["target_results"]] == ["CORRECTED", "CORRECTED"]
+    assert data["verification"]["usage"]["latency_ms"] == 17
+    transport.generate_structured.assert_called_once()
+    assert transport.generate_structured.call_args.args[0].request_type == TARGETED_VERIFICATION_REQUEST_TYPE
+    from core.database import ExtractionRun
+    saved = mock_db_session.get(ExtractionRun, data["_extraction_run_id"])
+    assert len([step for step in saved.steps_json if step["name"] == "deterministic_validation"]) == 2
+    assert saved.quality_flags_json["system_review_disposition"] == "PASS"
+    assert saved.quality_flags_json["system_reason_codes"] == []
+    assert saved.quality_flags_json["verification"]["corrected_count"] == 2
+
+
+def test_ineligible_findings_skip_verifier_and_validate_once(mock_db_session):
+    profile = _CountingCommercialAutoProfile()
+    payload = _payload()
+    payload["policy"]["policy_number"] = "POL-1"
+    payload["policy"]["naic_number"] = "12345"
+    payload["vehicles"] = [{"vin": VALID_VIN}, {"vin": VALID_VIN}]
+
+    data, _usage, error, transport = _run_profiled_pipeline(
+        mock_db_session,
+        assembled=payload,
+        profile=profile,
+    )
+
+    assert error is None
+    assert profile.validation_calls == 1
+    transport.generate_structured.assert_not_called()
+    assert data["verification"]["eligible"] is False
+    assert data["verification"]["call_count"] == 0
+    assert data["verification"]["status"] == "not_eligible"
+
+
+def test_unusable_verifier_output_keeps_invalid_values_and_blocks_once(mock_db_session):
+    profile = _CountingCommercialAutoProfile()
+    payload = _payload()
+    payload["policy"]["policy_number"] = "POL-1"
+    original_vin = payload["vehicles"][0]["vin"]
+    original_naic = payload["policy"]["naic_number"]
+    verifier_response = StructuredGenerationResult(
+        text="not-json",
+        usage=TokenUsage(input_tokens=7, output_tokens=3, total_tokens=10),
+        latency_ms=23,
+    )
+
+    data, _usage, error, transport = _run_profiled_pipeline(
+        mock_db_session,
+        assembled=payload,
+        profile=profile,
+        verifier_response=verifier_response,
+    )
+
+    assert error is None
+    assert profile.validation_calls == 2
+    assert transport.generate_structured.call_count == 1
+    assert data["vehicles"][0]["vin"] == original_vin
+    assert data["policy"]["naic_number"] == original_naic
+    assert data["validation"]["summary"]["reason_code_counts"] == {
+        "INVALID_NAIC": 1,
+        "INVALID_VIN": 1,
+    }
+    assert data["verification"]["status"] == "unusable_output"
+    assert data["verification"]["call_count"] == 1
+
+    from core.database import ExtractionRun
+
+    saved = mock_db_session.get(ExtractionRun, data["_extraction_run_id"])
+    assert saved.quality_flags_json["system_review_disposition"] == "BLOCK"
+    assert saved.quality_flags_json["system_reason_codes"] == [
+        "INVALID_VIN",
+        "INVALID_NAIC",
+    ]
+    assert len(
+        [
+            step
+            for step in saved.steps_json
+            if step["name"] == "deterministic_validation"
+        ]
+    ) == 2
+
+
+def test_initial_and_verifier_usage_totals_and_verifier_telemetry_persisted(
+    mock_db_session,
+):
+    from core.application.usage_service import UsageService
+    from core.database import ExtractionRun
+    from core.extraction_contract import EXTRACTION_MODEL
+
+    profile = _CountingCommercialAutoProfile()
+    payload = _payload()
+    payload["policy"]["policy_number"] = "POL-1"
+    initial_response = StructuredGenerationResult(
+        text="{}",
+        usage=TokenUsage(
+            input_tokens=100,
+            cached_input_tokens=20,
+            output_tokens=10,
+            total_tokens=110,
+        ),
+        latency_ms=31,
+    )
+    verifier_response = StructuredGenerationResult(
+        text="not-json",
+        usage=TokenUsage(
+            input_tokens=10,
+            cached_input_tokens=2,
+            output_tokens=5,
+            total_tokens=15,
+        ),
+        latency_ms=17,
+    )
+
+    data, usage, error, _transport = _run_profiled_pipeline(
+        mock_db_session,
+        assembled=payload,
+        profile=profile,
+        verifier_response=verifier_response,
+        initial_response=initial_response,
+    )
+
+    pricing = UsageService.PRICING[EXTRACTION_MODEL]
+    expected_initial_cost = (
+        80 * pricing["input"]
+        + 20 * pricing["cached_input"]
+        + 10 * pricing["output"]
+    )
+    expected_verifier_cost = (
+        8 * pricing["input"]
+        + 2 * pricing["cached_input"]
+        + 5 * pricing["output"]
+    )
+    expected_total_cost = expected_initial_cost + expected_verifier_cost
+
+    assert error is None
+    assert usage["prompt_tokens"] == 110
+    assert usage["cached_content_tokens"] == 22
+    assert usage["output_tokens"] == 15
+    assert usage["total_tokens"] == 125
+    assert usage["cost"] == pytest.approx(expected_total_cost)
+
+    saved = mock_db_session.get(ExtractionRun, data["_extraction_run_id"])
+    assert saved.input_tokens == 110
+    assert saved.cached_input_tokens == 22
+    assert saved.output_tokens == 15
+    assert saved.total_tokens == 125
+    assert saved.cost == pytest.approx(expected_total_cost)
+    persisted_verifier_usage = saved.quality_flags_json["verification"]["usage"]
+    assert persisted_verifier_usage == {
+        "input_tokens": 10,
+        "cached_input_tokens": 2,
+        "output_tokens": 5,
+        "total_tokens": 15,
+        "cost": pytest.approx(expected_verifier_cost),
+        "latency_ms": 17,
+        "retries": 0,
+    }
+
+
+def test_full_cache_hit_skips_provider_and_resets_current_verifier_usage(
+    mock_db_session,
+):
+    from core.database import ExtractionRun
+    from modules.extraction.pipeline import GeminiExtractionPipeline
+
+    cached = _payload()
+    cached["policy"]["policy_number"] = "POL-1"
+    cached["policy"]["naic_number"] = "12345"
+    cached["vehicles"][0]["vin"] = VALID_VIN
+    cached["verification"] = {
+        "used_in_current_run": True,
+        "status": "corrected",
+        "target_count": 1,
+        "corrected_count": 1,
+        "initial_extraction": {
+            "target_count": 1,
+            "reason_codes": ["INVALID_VIN"],
+            "field_paths": ["vehicles[0].vin"],
+        },
+        "verifier": {
+            "corrections": [
+                {
+                    "target_id": "target-0",
+                    "field_path": "vehicles[0].vin",
+                    "validation_code": "INVALID_VIN",
+                    "source_stage": "targeted_verification",
+                    "page_number": 2,
+                }
+            ]
+        },
+    }
+    cache = MagicMock()
+    cache.get.return_value = cached
+    processor = _processor()
+    transport = MagicMock()
+    transport.retries_for.return_value = 0
+    transport._last_call_retries = 0
+    pipeline = GeminiExtractionPipeline(api_key="dummy", session=mock_db_session)
+    pipeline._transport = transport
+
+    with patch(
+        "modules.extraction.pipeline.ExtractionCache", return_value=cache
+    ), patch("modules.extraction.pipeline.PdfProcessor", return_value=processor):
+        data, usage, error = pipeline.run(b"%PDF-cache-hit", force_refresh=False)
+
+    assert error is None
+    assert usage["source"] == "cache"
+    assert usage["cost"] == 0
+    transport.get_reusable_cache.assert_not_called()
+    transport.upload_to_gemini.assert_not_called()
+    transport.create_cache.assert_not_called()
+    transport.generate_structured.assert_not_called()
+    transport.delete_uploaded_file.assert_not_called()
+    assert data["verification"]["used_in_current_run"] is False
+    assert data["verification"]["current_run"]["call_count"] == 0
+    assert data["verification"]["verifier"]["usage"]["cost"] == 0.0
+    assert data["verification"]["verifier"]["prior_corrections"] == [
+        {
+            "target_id": "target-0",
+            "field_path": "vehicles[0].vin",
+            "validation_code": "INVALID_VIN",
+            "source_stage": "targeted_verification",
+            "page_number": 2,
+        }
+    ]
+
+    saved = mock_db_session.get(ExtractionRun, data["_extraction_run_id"])
+    assert saved.cost == 0.0
+    assert saved.quality_flags_json["verification"]["usage"]["cost"] == 0.0
+
+
+def test_provider_failure_attempts_once_and_revalidates_once_without_mutation():
+    from modules.extraction.extraction_types import ExtractionContext
+    from modules.extraction.pipeline import GeminiExtractionPipeline
+    from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
+
+    class CountingProfile:
+        def __init__(self):
+            self.validation_calls = 0
+
+        def validate_result(self, final_result, context=None, processor=None):
+            self.validation_calls += 1
+            return COMMERCIAL_AUTO_PROFILE.validate_result(final_result, context, processor)
+
+        verification_targets = COMMERCIAL_AUTO_PROFILE.verification_targets
+        build_targeted_verification_request = COMMERCIAL_AUTO_PROFILE.build_targeted_verification_request
+        apply_targeted_verification = COMMERCIAL_AUTO_PROFILE.apply_targeted_verification
+        verification_metadata = COMMERCIAL_AUTO_PROFILE.verification_metadata
+
+    profile = CountingProfile()
+    pipeline = object.__new__(GeminiExtractionPipeline)
+    transport = MagicMock()
+    transport.retries_for.return_value = 0
+    transport._last_call_retries = 0
+    transport.generate_structured.side_effect = RuntimeError("offline test transport")
+    pipeline._transport = transport
+    pipeline.run_service = MagicMock()
+    pipeline.usage_service = MagicMock()
+    context = ExtractionContext(file_bytes=b"", file_hash="m11-provider-failure", correlation_id="corr-provider-failure")
+    payload = _payload()
+    original = deepcopy(payload)
+    initial = profile.validate_result(payload, context, None)
+
+    final = pipeline._run_targeted_verification(
+        payload,
+        context,
+        profile,
+        initial,
+        page_count=2,
+        uploaded_file=OpaqueDocumentReference("document-ref"),
+        active_cache=None,
+    )
+
+    assert profile.validation_calls == 2
+    assert transport.generate_structured.call_count == 1
+    assert payload["vehicles"][0]["vin"] == original["vehicles"][0]["vin"]
+    assert payload["policy"]["naic_number"] == original["policy"]["naic_number"]
+    assert final.summary["total_count"] == initial.summary["total_count"]
+    assert payload["verification"]["status"] == "provider_failed"
+    assert payload["verification"]["call_count"] == 1

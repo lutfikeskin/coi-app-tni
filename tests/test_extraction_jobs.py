@@ -6,6 +6,7 @@ from io import BytesIO
 
 import pytest
 from pypdf import PdfWriter
+from sqlalchemy.exc import IntegrityError
 
 from core.application.artifact_storage import ArtifactNotFoundError, InMemoryArtifactStore
 from core.application.dto.operations import ArtifactStatus, JobStatus
@@ -136,7 +137,7 @@ def _execute_with_payload(engine, store, job_uuid: str, payload: dict) -> None:
             steps_json=[],
         )
         session.add(run)
-        session.flush()
+        session.commit()
         data = dict(payload)
         data["_extraction_run_id"] = int(run.id)
         data["_source_document_sha256"] = sha
@@ -261,7 +262,7 @@ def test_executor_promotes_quarantine_and_records_run(tmp_path):
             steps_json=[],
         )
         session.add(run)
-        session.flush()
+        session.commit()
         return (
             {
                 "document_type": "policy",
@@ -1306,3 +1307,193 @@ def test_retry_rejects_succeeded_or_running_job(tmp_path):
                 job_uuid,
                 idempotency_key="retry-action-invalid",
             )
+
+
+def test_executor_closes_precheck_scope_before_extraction_and_persists_later(
+    tmp_path, monkeypatch
+):
+    from core.application import extraction_jobs as extraction_jobs_module
+
+    engine = init_db(str(tmp_path / "extract-uow-boundaries.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, sha = _seed_user_and_job(
+        engine, store, idempotency_key="uow-boundaries"
+    )
+    events: list[tuple[str, int]] = []
+    active_scopes = 0
+
+    class RecordingUnitOfWork(UnitOfWork):
+        def __enter__(self):
+            nonlocal active_scopes
+            result = super().__enter__()
+            active_scopes += 1
+            events.append(("enter", active_scopes))
+            return result
+
+        def __exit__(self, exc_type, exc_value, traceback):
+            nonlocal active_scopes
+            try:
+                return super().__exit__(exc_type, exc_value, traceback)
+            finally:
+                active_scopes -= 1
+                events.append(("exit", active_scopes))
+
+    monkeypatch.setattr(extraction_jobs_module, "UnitOfWork", RecordingUnitOfWork)
+
+    def fake_process_pdf(content, api_key, **kwargs):
+        events.append(("extraction", active_scopes))
+        assert active_scopes == 0
+        session = kwargs["session"]
+        correlation_id = kwargs["correlation_id"]
+        run = ExtractionRun(
+            correlation_id=correlation_id,
+            document_sha256=sha,
+            status="succeeded",
+            started_at=datetime.utcnow(),
+            completed_at=datetime.utcnow(),
+            steps_json=[],
+        )
+        session.add(run)
+        session.commit()
+        return (
+            {
+                "document_type": "policy",
+                "policy": {"policy_number": "POL-UOW-1"},
+            },
+            {"source": "test", "correlation_id": correlation_id},
+            None,
+        )
+
+    executor = ExtractionJobExecutor(
+        engine,
+        store,
+        malware_scanner=AllowAllMalwareScanner(),
+        api_key="test-key",
+        process_pdf=fake_process_pdf,
+    )
+    assert executor.execute(job_uuid) is True
+    assert active_scopes == 0
+
+    extraction_index = next(
+        index for index, event in enumerate(events) if event[0] == "extraction"
+    )
+    assert events[extraction_index] == ("extraction", 0)
+    assert events[extraction_index - 1] == ("exit", 0)
+    assert events[extraction_index + 1] == ("enter", 1)
+
+    with UnitOfWork(engine) as uow:
+        job = JobOperationsService(uow.session).get(job_uuid)
+        assert job.status == JobStatus.SUCCEEDED.value
+        result_artifact = JobOperationsService(uow.session).result_artifact_for_job(job)
+        assert result_artifact is not None
+        assert result_artifact.status == ArtifactStatus.READY.value
+        assert b"POL-UOW-1" in store.get(result_artifact.storage_key)
+
+
+def test_executor_success_survives_poisoned_extraction_lifecycle_session(tmp_path):
+    engine = init_db(str(tmp_path / "extract-poisoned-lifecycle.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, sha = _seed_user_and_job(
+        engine, store, idempotency_key="poisoned-lifecycle"
+    )
+    run_ids: list[int] = []
+
+    def fake_process_pdf(content, api_key, **kwargs):
+        session = kwargs["session"]
+        correlation_id = kwargs["correlation_id"]
+        run = ExtractionRun(
+            correlation_id=correlation_id,
+            document_sha256=sha,
+            status="succeeded",
+            started_at=datetime.utcnow(),
+            completed_at=datetime.utcnow(),
+            steps_json=[],
+        )
+        session.add(run)
+        session.commit()
+        run_id = int(run.id)
+        run_ids.append(run_id)
+
+        # The pipeline has already committed its durable result.  Simulate a
+        # later best-effort lifecycle write failing and leaving the session in
+        # SQLAlchemy's failed-transaction state before returning success.
+        session.add(
+            ExtractionRun(
+                correlation_id=correlation_id,
+                document_sha256=sha,
+                status="started",
+                started_at=datetime.utcnow(),
+                steps_json=[],
+            )
+        )
+        with pytest.raises(IntegrityError):
+            session.commit()
+        assert session.in_transaction()
+        return (
+            {
+                "document_type": "policy",
+                "policy": {"policy_number": "POL-POISONED-LIFECYCLE"},
+            },
+            {"source": "test", "correlation_id": correlation_id},
+            None,
+        )
+
+    executor = ExtractionJobExecutor(
+        engine,
+        store,
+        malware_scanner=AllowAllMalwareScanner(),
+        api_key="test-key",
+        process_pdf=fake_process_pdf,
+    )
+
+    assert executor.execute(job_uuid) is True
+
+    with UnitOfWork(engine) as uow:
+        job = JobOperationsService(uow.session).get(job_uuid)
+        assert job is not None
+        assert job.status == JobStatus.SUCCEEDED.value
+        assert job.result_summary_json["extraction_run_id"] == run_ids[0]
+        result_artifact = JobOperationsService(uow.session).result_artifact_for_job(job)
+        assert result_artifact is not None
+        assert result_artifact.status == ArtifactStatus.READY.value
+        assert b"POL-POISONED-LIFECYCLE" in store.get(result_artifact.storage_key)
+
+
+def test_executor_cancels_in_precheck_scope_without_calling_extraction(
+    tmp_path, monkeypatch
+):
+    engine = init_db(str(tmp_path / "extract-uow-cancel.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _sha = _seed_user_and_job(
+        engine, store, idempotency_key="uow-cancel"
+    )
+    checks = 0
+
+    def cancel_on_second_check(_operations, _job_uuid):
+        nonlocal checks
+        checks += 1
+        return checks == 2
+
+    monkeypatch.setattr(
+        JobOperationsService,
+        "is_cancellation_requested",
+        cancel_on_second_check,
+    )
+    process_pdf = lambda *args, **kwargs: pytest.fail(
+        "extraction must not start after the cancellation precheck"
+    )
+    executor = ExtractionJobExecutor(
+        engine,
+        store,
+        malware_scanner=AllowAllMalwareScanner(),
+        api_key="test-key",
+        process_pdf=process_pdf,
+    )
+
+    assert executor.execute(job_uuid) is True
+    assert checks == 2
+    with UnitOfWork(engine) as uow:
+        job = JobOperationsService(uow.session).get(job_uuid)
+        assert job.status == JobStatus.CANCELLED.value
+        assert job.error_code == "cancelled"
+        assert uow.session.query(ExtractionRun).count() == 0

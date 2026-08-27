@@ -15,6 +15,13 @@ from .routing import (
 )
 from .schema import COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
 from .validators import validate_commercial_auto
+from .verification import (
+    build_targeted_verification_request,
+    build_verification_metadata,
+    eligible_verification_targets,
+    mark_cached_verification_metadata,
+    parse_and_apply_targeted_verification,
+)
 
 
 @dataclass(frozen=True)
@@ -74,6 +81,26 @@ class CommercialAutoProductProfile:
 
     def validate_result(self, final_result: dict, context=None, processor=None):
         return validate_commercial_auto(final_result, context, processor)
+
+    def verification_targets(self, final_result, validation):
+        return eligible_verification_targets(final_result, validation)
+
+    def build_targeted_verification_request(self, targets, **kwargs):
+        return build_targeted_verification_request(targets, **kwargs)
+
+    def apply_targeted_verification(self, text, final_result, targets, *, page_count):
+        return parse_and_apply_targeted_verification(
+            text,
+            final_result,
+            targets,
+            page_count=page_count,
+        )
+
+    def verification_metadata(self, targets, **kwargs):
+        return build_verification_metadata(targets, **kwargs)
+
+    def cached_verification_metadata(self, existing):
+        return mark_cached_verification_metadata(existing)
 
     def evaluation_requirements(self) -> dict:
         return {"requires_live_fixture": True, "product": self.policy_type}
