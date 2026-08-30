@@ -187,6 +187,16 @@ class ExtractionRunService:
                     "corrected_count",
                     "latency_ms",
                     "retries",
+                    "extraction_strategy",
+                    "strategy_reason_code",
+                    "file_valid",
+                    "file_size_bytes",
+                    "page_count",
+                    "native_text_available",
+                    "native_text_char_count",
+                    "document_kind_hint",
+                    "mapping_pass_enabled",
+                    "mapping_pass_call_count",
                 }
             }
         steps.append(entry)

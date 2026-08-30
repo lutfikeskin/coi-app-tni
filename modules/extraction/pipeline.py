@@ -46,6 +46,13 @@ from .gemini_transport import GeminiTransport
 from .extraction_contract import EXTRACTION_MODEL, extraction_contract_fingerprint
 from .extraction_evidence import build_field_evidence
 from .pdf_ops import PdfProcessor
+from .strategy import (
+    bounded_strategy_metadata,
+    collect_preflight_signals,
+    select_extraction_strategy,
+    strategy_event_metadata,
+    strategy_quality_flags,
+)
 from .validation import (
     ValidationResult,
     build_validation_metadata,
@@ -122,6 +129,18 @@ class GeminiExtractionPipeline:
             logger.warning(f"Extraction run persistence unavailable: {exc}")
 
         page_count = processor.get_page_count()
+        strategy_decision = select_extraction_strategy(
+            collect_preflight_signals(processor, file_bytes),
+            user_selected_product=user_policy_type,
+        )
+        strategy_metadata = bounded_strategy_metadata(strategy_decision)
+        ctx.usage_metadata.update(strategy_metadata)
+        self._record_run_step(
+            ctx,
+            "strategy",
+            "success",
+            metadata=strategy_metadata,
+        )
         persist_event(
             self.session,
             "extraction_started",
@@ -134,6 +153,7 @@ class GeminiExtractionPipeline:
                 "mode": ctx.usage_metadata["extraction_mode"],
                 "user_policy_type": user_policy_type,
                 "force_refresh": force_refresh,
+                **strategy_event_metadata(ctx.usage_metadata),
             },
         )
         started_at = time.perf_counter()
@@ -833,6 +853,9 @@ class GeminiExtractionPipeline:
         }
         if validation_summary is not None:
             quality_flags["validation"] = validation_summary
+        strategy_flags = strategy_quality_flags(ctx.usage_metadata)
+        if strategy_flags:
+            quality_flags["strategy"] = strategy_flags
         verification = result.get("verification") if isinstance(result, dict) else None
         if isinstance(verification, dict):
             quality_flags["verification"] = verification

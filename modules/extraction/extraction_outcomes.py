@@ -9,6 +9,7 @@ from core.telemetry import persist_event, short_hash
 
 from .extraction_types import ExtractionContext, NON_EXTRACTABLE_MESSAGES
 from .pdf_ops import PdfProcessor
+from .strategy import strategy_event_metadata
 
 
 @dataclass(frozen=True)
@@ -47,6 +48,7 @@ def persist_extraction_event(
         message=message,
         metadata={
             "file_hash": short_hash(ctx.file_hash, length=12),
+            **strategy_event_metadata(ctx.usage_metadata),
             **(metadata or {}),
         },
     )
@@ -74,6 +76,7 @@ def cache_hit_outcome(
             "variant_status": cached_result.get("variant_status", "known")
             if isinstance(cached_result, dict)
             else "known",
+            **strategy_event_metadata(ctx.usage_metadata),
         },
     )
     return PipelineReturn(
@@ -116,6 +119,7 @@ def non_extractable_outcome(
             "document_type": doc_type,
             "policy_type": ctx.policy_type,
             "variant_status": ctx.variant_status,
+            **strategy_event_metadata(ctx.usage_metadata),
         },
     )
     return PipelineReturn(
@@ -204,6 +208,7 @@ def success_outcome(
             "confidence": ctx.confidence,
             "variant_status": ctx.variant_status,
             "source": "api",
+            **strategy_event_metadata(ctx.usage_metadata),
         },
     )
     return PipelineReturn(data=final_result, usage=ctx.usage_metadata, error=None)

@@ -434,3 +434,33 @@ def test_record_pipeline_step_persists_bounded_duration_without_metadata(
     saved = mock_db_session.get(ExtractionRun, run.id)
     assert len(saved.steps_json) == 20
     assert saved.steps_json[-1]["name"] == "step-24"
+
+
+def test_record_pipeline_step_keeps_bounded_strategy_metadata(mock_db_session):
+    runs = ExtractionRunService(mock_db_session)
+    run = runs.start_pipeline_run(
+        correlation_id="extract_strategy_step",
+        document_sha256="e" * 64,
+        requested_policy_type="commercial_auto",
+    )
+    runs.record_pipeline_step(
+        run.id,
+        "strategy",
+        "success",
+        metadata={
+            "extraction_strategy": "ONE_SHOT",
+            "strategy_reason_code": "DEFAULT_ONE_SHOT",
+            "mapping_pass_enabled": False,
+            "mapping_pass_call_count": 0,
+            "page_count": 3,
+            "prompt": "do not persist this",
+        },
+    )
+    saved = mock_db_session.get(ExtractionRun, run.id)
+    assert saved.steps_json[-1]["metadata"] == {
+        "extraction_strategy": "ONE_SHOT",
+        "strategy_reason_code": "DEFAULT_ONE_SHOT",
+        "mapping_pass_enabled": False,
+        "mapping_pass_call_count": 0,
+        "page_count": 3,
+    }
