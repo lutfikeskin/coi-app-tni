@@ -393,43 +393,40 @@ without explicit authorization where required by the active workflow.
 
 ---
 
-## Agent Workflow
+## Harness Workflow
 
-Main Pi session acts as the Orchestrator.
+Use the BB Harness plugin only when the operator explicitly starts a run. Ordinary threads remain ordinary.
 
-Default flow:
-
-```text
-Orchestrator
-    ↓
-[Scout when useful]
-    ↓
-Planner
-    ↓
-Worker + Tester
-    ↓
-Reviewer
-```
-
-If Reviewer returns `CORRECTION_REQUIRED`:
+Standard flow:
 
 ```text
-Worker + Tester — one bounded correction pass
+Explore (parent)
     ↓
-Reviewer — final review
+Plan / explicit DAG (parent)
+    ↓
+Worker (visible child, one node)
+    ↓
+Critic (visible child)
+    ↓
+Promote (visible child)
 ```
 
-If the second review still has a major issue:
+Rules:
 
-```text
-BLOCKED
-```
+- Read `bb harness status` before every transition.
+- Treat DAG state as phase authority; do not use generic `advance` or `rewind`.
+- Work one active node at a time.
+- Child completion requires a meaningful summary or safe relative `artifacts/` reference.
+- An idle, empty, failed, interrupted, or manually stopped child is not evidence of success.
+- Critic must return `APPROVE`, structured `REWORK`, or `BLOCK` with a mandatory summary.
+- Normal correction is Critic `REWORK`; do not use `plan reopen` as a shortcut.
+- `plan reopen` and `set-phase` are recovery-only and require an explicit audit reason.
+- If Harness reports stale state, refresh and inspect the current revision and attempt. Never retry blindly.
+- Do not start the next node, push, create a PR, merge, or change production authority without the authorization required by the current task.
 
-### Scout usage
+### Explore usage
 
-Scout is conditional.
-
-Use Scout when repository discovery materially reduces implementation risk, such as:
+Use Explore to reduce repository uncertainty before planning, especially for:
 
 - cross-cutting refactors;
 - database migrations;
@@ -438,11 +435,11 @@ Use Scout when repository discovery materially reduces implementation risk, such
 - dependency-sensitive changes;
 - legacy behavior rationalization.
 
-Skip Scout for narrow, already-localized tasks.
+Keep narrow, already-localized tasks bounded; do not invent discovery work merely to fill a phase.
 
-### Specialist usage
+### Exceptional specialist review
 
-Specialist is optional and should only be used for a precise exceptional-risk question, such as:
+A separate specialist review is optional and should address one precise exceptional-risk question, such as:
 
 - non-trivial database migration safety;
 - tenant/security boundary;
@@ -450,11 +447,13 @@ Specialist is optional and should only be used for a precise exceptional-risk qu
 - dependency/runtime decision;
 - production authority cutover.
 
+It does not replace Critic and cannot approve its own implementation.
+
 ---
 
-## Milestone Completion Report
+## Promote Report
 
-After Reviewer approval, the Orchestrator should report:
+After Critic approval, Promote should report:
 
 1. **What changed**
 2. **Why it matters**

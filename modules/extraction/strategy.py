@@ -46,6 +46,17 @@ class DocumentKindHint(str, Enum):
     UNKNOWN = "unknown"
 
 
+_ALLOWED_STRATEGY_REASON_CODES = frozenset((DEFAULT_STRATEGY_REASON_CODE,))
+_ALLOWED_DOCUMENT_KIND_HINTS = frozenset(
+    (
+        DocumentKindHint.NATIVE.value,
+        DocumentKindHint.SCANNED.value,
+        DocumentKindHint.MIXED.value,
+        DocumentKindHint.UNKNOWN.value,
+    )
+)
+
+
 @dataclass(frozen=True)
 class PreflightSignals:
     """Minimal deterministic PDF signals already available without new infrastructure."""
@@ -172,10 +183,33 @@ def select_extraction_strategy(
     )
 
 
-def bounded_strategy_metadata(decision: StrategyDecision) -> dict[str, Any]:
-    """Privacy-safe strategy telemetry: counts, booleans, and static codes only."""
+def enforce_one_shot_only(decision: StrategyDecision) -> StrategyDecision:
+    """Reject any strategy decision that would activate deferred M12 behavior."""
 
+    if decision.strategy is not ExtractionStrategy.ONE_SHOT:
+        raise ValueError(
+            "TARGETED extraction is deferred; only ONE_SHOT is enabled"
+        )
+    if decision.mapping_pass_enabled or decision.mapping_pass_call_count != 0:
+        raise ValueError("mapping pass is deferred and must not be enabled or called")
+    return decision
+
+
+def bounded_strategy_metadata(decision: StrategyDecision) -> dict[str, Any]:
+    """Serialize only the fail-closed, privacy-safe strategy contract."""
+
+    enforce_one_shot_only(decision)
+    if (
+        not isinstance(decision.reason_code, str)
+        or decision.reason_code not in _ALLOWED_STRATEGY_REASON_CODES
+    ):
+        raise ValueError("strategy reason code is not allowlisted")
     signals = decision.signals
+    if (
+        not isinstance(signals.document_kind_hint, str)
+        or signals.document_kind_hint not in _ALLOWED_DOCUMENT_KIND_HINTS
+    ):
+        raise ValueError("document kind hint is not allowlisted")
     return {
         "extraction_strategy": decision.strategy.value,
         "strategy_reason_code": decision.reason_code,

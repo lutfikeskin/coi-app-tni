@@ -7,6 +7,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from core.database import AppEvent, ExtractionRun
 from core.extraction_contract import extraction_contract_fingerprint
 from modules.extraction.document_routing import RoutingDecision
@@ -20,7 +22,9 @@ from modules.extraction.strategy import (
     PreflightSignals,
     bounded_strategy_metadata,
     collect_preflight_signals,
+    enforce_one_shot_only,
     select_extraction_strategy,
+    StrategyDecision,
 )
 
 
@@ -114,6 +118,55 @@ def test_targeted_is_reserved_and_never_selected():
     assert metadata["mapping_pass_call_count"] == 0
 
 
+@pytest.mark.parametrize(
+    "decision",
+    [
+        StrategyDecision(
+            strategy=ExtractionStrategy.TARGETED,
+            reason_code=DEFAULT_STRATEGY_REASON_CODE,
+            signals=_signals(),
+        ),
+        StrategyDecision(
+            strategy=ExtractionStrategy.ONE_SHOT,
+            reason_code=DEFAULT_STRATEGY_REASON_CODE,
+            signals=_signals(),
+            mapping_pass_enabled=True,
+        ),
+        StrategyDecision(
+            strategy=ExtractionStrategy.ONE_SHOT,
+            reason_code=DEFAULT_STRATEGY_REASON_CODE,
+            signals=_signals(),
+            mapping_pass_call_count=1,
+        ),
+    ],
+)
+def test_deferred_strategy_guard_rejects_targeted_or_mapping(decision):
+    with pytest.raises(ValueError):
+        enforce_one_shot_only(decision)
+    with pytest.raises(ValueError):
+        bounded_strategy_metadata(decision)
+
+
+@pytest.mark.parametrize(
+    "decision",
+    [
+        StrategyDecision(
+            strategy=ExtractionStrategy.ONE_SHOT,
+            reason_code="insured@example.com; policy 12345; VIN 1HGCM82633A004352",
+            signals=_signals(),
+        ),
+        StrategyDecision(
+            strategy=ExtractionStrategy.ONE_SHOT,
+            reason_code=DEFAULT_STRATEGY_REASON_CODE,
+            signals=_signals(document_kind_hint="Jane Doe, 123 Main Street"),
+        ),
+    ],
+)
+def test_bounded_metadata_rejects_arbitrary_strategy_strings(decision):
+    with pytest.raises(ValueError):
+        bounded_strategy_metadata(decision)
+
+
 def test_preflight_signals_use_existing_page_and_text_utilities():
     processor = _Processor(
         page_count=5,
@@ -179,6 +232,35 @@ def _decision():
         extraction_goal="full_policy",
         extractable=True,
         skip_reason="text_hints",
+    )
+
+
+def test_pipeline_uses_bounded_metadata_as_runtime_guard(mock_db_session):
+    processor = _processor_mock()
+    transport = MagicMock()
+    pipeline = GeminiExtractionPipeline(api_key="dummy", session=mock_db_session)
+    pipeline._transport = transport
+    deferred = StrategyDecision(
+        strategy=ExtractionStrategy.TARGETED,
+        reason_code=DEFAULT_STRATEGY_REASON_CODE,
+        signals=_signals(),
+    )
+
+    with patch("modules.extraction.pipeline.PdfProcessor", return_value=processor):
+        with patch(
+            "modules.extraction.pipeline.select_extraction_strategy",
+            return_value=deferred,
+        ):
+            with pytest.raises(ValueError, match="TARGETED extraction is deferred"):
+                pipeline.run(b"%PDF-strategy", force_refresh=True)
+
+    transport.upload_to_gemini.assert_not_called()
+    transport.generate_structured.assert_not_called()
+    assert (
+        mock_db_session.query(AppEvent)
+        .filter(AppEvent.event_name == "extraction_started")
+        .count()
+        == 0
     )
 
 
