@@ -711,13 +711,15 @@ def test_quality_gate_accepts_inherited_one_critical_error_and_rejects_regressio
     assert "semantic_contract_changed" in semantic_regression["regressions"]
 
 
-def test_m07_gate_runs_three_isolated_cold_and_warm_trials_with_primer():
+def test_m07_gate_runs_three_isolated_cold_and_warm_trials_with_primer(
+    tmp_path, monkeypatch
+):
     baseline_metrics = _gate_metrics()
     baseline = _gate_report(baseline_metrics)
     current = _gate_report(_gate_metrics())
     directories = iter(
-        [f"cold-{ordinal}" for ordinal in range(1, 4)]
-        + [f"warm-{ordinal}" for ordinal in range(1, 4)]
+        [str(tmp_path / f"cold-{ordinal}") for ordinal in range(1, 4)]
+        + [str(tmp_path / f"warm-{ordinal}") for ordinal in range(1, 4)]
     )
     calls = []
     cleaned = []
@@ -732,26 +734,24 @@ def test_m07_gate_runs_three_isolated_cold_and_warm_trials_with_primer():
 
     def runner(api_key, max_cases, **kwargs):
         cache_dir = os.environ["EXTRACTION_CACHE_DIR"]
-        calls.append((api_key, max_cases, cache_dir, kwargs))
-        result = dict(_gate_metrics(p95_duration_ms=durations[cache_dir]))
+        cache_name = Path(cache_dir).name
+        calls.append((api_key, max_cases, cache_name, kwargs))
+        result = dict(_gate_metrics(p95_duration_ms=durations[cache_name]))
         result["estimated_cost"] = 0.01
         return result
 
-    original_cache_dir = "prior-cache"
-    os.environ["EXTRACTION_CACHE_DIR"] = original_cache_dir
-    try:
-        gate, current_metrics = _run_m07_gate(
-            current_report=current,
-            baseline=baseline,
-            api_key="environment-only-key",
-            max_cases=1,
-            authorized_cap_usd=10.0,
-            runner=runner,
-            directory_factory=lambda: next(directories),
-            cleanup=cleaned.append,
-        )
-    finally:
-        os.environ["EXTRACTION_CACHE_DIR"] = original_cache_dir
+    original_cache_dir = str(tmp_path / "prior-cache")
+    monkeypatch.setenv("EXTRACTION_CACHE_DIR", original_cache_dir)
+    gate, current_metrics = _run_m07_gate(
+        current_report=current,
+        baseline=baseline,
+        api_key="environment-only-key",
+        max_cases=1,
+        authorized_cap_usd=10.0,
+        runner=runner,
+        directory_factory=lambda: next(directories),
+        cleanup=cleaned.append,
+    )
 
     assert current_metrics["complete_case_set"] is True
     assert len(calls) == 9

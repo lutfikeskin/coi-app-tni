@@ -128,7 +128,7 @@ def test_equivalence_failure_rolls_back_projection_and_revision_on_postgres(pg_s
         }
     )
 
-    def persist_mismatch():
+    def persist_mismatch(_canonical_projection):
         from core.application.canonical_policy_writer import CanonicalProjectionResult
         from core.application.policy_persistence import PolicyPersistenceService
 

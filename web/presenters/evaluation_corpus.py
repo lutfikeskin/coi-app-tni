@@ -90,20 +90,28 @@ def _status_label(detail: ExtractionJobDetail) -> tuple[str, str]:
 def present_corpus_intake(
     *,
     enabled: bool,
+    private_root_available: bool,
     max_bytes: int,
     jobs: list[ExtractionJobDetail] | tuple[ExtractionJobDetail, ...] = (),
     selected_policy_type: str = "commercial_auto",
     selected_document_type: str = "declarations_page",
-    selected_tier: str = "sanitized",
+    selected_tier: str = "private",
     selected_compare_mode: str = "structured",
     selected_scanned: str = "false",
 ) -> CorpusIntakeView:
     max_bytes_label = f"{max_bytes // (1024 * 1024)} MiB"
+    available = enabled and private_root_available
     note = (
         f"Upload up to {CORPUS_UPLOAD_MAX_FILES} PDFs ({max_bytes_label} each) after choosing "
-        "product type, document type, carrier, tier, scanned, and compare mode."
-        if enabled
-        else "Durable extraction jobs are disabled on this server."
+        "product type, document type, carrier, scanned, and compare mode. "
+        "Uploads remain in the configured private holdout root."
+        if available
+        else (
+            "Private corpus upload is unavailable until "
+            "EXTRACTION_PRIVATE_ACCURACY_ROOT is configured."
+            if enabled
+            else "Durable extraction jobs are disabled on this server."
+        )
     )
     queue = []
     for detail in jobs:
@@ -123,7 +131,7 @@ def present_corpus_intake(
             )
         )
     return CorpusIntakeView(
-        enabled=enabled,
+        enabled=available,
         note=note,
         idempotency_key=str(uuid4()),
         max_files=CORPUS_UPLOAD_MAX_FILES,
@@ -148,7 +156,6 @@ def present_corpus_intake(
             for value in extractable_document_types()
         ),
         tier_options=(
-            CorpusOption("sanitized", "Sanitized (tests/data)", selected_tier == "sanitized"),
             CorpusOption("private", "Private holdout", selected_tier == "private"),
         ),
         compare_options=(

@@ -25,6 +25,7 @@ from core.application.evaluation_corpus import (
     CORPUS_UPLOAD_MAX_FILES,
     build_expected_payload,
     intake_from_corpus_metadata,
+    private_corpus_configured,
     validate_corpus_intake,
 )
 from core.application.extraction_review import (
@@ -99,7 +100,7 @@ def _intake_page(
     *,
     selected_policy_type: str = "commercial_auto",
     selected_document_type: str = "declarations_page",
-    selected_tier: str = "sanitized",
+    selected_tier: str = "private",
     selected_compare_mode: str = "structured",
     selected_scanned: str = "false",
 ):
@@ -110,6 +111,7 @@ def _intake_page(
         ).list_corpus_jobs(limit=80)
     view = present_corpus_intake(
         enabled=settings.extraction_jobs_enabled,
+        private_root_available=private_corpus_configured(),
         max_bytes=settings.extraction_upload_max_bytes,
         jobs=jobs,
         selected_policy_type=selected_policy_type,
@@ -147,6 +149,7 @@ def evaluation_corpus_queue(
         ).list_corpus_jobs(limit=80)
     view = present_corpus_intake(
         enabled=settings.extraction_jobs_enabled,
+        private_root_available=private_corpus_configured(),
         max_bytes=settings.extraction_upload_max_bytes,
         jobs=jobs,
     )
@@ -171,11 +174,28 @@ async def evaluation_corpus_upload(
     state: str = Form(""),
     covers_variants: str = Form(""),
     known_issues: str = Form(""),
-    context: RequestContext = Depends(require_http_capability(Capability.TELEMETRY_READ)),
+    context: RequestContext = Depends(
+        require_http_capability(Capability.EVALUATION_CORPUS_WRITE)
+    ),
 ):
     settings = request.app.state.web_settings
     if not settings.extraction_jobs_enabled:
         raise ResourceNotFoundError("Durable extraction upload is not enabled.")
+    if not private_corpus_configured():
+        raise ApplicationValidationError(
+            "Private corpus upload is not configured.",
+            field_errors=(
+                FieldError(
+                    "tier",
+                    "Set EXTRACTION_PRIVATE_ACCURACY_ROOT before uploading fixtures.",
+                ),
+            ),
+        )
+    if tier.strip() != "private":
+        raise ApplicationValidationError(
+            "Web-authored corpus fixtures must use the private holdout tier.",
+            field_errors=(FieldError("tier", "Only private holdouts can be uploaded here."),),
+        )
 
     uploads = [item for item in file if item is not None and item.filename]
     if not uploads:
@@ -451,7 +471,9 @@ async def evaluation_corpus_expected_json(
 async def evaluation_corpus_save(
     job_uuid: str,
     request: Request,
-    context: RequestContext = Depends(require_http_capability(Capability.TELEMETRY_READ)),
+    context: RequestContext = Depends(
+        require_http_capability(Capability.EVALUATION_CORPUS_WRITE)
+    ),
 ):
     form = await request.form()
     overrides = _policy_overrides_from_form(form)

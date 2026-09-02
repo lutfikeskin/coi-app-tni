@@ -13,6 +13,7 @@ from core.application.evaluation_corpus import (
     build_extracted_payload,
     build_golden_meta,
     build_manifest_stub,
+    corpus_slug_from_summary,
     corpus_root_for_tier,
     slugify_filename,
     validate_corpus_intake,
@@ -90,6 +91,20 @@ def test_private_root_refuses_missing_env():
 def test_private_root_uses_env(tmp_path):
     root = corpus_root_for_tier("private", env={"EXTRACTION_PRIVATE_ACCURACY_ROOT": str(tmp_path)})
     assert root == tmp_path
+
+
+def test_private_root_rejects_relative_or_repository_storage():
+    with pytest.raises(ApplicationValidationError, match="absolute root"):
+        corpus_root_for_tier("private", env={"EXTRACTION_PRIVATE_ACCURACY_ROOT": "relative"})
+    with pytest.raises(ApplicationValidationError, match="outside the repository"):
+        corpus_root_for_tier(
+            "private",
+            env={
+                "EXTRACTION_PRIVATE_ACCURACY_ROOT": str(
+                    Path(__file__).resolve().parents[1] / "tests" / "data"
+                )
+            },
+        )
 
 
 def test_destination_and_manifest_stub_match_meta(tmp_path):
@@ -177,6 +192,70 @@ def test_replace_overwrites_existing_slug(tmp_path):
     )
     assert replaced.slug == "acme_dec_page"
     assert replaced.pdf_path.read_bytes() == b"%PDF-new"
+
+
+def test_replace_uses_exact_suffixed_slug_without_touching_first_fixture(tmp_path):
+    intake = _intake()
+    first = write_corpus_case(
+        intake,
+        pdf_bytes=b"%PDF-first",
+        extracted={"policy": {"insured_name": "First"}},
+        repo_root=tmp_path,
+    )
+    second = write_corpus_case(
+        intake,
+        pdf_bytes=b"%PDF-second",
+        extracted={"policy": {"insured_name": "Second"}},
+        repo_root=tmp_path,
+    )
+
+    replaced = write_corpus_case(
+        intake,
+        pdf_bytes=b"%PDF-second-replaced",
+        extracted={"policy": {"insured_name": "Updated second"}},
+        repo_root=tmp_path,
+        replace=True,
+        exact_slug=second.slug,
+    )
+
+    assert replaced.slug == "acme_dec_page_2"
+    assert first.pdf_path.read_bytes() == b"%PDF-first"
+    assert second.pdf_path.read_bytes() == b"%PDF-second-replaced"
+
+
+def test_legacy_summary_slug_is_derived_only_from_matching_safe_paths():
+    intake = _intake(tier="private")
+    summary = {
+        "corpus_pdf_path": "progressive/declarations_page/acme_dec_page_2.pdf",
+        "corpus_golden_path": "progressive/declarations_page/acme_dec_page_2.json",
+    }
+    assert corpus_slug_from_summary(summary, intake) == "acme_dec_page_2"
+
+    summary["corpus_golden_path"] = "progressive/declarations_page/acme_dec_page.json"
+    with pytest.raises(ApplicationValidationError, match="cannot be verified"):
+        corpus_slug_from_summary(summary, intake)
+
+
+def test_json_validation_finishes_before_existing_files_are_changed(tmp_path):
+    intake = _intake()
+    existing = write_corpus_case(
+        intake,
+        pdf_bytes=b"%PDF-before",
+        extracted={"policy": {"insured_name": "Before"}},
+        repo_root=tmp_path,
+    )
+
+    with pytest.raises(ValueError):
+        write_corpus_case(
+            intake,
+            pdf_bytes=b"%PDF-after",
+            extracted={"invalid": float("nan")},
+            repo_root=tmp_path,
+            replace=True,
+            exact_slug=existing.slug,
+        )
+
+    assert existing.pdf_path.read_bytes() == b"%PDF-before"
 
 
 def test_write_does_not_touch_accuracy_manifest(tmp_path):

@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy.orm import Session
 from uuid import uuid4
 
-from core.database import Document, Policy, PolicyTransaction
+from core.database import Document, Policy, PolicyRevision, PolicyTransaction
 from tests.policy_app import PolicyService
 
 
@@ -56,8 +56,14 @@ def test_postgres_policy_roundtrip(postgres_session):
     assert saved.policy_term_id is not None
     assert postgres_session.query(Document).filter_by(policy_id=saved.id).count() >= 1
     assert (
+        postgres_session.query(PolicyRevision)
+        .filter_by(policy_term_id=saved.policy_term_id)
+        .count()
+        == 1
+    )
+    assert (
         postgres_session.query(PolicyTransaction)
         .filter_by(policy_term_id=saved.policy_term_id)
         .count()
-        >= 1
+        == 0
     )

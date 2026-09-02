@@ -1,6 +1,8 @@
 name: Extraction quality
 
 on:
+  pull_request:
+    branches: [pipeline-migration]
   workflow_dispatch:
     inputs:
       tier:
@@ -13,7 +15,7 @@ on:
     - cron: "30 9 * * *"
 
 jobs:
-  deterministic:
+  provider-free:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,11 +23,61 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
-      - run: pytest tests/ -q --ignore=tests/test_accuracy.py
+      - run: pytest tests/ -q --ignore=tests/test_accuracy.py --ignore=tests/e2e
+
+  chromium-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - run: python -m playwright install --with-deps chromium
+      - name: Run all browser tests
+        env:
+          PLAYWRIGHT_BROWSER_CHANNEL: none
+        run: pytest -q tests/e2e -m e2e --browser chromium
+
+  postgresql:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: coi_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d coi_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql+psycopg2://postgres:postgres@localhost:5432/coi_test
+      POSTGRES_ADMIN_URL: postgresql+psycopg2://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: alembic upgrade head
+      - name: Run PostgreSQL lifecycle and writer suites
+        run: >-
+          pytest -q
+          tests/test_postgres_integration.py
+          tests/test_identity_assignment_postgres.py
+          tests/test_job_concurrency_postgres.py
+          tests/test_policy_revision_backfill_postgres.py
+          tests/test_canonical_policy_writer_postgres.py
+          tests/test_postgres_lifecycle.py
 
   live-readiness:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    needs: deterministic
+    needs: provider-free
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
