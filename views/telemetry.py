@@ -163,6 +163,30 @@ def page_telemetry(app_runtime):
             st.caption(
                 "Bulk mode counts each generated COI inside the ZIP, not just the bulk run."
             )
+            st.caption(
+                f"{coi['issued']:,} COIs delivered (downloaded or drafted) in range."
+            )
+
+        st.divider()
+        st.subheader("Top Additional Insureds")
+        holder_type = st.selectbox(
+            "Interest type",
+            ["All Types", "Additional Insured", "Certificate Holder", "Lienholder"],
+            key="telemetry_top_holder_type",
+        )
+        top_holders_df = queries.top_additional_insureds_dataframe(
+            window,
+            interest_type=None if holder_type == "All Types" else holder_type,
+        )
+        if top_holders_df.empty:
+            st.info("No additional interests recorded yet.")
+        else:
+            st.dataframe(top_holders_df, hide_index=True, width="stretch")
+        st.caption(
+            "Policies/Customers count every policy that lists the holder as an additional "
+            "interest (all time). COIs issued counts delivered COIs (download or Gmail "
+            "draft) in the selected time range."
+        )
 
         st.divider()
         st.subheader("LLM Usage")

@@ -16,7 +16,7 @@ from core.audit import AuditActor, AuditService
 from core.collection_compare import additional_interest_compare_sig
 from core.coi_draft_operations import COIDraftOperationService, validate_recipients
 from core.coi_payload import COIService
-from core.database import AdditionalInterest, Policy
+from core.database import AdditionalInterest, COIIssuance, Policy
 from core.history_service import HistoryService
 from core.policy_limits import format_policy_limits, resolve_policy_limits
 from core.telemetry import TelemetryService, new_correlation_id
@@ -69,6 +69,9 @@ class COIGeneratedInterest:
 class COIInterestRecordResult:
     created: bool
     interest_id: int
+
+
+_DELIVERY_CHANNELS = {"single_pdf", "bulk_zip", "gmail_draft", "bulk_gmail_draft"}
 
 
 class COIWorkflowService:
@@ -305,6 +308,59 @@ class COIWorkflowService:
             raise
         return COIInterestRecordResult(created=True, interest_id=new_interest.id)
 
+    def record_delivered_coi(
+        self,
+        interest: COIGeneratedInterest,
+        *,
+        delivery_channel: str,
+        batch_uuid: str | None = None,
+        correlation_id: str | None = None,
+    ) -> COIInterestRecordResult:
+        """Record the holder relationship and one durable delivery ledger row."""
+        if self.session is None:
+            raise ValueError("A database session is required to record a delivered COI.")
+        if delivery_channel not in _DELIVERY_CHANNELS:
+            raise ValueError("Unsupported COI delivery channel.")
+
+        result = self.record_generated_interest(interest, correlation_id=correlation_id)
+        policy = self.session.get(Policy, interest.policy_id)
+        if policy is None:
+            raise ValueError("Policy not found.")
+
+        holder_name = clean_coi_text(interest.holder_name)
+        interest_type = clean_coi_text(interest.interest_type)
+        holder_address = clean_coi_text(
+            build_full_address(
+                interest.address,
+                interest.city,
+                interest.state,
+                interest.zip_code,
+            )
+        )
+        issuance = COIIssuance(
+            policy_id=policy.id,
+            customer_id=policy.customer_id,
+            additional_interest_id=result.interest_id,
+            policy_number=policy.policy_number,
+            insured_name=policy.insured_name,
+            holder_name=holder_name,
+            holder_name_key=holder_name_key(holder_name),
+            holder_address=holder_address,
+            interest_type=interest_type,
+            delivery_channel=delivery_channel,
+            batch_uuid=batch_uuid,
+            actor_user_id=self.actor.user_id if self.actor else None,
+            actor_email=self.actor.email if self.actor else None,
+            correlation_id=correlation_id,
+        )
+        try:
+            self.session.add(issuance)
+            self.session.commit()
+        except Exception:
+            self.session.rollback()
+            raise
+        return result
+
     def prepare_draft_operation(self, **kwargs):
         if self.session is None:
             raise ValueError("A database session is required to prepare draft operations.")
@@ -413,6 +469,10 @@ def clean_coi_text(value) -> str:
     if text.lower() in {"", "null", "none", "n/a", "nan", "-"}:
         return ""
     return text
+
+
+def holder_name_key(name: str) -> str:
+    return " ".join(name.split()).casefold()
 
 
 def has_meaningful_limit(value) -> bool:

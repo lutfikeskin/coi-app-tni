@@ -173,6 +173,37 @@ class COIEmailOperation(Base):
     attachment_expires_at = Column(DateTime, nullable=False, index=True)
 
 
+class COIIssuance(Base):
+    """One row per COI delivered (downloaded or drafted) to a holder."""
+
+    __tablename__ = "coi_issuances"
+    __table_args__ = (
+        Index("ix_coi_issuances_holder_key_issued", "holder_name_key", "issued_at"),
+        Index("ix_coi_issuances_policy_issued", "policy_id", "issued_at"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    issued_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    policy_id = Column(Integer, ForeignKey("policies.id", ondelete="SET NULL"), nullable=True)
+    customer_id = Column(Integer, ForeignKey("customers.id", ondelete="SET NULL"), nullable=True)
+    additional_interest_id = Column(
+        Integer,
+        ForeignKey("additional_interests.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    policy_number = Column(String, nullable=True)
+    insured_name = Column(String, nullable=True)
+    holder_name = Column(String, nullable=False)
+    holder_name_key = Column(String, nullable=False, index=True)
+    holder_address = Column(String, nullable=True)
+    interest_type = Column(String, nullable=False, index=True)
+    delivery_channel = Column(String, nullable=False, index=True)
+    batch_uuid = Column(String(36), nullable=True, index=True)
+    actor_user_id = Column(Integer, ForeignKey("app_users.id", ondelete="SET NULL"), nullable=True)
+    actor_email = Column(String, nullable=True)
+    correlation_id = Column(String, nullable=True, index=True)
+
+
 class Customer(Base):
     __tablename__ = 'customers'
 

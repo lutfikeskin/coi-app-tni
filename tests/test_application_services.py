@@ -33,6 +33,7 @@ from core.database import (
     AppEvent,
     AppUser,
     AuditEvent,
+    COIIssuance,
     Customer,
     CustomerEntity,
     Driver,
@@ -464,6 +465,119 @@ def test_coi_workflow_records_generated_interest_idempotently(mock_db_session):
         "coi_type": "Certificate Holder",
         "status": "created",
     }
+
+
+def test_coi_workflow_record_delivered_coi_writes_issuance_per_delivery(mock_db_session):
+    policy = Policy(
+        policy_number="COI-ISSUANCE-1",
+        insured_name="Delta Logistics LLC",
+    )
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+    service = COIWorkflowService(
+        session=mock_db_session,
+        actor=AuditActor(user_id=7, email="agent@example.com"),
+    )
+    interest = COIGeneratedInterest(
+        policy_id=policy.id,
+        holder_name="  Delta   Express Inc  ",
+        address="100 Main St",
+        city="Dallas",
+        state="TX",
+        zip_code="75001",
+        interest_type="Additional Insured",
+    )
+
+    first = service.record_delivered_coi(
+        interest,
+        delivery_channel="single_pdf",
+        correlation_id="coi-1",
+    )
+    second = service.record_delivered_coi(
+        interest,
+        delivery_channel="gmail_draft",
+        correlation_id="coi-2",
+    )
+
+    issuances = mock_db_session.query(COIIssuance).order_by(COIIssuance.id).all()
+    assert first.created is True
+    assert second.created is False
+    assert mock_db_session.query(AdditionalInterest).count() == 1
+    assert len(issuances) == 2
+    assert issuances[1].additional_interest_id == issuances[0].additional_interest_id == first.interest_id
+    assert issuances[0].holder_name_key == "delta express inc"
+    assert issuances[0].policy_number == "COI-ISSUANCE-1"
+    assert issuances[0].insured_name == "Delta Logistics LLC"
+    assert issuances[0].actor_user_id == 7
+    assert issuances[0].actor_email == "agent@example.com"
+    with pytest.raises(ValueError, match="delivery channel"):
+        service.record_delivered_coi(interest, delivery_channel="fax")
+
+
+def test_top_additional_insureds_counts_distinct_policies(mock_db_session):
+    customers = [
+        Customer(full_name="Customer One"),
+        Customer(full_name="Customer Two"),
+    ]
+    mock_db_session.add_all(customers)
+    mock_db_session.flush()
+    policies = [
+        Policy(policy_number="TELEMETRY-TOP-1", insured_name="Insured One", customer=customers[0]),
+        Policy(policy_number="TELEMETRY-TOP-2", insured_name="Insured Two", customer=customers[0]),
+        Policy(policy_number="TELEMETRY-TOP-3", insured_name="Insured Three", customer=customers[1]),
+    ]
+    policies[0].additional_interests.append(
+        AdditionalInterest(name="Delta Express", interest_type="Additional Insured")
+    )
+    policies[1].additional_interests.append(
+        AdditionalInterest(name="Delta Express", interest_type="Additional Insured")
+    )
+    policies[2].additional_interests.extend(
+        [
+            AdditionalInterest(name="delta express", interest_type="Additional Insured"),
+            AdditionalInterest(name="Other Co", interest_type="Additional Insured"),
+        ]
+    )
+    mock_db_session.add_all(policies)
+    mock_db_session.commit()
+    now = datetime.utcnow()
+    mock_db_session.add_all(
+        [
+            COIIssuance(
+                issued_at=now - timedelta(days=2),
+                policy_id=policies[0].id,
+                additional_interest_id=policies[0].additional_interests[0].id,
+                holder_name="Delta Express",
+                holder_name_key="delta express",
+                interest_type="Additional Insured",
+                delivery_channel="single_pdf",
+            ),
+            COIIssuance(
+                issued_at=now - timedelta(days=1),
+                policy_id=policies[2].id,
+                additional_interest_id=policies[2].additional_interests[0].id,
+                holder_name="delta express",
+                holder_name_key="delta express",
+                interest_type="Additional Insured",
+                delivery_channel="gmail_draft",
+            ),
+        ]
+    )
+    mock_db_session.commit()
+
+    telemetry = TelemetryQueryService(mock_db_session)
+    rows = telemetry.top_additional_insureds_dataframe(
+        telemetry.build_window("Last 30 days"),
+        interest_type="Additional Insured",
+    )
+    delta = rows[rows["holder"].str.lower() == "delta express"].iloc[0]
+    assert delta["policies"] == 3
+    assert delta["customers"] == 2
+    assert delta["cois_issued"] == 2
+    assert telemetry.top_additional_insureds_dataframe(
+        telemetry.build_window("Last 30 days"),
+        interest_type="Lienholder",
+    ).empty
 
 
 def test_coi_workflow_preserves_manual_interests_and_distinguishes_type(mock_db_session):
