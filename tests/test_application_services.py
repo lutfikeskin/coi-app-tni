@@ -23,6 +23,7 @@ from core.application.policy_review import PolicyReviewService
 from core.application.policy_normalization import ACCOUNT_TYPE_BY_POLICY
 from core.application.policy_persistence import PolicyPersistenceService
 from core.application.policy_query import PolicyQueryService
+from tests.baseline_fixtures import seed_policy_master_term_and_baseline
 from core.application.portfolio import PortfolioService
 from core.application.telemetry_queries import TelemetryQueryService
 from core.audit import AuditActor
@@ -38,6 +39,7 @@ from core.database import (
     Driver,
     Coverage,
     Policy,
+    PolicyRevision,
     Vehicle,
     get_session,
     init_db,
@@ -45,6 +47,8 @@ from core.database import (
 from core.platform.runtime import AppRuntime
 from core.platform.streamlit_adapter import runtime_settings_from_streamlit
 from tests.policy_app import PolicyService
+
+
 from core.history_model import PolicyHistory
 
 
@@ -257,22 +261,21 @@ def test_reviewed_coi_summary_saves_as_single_policy_update(mock_db_session):
 
 
 def test_policy_review_bulk_save_counts_new_updated_skipped_and_review(mock_db_session):
-    mock_db_session.add_all(
-        [
-            Policy(
-                policy_number="BULK-UPD",
-                carrier_name="Carrier A",
-                insured_name="Existing Update LLC",
-                premium="$100",
-            ),
-            Policy(
-                policy_number="BULK-CONFLICT",
-                carrier_name="Carrier A",
-                insured_name="Conflict LLC",
-            ),
-        ]
+    upd = Policy(
+        policy_number="BULK-UPD",
+        carrier_name="Carrier A",
+        insured_name="Existing Update LLC",
+        premium="$100",
     )
+    conflict = Policy(
+        policy_number="BULK-CONFLICT",
+        carrier_name="Carrier A",
+        insured_name="Conflict LLC",
+    )
+    mock_db_session.add_all([upd, conflict])
     mock_db_session.commit()
+    seed_policy_master_term_and_baseline(mock_db_session, upd)
+    seed_policy_master_term_and_baseline(mock_db_session, conflict)
 
     result = PolicyReviewService(mock_db_session).save_extracted_batch(
         [
@@ -475,6 +478,7 @@ def test_coi_workflow_records_generated_interest_idempotently(mock_db_session):
     )
     mock_db_session.add(policy)
     mock_db_session.commit()
+    seed_policy_master_term_and_baseline(mock_db_session, policy)
     actor = AuditActor(user_id=None, email="agent@example.com", role="user")
     service = COIWorkflowService(session=mock_db_session, actor=actor)
     request = COIGeneratedInterest(
@@ -508,10 +512,10 @@ def test_coi_workflow_records_generated_interest_idempotently(mock_db_session):
     assert [(row.name, row.address, row.interest_type) for row in policy.additional_interests] == [
         ("Delta Express INC", "100 Main St\nDallas, TX 75001", "Certificate Holder")
     ]
-    assert mock_db_session.query(PolicyHistory).count() == 1
-    history = mock_db_session.query(PolicyHistory).one()
-    assert history.source == "COI_Generation"
-    assert history.event_type == "COI_INTEREST_ADDED"
+    # M15: COI-generated interest changes now create a PolicyRevision, not PolicyHistory.
+    # The fixture supplies the deployment-time M5 baseline explicitly.
+    assert mock_db_session.query(PolicyHistory).count() == 0
+    assert mock_db_session.query(PolicyRevision).count() == 2
     events = mock_db_session.query(AuditEvent).filter_by(
         action="coi.additional_interest_recorded"
     ).all()
@@ -531,6 +535,7 @@ def test_coi_workflow_preserves_manual_interests_and_distinguishes_type(mock_db_
     )
     mock_db_session.add(policy)
     mock_db_session.commit()
+    seed_policy_master_term_and_baseline(mock_db_session, policy)
     service = COIWorkflowService(
         session=mock_db_session,
         actor=AuditActor(user_id=None, email="agent@example.com"),
@@ -558,6 +563,7 @@ def test_coi_workflow_rejects_invalid_interest_mutations(mock_db_session):
     policy = Policy(policy_number="COI-INTEREST-3", insured_name="Acme")
     mock_db_session.add(policy)
     mock_db_session.commit()
+    seed_policy_master_term_and_baseline(mock_db_session, policy)
     valid = COIGeneratedInterest(policy_id=policy.id, holder_name="Holder")
 
     with pytest.raises(ValueError, match="database session"):

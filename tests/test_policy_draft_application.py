@@ -118,11 +118,14 @@ class ManualProjectionPort:
     """Test projection port that persists through the operational policy service.
 
     This is deliberately not extraction-specific: it only feeds the canonical
-    projection plus a minimal manual classification sidecar.
+    projection plus a minimal manual classification sidecar. The port must not
+    create a PolicyRevision; the source-neutral application service owns the
+    canonical revision.
     """
 
-    def __init__(self, session):
+    def __init__(self, session, policy_term: PolicyTerm | None = None):
         self.session = session
+        self.policy_term = policy_term
         self.persistence = PolicyPersistenceService(session)
         self.review_identity = ReviewIdentityDecision(deny_customer_match=True)
 
@@ -147,29 +150,27 @@ class ManualProjectionPort:
             .filter_by(policy_number=payload["policy"]["policy_number"])
             .first()
         )
-        if existing is not None:
-            payload["_duplicate_action"] = "update_existing"
-        else:
-            payload["_duplicate_action"] = "create_new"
+        term = self.policy_term
+        if term is None and existing is not None:
+            term = self.session.get(PolicyTerm, existing.policy_term_id)
+        if term is None:
+            return CanonicalProjectionResult(
+                success=False,
+                message="ManualProjectionPort requires a policy term",
+            )
 
-        success, message = self.persistence.save_policy_from_extraction(
+        sidecar = self.persistence._apply_canonical_projection_to_sidecar(
+            canonical_projection,
             payload,
-            commit=False,
+        )
+        return self.persistence._persist_canonical_projection(
+            canonical_projection,
+            sidecar,
+            policy_term=term,
+            existing_policy=existing,
             review_identity=self.review_identity,
-        )
-        if not success:
-            return CanonicalProjectionResult(success=False, message=message or "")
-
-        policy = (
-            self.session.query(Policy)
-            .filter_by(policy_number=payload["policy"]["policy_number"])
-            .one()
-        )
-        return CanonicalProjectionResult(
-            success=True,
-            message=message or "",
-            policy=policy,
-            document=None,
+            source="manual_edit",
+            record_transaction=False,
         )
 
 
@@ -247,7 +248,7 @@ def test_apply_creates_first_revision_for_all_source_kinds(
     draft = draft_from_normalized_payload(_payload(source))
     term = _setup_target(mock_db_session, draft)
 
-    port = ManualProjectionPort(mock_db_session)
+    port = ManualProjectionPort(mock_db_session, term)
     result = PolicyDraftApplicationService(
         mock_db_session, actor=AuditActor(user_id=1, email="test@example.com")
     ).apply(
@@ -280,7 +281,7 @@ def test_apply_forwards_effective_at_and_occurred_at(mock_db_session):
     term = _setup_target(mock_db_session, draft)
 
     effective_at = datetime(2026, 4, 15, 0, 0, 0)
-    port = ManualProjectionPort(mock_db_session)
+    port = ManualProjectionPort(mock_db_session, term)
     result = PolicyDraftApplicationService(
         mock_db_session, actor=AuditActor(user_id=1, email="test@example.com")
     ).apply(
@@ -303,7 +304,7 @@ def test_apply_rejects_actor_mismatch(mock_db_session):
     draft = draft_from_normalized_payload(_payload(source))
     term = _setup_target(mock_db_session, draft)
 
-    port = ManualProjectionPort(mock_db_session)
+    port = ManualProjectionPort(mock_db_session, term)
     svc = PolicyDraftApplicationService(
         mock_db_session, actor=AuditActor(user_id=1, email="test@example.com")
     )
@@ -401,7 +402,7 @@ def test_apply_callback_receives_canonical_projection(mock_db_session):
 
     expected = snapshot_to_policy_projection(snapshot_from_draft(draft))
 
-    wrapped = ManualProjectionPort(mock_db_session)
+    wrapped = ManualProjectionPort(mock_db_session, term)
     recording = RecordingProjectionPort(mock_db_session, wrapped)
     result = PolicyDraftApplicationService(
         mock_db_session, actor=AuditActor(user_id=1, email="test@example.com")
@@ -423,7 +424,7 @@ def test_apply_update_creates_second_revision(mock_db_session):
     draft = draft_from_normalized_payload(_payload(source))
     term = _setup_target(mock_db_session, draft)
 
-    port = ManualProjectionPort(mock_db_session)
+    port = ManualProjectionPort(mock_db_session, term)
     svc = PolicyDraftApplicationService(
         mock_db_session, actor=AuditActor(user_id=1, email="test@example.com")
     )
@@ -470,7 +471,7 @@ def test_apply_product_extensions_are_canonical(mock_db_session):
     )
     term = _setup_target(mock_db_session, draft)
 
-    port = ManualProjectionPort(mock_db_session)
+    port = ManualProjectionPort(mock_db_session, term)
     result = PolicyDraftApplicationService(
         mock_db_session, actor=AuditActor(user_id=1, email="test@example.com")
     ).apply(

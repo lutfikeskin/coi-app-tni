@@ -10,6 +10,7 @@ from typing import Iterable
 from sqlalchemy.orm import Session
 
 from core.audit import AuditActor, AuditService
+from core.application.policy_persistence import PolicyPersistenceService
 from core.database import ExternalPremiumSnapshot, Policy
 from core.duplicate_detection import normalize_policy_number
 from core.external_premium import INTEGRATION_BITRIX_PREMIUM, premium_values_differ
@@ -295,8 +296,11 @@ class BitrixPremiumImportService:
                 messages.append(f"Policy id {match.policy_id} no longer exists.")
                 continue
 
-            metadata_changed = apply_bitrix_metadata(policy, match, synced_at=synced_at)
-            cache_changed = apply_bitrix_external_premium_cache(policy, match)
+            # Check and apply canonical premium content before touching
+            # Bitrix-only metadata/cache fields. A legacy policy with no M5
+            # baseline must fail closed without any mutation.
+            metadata_changed = False
+            cache_changed = False
             apply_premium = should_apply_bitrix_premium(policy)
             premium_payload: dict = {}
             premium_applied = False
@@ -315,13 +319,35 @@ class BitrixPremiumImportService:
             is_changed = False
             changes: list[dict] = []
             if premium_payload:
-                is_changed, changes, _ = history.compare_and_record(
-                    policy,
-                    {"policy": premium_payload},
-                    source="Bitrix_Premium_Import",
-                    event_type="BITRIX_PREMIUM_IMPORT",
+                is_changed, changes, _ = history.preview_changes(
+                    policy, {"policy": premium_payload}
                 )
-                premium_applied = is_changed
+
+            if is_changed and apply_premium and match.bitrix.has_premium:
+                try:
+                    result = PolicyPersistenceService(
+                        self.session, actor=self.actor
+                    ).apply_bitrix_premium_update(
+                        policy, match, premium_payload, synced_at
+                    )
+                except Exception as exc:
+                    failed += 1
+                    messages.append(
+                        f"Policy id {policy.id} premium update failed: {type(exc).__name__}"
+                    )
+                    continue
+                if not result.success:
+                    failed += 1
+                    messages.append(f"Policy id {policy.id} premium update failed: {result.message}")
+                    continue
+                premium_applied = not result.no_change
+                if not result.no_change:
+                    is_changed = True
+                else:
+                    is_changed = False
+
+            metadata_changed = apply_bitrix_metadata(policy, match, synced_at=synced_at)
+            cache_changed = apply_bitrix_external_premium_cache(policy, match)
 
             if match.bitrix.has_premium:
                 pending_snapshots.append((policy, match, premium_applied))

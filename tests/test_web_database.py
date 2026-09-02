@@ -25,6 +25,7 @@ from core.database import (
     PartyAlias,
     Policy,
     PolicyTransaction,
+    PolicyRevision,
     Vehicle,
     init_db,
 )
@@ -33,6 +34,7 @@ from core.platform.unit_of_work import UnitOfWork
 from web.app import create_app
 from web.security.rate_limit import MemoryRateLimiter
 from web.settings import WebSettings
+from tests.baseline_fixtures import seed_policy_master_term_and_baseline
 
 
 def _settings() -> WebSettings:
@@ -43,13 +45,14 @@ def _settings() -> WebSettings:
     )
 
 
-def _seed(engine, *, count: int = 30):
+def _seed(engine, *, count: int = 30, baseline: bool = False):
     with UnitOfWork(engine) as uow:
         user = AppUser(email="operator@example.com", role="user", status="approved")
         uow.session.add(user)
         uow.session.flush()
         web_session = WebSessionService(uow.session).create(int(user.id))
         today = date.today()
+        policies = []
         for index in range(count):
             policy = Policy(
                 policy_number=f"TNI-{index + 1:04d}",
@@ -68,6 +71,11 @@ def _seed(engine, *, count: int = 30):
                 policy.drivers.append(Driver(full_name="Taylor Morgan", is_excluded=False))
                 policy.coverages.append(Coverage(type="Auto Liability", coverage_code="AUTO_LIAB", combined_single_limit=1_000_000, deductible=1_000))
             uow.session.add(policy)
+            policies.append(policy)
+        if baseline:
+            uow.session.flush()
+            for policy in policies:
+                seed_policy_master_term_and_baseline(uow.session, policy)
         uow.commit()
         return web_session
 
@@ -1547,7 +1555,7 @@ def test_policy_scalar_update_is_atomic_versioned_and_audited(monkeypatch, tmp_p
     db_path = tmp_path / "web-policy-update.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     engine = init_db(str(db_path))
-    session = _seed(engine, count=3)
+    session = _seed(engine, count=3, baseline=True)
     with UnitOfWork(engine) as uow:
         policy_id = int(uow.session.query(Policy).filter_by(policy_number="TNI-0002").one().id)
 
@@ -1578,18 +1586,19 @@ def test_policy_scalar_update_is_atomic_versioned_and_audited(monkeypatch, tmp_p
 
     assert response.status_code == 200
     assert "Updated Fleet LLC" in response.text
-    assert "Updated (" in response.text
+    assert "Updated." in response.text
     with UnitOfWork(engine) as uow:
         policy = uow.session.get(Policy, policy_id)
         assert policy.insured_name == "Updated Fleet LLC"
         assert policy.insured_state_code == "TX"
         assert policy.version == 2
-        assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 1
+        assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 0
+        assert uow.session.query(PolicyRevision).filter_by(policy_term_id=policy.policy_term_id).count() == 2
         assert (
             uow.session.query(PolicyTransaction)
             .filter_by(policy_term_id=policy.policy_term_id)
             .count()
-            == 1
+            == 0
         )
         audit = uow.session.query(AuditEvent).filter_by(action="policy.manual_updated").one()
         assert "insured_name" in audit.metadata_json["changed_fields"]
@@ -1601,7 +1610,7 @@ def test_policy_update_preserves_draft_on_validation_and_stale_conflict(monkeypa
     db_path = tmp_path / "web-policy-conflict.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     engine = init_db(str(db_path))
-    session = _seed(engine, count=2)
+    session = _seed(engine, count=2, baseline=True)
     with UnitOfWork(engine) as uow:
         policy_id = int(uow.session.query(Policy).filter_by(policy_number="TNI-0002").one().id)
 
@@ -1637,7 +1646,8 @@ def test_policy_update_preserves_draft_on_validation_and_stale_conflict(monkeypa
         policy = uow.session.get(Policy, policy_id)
         assert policy.insured_name == "First Writer LLC"
         assert policy.version == 2
-        assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 1
+        assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 0
+        assert uow.session.query(PolicyRevision).filter_by(policy_term_id=policy.policy_term_id).count() == 2
 
 
 def test_vehicle_collection_editor_replaces_vehicles_without_clearing_other_collections(monkeypatch, tmp_path):
@@ -1649,6 +1659,8 @@ def test_vehicle_collection_editor_replaces_vehicles_without_clearing_other_coll
         policy = uow.session.query(Policy).filter_by(policy_number="TNI-0002").one()
         policy_id = int(policy.id)
         policy.coverages[0].vehicle = policy.vehicles[0]
+        uow.session.flush()
+        seed_policy_master_term_and_baseline(uow.session, policy)
         uow.commit()
 
     form = {
@@ -1696,8 +1708,8 @@ def test_vehicle_collection_editor_replaces_vehicles_without_clearing_other_coll
         assert {vehicle.vin for vehicle in policy.vehicles} == {"4V4NC9EH0RN000001", "INVALID-VIN"}
         assert policy.coverages[0].vehicle is not None
         assert policy.coverages[0].vehicle.vin == "4V4NC9EH0RN000001"
-        history = uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).one()
-        assert history.changes[0]["field"] == "vehicles"
+        assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 0
+        assert uow.session.query(PolicyRevision).filter_by(policy_term_id=policy.policy_term_id).count() == 2
         audit = uow.session.query(AuditEvent).filter_by(action="policy.manual_updated").one()
         assert audit.metadata_json["changed_fields"] == ["vehicles"]
 
@@ -1706,7 +1718,7 @@ def test_vehicle_editor_preserves_invalid_and_stale_drafts(monkeypatch, tmp_path
     db_path = tmp_path / "web-vehicle-conflict.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     engine = init_db(str(db_path))
-    session = _seed(engine, count=2)
+    session = _seed(engine, count=2, baseline=True)
     with UnitOfWork(engine) as uow:
         policy_id = int(uow.session.query(Policy).filter_by(policy_number="TNI-0002").one().id)
 
@@ -1755,14 +1767,15 @@ def test_vehicle_editor_preserves_invalid_and_stale_drafts(monkeypatch, tmp_path
         policy = uow.session.get(Policy, policy_id)
         assert [vehicle.make for vehicle in policy.vehicles] == ["WINNER TRUCK"]
         assert policy.version == 2
-        assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 1
+        assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 0
+        assert uow.session.query(PolicyRevision).filter_by(policy_term_id=policy.policy_term_id).count() == 2
 
 
 def test_driver_collection_editor_updates_drivers_without_clearing_other_collections(monkeypatch, tmp_path):
     db_path = tmp_path / "web-driver-edit.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     engine = init_db(str(db_path))
-    session = _seed(engine, count=3)
+    session = _seed(engine, count=3, baseline=True)
     with UnitOfWork(engine) as uow:
         policy_id = int(uow.session.query(Policy).filter_by(policy_number="TNI-0002").one().id)
 
@@ -1799,17 +1812,18 @@ def test_driver_collection_editor_updates_drivers_without_clearing_other_collect
         assert len(policy.drivers) == 2
         assert len(policy.vehicles) == 1
         assert len(policy.coverages) == 1
-        assert policy.drivers[1].is_excluded is True
-        assert policy.drivers[1].license_number == "TX-200"
-        history = uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).one()
-        assert history.changes[0]["field"] == "drivers"
+        excluded = next(driver for driver in policy.drivers if driver.full_name == "Excluded Driver")
+        assert excluded.is_excluded is True
+        assert excluded.license_number == "TX-200"
+        assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 0
+        assert uow.session.query(PolicyRevision).filter_by(policy_term_id=policy.policy_term_id).count() == 2
 
 
 def test_driver_editor_preserves_validation_and_stale_drafts(monkeypatch, tmp_path):
     db_path = tmp_path / "web-driver-conflict.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     engine = init_db(str(db_path))
-    session = _seed(engine, count=2)
+    session = _seed(engine, count=2, baseline=True)
     with UnitOfWork(engine) as uow:
         policy_id = int(uow.session.query(Policy).filter_by(policy_number="TNI-0002").one().id)
 
@@ -1848,7 +1862,8 @@ def test_driver_editor_preserves_validation_and_stale_drafts(monkeypatch, tmp_pa
         policy = uow.session.get(Policy, policy_id)
         assert [driver.full_name for driver in policy.drivers] == ["Winner Driver"]
         assert policy.version == 2
-        assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 1
+        assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 0
+        assert uow.session.query(PolicyRevision).filter_by(policy_term_id=policy.policy_term_id).count() == 2
 
 
 def test_coverage_collection_editor_persists_canonical_rows_and_vehicle_links(monkeypatch, tmp_path):
@@ -1862,6 +1877,8 @@ def test_coverage_collection_editor_persists_canonical_rows_and_vehicle_links(mo
         policy.coverages[0].coverage_code = "AUTO_LIAB_CSL"
         policy.coverages[0].family = "auto_liability"
         policy.coverages[0].type = "Auto Liability - Combined Single Limit - Automobile Liability"
+        uow.session.flush()
+        seed_policy_master_term_and_baseline(uow.session, policy)
         uow.commit()
 
     vin = "4V4NC9EH0RN000001"
@@ -1903,8 +1920,8 @@ def test_coverage_collection_editor_persists_canonical_rows_and_vehicle_links(mo
         assert liability.vehicle is None
         assert comp.deductible == 1000
         assert comp.vehicle is not None and comp.vehicle.vin == vin
-        history = uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).one()
-        assert history.changes[0]["field"] == "coverages"
+        assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 0
+        assert uow.session.query(PolicyRevision).filter_by(policy_term_id=policy.policy_term_id).count() == 2
         audit = uow.session.query(AuditEvent).filter_by(action="policy.manual_updated").one()
         assert "coverages" in audit.metadata_json["changed_fields"]
 
@@ -1920,6 +1937,8 @@ def test_coverage_editor_rejects_invalid_limits_and_preserves_stale_draft(monkey
         policy.coverages[0].coverage_code = "AUTO_LIAB_CSL"
         policy.coverages[0].family = "auto_liability"
         policy.coverages[0].type = "Auto Liability - Combined Single Limit - Automobile Liability"
+        uow.session.flush()
+        seed_policy_master_term_and_baseline(uow.session, policy)
         uow.commit()
 
     invalid = {
@@ -1960,7 +1979,8 @@ def test_coverage_editor_rejects_invalid_limits_and_preserves_stale_draft(monkey
         policy = uow.session.get(Policy, policy_id)
         assert [coverage.coverage_code for coverage in policy.coverages] == ["GL_OCCURRENCE"]
         assert policy.version == 2
-        assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 1
+        assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 0
+        assert uow.session.query(PolicyRevision).filter_by(policy_term_id=policy.policy_term_id).count() == 2
 
 
 def test_interest_collection_editor_updates_interests_without_clearing_other_data(monkeypatch, tmp_path):
@@ -1974,6 +1994,8 @@ def test_interest_collection_editor_updates_interests_without_clearing_other_dat
         policy.additional_interests.append(
             AdditionalInterest(name="Old Bank", address="1 Old St", interest_type="Loss Payee")
         )
+        uow.session.flush()
+        seed_policy_master_term_and_baseline(uow.session, policy)
         uow.commit()
 
     form = {
@@ -2007,8 +2029,8 @@ def test_interest_collection_editor_updates_interests_without_clearing_other_dat
         assert len(policy.additional_interests) == 2
         assert len(policy.vehicles) == len(policy.drivers) == len(policy.coverages) == 1
         assert {row.interest_type for row in policy.additional_interests} == {"Loss Payee", "Certificate Holder"}
-        history = uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).one()
-        assert history.changes[0]["field"] == "additional_interests"
+        assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 0
+        assert uow.session.query(PolicyRevision).filter_by(policy_term_id=policy.policy_term_id).count() == 2
         audit = uow.session.query(AuditEvent).filter_by(action="policy.manual_updated").one()
         assert "additional_interests" in audit.metadata_json["changed_fields"]
 
@@ -2017,7 +2039,7 @@ def test_interest_editor_preserves_invalid_and_stale_drafts(monkeypatch, tmp_pat
     db_path = tmp_path / "web-interest-conflict.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     engine = init_db(str(db_path))
-    session = _seed(engine, count=2)
+    session = _seed(engine, count=2, baseline=True)
     with UnitOfWork(engine) as uow:
         policy_id = int(uow.session.query(Policy).filter_by(policy_number="TNI-0002").one().id)
 
@@ -2058,7 +2080,8 @@ def test_interest_editor_preserves_invalid_and_stale_drafts(monkeypatch, tmp_pat
         policy = uow.session.get(Policy, policy_id)
         assert [row.name for row in policy.additional_interests] == ["Winner Interest"]
         assert policy.version == 2
-        assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 1
+        assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 0
+        assert uow.session.query(PolicyRevision).filter_by(policy_term_id=policy.policy_term_id).count() == 2
 
 
 def test_policy_deletion_requires_exact_confirmation_and_reports_impact(monkeypatch, tmp_path):

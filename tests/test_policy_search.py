@@ -9,6 +9,7 @@ from core.application.policy_query import PolicyQueryService
 from core.constants import POLICY_SEARCH_PAGE_LIMIT
 from core.database import AdditionalInterest, Customer, Policy, Vehicle
 from tests.policy_app import PolicyService
+from tests.baseline_fixtures import seed_policy_master_term_and_baseline
 
 
 def test_search_policies_empty_term_returns_recent(mock_db_session):
@@ -341,6 +342,8 @@ def test_manual_collection_update_advances_policy_recency(mock_db_session):
     )
     mock_db_session.add(policy)
     mock_db_session.commit()
+    seed_policy_master_term_and_baseline(mock_db_session, policy)
+    mock_db_session.commit()
 
     success, _ = PolicyService(mock_db_session).update_policy(
         policy,
@@ -490,6 +493,8 @@ def test_update_policy_resolves_naic_when_carrier_or_naic_changes(mock_db_sessio
     )
     mock_db_session.add(policy)
     mock_db_session.commit()
+    seed_policy_master_term_and_baseline(mock_db_session, policy)
+    mock_db_session.commit()
 
     success, _ = PolicyService(mock_db_session).update_policy(
         policy,
@@ -515,6 +520,8 @@ def test_update_policy_re_resolves_naic_when_insurer_changes_without_naic_payloa
     )
     mock_db_session.add(policy)
     mock_db_session.commit()
+    seed_policy_master_term_and_baseline(mock_db_session, policy)
+    mock_db_session.commit()
 
     success, _ = PolicyService(mock_db_session).update_policy(
         policy,
@@ -539,6 +546,8 @@ def test_update_policy_preserves_naic_when_no_insurer_or_naic_fields_change(
     )
     mock_db_session.add(policy)
     mock_db_session.commit()
+    seed_policy_master_term_and_baseline(mock_db_session, policy)
+    mock_db_session.commit()
 
     success, _ = PolicyService(mock_db_session).update_policy(
         policy,
@@ -557,6 +566,8 @@ def test_update_policy_keeps_explicit_valid_naic_over_registry(mock_db_session):
         naic_number="12345",
     )
     mock_db_session.add(policy)
+    mock_db_session.commit()
+    seed_policy_master_term_and_baseline(mock_db_session, policy)
     mock_db_session.commit()
 
     success, _ = PolicyService(mock_db_session).update_policy(
@@ -580,6 +591,8 @@ def test_save_policy_from_extraction_update_resolves_invalid_naic(mock_db_sessio
         naic_number=None,
     )
     mock_db_session.add(existing)
+    mock_db_session.commit()
+    seed_policy_master_term_and_baseline(mock_db_session, existing)
     mock_db_session.commit()
 
     success, _ = PolicyService(mock_db_session).save_policy_from_extraction(

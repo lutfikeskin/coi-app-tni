@@ -11,6 +11,8 @@ from sqlalchemy.orm import Session
 
 from core.audit import AuditActor
 from core.application.canonical_policy_writer import (
+    CHANGE_KIND_ISSUANCE,
+    CHANGE_KIND_RE_EXTRACTION,
     CanonicalProjectionResult,
     UnsuccessfulProjectionError,
 )
@@ -18,6 +20,7 @@ from core.application.policy_drafts import (
     ApplyPolicyDraftCommand,
     ApplyPolicyDraftTarget,
     PolicyDraftApplicationService,
+    write_savepoint,
 )
 from core.application.errors import ConflictError
 from core.application.dto.extraction_review import ReviewCollectionOverrides, ReviewDispositionResult
@@ -29,6 +32,7 @@ from core.application.policy_normalization import ACCOUNT_TYPE_BY_POLICY, EXISTI
 from core.application.policy_persistence import PolicyPersistenceService
 from core.application.policy_query import PolicyQueryService
 from core.application.extraction_runs import ExtractionRunService
+from core.customer_resolver import CustomerResolver
 from core.canonical_policy import SOURCE_KIND_DOCUMENT, draft_from_normalized_payload
 from core.database import Document, PolicyTerm
 from core.logger import logger
@@ -327,19 +331,22 @@ class PolicyReviewService:
         commit: bool,
     ) -> PolicyReviewSaveResult:
         try:
-            if has_existing_policy:
-                result = self._write_reviewed_update(
-                    payload,
-                    preview=preview,
-                    review_identity=review_identity,
-                )
-            else:
-                result = self._write_reviewed_create(
-                    payload,
-                    review_identity=review_identity,
-                )
-            if not result.success:
-                raise UnsuccessfulProjectionError(result.message or "")
+            # This savepoint also covers reviewed-create term/master setup,
+            # which occurs before the source-neutral application service.
+            with write_savepoint(self.session):
+                if has_existing_policy:
+                    result = self._write_reviewed_update(
+                        payload,
+                        preview=preview,
+                        review_identity=review_identity,
+                    )
+                else:
+                    result = self._write_reviewed_create(
+                        payload,
+                        review_identity=review_identity,
+                    )
+                if not result.success:
+                    raise UnsuccessfulProjectionError(result.message or "")
             if commit:
                 self.session.commit()
             return PolicyReviewSaveResult(
@@ -347,7 +354,9 @@ class PolicyReviewService:
                 message=result.message or "",
                 duplicate_action=action,
                 updated_existing=bool(
-                    has_existing_policy and action == "update_existing"
+                    has_existing_policy
+                    and action == "update_existing"
+                    and not result.no_change
                 ),
             )
         except UnsuccessfulProjectionError as exc:
@@ -392,13 +401,16 @@ class PolicyReviewService:
             return self._persist_canonical_projection(
                 canonical_projection,
                 sidecar,
+                policy_term=term,
                 review_identity=review_identity,
+                record_transaction=False,
             )
 
         return PolicyDraftApplicationService(self.session, actor=self.actor).apply(
             ApplyPolicyDraftCommand(
                 draft=draft,
                 target=ApplyPolicyDraftTarget(policy_term_id=int(term.id)),
+                change_kind=CHANGE_KIND_ISSUANCE,
             ),
             projection_callback,
         )
@@ -430,7 +442,49 @@ class PolicyReviewService:
             return self._persist_canonical_projection(
                 canonical_projection,
                 sidecar,
+                policy_term=term,
+                existing_policy=existing,
                 review_identity=review_identity,
+                record_transaction=False,
+            )
+
+        def no_op_callback() -> CanonicalProjectionResult:
+            resolver = CustomerResolver(self.session)
+            ok, error_message = self.persistence._link_customer_from_extraction(
+                existing,
+                payload,
+                resolver=resolver,
+                review_identity=review_identity,
+            )
+            if not ok:
+                return CanonicalProjectionResult(
+                    success=False,
+                    message=error_message or "",
+                )
+            self.persistence._sync_identity_bridge(existing, payload)
+            run_id = payload.get("_extraction_run_id")
+            if isinstance(run_id, int) and not isinstance(run_id, bool) and run_id > 0:
+                source_hash = payload.get("_source_document_sha256")
+                document = None
+                if source_hash:
+                    document = (
+                        self.session.query(Document)
+                        .filter_by(policy_id=existing.id, sha256=str(source_hash))
+                        .order_by(Document.id.desc())
+                        .first()
+                    )
+                ExtractionRunService(self.session, actor=self.actor).record_noop_match(
+                    run_id,
+                    policy_id=int(existing.id),
+                    document_id=(int(document.id) if document is not None else None),
+                    commit=False,
+                )
+            self.session.flush()
+            return CanonicalProjectionResult(
+                success=True,
+                message="No changes detected.",
+                policy=existing,
+                no_change=True,
             )
 
         return PolicyDraftApplicationService(self.session, actor=self.actor).apply(
@@ -440,8 +494,10 @@ class PolicyReviewService:
                     policy_term_id=int(term.id),
                     existing_policy_id=int(existing.id),
                 ),
+                change_kind=CHANGE_KIND_RE_EXTRACTION,
             ),
             projection_callback,
+            no_op_callback=no_op_callback,
         )
 
     # Operational top-level keys that may travel with a reviewed extraction but
@@ -528,22 +584,19 @@ class PolicyReviewService:
         canonical_projection: Mapping[str, Any],
         sidecar: Mapping[str, Any],
         *,
-        review_identity: ReviewIdentityDecision | None,
+        policy_term: PolicyTerm,
+        existing_policy: Policy | None = None,
+        review_identity: ReviewIdentityDecision | None = None,
+        record_transaction: bool = False,
     ) -> CanonicalProjectionResult:
-        payload = self._apply_canonical_projection_to_sidecar(
-            canonical_projection, sidecar
-        )
-        success, message, policy, document = self.persistence._persist_reviewed_extraction(
-            payload,
+        return self.persistence._persist_canonical_projection(
+            canonical_projection,
+            self._apply_canonical_projection_to_sidecar(canonical_projection, sidecar),
+            policy_term=policy_term,
+            existing_policy=existing_policy,
             review_identity=review_identity,
-        )
-        if not success:
-            return CanonicalProjectionResult(success=False, message=message or "")
-        return CanonicalProjectionResult(
-            success=True,
-            message=message or "",
-            policy=policy,
-            document=document,
+            source="extraction",
+            record_transaction=record_transaction,
         )
 
     def _apply_canonical_projection_to_sidecar(
@@ -601,7 +654,7 @@ class PolicyReviewService:
         *,
         tenant_id: int,
     ):
-        normalized = normalize_policy_data(copy.deepcopy(payload))
+        normalized = normalize_policy_data(copy.deepcopy(payload), skip_nhtsa=True)
         run_id = payload.get("_extraction_run_id")
         if not isinstance(run_id, int) or isinstance(run_id, bool) or run_id < 1:
             run_id = None

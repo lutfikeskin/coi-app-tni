@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import calendar
+import json
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
+from typing import Any
 from datetime import date, timedelta
 
 from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session, selectinload
 
+from core.application.errors import ApplicationValidationError, ConflictError
 from core.application.dto.common import PageResult
 from core.application.dto.customers import (
     CustomerDetail,
@@ -35,6 +38,13 @@ from core.application.dto.policies import (
 )
 from core.application.policy_factory import normalize_policy_data
 from core.collection_compare import policy_collection_payload
+from core.canonical_policy import (
+    SNAPSHOT_VERSION,
+    CanonicalPolicyError,
+    canonical_snapshot_bytes,
+    canonical_snapshot_hash,
+    snapshot_from_dict,
+)
 from core.application.policy_lifecycle import resolve_policy_status
 from core.application.policy_service_support import (
     RELATIONSHIP_CANDIDATE_LIMIT,
@@ -53,6 +63,10 @@ from core.database import (
     CustomerEntity,
     Document,
     Driver,
+    PolicyMaster,
+    PolicyRevision,
+    PolicyRevisionChange,
+    PolicyTerm,
     ExternalPremiumSnapshot,
     ExtractionRun,
     Party,
@@ -571,7 +585,7 @@ class PolicyQueryService:
             drivers=self.session.query(Driver).filter_by(policy_id=policy_id).count(),
             coverages=self.session.query(Coverage).filter_by(policy_id=policy_id).count(),
             additional_interests=self.session.query(AdditionalInterest).filter_by(policy_id=policy_id).count(),
-            history_entries=self.session.query(PolicyHistory).filter_by(policy_id=policy_id).count(),
+            history_entries=self._history_entry_count(policy_id),
             endorsements=self.session.query(PolicyEndorsement).filter_by(parent_policy_id=policy_id).count(),
             relationships=relationships,
             premium_snapshots=self.session.query(ExternalPremiumSnapshot).filter_by(policy_id=policy_id).count(),
@@ -593,8 +607,109 @@ class PolicyQueryService:
             raise ValueError("page must be at least 1")
         if page_size < 1 or page_size > 100:
             raise ValueError("page_size must be between 1 and 100")
-        if self.session.get(Policy, policy_id) is None:
+
+        policy, term, master = self._resolve_policy_term_for_history(policy_id)
+        if policy is None:
             return None
+
+        # A term with at least one validated revision is revision-authoritative.
+        if term is not None and self._term_has_revisions(
+            int(term.tenant_id), int(term.id)
+        ):
+            return self._list_revision_history(term, page=page, page_size=page_size)
+
+        # Legacy fallback for policies/terms that have never entered revision authority.
+        return self._list_legacy_policy_history(policy_id, page=page, page_size=page_size)
+
+    def _resolve_policy_term_for_history(
+        self,
+        policy_id: int,
+    ) -> tuple[Policy | None, PolicyTerm | None, PolicyMaster | None]:
+        """Resolve and validate the tenant boundary for policy history.
+
+        ``Policy`` has no tenant column. A revision-backed read is authorized
+        only after the complete ``Policy -> PolicyTerm -> PolicyMaster`` chain
+        agrees on ownership. A policy with no term remains eligible for the
+        legacy compatibility reader; a broken term chain fails closed rather
+        than accidentally falling back to legacy rows.
+        """
+
+        policy = self.session.get(Policy, policy_id)
+        if policy is None:
+            return None, None, None
+        if policy.policy_term_id is None:
+            return policy, None, None
+
+        term = (
+            self.session.query(PolicyTerm)
+            .filter(PolicyTerm.id == policy.policy_term_id)
+            .one_or_none()
+        )
+        if term is None:
+            raise ConflictError("policy history target policy term is missing")
+        if not isinstance(term.tenant_id, int) or term.tenant_id <= 0:
+            raise ConflictError("policy history target has an invalid term tenant")
+        if term.policy_master_id is None:
+            raise ConflictError("policy history target policy master is missing")
+
+        master = (
+            self.session.query(PolicyMaster)
+            .filter(PolicyMaster.id == term.policy_master_id)
+            .one_or_none()
+        )
+        if master is None:
+            raise ConflictError("policy history target policy master is missing")
+        if not isinstance(master.tenant_id, int) or master.tenant_id <= 0:
+            raise ConflictError("policy history target has an invalid master tenant")
+        if int(term.tenant_id) != int(master.tenant_id):
+            raise ApplicationValidationError(
+                "policy term tenant does not match the policy master tenant"
+            )
+        if policy.policy_master_id is None or int(policy.policy_master_id) != int(
+            master.id
+        ):
+            raise ApplicationValidationError(
+                "policy is not linked to the resolved policy master"
+            )
+
+        return policy, term, master
+
+    def _history_entry_count(self, policy_id: int) -> int:
+        policy, term, _ = self._resolve_policy_term_for_history(policy_id)
+        if policy is None:
+            return 0
+        if term is not None and self._term_has_revisions(
+            int(term.tenant_id), int(term.id)
+        ):
+            return self.session.query(PolicyRevision).filter_by(
+                tenant_id=int(term.tenant_id),
+                policy_term_id=int(term.id),
+            ).count()
+        return self.session.query(PolicyHistory).filter_by(policy_id=policy_id).count()
+
+    def _term_has_revisions(self, tenant_id: int, policy_term_id: int) -> bool:
+        rows = (
+            self.session.query(PolicyRevision.tenant_id)
+            .filter(PolicyRevision.policy_term_id == policy_term_id)
+            .distinct()
+            .all()
+        )
+        for (row_tenant_id,) in rows:
+            if not isinstance(row_tenant_id, int) or row_tenant_id <= 0:
+                raise ConflictError("policy revision has an invalid tenant")
+            if int(row_tenant_id) != int(tenant_id):
+                raise ConflictError(
+                    "policy revision tenant does not match the validated policy term"
+                )
+        return bool(rows)
+
+    def _list_legacy_policy_history(
+        self,
+        policy_id: int,
+        *,
+        page: int,
+        page_size: int,
+    ) -> PageResult[PolicyHistoryEntry]:
         query = self.session.query(PolicyHistory).filter(PolicyHistory.policy_id == policy_id)
         total = query.count()
         rows = (
@@ -645,6 +760,412 @@ class PolicyQueryService:
             page=page,
             page_size=page_size,
             total_items=total,
+        )
+
+    def _list_revision_history(
+        self,
+        term: PolicyTerm,
+        *,
+        page: int,
+        page_size: int,
+    ) -> PageResult[PolicyHistoryEntry]:
+        tenant_id = int(term.tenant_id)
+        policy_term_id = int(term.id)
+
+        total = (
+            self.session.query(func.count(PolicyRevision.id))
+            .filter(
+                PolicyRevision.tenant_id == tenant_id,
+                PolicyRevision.policy_term_id == policy_term_id,
+            )
+            .scalar()
+        )
+
+        page_items = (
+            self.session.query(PolicyRevision)
+            .filter(
+                PolicyRevision.tenant_id == tenant_id,
+                PolicyRevision.policy_term_id == policy_term_id,
+            )
+            .order_by(PolicyRevision.revision_number.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+            .all()
+        )
+
+        # Load the exact predecessor for every page item, plus the predecessor of
+        # the oldest item on the page. This keeps the query bounded while still
+        # resolving old values across page boundaries.
+        predecessor_ids: set[int] = set()
+        for row in page_items:
+            if row.previous_revision_id is not None:
+                predecessor_ids.add(int(row.previous_revision_id))
+
+        predecessor_map: dict[int, PolicyRevision] = {}
+        if predecessor_ids:
+            predecessors = (
+                self.session.query(PolicyRevision)
+                .filter(
+                    PolicyRevision.tenant_id == tenant_id,
+                    PolicyRevision.policy_term_id == policy_term_id,
+                    PolicyRevision.id.in_(predecessor_ids),
+                )
+                .all()
+            )
+            for p in predecessors:
+                predecessor_map[int(p.id)] = p
+
+        # Load the change rows for this page in one bounded query. The
+        # uniqueness constraint is defense in depth; the reader still checks
+        # cardinality so a malformed database never silently overwrites a row
+        # in ``change_map``.
+        to_revision_ids = [int(r.id) for r in page_items]
+        change_rows = (
+            self.session.query(PolicyRevisionChange)
+            .filter(
+                PolicyRevisionChange.tenant_id == tenant_id,
+                PolicyRevisionChange.policy_term_id == policy_term_id,
+                PolicyRevisionChange.to_revision_id.in_(to_revision_ids),
+            )
+            .all()
+        )
+        change_map: dict[int, list[PolicyRevisionChange]] = {}
+        for change in change_rows:
+            change_map.setdefault(int(change.to_revision_id), []).append(change)
+
+        entries = []
+        for row in page_items:
+            revision_id = int(row.id)
+            matching_changes = change_map.get(revision_id, [])
+            if len(matching_changes) != 1:
+                detail = (
+                    "missing its change metadata"
+                    if not matching_changes
+                    else "has duplicate change metadata"
+                )
+                raise ConflictError(f"revision {row.revision_number} {detail}")
+            change = matching_changes[0]
+            if row.previous_revision_id is None:
+                if int(row.revision_number) != 1 or change.from_revision_id is not None:
+                    raise ConflictError(
+                        f"revision {row.revision_number} predecessor chain is inconsistent"
+                    )
+                previous = None
+            else:
+                if (
+                    change.from_revision_id is None
+                    or int(row.previous_revision_id) != int(change.from_revision_id)
+                ):
+                    raise ConflictError(
+                        f"revision {row.revision_number} predecessor chain is inconsistent"
+                    )
+                previous = predecessor_map.get(int(row.previous_revision_id))
+                if previous is None:
+                    raise ConflictError(
+                        f"revision {row.revision_number} predecessor is missing"
+                    )
+                if (
+                    int(previous.tenant_id) != tenant_id
+                    or int(previous.policy_term_id) != policy_term_id
+                    or int(previous.revision_number) != int(row.revision_number) - 1
+                ):
+                    raise ConflictError(
+                        f"revision {row.revision_number} predecessor chain is inconsistent"
+                    )
+
+            # Validate the snapshot before rendering any changed path. A
+            # malformed predecessor is as authoritative as the current row and
+            # must fail closed rather than produce null before-values.
+            self._snapshot_content(
+                row,
+                tenant_id=tenant_id,
+                policy_term_id=policy_term_id,
+            )
+            if previous is not None:
+                self._snapshot_content(
+                    previous,
+                    tenant_id=tenant_id,
+                    policy_term_id=policy_term_id,
+                )
+            self._validated_revision_paths(change, row)
+            entries.append(self._revision_to_history_entry(row, previous, change))
+
+        return PageResult(
+            items=tuple(entries),
+            page=page,
+            page_size=page_size,
+            total_items=total,
+        )
+
+    def _snapshot_content(
+        self,
+        revision: PolicyRevision,
+        *,
+        tenant_id: int,
+        policy_term_id: int,
+    ) -> Mapping[str, Any]:
+        """Validate and return one stored canonical v1 content snapshot.
+
+        ``PolicyRevision.canonical_snapshot`` stores the content portion of a
+        ``CanonicalPolicySnapshot``. Reconstructing the public snapshot shape
+        here lets the canonical contract validate required fields and JSON
+        types before a history row is rendered. The raw stored bytes and hash
+        are then checked as well so normalization cannot make malformed data
+        appear valid.
+        """
+
+        revision_number = int(revision.revision_number)
+        if int(revision.tenant_id) != tenant_id or int(revision.policy_term_id) != policy_term_id:
+            raise ConflictError(
+                f"revision {revision_number} is outside the validated policy term"
+            )
+        if str(revision.snapshot_schema_version or "") != SNAPSHOT_VERSION:
+            raise ConflictError(
+                f"revision {revision_number} has an unsupported snapshot schema version"
+            )
+        value = revision.canonical_snapshot
+        if not isinstance(value, Mapping):
+            raise ConflictError(
+                f"revision {revision_number} snapshot is malformed (expected a mapping)"
+            )
+
+        try:
+            snapshot = snapshot_from_dict(
+                {
+                    "version": SNAPSHOT_VERSION,
+                    "tenant_id": tenant_id,
+                    "source": {"source_kind": "import"},
+                    "content": value,
+                }
+            )
+            stored_bytes = json.dumps(
+                value,
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=False,
+                allow_nan=False,
+            ).encode("utf-8")
+            canonical_bytes = canonical_snapshot_bytes(snapshot)
+        except (CanonicalPolicyError, TypeError, ValueError) as exc:
+            raise ConflictError(
+                f"revision {revision_number} snapshot is malformed or not canonical"
+            ) from exc
+
+        if stored_bytes != canonical_bytes:
+            raise ConflictError(
+                f"revision {revision_number} snapshot is not canonical v1 content"
+            )
+        if str(revision.content_hash or "") != canonical_snapshot_hash(snapshot):
+            raise ConflictError(
+                f"revision {revision_number} snapshot content hash does not match stored content_hash"
+            )
+        return value
+
+    def _validated_revision_paths(
+        self,
+        change: PolicyRevisionChange,
+        revision: PolicyRevision,
+    ) -> tuple[str, ...]:
+        paths = change.changed_paths
+        if not isinstance(paths, (list, tuple)):
+            raise ConflictError(
+                f"revision {revision.revision_number} has malformed changed paths"
+            )
+        validated = tuple(paths)
+        if not validated:
+            raise ConflictError(
+                f"revision {revision.revision_number} is missing changed paths"
+            )
+        if any(not isinstance(path, str) or not path.strip() for path in validated):
+            raise ConflictError(
+                f"revision {revision.revision_number} has malformed changed paths"
+            )
+        if len(set(validated)) != len(validated):
+            raise ConflictError(
+                f"revision {revision.revision_number} has duplicate changed paths"
+            )
+        return validated
+
+    def _revision_to_history_entry(
+        self,
+        revision: PolicyRevision,
+        previous: PolicyRevision | None,
+        change: PolicyRevisionChange,
+    ) -> PolicyHistoryEntry:
+        content = revision.canonical_snapshot
+        if not isinstance(content, Mapping):
+            raise ConflictError(
+                f"revision {revision.revision_number} snapshot is malformed (expected a mapping)"
+            )
+        prev_content = previous.canonical_snapshot if previous is not None else None
+        if previous is not None and not isinstance(prev_content, Mapping):
+            raise ConflictError(
+                f"revision {previous.revision_number} snapshot is malformed (expected a mapping)"
+            )
+
+        scalar_field_map = {
+            "identity": {
+                "policy_number": "policy_number",
+                "carrier_name": "carrier_name",
+                "underwriter_name": "underwriter_name",
+                "naic_number": "naic_number",
+                "account_type": "account_type",
+                "state": "state",
+                "financial_responsibility_name": "financial_responsibility_name",
+            },
+            "term": {
+                "effective_date": "effective_date",
+                "expiration_date": "expiration_date",
+            },
+            "named_insured": {
+                "insured_name": "insured_name",
+                "business_name": "business_name",
+                "insured_address": "insured_address",
+                "insured_city": "insured_city",
+                "insured_state_code": "insured_state_code",
+                "insured_zip": "insured_zip",
+            },
+            "premium": {
+                "display": "premium",
+                "amount": "premium_amount",
+                "currency": "premium_currency",
+            },
+        }
+
+        missing = object()
+
+        def _get(mapping: Mapping[str, Any] | None, path: str):
+            if mapping is None:
+                return missing
+            parts = path.split(".")
+            value: Any = mapping
+            for part in parts:
+                if not isinstance(value, Mapping) or part not in value:
+                    return missing
+                value = value[part]
+            return value
+
+        def _coerce_collection(value):
+            if value is None:
+                return []
+            if isinstance(value, (list, tuple)):
+                return list(value)
+            return [value]
+
+        changed_paths = self._validated_revision_paths(change, revision)
+        allowed_scalar_paths = {
+            f"{section}.{field}"
+            for section, fields in scalar_field_map.items()
+            for field in fields
+        }
+        atomic_paths = {
+            "vehicles",
+            "drivers",
+            "coverages",
+            "additional_interests",
+            "product_extensions",
+        }
+        if revision.previous_revision_id is None and changed_paths != ("$",):
+            raise ConflictError(
+                f"revision {revision.revision_number} has invalid initial changed paths"
+            )
+        if revision.previous_revision_id is not None and "$" in changed_paths:
+            raise ConflictError(
+                f"revision {revision.revision_number} has invalid creation path"
+            )
+        for path in changed_paths:
+            if path in {"$", "$schema_version"}:
+                continue
+            if path not in allowed_scalar_paths and path not in atomic_paths:
+                raise ConflictError(
+                    f"revision {revision.revision_number} has an unsupported changed path"
+                )
+            current_value = _get(content, path)
+            previous_value = _get(prev_content, path)
+            if current_value is missing or (
+                prev_content is not None and previous_value is missing
+            ):
+                raise ConflictError(
+                    f"revision {revision.revision_number} is missing changed-path data"
+                )
+
+        grouped_changes: dict[str, PolicyHistoryChange] = {}
+        for path in changed_paths:
+            if path == "$":
+                grouped_changes["policy"] = PolicyHistoryChange(
+                    field="policy",
+                    old_value=None,
+                    new_value="Policy created",
+                )
+                continue
+            if path == "$schema_version":
+                grouped_changes["schema_version"] = PolicyHistoryChange(
+                    field="schema_version",
+                    old_value=None,
+                    new_value="Schema version changed",
+                )
+                continue
+
+            parts = path.split(".")
+            top = parts[0]
+
+            if (
+                top in scalar_field_map
+                and len(parts) >= 2
+                and parts[1] in scalar_field_map[top]
+            ):
+                field = scalar_field_map[top][parts[1]]
+                old_value = _get(prev_content, path)
+                new_value = _get(content, path)
+                grouped_changes[field] = PolicyHistoryChange(
+                    field=field, old_value=old_value, new_value=new_value
+                )
+            elif top in {"vehicles", "drivers", "coverages", "additional_interests"}:
+                if top not in grouped_changes:
+                    old_value = _get(prev_content, top) if prev_content else []
+                    new_value = _get(content, top)
+                    grouped_changes[top] = PolicyHistoryChange(
+                        field=top,
+                        old_value=_coerce_collection(old_value),
+                        new_value=_coerce_collection(new_value),
+                    )
+            elif top == "product_extensions":
+                if top not in grouped_changes:
+                    old_value = _get(prev_content, top) if prev_content else {}
+                    new_value = _get(content, top)
+                    grouped_changes[top] = PolicyHistoryChange(
+                        field=top,
+                        old_value=old_value,
+                        new_value=new_value,
+                    )
+            else:
+                field = parts[-1] if len(parts) > 1 else top
+                old_value = _get(prev_content, path)
+                new_value = _get(content, path)
+                grouped_changes[field] = PolicyHistoryChange(
+                    field=field, old_value=old_value, new_value=new_value
+                )
+
+        changes = tuple(grouped_changes.values())
+        change_fields = {change.field.casefold() for change in changes}
+        is_bitrix_premium_only = (
+            bool(change_fields)
+            and change_fields.issubset(_PREMIUM_ONLY_HISTORY_FIELDS)
+            and str(revision.change_kind or "").casefold() == "premium_sync"
+        )
+
+        source = str(revision.source_kind or revision.source_system or "")
+        event_type = str(revision.change_kind or "UPDATE").upper()
+        return PolicyHistoryEntry(
+            id=int(revision.id),
+            timestamp=revision.recorded_at,
+            source=source,
+            event_type=event_type,
+            policy_version=int(revision.revision_number),
+            changes=changes,
+            display_kind=(
+                "bitrix_premium_sync" if is_bitrix_premium_only else "material_change"
+            ),
         )
 
     def _customer_dto_query(self, query: CustomerSearchQuery):
@@ -957,7 +1478,7 @@ class PolicyQueryService:
         )
 
     def preview_update_from_extraction(self, existing_policy: Policy, extraction_result: dict) -> dict:
-        normalized = normalize_policy_data(extraction_result)
+        normalized = normalize_policy_data(extraction_result, skip_nhtsa=True)
         normalize_policy_naic_fields(normalized["policy"], existing_policy)
         is_changed, changes, collection_changes = HistoryService(self.session).preview_changes(
             existing_policy,

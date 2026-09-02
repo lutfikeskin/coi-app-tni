@@ -1,6 +1,14 @@
 from __future__ import annotations
 
-from core.database import AuditEvent, ExternalPremiumSnapshot, Policy
+from core.application.canonical_policy_writer import CHANGE_KIND_PREMIUM_SYNC
+import core.history_model  # noqa: F401 - registers PolicyHistory for SQLAlchemy mappers
+from core.database import (
+    AuditEvent,
+    ExternalPremiumSnapshot,
+    Policy,
+    PolicyRevision,
+    PolicyTransaction,
+)
 from core.history_model import PolicyHistory
 from core.premium_metadata import (
     PREMIUM_SOURCE_BITRIX,
@@ -15,6 +23,8 @@ from integrations.bitrix.client import (
     PREMIUM_PRICE_FIELD,
     parse_bitrix_money,
 )
+from tests.baseline_fixtures import seed_policy_master_term_and_baseline
+
 from integrations.bitrix.premium_import import (
     BitrixPremiumImportService,
     BitrixPremiumMatch,
@@ -133,6 +143,7 @@ def test_apply_auto_matches_updates_only_premium_and_records_audit(mock_db_sessi
     )
     mock_db_session.add(policy)
     mock_db_session.commit()
+    seed_policy_master_term_and_baseline(mock_db_session, policy)
     service = BitrixPremiumImportService(mock_db_session)
     matches = service.preview(
         [
@@ -166,14 +177,12 @@ def test_apply_auto_matches_updates_only_premium_and_records_audit(mock_db_sessi
     ).one()
     assert event.object_id == str(policy.id)
     assert "premium" in event.metadata_json["changed_fields"]
-    history = mock_db_session.query(PolicyHistory).one()
-    assert history.source == "Bitrix_Premium_Import"
-    assert {change["field"] for change in history.changes} == {
-        "premium",
-        "premium_amount",
-        "premium_currency",
-        "premium_source",
-    }
+    # M15: Bitrix premium updates now create a PolicyRevision, not PolicyHistory.
+    revision = mock_db_session.query(PolicyRevision).order_by(PolicyRevision.revision_number.desc()).first()
+    assert revision is not None
+    assert revision.change_kind == CHANGE_KIND_PREMIUM_SYNC
+    assert revision.source_system == "bitrix_premium_import"
+    assert mock_db_session.query(PolicyTransaction).count() == 0
 
 
 def test_apply_auto_matches_skips_extraction_sourced_premium(mock_db_session):
@@ -185,6 +194,7 @@ def test_apply_auto_matches_skips_extraction_sourced_premium(mock_db_session):
     )
     mock_db_session.add(policy)
     mock_db_session.commit()
+    seed_policy_master_term_and_baseline(mock_db_session, policy)
     service = BitrixPremiumImportService(mock_db_session)
     matches = service.preview(
         [
@@ -222,6 +232,7 @@ def test_apply_auto_matches_skips_manual_sourced_premium(mock_db_session):
     )
     mock_db_session.add(policy)
     mock_db_session.commit()
+    seed_policy_master_term_and_baseline(mock_db_session, policy)
     service = BitrixPremiumImportService(mock_db_session)
     matches = service.preview(
         [
@@ -254,6 +265,7 @@ def test_apply_auto_matches_updates_bitrix_sourced_premium_on_resync(mock_db_ses
     )
     mock_db_session.add(policy)
     mock_db_session.commit()
+    seed_policy_master_term_and_baseline(mock_db_session, policy)
     service = BitrixPremiumImportService(mock_db_session)
     matches = service.preview(
         [
@@ -289,6 +301,7 @@ def test_same_bitrix_premium_does_not_create_policy_history(mock_db_session):
     )
     mock_db_session.add(policy)
     mock_db_session.commit()
+    seed_policy_master_term_and_baseline(mock_db_session, policy)
     service = BitrixPremiumImportService(mock_db_session)
     matches = service.preview(
         [
@@ -305,6 +318,7 @@ def test_same_bitrix_premium_does_not_create_policy_history(mock_db_session):
     result = service.apply_auto_matches(matches)
 
     assert result.updated_count == 0
+    assert mock_db_session.query(PolicyRevision).count() == 1  # explicit M5 baseline only
     assert mock_db_session.query(PolicyHistory).count() == 0
     snapshot = mock_db_session.query(ExternalPremiumSnapshot).one()
     assert snapshot.applied_to_policy is False
@@ -333,6 +347,7 @@ def test_apply_auto_matches_skips_snapshot_when_bitrix_has_no_premium(mock_db_se
     policy = Policy(policy_number="NOP-1", insured_name="No Premium")
     mock_db_session.add(policy)
     mock_db_session.commit()
+    seed_policy_master_term_and_baseline(mock_db_session, policy)
     service = BitrixPremiumImportService(mock_db_session)
     record = BitrixPremiumRecord(
         deal_id="903",

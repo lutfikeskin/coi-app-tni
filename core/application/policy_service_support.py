@@ -51,8 +51,9 @@ def build_manual_extraction_result(policy_payload: dict) -> dict:
         "classification": {
             "document_type": "manual_entry",
             "policy_type": policy_payload.get("policy_type"),
+            "confidence": policy_payload.get("classification_confidence") or "high",
+            "signals": policy_payload.get("classification_signals") or ["Manual Entry"],
         },
-        "classification_signals": policy_payload.get("classification_signals", ["Manual Entry"]),
     }
 
 

@@ -1,4 +1,4 @@
-"""Source-neutral policy draft application use case (Milestone 14).
+"""Source-neutral policy draft application use case (Milestone 15).
 
 The application command ``ApplyPolicyDraft`` is the authority for turning a
 ``CanonicalPolicyDraft`` into a flushed (never committed) operational projection
@@ -10,6 +10,7 @@ to a source-specific callback/port supplied by the caller.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -36,6 +37,25 @@ from core.database import Policy
 CanonicalProjectionCallback = Callable[[Mapping[str, Any]], CanonicalProjectionResult]
 
 
+@contextmanager
+def write_savepoint(session: Session):
+    """Yield a rollbackable savepoint, including SQLite's explicit BEGIN."""
+
+    connection = session.connection()
+    raw_connection = getattr(connection, "connection", None)
+    if (
+        connection.dialect.name == "sqlite"
+        and raw_connection is not None
+        and not bool(getattr(raw_connection, "in_transaction", False))
+    ):
+        # Python's sqlite3 legacy transaction mode does not begin a real
+        # transaction for SELECTs or SAVEPOINT alone. Start it explicitly so
+        # releasing this savepoint cannot commit a failed caller-owned write.
+        connection.exec_driver_sql("BEGIN")
+    with session.begin_nested():
+        yield
+
+
 @dataclass(frozen=True)
 class ApplyPolicyDraftTarget:
     """Explicit write target for a canonical policy draft.
@@ -55,11 +75,13 @@ class ApplyPolicyDraftCommand:
     ``source_kind`` and provenance are carried by ``draft.source``.
     ``actor`` is a trusted service dependency, not command JSON.
     ``effective_at`` is a distinct effective timestamp forwarded to the revision.
+    ``change_kind`` is an optional explicit revision change kind.
     """
 
     draft: CanonicalPolicyDraft
     target: ApplyPolicyDraftTarget
     effective_at: datetime | None = None
+    change_kind: str | None = None
 
 
 class PolicyDraftApplicationService:
@@ -73,6 +95,8 @@ class PolicyDraftApplicationService:
         self,
         command: ApplyPolicyDraftCommand,
         projection_callback: CanonicalProjectionCallback,
+        *,
+        no_op_callback: Callable[[], CanonicalProjectionResult] | None = None,
     ) -> CanonicalProjectionResult:
         """Lock the target term, persist the projection, then append a revision.
 
@@ -117,16 +141,25 @@ class PolicyDraftApplicationService:
             snapshot_from_draft(command.draft)
         )
 
-        def _persist_projection() -> CanonicalProjectionResult:
-            return projection_callback(canonical_projection)
+        def _persist_projection(
+            _canonical_projection: Mapping[str, Any],
+        ) -> CanonicalProjectionResult:
+            return projection_callback(_canonical_projection)
 
-        return CanonicalPolicyWriter(self.session, actor=self.actor).write(
-            command.draft,
-            _persist_projection,
-            policy_term_id=int(command.target.policy_term_id),
-            existing_policy=existing_policy,
-            effective_at=command.effective_at,
-        )
+        # Keep all projection/revision work inside a savepoint. The caller
+        # still owns the surrounding transaction and commit, but a failed
+        # callback or late equivalence/revision error cannot be committed by a
+        # caller using ``commit=False``.
+        with write_savepoint(self.session):
+            return CanonicalPolicyWriter(self.session, actor=self.actor).write(
+                command.draft,
+                _persist_projection,
+                policy_term_id=int(command.target.policy_term_id),
+                existing_policy=existing_policy,
+                effective_at=command.effective_at,
+                change_kind=command.change_kind,
+                no_op_callback=no_op_callback,
+            )
 
 
 def _positive_int(value: Any) -> bool:

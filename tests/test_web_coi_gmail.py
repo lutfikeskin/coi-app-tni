@@ -26,6 +26,7 @@ from core.platform.unit_of_work import UnitOfWork
 from web.app import create_app
 from web.security.rate_limit import MemoryRateLimiter
 from web.settings import WebSettings
+from tests.baseline_fixtures import seed_policy_master_term_and_baseline
 
 _ENCRYPTION_KEY = Fernet.generate_key().decode("ascii")
 
@@ -99,6 +100,7 @@ def _seed_policy(engine) -> int:
         policy.vehicles.append(Vehicle(year=2024, make="Volvo", model="VNL", vin="1" * 17))
         uow.session.add(policy)
         uow.session.flush()
+        seed_policy_master_term_and_baseline(uow.session, policy)
         policy_id = int(policy.id)
         uow.commit()
         return policy_id

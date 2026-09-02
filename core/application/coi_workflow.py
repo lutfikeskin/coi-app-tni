@@ -13,6 +13,7 @@ from urllib.parse import urlencode
 from sqlalchemy.orm import Session
 
 from core.audit import AuditActor, AuditService
+from core.application.policy_persistence import PolicyPersistenceService
 from core.collection_compare import additional_interest_compare_sig
 from core.coi_draft_operations import COIDraftOperationService, validate_recipients
 from core.coi_payload import COIService
@@ -276,16 +277,17 @@ class COIWorkflowService:
             if additional_interest_compare_sig(existing) == candidate_sig:
                 return COIInterestRecordResult(created=False, interest_id=existing.id)
 
-        new_interest = AdditionalInterest(**candidate)
-        next_collection = [*policy.additional_interests, candidate]
-        HistoryService(self.session).compare_and_record(
+        created, message, interest_id = PolicyPersistenceService(
+            self.session, actor=self.actor
+        ).record_coi_generated_interest(
             policy,
-            {"additional_interests": next_collection},
-            source="COI_Generation",
-            event_type="COI_INTEREST_ADDED",
+            candidate,
+            correlation_id=correlation_id,
+            interest_type=interest_type,
         )
-        policy.additional_interests.append(new_interest)
-        policy.updated_at = datetime.utcnow()
+        if not created and interest_id is None:
+            raise ValueError(message)
+
         AuditService(self.session).record(
             "coi.additional_interest_recorded",
             category="coi",
@@ -300,7 +302,9 @@ class COIWorkflowService:
         # Caller owns the transaction (UnitOfWork / session_scope). Flush so
         # interest_id is available without a nested commit.
         self.session.flush()
-        return COIInterestRecordResult(created=True, interest_id=new_interest.id)
+        return COIInterestRecordResult(
+            created=created, interest_id=interest_id
+        )
 
     def prepare_draft_operation(self, **kwargs):
         if self.session is None:

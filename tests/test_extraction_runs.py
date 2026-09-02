@@ -8,7 +8,8 @@ import core.history_model  # noqa: F401 - registers PolicyHistory for SQLAlchemy
 
 from core.application.policy_persistence import PolicyPersistenceService
 from core.application.policy_review import PolicyReviewService
-from core.database import AppEvent, ApiUsage, AuditEvent, Document, ExtractedField, ExtractionRun, Policy
+from core.application.errors import ApplicationValidationError, ConflictError
+from core.database import AppEvent, ApiUsage, AuditEvent, Document, ExtractedField, ExtractionRun, Policy, PolicyRevision
 from core.history_model import PolicyHistory
 
 
@@ -103,6 +104,7 @@ def test_application_save_is_active_bound_policy(mock_db_session):
     )
     payload = _application_payload()
     payload["_extraction_run_id"] = run.id
+    payload["_source_document_sha256"] = run.document_sha256
     payload["policy"]["status"] = "Pending"
     payload["policy"]["policy_status"] = "pending"
 
@@ -117,7 +119,7 @@ def test_application_save_is_active_bound_policy(mock_db_session):
     assert mock_db_session.get(ExtractionRun, run.id).policy_id == policy.id
 
 
-def test_legacy_pending_application_can_be_edited_to_active(mock_db_session):
+def test_legacy_pending_application_rejects_lifecycle_edit(mock_db_session):
     policy = Policy(
         policy_number="APP-LEGACY-100",
         carrier_name="GEICO",
@@ -130,16 +132,19 @@ def test_legacy_pending_application_can_be_edited_to_active(mock_db_session):
     mock_db_session.add(policy)
     mock_db_session.commit()
 
-    success, message = PolicyPersistenceService(mock_db_session).update_policy(
-        policy,
-        {"policy": {"status": "Active", "policy_status": "active"}},
-    )
+    with pytest.raises(
+        ApplicationValidationError,
+        match="lifecycle status edits must use the policy lifecycle authority",
+    ):
+        PolicyPersistenceService(mock_db_session).update_policy(
+            policy,
+            {"policy": {"status": "Active", "policy_status": "active"}},
+        )
 
-    mock_db_session.refresh(policy)
-    assert success is True
-    assert "Updated" in message
-    assert policy.status == "Active"
-    assert policy.policy_status == "active"
+    mock_db_session.expire_all()
+    refreshed = mock_db_session.query(Policy).filter_by(policy_number="APP-LEGACY-100").one()
+    assert refreshed.status == "Pending"
+    assert refreshed.policy_status == "pending"
 
 
 def test_reviewed_provenance_keeps_raw_and_corrected_values(mock_db_session):
@@ -305,33 +310,6 @@ def test_kimpho_shaped_noop_reextraction_links_run_without_history_or_provenance
         event_name="extraction_noop_matched", correlation_id=run.correlation_id
     ).count() == 1
 
-    from core.application.policy_revision_backfill import (
-        BACKFILL_CHANGE_KIND,
-        BACKFILL_SOURCE_SYSTEM,
-    )
-    from core.application.policy_revisions import PolicyRevisionService
-    from core.canonical_policy import SOURCE_KIND_IMPORT, SourceProvenance, snapshot_from_policy_projection
-
-    mock_db_session.refresh(policy)
-    PolicyRevisionService(mock_db_session).create_revision(
-        tenant_id=int(policy.policy_term.tenant_id),
-        policy_term_id=int(policy.policy_term_id),
-        snapshot=snapshot_from_policy_projection(
-            policy,
-            int(policy.policy_term.tenant_id),
-            SourceProvenance(
-                source_kind=SOURCE_KIND_IMPORT,
-                source_system=BACKFILL_SOURCE_SYSTEM,
-            ),
-            vehicles=tuple(policy.vehicles),
-            drivers=tuple(policy.drivers),
-            coverages=tuple(policy.coverages),
-            additional_interests=tuple(policy.additional_interests),
-        ),
-        change_kind=BACKFILL_CHANGE_KIND,
-    )
-    mock_db_session.commit()
-
     edited = _kimpho_shaped_payload(premium="$2,900")
     edited["_source_document_sha256"] = source_hash
     edited["_extraction_run_id"] = run.id
@@ -339,7 +317,9 @@ def test_kimpho_shaped_noop_reextraction_links_run_without_history_or_provenance
 
     assert updated.success is True
     assert updated.updated_existing is True
-    assert mock_db_session.query(PolicyHistory).filter_by(policy_id=policy.id).count() == 1
+    # M15: canonical writes do not append legacy PolicyHistory; they create revisions.
+    assert mock_db_session.query(PolicyHistory).filter_by(policy_id=policy.id).count() == 0
+    assert mock_db_session.query(PolicyRevision).filter_by(policy_term_id=policy.policy_term_id).count() == 2
 
 
 def test_apply_run_entity_links_refuses_policy_reassignment_without_commit(mock_db_session):

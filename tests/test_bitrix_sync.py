@@ -11,6 +11,7 @@ from core.application.bitrix_sync import (
 )
 from core.database import IntegrationSyncRun, Policy, create_engine, get_session, Base
 from integrations.bitrix.premium_import import BitrixPremiumRecord
+from tests.baseline_fixtures import seed_policy_master_term_and_baseline
 
 
 def test_bitrix_sync_service_skips_when_active_run_exists(mock_db_session):
@@ -35,6 +36,8 @@ def test_bitrix_sync_service_skips_when_active_run_exists(mock_db_session):
 def test_bitrix_sync_service_records_successful_run(mock_db_session, monkeypatch):
     policy = Policy(policy_number="RUN-1", insured_name="Run Insured")
     mock_db_session.add(policy)
+    mock_db_session.commit()
+    seed_policy_master_term_and_baseline(mock_db_session, policy)
     mock_db_session.commit()
 
     records = [

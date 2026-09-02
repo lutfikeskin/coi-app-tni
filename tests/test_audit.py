@@ -13,6 +13,7 @@ from core.audit import AuditActor, AuditService, current_audit_actor, sanitize_a
 from core.backup_bundle import export_telemetry_payload, merge_telemetry_payload
 from core.database import AppEvent, AppUser, AuditEvent, Base, Policy, get_session, init_db
 from tests.policy_app import PolicyService
+from tests.baseline_fixtures import seed_policy_master_term_and_baseline
 from core.telemetry import persist_event
 
 
@@ -164,6 +165,8 @@ def test_policy_service_events_include_actor_and_changed_field_names(mock_db_ses
     user = AppUser(email="agent@example.com", role="user", status="approved")
     policy = Policy(policy_number="P-1", insured_name="Example Insured")
     mock_db_session.add_all([user, policy])
+    mock_db_session.commit()
+    seed_policy_master_term_and_baseline(mock_db_session, policy)
     mock_db_session.commit()
 
     service = PolicyService(mock_db_session, actor=AuditActor(user.id, user.email, user.role))

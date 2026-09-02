@@ -7,7 +7,7 @@ import json
 from datetime import date, datetime
 from typing import Any
 
-from core.database import Document, ExtractedField, Policy
+from core.database import Document, ExtractedField, Policy, PolicyTerm
 from core.application.extraction_corrections import is_human_correction
 from core.application.extraction_runs import ExtractionRunService
 
@@ -77,6 +77,7 @@ class DocumentProvenanceService:
         *,
         source_channel: str = "extraction",
         original_extraction_result: dict | None = None,
+        tenant_id: int | None = None,
     ) -> Document | None:
         policy_block = extraction_result.get("policy") or {}
         original_result = original_extraction_result or extraction_result.get("_original_extraction_result") or extraction_result
@@ -87,10 +88,9 @@ class DocumentProvenanceService:
         content_digest = extraction_result.get("_source_document_sha256") or original_result.get("_source_document_sha256")
         if not content_digest:
             digest_source = {
-                "policy_number": policy.policy_number,
-                "insured_name": policy.insured_name,
+                "policy_number": policy_block.get("policy_number") or policy.policy_number,
+                "insured_name": policy_block.get("insured_name") or policy.insured_name,
                 "classification": extraction_result.get("classification"),
-                "policy": original_policy,
             }
             content_digest = _stable_digest(digest_source)
         run_id = extraction_result.get("_extraction_run_id") or original_result.get("_extraction_run_id")
@@ -106,8 +106,14 @@ class DocumentProvenanceService:
         if existing is not None:
             document = existing
         else:
+            resolved_tenant_id = tenant_id
+            if resolved_tenant_id is None and policy.policy_term_id:
+                term = self.session.get(PolicyTerm, int(policy.policy_term_id))
+                resolved_tenant_id = int(term.tenant_id) if term is not None else None
+            if resolved_tenant_id is None:
+                resolved_tenant_id = DEFAULT_TENANT_ID
             document = Document(
-                tenant_id=DEFAULT_TENANT_ID,
+                tenant_id=resolved_tenant_id,
                 sha256=content_digest,
                 document_type=(extraction_result.get("classification") or {}).get("document_type")
                 or policy.document_type

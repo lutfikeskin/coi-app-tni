@@ -4,8 +4,26 @@ from __future__ import annotations
 
 from datetime import date
 
+import pytest
+
+import core.application.policy_persistence as policy_persistence_module
+from core.application.errors import ApplicationValidationError, ConflictError
 from core.application.policy_persistence import PolicyPersistenceService
-from core.database import Document, Party, Policy, PolicyMaster, PolicyTerm, PolicyTransaction
+from core.database import (
+    AppEvent,
+    AuditEvent,
+    Document,
+    DocumentLink,
+    ExtractedField,
+    Party,
+    Policy,
+    PolicyMaster,
+    PolicyRevision,
+    PolicyRevisionChange,
+    PolicyTerm,
+    PolicyTransaction,
+)
+from core.history_model import PolicyHistory
 from tests.policy_app import PolicyService
 
 
@@ -48,6 +66,12 @@ def test_manual_save_populates_enterprise_bridge_tables(mock_db_session):
         mock_db_session.query(PolicyTransaction)
         .filter_by(policy_term_id=saved.policy_term_id, transaction_type="issuance")
         .count()
+        == 0
+    )
+    assert (
+        mock_db_session.query(PolicyRevision)
+        .filter_by(policy_term_id=saved.policy_term_id, change_kind="issuance")
+        .count()
         == 1
     )
     assert mock_db_session.query(Party).count() >= 1
@@ -81,7 +105,13 @@ def test_re_extraction_update_records_transaction_not_self_relationship(mock_db_
         mock_db_session.query(PolicyTransaction)
         .filter_by(policy_term_id=saved.policy_term_id, transaction_type="re_extraction")
         .count()
-        >= 1
+        == 0
+    )
+    assert (
+        mock_db_session.query(PolicyRevision)
+        .filter_by(policy_term_id=saved.policy_term_id, change_kind="re_extraction")
+        .count()
+        == 1
     )
     from core.database import PolicyRelationship
 
@@ -96,7 +126,168 @@ def test_re_extraction_update_records_transaction_not_self_relationship(mock_db_
     assert self_links == 0
 
 
-def test_manual_update_backfills_policy_master_id(mock_db_session):
+@pytest.mark.parametrize("commit", [True, False])
+def test_zero_revision_manual_noop_rejects_before_any_mutation(mock_db_session, commit):
+    master = PolicyMaster(
+        tenant_id=1,
+        carrier_name="Zero Revision Carrier",
+        policy_number_raw="ZERO-REV-1",
+        policy_number_normalized="zero-rev-1",
+        lob_code="commercial_auto",
+    )
+    mock_db_session.add(master)
+    mock_db_session.flush()
+    term = PolicyTerm(
+        tenant_id=1,
+        policy_master_id=master.id,
+        term_sequence=1,
+        term_status="active",
+        currency="USD",
+    )
+    mock_db_session.add(term)
+    mock_db_session.flush()
+    policy = Policy(
+        policy_number="ZERO-REV-1",
+        insured_name="Zero Revision Insured",
+        carrier_name="Zero Revision Carrier",
+        policy_master_id=master.id,
+        policy_term_id=term.id,
+    )
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+
+    with pytest.raises(ConflictError, match="latest policy revision is required"):
+        PolicyPersistenceService(mock_db_session).update_policy(
+            policy,
+            {"insured_name": "Zero Revision Insured"},
+            expected_version=1,
+            commit=commit,
+        )
+
+    mock_db_session.expire_all()
+    refreshed = mock_db_session.query(Policy).filter_by(policy_number="ZERO-REV-1").one()
+    assert (refreshed.insured_name, refreshed.version) == (
+        "Zero Revision Insured",
+        1,
+    )
+    assert mock_db_session.query(PolicyRevision).count() == 0
+    assert mock_db_session.query(PolicyHistory).count() == 0
+    assert mock_db_session.query(PolicyTransaction).count() == 0
+    assert mock_db_session.query(Document).count() == 0
+    assert mock_db_session.query(AuditEvent).count() == 0
+    assert mock_db_session.query(AppEvent).count() == 0
+
+
+@pytest.mark.parametrize("commit", [True, False])
+@pytest.mark.parametrize(
+    "updated_data",
+    [
+        {"status": "Canceled"},
+        {
+            "policy": {
+                "policy_status": "cancelled",
+                "insured_name": "Changed Status Insured LLC",
+            }
+        },
+        {"status": "Canceled", "vehicles": [{"vin": "TESTVIN"}]},
+        {"policy_status": "cancelled", "vehicles": [{"vin": "TESTVIN"}]},
+        {"status": "Canceled", "drivers": [{"name": "Test Driver"}]},
+        {"policy_status": "cancelled", "drivers": [{"name": "Test Driver"}]},
+        {"status": "Canceled", "coverages": [{"coverage_code": "TEST"}]},
+        {"policy_status": "cancelled", "coverages": [{"coverage_code": "TEST"}]},
+        {"status": "Canceled", "additional_interests": [{"name": "Test Interest"}]},
+        {
+            "policy_status": "cancelled",
+            "additional_interests": [{"name": "Test Interest"}],
+        },
+    ],
+    ids=[
+        "status-only",
+        "nested-mixed-lifecycle-and-canonical",
+        "top-status-with-vehicles",
+        "top-policy-status-with-vehicles",
+        "top-status-with-drivers",
+        "top-policy-status-with-drivers",
+        "top-status-with-coverages",
+        "top-policy-status-with-coverages",
+        "top-status-with-additional-interests",
+        "top-policy-status-with-additional-interests",
+    ],
+)
+def test_manual_lifecycle_status_edit_is_atomically_rejected(
+    mock_db_session, monkeypatch, commit, updated_data
+):
+    persistence = PolicyPersistenceService(mock_db_session)
+    success, _ = persistence.save_manual_policy_from_payload(
+        {
+            "policy_number": "STATUS-EDIT-1",
+            "carrier_name": "Status Carrier",
+            "insured_name": "Status Insured LLC",
+            "policy_type": "commercial_auto",
+        }
+    )
+    assert success is True
+    policy = mock_db_session.query(Policy).filter_by(policy_number="STATUS-EDIT-1").one()
+    original_projection = (
+        policy.status,
+        policy.policy_status,
+        policy.insured_name,
+        policy.version,
+    )
+    before_counts = {
+        "revisions": mock_db_session.query(PolicyRevision).count(),
+        "revision_changes": mock_db_session.query(PolicyRevisionChange).count(),
+        "history": mock_db_session.query(PolicyHistory).count(),
+        "transactions": mock_db_session.query(PolicyTransaction).count(),
+        "documents": mock_db_session.query(Document).count(),
+        "document_links": mock_db_session.query(DocumentLink).count(),
+        "extracted_fields": mock_db_session.query(ExtractedField).count(),
+        "masters": mock_db_session.query(PolicyMaster).count(),
+        "terms": mock_db_session.query(PolicyTerm).count(),
+        "audit": mock_db_session.query(AuditEvent).count(),
+        "telemetry": mock_db_session.query(AppEvent).count(),
+    }
+
+    def fail_if_savepoint_entered(_session):
+        raise AssertionError("lifecycle guard must reject before savepoint")
+
+    monkeypatch.setattr(policy_persistence_module, "write_savepoint", fail_if_savepoint_entered)
+
+    with pytest.raises(
+        ApplicationValidationError,
+        match="lifecycle status edits must use the policy lifecycle authority",
+    ):
+        persistence.update_policy(
+            policy,
+            updated_data,
+            expected_version=policy.version,
+            commit=commit,
+        )
+
+    mock_db_session.expire_all()
+    refreshed = mock_db_session.query(Policy).filter_by(policy_number="STATUS-EDIT-1").one()
+    assert (
+        refreshed.status,
+        refreshed.policy_status,
+        refreshed.insured_name,
+        refreshed.version,
+    ) == original_projection
+    assert {
+        "revisions": mock_db_session.query(PolicyRevision).count(),
+        "revision_changes": mock_db_session.query(PolicyRevisionChange).count(),
+        "history": mock_db_session.query(PolicyHistory).count(),
+        "transactions": mock_db_session.query(PolicyTransaction).count(),
+        "documents": mock_db_session.query(Document).count(),
+        "document_links": mock_db_session.query(DocumentLink).count(),
+        "extracted_fields": mock_db_session.query(ExtractedField).count(),
+        "masters": mock_db_session.query(PolicyMaster).count(),
+        "terms": mock_db_session.query(PolicyTerm).count(),
+        "audit": mock_db_session.query(AuditEvent).count(),
+        "telemetry": mock_db_session.query(AppEvent).count(),
+    } == before_counts
+
+
+def test_manual_update_requires_policy_revision_baseline(mock_db_session):
     persistence = PolicyPersistenceService(mock_db_session)
     policy = Policy(
         policy_number="MAN-EDIT-1",
@@ -111,23 +302,19 @@ def test_manual_update_backfills_policy_master_id(mock_db_session):
 
     assert policy.policy_master_id is None
 
-    success, message = persistence.update_policy(
-        policy,
-        {
-            "policy": {
-                "premium": "$1,200.00",
-            }
-        },
-    )
+    with pytest.raises(ConflictError, match="latest policy revision is required"):
+        persistence.update_policy(
+            policy,
+            {
+                "policy": {
+                    "premium": "$1,200.00",
+                }
+            },
+        )
 
-    mock_db_session.refresh(policy)
-    assert success is True
-    assert "Updated" in message
-    assert policy.policy_master_id is not None
-    assert policy.policy_term_id is not None
-    assert (
-        mock_db_session.query(PolicyTransaction)
-        .filter_by(policy_term_id=policy.policy_term_id, transaction_type="manual_edit")
-        .count()
-        == 1
-    )
+    mock_db_session.expire_all()
+    refreshed = mock_db_session.query(Policy).filter_by(policy_number="MAN-EDIT-1").one()
+    assert refreshed.premium is None
+    assert refreshed.policy_master_id is None
+    assert refreshed.policy_term_id is None
+    assert mock_db_session.query(PolicyTransaction).count() == 0

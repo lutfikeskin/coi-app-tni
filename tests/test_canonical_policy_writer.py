@@ -1,4 +1,4 @@
-"""Focused tests for the Milestone 6 reviewed canonical writer path."""
+"""Focused tests for the Milestone 15 reviewed canonical writer path."""
 
 from __future__ import annotations
 
@@ -184,15 +184,14 @@ def test_reviewed_create_writes_revision_one(mock_db_session):
     assert change.from_revision_id is None
     assert change.to_revision_id == revision.id
     assert change.changed_paths == ["$"]
+    assert mock_db_session.query(PolicyTransaction).count() == 0
 
 
-def test_reviewed_update_writes_revision_two_from_m5_baseline(mock_db_session):
+def test_reviewed_update_writes_second_revision_after_direct_issuance(mock_db_session):
     persistence = PolicyPersistenceService(mock_db_session)
     assert persistence.save_policy_from_extraction(_payload("WRITER-UPDATE"))[0] is True
     policy = mock_db_session.query(Policy).filter_by(policy_number="WRITER-UPDATE").one()
-    _seed_m5_baseline(mock_db_session, policy)
-    mock_db_session.commit()
-    baseline = mock_db_session.query(PolicyRevision).one()
+    first_revision = mock_db_session.query(PolicyRevision).one()
 
     result = PolicyReviewService(mock_db_session).save_reviewed(
         _payload("WRITER-UPDATE", premium="$2,000"),
@@ -209,9 +208,10 @@ def test_reviewed_update_writes_revision_two_from_m5_baseline(mock_db_session):
     assert result.updated_existing is True
     assert policy.premium == "$2,000"
     assert [row.revision_number for row in revisions] == [1, 2]
-    assert revisions[1].previous_revision_id == baseline.id
+    assert revisions[0].change_kind == CHANGE_KIND_ISSUANCE
+    assert revisions[1].previous_revision_id == first_revision.id
     assert revisions[1].change_kind == CHANGE_KIND_RE_EXTRACTION
-    assert revisions[0].change_kind == BACKFILL_CHANGE_KIND
+    assert mock_db_session.query(PolicyTransaction).count() == 0
 
 
 def test_reviewed_create_and_update_round_trip_children_and_clearing(mock_db_session):
@@ -289,11 +289,16 @@ def test_identity_only_update_stays_revision_free(mock_db_session):
     assert mock_db_session.query(PolicyHistory).filter_by(policy_id=policy.id).count() == 0
 
 
-def test_missing_baseline_fails_before_mutation(mock_db_session):
-    persistence = PolicyPersistenceService(mock_db_session)
-    assert persistence.save_policy_from_extraction(_payload("WRITER-MISS"))[0] is True
-    policy = mock_db_session.query(Policy).filter_by(policy_number="WRITER-MISS").one()
-    before = _counts(mock_db_session, policy.id)
+def test_missing_baseline_rejects_reviewed_update_before_mutation(mock_db_session):
+    policy = Policy(
+        policy_number="WRITER-MISS",
+        carrier_name="Writer Carrier",
+        insured_name="Writer Logistics LLC",
+        premium="$1,000",
+    )
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+    before = _mutation_counts(mock_db_session, policy.id)
 
     with pytest.raises(ConflictError, match="latest policy revision is required"):
         PolicyReviewService(mock_db_session).save_reviewed(
@@ -301,10 +306,10 @@ def test_missing_baseline_fails_before_mutation(mock_db_session):
             has_existing_policy=True,
         )
 
-    mock_db_session.rollback()
-    mock_db_session.refresh(policy)
-    assert policy.premium == "$1,000"
-    assert _counts(mock_db_session, policy.id) == before
+    mock_db_session.expire_all()
+    refreshed = mock_db_session.query(Policy).filter_by(policy_number="WRITER-MISS").one()
+    assert refreshed.premium == "$1,000"
+    assert _mutation_counts(mock_db_session, refreshed.id) == before
 
 
 def test_divergent_baseline_fails_before_mutation(mock_db_session):
@@ -603,7 +608,7 @@ def test_late_equivalence_rolls_back_projection_and_side_tables(mock_db_session)
         }
     )
 
-    def persist_mismatch() -> CanonicalProjectionResult:
+    def persist_mismatch(canonical_projection: dict) -> CanonicalProjectionResult:
         success, message = PolicyPersistenceService(
             mock_db_session
         ).save_policy_from_extraction(
@@ -668,7 +673,9 @@ def test_late_equivalence_through_reviewed_save_commits_no_observability(
     before = _mutation_counts(mock_db_session, policy.id)
 
     def persist_then_mismatch(self, draft, persist_projection, **kwargs):
-        result = persist_projection()
+        from core.canonical_policy import snapshot_from_draft, snapshot_to_policy_projection
+        canonical_projection = snapshot_to_policy_projection(snapshot_from_draft(draft))
+        result = persist_projection(canonical_projection)
         if not result.success:
             raise UnsuccessfulProjectionError(result.message or "")
         raise ApplicationValidationError(
@@ -810,7 +817,7 @@ def test_writer_unsuccessful_projection_raises_instead_of_returning(mock_db_sess
         }
     )
 
-    def persist_false_after_mutation() -> CanonicalProjectionResult:
+    def persist_false_after_mutation(canonical_projection: dict) -> CanonicalProjectionResult:
         policy.premium = "$9,999"
         mock_db_session.add(
             PolicyHistory(
@@ -860,7 +867,7 @@ def test_reviewed_endorsement_stays_revision_free(mock_db_session):
     assert mock_db_session.query(PolicyRevision).count() == before
 
 
-def test_direct_bulk_and_relationship_paths_remain_revision_free(mock_db_session):
+def test_direct_bulk_and_relationship_paths_create_revisions(mock_db_session):
     persistence = PolicyPersistenceService(mock_db_session)
     review = PolicyReviewService(mock_db_session)
     assert persistence.save_policy_from_extraction(_payload("WRITER-DIRECT"))[0] is True
@@ -892,6 +899,7 @@ def test_direct_bulk_and_relationship_paths_remain_revision_free(mock_db_session
             "policy_type": "commercial_auto",
         }
     )
+    before = mock_db_session.query(PolicyRevision).count()
     persistence.save_endorsement_from_extraction(
         {
             "endorsement": {
@@ -902,7 +910,10 @@ def test_direct_bulk_and_relationship_paths_remain_revision_free(mock_db_session
         }
     )
 
-    assert mock_db_session.query(PolicyRevision).count() == 0
+    # Direct, bulk, relationship, and manual saves now route through the canonical writer.
+    # Endorsements remain revision-free.
+    assert mock_db_session.query(PolicyRevision).count() == 5
+    assert mock_db_session.query(PolicyRevision).count() == before
 
 
 def test_commit_true_persists_and_commit_false_needs_uow(tmp_path):
@@ -971,10 +982,10 @@ def test_commit_false_unsuccessful_projection_cannot_be_committed_via_uow(tmp_pa
                 commit=False,
             )
         dirty = uow.session.query(Policy).filter_by(policy_number="WRITER-UOW-FAIL").one()
-        assert dirty.premium == "$9,999"
+        assert dirty.premium == before_premium
         assert (
             uow.session.query(PolicyHistory).filter_by(policy_id=dirty.id).count()
-            == before_history + 1
+            == before_history
         )
         assert uow.committed is False
 

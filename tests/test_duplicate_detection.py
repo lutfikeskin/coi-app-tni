@@ -1,6 +1,9 @@
 import core.history_model  # noqa: F401 - registers PolicyHistory for SQLAlchemy mappers
 
-from core.database import Policy
+import pytest
+
+from core.application.errors import ConflictError
+from core.database import Policy, PolicyRevision
 from core.duplicate_detection import normalize_policy_number
 from tests.policy_app import PolicyService
 
@@ -139,7 +142,7 @@ def test_create_new_intent_blocks_same_policy_number(mock_db_session):
     assert existing.premium == "$100"
 
 
-def test_default_save_still_updates_existing_policy(mock_db_session):
+def test_default_save_rejects_legacy_existing_policy(mock_db_session):
     existing = Policy(
         policy_number="UPD-1",
         carrier_name="Carrier A",
@@ -149,24 +152,24 @@ def test_default_save_still_updates_existing_policy(mock_db_session):
     mock_db_session.add(existing)
     mock_db_session.commit()
 
-    success, msg = PolicyService(mock_db_session).save_policy_from_extraction(
-        {
-            "classification": {"policy_type": "commercial_auto"},
-            "policy": {
-                "policy_number": "UPD-1",
-                "carrier_name": "Carrier A",
-                "insured_name": "Alpha Trucking LLC",
-                "premium": "$200",
-            },
-            "vehicles": [],
-            "drivers": [],
-            "coverages": [],
-            "additional_interests": [],
-        }
-    )
+    with pytest.raises(ConflictError, match="latest policy revision is required"):
+        PolicyService(mock_db_session).save_policy_from_extraction(
+            {
+                "classification": {"policy_type": "commercial_auto"},
+                "policy": {
+                    "policy_number": "UPD-1",
+                    "carrier_name": "Carrier A",
+                    "insured_name": "Alpha Trucking LLC",
+                    "premium": "$200",
+                },
+                "vehicles": [],
+                "drivers": [],
+                "coverages": [],
+                "additional_interests": [],
+            }
+        )
 
-    mock_db_session.refresh(existing)
-    assert success is True
-    assert msg.startswith("Updated existing policy")
-    assert existing.premium == "$200"
-    assert len(existing.history) == 1
+    mock_db_session.expire_all()
+    refreshed = mock_db_session.query(Policy).filter_by(policy_number="UPD-1").one()
+    assert refreshed.premium == "$100"
+    assert mock_db_session.query(PolicyRevision).count() == 0

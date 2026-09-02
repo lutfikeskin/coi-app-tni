@@ -1,11 +1,9 @@
-"""Source-neutral dual-write seam for one reviewed persistence path.
+"""Canonical v1 history-authority writer for one source-neutral policy write.
 
-Milestone 6 coordinates existing extraction projection persistence with
-``PolicyRevision`` creation inside the caller's transaction. The writer never
-commits or rolls back, never infers tenant, never imports
-``DEFAULT_TENANT_ID``, and never writes the operational projection from
-``snapshot_to_policy_projection``. Current ``Policy`` rows remain operational
-authority; ``PolicyRevision`` is historical authority.
+Milestone 15 makes ``PolicyRevision`` the sole canonical v1 history authority
+for every canonical policy-content mutation. The writer locks a term, flushes
+one projection change, and appends one immutable revision. It never commits or
+rolls back, never infers tenant, and never imports ``DEFAULT_TENANT_ID``.
 """
 
 from __future__ import annotations
@@ -20,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from core.application.errors import (
     ApplicationValidationError,
+    CanonicalNoOpError,
     ConflictError,
     ResourceNotFoundError,
     FieldError,
@@ -33,6 +32,7 @@ from core.canonical_policy import (
     canonical_snapshot_bytes,
     snapshot_from_draft,
     snapshot_from_policy_projection,
+    snapshot_to_policy_projection,
 )
 from core.database import (
     Account,
@@ -50,6 +50,19 @@ from core.database import (
 
 CHANGE_KIND_ISSUANCE = "issuance"
 CHANGE_KIND_RE_EXTRACTION = "re_extraction"
+CHANGE_KIND_MANUAL_EDIT = "manual_edit"
+CHANGE_KIND_PREMIUM_SYNC = "premium_sync"
+CHANGE_KIND_COI_INTEREST_ADDED = "coi_interest_added"
+
+_ALLOWED_CHANGE_KINDS = frozenset(
+    {
+        CHANGE_KIND_ISSUANCE,
+        CHANGE_KIND_RE_EXTRACTION,
+        CHANGE_KIND_MANUAL_EDIT,
+        CHANGE_KIND_PREMIUM_SYNC,
+        CHANGE_KIND_COI_INTEREST_ADDED,
+    }
+)
 
 
 class UnsuccessfulProjectionError(Exception):
@@ -68,6 +81,7 @@ class CanonicalProjectionResult:
     message: str
     policy: Policy | None = None
     document: Document | None = None
+    no_change: bool = False
 
 
 def _positive_int(value: Any) -> bool:
@@ -95,17 +109,21 @@ class CanonicalPolicyWriter:
     def write(
         self,
         draft: CanonicalPolicyDraft,
-        persist_projection: Callable[[], CanonicalProjectionResult],
+        persist_projection: Callable[[Mapping[str, Any]], CanonicalProjectionResult],
         *,
         policy_term_id: int,
         existing_policy: Policy | None = None,
         effective_at: datetime | None = None,
+        change_kind: str | None = None,
+        no_op_callback: Callable[[], CanonicalProjectionResult] | None = None,
     ) -> CanonicalProjectionResult:
         """Apply one source-neutral draft through the existing projection path.
 
-        ``persist_projection`` must flush the operational ``Policy`` (and
-        document, when one exists) using current extraction persistence. This
-        method does not call providers and does not commit or roll back.
+        ``persist_projection`` receives the canonical projection mapping (as
+        returned by ``snapshot_to_policy_projection``) and must flush the
+        operational ``Policy`` and any source ``Document`` using the caller's
+        transaction.  This method does not call providers and does not commit
+        or roll back.  ``change_kind`` is forwarded to the revision service.
         An unsuccessful persist outcome raises ``UnsuccessfulProjectionError``
         so callers cannot commit partial projection work.
         """
@@ -118,9 +136,14 @@ class CanonicalPolicyWriter:
         term, master = self._lock_term_and_master(policy_term_id)
         self._require_matching_tenants(draft, term, master)
         predecessor_id: int | None = None
-        change_kind = CHANGE_KIND_ISSUANCE
+        resolved_change_kind = change_kind or (
+            CHANGE_KIND_RE_EXTRACTION if existing_policy is not None else CHANGE_KIND_ISSUANCE
+        )
+        if resolved_change_kind not in _ALLOWED_CHANGE_KINDS:
+            raise ApplicationValidationError(
+                f"change_kind must be one of: {', '.join(sorted(_ALLOWED_CHANGE_KINDS))}"
+            )
         if existing_policy is not None:
-            change_kind = CHANGE_KIND_RE_EXTRACTION
             self._require_policy_links(existing_policy, term, master)
             self._require_single_policy_on_term(term, expected=1)
             self._require_linked_tenants(existing_policy, None, draft, term, master)
@@ -129,9 +152,46 @@ class CanonicalPolicyWriter:
             self._require_issuance_term_clear(term)
             self._require_linked_tenants(None, None, draft, term, master)
 
-        result = persist_projection()
+        requested = snapshot_from_draft(draft)
+        canonical_projection = snapshot_to_policy_projection(requested)
+
+        # A canonical no-op must not invoke the projection callback: the normal
+        # callback increments Policy.version and may touch provenance/audit
+        # sidecars. An optional callback is reserved for noncanonical identity
+        # work (for example a reviewed customer assignment).
+        if existing_policy is not None and predecessor_id is not None:
+            latest = self.session.get(PolicyRevision, predecessor_id)
+            if latest is None:
+                raise ConflictError("latest policy revision is missing")
+            if (
+                str(latest.snapshot_schema_version or "") == requested.version
+                and isinstance(latest.canonical_snapshot, Mapping)
+                and _stored_content_bytes(latest.canonical_snapshot)
+                == canonical_snapshot_bytes(requested)
+            ):
+                if no_op_callback is None:
+                    return CanonicalProjectionResult(
+                        success=True,
+                        message="No changes detected.",
+                        policy=existing_policy,
+                        no_change=True,
+                    )
+                result = no_op_callback()
+                if not result.success:
+                    raise UnsuccessfulProjectionError(result.message or "")
+                return CanonicalProjectionResult(
+                    success=True,
+                    message=result.message or "No changes detected.",
+                    policy=result.policy or existing_policy,
+                    document=result.document,
+                    no_change=True,
+                )
+
+        result = persist_projection(canonical_projection)
         if not result.success:
             raise UnsuccessfulProjectionError(result.message or "")
+        if result.no_change:
+            return result
         if result.policy is None:
             raise ApplicationValidationError(
                 "projection persistence did not return a policy"
@@ -148,20 +208,28 @@ class CanonicalPolicyWriter:
         persisted = self._snapshot_from_explicit_collections(
             result.policy, draft, document
         )
-        requested = snapshot_from_draft(draft)
         if canonical_snapshot_bytes(persisted) != canonical_snapshot_bytes(requested):
             raise ApplicationValidationError(
                 "persisted projection is not canonically equivalent to the "
                 "requested draft"
             )
-        self._revisions.create_revision(
-            tenant_id=int(term.tenant_id),
-            policy_term_id=int(term.id),
-            snapshot=persisted,
-            change_kind=change_kind,
-            previous_revision_id=predecessor_id,
-            effective_at=effective_at,
-        )
+        try:
+            self._revisions.create_revision(
+                tenant_id=int(term.tenant_id),
+                policy_term_id=int(term.id),
+                snapshot=persisted,
+                change_kind=resolved_change_kind,
+                previous_revision_id=predecessor_id,
+                effective_at=effective_at,
+            )
+        except CanonicalNoOpError:
+            return CanonicalProjectionResult(
+                success=True,
+                message="No changes detected.",
+                policy=result.policy,
+                document=document,
+                no_change=True,
+            )
         return CanonicalProjectionResult(
             success=result.success,
             message=result.message,
@@ -325,6 +393,10 @@ class CanonicalPolicyWriter:
                 "latest policy revision is required before updating the projection"
             )
         prewrite = self._snapshot_from_explicit_collections(policy, None, None, term=term)
+        if not isinstance(latest.canonical_snapshot, Mapping):
+            raise ConflictError(
+                "latest policy revision has a malformed canonical snapshot"
+            )
         same_schema = str(latest.snapshot_schema_version or "") == prewrite.version
         same_bytes = _stored_content_bytes(
             latest.canonical_snapshot

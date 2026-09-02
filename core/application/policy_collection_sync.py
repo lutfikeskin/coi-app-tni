@@ -12,6 +12,8 @@ def sync_policy_collections_from_dict(
     policy: Policy,
     payload: dict,
     collection_changes: dict,
+    *,
+    normalize_vehicles: bool = True,
 ) -> None:
     """Replace vehicles/drivers/coverages/interests on policy from dict payload."""
     if collection_changes.get("vehicles"):
@@ -24,7 +26,7 @@ def sync_policy_collections_from_dict(
         ]
         policy.vehicles.clear()
         for vehicle in payload.get("vehicles", []):
-            if isinstance(vehicle, dict):
+            if isinstance(vehicle, dict) and normalize_vehicles:
                 vehicle = normalize_vehicle_record(vehicle, skip_nhtsa=True)
             policy.vehicles.append(
                 Vehicle(

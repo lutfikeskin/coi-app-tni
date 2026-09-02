@@ -28,6 +28,7 @@ from typing import Any, Mapping, Sequence
 from core.collection_compare import normalize_nullish_value
 from core.coverage_normalization import coerce_limit_int
 from core.premium_metadata import parse_premium_parts
+from utils.naic_utils import resolve_naic_number
 from utils.policy_number_utils import normalize_policy_number_for_matching
 from utils.vehicle_utils import normalize_vin
 
@@ -943,6 +944,14 @@ def draft_from_normalized_payload(
     resolved_tenant = data.get("tenant_id") if tenant_id is None else tenant_id
     resolved_source = source if source is not None else data.get("source")
     policy = _mapping(data.get("policy"), name="policy")
+
+    if policy.get("carrier_name"):
+        policy["naic_number"] = resolve_naic_number(
+            explicit_naic=policy.get("naic_number"),
+            carrier_name=policy.get("carrier_name"),
+            underwriter_name=policy.get("underwriter_name"),
+        )
+
     return CanonicalPolicyDraft(
         version=version,
         tenant_id=_require_tenant_id(resolved_tenant),

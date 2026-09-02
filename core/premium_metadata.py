@@ -45,10 +45,12 @@ def apply_extraction_premium_metadata(policy_data: dict) -> None:
     premium = str(policy_data.get("premium") or "").strip()
     if not premium:
         return
-    amount, currency = parse_premium_parts(premium)
-    policy_data["premium_source"] = PREMIUM_SOURCE_EXTRACTION
-    policy_data["premium_amount"] = amount
-    policy_data["premium_currency"] = currency
+    if not policy_data.get("premium_source"):
+        policy_data["premium_source"] = PREMIUM_SOURCE_EXTRACTION
+    if not policy_data.get("premium_amount"):
+        amount, currency = parse_premium_parts(premium)
+        policy_data["premium_amount"] = amount
+        policy_data["premium_currency"] = currency
 
 
 def should_apply_bitrix_premium(policy) -> bool:

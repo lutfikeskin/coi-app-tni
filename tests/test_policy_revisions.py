@@ -1368,8 +1368,8 @@ def test_caller_rollback_discards_revision_change_and_link_together():
         engine.dispose()
 
 
-def test_pre_m4_revision_reads_with_empty_provenance_metadata(db_session):
-    """Existing M3 rows without change rows keep working after M4."""
+def test_revision_without_change_metadata_fails_closed(db_session):
+    """A malformed historical revision cannot be rendered as trusted detail."""
 
     term = _make_term(db_session)
     service = _service(db_session)
@@ -1383,8 +1383,5 @@ def test_pre_m4_revision_reads_with_empty_provenance_metadata(db_session):
     db_session.query(PolicyRevisionChange).delete()
     db_session.flush()
 
-    detail = service.get_revision(tenant_id=7, revision_id=created.id)
-    assert detail is not None
-    assert detail.changed_paths == ()
-    assert dict(detail.change_summary) == {}
-    assert detail.source_document_id is None
+    with pytest.raises(ConflictError, match="missing its change metadata"):
+        service.get_revision(tenant_id=7, revision_id=created.id)

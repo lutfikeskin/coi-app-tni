@@ -1,10 +1,10 @@
-"""Application service for immutable canonical policy revisions.
+"""Application service for immutable canonical policy revisions (Milestone 15).
 
 Milestone 3 foundation: deterministic, tenant-scoped creation and reading of
-``policy_revisions``. Current operational write authority remains the existing
-mutable ``Policy`` persistence; this service is not wired into production
-writes. The service performs no provider calls and never commits or rolls back
-the transaction; the caller's ``UnitOfWork`` owns commit/rollback.
+``policy_revisions``. Milestone 15 uses this service for canonical v1 history
+writes and reads while the mutable ``Policy`` remains the operational projection.
+The service performs no provider calls and never commits or rolls back the
+transaction; the caller's ``UnitOfWork`` owns commit/rollback.
 """
 
 from __future__ import annotations
@@ -113,6 +113,19 @@ def _content_mapping(value: Any) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
 
+def _validated_changed_paths(value: Any) -> tuple[str, ...]:
+    """Validate persisted change paths before exposing them to callers."""
+
+    if not isinstance(value, (list, tuple)):
+        raise ConflictError("revision change metadata has malformed changed paths")
+    paths = tuple(value)
+    if any(not isinstance(path, str) or not path.strip() for path in paths):
+        raise ConflictError("revision change metadata has malformed changed paths")
+    if len(set(paths)) != len(paths):
+        raise ConflictError("revision change metadata has duplicate changed paths")
+    return paths
+
+
 def _bounded_changed_paths(paths: frozenset[str]) -> tuple[str, ...]:
     """Sort, validate, and freeze derived paths; never truncate."""
 
@@ -167,30 +180,29 @@ def _derive_changed_paths(
 
 def _detail_from_row(row: PolicyRevision, session: Session) -> PolicyRevisionDetail:
     raw_snapshot = row.canonical_snapshot
-    detached = json.loads(json.dumps(raw_snapshot)) if isinstance(raw_snapshot, dict) else {}
-    change = (
+    if not isinstance(raw_snapshot, Mapping):
+        raise ConflictError(
+            f"revision {row.revision_number} has a malformed canonical snapshot"
+        )
+    detached = json.loads(json.dumps(raw_snapshot))
+    changes = (
         session.query(PolicyRevisionChange)
         .filter(
             PolicyRevisionChange.tenant_id == row.tenant_id,
+            PolicyRevisionChange.policy_term_id == row.policy_term_id,
             PolicyRevisionChange.to_revision_id == row.id,
         )
-        .one_or_none()
+        .all()
     )
-    if change is None:
-        # Revisions created before Milestone 4 carry no change metadata.
-        changed_paths: tuple[str, ...] = ()
-        change_summary: Mapping[str, Any] = MappingProxyType({})
-    else:
-        stored_paths = change.changed_paths
-        changed_paths = (
-            tuple(str(path) for path in stored_paths)
-            if isinstance(stored_paths, (list, tuple))
-            else ()
-        )
-        stored_summary = change.change_summary_json
-        change_summary = _frozen_snapshot(
-            stored_summary if isinstance(stored_summary, dict) else {}
-        )
+    if len(changes) != 1:
+        detail = "missing its change metadata" if not changes else "has duplicate change metadata"
+        raise ConflictError(f"revision {row.revision_number} {detail}")
+    change = changes[0]
+    changed_paths = _validated_changed_paths(change.changed_paths)
+    stored_summary = change.change_summary_json
+    change_summary = _frozen_snapshot(
+        stored_summary if isinstance(stored_summary, Mapping) else {}
+    )
     return PolicyRevisionDetail(
         id=int(row.id),
         tenant_id=int(row.tenant_id),

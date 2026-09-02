@@ -24,8 +24,12 @@ from utils.naic_utils import normalize_policy_naic_fields
 from utils.vehicle_display import normalize_vehicle_record
 
 
-def normalize_policy_data(extraction_result: dict) -> dict:
-    """Normalizes raw extraction data into a standard structure for persistence."""
+def normalize_policy_data(
+    extraction_result: dict,
+    *,
+    skip_nhtsa: bool = False,
+) -> dict:
+    """Normalize extraction data; canonical writes may disable live VIN enrichment."""
     policy_data = extraction_result.get("policy", {})
     classification = extraction_result.get("classification", {})
     policy_type = classification.get("policy_type", "unknown")
@@ -45,11 +49,24 @@ def normalize_policy_data(extraction_result: dict) -> dict:
     overlay_coi_summary_limits_into_policy(extraction_result)
     policy_data = extraction_result.get("policy", policy_data)
     raw_vehicles = extraction_result.get("vehicles", [])
-    vehicles = [
-        normalize_vehicle_record(row)
-        for row in raw_vehicles
-        if isinstance(row, dict) and (row.get("vin") or row.get("make"))
-    ]
+    vehicles = []
+    for row in raw_vehicles:
+        if isinstance(row, Vehicle):
+            # Pass-through existing ORM vehicles without re-normalizing,
+            # preserving already-persisted display case for COI and other
+            # canonical reads that echo the current projection.
+            vehicles.append({
+                "year": row.year,
+                "make": row.make,
+                "model": row.model,
+                "vin": row.vin,
+                "gvw": row.gvw,
+                "vehicle_type": row.vehicle_type,
+                "chassis": row.chassis,
+                "body": row.body,
+            })
+        elif isinstance(row, dict) and (row.get("vin") or row.get("make")):
+            vehicles.append(normalize_vehicle_record(row, skip_nhtsa=skip_nhtsa))
     raw_drivers = extraction_result.get("drivers", [])
     drivers = [
         normalize_driver_record(row)
@@ -68,15 +85,19 @@ def normalize_policy_data(extraction_result: dict) -> dict:
     reconcile_flat_limits_into_coverages(normalized)
     extras_src = dict(extraction_result)
     extras_src["coverages"] = normalized["coverages"]
+    extras_src["vehicles"] = vehicles
     extras_src["policy"] = normalized["policy"]
     normalized["extraction_extras"] = build_extraction_extras_json(extras_src)
     return normalized
 
 
-def create_policy_from_dict(data: dict) -> Policy:
+def create_policy_from_dict(data: dict, *, canonical: bool = False) -> Policy:
     """
     Factory method to create a Policy object from a dictionary.
     Handles creating nested objects (Vehicles, Drivers, Coverages, AIs).
+
+    Canonical projections are already normalized and must not trigger a second
+    VIN/NHTSA enrichment pass, which could change the content being versioned.
     """
     effective_dt = pd.to_datetime(data.get("effective_date"), errors="coerce")
     expiration_dt = pd.to_datetime(data.get("expiration_date"), errors="coerce")
@@ -124,6 +145,12 @@ def create_policy_from_dict(data: dict) -> Policy:
         premium_amount=data.get("premium_amount"),
         premium_currency=data.get("premium_currency"),
         premium_source=data.get("premium_source"),
+        premium_synced_at=data.get("premium_synced_at"),
+        premium_match_status=data.get("premium_match_status"),
+        bitrix_deal_id=data.get("bitrix_deal_id"),
+        bitrix_premium=data.get("bitrix_premium"),
+        bitrix_premium_amount=data.get("bitrix_premium_amount"),
+        bitrix_premium_currency=data.get("bitrix_premium_currency"),
         state=data.get("state"),
         financial_responsibility_name=data.get("financial_responsibility_name"),
         account_type=data.get("account_type"),
@@ -143,7 +170,8 @@ def create_policy_from_dict(data: dict) -> Policy:
         if isinstance(v, dict):
             if not v.get("vin") and not v.get("make"):
                 continue
-            v = normalize_vehicle_record(v)
+            if not canonical:
+                v = normalize_vehicle_record(v)
             policy.vehicles.append(
                 Vehicle(
                     year=v.get("year"),
