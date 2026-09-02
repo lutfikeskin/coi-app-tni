@@ -313,12 +313,133 @@ def _validate_candidate_row(row: dict[str, Any], policy_type: str) -> tuple[bool
     return is_valid, reason
 
 
+def _candidate_vehicle_identity(candidate: dict[str, Any]) -> str | None:
+    """Return the normalized vehicle identity used for candidate de-duplication."""
+    return normalize_vin(candidate.get("vehicle_vin"))
+
+
+def _candidate_priority(candidate: dict[str, Any]) -> tuple[int, int, str, int]:
+    """Prefer explicit deductible text over nearby premium amounts.
+
+    Progressive declarations can expose a deductible row and a following
+    premium row using the same coverage label.  The deductible-labelled match
+    is the applicable fact; the premium is an alternative candidate, not a
+    fallback mutation.  The remaining fields make selection deterministic
+    without relying on parser/list ordering.
+    """
+    code = candidate.get("coverage_code")
+    matched_text = str(candidate.get("matched_text") or "").lower()
+    deductible_pos = matched_text.find("deductible")
+    premium_pos = matched_text.find("premium")
+    if code in {"COMP", "COLL"}:
+        explicit_deductible = int(
+            deductible_pos >= 0 and (premium_pos < 0 or deductible_pos < premium_pos)
+        )
+        # Lower sort values win.  A direct deductible match outranks a nearby
+        # premium amount regardless of the order candidates were discovered.
+        return (
+            0 if explicit_deductible else 1,
+            int(candidate.get("page_index") or 0),
+            matched_text,
+            int(candidate.get("deductible") or 0),
+        )
+    return (
+        0,
+        int(candidate.get("page_index") or 0),
+        matched_text,
+        int(candidate.get("deductible") or 0),
+    )
+
+
+def _candidate_row_key(candidate: dict[str, Any]) -> tuple[str | None, str | None]:
+    return (candidate.get("coverage_code"), _candidate_vehicle_identity(candidate))
+
+
+def _existing_for_candidate(
+    coverages: list[dict[str, Any]], candidate: dict[str, Any]
+) -> list[dict[str, Any]]:
+    code = candidate.get("coverage_code")
+    if candidate.get("action") == "replace_limit" and code == "RENTAL":
+        # Rental is a policy-level limit in the source text.  Match all
+        # existing Rental rows by coverage semantics, including a row that is
+        # already bound to a vehicle, so replacement cannot create a duplicate
+        # unbound row.
+        return [
+            coverage
+            for coverage in coverages
+            if isinstance(coverage, dict)
+            and coverage.get("coverage_code") == code
+        ]
+
+    vehicle_vin = _candidate_vehicle_identity(candidate)
+    return [
+        coverage
+        for coverage in coverages
+        if isinstance(coverage, dict)
+        and coverage.get("coverage_code") == code
+        and normalize_vin(coverage.get("vehicle_vin")) == vehicle_vin
+    ]
+
+
+def _apply_one_candidate(
+    final: dict,
+    audit: list[dict[str, Any]],
+    coverages: list[dict[str, Any]],
+    candidate: dict[str, Any],
+    policy_type: str,
+) -> None:
+    action = candidate.get("action")
+    row = _candidate_row(candidate)
+    is_valid, reason = _validate_candidate_row(row, policy_type)
+    if not is_valid:
+        audit.append(_audit_record(candidate, "rejected", reason))
+        return
+
+    existing = _existing_for_candidate(coverages, candidate)
+    if action == "replace_limit":
+        # Replacement is valid only when the source provides an explicit
+        # maximum and exactly one existing Rental row is that maximum.  A
+        # missing or ambiguous existing row is suggestion-only as well.
+        if not existing:
+            audit.append(_audit_record(candidate, "suggested", "rental_existing_required"))
+            return
+        if len(existing) != 1:
+            audit.append(_audit_record(candidate, "suggested", "rental_ambiguous_existing"))
+            return
+
+        current = existing[0]
+        candidate_limits = row.get("limits") or {}
+        max_amount = coerce_limit_int(
+            (candidate.get("metadata") or {}).get("max_amount")
+        )
+        current_amount = coerce_limit_int(
+            (current.get("limits") or {}).get("per_occurrence")
+        )
+        if max_amount is None:
+            audit.append(_audit_record(candidate, "suggested", "rental_max_required"))
+        elif current_amount != max_amount:
+            audit.append(_audit_record(candidate, "suggested", "rental_limit_conflict"))
+        elif candidate_limits and current.get("limits") != candidate_limits:
+            current["limits"] = candidate_limits
+            audit.append(_audit_record(candidate, "applied", "replaced_limit"))
+        else:
+            audit.append(_audit_record(candidate, "skipped", "already_matching"))
+        return
+
+    if not existing:
+        coverages.append(row)
+        audit.append(_audit_record(candidate, "applied", "added_missing"))
+        return
+
+    audit.append(_audit_record(candidate, "skipped", "coverage_already_present"))
+
+
 def apply_coverage_text_candidates(
     final: dict,
     candidates: list[dict[str, Any]],
     policy_type: str,
 ) -> None:
-    """Apply high-confidence candidates to assembled output and record audit."""
+    """Apply at most one applicable candidate per coverage/vehicle identity."""
     if not candidates:
         return
     audit = final.setdefault("extraction_audit", {}).setdefault(
@@ -326,38 +447,16 @@ def apply_coverage_text_candidates(
     )
     coverages = final.setdefault("coverages", [])
 
+    grouped: dict[tuple[str | None, str | None], list[dict[str, Any]]] = {}
     for candidate in candidates:
-        action = candidate.get("action")
-        if action == "suggest_only":
+        if candidate.get("action") == "suggest_only":
             audit.append(_audit_record(candidate, "suggested", "ambiguous_candidate"))
             continue
+        grouped.setdefault(_candidate_row_key(candidate), []).append(candidate)
 
-        row = _candidate_row(candidate)
-        is_valid, reason = _validate_candidate_row(row, policy_type)
-        if not is_valid:
-            audit.append(_audit_record(candidate, "rejected", reason))
-            continue
-
-        code = row.get("coverage_code")
-        existing = [
-            coverage
-            for coverage in coverages
-            if isinstance(coverage, dict) and coverage.get("coverage_code") == code
-        ]
-
-        if not existing:
-            coverages.append(row)
-            audit.append(_audit_record(candidate, "applied", "added_missing"))
-            continue
-
-        if action == "replace_limit":
-            current = existing[0]
-            candidate_limits = row.get("limits") or {}
-            if candidate_limits and current.get("limits") != candidate_limits:
-                current["limits"] = candidate_limits
-                audit.append(_audit_record(candidate, "applied", "replaced_limit"))
-            else:
-                audit.append(_audit_record(candidate, "skipped", "already_matching"))
-            continue
-
-        audit.append(_audit_record(candidate, "skipped", "coverage_already_present"))
+    for group in grouped.values():
+        ordered = sorted(group, key=_candidate_priority)
+        winner = ordered[0]
+        for duplicate in ordered[1:]:
+            audit.append(_audit_record(duplicate, "skipped", "duplicate_candidate"))
+        _apply_one_candidate(final, audit, coverages, winner, policy_type)

@@ -39,7 +39,16 @@ Do not change coverage-ontology validation unless the task explicitly requires a
 
 ## Deterministic repairs and audit
 
-Local-text repairs and coverage audits are deterministic, ontology-validated, and warning-only where documented. In this present-state repair path they never invent evidence, never block saves, and never trigger a second Gemini call. That second-call restriction applies to current deterministic repairs only. It does not describe the future targeted verifier. Audit entries record repair decisions without storing sensitive document content.
+Legacy local-text repairs run through one explicit, route-gated compatibility stage. The stage receives the effective policy type, document type, and data source; it does not select authority from carrier names or model confidence.
+
+The retained dispositions are bounded:
+
+- General coverage candidates remain limited to full-policy Commercial/Personal Auto routes. They add missing UM/UIM and physical-damage facts, and may replace Rental only when an explicit per-day amount and matching maximum establish the existing limit as the detected maximum. Alternative candidates are audit-only.
+- GL text limits remain fill-only for supported commercial products on extractable policy/COI routes. COI writes require a unique policy-number match or a sole policy row.
+- Cargo/reefer and memorandum physical-damage repairs run only for `commercial_auto + memorandum + coi_summary`; ambiguous multi-policy summaries skip all scalar and row writes.
+- NHTSA is not an extraction-assembly authority. Assembly uses local VIN normalization, WMI/keyword classification, and bounded extracted GVW; the standalone NHTSA utility remains available to non-assembly workflows.
+
+Every provider, synthesized, candidate, and memo coverage row is checked against the existing ontology/product rules before final output. Invalid derived or repaired rows are rejected with bounded audit reasons; validators do not invent replacement values. The compatibility stage never triggers a second Gemini call and does not widen M11 verifier eligibility or activate M12 `TARGETED` extraction. Audit entries record repair decisions without adding sensitive document content to logs or telemetry.
 
 Slash-limit strings such as `$500,000/$1,000,000` are parsed once; coercion must not silently take only the left side.
 

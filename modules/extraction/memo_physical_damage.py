@@ -150,13 +150,62 @@ def extract_memo_physical_damage_schedule(
     return out
 
 
+def _coi_policy_rows(final: dict) -> list[dict]:
+    summary = final.get("coi_summary")
+    if not isinstance(summary, dict) or not isinstance(summary.get("policies"), list):
+        return []
+    return [row for row in summary["policies"] if isinstance(row, dict)]
+
+
+def _resolve_coi_target_rows(final: dict) -> list[dict]:
+    policies = _coi_policy_rows(final)
+    if not policies:
+        return []
+    policy = final.get("policy") or {}
+    policy_number = str(policy.get("policy_number") or "").strip().lower()
+    if policy_number:
+        matched = [
+            row
+            for row in policies
+            if str(row.get("policy_number") or "").strip().lower() == policy_number
+        ]
+        if len(matched) == 1:
+            return matched
+        if matched:
+            return []
+    if len(policies) == 1:
+        return [policies[0]]
+    return []
+
+
+def _record_coi_skip(final: dict, reason: str) -> None:
+    final.setdefault("extraction_audit", {}).setdefault(
+        "memo_physical_damage", []
+    ).append({
+        "field": "coi_summary_policy_limits",
+        "status": "skipped",
+        "reason": reason,
+        "policy_row_count": len(_coi_policy_rows(final)),
+    })
+
+
 def apply_memo_physical_damage_repairs(
     final: dict,
     processor,
     *,
     policy_data_source: str,
+    policy_type: str | None = None,
+    document_type: str | None = None,
+    target_rows: list[dict] | None = None,
 ) -> None:
-    """Attach VIN-scoped COMP/COLL rows and modal policy deductibles."""
+    """Attach memo rows only on the bounded commercial-auto COI route."""
+    if (policy_type, document_type, policy_data_source) != (
+        "commercial_auto",
+        "memorandum",
+        "coi_summary",
+    ):
+        return
+
     result = extract_memo_physical_damage_schedule(
         processor,
         final.get("vehicles") or [],
@@ -164,6 +213,18 @@ def apply_memo_physical_damage_repairs(
     audit = result.pop("_audit", None)
     if audit:
         final.setdefault("extraction_audit", {})["memo_physical_damage"] = audit
+
+    rows = None
+    if policy_data_source == "coi_summary":
+        rows = _resolve_coi_target_rows(final) if target_rows is None else target_rows
+        if not rows:
+            _record_coi_skip(
+                final,
+                "ambiguous_policy_rows"
+                if len(_coi_policy_rows(final)) > 1
+                else "missing_policy_target",
+            )
+            return
 
     coverages = result.get("coverages") or []
     if coverages:
@@ -182,6 +243,7 @@ def apply_memo_physical_damage_repairs(
                 continue
             entry = {k: v for k, v in row.items() if k != "_backfill_source"}
             existing.append(entry)
+            existing_keys.add(key)
             final.setdefault("extraction_audit", {}).setdefault(
                 "backfilled_coverages", []
             ).append({
@@ -198,16 +260,12 @@ def apply_memo_physical_damage_repairs(
         policy["coll_deductible"] = result["coll_deductible"]
 
     if policy_data_source == "coi_summary":
-        summary = final.get("coi_summary")
-        if isinstance(summary, dict):
-            for row in summary.get("policies") or []:
-                if not isinstance(row, dict):
-                    continue
-                limits = row.get("limits")
-                if not isinstance(limits, dict):
-                    limits = {}
-                    row["limits"] = limits
-                if result.get("comp_deductible") and not limits.get("comp_deductible"):
-                    limits["comp_deductible"] = result["comp_deductible"]
-                if result.get("coll_deductible") and not limits.get("coll_deductible"):
-                    limits["coll_deductible"] = result["coll_deductible"]
+        for row in rows or []:
+            limits = row.get("limits")
+            if not isinstance(limits, dict):
+                limits = {}
+                row["limits"] = limits
+            if result.get("comp_deductible") and not limits.get("comp_deductible"):
+                limits["comp_deductible"] = result["comp_deductible"]
+            if result.get("coll_deductible") and not limits.get("coll_deductible"):
+                limits["coll_deductible"] = result["coll_deductible"]

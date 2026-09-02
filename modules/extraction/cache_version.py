@@ -41,6 +41,7 @@ _ASSEMBLY_HASH_FILES = (
     Path(__file__).resolve().parent / "strategy.py",
     Path(__file__).resolve().parent / "document_routing.py",
     Path(__file__).resolve().parent / "extraction_assembly.py",
+    Path(__file__).resolve().parent / "legacy_repairs.py",
     Path(__file__).resolve().parent / "coverage_registry_minify.py",
     Path(__file__).resolve().parent / "coverage_signal_audit.py",
     Path(__file__).resolve().parent / "coverage_text_candidates.py",

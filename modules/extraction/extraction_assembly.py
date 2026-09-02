@@ -23,13 +23,7 @@ from .extraction_types import ExtractionContext
 from .extraction_response import clean_coverage_zeros
 from .pdf_ops import PdfProcessor
 from .coverage_backfill import synthesize_missing_coverages
-from .coverage_text_candidates import (
-    apply_coverage_text_candidates,
-    extract_coverage_text_candidates,
-)
-from .gl_flat_limits import apply_gl_flat_repairs
-from .memo_cargo_reefer import apply_memo_cargo_reefer_repairs
-from .memo_physical_damage import apply_memo_physical_damage_repairs
+from .legacy_repairs import apply_legacy_repairs
 
 
 def apply_auto_liability_rules(coverages, policy_type):
@@ -119,6 +113,38 @@ def _enrich_all_coverages(final: dict) -> None:
     ]
 
 
+def _validate_final_coverages(final: dict, policy_type: str) -> None:
+    """Apply the same ontology/product gate to every final coverage source."""
+    accepted: list[dict] = []
+    rejected = final.setdefault("extraction_audit", {}).setdefault(
+        "rejected_coverages", []
+    )
+    for coverage in final.get("coverages") or []:
+        if not isinstance(coverage, dict):
+            rejected.append({"coverage_code": None, "reason": "malformed_coverage_row"})
+            continue
+        row = enrich_coverage_from_registry(coverage)
+        code = row.get("coverage_code")
+        if not code:
+            rejected.append({"coverage_code": None, "reason": "missing_coverage_code"})
+            continue
+        if not is_coverage_allowed_for_policy_type(code, policy_type):
+            rejected.append({
+                "coverage_code": code,
+                "reason": f"not_allowed_for_policy_type:{policy_type}",
+            })
+            continue
+        is_valid, reason = validate_coverage(row)
+        if not is_valid:
+            rejected.append({
+                "coverage_code": code,
+                "reason": f"final_coverage_invalid:{reason}",
+            })
+            continue
+        accepted.append(row)
+    final["coverages"] = accepted
+
+
 def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) -> dict:
     comp = ctx.extracted_data.get("compliance") or {}
     pol_decl = ctx.extracted_data.get("policy", {}) or {}
@@ -162,6 +188,7 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
             extracted_chassis=v.get("chassis"),
             extracted_body=v.get("body"),
             gvw=v.get("gvw"),
+            skip_nhtsa=True,
         )
         v["type"] = refined["final_type"]
         v["make"] = refined["make"]
@@ -217,20 +244,11 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
 
     policy_data_source = ctx.usage_metadata.get("policy_data_source") or "full_policy"
 
-    apply_gl_flat_repairs(
+    apply_legacy_repairs(
         final,
         processor,
-        ctx.policy_type,
-        policy_data_source=policy_data_source,
-    )
-    apply_memo_cargo_reefer_repairs(
-        final,
-        processor,
-        policy_data_source=policy_data_source,
-    )
-    apply_memo_physical_damage_repairs(
-        final,
-        processor,
+        policy_type=ctx.policy_type,
+        document_type=ctx.classification.get("document_type") or "unknown",
         policy_data_source=policy_data_source,
     )
 
@@ -243,15 +261,10 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
     if _should_synthesize_flat_coverages(policy_data_source, final):
         _append_synthesized_coverages(final, ctx.policy_type)
 
-    if policy_data_source != "coi_summary":
-        candidates = extract_coverage_text_candidates(
-            processor,
-            ctx.policy_type,
-            final["vehicles"],
-        )
-        apply_coverage_text_candidates(final, candidates, ctx.policy_type)
-
-    # Memo/GL/synthesize rows are appended after the early enrich loop — label them.
+    # Compatibility repairs and flat synthesis append rows after the provider
+    # loop.  Re-run the same ontology/product validation before final output.
+    apply_auto_liability_rules(final["coverages"], ctx.policy_type)
+    _validate_final_coverages(final, ctx.policy_type)
     _enrich_all_coverages(final)
 
     enrich_statutory_policy_display(final)

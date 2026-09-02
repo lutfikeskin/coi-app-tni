@@ -1,5 +1,6 @@
 from modules.extraction.extraction_assembly import assemble_extraction_result
 from modules.extraction.extraction_types import ExtractionContext
+from modules.extraction.legacy_repairs import apply_legacy_repairs
 
 from fixtures.memo_cgl_collapsed_text import MEMO_CGL_COLLAPSED_PAGE
 
@@ -189,11 +190,12 @@ def test_coi_summary_memo_gets_gl_flat_repairs_without_coverage_rows():
     assert result["policy"]["gl_occurrence_limit"] == "$1,000,000"
     assert result["policy"]["gl_general_aggregate"] == "$2,000,000"
     assert result["policy"]["gl_products_completed_operations_aggregate"] == "$2,000,000"
-    # Single-policy coi_summary synthesizes flat GL into coverages[] for review/save parity.
+    # Commercial Auto's product ontology does not allow GL coverage rows;
+    # repaired GL flats remain available to the COI policy view but cannot
+    # bypass final coverage validation.
     codes = {c.get("coverage_code") for c in result["coverages"]}
-    assert {"GL_OCCURRENCE", "GL_AGGREGATE", "GL_PRODUCTS_COMP_OPS"} <= codes
-    for row in result["coverages"]:
-        assert row.get("display_name"), row
+    assert not {"GL_OCCURRENCE", "GL_AGGREGATE", "GL_PRODUCTS_COMP_OPS"} & codes
+    assert all(row.get("display_name") for row in result["coverages"]), result["coverages"]
     limits = result["coi_summary"]["policies"][0]["limits"]
     assert limits["gl_occurrence_limit"] == "$1,000,000"
     assert limits["gl_general_aggregate"] == "$2,000,000"
@@ -303,6 +305,146 @@ def test_coi_summary_multi_policy_skips_shared_synthesize():
     assert not result["extraction_audit"].get("backfilled_coverages")
     matched_limits = result["coi_summary"]["policies"][1]["limits"]
     assert matched_limits["gl_occurrence_limit"] == "$1,000,000"
+
+
+def test_memo_repairs_fail_closed_for_ambiguous_coi_attribution():
+    final = {
+        "policy": {"policy_number": "UNKNOWN-999"},
+        "coverages": [],
+        "vehicles": [],
+        "coi_summary": {
+            "policies": [
+                {"policy_number": "111", "limits": {}},
+                {"policy_number": "222", "limits": {}},
+            ]
+        },
+        "extraction_audit": {},
+    }
+
+    apply_legacy_repairs(
+        final,
+        StubPdfProcessor([MEMO_CGL_COLLAPSED_PAGE]),
+        policy_type="commercial_auto",
+        document_type="memorandum",
+        policy_data_source="coi_summary",
+    )
+
+    assert "cargo_limit" not in final["policy"]
+    assert "comp_deductible" not in final["policy"]
+    assert final["coverages"] == []
+    assert any(
+        row.get("reason") == "ambiguous_policy_rows"
+        for row in final["extraction_audit"]["memo_cargo_reefer"]
+    )
+    assert any(
+        row.get("reason") == "ambiguous_policy_rows"
+        for row in final["extraction_audit"]["memo_physical_damage"]
+    )
+
+
+def test_memo_repairs_are_route_gated():
+    final = {
+        "policy": {},
+        "coverages": [],
+        "vehicles": [],
+        "coi_summary": {"policies": [{"policy_number": "1", "limits": {}}]},
+        "extraction_audit": {},
+    }
+
+    apply_legacy_repairs(
+        final,
+        StubPdfProcessor([MEMO_CGL_COLLAPSED_PAGE]),
+        policy_type="personal_auto",
+        document_type="memorandum",
+        policy_data_source="coi_summary",
+    )
+    assert "cargo_limit" not in final["policy"]
+    assert final["coverages"] == []
+    assert "memo_cargo_reefer" not in final["extraction_audit"]
+
+
+def test_memo_repairs_skip_wrong_document_type():
+    final = {
+        "policy": {},
+        "coverages": [],
+        "vehicles": [],
+        "coi_summary": {"policies": [{"policy_number": "1", "limits": {}}]},
+        "extraction_audit": {},
+    }
+
+    apply_legacy_repairs(
+        final,
+        StubPdfProcessor([MEMO_CGL_COLLAPSED_PAGE]),
+        policy_type="commercial_auto",
+        document_type="certificate_of_insurance",
+        policy_data_source="coi_summary",
+    )
+
+    assert "cargo_limit" not in final["policy"]
+    assert "comp_deductible" not in final["policy"]
+    assert final["coverages"] == []
+    assert "memo_cargo_reefer" not in final["extraction_audit"]
+    assert "memo_physical_damage" not in final["extraction_audit"]
+
+
+def test_memo_repairs_skip_wrong_policy_data_source():
+    final = {
+        "policy": {},
+        "coverages": [],
+        "vehicles": [],
+        "coi_summary": {"policies": [{"policy_number": "1", "limits": {}}]},
+        "extraction_audit": {},
+    }
+
+    apply_legacy_repairs(
+        final,
+        StubPdfProcessor([MEMO_CGL_COLLAPSED_PAGE]),
+        policy_type="commercial_auto",
+        document_type="memorandum",
+        policy_data_source="full_policy",
+    )
+
+    assert "cargo_limit" not in final["policy"]
+    assert "comp_deductible" not in final["policy"]
+    assert final["coverages"] == []
+    assert "memo_cargo_reefer" not in final["extraction_audit"]
+    assert "memo_physical_damage" not in final["extraction_audit"]
+
+
+def test_assembly_passes_no_network_vehicle_refinement_flag(monkeypatch):
+    seen = {}
+
+    def fake_refine_vehicle_type(**kwargs):
+        seen.update(kwargs)
+        return {
+            "final_type": "Cargo Van",
+            "make": kwargs.get("make"),
+            "model": kwargs.get("model"),
+            "vin": kwargs.get("vin"),
+            "chassis": kwargs.get("extracted_chassis"),
+            "body": kwargs.get("extracted_body"),
+            "gvw": kwargs.get("gvw"),
+        }
+
+    monkeypatch.setattr(
+        "modules.extraction.extraction_assembly.refine_vehicle_type",
+        fake_refine_vehicle_type,
+    )
+    ctx = ExtractionContext(file_bytes=b"%PDF", file_hash="hash")
+    ctx.classification = {
+        "document_type": "declarations_page",
+        "policy_type": "commercial_auto",
+    }
+    ctx.extracted_data = {
+        "policy": {},
+        "vehicles": [{"vin": "W1Y40BHY3NT108525"}],
+        "coverages": [],
+        "drivers": [],
+    }
+
+    assemble_extraction_result(ctx, StubPdfProcessor([""]))
+
+    assert seen["skip_nhtsa"] is True
 
 
 def test_coi_summary_gl_repairs_match_policy_number_row_only():

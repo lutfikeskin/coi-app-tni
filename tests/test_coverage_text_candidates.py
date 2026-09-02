@@ -186,3 +186,143 @@ def test_apply_candidates_records_suggestion_without_mutating_coverages():
 
     assert final["coverages"] == []
     assert final["extraction_audit"]["coverage_text_candidates"][0]["status"] == "suggested"
+
+
+def test_apply_candidates_deduplicates_physical_damage_by_semantic_identity():
+    candidates = extract_coverage_text_candidates(
+        StubPdfProcessor(
+            [
+                "Comp/Glass\nDeductible\n$1,000/$0\nComp/Glass\nPremium\n$235\n"
+                "Coll Waiver\nDeductible\n$1,000\nColl Waiver\nPremium\n$1327"
+            ]
+        ),
+        "commercial_auto",
+        VALID_VEHICLE,
+    )
+    final = {"coverages": [], "extraction_audit": {}}
+
+    # Discovery order must not turn premium amounts into fallback mutations.
+    apply_coverage_text_candidates(final, list(reversed(candidates)), "commercial_auto")
+
+    rows = {(row["coverage_code"], row.get("vehicle_vin")): row for row in final["coverages"]}
+    assert rows[("COMP", "W1Y40BHY3NT108525")]["deductible"] == 1000
+    assert rows[("COLL", "W1Y40BHY3NT108525")]["deductible"] == 1000
+    duplicate_audits = [
+        row
+        for row in final["extraction_audit"]["coverage_text_candidates"]
+        if row.get("reason") == "duplicate_candidate"
+    ]
+    assert len(duplicate_audits) == 2
+
+
+def test_rental_conflict_is_suggestion_only():
+    final = {
+        "coverages": [
+            {
+                "coverage_code": "RENTAL",
+                "family": "physical_damage",
+                "limit_structure": "per_occurrence",
+                "limits": {"per_occurrence": 500},
+            }
+        ],
+        "extraction_audit": {},
+    }
+    candidate = {
+        "coverage_code": "RENTAL",
+        "limits": {"per_occurrence": 40},
+        "deductible": None,
+        "vehicle_vin": None,
+        "confidence": "high",
+        "page_index": 1,
+        "matched_text": "Rental Limit $40 per day Max $1,200",
+        "source": "pdf_text_candidate",
+        "action": "replace_limit",
+        "metadata": {"max_amount": 1200},
+    }
+
+    apply_coverage_text_candidates(final, [candidate], "commercial_auto")
+
+    assert final["coverages"][0]["limits"] == {"per_occurrence": 500}
+    audit = final["extraction_audit"]["coverage_text_candidates"][0]
+    assert audit["status"] == "suggested"
+    assert audit["reason"] == "rental_limit_conflict"
+
+
+def test_rental_replacement_matches_vehicle_scoped_row_without_duplicate():
+    final = {
+        "coverages": [
+            {
+                "coverage_code": "RENTAL",
+                "family": "physical_damage",
+                "limit_structure": "per_occurrence",
+                "limits": {"per_occurrence": 1200},
+                "vehicle_vin": "W1Y40BHY3NT108525",
+            }
+        ],
+        "extraction_audit": {},
+    }
+    candidate = {
+        "coverage_code": "RENTAL",
+        "limits": {"per_occurrence": 40},
+        "deductible": None,
+        "vehicle_vin": None,
+        "confidence": "high",
+        "page_index": 1,
+        "matched_text": "Rental Limit $40 per day Max $1,200",
+        "source": "pdf_text_candidate",
+        "action": "replace_limit",
+        "metadata": {"max_amount": 1200},
+    }
+
+    apply_coverage_text_candidates(final, [candidate], "commercial_auto")
+
+    assert len(final["coverages"]) == 1
+    assert final["coverages"][0]["vehicle_vin"] == "W1Y40BHY3NT108525"
+    assert final["coverages"][0]["limits"] == {"per_occurrence": 40}
+    assert final["extraction_audit"]["coverage_text_candidates"][0]["reason"] == (
+        "replaced_limit"
+    )
+
+
+def test_rental_replacement_skips_ambiguous_existing_rows():
+    final = {
+        "coverages": [
+            {
+                "coverage_code": "RENTAL",
+                "family": "physical_damage",
+                "limit_structure": "per_occurrence",
+                "limits": {"per_occurrence": 1200},
+                "vehicle_vin": "W1Y40BHY3NT108525",
+            },
+            {
+                "coverage_code": "RENTAL",
+                "family": "physical_damage",
+                "limit_structure": "per_occurrence",
+                "limits": {"per_occurrence": 1200},
+                "vehicle_vin": "1FTFW1E50LFA00001",
+            },
+        ],
+        "extraction_audit": {},
+    }
+    candidate = {
+        "coverage_code": "RENTAL",
+        "limits": {"per_occurrence": 40},
+        "deductible": None,
+        "vehicle_vin": None,
+        "confidence": "high",
+        "page_index": 1,
+        "matched_text": "Rental Limit $40 per day Max $1,200",
+        "source": "pdf_text_candidate",
+        "action": "replace_limit",
+        "metadata": {"max_amount": 1200},
+    }
+
+    apply_coverage_text_candidates(final, [candidate], "commercial_auto")
+
+    assert [row["limits"] for row in final["coverages"]] == [
+        {"per_occurrence": 1200},
+        {"per_occurrence": 1200},
+    ]
+    audit = final["extraction_audit"]["coverage_text_candidates"][0]
+    assert audit["status"] == "suggested"
+    assert audit["reason"] == "rental_ambiguous_existing"

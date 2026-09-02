@@ -225,8 +225,10 @@ def _resolve_coi_summary_target_rows(final: dict) -> list[dict]:
             for row in policies
             if _clean_policy_number(row.get("policy_number")) == policy_number
         ]
-        if matched:
+        if len(matched) == 1:
             return matched
+        if matched:
+            return []
     if len(policies) == 1:
         return [policies[0]]
     return []

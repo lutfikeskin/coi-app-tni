@@ -117,13 +117,62 @@ def _apply_flat_if_empty(target: dict, repairs: dict, keys: tuple[str, ...]) -> 
     return changed
 
 
+def _coi_policy_rows(final: dict) -> list[dict]:
+    summary = final.get("coi_summary")
+    if not isinstance(summary, dict) or not isinstance(summary.get("policies"), list):
+        return []
+    return [row for row in summary["policies"] if isinstance(row, dict)]
+
+
+def _resolve_coi_target_rows(final: dict) -> list[dict]:
+    policies = _coi_policy_rows(final)
+    if not policies:
+        return []
+    policy = final.get("policy") or {}
+    policy_number = str(policy.get("policy_number") or "").strip().lower()
+    if policy_number:
+        matched = [
+            row
+            for row in policies
+            if str(row.get("policy_number") or "").strip().lower() == policy_number
+        ]
+        if len(matched) == 1:
+            return matched
+        if matched:
+            return []
+    if len(policies) == 1:
+        return [policies[0]]
+    return []
+
+
+def _record_coi_skip(final: dict, reason: str) -> None:
+    final.setdefault("extraction_audit", {}).setdefault(
+        "memo_cargo_reefer", []
+    ).append({
+        "field": "coi_summary_policy_limits",
+        "status": "skipped",
+        "reason": reason,
+        "policy_row_count": len(_coi_policy_rows(final)),
+    })
+
+
 def apply_memo_cargo_reefer_repairs(
     final: dict,
     processor,
     *,
     policy_data_source: str,
+    policy_type: str | None = None,
+    document_type: str | None = None,
+    target_rows: list[dict] | None = None,
 ) -> None:
-    """Fill missing cargo/reefer flat fields on policy and coi_summary rows."""
+    """Fill memo cargo/reefer fields only on the bounded memo COI route."""
+    if (policy_type, document_type, policy_data_source) != (
+        "commercial_auto",
+        "memorandum",
+        "coi_summary",
+    ):
+        return
+
     repairs = extract_memo_cargo_reefer_limits(processor)
     audit = repairs.pop("_audit", None)
     if audit:
@@ -133,17 +182,18 @@ def apply_memo_cargo_reefer_repairs(
 
     keys = ("cargo_limit", "cargo_deductible", "reefer_limit", "reefer_deductible")
     policy = final.setdefault("policy", {})
+    rows = _resolve_coi_target_rows(final) if target_rows is None else target_rows
+    if not rows:
+        _record_coi_skip(
+            final,
+            "ambiguous_policy_rows"
+            if len(_coi_policy_rows(final)) > 1
+            else "missing_policy_target",
+        )
+        return
+
     _apply_flat_if_empty(policy, repairs, keys)
-
-    if policy_data_source != "coi_summary":
-        return
-
-    summary = final.get("coi_summary")
-    if not isinstance(summary, dict):
-        return
-    for row in summary.get("policies") or []:
-        if not isinstance(row, dict):
-            continue
+    for row in rows:
         limits = row.get("limits")
         if not isinstance(limits, dict):
             limits = {}
