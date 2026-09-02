@@ -213,6 +213,8 @@ def _render_bulk_batch_review(
                 record_coi_interests(
                     ctx,
                     tuple(batch_state.get("draft_interests", [])),
+                    delivery_channel="bulk_gmail_draft",
+                    batch_uuid=batch_uuid,
                 )
                 service = ctx.services.draft_operations(operation_session)
                 service.queue_prepared_batch(

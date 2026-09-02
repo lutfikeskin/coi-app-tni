@@ -113,6 +113,16 @@ A valid single or bulk COI may be previewed without changing the policy. Its hol
 
 Persistence is append-only and preserves manually maintained additional interests. The normalized `(name, address, interest_type)` signature from `core/collection_compare.py` makes Streamlit reruns and repeated generation idempotent while allowing the same party to hold distinct relationship types. New relationships update policy recency, add a `COI_Generation` policy-history version containing the collection delta, and emit a redacted `coi.additional_interest_recorded` audit event. Audit metadata excludes holder names, addresses, recipients, policy numbers, and PDF bytes. The existing `additional_interests` schema already stores the required fields, so this behavior requires no migration.
 
+## COI issuance ledger
+
+`coi_issuances` stores one append-only row for each delivered COI, including downloads and Gmail drafts. The row
+keeps the holder and policy snapshot, relationship type, actor and correlation metadata, and delivery channel
+(`single_pdf`, `bulk_zip`, `gmail_draft`, or `bulk_gmail_draft`). Repeated deliveries of an already-known holder
+therefore create additional issuance rows without duplicating the `additional_interests` relationship.
+
+Telemetry **Top Additional Insureds** counts distinct policies and customers from `additional_interests` for all
+time, while its delivered COI count comes from `coi_issuances` within the selected time window.
+
 ## COI Gmail draft operations
 
 `coi_email_operations` stores durable state for single and bulk Gmail draft creation: unique application and RFC 822 message IDs, optional batch/policy/user references, normalized recipients, frozen email/PDF content, attachment hash and size, provider identifiers, attempt count, status, safe errors, and lifecycle timestamps.

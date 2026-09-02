@@ -52,6 +52,19 @@ class _Workflow:
         self.recorded_interests.append((interest, correlation_id))
         return SimpleNamespace(created=len(self.recorded_interests) == 1, interest_id=1)
 
+    def record_delivered_coi(
+        self,
+        interest,
+        *,
+        delivery_channel,
+        batch_uuid=None,
+        correlation_id=None,
+    ):
+        self.recorded_interests.append(
+            (interest, correlation_id, delivery_channel, batch_uuid)
+        )
+        return SimpleNamespace(created=len(self.recorded_interests) == 1, interest_id=1)
+
 
 def test_holder_quick_fill_normalizes_newline_recipients(monkeypatch):
     state = {}

@@ -10,7 +10,7 @@ import pandas as pd
 from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
-from core.database import ApiUsage, AppEvent
+from core.database import AdditionalInterest, ApiUsage, AppEvent, COIIssuance, Policy
 
 
 RANGE_OPTIONS = {
@@ -162,6 +162,70 @@ class TelemetryQueryService:
             ]
         )
 
+    def top_additional_insureds_dataframe(
+        self,
+        window: TelemetryWindow,
+        *,
+        interest_type: str | None = None,
+        limit: int = 25,
+    ) -> pd.DataFrame:
+        holder_key = func.lower(func.trim(AdditionalInterest.name)).label("holder_key")
+        interest_query = (
+            self.session.query(
+                holder_key,
+                func.max(AdditionalInterest.name).label("holder"),
+                func.count(func.distinct(AdditionalInterest.policy_id)).label("policies"),
+                func.count(func.distinct(Policy.customer_id)).label("customers"),
+            )
+            .join(Policy, AdditionalInterest.policy_id == Policy.id)
+            .filter(AdditionalInterest.name.isnot(None))
+        )
+        if interest_type is not None:
+            interest_query = interest_query.filter(
+                func.lower(AdditionalInterest.interest_type) == interest_type.casefold()
+            )
+        interest_rows = interest_query.group_by(holder_key).all()
+
+        issuance_key = COIIssuance.holder_name_key.label("holder_key")
+        issuance_query = (
+            apply_window(
+                self.session.query(
+                    issuance_key,
+                    func.count(COIIssuance.id).label("cois_issued"),
+                    func.max(COIIssuance.issued_at).label("last_issued"),
+                ),
+                COIIssuance,
+                window,
+                column=COIIssuance.issued_at,
+            )
+            .filter(COIIssuance.holder_name_key.isnot(None))
+        )
+        if interest_type is not None:
+            issuance_query = issuance_query.filter(
+                func.lower(COIIssuance.interest_type) == interest_type.casefold()
+            )
+        issuance_rows = issuance_query.group_by(issuance_key).all()
+
+        columns = ["holder_key", "holder", "policies", "customers"]
+        interest_df = pd.DataFrame(interest_rows, columns=columns)
+        issuance_df = pd.DataFrame(
+            issuance_rows,
+            columns=["holder_key", "cois_issued", "last_issued"],
+        )
+        if interest_df.empty:
+            return pd.DataFrame(
+                columns=["holder", "policies", "customers", "cois_issued", "last_issued"]
+            )
+        result = interest_df.merge(issuance_df, on="holder_key", how="left")
+        result["cois_issued"] = result["cois_issued"].fillna(0).astype(int)
+        result = result.sort_values(
+            ["policies", "cois_issued"],
+            ascending=[False, False],
+        ).head(max(0, int(limit)))
+        return result[
+            ["holder", "policies", "customers", "cois_issued", "last_issued"]
+        ].reset_index(drop=True)
+
     def incident_dataframe(self, window: TelemetryWindow) -> pd.DataFrame:
         event_rows = (
             apply_window(self.session.query(AppEvent), AppEvent, window)
@@ -263,18 +327,20 @@ def build_window(label: str) -> TelemetryWindow:
     )
 
 
-def apply_window(query, model, window: TelemetryWindow):
+def apply_window(query, model, window: TelemetryWindow, *, column=None):
     if window.cutoff is not None:
-        query = query.filter(model.timestamp >= window.cutoff)
+        timestamp_column = column if column is not None else model.timestamp
+        query = query.filter(timestamp_column >= window.cutoff)
     return query
 
 
-def apply_previous_window(query, model, window: TelemetryWindow):
+def apply_previous_window(query, model, window: TelemetryWindow, *, column=None):
     if window.previous_start is None or window.previous_end is None:
         return query.filter(False)
+    timestamp_column = column if column is not None else model.timestamp
     return query.filter(
-        model.timestamp >= window.previous_start,
-        model.timestamp < window.previous_end,
+        timestamp_column >= window.previous_start,
+        timestamp_column < window.previous_end,
     )
 
 
@@ -439,7 +505,24 @@ def coi_stats(session, window: TelemetryWindow, *, previous: bool = False) -> di
     ) + event_count(
         session, "coi_generated_bulk", window=window, status="failure", previous=previous
     )
-    return {"single": single, "bulk": bulk, "failures": failures, "total": single + bulk}
+    issued = coi_issuance_count(session, window, previous=previous)
+    return {
+        "single": single,
+        "bulk": bulk,
+        "failures": failures,
+        "total": single + bulk,
+        "issued": issued,
+    }
+
+
+def coi_issuance_count(session, window: TelemetryWindow, *, previous: bool = False) -> int:
+    query = session.query(func.count(COIIssuance.id))
+    query = (
+        apply_previous_window(query, COIIssuance, window, column=COIIssuance.issued_at)
+        if previous
+        else apply_window(query, COIIssuance, window, column=COIIssuance.issued_at)
+    )
+    return int(query.scalar() or 0)
 
 
 def retry_count(session, window: TelemetryWindow, *, previous: bool = False) -> int:
