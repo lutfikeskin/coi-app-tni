@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from pathlib import PurePosixPath
 from typing import Any, Mapping
 
 from core.application.errors import ApplicationValidationError, FieldError
@@ -24,6 +26,7 @@ CORPUS_TIERS = frozenset({"sanitized", "private"})
 COMPARE_MODES = frozenset({"structured", "flat"})
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
+_SAFE_SLUG_RE = re.compile(r"^[a-z0-9]+(?:_[a-z0-9]+)*$")
 _CARRIER_RE = re.compile(r"[^a-z0-9_-]+")
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -170,7 +173,40 @@ def private_corpus_root(*, env: Mapping[str, str] | None = None) -> Path:
                 ),
             ),
         )
-    return Path(raw)
+    root = Path(raw).expanduser()
+    if not root.is_absolute():
+        raise ApplicationValidationError(
+            "Private holdouts need an absolute root outside the repository.",
+            field_errors=(FieldError("tier", "Use an absolute private corpus root."),),
+        )
+    resolved = root.resolve()
+    repository = _REPO_ROOT.resolve()
+    if resolved == repository or resolved.is_relative_to(repository):
+        raise ApplicationValidationError(
+            "Private holdouts must be stored outside the repository.",
+            field_errors=(
+                FieldError("tier", "Choose a private corpus root outside the repository."),
+            ),
+        )
+    return root
+
+
+def private_corpus_configured(*, env: Mapping[str, str] | None = None) -> bool:
+    try:
+        private_corpus_root(env=env)
+    except ApplicationValidationError:
+        return False
+    return True
+
+
+def validate_corpus_slug(slug: str) -> str:
+    value = (slug or "").strip()
+    if not _SAFE_SLUG_RE.fullmatch(value):
+        raise ApplicationValidationError(
+            "The saved corpus target is invalid.",
+            field_errors=(FieldError("source_filename", "Unsafe corpus slug."),),
+        )
+    return value
 
 
 def corpus_root_for_tier(
@@ -213,10 +249,22 @@ def build_corpus_destination(
     repo_root: Path | None = None,
     env: Mapping[str, str] | None = None,
     replace: bool = False,
+    exact_slug: str | None = None,
 ) -> CorpusDestination:
     root = corpus_root_for_tier(intake.tier, repo_root=repo_root, env=env)
     directory = root / intake.carrier / intake.document_type
-    slug = _unique_slug(directory, slugify_filename(intake.source_filename), replace=replace)
+    resolved_root = root.resolve()
+    resolved_directory = directory.resolve()
+    if not resolved_directory.is_relative_to(resolved_root):
+        raise ApplicationValidationError(
+            "The corpus bucket resolves outside its configured root.",
+            field_errors=(FieldError("carrier", "Unsafe corpus destination."),),
+        )
+    slug = (
+        validate_corpus_slug(exact_slug)
+        if exact_slug is not None
+        else _unique_slug(directory, slugify_filename(intake.source_filename), replace=replace)
+    )
     pdf_path = directory / f"{slug}.pdf"
     golden_path = directory / f"{slug}.json"
     extracted_path = directory / f"{slug}.extracted.json"
@@ -293,6 +341,78 @@ def build_manifest_stub(intake: CorpusIntake, destination: CorpusDestination) ->
     }
 
 
+def corpus_slug_from_summary(summary: Mapping[str, Any], intake: CorpusIntake) -> str:
+    """Return the persisted target for replace, including safe legacy summaries."""
+
+    stored = str(summary.get("corpus_slug") or "").strip()
+    if stored:
+        stored = validate_corpus_slug(stored)
+        legacy = dict(summary)
+        legacy.pop("corpus_slug", None)
+        if corpus_slug_from_summary(legacy, intake) != stored:
+            raise ApplicationValidationError(
+                "The previously saved corpus target cannot be verified.",
+                field_errors=(
+                    FieldError("replace", "Saved target metadata is inconsistent."),
+                ),
+            )
+        return stored
+
+    pdf_raw = str(summary.get("corpus_pdf_path") or "").replace("\\", "/")
+    golden_raw = str(summary.get("corpus_golden_path") or "").replace("\\", "/")
+    if not pdf_raw or not golden_raw:
+        raise ApplicationValidationError(
+            "The previously saved corpus target cannot be verified.",
+            field_errors=(FieldError("replace", "Saved target metadata is incomplete."),),
+        )
+    pdf_path = PurePosixPath(pdf_raw)
+    golden_path = PurePosixPath(golden_raw)
+    if pdf_path.is_absolute() or golden_path.is_absolute():
+        raise ApplicationValidationError(
+            "The previously saved corpus target cannot be verified.",
+            field_errors=(FieldError("replace", "Saved target metadata is unsafe."),),
+        )
+    if ".." in pdf_path.parts or ".." in golden_path.parts:
+        raise ApplicationValidationError(
+            "The previously saved corpus target cannot be verified.",
+            field_errors=(FieldError("replace", "Saved target metadata is unsafe."),),
+        )
+    if pdf_path.suffix != ".pdf" or golden_path.suffix != ".json":
+        raise ApplicationValidationError(
+            "The previously saved corpus target cannot be verified.",
+            field_errors=(FieldError("replace", "Saved target metadata has invalid files."),),
+        )
+    slug = validate_corpus_slug(pdf_path.stem)
+    if golden_path.stem != slug or pdf_path.parent != golden_path.parent:
+        raise ApplicationValidationError(
+            "The previously saved corpus target cannot be verified.",
+            field_errors=(FieldError("replace", "Saved files do not identify one fixture."),),
+        )
+    expected_parent = PurePosixPath(intake.carrier, intake.document_type)
+    if intake.tier == "sanitized":
+        expected_parent = PurePosixPath(*SANITIZED_DATA_DIR.parts) / expected_parent
+    if pdf_path.parent != expected_parent:
+        raise ApplicationValidationError(
+            "The previously saved corpus target cannot be verified.",
+            field_errors=(FieldError("replace", "Saved target is outside its corpus bucket."),),
+        )
+    return slug
+
+
+def _validated_json_bytes(payload: Mapping[str, Any]) -> bytes:
+    serialized = json.dumps(payload, indent=2, default=str, allow_nan=False)
+    json.loads(serialized)
+    return serialized.encode("utf-8")
+
+
+def _stage_file(directory: Path, content: bytes) -> Path:
+    with tempfile.NamedTemporaryFile(dir=directory, prefix=".corpus-", delete=False) as handle:
+        handle.write(content)
+        handle.flush()
+        os.fsync(handle.fileno())
+        return Path(handle.name)
+
+
 def write_corpus_case(
     intake: CorpusIntake,
     *,
@@ -302,32 +422,39 @@ def write_corpus_case(
     repo_root: Path | None = None,
     env: Mapping[str, str] | None = None,
     replace: bool = False,
+    exact_slug: str | None = None,
 ) -> CorpusDestination:
     destination = build_corpus_destination(
-        intake, repo_root=repo_root, env=env, replace=replace
+        intake,
+        repo_root=repo_root,
+        env=env,
+        replace=replace,
+        exact_slug=exact_slug,
     )
     if not replace and _slug_conflicts(destination.directory, destination.slug):
         raise ApplicationValidationError(
             "A corpus fixture with this name already exists.",
             field_errors=(FieldError("source_filename", "Refusing to overwrite existing files."),),
         )
-    destination.directory.mkdir(parents=True, exist_ok=True)
     extracted_payload = build_extracted_payload(extracted)
     expected_payload = build_expected_payload(intake, extracted=extracted, edited=edited)
     stub = build_manifest_stub(intake, destination)
-    destination.pdf_path.write_bytes(pdf_bytes)
-    destination.extracted_path.write_text(
-        json.dumps(extracted_payload, indent=2, default=str),
-        encoding="utf-8",
+    contents = (
+        (destination.pdf_path, bytes(pdf_bytes)),
+        (destination.extracted_path, _validated_json_bytes(extracted_payload)),
+        (destination.golden_path, _validated_json_bytes(expected_payload)),
+        (destination.manifest_stub_path, _validated_json_bytes(stub)),
     )
-    destination.golden_path.write_text(
-        json.dumps(expected_payload, indent=2, default=str),
-        encoding="utf-8",
-    )
-    destination.manifest_stub_path.write_text(
-        json.dumps(stub, indent=2),
-        encoding="utf-8",
-    )
+    destination.directory.mkdir(parents=True, exist_ok=True)
+    staged: list[tuple[Path, Path]] = []
+    try:
+        for target, content in contents:
+            staged.append((_stage_file(destination.directory, content), target))
+        for temporary, target in staged:
+            os.replace(temporary, target)
+    finally:
+        for temporary, _target in staged:
+            temporary.unlink(missing_ok=True)
     return destination
 
 

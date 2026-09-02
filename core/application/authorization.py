@@ -42,6 +42,7 @@ class Capability(str, Enum):
     GMAIL_CONNECT = "gmail.connect"
     BITRIX_MANAGE = "bitrix.manage"
     TELEMETRY_READ = "telemetry.read"
+    EVALUATION_CORPUS_WRITE = "evaluation_corpus.write"
     AUDIT_READ = "audit.read"
     AUDIT_EXPORT = "audit.export"
     ADMIN_USERS = "admin.users"

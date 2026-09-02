@@ -72,6 +72,32 @@ python scripts/run_extraction_evaluation.py
 
 Set `ACCURACY_ALLOW_LIVE=1` plus `GEMINI_API_KEY` for provider-backed field/cohort metrics. Reports record extraction contract identity plus `CACHE_VERSION`, and history identity changes when either the config fingerprint or cache version changes. Live metrics cover critical scalars, collections, coverage recall, coverage precision from exhaustive structured fixtures only, cost, p95 latency, and a golden-reference correction-burden proxy when reviewer corrections are unavailable. Mixed flat/structured cohorts do not publish an inflated coverage-precision aggregate. The fixture manifest is the live-evaluation cohort. Persisted and printed reports keep aggregate counts, field paths, statuses, timings, costs, and contract/config/manifest fingerprints; they omit fixture ids, source paths, and raw document values. Reports write latest JSON/Markdown plus identity-keyed history under ignored `artifacts/`. Do not treat ignored history as a frozen baseline. When `ACCURACY_BASELINE_REPORT` is unset, compare against the tracked aggregate at `tests/accuracy_baseline.json`. Use `ACCURACY_OUTPUT_DIR` to redirect output and `ACCURACY_BASELINE_REPORT` to compare against a specifically approved prior report. Optional env: `ACCURACY_TIER` (`sanitized` | `private` | `release`), `ACCURACY_MAX_CASES`, and `EXTRACTION_PRIVATE_ACCURACY_ROOT` for private holdouts. Exit codes: `0` ok, `1` critical errors, `2` release blocked or incomplete. When touching the evaluation script, manifest, or harness, also run `pytest tests/test_extraction_evaluation_script.py tests/test_accuracy_harness.py tests/test_extraction_compare.py -v`.
 
+### Evaluation corpus authoring
+
+The admin UI writes only to a private holdout root. Set
+`EXTRACTION_PRIVATE_ACCURACY_ROOT` to an absolute directory outside this
+repository; without it, upload is disabled. The web process never promotes
+documents into `tests/data`.
+
+To promote an independently reviewed, deidentified fixture, prepare an
+external directory containing `metadata.json`, `fixture.pdf`,
+`extracted.json`, and `expected.json`. Metadata uses
+`schema_version: "sanitized-bundle/v1"`, sets `deidentified: true`, and
+includes a safe `slug`, `policy_type`, `document_type`, `carrier`, `scanned`,
+and `compare_mode`. Preview the exact targets and hashes first:
+
+```bash
+python scripts/promote_evaluation_fixture.py \
+  --bundle /absolute/path/to/reviewed-bundle \
+  --reviewer reviewer-id \
+  --confirm-deidentified
+```
+
+Add `--apply` only after reviewing the dry-run. Existing complete fixtures
+also require `--replace`. Promotion rejects repository-local or symlinked
+bundles, malformed content, and internal/provider-response fields. It writes
+a content-free privacy receipt but does not modify `tests/accuracy_manifest.json`.
+
 ## Streamlit runtime smoke
 
 Start the production interface with a local password supplied through the environment or an ignored local secrets file. Never commit the value.

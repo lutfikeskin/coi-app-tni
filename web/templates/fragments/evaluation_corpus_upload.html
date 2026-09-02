@@ -42,14 +42,11 @@
         Carrier
         <input type="text" name="carrier" required maxlength="80" placeholder="progressive, geico, generic">
       </label>
-      <label class="process-policy-type">
-        Tier
-        <select name="tier" required>
-          {% for option in corpus.tier_options %}
-          <option value="{{ option.value }}" {% if option.selected %}selected{% endif %}>{{ option.label }}</option>
-          {% endfor %}
-        </select>
-      </label>
+      <div class="process-policy-type">
+        <span>Tier</span>
+        <strong>Private holdout</strong>
+        <input type="hidden" name="tier" value="private">
+      </div>
       <label class="process-policy-type">
         Scanned
         <select name="scanned" required>

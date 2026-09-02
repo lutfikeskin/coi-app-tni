@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 from pypdf import PdfWriter
 
@@ -29,6 +30,14 @@ def _settings(**overrides) -> WebSettings:
     }
     values.update(overrides)
     return WebSettings(**values)
+
+
+@pytest.fixture(autouse=True)
+def _configured_private_corpus(monkeypatch, tmp_path):
+    monkeypatch.setenv(
+        "EXTRACTION_PRIVATE_ACCURACY_ROOT",
+        str(tmp_path / "private-corpus"),
+    )
 
 
 def _session(engine, *, role: str, email: str):
@@ -63,7 +72,7 @@ def _intake_form(csrf: str, idempotency_key: str, **overrides) -> dict[str, str]
         "policy_type": "commercial_auto",
         "document_type": "declarations_page",
         "carrier": "progressive",
-        "tier": "sanitized",
+        "tier": "private",
         "scanned": "false",
         "compare_mode": "structured",
     }
@@ -92,9 +101,14 @@ def test_evaluation_corpus_is_admin_only(monkeypatch, tmp_path):
             files={"file": ("x.pdf", _blank_pdf(), "application/pdf")},
             headers={"X-CSRF-Token": operator.csrf_token},
         )
+        save = client.post(
+            "/admin/evaluation-corpus/jobs/00000000-0000-0000-0000-000000000000/save",
+            data={"_csrf": operator.csrf_token},
+            headers={"X-CSRF-Token": operator.csrf_token},
+        )
 
     assert anonymous.status_code == 401
-    assert forbidden.status_code == upload.status_code == 403
+    assert forbidden.status_code == upload.status_code == save.status_code == 403
     assert forbidden.json()["error_code"] == "auth.missing_capability"
 
 
@@ -115,6 +129,8 @@ def test_evaluation_corpus_page_requires_intake_questions(monkeypatch, tmp_path)
     assert 'name="document_type"' in page.text
     assert 'name="carrier"' in page.text
     assert 'name="tier"' in page.text
+    assert 'value="private"' in page.text
+    assert 'value="sanitized"' not in page.text
     assert 'name="scanned"' in page.text
     assert 'name="compare_mode"' in page.text
     assert "Auto-detect" not in page.text
@@ -149,7 +165,7 @@ def test_upload_rejects_missing_questions(monkeypatch, tmp_path):
                 "idempotency_key": idem,
                 "policy_type": "commercial_auto",
                 "carrier": "progressive",
-                "tier": "sanitized",
+                "tier": "private",
                 "scanned": "false",
                 "compare_mode": "structured",
             },
@@ -182,6 +198,29 @@ def test_upload_rejects_quote_document_type(monkeypatch, tmp_path):
     assert response.status_code == 400
     assert response.json()["error_code"] == "validation.failed"
     assert response.json()["field_errors"][0]["field"] == "document_type"
+
+
+def test_upload_rejects_sanitized_tier(monkeypatch, tmp_path):
+    db_path = tmp_path / "corpus-sanitized.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    admin = _session(init_db(str(db_path)), role="admin", email="admin@example.com")
+
+    with TestClient(
+        create_app(_settings(extraction_jobs_inline_enabled=True), rate_limiter=MemoryRateLimiter())
+    ) as client:
+        client.cookies.set("coi_session", admin.raw_token)
+        response = client.post(
+            "/admin/evaluation-corpus/uploads",
+            data=_intake_form(admin.csrf_token, "sanitized-denied", tier="sanitized"),
+            files={"file": ("x.pdf", _blank_pdf(), "application/pdf")},
+            headers={"X-CSRF-Token": admin.csrf_token},
+        )
+
+    assert response.status_code == 400
+    assert response.json()["field_errors"][0]["field"] == "tier"
+    assert response.json()["field_errors"][0]["message"] == (
+        "Only private holdouts can be uploaded here."
+    )
 
 
 def test_upload_rejects_more_than_corpus_cap(monkeypatch, tmp_path):
@@ -412,8 +451,6 @@ def test_corpus_save_writes_files_without_policy_or_manifest(monkeypatch, tmp_pa
     db_path = tmp_path / "corpus-save.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    monkeypatch.setenv("EVALUATION_CORPUS_REPO_ROOT", str(tmp_path))
-    monkeypatch.delenv("EXTRACTION_PRIVATE_ACCURACY_ROOT", raising=False)
     manifest = Path(__file__).resolve().parents[1] / "tests" / "accuracy_manifest.json"
     manifest_before = manifest.read_bytes()
 
@@ -468,7 +505,7 @@ def test_corpus_save_writes_files_without_policy_or_manifest(monkeypatch, tmp_pa
         assert save.status_code == 303
         assert "saved=1" in save.headers["location"]
 
-        directory = tmp_path / "tests" / "data" / "progressive" / "declarations_page"
+        directory = tmp_path / "private-corpus" / "progressive" / "declarations_page"
         pdf_path = directory / "dec_page.pdf"
         golden_path = directory / "dec_page.json"
         extracted_path = directory / "dec_page.extracted.json"
@@ -487,8 +524,43 @@ def test_corpus_save_writes_files_without_policy_or_manifest(monkeypatch, tmp_pa
         assert golden["policy"]["insured_name"] == "Edited Golden Name"
         assert extracted["policy"]["insured_name"] == "Corpus Fixture"
         assert extracted != golden
-        assert stub["tier"] == "sanitized"
+        assert stub["tier"] == "private"
         assert stub["pdf_path"].endswith("dec_page.pdf")
+
+        first_pdf_before = pdf_path.read_bytes()
+        first_golden_before = golden_path.read_bytes()
+        second_job_uuid = _upload_corpus_job(
+            client,
+            admin,
+            filename="dec-page.pdf",
+            carrier="progressive",
+        )
+        second_save = client.post(
+            f"/admin/evaluation-corpus/jobs/{second_job_uuid}/save",
+            data={"_csrf": admin.csrf_token, "insured_name": "Second Fixture"},
+            headers={"X-CSRF-Token": admin.csrf_token},
+            follow_redirects=False,
+        )
+        assert second_save.status_code == 303
+        second_golden = directory / "dec_page_2.json"
+        assert second_golden.is_file()
+
+        second_replace = client.post(
+            f"/admin/evaluation-corpus/jobs/{second_job_uuid}/save",
+            data={
+                "_csrf": admin.csrf_token,
+                "insured_name": "Replaced Second Fixture",
+                "replace": "on",
+            },
+            headers={"X-CSRF-Token": admin.csrf_token},
+            follow_redirects=False,
+        )
+        assert second_replace.status_code == 303
+        assert pdf_path.read_bytes() == first_pdf_before
+        assert golden_path.read_bytes() == first_golden_before
+        assert json.loads(second_golden.read_text(encoding="utf-8"))["policy"][
+            "insured_name"
+        ] == "Replaced Second Fixture"
 
         after = client.get(f"/admin/evaluation-corpus/jobs/{job_uuid}?saved=1")
         assert after.status_code == 200
@@ -503,55 +575,25 @@ def test_corpus_private_save_without_env_fails(monkeypatch, tmp_path):
     db_path = tmp_path / "corpus-private.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    monkeypatch.setenv("EVALUATION_CORPUS_REPO_ROOT", str(tmp_path))
     monkeypatch.delenv("EXTRACTION_PRIVATE_ACCURACY_ROOT", raising=False)
-
-    def _patched(
-        self,
-        file_bytes,
-        api_key,
-        status_callback=None,
-        force_refresh=False,
-        user_policy_type=None,
-        correlation_id=None,
-        **kwargs,
-    ):
-        run = ExtractionRun(
-            correlation_id=correlation_id or "corpus-private",
-            document_sha256=hashlib.sha256(file_bytes).hexdigest(),
-            status="succeeded",
-            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
-            completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
-            steps_json=[],
-        )
-        self.session.add(run)
-        self.session.commit()
-        return (
-            {
-                "document_type": "declarations_page",
-                "policy": {"insured_name": "Private Fixture", "policy_number": "P-1"},
-                "extractable": True,
-            },
-            {"source": "test"},
-            None,
-        )
-
-    monkeypatch.setattr("core.extraction_service.ExtractionService.process_pdf", _patched)
     admin = _session(init_db(str(db_path)), role="admin", email="admin@example.com")
     settings = _settings(extraction_jobs_inline_enabled=True)
 
     with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", admin.raw_token)
-        job_uuid = _upload_corpus_job(client, admin, tier="private", carrier="geico")
-        save = client.post(
-            f"/admin/evaluation-corpus/jobs/{job_uuid}/save",
-            data={"_csrf": admin.csrf_token},
+        page = client.get("/admin/evaluation-corpus")
+        upload = client.post(
+            "/admin/evaluation-corpus/uploads",
+            data=_intake_form(admin.csrf_token, "private-root-missing"),
+            files={"file": ("x.pdf", _blank_pdf(), "application/pdf")},
             headers={"X-CSRF-Token": admin.csrf_token},
-            follow_redirects=False,
         )
 
-    assert save.status_code == 400
-    assert save.json()["error_code"] == "validation.failed"
-    payload = save.json()
+    assert page.status_code == 200
+    assert "Private corpus upload is unavailable" in page.text
+    assert 'action="/admin/evaluation-corpus/uploads"' not in page.text
+    assert upload.status_code == 400
+    assert upload.json()["error_code"] == "validation.failed"
+    payload = upload.json()
     blob = json.dumps(payload)
     assert "EXTRACTION_PRIVATE_ACCURACY_ROOT" in blob

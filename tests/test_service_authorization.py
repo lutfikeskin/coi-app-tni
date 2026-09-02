@@ -4,6 +4,7 @@ import pytest
 
 from core.application.admin_service import AdminService
 from core.application.authorization import Capability, require_capability
+from core.application.authorization import capabilities_for_role
 from core.application.backup_service import BackupService
 from core.application.context import RequestContext
 from core.application.errors import ForbiddenError
@@ -30,6 +31,11 @@ def test_require_capability_allows_legacy_none_and_rejects_operator_admin_action
         require_capability(_operator_context(), Capability.ADMIN_USERS)
 
     assert exc_info.value.error_code == "auth.missing_capability"
+
+
+def test_evaluation_corpus_write_is_admin_only_by_default():
+    assert Capability.EVALUATION_CORPUS_WRITE in capabilities_for_role("admin")
+    assert Capability.EVALUATION_CORPUS_WRITE not in capabilities_for_role("operator")
 
 
 def test_admin_service_rejects_operator_for_sensitive_actions(mock_db_session):

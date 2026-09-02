@@ -29,6 +29,7 @@ from core.application.evaluation_corpus import (
     EVALUATION_CORPUS_PURPOSE,
     CorpusIntake,
     corpus_repo_root,
+    corpus_slug_from_summary,
     intake_from_corpus_metadata,
     validate_corpus_intake,
     write_corpus_case,
@@ -582,6 +583,16 @@ class ExtractionJobService:
             corpus,
             source_filename=str(request.get("display_filename") or "document.pdf"),
         )
+        if intake.tier != "private":
+            raise ApplicationValidationError(
+                "Web-authored corpus fixtures must use the private holdout tier.",
+                field_errors=(FieldError("tier", "Only private holdouts can be saved here."),),
+            )
+        saved_slug = (
+            corpus_slug_from_summary(summary, intake)
+            if summary.get("corpus_saved")
+            else None
+        )
         destination = write_corpus_case(
             intake,
             pdf_bytes=pdf_bytes,
@@ -589,9 +600,11 @@ class ExtractionJobService:
             edited=sanitize_extraction_payload(edited),
             repo_root=repo_root if repo_root is not None else corpus_repo_root(env=env),
             env=env,
-            replace=replace or bool(summary.get("corpus_saved")),
+            replace=bool(summary.get("corpus_saved")),
+            exact_slug=saved_slug,
         )
         summary["corpus_saved"] = True
+        summary["corpus_slug"] = destination.slug
         summary["corpus_pdf_path"] = destination.relative_pdf
         summary["corpus_golden_path"] = destination.relative_golden
         summary["corpus_saved_at"] = datetime.utcnow().isoformat(timespec="seconds") + "Z"
