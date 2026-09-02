@@ -196,6 +196,7 @@ class TelemetryQueryService:
                 ),
                 COIIssuance,
                 window,
+                column=COIIssuance.issued_at,
             )
             .filter(COIIssuance.holder_name_key.isnot(None))
         )
@@ -326,19 +327,20 @@ def build_window(label: str) -> TelemetryWindow:
     )
 
 
-def apply_window(query, model, window: TelemetryWindow):
+def apply_window(query, model, window: TelemetryWindow, *, column=None):
     if window.cutoff is not None:
-        timestamp_column = getattr(model, "timestamp", None) or model.issued_at
+        timestamp_column = column if column is not None else model.timestamp
         query = query.filter(timestamp_column >= window.cutoff)
     return query
 
 
-def apply_previous_window(query, model, window: TelemetryWindow):
+def apply_previous_window(query, model, window: TelemetryWindow, *, column=None):
     if window.previous_start is None or window.previous_end is None:
         return query.filter(False)
+    timestamp_column = column if column is not None else model.timestamp
     return query.filter(
-        (getattr(model, "timestamp", None) or model.issued_at) >= window.previous_start,
-        (getattr(model, "timestamp", None) or model.issued_at) < window.previous_end,
+        timestamp_column >= window.previous_start,
+        timestamp_column < window.previous_end,
     )
 
 
@@ -516,9 +518,9 @@ def coi_stats(session, window: TelemetryWindow, *, previous: bool = False) -> di
 def coi_issuance_count(session, window: TelemetryWindow, *, previous: bool = False) -> int:
     query = session.query(func.count(COIIssuance.id))
     query = (
-        apply_previous_window(query, COIIssuance, window)
+        apply_previous_window(query, COIIssuance, window, column=COIIssuance.issued_at)
         if previous
-        else apply_window(query, COIIssuance, window)
+        else apply_window(query, COIIssuance, window, column=COIIssuance.issued_at)
     )
     return int(query.scalar() or 0)
 
