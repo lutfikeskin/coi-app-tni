@@ -11,6 +11,7 @@ from core.policy_limits import (
     overlay_coi_policy_row,
 )
 from modules.extraction.coverage_backfill import apply_flat_limit_edits
+from core.canonical_policy import _canonical_value
 
 ACCOUNT_TYPE_BY_POLICY = {
     "personal_auto": "Personal",
@@ -130,6 +131,10 @@ def build_extraction_extras_json(extraction_result: dict) -> str | None:
     def _row_has_values(d: dict) -> bool:
         return any(v not in (None, "", [], {}) for v in d.values())
 
+    product_extensions = extraction_result.get("product_extensions")
+    product_extensions_payload = None
+    if product_extensions:
+        product_extensions_payload = _canonical_value(dict(product_extensions))
     has_content = (
         bool(comp)
         or bool(pol_ont)
@@ -138,6 +143,7 @@ def build_extraction_extras_json(extraction_result: dict) -> str | None:
         or bool(extraction_audit)
         or any(_row_has_values(d) for d in veh_ont)
         or any(_row_has_values(d) for d in cov_ont)
+        or bool(product_extensions_payload)
     )
     if not has_content:
         return None
@@ -150,6 +156,8 @@ def build_extraction_extras_json(extraction_result: dict) -> str | None:
         "vehicles_ontology": veh_ont,
         "coverages_ontology": cov_ont,
     }
+    if product_extensions_payload:
+        payload["product_extensions"] = product_extensions_payload
     return json.dumps(payload, sort_keys=True, default=str)
 
 

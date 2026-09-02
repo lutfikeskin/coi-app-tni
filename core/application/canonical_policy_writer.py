@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Mapping
 
 from sqlalchemy.orm import Session
@@ -98,6 +99,7 @@ class CanonicalPolicyWriter:
         *,
         policy_term_id: int,
         existing_policy: Policy | None = None,
+        effective_at: datetime | None = None,
     ) -> CanonicalProjectionResult:
         """Apply one source-neutral draft through the existing projection path.
 
@@ -158,6 +160,7 @@ class CanonicalPolicyWriter:
             snapshot=persisted,
             change_kind=change_kind,
             previous_revision_id=predecessor_id,
+            effective_at=effective_at,
         )
         return CanonicalProjectionResult(
             success=result.success,
@@ -404,6 +407,29 @@ class CanonicalPolicyWriter:
             source_document_sha256=digest,
         )
 
+    def _product_extensions_from_policy(self, policy: Policy) -> dict[str, Any]:
+        """Reconstruct canonical product extensions from the durable JSON store.
+
+        The real ``Policy`` model has no ``product_extensions`` column, so the
+        writer reads them from the existing ``extraction_extras`` JSON field.
+        An explicit in-memory ``product_extensions`` attribute (used by test
+        projection ports) wins when present, but real persistence must survive
+        ``session.expire_all()`` / reload.
+        """
+        explicit = getattr(policy, "product_extensions", None)
+        if explicit is not None:
+            return dict(explicit) if isinstance(explicit, Mapping) else explicit
+        extras_text = getattr(policy, "extraction_extras", None)
+        if not extras_text:
+            return {}
+        try:
+            parsed = json.loads(str(extras_text))
+        except (json.JSONDecodeError, TypeError):
+            return {}
+        if not isinstance(parsed, Mapping):
+            return {}
+        return dict(parsed.get("product_extensions", {}))
+
     def _snapshot_from_explicit_collections(
         self,
         policy: Policy,
@@ -431,4 +457,5 @@ class CanonicalPolicyWriter:
             drivers=children["drivers"],
             coverages=children["coverages"],
             additional_interests=children["additional_interests"],
+            product_extensions=self._product_extensions_from_policy(policy),
         )

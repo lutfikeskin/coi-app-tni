@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 
 import pytest
 
@@ -1019,3 +1020,169 @@ def test_reviewed_duplicate_create_commit_false_cannot_be_committed_via_uow(tmp_
     assert _mutation_counts(leftover) == before
     leftover.close()
     engine.dispose()
+
+def _full_payload_with_extensions(policy_number: str = "WRITER-FULL-EXT") -> dict:
+    payload = _full_payload(policy_number)
+    payload["product_extensions"] = {"commercial_auto.fleet_rating": "A"}
+    return payload
+
+
+def test_reviewed_save_product_extensions_roundtrip(mock_db_session):
+    """Durable product extensions survive session expiry and a revision 2 update."""
+    review = PolicyReviewService(mock_db_session)
+    created = review.save_reviewed(_full_payload_with_extensions("WRITER-EXT"))
+    assert created.success is True
+
+    first = mock_db_session.query(PolicyRevision).one()
+    assert first.canonical_snapshot["product_extensions"] == {
+        "commercial_auto.fleet_rating": "A"
+    }
+    assert first.canonical_snapshot["vehicles"]
+    assert first.canonical_snapshot["drivers"]
+    assert first.canonical_snapshot["coverages"]
+    assert first.canonical_snapshot["additional_interests"]
+
+    # Prove durable storage by reloading from the database before the update.
+    mock_db_session.expire_all()
+    policy = mock_db_session.query(Policy).filter_by(policy_number="WRITER-EXT").one()
+
+    update = _payload("WRITER-EXT", premium="$1,250")
+    update["product_extensions"] = {"commercial_auto.fleet_rating": "A"}
+    update["vehicles"] = []
+    update["drivers"] = []
+    update["coverages"] = []
+    update["additional_interests"] = []
+
+    updated = review.save_reviewed(update, has_existing_policy=True)
+    assert updated.success is True
+
+    mock_db_session.expire_all()
+    policy = mock_db_session.query(Policy).filter_by(policy_number="WRITER-EXT").one()
+
+    assert mock_db_session.query(Policy).filter_by(policy_number="WRITER-EXT").count() == 1
+    assert mock_db_session.query(Vehicle).filter_by(policy_id=policy.id).count() == 0
+    assert mock_db_session.query(Driver).filter_by(policy_id=policy.id).count() == 0
+    assert mock_db_session.query(Coverage).filter_by(policy_id=policy.id).count() == 0
+    assert mock_db_session.query(AdditionalInterest).filter_by(policy_id=policy.id).count() == 0
+
+    revisions = (
+        mock_db_session.query(PolicyRevision)
+        .order_by(PolicyRevision.revision_number.asc())
+        .all()
+    )
+    assert [row.revision_number for row in revisions] == [1, 2]
+    assert revisions[1].canonical_snapshot["vehicles"] == []
+    assert revisions[1].canonical_snapshot["drivers"] == []
+    assert revisions[1].canonical_snapshot["coverages"] == []
+    assert revisions[1].canonical_snapshot["additional_interests"] == []
+    assert revisions[1].canonical_snapshot["product_extensions"] == {
+        "commercial_auto.fleet_rating": "A"
+    }
+
+    extras = json.loads(policy.extraction_extras or "{}")
+    assert extras.get("product_extensions") == {
+        "commercial_auto.fleet_rating": "A"
+    }
+
+
+def test_reviewed_save_preserves_extracted_field_and_run_provenance(mock_db_session):
+    """Real public save_reviewed creates Document, ExtractedField, and run links."""
+    review = PolicyReviewService(mock_db_session)
+    digest = "ab" * 32
+    run = ExtractionRun(
+        tenant_id=1,
+        correlation_id="provenance-run",
+        document_sha256=digest,
+        status="started",
+    )
+    mock_db_session.add(run)
+    mock_db_session.flush()
+
+    payload = _full_payload("WRITER-PROV")
+    payload["product_extensions"] = {"commercial_auto.fleet_rating": "A"}
+    payload["_extraction_run_id"] = run.id
+    payload["_source_document_sha256"] = digest
+    payload["_source_filename"] = "provenance-test.pdf"
+    payload["_original_extraction_result"] = {
+        "policy": {
+            "policy_number": "RAW-PROV",
+            "carrier_name": "Raw Carrier",
+            "insured_name": "Raw Insured",
+            "effective_date": "2025-12-01",
+            "expiration_date": "2026-12-01",
+            "premium": "$900",
+            "field_confidences": {"policy_number": "high", "insured_name": "high"},
+        },
+        "field_evidence": {
+            "policy_number": [{"source": "model_output", "page": 1}],
+            "insured_name": [{"source": "ocr", "page": 1}],
+            "coverages": [{"source": "model_output", "page": 2}],
+        },
+        "coverages": [
+            {
+                "coverage_code": "RAW-COMP",
+                "family": "physical_damage",
+                "type": "Comprehensive",
+                "deductible": 500,
+                "vehicle_vin": VALID_VIN,
+            }
+        ],
+    }
+
+    result = review.save_reviewed(payload)
+    assert result.success is True
+
+    policy = mock_db_session.query(Policy).filter_by(policy_number="WRITER-PROV").one()
+    extras = json.loads(policy.extraction_extras or "{}")
+    assert extras.get("product_extensions") == {"commercial_auto.fleet_rating": "A"}
+
+    revisions = (
+        mock_db_session.query(PolicyRevision)
+        .order_by(PolicyRevision.revision_number.asc())
+        .all()
+    )
+    assert len(revisions) == 1
+    revision = revisions[0]
+    assert revision.source_extraction_run_id == run.id
+    assert revision.source_document_id is not None
+
+    document = mock_db_session.get(Document, revision.source_document_id)
+    assert document is not None
+    assert document.policy_id == policy.id
+    assert document.policy_term_id == policy.policy_term_id
+    assert document.sha256 == digest
+
+    run = mock_db_session.get(ExtractionRun, run.id)
+    assert run.document_id == document.id
+    assert run.policy_id == policy.id
+
+    fields = {
+        f.field_name: f
+        for f in mock_db_session.query(ExtractedField)
+        .filter_by(document_id=document.id)
+        .all()
+    }
+    assert "policy_number" in fields or "insured_name" in fields
+    assert "coverages" in fields
+
+    policy_number_field = fields.get("policy_number") or fields.get("insured_name")
+    assert policy_number_field is not None
+    assert policy_number_field.extraction_run_id == run.id
+    assert policy_number_field.confidence is not None
+    assert policy_number_field.provenance is not None
+    assert policy_number_field.raw_value == {"value": "RAW-PROV"}
+    assert policy_number_field.normalized_value == {"value": "WRITER-PROV"}
+
+    coverages_field = fields["coverages"]
+    assert coverages_field.extraction_run_id == run.id
+    assert coverages_field.raw_value is not None
+    assert coverages_field.normalized_value is not None
+    assert any(item["coverage_code"] == "RAW-COMP" for item in coverages_field.raw_value["items"])
+    assert any(item["coverage_code"] == "COMP" for item in coverages_field.normalized_value["items"])
+
+    assert (
+        mock_db_session.query(DocumentLink)
+        .filter_by(policy_revision_id=revision.id, document_id=document.id)
+        .count()
+        == 1
+    )

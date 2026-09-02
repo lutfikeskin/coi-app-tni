@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import json
 
 import pandas as pd
@@ -91,6 +93,20 @@ def create_policy_from_dict(data: dict) -> Policy:
     else:
         signals_json = signals
 
+    extraction_extras = data.get("extraction_extras")
+    product_extensions = data.get("product_extensions")
+    if product_extensions:
+        extras: dict[str, Any] = {}
+        if extraction_extras:
+            try:
+                extras = json.loads(extraction_extras)
+            except (json.JSONDecodeError, TypeError):
+                extras = {}
+        if not isinstance(extras, dict):
+            extras = {}
+        extras["product_extensions"] = product_extensions
+        extraction_extras = build_extraction_extras_json(extras)
+
     policy = Policy(
         carrier_name=data.get("carrier_name"),
         underwriter_name=data.get("underwriter_name"),
@@ -120,7 +136,7 @@ def create_policy_from_dict(data: dict) -> Policy:
         classification_signals=signals_json,
         status=status_val,
         policy_status=policy_status_val,
-        extraction_extras=data.get("extraction_extras"),
+        extraction_extras=extraction_extras,
     )
 
     for v in data.get("vehicles", []):

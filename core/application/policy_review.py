@@ -11,9 +11,13 @@ from sqlalchemy.orm import Session
 
 from core.audit import AuditActor
 from core.application.canonical_policy_writer import (
-    CanonicalPolicyWriter,
     CanonicalProjectionResult,
     UnsuccessfulProjectionError,
+)
+from core.application.policy_drafts import (
+    ApplyPolicyDraftCommand,
+    ApplyPolicyDraftTarget,
+    PolicyDraftApplicationService,
 )
 from core.application.errors import ConflictError
 from core.application.dto.extraction_review import ReviewCollectionOverrides, ReviewDispositionResult
@@ -380,12 +384,23 @@ class PolicyReviewService:
         if term is None:
             raise ValueError("Reviewed create could not load the established policy term.")
         draft = self._draft_from_reviewed_payload(payload, tenant_id=int(term.tenant_id))
-        return CanonicalPolicyWriter(self.session, actor=self.actor).write(
-            draft,
-            lambda: self._persist_reviewed_projection(
-                payload, review_identity=review_identity
+        sidecar = self._reviewed_sidecar(payload)
+
+        def projection_callback(
+            canonical_projection: Mapping[str, Any],
+        ) -> CanonicalProjectionResult:
+            return self._persist_canonical_projection(
+                canonical_projection,
+                sidecar,
+                review_identity=review_identity,
+            )
+
+        return PolicyDraftApplicationService(self.session, actor=self.actor).apply(
+            ApplyPolicyDraftCommand(
+                draft=draft,
+                target=ApplyPolicyDraftTarget(policy_term_id=int(term.id)),
             ),
-            policy_term_id=int(term.id),
+            projection_callback,
         )
 
     def _write_reviewed_update(
@@ -407,21 +422,117 @@ class PolicyReviewService:
                 "latest policy revision is required before updating the projection"
             )
         draft = self._draft_from_reviewed_payload(payload, tenant_id=int(term.tenant_id))
-        return CanonicalPolicyWriter(self.session, actor=self.actor).write(
-            draft,
-            lambda: self._persist_reviewed_projection(
-                payload, review_identity=review_identity
+        sidecar = self._reviewed_sidecar(payload)
+
+        def projection_callback(
+            canonical_projection: Mapping[str, Any],
+        ) -> CanonicalProjectionResult:
+            return self._persist_canonical_projection(
+                canonical_projection,
+                sidecar,
+                review_identity=review_identity,
+            )
+
+        return PolicyDraftApplicationService(self.session, actor=self.actor).apply(
+            ApplyPolicyDraftCommand(
+                draft=draft,
+                target=ApplyPolicyDraftTarget(
+                    policy_term_id=int(term.id),
+                    existing_policy_id=int(existing.id),
+                ),
             ),
-            policy_term_id=int(term.id),
-            existing_policy=existing,
+            projection_callback,
         )
 
-    def _persist_reviewed_projection(
+    # Operational top-level keys that may travel with a reviewed extraction but
+    # are not canonical policy content. Anything not listed here is excluded
+    # from the sidecar, so future or malformed extraction fields cannot cross
+    # the application boundary.
+    _REVIEWED_OPERATIONAL_TOP_KEYS = frozenset(
+        {
+            "_duplicate_action",
+            "_extraction_run_id",
+            "_source_document_sha256",
+            "_source_filename",
+            "_original_extraction_result",
+            "_review_confirm_customer_id",
+            "_review_deny_customer_match",
+            "_review_create_customer_name",
+            "policy_data_source",
+            "classification",
+            "audits",
+            "extraction_audit",
+            "compliance",
+            "field_evidence",
+        }
+    )
+
+    # Operational ``policy`` block keys that are not canonical scalar facts.
+    # The raw ``policy_number`` is the one documented formatting exception.
+    _REVIEWED_FORMATTING_EXCEPTION = "policy_number"
+    _REVIEWED_OPERATIONAL_POLICY_KEYS = frozenset(
+        {
+            "policy_type",
+            "document_type",
+            "classification_confidence",
+            "classification_signals",
+            "field_confidences",
+            "premium_audit_flag",
+            "status",
+            "policy_status",
+            "carrier_name_confidence",
+            "underwriter_name_confidence",
+            "policy_number_confidence",
+            "effective_date_confidence",
+            "expiration_date_confidence",
+            "insured_name_confidence",
+            "premium_confidence",
+            "liability_limit_confidence",
+            "cargo_limit_confidence",
+        }
+    )
+
+    def _reviewed_sidecar(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Return an explicitly allowlisted operational sidecar.
+
+        Canonical content (policy scalar facts, child collections, and product
+        extensions) is taken from the canonical draft, not from the sidecar.
+        The sidecar carries only the operational metadata the current
+        persistence layer needs: classification, document/run/hash provenance,
+        review identity context, confidence scores, status, and the duplicate
+        action. The raw ``policy_number`` is preserved as a narrow formatting
+        exception because the operational ``Policy.policy_number`` column keeps
+        caller formatting while the canonical writer validates the normalized
+        value.
+        """
+        sidecar: dict[str, Any] = {}
+        for key in self._REVIEWED_OPERATIONAL_TOP_KEYS:
+            if key in payload:
+                sidecar[key] = copy.deepcopy(payload[key])
+
+        raw_policy = payload.get("policy") or {}
+        sidecar_policy: dict[str, Any] = {}
+        if self._REVIEWED_FORMATTING_EXCEPTION in raw_policy:
+            sidecar_policy[self._REVIEWED_FORMATTING_EXCEPTION] = raw_policy[
+                self._REVIEWED_FORMATTING_EXCEPTION
+            ]
+        for key in self._REVIEWED_OPERATIONAL_POLICY_KEYS:
+            if key in raw_policy:
+                sidecar_policy[key] = copy.deepcopy(raw_policy[key])
+        sidecar["policy"] = sidecar_policy
+
+        return sidecar
+
+    def _persist_canonical_projection(
         self,
-        payload: dict[str, Any],
+        canonical_projection: Mapping[str, Any],
+        sidecar: Mapping[str, Any],
         *,
         review_identity: ReviewIdentityDecision | None,
     ) -> CanonicalProjectionResult:
+        payload = self._apply_canonical_projection_to_sidecar(
+            canonical_projection, sidecar
+        )
         success, message, policy, document = self.persistence._persist_reviewed_extraction(
             payload,
             review_identity=review_identity,
@@ -434,6 +545,55 @@ class PolicyReviewService:
             policy=policy,
             document=document,
         )
+
+    def _apply_canonical_projection_to_sidecar(
+        self,
+        canonical_projection: Mapping[str, Any],
+        sidecar: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Build an extraction-shaped payload with canonical content + sidecar metadata.
+
+        The canonical projection is authoritative for policy scalar fields and
+        child collections. Only explicitly allowlisted operational keys from
+        the sidecar are merged into the final payload. The raw ``policy_number``
+        is the documented narrow exception: it carries the caller's formatting
+        into the operational projection while the canonical writer validates
+        the normalized value.
+        """
+        payload = copy.deepcopy(dict(canonical_projection))
+
+        # Overlay allowlisted top-level operational metadata.
+        for key in self._REVIEWED_OPERATIONAL_TOP_KEYS:
+            if key in sidecar:
+                payload[key] = copy.deepcopy(sidecar[key])
+
+        canonical_policy = dict(canonical_projection.get("policy") or {})
+        sidecar_policy = dict(sidecar.get("policy") or {})
+
+        # Preserve the original policy number formatting in the operational
+        # projection. The canonical writer still validates against the
+        # normalized canonical value.
+        raw_policy_number = sidecar_policy.get(self._REVIEWED_FORMATTING_EXCEPTION)
+        if raw_policy_number is not None:
+            canonical_policy[self._REVIEWED_FORMATTING_EXCEPTION] = raw_policy_number
+
+        # Overlay allowlisted operational ``policy`` block keys. Canonical
+        # scalar facts are already present, so the sidecar cannot replace them.
+        for key, value in sidecar_policy.items():
+            if key in self._REVIEWED_OPERATIONAL_POLICY_KEYS:
+                canonical_policy[key] = copy.deepcopy(value)
+        payload["policy"] = canonical_policy
+
+        payload["vehicles"] = list(canonical_projection.get("vehicles", []))
+        payload["drivers"] = list(canonical_projection.get("drivers", []))
+        payload["coverages"] = list(canonical_projection.get("coverages", []))
+        payload["additional_interests"] = list(
+            canonical_projection.get("additional_interests", [])
+        )
+        payload["product_extensions"] = dict(
+            canonical_projection.get("product_extensions", {})
+        )
+        return payload
 
     def _draft_from_reviewed_payload(
         self,
@@ -468,6 +628,7 @@ class PolicyReviewService:
                 "drivers": normalized["drivers"],
                 "coverages": normalized["coverages"],
                 "additional_interests": normalized["additional_interests"],
+                "product_extensions": payload.get("product_extensions", {}),
             }
         )
 
