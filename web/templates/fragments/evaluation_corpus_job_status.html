@@ -1,0 +1,52 @@
+<section
+  id="evaluation-corpus-job-status"
+  class="record-section process-job-status process-job-status-{{ job.status }}"
+  aria-live="polite"
+  {% if job.poll %}hx-get="/admin/evaluation-corpus/jobs/{{ job.job_uuid }}" hx-trigger="load delay:500ms, every 1s" hx-swap="outerHTML" hx-headers='{"HX-Request": "true"}'{% endif %}
+>
+  <div class="section-heading process-job-status-heading">
+    <div>
+      <p class="page-kicker">Current document</p>
+      <h2>Extraction status</h2>
+    </div>
+    <span class="status-badge status-{{ job.status }}">{{ job.status_label }}</span>
+  </div>
+
+  <dl class="corpus-job-meta">
+    <div><dt>Product type</dt><dd>{{ job.policy_type or "—" }}</dd></div>
+    <div><dt>Document type</dt><dd>{{ job.document_type or "—" }}</dd></div>
+    <div><dt>Carrier</dt><dd>{{ job.carrier or "—" }}</dd></div>
+    <div><dt>Tier</dt><dd>{{ job.tier or "—" }}</dd></div>
+    <div><dt>Compare mode</dt><dd>{{ job.compare_mode or "—" }}</dd></div>
+  </dl>
+
+  {% if job.poll %}
+  <div class="extraction-loading" role="status" aria-live="polite" aria-busy="true">
+    <p class="extraction-loading-title">Extracting document…</p>
+    <p class="extraction-loading-copy">This page updates when extraction finishes. Saving to the fixture corpus happens on the review step.</p>
+    <div class="extraction-progress" aria-hidden="true">
+      <span class="extraction-progress-bar"></span>
+    </div>
+  </div>
+  {% endif %}
+
+  {% if job.status == "failed" %}
+  <p class="form-notice notice-error" role="alert">{{ job.error_message or "The document could not be extracted." }}</p>
+  {% endif %}
+
+  {% if job.status == "cancelled" %}
+  <p class="form-notice" role="status">{{ job.error_message or "This extraction job was cancelled." }}</p>
+  {% endif %}
+
+  {% if job.status == "ready" %}
+  <p class="form-notice" role="status">Extraction finished. Open review to edit expected fields and compare JSON.</p>
+  {% endif %}
+
+  {% if job.status == "saved" %}
+  <p class="form-notice notice-success" role="status">This document has been written to the evaluation corpus.</p>
+  {% endif %}
+
+  <div class="process-job-status-actions">
+    <a class="secondary-button" href="{{ job.back_href }}">Return to corpus queue</a>
+  </div>
+</section>

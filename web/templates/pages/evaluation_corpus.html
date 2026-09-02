@@ -1,0 +1,21 @@
+{% extends "shell/base.html" %}
+{% import "macros/ui.html" as ui %}
+{% block content %}
+{{ ui.page_header("process-page-heading", "Administration", "Evaluation Corpus", "Answer the batch questions, upload PDFs, and extract them for the evaluation fixture corpus. Saving never writes a Policy.") }}
+
+{% if request.query_params.get('uploaded') %}
+<p class="form-notice" role="status">
+  {{ request.query_params.get('uploaded') }} PDF(s) queued for corpus extraction.
+  {% if request.query_params.get('upload_errors') %}{{ request.query_params.get('upload_errors') }} file(s) were rejected. The accepted files are shown below.{% endif %}
+</p>
+{% endif %}
+
+<div class="process-workspace">
+  <div class="process-workspace-upload">
+    {% include "fragments/evaluation_corpus_upload.html" %}
+  </div>
+  <div class="process-workspace-queue">
+    {% include "fragments/evaluation_corpus_queue.html" %}
+  </div>
+</div>
+{% endblock %}

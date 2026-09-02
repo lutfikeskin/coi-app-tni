@@ -35,6 +35,7 @@ NAV_ITEMS = (
     NavItem("Create COI", "/coi/create", Capability.COI_COMPOSE, icon="document-plus"),
     NavItem("Bitrix Premiums", "/admin/bitrix-premiums", Capability.BITRIX_MANAGE, "admin", "sync"),
     NavItem("Telemetry", "/admin/telemetry", Capability.TELEMETRY_READ, "admin", "pulse"),
+    NavItem("Evaluation Corpus", "/admin/evaluation-corpus", Capability.TELEMETRY_READ, "admin", "document"),
     NavItem("Audit Log", "/admin/audit-log", Capability.AUDIT_READ, "admin", "audit"),
 )
 
@@ -46,6 +47,7 @@ PAGE_TITLES = {
     "/coi/create": "Create COI",
     "/admin/bitrix-premiums": "Bitrix Premiums",
     "/admin/telemetry": "Telemetry",
+    "/admin/evaluation-corpus": "Evaluation Corpus",
     "/admin/audit-log": "Audit Log",
     "/admin/settings": "Settings",
 }

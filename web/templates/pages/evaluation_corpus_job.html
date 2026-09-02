@@ -1,0 +1,14 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<div class="process-job-page">
+  <header class="review-page-heading process-job-page-heading">
+    <a class="review-back-link" href="{{ job.back_href }}">← Back to Evaluation Corpus</a>
+    <div>
+      <p class="page-kicker">Corpus extraction</p>
+      <h1>{{ job.filename }}</h1>
+      <p>This job is isolated from Process Policies. Field editors open after extraction succeeds.</p>
+    </div>
+  </header>
+  {% include "fragments/evaluation_corpus_job_status.html" %}
+</div>
+{% endblock %}

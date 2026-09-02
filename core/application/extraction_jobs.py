@@ -25,6 +25,14 @@ from core.application.dto.operations import (
     JobSnapshot,
     JobStatus,
 )
+from core.application.evaluation_corpus import (
+    EVALUATION_CORPUS_PURPOSE,
+    CorpusIntake,
+    corpus_repo_root,
+    intake_from_corpus_metadata,
+    validate_corpus_intake,
+    write_corpus_case,
+)
 from core.application.errors import (
     ApplicationValidationError,
     FieldError,
@@ -45,6 +53,7 @@ from core.application.extraction_review import (
     merge_collection_overrides_for_save,
     normalize_policy_overrides,
     raise_collection_validation_error,
+    sanitize_extraction_payload,
 )
 from core.customer_resolver import CustomerResolver
 from core.application.job_operations import JobIdempotencyConflictError, JobOperationsService
@@ -64,6 +73,7 @@ from core.application.coi_summary_save import flatten_reviewed_coi_summary
 from core.application.policy_review import PolicyReviewService
 from core.audit import AuditActor, AuditService
 from core.database import AppUser, Artifact, ExtractionRun, Job, get_session
+from core.document_taxonomy import DOCUMENT_TYPES
 from core.extraction_service import ExtractionService
 from core.logger import logger
 from core.platform.unit_of_work import UnitOfWork
@@ -87,6 +97,11 @@ SUPPORTED_POLICY_TYPE_OVERRIDES: tuple[str, ...] = tuple(
     policy_type
     for policy_type in CLASSIFICATION_SCHEMA["properties"]["policy_type"]["enum"]
     if policy_type != "unknown"
+)
+SUPPORTED_DOCUMENT_TYPE_OVERRIDES: tuple[str, ...] = tuple(
+    doc_type
+    for doc_type, meta in DOCUMENT_TYPES.items()
+    if meta.get("extractable") is not False
 )
 
 
@@ -119,8 +134,11 @@ class ExtractionJobService:
         sha256: str,
         idempotency_key: str,
         requested_policy_type: str | None = None,
+        requested_document_type: str | None = None,
         force_refresh: bool = False,
         max_bytes: int | None = None,
+        purpose: str | None = None,
+        corpus_intake: CorpusIntake | None = None,
     ) -> CreatedJob:
         key = idempotency_key.strip()
         if not key or len(key) > 128:
@@ -136,11 +154,41 @@ class ExtractionJobService:
                     ),
                 ),
             )
+        document_type = (requested_document_type or "").strip() or None
+        if document_type is not None and document_type not in SUPPORTED_DOCUMENT_TYPE_OVERRIDES:
+            raise ApplicationValidationError(
+                "Choose an extractable document type.",
+                field_errors=(
+                    FieldError(
+                        "requested_document_type",
+                        "Choose an extractable document type.",
+                    ),
+                ),
+            )
+        job_purpose = (purpose or "").strip() or None
+        intake = corpus_intake
+        if job_purpose and job_purpose != EVALUATION_CORPUS_PURPOSE:
+            raise ApplicationValidationError(
+                "Unsupported extraction purpose.",
+                field_errors=(FieldError("purpose", "Unsupported extraction purpose."),),
+            )
+        if job_purpose == EVALUATION_CORPUS_PURPOSE:
+            if intake is None:
+                raise ApplicationValidationError(
+                    "Corpus intake is required.",
+                    field_errors=(FieldError("purpose", "Corpus intake is required."),),
+                )
+            policy_type = intake.policy_type
+            document_type = intake.document_type
         fingerprint_payload: dict[str, object] = {
             "document_sha256": sha256.lower(),
             "requested_policy_type": policy_type or "",
             "force_refresh": bool(force_refresh),
         }
+        if document_type:
+            fingerprint_payload["requested_document_type"] = document_type
+        if job_purpose:
+            fingerprint_payload["purpose"] = job_purpose
         fingerprint = extraction_request_fingerprint(fingerprint_payload)
 
         existing = (
@@ -175,7 +223,10 @@ class ExtractionJobService:
                 fingerprint=fingerprint,
                 idempotency_key=key,
                 requested_policy_type=policy_type,
+                requested_document_type=document_type,
                 force_refresh=bool(force_refresh),
+                purpose=job_purpose,
+                corpus_intake=intake,
             )
         except Exception:
             try:
@@ -191,15 +242,34 @@ class ExtractionJobService:
         fingerprint: str,
         idempotency_key: str,
         requested_policy_type: str | None,
+        requested_document_type: str | None = None,
         force_refresh: bool,
+        purpose: str | None = None,
+        corpus_intake: CorpusIntake | None = None,
     ) -> CreatedJob:
         payload: dict[str, object] = {
             "artifact_uuid": "",  # filled after insert
             "document_sha256": upload.sha256,
             "requested_policy_type": requested_policy_type or "",
+            "requested_document_type": requested_document_type or "",
             "force_refresh": force_refresh,
             "display_filename": upload.display_filename,
         }
+        if purpose:
+            payload["purpose"] = purpose
+        if corpus_intake is not None:
+            payload["corpus"] = {
+                "carrier": corpus_intake.carrier,
+                "tier": corpus_intake.tier,
+                "scanned": corpus_intake.scanned,
+                "compare_mode": corpus_intake.compare_mode,
+                "state": corpus_intake.state,
+                "covers_variants": list(corpus_intake.covers_variants),
+                "known_issues": list(corpus_intake.known_issues),
+                "source_filename": corpus_intake.source_filename,
+                "policy_type": corpus_intake.policy_type,
+                "document_type": corpus_intake.document_type,
+            }
         # Create job first so Artifact.job_id is satisfied, then attach source artifact.
         # Fingerprint excludes storage identity so retries with the same PDF match.
         job, created = self.operations.create_with_outbox(
@@ -243,11 +313,291 @@ class ExtractionJobService:
         self.session.flush()
         return CreatedJob(snapshot=self.operations.snapshot(job), created=True)
 
-    def _visible_extraction_job(self, job_uuid: str) -> Job | None:
+    def create_corpus_pdf_job(
+        self,
+        *,
+        content: bytes,
+        filename: str | None,
+        content_type: str | None,
+        sha256: str,
+        idempotency_key: str,
+        intake: CorpusIntake,
+        force_refresh: bool = False,
+        max_bytes: int | None = None,
+    ) -> CreatedJob:
+        return self.create_process_pdf_job(
+            content=content,
+            filename=filename,
+            content_type=content_type,
+            sha256=sha256,
+            idempotency_key=idempotency_key,
+            requested_policy_type=intake.policy_type,
+            requested_document_type=intake.document_type,
+            force_refresh=force_refresh,
+            max_bytes=max_bytes,
+            purpose=EVALUATION_CORPUS_PURPOSE,
+            corpus_intake=intake,
+        )
+
+    @staticmethod
+    def _job_purpose(job: Job) -> str:
+        return str((job.request_json or {}).get("purpose") or "").strip()
+
+    def _visible_owned_extraction_job(self, job_uuid: str) -> Job | None:
         job = self.operations.get_visible(job_uuid)
         if job is None or job.job_type not in SUPPORTED_EXTRACTION_JOB_TYPES:
             return None
         return job
+
+    def _visible_extraction_job(self, job_uuid: str) -> Job | None:
+        job = self._visible_owned_extraction_job(job_uuid)
+        if job is None or self._job_purpose(job) == EVALUATION_CORPUS_PURPOSE:
+            return None
+        return job
+
+    def _visible_corpus_job(self, job_uuid: str) -> Job | None:
+        job = self.operations.get_visible(job_uuid)
+        if job is None or job.job_type not in SUPPORTED_EXTRACTION_JOB_TYPES:
+            return None
+        if self._job_purpose(job) != EVALUATION_CORPUS_PURPOSE:
+            return None
+        return job
+
+    def corpus_detail(self, job_uuid: str) -> ExtractionJobDetail | None:
+        job = self._visible_corpus_job(job_uuid)
+        if job is None:
+            return None
+        return self._job_detail(job)
+
+    def get_corpus_review_for_job(self, job_uuid: str) -> ExtractionReviewRead | None:
+        return self._corpus_review(job_uuid)
+
+    def build_corpus_review_with_submitted_values(
+        self,
+        job_uuid: str,
+        *,
+        policy_overrides: Mapping[str, object] | None = None,
+        collection_overrides: ReviewCollectionOverrides | None = None,
+        policy_field_errors: Mapping[str, str] | None = None,
+    ) -> ExtractionReviewRead | None:
+        return self._corpus_review(
+            job_uuid,
+            policy_overrides=policy_overrides,
+            collection_overrides=collection_overrides,
+            policy_field_errors=policy_field_errors,
+        )
+
+    def corpus_review_payloads(
+        self,
+        job_uuid: str,
+        *,
+        policy_overrides: Mapping[str, object] | None = None,
+        collection_overrides: ReviewCollectionOverrides | None = None,
+    ) -> tuple[dict, dict] | None:
+        """Return (pipeline extracted, edited expected) without writing a Policy."""
+        job = self._visible_corpus_job(job_uuid)
+        if job is None:
+            return None
+        loaded = self._load_result_payload(job)
+        if loaded is None or loaded[0] is None:
+            return None
+        extracted = dict(loaded[0])
+        edited = self._apply_corpus_edits(
+            extracted,
+            policy_overrides=policy_overrides,
+            collection_overrides=collection_overrides,
+        )
+        return extracted, edited
+
+    def _apply_corpus_edits(
+        self,
+        payload: dict,
+        *,
+        policy_overrides: Mapping[str, object] | None = None,
+        collection_overrides: ReviewCollectionOverrides | None = None,
+    ) -> dict:
+        edited = dict(payload)
+        try:
+            form_policy = normalize_policy_overrides(policy_overrides)
+        except ApplicationValidationError:
+            form_policy = {
+                str(k): "" if v is None else str(v)
+                for k, v in (policy_overrides or {}).items()
+                if str(k) in ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS
+            }
+        if form_policy:
+            edited = apply_policy_overrides(edited, form_policy)
+        if collection_overrides is not None and not collection_overrides.has_errors:
+            edited = apply_collection_overrides(edited, collection_overrides)
+        return edited
+
+    def _corpus_review(
+        self,
+        job_uuid: str,
+        *,
+        policy_overrides: Mapping[str, object] | None = None,
+        collection_overrides: ReviewCollectionOverrides | None = None,
+        policy_field_errors: Mapping[str, str] | None = None,
+    ) -> ExtractionReviewRead | None:
+        job = self._visible_corpus_job(job_uuid)
+        if job is None:
+            return None
+        source = self.operations.source_artifact_for_job(job)
+        display_filename = str(
+            (job.request_json or {}).get("display_filename")
+            or (source.filename if source is not None else "document.pdf")
+        )
+        has_source_document = (
+            source is not None and source.status == ArtifactStatus.READY.value
+        )
+        document_href = (
+            f"/admin/evaluation-corpus/jobs/{job.job_uuid}/document"
+            if has_source_document
+            else None
+        )
+        summary = dict(job.result_summary_json or {})
+        run_id_raw = summary.get("extraction_run_id")
+        extraction_run_id = int(run_id_raw) if run_id_raw is not None else None
+        loaded = self._load_result_payload(job)
+        if loaded is None:
+            return build_extraction_review_read(
+                job_uuid=str(job.job_uuid),
+                display_filename=display_filename,
+                extraction_run_id=extraction_run_id,
+                data=None,
+                preview=None,
+                available=False,
+                unavailable_reason=(
+                    "This job has no durable review snapshot. Re-upload the PDF to "
+                    "generate a reviewable extraction result."
+                ),
+                has_source_document=has_source_document,
+                document_href=document_href,
+            )
+        payload, load_error = loaded
+        if payload is None:
+            return build_extraction_review_read(
+                job_uuid=str(job.job_uuid),
+                display_filename=display_filename,
+                extraction_run_id=extraction_run_id,
+                data=None,
+                preview=None,
+                available=False,
+                unavailable_reason=load_error
+                or "The review snapshot could not be loaded. Re-upload the PDF to retry.",
+                has_source_document=has_source_document,
+                document_href=document_href,
+            )
+        original = dict(payload)
+        edited = self._apply_corpus_edits(
+            payload,
+            policy_overrides=policy_overrides,
+            collection_overrides=collection_overrides,
+        )
+        system_review = self._system_review_for(summary, original)
+        override_kwargs: dict[str, object] = {}
+        if collection_overrides is not None:
+            if collection_overrides.vehicles is not None:
+                override_kwargs["override_vehicle_drafts"] = list(
+                    collection_overrides.vehicle_drafts
+                )
+                override_kwargs["vehicle_editor_errors"] = collection_overrides.vehicle_errors
+            if collection_overrides.drivers is not None:
+                override_kwargs["override_driver_drafts"] = list(
+                    collection_overrides.driver_drafts
+                )
+                override_kwargs["driver_editor_errors"] = collection_overrides.driver_errors
+            if collection_overrides.coverages is not None:
+                override_kwargs["override_coverage_drafts"] = list(
+                    collection_overrides.coverage_drafts
+                )
+                override_kwargs["coverage_editor_errors"] = collection_overrides.coverage_errors
+            if collection_overrides.interests is not None:
+                override_kwargs["override_interest_drafts"] = list(
+                    collection_overrides.interest_drafts
+                )
+                override_kwargs["interest_editor_errors"] = collection_overrides.interest_errors
+            override_kwargs["collection_editor_error"] = (
+                collection_overrides.collection_error or ""
+            )
+        return build_extraction_review_read(
+            job_uuid=str(job.job_uuid),
+            display_filename=display_filename,
+            extraction_run_id=extraction_run_id,
+            data=edited,
+            preview=None,
+            available=True,
+            system_review=system_review,
+            policy_field_errors=policy_field_errors,
+            original_data=original,
+            has_source_document=has_source_document,
+            document_href=document_href,
+            allow_skip=False,
+            **override_kwargs,
+        )
+
+    def save_corpus_case_for_job(
+        self,
+        job_uuid: str,
+        *,
+        policy_overrides: Mapping[str, object] | None = None,
+        collection_overrides: ReviewCollectionOverrides | None = None,
+        replace: bool = False,
+        repo_root=None,
+        env: Mapping[str, str] | None = None,
+    ):
+        """Write PDF + extracted JSON + golden JSON + stub. Never creates a Policy."""
+        job = self._visible_corpus_job(job_uuid)
+        if job is None:
+            raise ResourceNotFoundError("Evaluation corpus job was not found.")
+        if job.status != JobStatus.SUCCEEDED.value:
+            raise ApplicationValidationError(
+                "Corpus files can only be saved after extraction succeeds.",
+            )
+        summary = dict(job.result_summary_json or {})
+        if summary.get("corpus_saved") and not replace:
+            raise ApplicationValidationError(
+                "This document is already saved to the corpus. Enable replace to overwrite.",
+                field_errors=(FieldError("replace", "Already saved."),),
+            )
+        payloads = self.corpus_review_payloads(
+            job_uuid,
+            policy_overrides=policy_overrides,
+            collection_overrides=collection_overrides,
+        )
+        if payloads is None:
+            raise ApplicationValidationError(
+                "This job has no durable review snapshot.",
+            )
+        extracted, edited = payloads
+        document = self.get_source_document(job_uuid)
+        if document is None:
+            raise ApplicationValidationError(
+                "The source PDF is no longer available.",
+            )
+        pdf_bytes, _filename, _content_type = document
+        request = dict(job.request_json or {})
+        corpus = dict(request.get("corpus") or {})
+        intake = intake_from_corpus_metadata(
+            corpus,
+            source_filename=str(request.get("display_filename") or "document.pdf"),
+        )
+        destination = write_corpus_case(
+            intake,
+            pdf_bytes=pdf_bytes,
+            extracted=sanitize_extraction_payload(extracted),
+            edited=sanitize_extraction_payload(edited),
+            repo_root=repo_root if repo_root is not None else corpus_repo_root(env=env),
+            env=env,
+            replace=replace or bool(summary.get("corpus_saved")),
+        )
+        summary["corpus_saved"] = True
+        summary["corpus_pdf_path"] = destination.relative_pdf
+        summary["corpus_golden_path"] = destination.relative_golden
+        summary["corpus_saved_at"] = datetime.utcnow().isoformat(timespec="seconds") + "Z"
+        job.result_summary_json = summary
+        self.session.flush()
+        return destination
 
     def detail(self, job_uuid: str) -> ExtractionJobDetail | None:
         job = self._visible_extraction_job(job_uuid)
@@ -256,22 +606,34 @@ class ExtractionJobService:
         return self._job_detail(job)
 
     def list_recent_jobs(self, *, limit: int = 25) -> list[ExtractionJobDetail]:
-        """Return the actor's extraction jobs newest-first for the upload queue."""
+        """Return the actor's operational extraction jobs newest-first."""
 
         jobs = self.operations.list_for_actor(
-            job_types=SUPPORTED_EXTRACTION_JOB_TYPES, limit=limit
+            job_types=SUPPORTED_EXTRACTION_JOB_TYPES, limit=max(limit * 4, 50)
         )
-        return [self._job_detail(job) for job in jobs]
+        operational = [
+            job for job in jobs if self._job_purpose(job) != EVALUATION_CORPUS_PURPOSE
+        ]
+        return [self._job_detail(job) for job in operational[:limit]]
+
+    def list_corpus_jobs(self, *, limit: int = 50) -> list[ExtractionJobDetail]:
+        jobs = self.operations.list_for_actor(
+            job_types=SUPPORTED_EXTRACTION_JOB_TYPES, limit=max(limit * 4, 80)
+        )
+        corpus = [
+            job for job in jobs if self._job_purpose(job) == EVALUATION_CORPUS_PURPOSE
+        ]
+        return [self._job_detail(job) for job in corpus[:limit]]
 
     def cancel_job(self, job_uuid: str) -> JobSnapshot:
-        job = self._visible_extraction_job(job_uuid)
+        job = self._visible_owned_extraction_job(job_uuid)
         if job is None:
             raise ResourceNotFoundError("Extraction job was not found.")
         return self.operations.request_cancel(job_uuid)
 
     def discard_failed_job(self, job_uuid: str) -> JobSnapshot:
         """Drop a failed or unreviewable job from the queue without loading its snapshot."""
-        job = self._visible_extraction_job(job_uuid)
+        job = self._visible_owned_extraction_job(job_uuid)
         if job is None:
             raise ResourceNotFoundError("Extraction job was not found.")
         status = JobStatus(job.status)
@@ -332,14 +694,16 @@ class ExtractionJobService:
             )
 
         payload = dict(job.request_json or {})
-        fingerprint = extraction_request_fingerprint(
-            {
-                "document_sha256": str(payload.get("document_sha256") or "").lower(),
-                "requested_policy_type": str(payload.get("requested_policy_type") or ""),
-                "force_refresh": bool(payload.get("force_refresh")),
-                "retry_of": job.job_uuid,
-            }
-        )
+        retry_fingerprint: dict[str, object] = {
+            "document_sha256": str(payload.get("document_sha256") or "").lower(),
+            "requested_policy_type": str(payload.get("requested_policy_type") or ""),
+            "force_refresh": bool(payload.get("force_refresh")),
+            "retry_of": job.job_uuid,
+        }
+        retry_document_type = str(payload.get("requested_document_type") or "").strip()
+        if retry_document_type:
+            retry_fingerprint["requested_document_type"] = retry_document_type
+        fingerprint = extraction_request_fingerprint(retry_fingerprint)
         existing = (
             self.session.query(Job)
             .filter(
@@ -376,6 +740,7 @@ class ExtractionJobService:
                 "artifact_uuid": "",
                 "document_sha256": str(source.sha256),
                 "requested_policy_type": payload.get("requested_policy_type", ""),
+                "requested_document_type": payload.get("requested_document_type", ""),
                 "force_refresh": payload.get("force_refresh", False),
                 "display_filename": payload.get("display_filename", ""),
                 "retry_of": job.job_uuid,
@@ -470,6 +835,8 @@ class ExtractionJobService:
             and result.status == ArtifactStatus.READY.value,
             can_retry=not retry_unavailable_reason,
             retry_unavailable_reason=retry_unavailable_reason,
+            purpose=self._job_purpose(job),
+            corpus=dict((job.request_json or {}).get("corpus") or {}),
         )
 
     @staticmethod
@@ -575,7 +942,7 @@ class ExtractionJobService:
 
     def get_source_document(self, job_uuid: str) -> tuple[bytes, str, str] | None:
         """Return (content, filename, content_type) for the owner-scoped promoted source PDF."""
-        job = self._visible_extraction_job(job_uuid)
+        job = self._visible_owned_extraction_job(job_uuid)
         if job is None:
             return None
         source = self.operations.source_artifact_for_job(job)
@@ -608,6 +975,8 @@ class ExtractionJobService:
         pending: list[tuple[int, object, int, str]] = []
         for job in candidates:
             if exclude_job_uuid and str(job.job_uuid) == exclude_job_uuid:
+                continue
+            if self._job_purpose(job) == EVALUATION_CORPUS_PURPOSE:
                 continue
             summary = dict(job.result_summary_json or {})
             if summary.get("review_disposition"):
@@ -1614,6 +1983,10 @@ class ExtractionJobExecutor:
                 user_policy_type=(
                     str(request_payload.get("requested_policy_type") or "").strip() or None
                 ),
+                user_document_type=(
+                    str(request_payload.get("requested_document_type") or "").strip()
+                    or None
+                ),
                 correlation_id=correlation_id,
             )
             data, usage, error = self._unpack_result(result)
@@ -1751,6 +2124,7 @@ class ExtractionJobExecutor:
         *,
         force_refresh: bool,
         user_policy_type: str | None,
+        user_document_type: str | None = None,
         correlation_id: str,
     ):
         if self._process_pdf is not None:
@@ -1759,6 +2133,7 @@ class ExtractionJobExecutor:
                 self.api_key,
                 force_refresh=force_refresh,
                 user_policy_type=user_policy_type,
+                user_document_type=user_document_type,
                 correlation_id=correlation_id,
                 session=session,
             )
@@ -1767,6 +2142,7 @@ class ExtractionJobExecutor:
             self.api_key,
             force_refresh=force_refresh,
             user_policy_type=user_policy_type,
+            user_document_type=user_document_type,
             correlation_id=correlation_id,
         )
 
@@ -1777,6 +2153,7 @@ class ExtractionJobExecutor:
         force_refresh: bool,
         user_policy_type: str | None,
         correlation_id: str,
+        user_document_type: str | None = None,
     ):
         """Run provider work on a short-lived session, not the job UoW."""
         extraction_session = get_session(self.engine)
@@ -1786,6 +2163,7 @@ class ExtractionJobExecutor:
                 content,
                 force_refresh=force_refresh,
                 user_policy_type=user_policy_type,
+                user_document_type=user_document_type,
                 correlation_id=correlation_id,
             )
             # The extraction pipeline owns lifecycle persistence.  Do not

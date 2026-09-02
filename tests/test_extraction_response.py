@@ -109,6 +109,36 @@ class TestNormalizeCoiResult:
         assert ctx.extracted_data["coi_summary"]["policies"][0]["policy_number"] == "9300217157"
         assert ctx.usage_metadata["policy_data_source"] == "coi_summary"
 
+    def test_postprocess_keeps_user_document_type_over_model(self):
+        ctx = ExtractionContext(file_bytes=b"x", file_hash="h")
+        ctx.classification = {
+            "document_type": "declarations_page",
+            "policy_type": "commercial_auto",
+            "signals": ["user_selected"],
+        }
+        raw = {
+            "classification": {
+                "document_type": "memorandum",
+                "policy_type": "personal_auto",
+            },
+            "policy": {"insured_name": "A"},
+            "coverages": [],
+            "vehicles": [],
+            "drivers": [],
+        }
+        error = apply_parsed_extraction(
+            raw,
+            ctx,
+            "full_policy",
+            user_policy_type="commercial_auto",
+            user_document_type="declarations_page",
+        )
+        assert error is None
+        assert ctx.classification["document_type"] == "declarations_page"
+        assert ctx.classification["policy_type"] == "commercial_auto"
+        assert ctx.classification_warnings
+
+
 
 class TestNormalizeEndorsementResult:
     def test_shapes_endorsement_payload(self):

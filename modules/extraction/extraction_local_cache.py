@@ -12,11 +12,17 @@ from core.logger import logger
 from .cache_version import CACHE_VERSION
 
 
-def extraction_result_cache_scope(user_policy_type: Optional[str]) -> str:
+def extraction_result_cache_scope(
+    user_policy_type: Optional[str],
+    user_document_type: Optional[str] = None,
+) -> str:
     """Scope segment for local JSON extraction cache (auto vs manual selection)."""
-    if not user_policy_type:
+    if not user_policy_type and not user_document_type:
         return "auto"
-    return f"manual_{user_policy_type}"
+    policy = user_policy_type or "auto"
+    if user_document_type:
+        return f"manual_{policy}_{user_document_type}"
+    return f"manual_{policy}"
 
 
 class ExtractionCache:

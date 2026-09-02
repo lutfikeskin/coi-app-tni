@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 
 from core.application.artifact_storage import ArtifactNotFoundError, InMemoryArtifactStore
 from core.application.dto.operations import ArtifactStatus, JobStatus
+from core.application.evaluation_corpus import validate_corpus_intake
 from core.application.errors import (
     ApplicationValidationError,
     IdempotencyConflictError,
@@ -242,6 +243,54 @@ def test_create_process_pdf_job_rejects_unsupported_policy_type(tmp_path):
 
     assert exc_info.value.field_errors[0].field == "requested_policy_type"
     assert "supported policy type" in exc_info.value.detail
+
+
+def test_create_process_pdf_job_rejects_quote_document_type(tmp_path):
+    engine = init_db(str(tmp_path / "extract-jobs-doc-type.db"))
+    store = InMemoryArtifactStore()
+    pdf = _minimal_pdf()
+    sha = hashlib.sha256(pdf).hexdigest()
+    with UnitOfWork(engine) as uow:
+        uow.session.add(AppUser(email="op@example.com", role="user", status="approved"))
+        uow.session.flush()
+        actor = AuditActor(user_id=1, email="op@example.com", role="user")
+        with pytest.raises(ApplicationValidationError) as exc_info:
+            ExtractionJobService(uow.session, store, actor=actor).create_process_pdf_job(
+                content=pdf,
+                filename="policy.pdf",
+                content_type="application/pdf",
+                sha256=sha,
+                idempotency_key="upload-doc-type",
+                requested_policy_type="commercial_auto",
+                requested_document_type="quote",
+            )
+
+    assert exc_info.value.field_errors[0].field == "requested_document_type"
+
+
+def test_create_process_pdf_job_stores_requested_document_type(tmp_path):
+    engine = init_db(str(tmp_path / "extract-jobs-doc-type-ok.db"))
+    store = InMemoryArtifactStore()
+    pdf = _minimal_pdf()
+    sha = hashlib.sha256(pdf).hexdigest()
+    with UnitOfWork(engine) as uow:
+        uow.session.add(AppUser(email="op@example.com", role="user", status="approved"))
+        uow.session.flush()
+        actor = AuditActor(user_id=1, email="op@example.com", role="user")
+        created = ExtractionJobService(uow.session, store, actor=actor).create_process_pdf_job(
+            content=pdf,
+            filename="policy.pdf",
+            content_type="application/pdf",
+            sha256=sha,
+            idempotency_key="upload-doc-type-ok",
+            requested_policy_type="commercial_auto",
+            requested_document_type="certificate_of_insurance",
+        )
+        job = ExtractionJobService(uow.session, store, actor=actor).operations.get(
+            str(created.snapshot.job_id)
+        )
+        assert job.request_json["requested_document_type"] == "certificate_of_insurance"
+        uow.commit()
 
 
 def test_executor_promotes_quarantine_and_records_run(tmp_path):
@@ -1110,6 +1159,50 @@ def test_list_recent_jobs_scopes_to_actor(tmp_path):
         jobs = ExtractionJobService(uow.session, store, actor=other_actor).list_recent_jobs()
 
     assert jobs == []
+
+
+def test_corpus_jobs_are_hidden_from_process_policies_list_and_detail(tmp_path):
+    engine = init_db(str(tmp_path / "extract-corpus-isolate.db"))
+    store = InMemoryArtifactStore()
+    operational_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="op-1")
+    pdf = _minimal_pdf()
+    sha = hashlib.sha256(pdf).hexdigest()
+    intake = validate_corpus_intake(
+        policy_type="commercial_auto",
+        document_type="declarations_page",
+        carrier="progressive",
+        tier="sanitized",
+        scanned=False,
+        compare_mode="structured",
+        source_filename="dec.pdf",
+        state="MA",
+    )
+    with UnitOfWork(engine) as uow:
+        user = uow.session.query(AppUser).filter_by(email="op@example.com").one()
+        actor = AuditActor(user_id=int(user.id), email=user.email, role=user.role)
+        service = ExtractionJobService(uow.session, store, actor=actor)
+        corpus = service.create_corpus_pdf_job(
+            content=pdf,
+            filename="dec.pdf",
+            content_type="application/pdf",
+            sha256=sha,
+            idempotency_key="corpus-1",
+            intake=intake,
+        )
+        corpus_uuid = str(corpus.snapshot.job_id)
+        listed = service.list_recent_jobs()
+        corpus_listed = service.list_corpus_jobs()
+        assert [str(job.snapshot.job_id) for job in listed] == [operational_uuid]
+        assert [str(job.snapshot.job_id) for job in corpus_listed] == [corpus_uuid]
+        assert service.detail(corpus_uuid) is None
+        assert service.corpus_detail(operational_uuid) is None
+        detail = service.corpus_detail(corpus_uuid)
+        assert detail is not None
+        assert detail.purpose == "evaluation_corpus"
+        assert detail.corpus["carrier"] == "progressive"
+        assert detail.corpus["tier"] == "sanitized"
+        assert detail.corpus["compare_mode"] == "structured"
+        uow.commit()
 
 
 def test_cancel_job_marks_queued_job_cancelled(tmp_path):

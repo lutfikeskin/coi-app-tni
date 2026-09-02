@@ -1,0 +1,130 @@
+<section id="evaluation-corpus-upload" class="process-upload">
+  <div class="section-heading">
+    <div>
+      <p class="page-kicker">Batch intake</p>
+    </div>
+    <span class="process-upload-limit">Up to {{ corpus.max_files }} PDFs · {{ corpus.max_bytes_label }} each</span>
+  </div>
+  {% if not corpus.enabled %}<p class="form-notice notice-warning">{{ corpus.note }}</p>{% endif %}
+  {% if corpus.enabled %}
+  <p class="process-upload-copy">{{ corpus.note }}</p>
+  <form
+    class="process-upload-form"
+    method="post"
+    action="/admin/evaluation-corpus/uploads"
+    enctype="multipart/form-data"
+    data-csrf-multipart
+    data-upload-form
+    data-upload-max-files="{{ corpus.max_files }}"
+    data-upload-max-bytes="{{ corpus.max_bytes }}"
+    data-extraction-loading
+  >
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="idempotency_key" value="{{ corpus.idempotency_key }}">
+    <div class="corpus-intake-fields">
+      <label class="process-policy-type">
+        Product type
+        <select name="policy_type" required>
+          {% for option in corpus.product_options %}
+          <option value="{{ option.value }}" {% if option.selected %}selected{% endif %}>{{ option.label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="process-policy-type">
+        Document type
+        <select name="document_type" required>
+          {% for option in corpus.document_options %}
+          <option value="{{ option.value }}" {% if option.selected %}selected{% endif %}>{{ option.label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="process-policy-type">
+        Carrier
+        <input type="text" name="carrier" required maxlength="80" placeholder="progressive, geico, generic">
+      </label>
+      <label class="process-policy-type">
+        Tier
+        <select name="tier" required>
+          {% for option in corpus.tier_options %}
+          <option value="{{ option.value }}" {% if option.selected %}selected{% endif %}>{{ option.label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="process-policy-type">
+        Scanned
+        <select name="scanned" required>
+          {% for option in corpus.scanned_options %}
+          <option value="{{ option.value }}" {% if option.selected %}selected{% endif %}>{{ option.label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="process-policy-type">
+        Compare mode
+        <select name="compare_mode" required>
+          {% for option in corpus.compare_options %}
+          <option value="{{ option.value }}" {% if option.selected %}selected{% endif %}>{{ option.label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </div>
+    <details class="process-advanced">
+      <summary class="process-advanced-summary">
+        <span class="process-advanced-summary-label">Optional fixture notes</span>
+      </summary>
+      <div class="process-advanced-body">
+        <label class="process-policy-type">
+          State
+          <input type="text" name="state" maxlength="8" placeholder="MA">
+        </label>
+        <label class="process-policy-type">
+          Covers variants
+          <input type="text" name="covers_variants" placeholder="comma-separated">
+        </label>
+        <label class="process-policy-type">
+          Known issues
+          <input type="text" name="known_issues" placeholder="comma-separated">
+        </label>
+      </div>
+    </details>
+    <div class="process-upload-files">
+      <div class="upload-dropzone" data-upload-dropzone tabindex="0" role="button"
+        aria-label="Drag and drop PDFs here, or choose files">
+        <span class="upload-dropzone-icon" aria-hidden="true">↑</span>
+        <p><strong>Drop evaluation PDFs here</strong><span>or choose files from your computer</span></p>
+        <input
+          id="evaluation-corpus-files"
+          type="file"
+          name="file"
+          accept="application/pdf,.pdf"
+          multiple
+          required
+          data-upload-input
+        >
+      </div>
+      <div class="upload-selection" data-upload-selection hidden>
+        <div class="upload-selection-heading">
+          <strong data-upload-summary></strong>
+          <button type="button" class="quiet-button" data-upload-clear>Clear all</button>
+        </div>
+        <ul data-upload-list></ul>
+      </div>
+    </div>
+    <div class="process-upload-actions">
+      <button type="submit" class="primary-button process-primary-action">Extract for corpus</button>
+      <div id="upload-progress" class="upload-progress" hidden role="status" aria-live="polite" aria-busy="true" data-phase="prepare">
+        <div class="upload-progress-header">
+          <p class="upload-progress-text" data-upload-progress-text>Preparing…</p>
+          <span class="upload-progress-pct" data-upload-progress-pct>0%</span>
+        </div>
+        <div class="upload-progress-bar" aria-hidden="true"><span data-upload-progress-fill></span></div>
+        <p class="upload-progress-sub" data-upload-progress-sub></p>
+        <ol class="upload-progress-steps" aria-hidden="true">
+          <li data-upload-step="upload">Upload</li>
+          <li data-upload-step="process">Process</li>
+          <li data-upload-step="done">Queued</li>
+        </ol>
+      </div>
+    </div>
+  </form>
+  {% endif %}
+</section>

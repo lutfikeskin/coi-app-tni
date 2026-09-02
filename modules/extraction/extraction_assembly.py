@@ -174,6 +174,10 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
         final["extraction_audit"]["user_selected_policy_type"] = (
             ctx.user_selected_policy_type
         )
+    if ctx.user_selected_document_type:
+        final["extraction_audit"]["user_selected_document_type"] = (
+            ctx.user_selected_document_type
+        )
 
     raw_vehs = ctx.extracted_data.get("vehicles", [])
     if not isinstance(raw_vehs, list):

@@ -98,17 +98,26 @@ class GeminiExtractionPipeline:
         status_callback=None,
         force_refresh: bool = False,
         user_policy_type: Optional[str] = None,
+        user_document_type: Optional[str] = None,
         correlation_id: Optional[str] = None,
     ) -> tuple[Optional[dict], dict, Optional[str]]:
         if user_policy_type is not None and user_policy_type not in POLICY_TYPE_ENUM:
             return None, {"source": "error", "cost": 0}, "Invalid policy type"
+        if user_document_type is not None:
+            from core.document_taxonomy import DOCUMENT_TYPES
+
+            if user_document_type not in DOCUMENT_TYPES:
+                return None, {"source": "error", "cost": 0}, "Invalid document type"
 
         processor = PdfProcessor(file_bytes)
-        cache_scope = extraction_result_cache_scope(user_policy_type)
+        cache_scope = extraction_result_cache_scope(
+            user_policy_type, user_document_type
+        )
         ctx = ExtractionContext(
             file_bytes=file_bytes,
             file_hash=processor.get_hash(),
             user_selected_policy_type=user_policy_type,
+            user_selected_document_type=user_document_type,
             correlation_id=correlation_id or new_correlation_id("extract"),
         )
         ctx.usage_metadata["correlation_id"] = ctx.correlation_id
@@ -211,6 +220,7 @@ class GeminiExtractionPipeline:
                 user_policy_type,
                 infer_document_type_hint(processor),
                 infer_policy_type_hint(processor),
+                user_document_type,
             ) and status_callback:
                 status_callback(" Classifying Policy Type...")
 
@@ -218,6 +228,7 @@ class GeminiExtractionPipeline:
             decision = resolve_routing(
                 processor=processor,
                 user_policy_type=user_policy_type,
+                user_document_type=user_document_type,
                 classify_fn=lambda: classify_policy(
                     self._transport,
                     active_cache=active_cache,
@@ -325,6 +336,7 @@ class GeminiExtractionPipeline:
                 ctx,
                 extraction_goal,
                 user_policy_type=user_policy_type,
+                user_document_type=user_document_type,
             )
             if post_error:
                 outcome = unknown_policy_outcome(self.session, ctx, started_at)
@@ -995,6 +1007,7 @@ def process_pdf(
     status_callback=None,
     force_refresh: bool = False,
     user_policy_type: Optional[str] = None,
+    user_document_type: Optional[str] = None,
     correlation_id: Optional[str] = None,
     session=None,
 ):
@@ -1008,6 +1021,7 @@ def process_pdf(
             status_callback,
             force_refresh=force_refresh,
             user_policy_type=user_policy_type,
+            user_document_type=user_document_type,
             correlation_id=correlation_id,
         )
     finally:

@@ -15,6 +15,7 @@ class ExtractionContext:
     file_bytes: bytes
     file_hash: str
     user_selected_policy_type: Optional[str] = None
+    user_selected_document_type: Optional[str] = None
     correlation_id: Optional[str] = None
     classification_warnings: list = field(default_factory=list)
 

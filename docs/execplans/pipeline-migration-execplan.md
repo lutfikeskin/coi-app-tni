@@ -1255,7 +1255,32 @@ Every new policy-state mutation is reconstructable from immutable revisions.
 
 ---
 
+## Pre-M16 Cleanup — Readiness Reconciliation
+
+**Branch**
+
+```text
+pipeline-migration-pre-m16-cleanup
+```
+
+### Steps
+
+1. Reconcile the repository's documentation contracts and record the completed M0–M15 state.
+2. Run provider-free deterministic and local browser verification, and report unavailable PostgreSQL evidence without weakening its gate.
+
+### Non-Goals
+
+Do not add a product, activate `TARGETED`, call a live provider, run a production backfill, change schema/Alembic, remove legacy history tables, or reopen M15 history authority.
+
+### Exit Gate
+
+Repository-local documentation and provider-free suites are green, executed checks and unavailable external gates are reported exactly, and the diff remains outside product, provider, production-data, and schema behavior.
+
+---
+
 ## Milestone 16+ — Product Expansion
+
+Pre-M16 Cleanup precedes Product Expansion. M16 starts only after separate authorization and selection of one product.
 
 One product per branch, for example:
 
@@ -1535,7 +1560,8 @@ If resources become constrained:
 12. Legacy repair cleanup
 13. Source-neutral policy draft
 14. History cutover
-15. Additional products
+15. Pre-M16 readiness cleanup
+16. Additional products
 ```
 
 Identity migration and integration infrastructure are deferred until a real product requirement needs them.
@@ -1663,6 +1689,7 @@ flowchart TD
     M13[M13 Legacy Repair Cleanup]
     M14[M14 Source-Neutral Draft]
     M15[M15 History Cutover]
+    PREM16[Pre-M16 Cleanup]
     M16[M16+ Product Expansion]
 
     M0 --> M1
@@ -1680,7 +1707,8 @@ flowchart TD
     M12 --> M13
     M13 --> M14
     M14 --> M15
-    M15 --> M16
+    M15 --> PREM16
+    PREM16 --> M16
 ```
 
 Each node is intentionally small enough for the project workflow:

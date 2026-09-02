@@ -17,6 +17,7 @@ def apply_parsed_extraction(
     extraction_goal: str,
     *,
     user_policy_type: Optional[str] = None,
+    user_document_type: Optional[str] = None,
 ) -> Optional[str]:
     """
     Normalize parsed LLM payload into ctx and merge classification.
@@ -31,18 +32,36 @@ def apply_parsed_extraction(
         )
 
     extracted_classification = raw_data.get("classification", {}) or {}
-    if user_policy_type:
+    if user_policy_type or user_document_type:
         model_pt = extracted_classification.get("policy_type")
-        if model_pt and model_pt != user_policy_type and model_pt != "unknown":
+        if (
+            user_policy_type
+            and model_pt
+            and model_pt != user_policy_type
+            and model_pt != "unknown"
+        ):
             ctx.classification_warnings.append(
                 f"Model classification ({model_pt}) differs from user-selected ({user_policy_type})."
             )
+        model_dt = extracted_classification.get("document_type")
+        if (
+            user_document_type
+            and model_dt
+            and model_dt != user_document_type
+            and model_dt != "unknown"
+        ):
+            ctx.classification_warnings.append(
+                f"Model document type ({model_dt}) differs from user-selected ({user_document_type})."
+            )
         ctx.classification = {
             "document_type": (
-                extracted_classification.get("document_type")
+                user_document_type
+                or extracted_classification.get("document_type")
                 or ctx.classification.get("document_type", "unknown")
             ),
-            "policy_type": user_policy_type,
+            "policy_type": user_policy_type
+            or extracted_classification.get("policy_type")
+            or ctx.classification.get("policy_type", "unknown"),
             "confidence": "high",
             "signals": ctx.classification.get("signals", ["user_selected"]),
         }
