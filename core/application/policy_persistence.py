@@ -39,7 +39,7 @@ from core.application.policy_collection_sync import sync_policy_collections_from
 from core.application.policy_drafts import (
     ApplyPolicyDraftCommand,
     ApplyPolicyDraftTarget,
-    PolicyDraftApplicationService,
+    apply_policy_draft,
     write_savepoint,
 )
 from core.application.policy_factory import (
@@ -93,8 +93,8 @@ from core.database import (
     PolicyMaster,
     PolicyTerm,
 )
-from core.history_service import HistoryService
 from core.insured_entity import is_organization_name
+from core.history_service import HistoryService
 from core.logger import logger
 from core.premium_metadata import (
     PREMIUM_SOURCE_BITRIX,
@@ -524,25 +524,6 @@ class PolicyPersistenceService:
             )
             raise
 
-    def _persist_reviewed_extraction(
-        self,
-        extraction_result,
-        *,
-        review_identity: ReviewIdentityDecision | None = None,
-    ) -> tuple[bool, str, Policy | None, Document | None]:
-        """Reviewed dual-write seam: persist projection and return the exact document."""
-        self._last_persisted_document = None
-        success, message = self._save_policy_from_extraction_impl(
-            extraction_result,
-            review_identity=review_identity,
-        )
-        policy = None
-        if success:
-            policy_number = (extraction_result.get("policy") or {}).get("policy_number")
-            if policy_number:
-                policy = self._queries.get_policy_by_number(policy_number)
-        return success, message, policy, self._last_persisted_document
-
     def _save_policy_from_extraction_impl(
         self,
         extraction_result,
@@ -947,39 +928,11 @@ class PolicyPersistenceService:
         policy_block = final_payload.setdefault("policy", {})
         normalize_policy_naic_fields(policy_block, policy)
 
-        # Lifecycle status is deliberately outside canonical v1. Unchanged
-        # lifecycle values are excluded from canonical change detection.
-        canonical_preview_payload = dict(final_payload)
-        canonical_preview_payload["policy"] = {
-            key: value
-            for key, value in policy_block.items()
-            if key not in {"status", "policy_status"}
-        }
-        is_changed, _, _ = HistoryService(self.session).preview_changes(
-            policy, canonical_preview_payload
-        )
-
-        # The zero-revision baseline gate must run before the manual no-op
-        # shortcut. A term link alone is not enough to establish revision
-        # authority, and this path must not write telemetry/audit rows first.
         term = self.session.get(PolicyTerm, policy.policy_term_id)
         if term is None:
             raise ConflictError(
                 "latest policy revision is required before updating the projection"
             )
-        if not is_changed:
-            CanonicalPolicyWriter(self.session, actor=self.actor)._require_matching_baseline(
-                policy, term
-            )
-            self._record_policy_event(
-                "policy_manual_update_noop",
-                status="skipped",
-                policy=policy,
-                commit=False,
-            )
-            if commit:
-                self.session.commit()
-            return True, "No changes detected."
         sidecar = self._manual_sidecar_from_policy(policy, overlay=final_payload)
         canonical_payload = self._build_full_canonical_payload_from_policy(
             policy,
@@ -999,6 +952,16 @@ class PolicyPersistenceService:
         )
         if not result.success:
             return False, result.message or ""
+        if result.no_change:
+            self._record_policy_event(
+                "policy_manual_update_noop",
+                status="skipped",
+                policy=policy,
+                commit=False,
+            )
+            if commit:
+                self.session.commit()
+            return True, "No changes detected."
         if commit:
             self.session.commit()
         return True, "Updated."
@@ -1156,6 +1119,7 @@ class PolicyPersistenceService:
             source_system=source_system,
             correlation_id=correlation_id,
         )
+        sidecar = self._operational_sidecar(sidecar)
         projection_callback = self._canonical_projection_callback(
             sidecar=sidecar,
             policy_term=policy_term,
@@ -1214,7 +1178,8 @@ class PolicyPersistenceService:
             policy_term_id=int(policy_term.id),
             existing_policy_id=int(existing_policy.id) if existing_policy is not None else None,
         )
-        return PolicyDraftApplicationService(self.session, actor=self.actor).apply(
+        return apply_policy_draft(
+            self.session,
             ApplyPolicyDraftCommand(
                 draft=draft,
                 target=target,
@@ -1222,8 +1187,29 @@ class PolicyPersistenceService:
                 effective_at=effective_at,
             ),
             projection_callback,
+            actor=self.actor,
             no_op_callback=_no_op_callback,
         )
+
+    def _operational_sidecar(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        """Return an explicitly allowlisted operational sidecar from a payload."""
+
+        sidecar: dict[str, Any] = {}
+        for key in self._OPERATIONAL_TOP_KEYS:
+            if key in payload:
+                sidecar[key] = copy.deepcopy(payload[key])
+
+        raw_policy = payload.get("policy") or {}
+        sidecar_policy: dict[str, Any] = {}
+        if self._FORMATTING_EXCEPTION in raw_policy:
+            sidecar_policy[self._FORMATTING_EXCEPTION] = raw_policy[
+                self._FORMATTING_EXCEPTION
+            ]
+        for key in self._OPERATIONAL_POLICY_KEYS:
+            if key in raw_policy:
+                sidecar_policy[key] = copy.deepcopy(raw_policy[key])
+        sidecar["policy"] = sidecar_policy
+        return sidecar
 
     def _draft_from_canonical_payload(
         self,

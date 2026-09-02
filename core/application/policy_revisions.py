@@ -29,6 +29,7 @@ from core.canonical_policy import (
     CanonicalPolicySnapshot,
     canonical_snapshot_hash,
     canonical_snapshot_json,
+    stored_snapshot_is_canonical_noop,
 )
 from core.audit import AuditActor
 from core.database import (
@@ -93,18 +94,6 @@ def _frozen_snapshot(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return tuple(_frozen_snapshot(item) for item in value)
     return value
-
-
-def _canonical_bytes(value: Mapping[str, Any]) -> bytes:
-    """Serialize a stored canonical snapshot mapping to canonical bytes."""
-
-    return json.dumps(
-        value,
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-        allow_nan=False,
-    ).encode("utf-8")
 
 
 def _content_mapping(value: Any) -> Mapping[str, Any]:
@@ -429,7 +418,6 @@ class PolicyRevisionService:
             )
 
         content_text = canonical_snapshot_json(snapshot)
-        content_bytes = content_text.encode("utf-8")
         content_hash = canonical_snapshot_hash(snapshot)
 
         latest = (
@@ -444,14 +432,11 @@ class PolicyRevisionService:
 
         if latest is not None and str(latest.content_hash) == content_hash:
             # Hash is only an accelerator; canonical bytes remain authority.
-            # Matching is_canonical_noop also requires the same supported
-            # snapshot schema version before content may be called a no-op.
             same_schema_version = (
                 str(latest.snapshot_schema_version or "") == snapshot.version
             )
-            if same_schema_version and (
-                _canonical_bytes(latest.canonical_snapshot or {})
-                == content_bytes
+            if same_schema_version and stored_snapshot_is_canonical_noop(
+                latest.canonical_snapshot, snapshot
             ):
                 raise CanonicalNoOpError(
                     "identical canonical content already recorded as the "

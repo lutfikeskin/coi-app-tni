@@ -1,10 +1,11 @@
-"""Source-neutral policy draft application use case (Milestone 15).
+"""Source-neutral policy draft application helpers (Milestone 15).
 
-The application command ``ApplyPolicyDraft`` is the authority for turning a
-``CanonicalPolicyDraft`` into a flushed (never committed) operational projection
-plus an immutable ``PolicyRevision`` inside the caller's transaction. It does
-not import extraction, providers, or Gemini. Projection persistence is delegated
-to a source-specific callback/port supplied by the caller.
+``ApplyPolicyDraftCommand`` is the typed input for turning a
+``CanonicalPolicyDraft`` into a flushed (never committed) operational
+projection plus an immutable ``PolicyRevision`` inside the caller's
+transaction. Projection persistence is delegated to a callback supplied by
+``PolicyPersistenceService``. This module does not import extraction,
+providers, or Gemini.
 """
 
 from __future__ import annotations
@@ -27,11 +28,7 @@ from core.application.errors import (
     FieldError,
     ResourceNotFoundError,
 )
-from core.canonical_policy import (
-    CanonicalPolicyDraft,
-    snapshot_from_draft,
-    snapshot_to_policy_projection,
-)
+from core.canonical_policy import CanonicalPolicyDraft
 from core.database import Policy
 
 CanonicalProjectionCallback = Callable[[Mapping[str, Any]], CanonicalProjectionResult]
@@ -84,82 +81,60 @@ class ApplyPolicyDraftCommand:
     change_kind: str | None = None
 
 
-class PolicyDraftApplicationService:
-    """Apply one source-neutral draft through a projection callback."""
+def apply_policy_draft(
+    session: Session,
+    command: ApplyPolicyDraftCommand,
+    persist_projection: CanonicalProjectionCallback,
+    *,
+    actor: AuditActor | None = None,
+    no_op_callback: Callable[[], CanonicalProjectionResult] | None = None,
+) -> CanonicalProjectionResult:
+    """Lock the target term, persist the projection, then append a revision.
 
-    def __init__(self, session: Session, actor: AuditActor | None = None):
-        self.session = session
-        self.actor = actor
+    ``persist_projection`` receives the canonical projection derived from
+    ``command.draft`` and must flush the operational ``Policy`` (and an
+    optional document) without committing.
+    """
 
-    def apply(
-        self,
-        command: ApplyPolicyDraftCommand,
-        projection_callback: CanonicalProjectionCallback,
-        *,
-        no_op_callback: Callable[[], CanonicalProjectionResult] | None = None,
-    ) -> CanonicalProjectionResult:
-        """Lock the target term, persist the projection, then append a revision.
+    if not isinstance(command.draft, CanonicalPolicyDraft):
+        raise ApplicationValidationError("draft must be a CanonicalPolicyDraft")
+    if not isinstance(command.target, ApplyPolicyDraftTarget):
+        raise ApplicationValidationError("target must be an ApplyPolicyDraftTarget")
+    if not _positive_int(command.target.policy_term_id):
+        raise ApplicationValidationError("policy_term_id must be a positive integer")
 
-        ``projection_callback`` receives the canonical projection derived from
-        ``command.draft`` and must flush the operational ``Policy`` (and an
-        optional document) without committing. It returns a
-        ``CanonicalProjectionResult`` with the persisted ``Policy`` and document.
-        """
-
-        if not isinstance(command.draft, CanonicalPolicyDraft):
-            raise ApplicationValidationError("draft must be a CanonicalPolicyDraft")
-        if not isinstance(command.target, ApplyPolicyDraftTarget):
-            raise ApplicationValidationError("target must be an ApplyPolicyDraftTarget")
-        if not _positive_int(command.target.policy_term_id):
-            raise ApplicationValidationError("policy_term_id must be a positive integer")
-
-        # Trusted actor attribution is a service boundary, not a draft field.
-        # Reject forged source actors before any projection work.
-        trusted_actor_id = self.actor.user_id if self.actor is not None else None
-        draft_actor_id = command.draft.source.actor_user_id
-        if draft_actor_id is not None and draft_actor_id != trusted_actor_id:
-            raise ApplicationValidationError(
-                "draft source actor does not match the authenticated service actor"
-            )
-
-        existing_policy: Policy | None = None
-        if command.target.existing_policy_id is not None:
-            if not _positive_int(command.target.existing_policy_id):
-                raise ApplicationValidationError(
-                    "existing_policy_id must be a positive integer"
-                )
-            existing_policy = self.session.get(Policy, command.target.existing_policy_id)
-            if existing_policy is None:
-                raise ResourceNotFoundError(
-                    "existing policy not found",
-                    field_errors=[
-                        FieldError(field="existing_policy_id", message="not found")
-                    ],
-                )
-
-        canonical_projection = snapshot_to_policy_projection(
-            snapshot_from_draft(command.draft)
+    trusted_actor_id = actor.user_id if actor is not None else None
+    draft_actor_id = command.draft.source.actor_user_id
+    if draft_actor_id is not None and draft_actor_id != trusted_actor_id:
+        raise ApplicationValidationError(
+            "draft source actor does not match the authenticated service actor"
         )
 
-        def _persist_projection(
-            _canonical_projection: Mapping[str, Any],
-        ) -> CanonicalProjectionResult:
-            return projection_callback(_canonical_projection)
-
-        # Keep all projection/revision work inside a savepoint. The caller
-        # still owns the surrounding transaction and commit, but a failed
-        # callback or late equivalence/revision error cannot be committed by a
-        # caller using ``commit=False``.
-        with write_savepoint(self.session):
-            return CanonicalPolicyWriter(self.session, actor=self.actor).write(
-                command.draft,
-                _persist_projection,
-                policy_term_id=int(command.target.policy_term_id),
-                existing_policy=existing_policy,
-                effective_at=command.effective_at,
-                change_kind=command.change_kind,
-                no_op_callback=no_op_callback,
+    existing_policy: Policy | None = None
+    if command.target.existing_policy_id is not None:
+        if not _positive_int(command.target.existing_policy_id):
+            raise ApplicationValidationError(
+                "existing_policy_id must be a positive integer"
             )
+        existing_policy = session.get(Policy, command.target.existing_policy_id)
+        if existing_policy is None:
+            raise ResourceNotFoundError(
+                "existing policy not found",
+                field_errors=[
+                    FieldError(field="existing_policy_id", message="not found")
+                ],
+            )
+
+    with write_savepoint(session):
+        return CanonicalPolicyWriter(session, actor=actor).write(
+            command.draft,
+            persist_projection,
+            policy_term_id=int(command.target.policy_term_id),
+            existing_policy=existing_policy,
+            effective_at=command.effective_at,
+            change_kind=command.change_kind,
+            no_op_callback=no_op_callback,
+        )
 
 
 def _positive_int(value: Any) -> bool:

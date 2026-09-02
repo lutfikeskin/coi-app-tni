@@ -172,7 +172,7 @@ class AppRuntime:
         session,
         actor: AuditActor | None = None,
     ) -> PolicyReviewService:
-        return PolicyReviewService(session, actor=actor, artifact_store=self._artifact_store)
+        return PolicyReviewService(session, actor=actor)
 
     def extraction_runs(
         self,

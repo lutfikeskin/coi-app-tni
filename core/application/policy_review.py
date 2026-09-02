@@ -3,38 +3,20 @@
 from __future__ import annotations
 
 import copy
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from core.audit import AuditActor
-from core.application.canonical_policy_writer import (
-    CHANGE_KIND_ISSUANCE,
-    CHANGE_KIND_RE_EXTRACTION,
-    CanonicalProjectionResult,
-    UnsuccessfulProjectionError,
-)
-from core.application.policy_drafts import (
-    ApplyPolicyDraftCommand,
-    ApplyPolicyDraftTarget,
-    PolicyDraftApplicationService,
-    write_savepoint,
-)
-from core.application.errors import ConflictError
-from core.application.dto.extraction_review import ReviewCollectionOverrides, ReviewDispositionResult
+from core.application.canonical_policy_writer import UnsuccessfulProjectionError
 from core.application.coi_summary_save import flatten_reviewed_coi_summary
 from core.application.identity_service import ReviewIdentityDecision
-from core.application.policy_factory import create_policy_instance, normalize_policy_data
-from core.application.policy_lifecycle import PolicyLifecycleService
 from core.application.policy_normalization import ACCOUNT_TYPE_BY_POLICY, EXISTING_POLICY_STATUSES
 from core.application.policy_persistence import PolicyPersistenceService
 from core.application.policy_query import PolicyQueryService
 from core.application.extraction_runs import ExtractionRunService
-from core.customer_resolver import CustomerResolver
-from core.canonical_policy import SOURCE_KIND_DOCUMENT, draft_from_normalized_payload
-from core.database import Document, PolicyTerm
+from core.database import Document
 from core.logger import logger
 
 
@@ -52,6 +34,7 @@ class PolicyReviewSaveResult:
     message: str
     duplicate_action: str
     updated_existing: bool
+    no_change: bool = False
 
 
 @dataclass(frozen=True)
@@ -86,19 +69,9 @@ class PolicyBatchSaveResult:
 @dataclass(frozen=True)
 class ReviewSaveCommand:
     idempotency_key: str
-    extraction_result: dict[str, Any] | None = None
-    job_uuid: str | None = None
-    policy_overrides: Mapping[str, object] | None = None
-    collections: ReviewCollectionOverrides | None = None
+    extraction_result: dict[str, Any]
     duplicate_action: str | None = None
-    confirm_existing_update: bool = False
     review_identity: ReviewIdentityDecision | None = None
-    confirm_customer_id: int | None = None
-    deny_customer_match: bool = False
-    create_customer_name: str = ""
-    commercial_owner_name: str = ""
-    related_policy_id: int | None = None
-    relationship_type: str | None = None
     original_extraction_result: dict[str, Any] | None = None
     has_existing_policy: bool | None = None
     commit: bool = True
@@ -107,74 +80,21 @@ class ReviewSaveCommand:
 class PolicyReviewService:
     """Application service for policy extraction review workflows."""
 
-    def __init__(self, session: Session, actor: AuditActor | None = None, artifact_store=None):
+    def __init__(self, session: Session, actor: AuditActor | None = None):
         self.session = session
         self.actor = actor
-        self.artifact_store = artifact_store
         self.queries = PolicyQueryService(session, actor=actor)
         self.persistence = PolicyPersistenceService(session, actor=actor)
 
-    def _jobs(self):
-        if self.artifact_store is None:
-            raise RuntimeError("Job-backed review requires an artifact store.")
-        from core.application.extraction_jobs import ExtractionJobService
-
-        return ExtractionJobService(self.session, self.artifact_store, actor=self.actor)
-
-    def save(self, command: ReviewSaveCommand) -> PolicyReviewSaveResult | ReviewDispositionResult:
-        identity = command.review_identity
-        if identity is None and any(
-            (
-                command.confirm_customer_id is not None,
-                command.deny_customer_match,
-                str(command.create_customer_name or "").strip(),
-            )
-        ):
-            identity = ReviewIdentityDecision(
-                confirm_customer_id=command.confirm_customer_id,
-                deny_customer_match=command.deny_customer_match,
-                create_customer_name=str(command.create_customer_name or "").strip(),
-            )
-        if command.job_uuid:
-            return self._jobs()._execute_review_save(
-                command.job_uuid,
-                idempotency_key=command.idempotency_key,
-                policy_overrides=command.policy_overrides,
-                collection_overrides=command.collections,
-                duplicate_action=command.duplicate_action,
-                confirm_existing_update=command.confirm_existing_update,
-                confirm_customer_id=(
-                    identity.confirm_customer_id if identity is not None else command.confirm_customer_id
-                ),
-                deny_customer_match=(
-                    identity.deny_customer_match if identity is not None else command.deny_customer_match
-                ),
-                commercial_owner_name=command.commercial_owner_name,
-                create_customer_name=(
-                    identity.create_customer_name if identity is not None else command.create_customer_name
-                ),
-                related_policy_id=command.related_policy_id,
-                relationship_type=command.relationship_type,
-            )
-        if command.extraction_result is None:
-            raise ValueError("Review save requires a job or an extraction payload.")
+    def save(self, command: ReviewSaveCommand) -> PolicyReviewSaveResult:
         return self.save_reviewed(
             command.extraction_result,
             original_extraction_result=command.original_extraction_result,
             has_existing_policy=command.has_existing_policy,
             duplicate_action=command.duplicate_action,
             commit=command.commit,
-            review_identity=identity,
-            confirm_customer_id=command.confirm_customer_id,
-            deny_customer_match=command.deny_customer_match,
-            create_customer_name=command.create_customer_name,
+            review_identity=command.review_identity,
         )
-
-    def skip(self, job_uuid: str, *, idempotency_key: str) -> ReviewDispositionResult:
-        return self._jobs()._execute_review_skip(job_uuid, idempotency_key=idempotency_key)
-
-    def discard_draft(self, job_uuid: str):
-        return self._jobs()._execute_discard_review_draft(job_uuid)
 
     def preview(self, extraction_result: dict[str, Any]) -> PolicyReviewPreview:
         duplicate_info = self.queries.detect_duplicate_for_extraction(extraction_result)
@@ -234,53 +154,31 @@ class PolicyReviewService:
             )
         if decision is None:
             decision = ReviewIdentityDecision.from_payload(payload)
-        if (
-            has_existing_policy
-            and preview.duplicate_info.get("status") == "exact_policy_match"
-            and preview.diff_preview is not None
-            and not preview.diff_preview.get("is_changed")
-            and action == "update_existing"
-        ):
-            if decision.has_decision:
-                success, message = self.persistence.save_policy_from_extraction(
-                    payload,
-                    commit=commit,
-                    review_identity=decision,
-                )
-                return PolicyReviewSaveResult(
-                    success=bool(success),
-                    message=message or "",
-                    duplicate_action=action,
-                    updated_existing=bool(success),
-                )
-            policy_id = preview.duplicate_info.get("existing_policy_id")
-            if policy_id:
-                self.record_noop_match(
-                    extraction_result,
-                    int(policy_id),
-                    commit=commit,
-                )
-            return PolicyReviewSaveResult(
-                success=True,
-                message="No changes detected — the extracted document matches the current policy.",
-                duplicate_action=action,
-                updated_existing=False,
+        persist_commit = False if (action == "create_new" and has_existing_policy) else commit
+        try:
+            success, message = self.persistence.save_policy_from_extraction(
+                payload,
+                commit=persist_commit,
+                review_identity=decision,
             )
+        except Exception as exc:
+            if commit:
+                self.session.rollback()
+            logger.warning(
+                "Reviewed policy save failed ({})",
+                type(exc).__name__,
+            )
+            raise
+        no_change = False
+        if not success and (message or "") == "No changes detected.":
+            success = True
+            no_change = True
+            message = (
+                "No changes detected — the extracted document matches the current policy."
+            )
+        elif success and "customer assignment" in (message or "").casefold():
+            no_change = True
         if action == "create_new" and has_existing_policy:
-            try:
-                success, message = self.persistence.save_policy_from_extraction(
-                    payload,
-                    commit=False,
-                    review_identity=decision,
-                )
-            except Exception as exc:
-                if commit:
-                    self.session.rollback()
-                logger.warning(
-                    "Reviewed policy save failed ({})",
-                    type(exc).__name__,
-                )
-                raise
             if not success:
                 if commit:
                     self.session.rollback()
@@ -298,391 +196,27 @@ class PolicyReviewService:
                 message=message or "",
                 duplicate_action=action,
                 updated_existing=False,
+                no_change=no_change,
             )
-        if payload.get("policy_data_source") == "endorsement_summary":
-            success, message = self.persistence.save_policy_from_extraction(
-                payload,
-                commit=commit,
-                review_identity=decision,
-            )
-            return PolicyReviewSaveResult(
-                success=bool(success),
-                message=message or "",
-                duplicate_action=action,
-                updated_existing=False,
-            )
-        return self._save_reviewed_through_writer(
-            payload,
-            action=action,
-            has_existing_policy=bool(has_existing_policy),
-            preview=preview,
-            review_identity=decision,
-            commit=commit,
-        )
-
-    def _save_reviewed_through_writer(
-        self,
-        payload: dict[str, Any],
-        *,
-        action: str,
-        has_existing_policy: bool,
-        preview: PolicyReviewPreview,
-        review_identity: ReviewIdentityDecision | None,
-        commit: bool,
-    ) -> PolicyReviewSaveResult:
-        try:
-            # This savepoint also covers reviewed-create term/master setup,
-            # which occurs before the source-neutral application service.
-            with write_savepoint(self.session):
-                if has_existing_policy:
-                    result = self._write_reviewed_update(
-                        payload,
-                        preview=preview,
-                        review_identity=review_identity,
-                    )
-                else:
-                    result = self._write_reviewed_create(
-                        payload,
-                        review_identity=review_identity,
-                    )
-                if not result.success:
-                    raise UnsuccessfulProjectionError(result.message or "")
+        if not success:
             if commit:
-                self.session.commit()
-            return PolicyReviewSaveResult(
-                success=True,
-                message=result.message or "",
-                duplicate_action=action,
-                updated_existing=bool(
-                    has_existing_policy
-                    and action == "update_existing"
-                    and not result.no_change
-                ),
-            )
-        except UnsuccessfulProjectionError as exc:
-            if commit:
-                self.session.rollback()
                 return PolicyReviewSaveResult(
                     success=False,
-                    message=str(exc) or "",
+                    message=message or "",
                     duplicate_action=action,
                     updated_existing=False,
                 )
-            raise
-        except Exception as exc:
-            if commit:
-                self.session.rollback()
-            logger.warning(
-                "Reviewed policy save failed ({})",
-                type(exc).__name__,
-            )
-            raise
-
-    def _write_reviewed_create(
-        self,
-        payload: dict[str, Any],
-        *,
-        review_identity: ReviewIdentityDecision | None,
-    ) -> CanonicalProjectionResult:
-        transient = create_policy_instance(payload)
-        PolicyLifecycleService(self.session).ensure_master_and_term(transient)
-        self.session.flush()
-        if transient.policy_term_id is None:
-            raise ValueError("Reviewed create could not establish a policy term.")
-        term = self.session.get(PolicyTerm, transient.policy_term_id)
-        if term is None:
-            raise ValueError("Reviewed create could not load the established policy term.")
-        draft = self._draft_from_reviewed_payload(payload, tenant_id=int(term.tenant_id))
-        sidecar = self._reviewed_sidecar(payload)
-
-        def projection_callback(
-            canonical_projection: Mapping[str, Any],
-        ) -> CanonicalProjectionResult:
-            return self._persist_canonical_projection(
-                canonical_projection,
-                sidecar,
-                policy_term=term,
-                review_identity=review_identity,
-                record_transaction=False,
-            )
-
-        return PolicyDraftApplicationService(self.session, actor=self.actor).apply(
-            ApplyPolicyDraftCommand(
-                draft=draft,
-                target=ApplyPolicyDraftTarget(policy_term_id=int(term.id)),
-                change_kind=CHANGE_KIND_ISSUANCE,
+            raise UnsuccessfulProjectionError(message or "")
+        return PolicyReviewSaveResult(
+            success=True,
+            message=message or "",
+            duplicate_action=action,
+            updated_existing=bool(
+                has_existing_policy
+                and action == "update_existing"
+                and not no_change
             ),
-            projection_callback,
-        )
-
-    def _write_reviewed_update(
-        self,
-        payload: dict[str, Any],
-        *,
-        preview: PolicyReviewPreview,
-        review_identity: ReviewIdentityDecision | None,
-    ) -> CanonicalProjectionResult:
-        policy_id = preview.duplicate_info.get("existing_policy_id")
-        existing = self.queries.get_policy_by_id(policy_id) if policy_id else None
-        if existing is None or existing.policy_term_id is None:
-            raise ConflictError(
-                "latest policy revision is required before updating the projection"
-            )
-        term = self.session.get(PolicyTerm, existing.policy_term_id)
-        if term is None:
-            raise ConflictError(
-                "latest policy revision is required before updating the projection"
-            )
-        draft = self._draft_from_reviewed_payload(payload, tenant_id=int(term.tenant_id))
-        sidecar = self._reviewed_sidecar(payload)
-
-        def projection_callback(
-            canonical_projection: Mapping[str, Any],
-        ) -> CanonicalProjectionResult:
-            return self._persist_canonical_projection(
-                canonical_projection,
-                sidecar,
-                policy_term=term,
-                existing_policy=existing,
-                review_identity=review_identity,
-                record_transaction=False,
-            )
-
-        def no_op_callback() -> CanonicalProjectionResult:
-            resolver = CustomerResolver(self.session)
-            ok, error_message = self.persistence._link_customer_from_extraction(
-                existing,
-                payload,
-                resolver=resolver,
-                review_identity=review_identity,
-            )
-            if not ok:
-                return CanonicalProjectionResult(
-                    success=False,
-                    message=error_message or "",
-                )
-            self.persistence._sync_identity_bridge(existing, payload)
-            run_id = payload.get("_extraction_run_id")
-            if isinstance(run_id, int) and not isinstance(run_id, bool) and run_id > 0:
-                source_hash = payload.get("_source_document_sha256")
-                document = None
-                if source_hash:
-                    document = (
-                        self.session.query(Document)
-                        .filter_by(policy_id=existing.id, sha256=str(source_hash))
-                        .order_by(Document.id.desc())
-                        .first()
-                    )
-                ExtractionRunService(self.session, actor=self.actor).record_noop_match(
-                    run_id,
-                    policy_id=int(existing.id),
-                    document_id=(int(document.id) if document is not None else None),
-                    commit=False,
-                )
-            self.session.flush()
-            return CanonicalProjectionResult(
-                success=True,
-                message="No changes detected.",
-                policy=existing,
-                no_change=True,
-            )
-
-        return PolicyDraftApplicationService(self.session, actor=self.actor).apply(
-            ApplyPolicyDraftCommand(
-                draft=draft,
-                target=ApplyPolicyDraftTarget(
-                    policy_term_id=int(term.id),
-                    existing_policy_id=int(existing.id),
-                ),
-                change_kind=CHANGE_KIND_RE_EXTRACTION,
-            ),
-            projection_callback,
-            no_op_callback=no_op_callback,
-        )
-
-    # Operational top-level keys that may travel with a reviewed extraction but
-    # are not canonical policy content. Anything not listed here is excluded
-    # from the sidecar, so future or malformed extraction fields cannot cross
-    # the application boundary.
-    _REVIEWED_OPERATIONAL_TOP_KEYS = frozenset(
-        {
-            "_duplicate_action",
-            "_extraction_run_id",
-            "_source_document_sha256",
-            "_source_filename",
-            "_original_extraction_result",
-            "_review_confirm_customer_id",
-            "_review_deny_customer_match",
-            "_review_create_customer_name",
-            "policy_data_source",
-            "classification",
-            "audits",
-            "extraction_audit",
-            "compliance",
-            "field_evidence",
-        }
-    )
-
-    # Operational ``policy`` block keys that are not canonical scalar facts.
-    # The raw ``policy_number`` is the one documented formatting exception.
-    _REVIEWED_FORMATTING_EXCEPTION = "policy_number"
-    _REVIEWED_OPERATIONAL_POLICY_KEYS = frozenset(
-        {
-            "policy_type",
-            "document_type",
-            "classification_confidence",
-            "classification_signals",
-            "field_confidences",
-            "premium_audit_flag",
-            "status",
-            "policy_status",
-            "carrier_name_confidence",
-            "underwriter_name_confidence",
-            "policy_number_confidence",
-            "effective_date_confidence",
-            "expiration_date_confidence",
-            "insured_name_confidence",
-            "premium_confidence",
-            "liability_limit_confidence",
-            "cargo_limit_confidence",
-        }
-    )
-
-    def _reviewed_sidecar(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """Return an explicitly allowlisted operational sidecar.
-
-        Canonical content (policy scalar facts, child collections, and product
-        extensions) is taken from the canonical draft, not from the sidecar.
-        The sidecar carries only the operational metadata the current
-        persistence layer needs: classification, document/run/hash provenance,
-        review identity context, confidence scores, status, and the duplicate
-        action. The raw ``policy_number`` is preserved as a narrow formatting
-        exception because the operational ``Policy.policy_number`` column keeps
-        caller formatting while the canonical writer validates the normalized
-        value.
-        """
-        sidecar: dict[str, Any] = {}
-        for key in self._REVIEWED_OPERATIONAL_TOP_KEYS:
-            if key in payload:
-                sidecar[key] = copy.deepcopy(payload[key])
-
-        raw_policy = payload.get("policy") or {}
-        sidecar_policy: dict[str, Any] = {}
-        if self._REVIEWED_FORMATTING_EXCEPTION in raw_policy:
-            sidecar_policy[self._REVIEWED_FORMATTING_EXCEPTION] = raw_policy[
-                self._REVIEWED_FORMATTING_EXCEPTION
-            ]
-        for key in self._REVIEWED_OPERATIONAL_POLICY_KEYS:
-            if key in raw_policy:
-                sidecar_policy[key] = copy.deepcopy(raw_policy[key])
-        sidecar["policy"] = sidecar_policy
-
-        return sidecar
-
-    def _persist_canonical_projection(
-        self,
-        canonical_projection: Mapping[str, Any],
-        sidecar: Mapping[str, Any],
-        *,
-        policy_term: PolicyTerm,
-        existing_policy: Policy | None = None,
-        review_identity: ReviewIdentityDecision | None = None,
-        record_transaction: bool = False,
-    ) -> CanonicalProjectionResult:
-        return self.persistence._persist_canonical_projection(
-            canonical_projection,
-            self._apply_canonical_projection_to_sidecar(canonical_projection, sidecar),
-            policy_term=policy_term,
-            existing_policy=existing_policy,
-            review_identity=review_identity,
-            source="extraction",
-            record_transaction=record_transaction,
-        )
-
-    def _apply_canonical_projection_to_sidecar(
-        self,
-        canonical_projection: Mapping[str, Any],
-        sidecar: Mapping[str, Any],
-    ) -> dict[str, Any]:
-        """Build an extraction-shaped payload with canonical content + sidecar metadata.
-
-        The canonical projection is authoritative for policy scalar fields and
-        child collections. Only explicitly allowlisted operational keys from
-        the sidecar are merged into the final payload. The raw ``policy_number``
-        is the documented narrow exception: it carries the caller's formatting
-        into the operational projection while the canonical writer validates
-        the normalized value.
-        """
-        payload = copy.deepcopy(dict(canonical_projection))
-
-        # Overlay allowlisted top-level operational metadata.
-        for key in self._REVIEWED_OPERATIONAL_TOP_KEYS:
-            if key in sidecar:
-                payload[key] = copy.deepcopy(sidecar[key])
-
-        canonical_policy = dict(canonical_projection.get("policy") or {})
-        sidecar_policy = dict(sidecar.get("policy") or {})
-
-        # Preserve the original policy number formatting in the operational
-        # projection. The canonical writer still validates against the
-        # normalized canonical value.
-        raw_policy_number = sidecar_policy.get(self._REVIEWED_FORMATTING_EXCEPTION)
-        if raw_policy_number is not None:
-            canonical_policy[self._REVIEWED_FORMATTING_EXCEPTION] = raw_policy_number
-
-        # Overlay allowlisted operational ``policy`` block keys. Canonical
-        # scalar facts are already present, so the sidecar cannot replace them.
-        for key, value in sidecar_policy.items():
-            if key in self._REVIEWED_OPERATIONAL_POLICY_KEYS:
-                canonical_policy[key] = copy.deepcopy(value)
-        payload["policy"] = canonical_policy
-
-        payload["vehicles"] = list(canonical_projection.get("vehicles", []))
-        payload["drivers"] = list(canonical_projection.get("drivers", []))
-        payload["coverages"] = list(canonical_projection.get("coverages", []))
-        payload["additional_interests"] = list(
-            canonical_projection.get("additional_interests", [])
-        )
-        payload["product_extensions"] = dict(
-            canonical_projection.get("product_extensions", {})
-        )
-        return payload
-
-    def _draft_from_reviewed_payload(
-        self,
-        payload: dict[str, Any],
-        *,
-        tenant_id: int,
-    ):
-        normalized = normalize_policy_data(copy.deepcopy(payload), skip_nhtsa=True)
-        run_id = payload.get("_extraction_run_id")
-        if not isinstance(run_id, int) or isinstance(run_id, bool) or run_id < 1:
-            run_id = None
-        digest = payload.get("_source_document_sha256")
-        if not isinstance(digest, str) or not digest.strip():
-            digest = None
-        return draft_from_normalized_payload(
-            {
-                "tenant_id": tenant_id,
-                "source": {
-                    "source_kind": SOURCE_KIND_DOCUMENT,
-                    "source_system": "extraction",
-                    "actor_user_id": (
-                        self.actor.user_id if self.actor is not None else None
-                    ),
-                    "extraction_run_id": run_id,
-                    "source_document_sha256": digest,
-                    "document_type": (payload.get("classification") or {}).get(
-                        "document_type"
-                    ),
-                },
-                "policy": normalized["policy"],
-                "vehicles": normalized["vehicles"],
-                "drivers": normalized["drivers"],
-                "coverages": normalized["coverages"],
-                "additional_interests": normalized["additional_interests"],
-                "product_extensions": payload.get("product_extensions", {}),
-            }
+            no_change=no_change,
         )
 
     def record_noop_match(

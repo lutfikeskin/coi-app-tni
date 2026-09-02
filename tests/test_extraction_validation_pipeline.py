@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from core.database import ExtractionRun
-from modules.extraction.pipeline import GeminiExtractionPipeline
+from modules.extraction.pipeline import ExtractionPipeline
 from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
 from modules.extraction.provider import OpaqueDocumentReference, StructuredGenerationResult
 from modules.extraction.document_routing import RoutingDecision
@@ -89,7 +89,7 @@ def test_fresh_commercial_auto_run_attaches_validation_and_safe_run_summary(mock
     cache.is_marked_non_cacheable.return_value = False
     processor = _processor()
     transport = _transport()
-    pipeline = GeminiExtractionPipeline(api_key="dummy", session=mock_db_session)
+    pipeline = ExtractionPipeline(api_key="dummy", session=mock_db_session)
     pipeline._transport = transport
 
     patches = _common_patches(cache, processor, transport)
@@ -127,7 +127,7 @@ def test_fresh_result_uses_routed_commercial_auto_validator_when_result_classifi
     cache.is_marked_non_cacheable.return_value = False
     processor = _processor()
     transport = _transport()
-    pipeline = GeminiExtractionPipeline(api_key="dummy", session=mock_db_session)
+    pipeline = ExtractionPipeline(api_key="dummy", session=mock_db_session)
     pipeline._transport = transport
 
     patches = _common_patches(
@@ -173,7 +173,7 @@ def test_cached_user_selection_keeps_commercial_auto_effective_and_records_model
     cache.get.return_value = cached
     processor = _processor()
     transport = _transport()
-    pipeline = GeminiExtractionPipeline(api_key="dummy", session=mock_db_session)
+    pipeline = ExtractionPipeline(api_key="dummy", session=mock_db_session)
     pipeline._transport = transport
 
     with patch("modules.extraction.pipeline.ExtractionCache", return_value=cache), patch(
@@ -222,7 +222,7 @@ def test_cached_commercial_auto_run_revalidates_without_provider_and_persists_su
     cache.get.return_value = cached
     processor = _processor()
     transport = _transport()
-    pipeline = GeminiExtractionPipeline(api_key="dummy", session=mock_db_session)
+    pipeline = ExtractionPipeline(api_key="dummy", session=mock_db_session)
     pipeline._transport = transport
 
     with patch("modules.extraction.pipeline.ExtractionCache", return_value=cache), patch(

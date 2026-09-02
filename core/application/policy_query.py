@@ -37,6 +37,14 @@ from core.application.dto.policies import (
     VehicleSummary,
 )
 from core.application.policy_factory import normalize_policy_data
+from core.application.policy_history_mapping import (
+    BITRIX_HISTORY_EVENTS,
+    BITRIX_HISTORY_SOURCES,
+    PREMIUM_ONLY_HISTORY_FIELDS,
+    revision_to_history_entry,
+    validated_revision_paths,
+)
+from core.application.policy_lifecycle import resolve_policy_status
 from core.collection_compare import policy_collection_payload
 from core.canonical_policy import (
     SNAPSHOT_VERSION,
@@ -45,7 +53,6 @@ from core.canonical_policy import (
     canonical_snapshot_hash,
     snapshot_from_dict,
 )
-from core.application.policy_lifecycle import resolve_policy_status
 from core.application.policy_service_support import (
     RELATIONSHIP_CANDIDATE_LIMIT,
     RELATIONSHIP_SCORE_THRESHOLD,
@@ -80,13 +87,6 @@ from core.duplicate_detection import DuplicateDetectionService
 from core.history_model import PolicyHistory
 from core.history_service import HistoryService
 from utils.naic_utils import normalize_policy_naic_fields
-
-
-_BITRIX_HISTORY_SOURCES = frozenset({"bitrix_premium_import"})
-_BITRIX_HISTORY_EVENTS = frozenset({"bitrix_premium_import"})
-_PREMIUM_ONLY_HISTORY_FIELDS = frozenset(
-    {"premium", "premium_amount", "premium_currency", "premium_source"}
-)
 
 
 class PolicyQueryService:
@@ -735,10 +735,10 @@ class PolicyQueryService:
             event_type = str(row.event_type or "UPDATE")
             change_fields = {change.field.casefold() for change in changes}
             is_bitrix_premium_only = bool(change_fields) and change_fields.issubset(
-                _PREMIUM_ONLY_HISTORY_FIELDS
+                PREMIUM_ONLY_HISTORY_FIELDS
             ) and (
-                (source or "").casefold() in _BITRIX_HISTORY_SOURCES
-                or event_type.casefold() in _BITRIX_HISTORY_EVENTS
+                (source or "").casefold() in BITRIX_HISTORY_SOURCES
+                or event_type.casefold() in BITRIX_HISTORY_EVENTS
             )
             entries.append(
                 PolicyHistoryEntry(
@@ -887,8 +887,8 @@ class PolicyQueryService:
                     tenant_id=tenant_id,
                     policy_term_id=policy_term_id,
                 )
-            self._validated_revision_paths(change, row)
-            entries.append(self._revision_to_history_entry(row, previous, change))
+            validated_revision_paths(change, row)
+            entries.append(revision_to_history_entry(row, previous, change))
 
         return PageResult(
             items=tuple(entries),
@@ -960,213 +960,6 @@ class PolicyQueryService:
                 f"revision {revision_number} snapshot content hash does not match stored content_hash"
             )
         return value
-
-    def _validated_revision_paths(
-        self,
-        change: PolicyRevisionChange,
-        revision: PolicyRevision,
-    ) -> tuple[str, ...]:
-        paths = change.changed_paths
-        if not isinstance(paths, (list, tuple)):
-            raise ConflictError(
-                f"revision {revision.revision_number} has malformed changed paths"
-            )
-        validated = tuple(paths)
-        if not validated:
-            raise ConflictError(
-                f"revision {revision.revision_number} is missing changed paths"
-            )
-        if any(not isinstance(path, str) or not path.strip() for path in validated):
-            raise ConflictError(
-                f"revision {revision.revision_number} has malformed changed paths"
-            )
-        if len(set(validated)) != len(validated):
-            raise ConflictError(
-                f"revision {revision.revision_number} has duplicate changed paths"
-            )
-        return validated
-
-    def _revision_to_history_entry(
-        self,
-        revision: PolicyRevision,
-        previous: PolicyRevision | None,
-        change: PolicyRevisionChange,
-    ) -> PolicyHistoryEntry:
-        content = revision.canonical_snapshot
-        if not isinstance(content, Mapping):
-            raise ConflictError(
-                f"revision {revision.revision_number} snapshot is malformed (expected a mapping)"
-            )
-        prev_content = previous.canonical_snapshot if previous is not None else None
-        if previous is not None and not isinstance(prev_content, Mapping):
-            raise ConflictError(
-                f"revision {previous.revision_number} snapshot is malformed (expected a mapping)"
-            )
-
-        scalar_field_map = {
-            "identity": {
-                "policy_number": "policy_number",
-                "carrier_name": "carrier_name",
-                "underwriter_name": "underwriter_name",
-                "naic_number": "naic_number",
-                "account_type": "account_type",
-                "state": "state",
-                "financial_responsibility_name": "financial_responsibility_name",
-            },
-            "term": {
-                "effective_date": "effective_date",
-                "expiration_date": "expiration_date",
-            },
-            "named_insured": {
-                "insured_name": "insured_name",
-                "business_name": "business_name",
-                "insured_address": "insured_address",
-                "insured_city": "insured_city",
-                "insured_state_code": "insured_state_code",
-                "insured_zip": "insured_zip",
-            },
-            "premium": {
-                "display": "premium",
-                "amount": "premium_amount",
-                "currency": "premium_currency",
-            },
-        }
-
-        missing = object()
-
-        def _get(mapping: Mapping[str, Any] | None, path: str):
-            if mapping is None:
-                return missing
-            parts = path.split(".")
-            value: Any = mapping
-            for part in parts:
-                if not isinstance(value, Mapping) or part not in value:
-                    return missing
-                value = value[part]
-            return value
-
-        def _coerce_collection(value):
-            if value is None:
-                return []
-            if isinstance(value, (list, tuple)):
-                return list(value)
-            return [value]
-
-        changed_paths = self._validated_revision_paths(change, revision)
-        allowed_scalar_paths = {
-            f"{section}.{field}"
-            for section, fields in scalar_field_map.items()
-            for field in fields
-        }
-        atomic_paths = {
-            "vehicles",
-            "drivers",
-            "coverages",
-            "additional_interests",
-            "product_extensions",
-        }
-        if revision.previous_revision_id is None and changed_paths != ("$",):
-            raise ConflictError(
-                f"revision {revision.revision_number} has invalid initial changed paths"
-            )
-        if revision.previous_revision_id is not None and "$" in changed_paths:
-            raise ConflictError(
-                f"revision {revision.revision_number} has invalid creation path"
-            )
-        for path in changed_paths:
-            if path in {"$", "$schema_version"}:
-                continue
-            if path not in allowed_scalar_paths and path not in atomic_paths:
-                raise ConflictError(
-                    f"revision {revision.revision_number} has an unsupported changed path"
-                )
-            current_value = _get(content, path)
-            previous_value = _get(prev_content, path)
-            if current_value is missing or (
-                prev_content is not None and previous_value is missing
-            ):
-                raise ConflictError(
-                    f"revision {revision.revision_number} is missing changed-path data"
-                )
-
-        grouped_changes: dict[str, PolicyHistoryChange] = {}
-        for path in changed_paths:
-            if path == "$":
-                grouped_changes["policy"] = PolicyHistoryChange(
-                    field="policy",
-                    old_value=None,
-                    new_value="Policy created",
-                )
-                continue
-            if path == "$schema_version":
-                grouped_changes["schema_version"] = PolicyHistoryChange(
-                    field="schema_version",
-                    old_value=None,
-                    new_value="Schema version changed",
-                )
-                continue
-
-            parts = path.split(".")
-            top = parts[0]
-
-            if (
-                top in scalar_field_map
-                and len(parts) >= 2
-                and parts[1] in scalar_field_map[top]
-            ):
-                field = scalar_field_map[top][parts[1]]
-                old_value = _get(prev_content, path)
-                new_value = _get(content, path)
-                grouped_changes[field] = PolicyHistoryChange(
-                    field=field, old_value=old_value, new_value=new_value
-                )
-            elif top in {"vehicles", "drivers", "coverages", "additional_interests"}:
-                if top not in grouped_changes:
-                    old_value = _get(prev_content, top) if prev_content else []
-                    new_value = _get(content, top)
-                    grouped_changes[top] = PolicyHistoryChange(
-                        field=top,
-                        old_value=_coerce_collection(old_value),
-                        new_value=_coerce_collection(new_value),
-                    )
-            elif top == "product_extensions":
-                if top not in grouped_changes:
-                    old_value = _get(prev_content, top) if prev_content else {}
-                    new_value = _get(content, top)
-                    grouped_changes[top] = PolicyHistoryChange(
-                        field=top,
-                        old_value=old_value,
-                        new_value=new_value,
-                    )
-            else:
-                field = parts[-1] if len(parts) > 1 else top
-                old_value = _get(prev_content, path)
-                new_value = _get(content, path)
-                grouped_changes[field] = PolicyHistoryChange(
-                    field=field, old_value=old_value, new_value=new_value
-                )
-
-        changes = tuple(grouped_changes.values())
-        change_fields = {change.field.casefold() for change in changes}
-        is_bitrix_premium_only = (
-            bool(change_fields)
-            and change_fields.issubset(_PREMIUM_ONLY_HISTORY_FIELDS)
-            and str(revision.change_kind or "").casefold() == "premium_sync"
-        )
-
-        source = str(revision.source_kind or revision.source_system or "")
-        event_type = str(revision.change_kind or "UPDATE").upper()
-        return PolicyHistoryEntry(
-            id=int(revision.id),
-            timestamp=revision.recorded_at,
-            source=source,
-            event_type=event_type,
-            policy_version=int(revision.revision_number),
-            changes=changes,
-            display_kind=(
-                "bitrix_premium_sync" if is_bitrix_premium_only else "material_change"
-            ),
-        )
 
     def _customer_dto_query(self, query: CustomerSearchQuery):
         q = self.session.query(Customer)

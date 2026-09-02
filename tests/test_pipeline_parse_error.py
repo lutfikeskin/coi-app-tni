@@ -5,7 +5,7 @@ import pytest
 
 import modules.extraction.pipeline as pipeline_module
 from core.database import ExtractionRun
-from modules.extraction.pipeline import GeminiExtractionPipeline
+from modules.extraction.pipeline import ExtractionPipeline
 from modules.extraction.provider import (
     OpaqueCacheReference,
     OpaqueDocumentReference,
@@ -16,7 +16,7 @@ from modules.extraction.provider import (
 
 @pytest.fixture
 def pipeline(mock_db_session):
-    return GeminiExtractionPipeline(api_key="dummy", session=mock_db_session)
+    return ExtractionPipeline(api_key="dummy", session=mock_db_session)
 
 
 class TestPipelineParseError:

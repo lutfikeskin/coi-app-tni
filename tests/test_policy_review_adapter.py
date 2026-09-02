@@ -1,6 +1,6 @@
 """Tests for the Milestone 14 reviewed-extraction adapter sidecar authority.
 
-These tests exercise the ``PolicyReviewService`` sidecar as an explicit
+These tests exercise the ``PolicyPersistenceService`` sidecar as an explicit
 application-boundary seam: canonical facts come from the canonical draft,
 operational metadata comes from an allowlisted sidecar, and anything outside
 those lists cannot cross into the persistence payload.
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import pytest
 
+from core.application.policy_persistence import PolicyPersistenceService
 from core.application.policy_review import PolicyReviewService
 
 
@@ -96,8 +97,8 @@ def _raw_payload() -> dict:
 
 
 def test_reviewed_sidecar_is_allowlisted(mock_db_session):
-    review = PolicyReviewService(mock_db_session)
-    sidecar = review._reviewed_sidecar(_raw_payload())
+    review = PolicyPersistenceService(mock_db_session)
+    sidecar = review._operational_sidecar(_raw_payload())
 
     # Canonical content collections must not leak into the sidecar.
     for key in ("vehicles", "drivers", "coverages", "additional_interests", "product_extensions"):
@@ -134,8 +135,8 @@ def test_reviewed_sidecar_is_allowlisted(mock_db_session):
 
 
 def test_apply_canonical_projection_keeps_canonical_scalar_facts(mock_db_session):
-    review = PolicyReviewService(mock_db_session)
-    sidecar = review._reviewed_sidecar(_raw_payload())
+    review = PolicyPersistenceService(mock_db_session)
+    sidecar = review._operational_sidecar(_raw_payload())
     payload = review._apply_canonical_projection_to_sidecar(
         _canonical_projection(), sidecar
     )
@@ -165,7 +166,7 @@ def test_apply_canonical_projection_keeps_canonical_scalar_facts(mock_db_session
 
 
 def test_apply_canonical_projection_ignores_non_allowed_policy_keys(mock_db_session):
-    review = PolicyReviewService(mock_db_session)
+    review = PolicyPersistenceService(mock_db_session)
     canonical = _canonical_projection()
     sidecar = {
         "policy": {
@@ -186,9 +187,9 @@ def test_apply_canonical_projection_ignores_non_allowed_policy_keys(mock_db_sess
 
 
 def test_apply_canonical_projection_child_collections_are_canonical(mock_db_session):
-    review = PolicyReviewService(mock_db_session)
+    review = PolicyPersistenceService(mock_db_session)
     canonical = _canonical_projection()
-    sidecar = review._reviewed_sidecar(_raw_payload())
+    sidecar = review._operational_sidecar(_raw_payload())
     payload = review._apply_canonical_projection_to_sidecar(canonical, sidecar)
 
     assert payload["vehicles"] == canonical["vehicles"]
@@ -199,7 +200,7 @@ def test_apply_canonical_projection_child_collections_are_canonical(mock_db_sess
 
 
 def test_apply_canonical_projection_empty_collections_clear(mock_db_session):
-    review = PolicyReviewService(mock_db_session)
+    review = PolicyPersistenceService(mock_db_session)
     canonical = _canonical_projection()
     canonical["vehicles"] = []
     canonical["coverages"] = []
@@ -216,7 +217,7 @@ def test_apply_canonical_projection_empty_collections_clear(mock_db_session):
 
 
 def test_apply_canonical_projection_product_extensions_are_canonical(mock_db_session):
-    review = PolicyReviewService(mock_db_session)
+    review = PolicyPersistenceService(mock_db_session)
     canonical = _canonical_projection()
     sidecar = {
         "policy": {"policy_number": "RAW"},
@@ -231,10 +232,10 @@ def test_apply_canonical_projection_product_extensions_are_canonical(mock_db_ses
 
 
 def test_reviewed_sidecar_does_not_mutate_payload(mock_db_session):
-    review = PolicyReviewService(mock_db_session)
+    review = PolicyPersistenceService(mock_db_session)
     payload = _raw_payload()
     before = payload["_original_extraction_result"]["raw_model"]
-    sidecar = review._reviewed_sidecar(payload)
+    sidecar = review._operational_sidecar(payload)
     sidecar["_original_extraction_result"]["raw_model"] = "MUTATED"
     assert payload["_original_extraction_result"]["raw_model"] == before
 

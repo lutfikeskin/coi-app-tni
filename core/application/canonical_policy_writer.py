@@ -33,6 +33,7 @@ from core.canonical_policy import (
     snapshot_from_draft,
     snapshot_from_policy_projection,
     snapshot_to_policy_projection,
+    stored_snapshot_is_canonical_noop,
 )
 from core.database import (
     Account,
@@ -86,16 +87,6 @@ class CanonicalProjectionResult:
 
 def _positive_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
-
-
-def _stored_content_bytes(value: Any) -> bytes:
-    return json.dumps(
-        value if isinstance(value, Mapping) else {},
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-        allow_nan=False,
-    ).encode("utf-8")
 
 
 class CanonicalPolicyWriter:
@@ -165,9 +156,9 @@ class CanonicalPolicyWriter:
                 raise ConflictError("latest policy revision is missing")
             if (
                 str(latest.snapshot_schema_version or "") == requested.version
-                and isinstance(latest.canonical_snapshot, Mapping)
-                and _stored_content_bytes(latest.canonical_snapshot)
-                == canonical_snapshot_bytes(requested)
+                and stored_snapshot_is_canonical_noop(
+                    latest.canonical_snapshot, requested
+                )
             ):
                 if no_op_callback is None:
                     return CanonicalProjectionResult(
@@ -397,11 +388,10 @@ class CanonicalPolicyWriter:
             raise ConflictError(
                 "latest policy revision has a malformed canonical snapshot"
             )
-        same_schema = str(latest.snapshot_schema_version or "") == prewrite.version
-        same_bytes = _stored_content_bytes(
-            latest.canonical_snapshot
-        ) == canonical_snapshot_bytes(prewrite)
-        if not same_schema or not same_bytes:
+        if not (
+            str(latest.snapshot_schema_version or "") == prewrite.version
+            and stored_snapshot_is_canonical_noop(latest.canonical_snapshot, prewrite)
+        ):
             raise ConflictError(
                 "latest policy revision does not match the current projection"
             )

@@ -1,9 +1,8 @@
-"""Provider-free extraction strategy contract.
+"""Provider-free extraction preflight contract.
 
-M12 introduces explicit ``ONE_SHOT`` / ``TARGETED`` types. This module selects
-``ONE_SHOT`` for every current route and does not issue a provider call.
-``TARGETED`` remains a reserved type until a later evidence-gated mapping pass
-is authorized.
+Preflight records PDF signals and persists ``extraction_strategy: ONE_SHOT``.
+Targeted verification is a separate one-pass after validation, not an
+extraction strategy. This module does not issue a provider call.
 """
 
 from __future__ import annotations
@@ -36,7 +35,6 @@ _EVENT_STRATEGY_KEYS = (
 
 class ExtractionStrategy(str, Enum):
     ONE_SHOT = "ONE_SHOT"
-    TARGETED = "TARGETED"
 
 
 class DocumentKindHint(str, Enum):
@@ -166,11 +164,10 @@ def select_extraction_strategy(
     document_type: Optional[str] = None,
     model_confidence: Optional[str] = None,
 ) -> StrategyDecision:
-    """Deterministic system authority. Always ``ONE_SHOT`` for this milestone.
+    """Record preflight signals. Always ``ONE_SHOT`` for this migration.
 
     Product, document type, and model confidence are accepted so callers cannot
     accidentally invent a second selector, but they do not change the result.
-    ``TARGETED`` is not enabled and no mapping pass is authorized.
     """
 
     del user_selected_product, resolved_product, document_type, model_confidence
@@ -183,22 +180,13 @@ def select_extraction_strategy(
     )
 
 
-def enforce_one_shot_only(decision: StrategyDecision) -> StrategyDecision:
-    """Reject any strategy decision that would activate deferred M12 behavior."""
-
-    if decision.strategy is not ExtractionStrategy.ONE_SHOT:
-        raise ValueError(
-            "TARGETED extraction is deferred; only ONE_SHOT is enabled"
-        )
-    if decision.mapping_pass_enabled or decision.mapping_pass_call_count != 0:
-        raise ValueError("mapping pass is deferred and must not be enabled or called")
-    return decision
-
-
 def bounded_strategy_metadata(decision: StrategyDecision) -> dict[str, Any]:
     """Serialize only the fail-closed, privacy-safe strategy contract."""
 
-    enforce_one_shot_only(decision)
+    if decision.strategy is not ExtractionStrategy.ONE_SHOT:
+        raise ValueError("only ONE_SHOT extraction is enabled")
+    if decision.mapping_pass_enabled or decision.mapping_pass_call_count != 0:
+        raise ValueError("mapping pass is deferred and must not be enabled or called")
     if (
         not isinstance(decision.reason_code, str)
         or decision.reason_code not in _ALLOWED_STRATEGY_REASON_CODES

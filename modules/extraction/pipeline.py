@@ -1,7 +1,6 @@
 import time
 from typing import Callable, Optional
 
-from core.database import get_db_engine, get_session
 from core.logger import logger
 from core.telemetry import persist_event, new_correlation_id, short_hash
 from core.application.usage_service import UsageService
@@ -58,6 +57,7 @@ from .validation import (
     build_validation_metadata,
     derive_system_review_from_payload,
 )
+from .verifier import mark_cached_verification, run_one_verifier_pass
 
 
 def _elapsed_ms(started_at: float) -> int:
@@ -71,7 +71,7 @@ def _gemini_context_status(uploaded_file, active_cache) -> str:
     return "created" if uploaded_file else "reused"
 
 
-class GeminiExtractionPipeline:
+class ExtractionPipeline:
     def __init__(
         self,
         api_key: str,
@@ -181,7 +181,7 @@ class GeminiExtractionPipeline:
             cached_profile = self._profile_for_result(cached_result, ctx)
             if isinstance(cached_result, dict):
                 self._apply_cached_classification(cached_result, ctx)
-                self._mark_cached_verification(cached_result, cached_profile)
+                mark_cached_verification(cached_result, cached_profile)
             self._apply_deterministic_validation(
                 cached_result,
                 ctx,
@@ -407,7 +407,8 @@ class GeminiExtractionPipeline:
             initial_validation = self._apply_deterministic_validation(
                 final_result, ctx, profile
             )
-            self._run_targeted_verification(
+            run_one_verifier_pass(
+                self,
                 final_result,
                 ctx,
                 profile,
@@ -522,15 +523,6 @@ class GeminiExtractionPipeline:
         cached_result["classification"] = effective_classification
         ctx.classification = effective_classification
 
-    @staticmethod
-    def _mark_cached_verification(cached_result: dict, profile=None) -> None:
-        """Preserve prior correction provenance while marking this run provider-free."""
-        metadata_fn = getattr(profile, "cached_verification_metadata", None)
-        if callable(metadata_fn):
-            cached_result["verification"] = metadata_fn(
-                cached_result.get("verification")
-            )
-
     def _profile_for_result(self, result: dict, ctx: ExtractionContext):
         """Resolve a product profile for a cached result."""
         classification = result.get("classification") if isinstance(result, dict) else {}
@@ -555,10 +547,7 @@ class GeminiExtractionPipeline:
         """Attach M9 metadata and return the exact result used for eligibility."""
         if not isinstance(final_result, dict) or profile is None:
             return ValidationResult()
-        validate_result = getattr(profile, "validate_result", None)
-        if not callable(validate_result):
-            return ValidationResult()
-        result = validate_result(final_result, ctx, None)
+        result = profile.validate_result(final_result, ctx, None)
         if result is None:
             result = ValidationResult()
         elif not isinstance(result, ValidationResult):
@@ -633,173 +622,6 @@ class GeminiExtractionPipeline:
             "latency_ms": self._safe_nonnegative_int(latency_ms),
             "retries": self._safe_nonnegative_int(retries),
         }
-
-    def _run_targeted_verification(
-        self,
-        final_result: dict,
-        ctx: ExtractionContext,
-        profile,
-        initial_validation: ValidationResult,
-        *,
-        page_count: int,
-        uploaded_file,
-        active_cache,
-    ) -> ValidationResult:
-        """Run at most one product-owned verifier pass, then M9 once."""
-        target_fn = getattr(profile, "verification_targets", None) if profile else None
-        metadata_fn = getattr(profile, "verification_metadata", None) if profile else None
-        if not callable(target_fn) or not callable(metadata_fn):
-            return initial_validation
-
-        try:
-            targets = tuple(target_fn(final_result, initial_validation))
-        except Exception:
-            targets = ()
-        if not targets:
-            final_result["verification"] = metadata_fn(
-                (),
-                used_in_current_run=False,
-                status="not_eligible",
-            )
-            return initial_validation
-
-        request_fn = getattr(profile, "build_targeted_verification_request", None)
-        apply_fn = getattr(profile, "apply_targeted_verification", None)
-        if not callable(request_fn) or not callable(apply_fn):
-            final_result["verification"] = metadata_fn(
-                targets,
-                used_in_current_run=False,
-                status="unusable_output",
-            )
-            return initial_validation
-
-        retry_before = 0
-        try:
-            retry_before = self._safe_nonnegative_int(
-                self._transport.retries_for(ctx.correlation_id)
-            )
-        except Exception:
-            pass
-        attempted = False
-        status = "unusable_output"
-        application = None
-        response = None
-        call_started = time.perf_counter()
-        usage = None
-        try:
-            request = request_fn(
-                targets,
-                document=uploaded_file if active_cache is None else None,
-                cache=active_cache,
-                correlation_id=ctx.correlation_id,
-                model=EXTRACTION_MODEL,
-            )
-            if request is None:
-                raise ValueError("targeted verification request unavailable")
-            attempted = True
-            response = self._transport.generate_structured(request)
-            elapsed_ms = _elapsed_ms(call_started)
-            retry_count = self._retry_count(ctx.correlation_id, retry_before)
-            usage = self._response_usage_metadata(
-                response,
-                latency_ms=getattr(response, "latency_ms", None)
-                if isinstance(getattr(response, "latency_ms", None), int)
-                else elapsed_ms,
-                retries=retry_count,
-            )
-            self._record_llm_usage(ctx, response)
-            application = apply_fn(
-                response.text,
-                final_result,
-                targets,
-                page_count=page_count,
-            )
-            if application is not None and getattr(application, "accepted", False):
-                candidate = getattr(application, "payload", None)
-                if isinstance(candidate, dict):
-                    final_result.clear()
-                    final_result.update(candidate)
-                status = str(getattr(application, "status", "no_correction"))
-            else:
-                status = "unusable_output"
-        except Exception:
-            # A provider failure or unusable response is a completed one-pass
-            # attempt.  Keep the assembled payload untouched and still perform
-            # the one mandatory post-attempt validation below.
-            status = "provider_failed" if attempted else "unusable_output"
-            usage = {
-                "input_tokens": 0,
-                "cached_input_tokens": 0,
-                "output_tokens": 0,
-                "total_tokens": 0,
-                "cost": 0.0,
-                "latency_ms": _elapsed_ms(call_started),
-                "retries": self._retry_count(ctx.correlation_id, retry_before),
-            }
-            if attempted:
-                try:
-                    ctx.usage_metadata["llm_retries"] = max(
-                        self._safe_nonnegative_int(ctx.usage_metadata.get("llm_retries")),
-                        self._safe_nonnegative_int(
-                            self._transport.retries_for(ctx.correlation_id)
-                        ),
-                    )
-                except Exception:
-                    pass
-
-        if attempted:
-            final_validation = self._apply_deterministic_validation(
-                final_result, ctx, profile
-            )
-        else:
-            final_validation = initial_validation
-        final_result["verification"] = metadata_fn(
-            targets,
-            used_in_current_run=attempted,
-            status=status,
-            call_count=1 if attempted else 0,
-            corrected_count=(
-                int(getattr(application, "corrected_count", 0))
-                if application is not None and getattr(application, "accepted", False)
-                else 0
-            ),
-            unchanged_count=(
-                int(getattr(application, "unchanged_count", 0))
-                if application is not None and getattr(application, "accepted", False)
-                else 0
-            ),
-            unresolved_count=(
-                int(getattr(application, "unresolved_count", 0))
-                if application is not None and getattr(application, "accepted", False)
-                else 0
-            ),
-            corrections=(
-                getattr(application, "corrections", ())
-                if application is not None and getattr(application, "accepted", False)
-                else ()
-            ),
-            target_results=(
-                getattr(application, "target_results", ())
-                if application is not None and getattr(application, "accepted", False)
-                else ()
-            ),
-            usage=usage,
-        )
-        verification = final_result["verification"]
-        self._record_run_step(
-            ctx,
-            "targeted_verification",
-            status,
-            metadata={
-                "target_count": verification["target_count"],
-                "call_count": verification["call_count"],
-                "corrected_count": verification["corrected_count"],
-                "latency_ms": verification["usage"]["latency_ms"],
-                "retries": verification["usage"]["retries"],
-            },
-            duration_ms=verification["usage"]["latency_ms"],
-        )
-        return final_validation
 
     def _rollback_lifecycle_session(self) -> None:
         """Leave best-effort lifecycle failures unable to poison later work."""
@@ -1000,30 +822,3 @@ class GeminiExtractionPipeline:
     def _should_attempt_cache(self, processor: PdfProcessor) -> bool:
         return len(processor.early_page_text().strip()) >= 1200
 
-
-def process_pdf(
-    file_bytes,
-    api_key,
-    status_callback=None,
-    force_refresh: bool = False,
-    user_policy_type: Optional[str] = None,
-    user_document_type: Optional[str] = None,
-    correlation_id: Optional[str] = None,
-    session=None,
-):
-    owns_session = session is None
-    if session is None:
-        session = get_session(get_db_engine())
-    try:
-        pipeline = GeminiExtractionPipeline(api_key=api_key, session=session)
-        return pipeline.run(
-            file_bytes,
-            status_callback,
-            force_refresh=force_refresh,
-            user_policy_type=user_policy_type,
-            user_document_type=user_document_type,
-            correlation_id=correlation_id,
-        )
-    finally:
-        if owns_session:
-            session.close()

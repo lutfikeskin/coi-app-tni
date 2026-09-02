@@ -8,14 +8,17 @@ from typing import Protocol
 from .coverage_registry_minify import get_cached_registry_json
 from .products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
 from .schemas import build_complete_policy_schema
+from .validation import ValidationResult
 
 
 class ExtractionProductProfile(Protocol):
     policy_type: str
+    supported_document_types: frozenset[str] | None
 
     def response_schema(self, extraction_goal: str) -> dict: ...
     def compact_registry_json(self) -> str: ...
     def prompt_scope(self) -> str: ...
+    def matches_policy_text(self, text: str) -> bool: ...
     def validate_and_enrich(self, final_result: dict, context, processor) -> None: ...
     def validate_result(self, final_result: dict, context=None, processor=None): ...
     def verification_targets(self, final_result: dict, validation): ...
@@ -29,6 +32,7 @@ class ExtractionProductProfile(Protocol):
 @dataclass(frozen=True)
 class AutoProductProfile:
     policy_type: str
+    supported_document_types: frozenset[str] | None = None
 
     def response_schema(self, extraction_goal: str) -> dict:
         return build_complete_policy_schema(self.policy_type)
@@ -39,14 +43,16 @@ class AutoProductProfile:
     def prompt_scope(self) -> str:
         return self.policy_type
 
+    def matches_policy_text(self, text: str) -> bool:
+        del text
+        return False
+
     def validate_and_enrich(self, final_result: dict, context, processor) -> None:
         # Existing shared assembly remains authoritative; this hook is reserved
         # for new products so adding a product does not grow global conditionals.
         return None
 
     def validate_result(self, final_result: dict, context=None, processor=None):
-        from .validation import ValidationResult
-
         return ValidationResult()
 
     def verification_targets(self, final_result: dict, validation):
@@ -56,6 +62,12 @@ class AutoProductProfile:
         return None
 
     def apply_targeted_verification(self, text, final_result: dict, targets, *, page_count):
+        return None
+
+    def verification_metadata(self, targets, **kwargs):
+        return None
+
+    def cached_verification_metadata(self, existing):
         return None
 
     def evaluation_requirements(self) -> dict:
@@ -83,7 +95,7 @@ def get_product_profile(
         return None
     if not document_type:
         return profile
-    supported = getattr(profile, "supported_document_types", None)
+    supported = profile.supported_document_types
     if supported is None:
         return profile
     if document_type not in supported:
@@ -94,8 +106,7 @@ def get_product_profile(
 def match_registered_policy_text(text: str) -> str | None:
     """Return a registered policy type when its module owns the text hint."""
     for policy_type, profile in _PROFILES.items():
-        matcher = getattr(profile, "matches_policy_text", None)
-        if callable(matcher) and matcher(text):
+        if profile.matches_policy_text(text):
             return policy_type
     return None
 

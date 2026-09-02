@@ -19,7 +19,7 @@ from core.application.identity_service import ReviewIdentityDecision
 from core.application.policy_drafts import (
     ApplyPolicyDraftCommand,
     ApplyPolicyDraftTarget,
-    PolicyDraftApplicationService,
+    apply_policy_draft,
 )
 from core.application.policy_factory import create_policy_from_dict
 from core.application.policy_lifecycle import PolicyLifecycleService
@@ -249,14 +249,14 @@ def test_apply_creates_first_revision_for_all_source_kinds(
     term = _setup_target(mock_db_session, draft)
 
     port = ManualProjectionPort(mock_db_session, term)
-    result = PolicyDraftApplicationService(
-        mock_db_session, actor=AuditActor(user_id=1, email="test@example.com")
-    ).apply(
+    result = apply_policy_draft(
+        mock_db_session,
         ApplyPolicyDraftCommand(
             draft=draft,
             target=ApplyPolicyDraftTarget(policy_term_id=term.id),
         ),
         port.persist,
+        actor=AuditActor(user_id=1, email="test@example.com"),
     )
 
     assert result.success is True
@@ -282,15 +282,15 @@ def test_apply_forwards_effective_at_and_occurred_at(mock_db_session):
 
     effective_at = datetime(2026, 4, 15, 0, 0, 0)
     port = ManualProjectionPort(mock_db_session, term)
-    result = PolicyDraftApplicationService(
-        mock_db_session, actor=AuditActor(user_id=1, email="test@example.com")
-    ).apply(
+    result = apply_policy_draft(
+        mock_db_session,
         ApplyPolicyDraftCommand(
             draft=draft,
             target=ApplyPolicyDraftTarget(policy_term_id=term.id),
             effective_at=effective_at,
         ),
         port.persist,
+        actor=AuditActor(user_id=1, email="test@example.com"),
     )
 
     assert result.success is True
@@ -305,17 +305,17 @@ def test_apply_rejects_actor_mismatch(mock_db_session):
     term = _setup_target(mock_db_session, draft)
 
     port = ManualProjectionPort(mock_db_session, term)
-    svc = PolicyDraftApplicationService(
-        mock_db_session, actor=AuditActor(user_id=1, email="test@example.com")
-    )
+    actor = AuditActor(user_id=1, email="test@example.com")
 
     with pytest.raises(ApplicationValidationError, match="source actor"):
-        svc.apply(
+        apply_policy_draft(
+            mock_db_session,
             ApplyPolicyDraftCommand(
                 draft=draft,
                 target=ApplyPolicyDraftTarget(policy_term_id=term.id),
             ),
             port.persist,
+            actor=actor,
         )
 
     assert mock_db_session.query(Policy).count() == 0
@@ -349,17 +349,17 @@ def test_apply_rejects_cross_tenant_target(mock_db_session):
     mock_db_session.flush()
 
     port = ManualProjectionPort(mock_db_session)
-    svc = PolicyDraftApplicationService(
-        mock_db_session, actor=AuditActor(user_id=1, email="test@example.com")
-    )
+    actor = AuditActor(user_id=1, email="test@example.com")
 
     with pytest.raises(ApplicationValidationError, match="tenant"):
-        svc.apply(
+        apply_policy_draft(
+            mock_db_session,
             ApplyPolicyDraftCommand(
                 draft=draft,
                 target=ApplyPolicyDraftTarget(policy_term_id=term.id),
             ),
             port.persist,
+            actor=actor,
         )
 
     assert mock_db_session.query(Policy).count() == 0
@@ -375,14 +375,14 @@ def test_apply_accepts_valid_non_default_tenant(mock_db_session):
     assert term.policy_master.tenant_id == 7
 
     port = NonDefaultTenantProjectionPort(mock_db_session)
-    result = PolicyDraftApplicationService(
-        mock_db_session, actor=AuditActor(user_id=1, email="test@example.com")
-    ).apply(
+    result = apply_policy_draft(
+        mock_db_session,
         ApplyPolicyDraftCommand(
             draft=draft,
             target=ApplyPolicyDraftTarget(policy_term_id=term.id),
         ),
         port.persist,
+        actor=AuditActor(user_id=1, email="test@example.com"),
     )
 
     assert result.success is True
@@ -404,14 +404,14 @@ def test_apply_callback_receives_canonical_projection(mock_db_session):
 
     wrapped = ManualProjectionPort(mock_db_session, term)
     recording = RecordingProjectionPort(mock_db_session, wrapped)
-    result = PolicyDraftApplicationService(
-        mock_db_session, actor=AuditActor(user_id=1, email="test@example.com")
-    ).apply(
+    result = apply_policy_draft(
+        mock_db_session,
         ApplyPolicyDraftCommand(
             draft=draft,
             target=ApplyPolicyDraftTarget(policy_term_id=term.id),
         ),
         recording.persist,
+        actor=AuditActor(user_id=1, email="test@example.com"),
     )
 
     assert result.success is True
@@ -425,22 +425,23 @@ def test_apply_update_creates_second_revision(mock_db_session):
     term = _setup_target(mock_db_session, draft)
 
     port = ManualProjectionPort(mock_db_session, term)
-    svc = PolicyDraftApplicationService(
-        mock_db_session, actor=AuditActor(user_id=1, email="test@example.com")
-    )
-    first = svc.apply(
+    actor = AuditActor(user_id=1, email="test@example.com")
+    first = apply_policy_draft(
+        mock_db_session,
         ApplyPolicyDraftCommand(
             draft=draft,
             target=ApplyPolicyDraftTarget(policy_term_id=term.id),
         ),
         port.persist,
+        actor=AuditActor(user_id=1, email="test@example.com"),
     )
     assert first.success is True
 
     updated = draft_from_normalized_payload(
         _payload(source, policy=_policy_facts(insured_name="Updated Insured"))
     )
-    second = svc.apply(
+    second = apply_policy_draft(
+        mock_db_session,
         ApplyPolicyDraftCommand(
             draft=updated,
             target=ApplyPolicyDraftTarget(
@@ -449,6 +450,7 @@ def test_apply_update_creates_second_revision(mock_db_session):
             ),
         ),
         port.persist,
+        actor=AuditActor(user_id=1, email="test@example.com"),
     )
     assert second.success is True
 
@@ -472,14 +474,14 @@ def test_apply_product_extensions_are_canonical(mock_db_session):
     term = _setup_target(mock_db_session, draft)
 
     port = ManualProjectionPort(mock_db_session, term)
-    result = PolicyDraftApplicationService(
-        mock_db_session, actor=AuditActor(user_id=1, email="test@example.com")
-    ).apply(
+    result = apply_policy_draft(
+        mock_db_session,
         ApplyPolicyDraftCommand(
             draft=draft,
             target=ApplyPolicyDraftTarget(policy_term_id=term.id),
         ),
         port.persist,
+        actor=AuditActor(user_id=1, email="test@example.com"),
     )
 
     assert result.success is True

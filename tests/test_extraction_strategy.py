@@ -12,7 +12,7 @@ import pytest
 from core.database import AppEvent, ExtractionRun
 from core.extraction_contract import extraction_contract_fingerprint
 from modules.extraction.document_routing import RoutingDecision
-from modules.extraction.pipeline import GeminiExtractionPipeline
+from modules.extraction.pipeline import ExtractionPipeline
 from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
 from modules.extraction.provider import OpaqueDocumentReference, StructuredGenerationResult
 from modules.extraction.strategy import (
@@ -22,7 +22,6 @@ from modules.extraction.strategy import (
     PreflightSignals,
     bounded_strategy_metadata,
     collect_preflight_signals,
-    enforce_one_shot_only,
     select_extraction_strategy,
     StrategyDecision,
 )
@@ -75,9 +74,9 @@ def test_strategy_module_has_no_provider_imports():
     )
 
 
-def test_explicit_strategy_types_exist():
+def test_explicit_strategy_type_is_one_shot():
     assert ExtractionStrategy.ONE_SHOT.value == "ONE_SHOT"
-    assert ExtractionStrategy.TARGETED.value == "TARGETED"
+    assert list(ExtractionStrategy) == [ExtractionStrategy.ONE_SHOT]
 
 
 def test_select_strategy_defaults_every_route_to_one_shot():
@@ -109,9 +108,9 @@ def test_select_strategy_defaults_every_route_to_one_shot():
         assert decision.mapping_pass_call_count == 0
 
 
-def test_targeted_is_reserved_and_never_selected():
+def test_preflight_always_selects_one_shot():
     decision = select_extraction_strategy(_signals(page_count=1000))
-    assert decision.strategy is not ExtractionStrategy.TARGETED
+    assert decision.strategy is ExtractionStrategy.ONE_SHOT
     metadata = bounded_strategy_metadata(decision)
     assert metadata["extraction_strategy"] == "ONE_SHOT"
     assert metadata["mapping_pass_enabled"] is False
@@ -121,11 +120,6 @@ def test_targeted_is_reserved_and_never_selected():
 @pytest.mark.parametrize(
     "decision",
     [
-        StrategyDecision(
-            strategy=ExtractionStrategy.TARGETED,
-            reason_code=DEFAULT_STRATEGY_REASON_CODE,
-            signals=_signals(),
-        ),
         StrategyDecision(
             strategy=ExtractionStrategy.ONE_SHOT,
             reason_code=DEFAULT_STRATEGY_REASON_CODE,
@@ -140,9 +134,7 @@ def test_targeted_is_reserved_and_never_selected():
         ),
     ],
 )
-def test_deferred_strategy_guard_rejects_targeted_or_mapping(decision):
-    with pytest.raises(ValueError):
-        enforce_one_shot_only(decision)
+def test_bounded_metadata_rejects_mapping_pass(decision):
     with pytest.raises(ValueError):
         bounded_strategy_metadata(decision)
 
@@ -238,12 +230,13 @@ def _decision():
 def test_pipeline_uses_bounded_metadata_as_runtime_guard(mock_db_session):
     processor = _processor_mock()
     transport = MagicMock()
-    pipeline = GeminiExtractionPipeline(api_key="dummy", session=mock_db_session)
+    pipeline = ExtractionPipeline(api_key="dummy", session=mock_db_session)
     pipeline._transport = transport
     deferred = StrategyDecision(
-        strategy=ExtractionStrategy.TARGETED,
+        strategy=ExtractionStrategy.ONE_SHOT,
         reason_code=DEFAULT_STRATEGY_REASON_CODE,
         signals=_signals(),
+        mapping_pass_enabled=True,
     )
 
     with patch("modules.extraction.pipeline.PdfProcessor", return_value=processor):
@@ -251,7 +244,7 @@ def test_pipeline_uses_bounded_metadata_as_runtime_guard(mock_db_session):
             "modules.extraction.pipeline.select_extraction_strategy",
             return_value=deferred,
         ):
-            with pytest.raises(ValueError, match="TARGETED extraction is deferred"):
+            with pytest.raises(ValueError, match="mapping pass is deferred"):
                 pipeline.run(b"%PDF-strategy", force_refresh=True)
 
     transport.upload_to_gemini.assert_not_called()
@@ -275,7 +268,7 @@ def test_pipeline_persists_one_shot_metadata_without_extra_provider_call(mock_db
     transport.create_cache.return_value = None
     transport._last_call_retries = 0
     transport.retries_for.return_value = 0
-    pipeline = GeminiExtractionPipeline(api_key="dummy", session=mock_db_session)
+    pipeline = ExtractionPipeline(api_key="dummy", session=mock_db_session)
     pipeline._transport = transport
 
     patches = [

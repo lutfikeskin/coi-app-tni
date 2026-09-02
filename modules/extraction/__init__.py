@@ -10,7 +10,7 @@ __all__ = ["process_pdf"]
 
 def __getattr__(name: str):
     if name == "process_pdf":
-        from .pipeline import process_pdf
+        from .entry import process_pdf
 
         return process_pdf
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

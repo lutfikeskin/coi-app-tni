@@ -1,7 +1,6 @@
 import json
 from datetime import datetime
 
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from core.policy_limits import build_limit_field_diff_changes
@@ -63,13 +62,6 @@ class HistoryService:
     def _sig_value(self, val):
         normalized = self._normalize(val)
         return "" if normalized is None else str(normalized)
-
-    def _get_next_version(self, policy_id: int) -> int:
-        """Calculates next version number."""
-        max_ver = self.session.query(func.max(PolicyHistory.policy_version)).filter(
-            PolicyHistory.policy_id == policy_id
-        ).scalar()
-        return (max_ver or 0) + 1
 
     def _parse_field_value(self, json_key, value):
         if "date" in json_key and isinstance(value, str) and value:
@@ -202,35 +194,4 @@ class HistoryService:
                 if new_extras != old_extras:
                     is_changed = True
 
-        return is_changed, changes, collection_changes
-
-    def compare_and_record(self, policy: Policy, new_data: dict, source: str = "AI_Extraction", event_type: str = "AI_EXTRACTION"):
-        """
-        Compares existing policy with new_data. 
-        Returns (is_changed, change_log, metadata)
-        Mutates SCALAR fields here, but returns flags for COLLECTIONS to be mutated by caller.
-        """
-        is_changed, changes, collection_changes = self.preview_changes(policy, new_data)
-        if not is_changed:
-            return False, changes, collection_changes
-        p_data = new_data.get('policy', {})
-
-        for json_key, attr in self.SCALAR_FIELD_MAP.items():
-            if json_key in p_data:
-                setattr(policy, attr, self._parse_field_value(json_key, p_data.get(json_key)))
-
-        if "extraction_extras" in new_data:
-            policy.extraction_extras = new_data.get("extraction_extras")
-
-        if changes:
-             version = self._get_next_version(policy.id)
-             history = PolicyHistory(
-                 policy_id=policy.id,
-                 source=source,
-                 event_type=event_type,
-                 policy_version=version,
-                 changes=changes
-             )
-             self.session.add(history)
-             
         return is_changed, changes, collection_changes

@@ -1,4 +1,8 @@
-"""Review form column UI for Process Policies."""
+"""Review form column UI for Process Policies.
+
+HTMX is the product review path. Streamlit calls the same application helpers
+and must not grow new review logic here.
+"""
 
 from __future__ import annotations
 

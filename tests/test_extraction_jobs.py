@@ -22,9 +22,11 @@ from core.application.extraction_jobs import (
     EXTRACTION_PROCESS_PDF_JOB_TYPE,
     ExtractionJobExecutor,
     ExtractionJobService,
+    JobReviewSaveCommand,
     RoutedJobExecutor,
 )
-from core.application.policy_review import PolicyReviewService, ReviewSaveCommand
+from core.application.identity_service import ReviewIdentityDecision
+from core.application.policy_review import PolicyReviewService
 from core.application.job_operations import JobIdempotencyConflictError, JobOperationsService
 from core.application.malware_scan import (
     AllowAllMalwareScanner,
@@ -65,20 +67,22 @@ def _actor() -> AuditActor:
     return AuditActor(user_id=1, email="op@example.com", role="user")
 
 
-def _review_service(session, store) -> PolicyReviewService:
-    return PolicyReviewService(session, actor=_actor(), artifact_store=store)
+def _review_service(session, store) -> ExtractionJobService:
+    return ExtractionJobService(session, store, actor=_actor())
 
 
 def _save_review_for_job(session, store, job_uuid: str, **kwargs):
-    if "collection_overrides" in kwargs:
-        kwargs["collections"] = kwargs.pop("collection_overrides")
-    return _review_service(session, store).save(
-        ReviewSaveCommand(job_uuid=job_uuid, **kwargs)
+    identity_keys = ("confirm_customer_id", "deny_customer_match", "create_customer_name")
+    identity_kwargs = {key: kwargs.pop(key) for key in identity_keys if key in kwargs}
+    if identity_kwargs:
+        kwargs["review_identity"] = ReviewIdentityDecision(**identity_kwargs)
+    return _review_service(session, store).save_review(
+        JobReviewSaveCommand(job_uuid=job_uuid, **kwargs)
     )
 
 
-def test_extraction_job_service_does_not_expose_review_save():
-    assert not hasattr(ExtractionJobService, "save_review_for_job")
+def test_extraction_review_service_owns_review_save():
+    assert hasattr(ExtractionJobService, "save_review")
     assert hasattr(PolicyReviewService, "save")
 
 
@@ -438,7 +442,7 @@ def test_skip_review_without_result_artifact_removes_job_from_queue(tmp_path):
         assert review.can_skip is True
 
     with UnitOfWork(engine) as uow:
-        result = _review_service(uow.session, store).skip(
+        result = _review_service(uow.session, store).skip_review(
             job_uuid, idempotency_key="skip-missing-snapshot"
         )
         uow.commit()
@@ -447,7 +451,7 @@ def test_skip_review_without_result_artifact_removes_job_from_queue(tmp_path):
     with UnitOfWork(engine) as uow:
         job = JobOperationsService(uow.session).get(job_uuid)
         assert job.result_summary_json["review_disposition"] == "discarded"
-        replay = _review_service(uow.session, store).skip(
+        replay = _review_service(uow.session, store).skip_review(
             job_uuid, idempotency_key="skip-missing-snapshot"
         )
         assert replay.disposition == "discarded"
@@ -791,7 +795,7 @@ def test_skip_review_for_job_stamps_discarded(tmp_path):
     _execute_with_payload(engine, store, job_uuid, _saveable_payload())
 
     with UnitOfWork(engine) as uow:
-        result = _review_service(uow.session, store).skip(
+        result = _review_service(uow.session, store).skip_review(
             job_uuid, idempotency_key="skip-key-1"
         )
         uow.commit()
@@ -833,7 +837,7 @@ def test_skip_after_save_conflicts(tmp_path):
     with UnitOfWork(engine) as uow:
         _save_review_for_job(uow.session, store, job_uuid, idempotency_key="save-first")
         with pytest.raises(IdempotencyConflictError):
-            _review_service(uow.session, store).skip(job_uuid, idempotency_key="skip-later")
+            _review_service(uow.session, store).skip_review(job_uuid, idempotency_key="skip-later")
         uow.commit()
 
 
@@ -851,7 +855,7 @@ def test_save_rejects_non_extractable(tmp_path):
     with UnitOfWork(engine) as uow:
         with pytest.raises(ApplicationValidationError, match="not extractable"):
             _save_review_for_job(uow.session, store, job_uuid, idempotency_key="save-ne")
-        skipped = _review_service(uow.session, store).skip(job_uuid, idempotency_key="skip-ne")
+        skipped = _review_service(uow.session, store).skip_review(job_uuid, idempotency_key="skip-ne")
         uow.commit()
 
     assert skipped.disposition == "discarded"
@@ -1055,7 +1059,7 @@ def test_review_draft_upsert_survives_reload_and_stale_version(tmp_path):
 
     with UnitOfWork(engine) as uow:
         service = ExtractionJobService(uow.session, store, actor=_actor())
-        discarded = _review_service(uow.session, store).discard_draft(job_uuid)
+        discarded = _review_service(uow.session, store).discard_review_draft(job_uuid)
         assert discarded.draft_version == 0
         assert discarded.has_draft is False
         assert any(
@@ -1122,7 +1126,7 @@ def test_skip_review_clears_draft(tmp_path):
             expected_draft_version=0,
             policy_overrides={"insured_name": "Will Discard"},
         )
-        _review_service(uow.session, store).skip(job_uuid, idempotency_key="skip-draft")
+        _review_service(uow.session, store).skip_review(job_uuid, idempotency_key="skip-draft")
         uow.commit()
 
     with UnitOfWork(engine) as uow:

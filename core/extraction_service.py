@@ -2,7 +2,7 @@
 
 from typing import Optional
 
-from modules.extraction.pipeline import process_pdf
+from modules.extraction.entry import process_pdf
 
 
 class ExtractionService:

@@ -17,7 +17,6 @@ text. Dry-run never inserts or flushes revision rows.
 
 from __future__ import annotations
 
-import json
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Mapping
@@ -34,9 +33,9 @@ from core.canonical_policy import (
     SNAPSHOT_VERSION,
     SOURCE_KIND_IMPORT,
     SourceProvenance,
-    canonical_snapshot_bytes,
     canonical_snapshot_hash,
     snapshot_from_policy_projection,
+    stored_snapshot_is_canonical_noop,
 )
 from core.database import (
     DocumentLink,
@@ -125,18 +124,6 @@ class RevisionBackfillReport:
 
 def _positive_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
-
-
-def _stored_content_bytes(value: Any) -> bytes:
-    """Serialize a stored canonical snapshot mapping to canonical bytes."""
-
-    return json.dumps(
-        value if isinstance(value, Mapping) else {},
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-        allow_nan=False,
-    ).encode("utf-8")
 
 
 class PolicyRevisionBackfillService:
@@ -375,9 +362,7 @@ class PolicyRevisionBackfillService:
             return False
         # Canonical bytes remain the equality authority; the hash above is
         # only an accelerator.
-        if _stored_content_bytes(revision.canonical_snapshot) != canonical_snapshot_bytes(
-            snapshot
-        ):
+        if not stored_snapshot_is_canonical_noop(revision.canonical_snapshot, snapshot):
             return False
         if (revision.change_kind or "") != BACKFILL_CHANGE_KIND:
             return False

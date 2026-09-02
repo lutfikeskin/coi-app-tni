@@ -1278,6 +1278,66 @@ Repository-local documentation and provider-free suites are green, executed chec
 
 ---
 
+## Post-M15 structural ownership cleanup
+
+Start from `pipeline-migration` after Pre-M16 Cleanup lands. Do **not** mix this with M16 product expansion, schema/Alembic, live providers, `TARGETED` activation, or M5 production backfill.
+
+One short-lived branch and one PR per SOC node. Do not start the next node without authorization.
+
+```mermaid
+flowchart TD
+  reviewSave[PolicyReview.save]
+  jobSave[ExtractionJobService.save_review]
+  persistApply[PolicyPersistence.flush_and_revise]
+  writer[CanonicalPolicyWriter.write]
+  revision[PolicyRevisionService.create_revision]
+  pipeline[ExtractionPipeline.run]
+  verify[one_verifier_pass]
+  profile[ProductProfile.validate]
+
+  reviewSave --> persistApply
+  jobSave -->|"merge artifact + stamp"| reviewSave
+  persistApply --> writer
+  writer --> revision
+  pipeline --> profile
+  pipeline --> verify
+```
+
+Non-goals for all three PRs: no new product, no second AI provider, no OCR/page graphs, no `PolicyHistory` table drop, no silent reinterpret of legacy values, no Streamlit-to-HTMX rewrite.
+
+### SOC-1 — One write owner
+
+**Branch:** `pipeline-migration-write-owner`
+
+1. Break the `PolicyReview.save` ↔ `ExtractionJobService` cycle. Job-backed HTTP/Streamlit save calls `ExtractionJobService` for artifact merge, idempotency, related-policy, and terminal stamp only. `PolicyReview.save` accepts a payload command only.
+2. `PolicyPersistenceService` is the only `persist_projection` implementer. All `save_reviewed` forks go through the same `_apply_canonical_write` path. Fold `PolicyDraftApplicationService` into `apply_policy_draft`. Production no-op uses `is_canonical_noop` / `stored_snapshot_is_canonical_noop`. Delete dead `HistoryService.compare_and_record` and `_persist_reviewed_extraction`.
+
+**Exit:** reviewed create/update/endorsement/no-op still behave the same; provider-free closure suite plus focused revision/writer/review/job tests. No Alembic.
+
+### SOC-2 — Small extraction runtime
+
+**Branch:** `pipeline-migration-extraction-runtime`
+
+1. Rename `GeminiExtractionPipeline` to `ExtractionPipeline`. Keep Gemini inside `gemini_transport.py`; orchestrator talks `StructuredGenerationProvider`. Move `_run_targeted_verification` out of the class. Move `process_pdf` to a tiny entry module. Required Protocol methods with no-op defaults on `AutoProductProfile`.
+2. Persist preflight signals + `extraction_strategy: one_shot` as today. Delete unused `TARGETED` selector path and `enforce_one_shot_only` as a museum guard. Do **not** activate `TARGETED`.
+
+**Exit:** provider-free extraction/strategy/verification/disposition tests green. No live Gemini. Commercial Auto validators stay in the product module.
+
+### SOC-3 — Decomposition without new behavior
+
+**Branch:** `pipeline-migration-file-decomposition`
+
+Only split files that this migration pushed over or through 1k. Do not “fix” tests by copying fixtures.
+
+- `core/canonical_policy.py` → package `canonical_policy/contract.py`, `serialize.py`, `adapters.py`. Keep `_PRODUCT_EXTENSION_KEY`; no product `if`s.
+- Evaluation script and tests → `modules/extraction/evaluation/` (`contract`, `live_runner`, `m07_gate`, `report`, `privacy`); script stays a thin CLI.
+- History UI mapping out of `PolicyQueryService.list_policy_history` into a helper that maps `PolicyRevisionDetail` → existing `PolicyHistoryEntry`. Zero-revision terms still use `PolicyHistory`.
+- Extract review-draft/autosave from `web/static/js/app.js`. Freeze `views/process_policies_review_form.py`: HTMX is the product path; Streamlit calls the same application helpers, no new review logic.
+
+**Exit:** imports/tests updated; no behavior change; closure suite green.
+
+---
+
 ## Milestone 16+ — Product Expansion
 
 Pre-M16 Cleanup precedes Product Expansion. M16 starts only after separate authorization and selection of one product.
@@ -1561,6 +1621,7 @@ If resources become constrained:
 13. Source-neutral policy draft
 14. History cutover
 15. Pre-M16 readiness cleanup
+SOC. Structural ownership cleanup (SOC-1 / SOC-2 / SOC-3)
 16. Additional products
 ```
 
@@ -1631,7 +1692,7 @@ Treat these as architectural assets:
 Major refactor targets:
 
 ```text
-GeminiExtractionPipeline
+ExtractionPipeline
 document routing
 product profiles
 schemas.py
@@ -1690,6 +1751,9 @@ flowchart TD
     M14[M14 Source-Neutral Draft]
     M15[M15 History Cutover]
     PREM16[Pre-M16 Cleanup]
+    SOC1[SOC-1 Write Owner]
+    SOC2[SOC-2 Extraction Runtime]
+    SOC3[SOC-3 File Decomposition]
     M16[M16+ Product Expansion]
 
     M0 --> M1
@@ -1708,7 +1772,10 @@ flowchart TD
     M13 --> M14
     M14 --> M15
     M15 --> PREM16
-    PREM16 --> M16
+    PREM16 --> SOC1
+    SOC1 --> SOC2
+    SOC2 --> SOC3
+    SOC3 --> M16
 ```
 
 Each node is intentionally small enough for the project workflow:

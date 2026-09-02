@@ -150,8 +150,8 @@ def test_cache_reference_is_supported_without_document_reference():
 
 
 def test_cache_hit_resets_current_usage_without_losing_prior_correction_provenance():
-    from modules.extraction.pipeline import GeminiExtractionPipeline
     from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
+    from modules.extraction.verifier import mark_cached_verification
 
     cached = {
         "verification": {
@@ -171,7 +171,7 @@ def test_cache_hit_resets_current_usage_without_losing_prior_correction_provenan
         }
     }
 
-    GeminiExtractionPipeline._mark_cached_verification(cached, COMMERCIAL_AUTO_PROFILE)
+    mark_cached_verification(cached, COMMERCIAL_AUTO_PROFILE)
 
     assert cached["verification"]["used_in_current_run"] is False
     assert cached["verification"]["call_count"] == 0
@@ -274,9 +274,9 @@ def _run_profiled_pipeline(
     transport.generate_structured.return_value = verifier_response or StructuredGenerationResult(
         text="not-json"
     )
-    from modules.extraction.pipeline import GeminiExtractionPipeline
+    from modules.extraction.pipeline import ExtractionPipeline
 
-    pipeline = GeminiExtractionPipeline(api_key="dummy", session=mock_db_session)
+    pipeline = ExtractionPipeline(api_key="dummy", session=mock_db_session)
     pipeline._transport = transport
     patches = _pipeline_patches(
         cache,
@@ -296,7 +296,7 @@ def _run_profiled_pipeline(
 
 
 def test_pipeline_makes_one_batched_call_and_validates_once_after_it(mock_db_session):
-    from modules.extraction.pipeline import GeminiExtractionPipeline
+    from modules.extraction.pipeline import ExtractionPipeline
     from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
 
     cache = MagicMock()
@@ -319,7 +319,7 @@ def test_pipeline_makes_one_batched_call_and_validates_once_after_it(mock_db_ses
         usage=TokenUsage(input_tokens=10, output_tokens=4, total_tokens=14),
         latency_ms=17,
     )
-    pipeline = GeminiExtractionPipeline(api_key="dummy", session=mock_db_session)
+    pipeline = ExtractionPipeline(api_key="dummy", session=mock_db_session)
     pipeline._transport = transport
     assembled = _payload()
     assembled["policy"]["policy_number"] = "POL-1"
@@ -502,7 +502,7 @@ def test_full_cache_hit_skips_provider_and_resets_current_verifier_usage(
     mock_db_session,
 ):
     from core.database import ExtractionRun
-    from modules.extraction.pipeline import GeminiExtractionPipeline
+    from modules.extraction.pipeline import ExtractionPipeline
 
     cached = _payload()
     cached["policy"]["policy_number"] = "POL-1"
@@ -536,7 +536,7 @@ def test_full_cache_hit_skips_provider_and_resets_current_verifier_usage(
     transport = MagicMock()
     transport.retries_for.return_value = 0
     transport._last_call_retries = 0
-    pipeline = GeminiExtractionPipeline(api_key="dummy", session=mock_db_session)
+    pipeline = ExtractionPipeline(api_key="dummy", session=mock_db_session)
     pipeline._transport = transport
 
     with patch(
@@ -572,8 +572,9 @@ def test_full_cache_hit_skips_provider_and_resets_current_verifier_usage(
 
 def test_provider_failure_attempts_once_and_revalidates_once_without_mutation():
     from modules.extraction.extraction_types import ExtractionContext
-    from modules.extraction.pipeline import GeminiExtractionPipeline
+    from modules.extraction.pipeline import ExtractionPipeline
     from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
+    from modules.extraction.verifier import run_one_verifier_pass
 
     class CountingProfile:
         def __init__(self):
@@ -589,7 +590,7 @@ def test_provider_failure_attempts_once_and_revalidates_once_without_mutation():
         verification_metadata = COMMERCIAL_AUTO_PROFILE.verification_metadata
 
     profile = CountingProfile()
-    pipeline = object.__new__(GeminiExtractionPipeline)
+    pipeline = object.__new__(ExtractionPipeline)
     transport = MagicMock()
     transport.retries_for.return_value = 0
     transport._last_call_retries = 0
@@ -602,7 +603,8 @@ def test_provider_failure_attempts_once_and_revalidates_once_without_mutation():
     original = deepcopy(payload)
     initial = profile.validate_result(payload, context, None)
 
-    final = pipeline._run_targeted_verification(
+    final = run_one_verifier_pass(
+        pipeline,
         payload,
         context,
         profile,

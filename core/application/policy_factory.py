@@ -82,6 +82,9 @@ def normalize_policy_data(
         "policy_data_source": extraction_result.get("policy_data_source"),
         "classification": classification,
     }
+    product_extensions = extraction_result.get("product_extensions")
+    if isinstance(product_extensions, dict) and product_extensions:
+        normalized["product_extensions"] = dict(product_extensions)
     reconcile_flat_limits_into_coverages(normalized)
     extras_src = dict(extraction_result)
     extras_src["coverages"] = normalized["coverages"]

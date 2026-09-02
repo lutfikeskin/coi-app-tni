@@ -6,6 +6,7 @@ import copy
 import hashlib
 import json
 import os
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Callable, Mapping
 from uuid import uuid4
@@ -108,6 +109,21 @@ SUPPORTED_DOCUMENT_TYPE_OVERRIDES: tuple[str, ...] = tuple(
 def extraction_request_fingerprint(payload: dict[str, object]) -> str:
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True)
+class JobReviewSaveCommand:
+    job_uuid: str
+    idempotency_key: str
+    policy_overrides: Mapping[str, object] | None = None
+    collection_overrides: ReviewCollectionOverrides | None = None
+    duplicate_action: str | None = None
+    confirm_existing_update: bool = False
+    review_identity: ReviewIdentityDecision | None = None
+    commercial_owner_name: str = ""
+    related_policy_id: int | None = None
+    relationship_type: str | None = None
+    require_pass: bool = False
 
 
 class ExtractionJobService:
@@ -1104,7 +1120,7 @@ class ExtractionJobService:
             raise ResourceNotFoundError("Extraction job was not found.")
         return review
 
-    def _execute_discard_review_draft(self, job_uuid: str) -> ExtractionReviewRead:
+    def discard_review_draft(self, job_uuid: str) -> ExtractionReviewRead:
         job = self._require_succeeded_job(job_uuid)
         summary = dict(job.result_summary_json or {})
         if summary.get("review_disposition"):
@@ -1117,24 +1133,20 @@ class ExtractionJobService:
             raise ResourceNotFoundError("Extraction job was not found.")
         return review
 
-    def _execute_review_save(
-        self,
-        job_uuid: str,
-        *,
-        idempotency_key: str,
-        policy_overrides: Mapping[str, object] | None = None,
-        collection_overrides: ReviewCollectionOverrides | None = None,
-        duplicate_action: str | None = None,
-        confirm_existing_update: bool = False,
-        confirm_customer_id: int | None = None,
-        deny_customer_match: bool = False,
-        commercial_owner_name: str = "",
-        create_customer_name: str = "",
-        related_policy_id: int | None = None,
-        relationship_type: str | None = None,
-    ) -> ReviewDispositionResult:
-        key = self._require_idempotency_key(idempotency_key)
-        job = self._require_succeeded_job(job_uuid)
+    def save_review(self, command: JobReviewSaveCommand) -> ReviewDispositionResult:
+        if command.require_pass:
+            gate_review = self.get_review_for_job(command.job_uuid)
+            if (
+                gate_review is None
+                or not gate_review.available
+                or gate_review.system_review_disposition != "PASS"
+            ):
+                raise ApplicationValidationError(
+                    "This extraction requires review before it can be saved from the queue.",
+                    field_errors=(FieldError("return_to", "Open review before saving."),),
+                )
+        key = self._require_idempotency_key(command.idempotency_key)
+        job = self._require_succeeded_job(command.job_uuid)
         existing = self._replay_or_conflict_disposition(job, key, expected_actions=("saved", "noop_acknowledged"))
         if existing is not None:
             return existing
@@ -1163,7 +1175,7 @@ class ExtractionJobService:
                         {str(k): v for k, v in draft_policy.items()}
                     )
                 )
-        form_policy = normalize_policy_overrides(policy_overrides)
+        form_policy = normalize_policy_overrides(command.policy_overrides)
         merged_policy.update(form_policy)
 
         draft_collections = (
@@ -1171,7 +1183,7 @@ class ExtractionJobService:
         )
         merged_collections = merge_collection_overrides_for_save(
             draft_collections,
-            collection_overrides,
+            command.collection_overrides,
         )
 
         reviewed = (
@@ -1187,16 +1199,22 @@ class ExtractionJobService:
         match_meta = draft.get("match_meta") if isinstance(draft, dict) else None
         if not isinstance(match_meta, dict):
             match_meta = {}
-        action = (duplicate_action or match_meta.get("duplicate_action") or "").strip() or None
-        confirm_id = confirm_customer_id
+        action = (command.duplicate_action or match_meta.get("duplicate_action") or "").strip() or None
+        identity = command.review_identity
+        confirm_id = identity.confirm_customer_id if identity is not None else None
         if confirm_id is None and match_meta.get("confirm_customer_id") is not None:
             try:
                 confirm_id = int(match_meta["confirm_customer_id"])
             except (TypeError, ValueError):
                 confirm_id = None
-        deny = deny_customer_match or bool(match_meta.get("deny_customer_match"))
-        owner = (commercial_owner_name or str(match_meta.get("commercial_owner_name") or "")).strip()
-        create_name = (create_customer_name or str(match_meta.get("create_customer_name") or "")).strip()
+        deny = bool(identity.deny_customer_match) if identity is not None else False
+        deny = deny or bool(match_meta.get("deny_customer_match"))
+        owner = (
+            command.commercial_owner_name
+            or str(match_meta.get("commercial_owner_name") or "")
+        ).strip()
+        create_name = identity.create_customer_name if identity is not None else ""
+        create_name = (create_name or str(match_meta.get("create_customer_name") or "")).strip()
         if create_name:
             name_parts = create_name.split()
             if len(name_parts) < 2:
@@ -1225,11 +1243,11 @@ class ExtractionJobService:
         review = PolicyReviewService(self.session, actor=self.actor)
         preview = review.preview(reviewed)
 
-        if related_policy_id and relationship_type:
+        if command.related_policy_id and command.relationship_type:
             success, message = review.save_with_relationship(
                 reviewed,
-                int(related_policy_id),
-                str(relationship_type),
+                int(command.related_policy_id),
+                str(command.relationship_type),
                 commit=False,
                 review_identity=review_identity,
             )
@@ -1280,7 +1298,7 @@ class ExtractionJobService:
             and preview.diff_preview.get("is_changed")
             and (action or "update_existing") == "update_existing"
         )
-        if is_changed_existing_update and not confirm_existing_update:
+        if is_changed_existing_update and not command.confirm_existing_update:
             raise ApplicationValidationError(
                 "Review the differences and confirm the existing-policy update before saving.",
                 field_errors=(
@@ -1305,14 +1323,7 @@ class ExtractionJobService:
             )
 
         disposition = "saved"
-        if (
-            preview.has_existing_policy
-            and preview.duplicate_info.get("status") == "exact_policy_match"
-            and preview.diff_preview is not None
-            and not preview.diff_preview.get("is_changed")
-            and (action or "update_existing") == "update_existing"
-            and "customer assignment" not in (result.message or "").casefold()
-        ):
+        if result.no_change and "customer assignment" not in (result.message or "").casefold():
             disposition = "noop_acknowledged"
 
         if disposition == "noop_acknowledged":
@@ -1349,7 +1360,7 @@ class ExtractionJobService:
         """Failure-injection seam; caller UnitOfWork owns no-op persistence."""
         return None
 
-    def _execute_review_skip(
+    def skip_review(
         self,
         job_uuid: str,
         *,
