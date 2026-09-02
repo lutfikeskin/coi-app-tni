@@ -150,6 +150,11 @@ class TestRoutingNeedsLlmClassifier:
     def test_needs_classifier_when_hints_incomplete(self):
         assert routing_needs_llm_classifier(None, "declarations_page", None)
 
+    def test_skips_when_document_type_pinned_and_policy_hint_present(self):
+        assert not routing_needs_llm_classifier(
+            None, None, "commercial_auto", "certificate_of_insurance"
+        )
+
 
 class TestResolveRoutingLlmPath:
     def test_scoped_policy_from_high_confidence_classify(self, stub_pdf_processor):
@@ -286,3 +291,50 @@ class TestCommercialAutoModuleRouting:
                 get_product_profile(decision.scoped_policy_type, document_type)
                 is not None
             )
+
+
+class TestUserDocumentTypePin:
+    def test_user_document_type_wins_over_hint_and_records_disagreement(
+        self, stub_pdf_processor
+    ):
+        decision = resolve_routing(
+            processor=stub_pdf_processor(
+                "ACORD 25 certificate of liability insurance "
+                "certificate holder this certificate is issued as a matter of information "
+                "commercial auto"
+            ),
+            user_policy_type="commercial_auto",
+            user_document_type="declarations_page",
+            classify_fn=lambda: pytest.fail("user pin must skip classifier"),
+        )
+        assert decision.classification["document_type"] == "declarations_page"
+        assert decision.classification["policy_type"] == "commercial_auto"
+        assert "document_type_disagreement:certificate_of_insurance" in decision.classification["signals"]
+        assert decision.extraction_goal == "full_policy"
+        assert decision.extractable is True
+        assert decision.skip_reason == "user_pinned"
+
+    def test_document_type_pin_without_policy_pin_uses_policy_hint(
+        self, stub_pdf_processor
+    ):
+        decision = resolve_routing(
+            processor=stub_pdf_processor("commercial auto cargo schedule"),
+            user_policy_type=None,
+            user_document_type="memorandum",
+            classify_fn=lambda: pytest.fail("policy hint plus document pin must skip classifier"),
+        )
+        assert decision.classification["document_type"] == "memorandum"
+        assert decision.scoped_policy_type == "commercial_auto"
+        assert decision.extraction_goal == "coi_summary"
+        assert decision.skip_reason == "user_pinned"
+
+    def test_unpinned_quote_hint_still_blocks_extraction(self, stub_pdf_processor):
+        decision = resolve_routing(
+            processor=stub_pdf_processor(
+                "APPLICATION commercial auto this is a quote quotation"
+            ),
+            user_policy_type="commercial_auto",
+            classify_fn=lambda: pytest.fail("quote routing must not call classifier"),
+        )
+        assert decision.classification["document_type"] == "quote"
+        assert decision.extractable is False

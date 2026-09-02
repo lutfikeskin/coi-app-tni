@@ -1,0 +1,14 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<div class="process-job-page corpus-review-page">
+  <header class="review-page-heading process-job-page-heading">
+    <a class="review-back-link" href="/admin/evaluation-corpus">← Back to Evaluation Corpus</a>
+    <div>
+      <p class="page-kicker">Corpus review</p>
+      <h1>{{ review.filename }}</h1>
+      <p>Edit expected fields, compare pipeline JSON with golden JSON, then save files later. This page never writes a Policy.</p>
+    </div>
+  </header>
+  {% include "fragments/evaluation_corpus_review.html" %}
+</div>
+{% endblock %}

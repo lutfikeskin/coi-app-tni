@@ -10,7 +10,7 @@ from support.assertions import assert_no_csrf_json_error, attach_console_collect
 pytestmark = pytest.mark.e2e
 
 OPERATOR_LABELS = ("Dashboard", "Process Policies", "Database", "Create COI")
-ADMIN_LABELS = ("Bitrix Premiums", "Telemetry", "Audit Log")
+ADMIN_LABELS = ("Bitrix Premiums", "Telemetry", "Evaluation Corpus", "Audit Log")
 
 
 def test_admin_shell_shows_operator_and_admin_nav(admin_page):

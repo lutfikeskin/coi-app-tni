@@ -1,0 +1,49 @@
+<section id="corpus-json-panes" class="corpus-json-panes" aria-label="Pipeline and expected JSON">
+  <div class="corpus-json-column">
+    <div class="review-panel-heading">
+      <div><p class="page-kicker">Immutable</p><h3>Pipeline JSON</h3></div>
+    </div>
+    <pre class="corpus-json">{{ json_panes.extracted_json }}</pre>
+  </div>
+  <div class="corpus-json-column">
+    <div class="review-panel-heading">
+      <div><p class="page-kicker">Golden</p><h3>Expected JSON</h3></div>
+    </div>
+    <pre class="corpus-json">{{ json_panes.expected_json }}</pre>
+  </div>
+  <div class="corpus-json-diff">
+    <div class="review-panel-heading">
+      <div><p class="page-kicker">Compare</p><h3>Field diff</h3></div>
+      {% if json_panes.mismatch_count %}
+      <span class="process-queue-count">{{ json_panes.mismatch_count }} difference{{ 's' if json_panes.mismatch_count != 1 else '' }}</span>
+      {% endif %}
+    </div>
+    {% if json_panes.diff_rows %}
+    <div class="policy-table-wrap">
+      <table class="policy-table corpus-diff-table">
+        <caption class="visually-hidden">Pipeline versus expected values</caption>
+        <thead>
+          <tr>
+            <th scope="col">Field</th>
+            <th scope="col">Status</th>
+            <th scope="col">Pipeline</th>
+            <th scope="col">Expected</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in json_panes.diff_rows %}
+          <tr class="corpus-diff-{{ row.status }}">
+            <td data-label="Field"><code>{{ row.field }}</code></td>
+            <td data-label="Status"><span class="status-badge status-{{ row.status }}">{{ row.status }}</span></td>
+            <td data-label="Pipeline">{{ row.actual }}</td>
+            <td data-label="Expected">{{ row.expected }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="section-empty">No comparison checks for this payload.</p>
+    {% endif %}
+  </div>
+</section>

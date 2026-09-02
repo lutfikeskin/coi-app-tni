@@ -21,6 +21,10 @@ def test_admin_can_open_bitrix_telemetry_audit(admin_page, base_url):
     expect(admin_page.get_by_role("heading", name="Telemetry", exact=True)).to_be_visible()
     assert_no_csrf_json_error(admin_page)
 
+    admin_page.goto(f"{base_url}/admin/evaluation-corpus")
+    expect(admin_page.get_by_role("heading", name="Evaluation Corpus", exact=True)).to_be_visible()
+    assert_no_csrf_json_error(admin_page)
+
     admin_page.goto(f"{base_url}/admin/audit-log")
     expect(admin_page.get_by_role("heading", name="Audit Log", exact=True)).to_be_visible()
     assert_no_csrf_json_error(admin_page)
@@ -30,7 +34,12 @@ def test_admin_can_open_bitrix_telemetry_audit(admin_page, base_url):
 def test_operator_cannot_open_admin_pages(operator_page, base_url):
     # Prefer the shared cookie jar over full navigations so a slow admin
     # dependency cannot leave the browser waiting on "load".
-    for path in ("/admin/bitrix-premiums", "/admin/telemetry", "/admin/audit-log"):
+    for path in (
+        "/admin/bitrix-premiums",
+        "/admin/telemetry",
+        "/admin/evaluation-corpus",
+        "/admin/audit-log",
+    ):
         response = operator_page.request.get(f"{base_url}{path}")
         assert response.status == 403
         assert "missing_capability" in response.text()

@@ -264,7 +264,7 @@ def test_endorsement_review_save_creates_parent_linked_transaction(monkeypatch, 
         parent_id = int(parent.id)
 
     def _patched(self, file_bytes, api_key, status_callback=None, force_refresh=False,
-                 user_policy_type=None, correlation_id=None):
+                 user_policy_type=None, correlation_id=None, **kwargs):
         sha = hashlib.sha256(file_bytes).hexdigest()
         run = ExtractionRun(
             correlation_id=correlation_id or "extract-endorsement",
@@ -417,7 +417,7 @@ def test_upload_and_job_status_with_inline_executor(monkeypatch, tmp_path):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
 
     def _patched(self, file_bytes, api_key, status_callback=None, force_refresh=False,
-                 user_policy_type=None, correlation_id=None):
+                 user_policy_type=None, correlation_id=None, **kwargs):
         run = ExtractionRun(
             correlation_id=correlation_id or "extract-test",
             document_sha256=hashlib.sha256(file_bytes).hexdigest(),
@@ -537,7 +537,7 @@ def test_save_and_skip_review_actions(monkeypatch, tmp_path):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
 
     def _patched(self, file_bytes, api_key, status_callback=None, force_refresh=False,
-                 user_policy_type=None, correlation_id=None):
+                 user_policy_type=None, correlation_id=None, **kwargs):
         sha = hashlib.sha256(file_bytes).hexdigest()
         run = ExtractionRun(
             correlation_id=correlation_id or "extract-test",
@@ -691,7 +691,7 @@ def test_non_extractable_cannot_save(monkeypatch, tmp_path):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
 
     def _patched(self, file_bytes, api_key, status_callback=None, force_refresh=False,
-                 user_policy_type=None, correlation_id=None):
+                 user_policy_type=None, correlation_id=None, **kwargs):
         run = ExtractionRun(
             correlation_id=correlation_id or "extract-ne",
             document_sha256=hashlib.sha256(file_bytes).hexdigest(),
@@ -953,7 +953,7 @@ def test_save_with_edited_scalars_persists_overrides(monkeypatch, tmp_path):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
 
     def _patched(self, file_bytes, api_key, status_callback=None, force_refresh=False,
-                 user_policy_type=None, correlation_id=None):
+                 user_policy_type=None, correlation_id=None, **kwargs):
         sha = hashlib.sha256(file_bytes).hexdigest()
         run = ExtractionRun(
             correlation_id=correlation_id or "extract-edit",
@@ -1084,7 +1084,7 @@ def test_review_shows_inventory_editors_and_saves_vehicle(monkeypatch, tmp_path)
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
 
     def _patched(self, file_bytes, api_key, status_callback=None, force_refresh=False,
-                 user_policy_type=None, correlation_id=None):
+                 user_policy_type=None, correlation_id=None, **kwargs):
         sha = hashlib.sha256(file_bytes).hexdigest()
         run = ExtractionRun(
             correlation_id=correlation_id or "extract-coll",
@@ -1203,7 +1203,7 @@ def test_review_draft_refresh_survival_and_csrf(monkeypatch, tmp_path):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
 
     def _patched(self, file_bytes, api_key, status_callback=None, force_refresh=False,
-                 user_policy_type=None, correlation_id=None):
+                 user_policy_type=None, correlation_id=None, **kwargs):
         sha = hashlib.sha256(file_bytes).hexdigest()
         run = ExtractionRun(
             correlation_id=correlation_id or "extract-draft",
@@ -1387,7 +1387,7 @@ def test_multi_file_upload_creates_jobs_and_populates_queue(monkeypatch, tmp_pat
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
 
     def _patched(self, file_bytes, api_key, status_callback=None, force_refresh=False,
-                 user_policy_type=None, correlation_id=None):
+                 user_policy_type=None, correlation_id=None, **kwargs):
         sha = hashlib.sha256(file_bytes).hexdigest()
         run = ExtractionRun(
             correlation_id=correlation_id or "extract-multi",
@@ -1468,6 +1468,7 @@ def test_review_save_advances_to_next_review(monkeypatch, tmp_path):
         force_refresh=False,
         user_policy_type=None,
         correlation_id=None,
+        **kwargs,
     ):
         sha = hashlib.sha256(file_bytes).hexdigest()
         run = ExtractionRun(
@@ -1553,7 +1554,7 @@ def test_multi_file_upload_skips_invalid_sibling_files(monkeypatch, tmp_path):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
 
     def _patched(self, file_bytes, api_key, status_callback=None, force_refresh=False,
-                 user_policy_type=None, correlation_id=None):
+                 user_policy_type=None, correlation_id=None, **kwargs):
         run = ExtractionRun(
             correlation_id=correlation_id or "extract-multi-partial",
             document_sha256=hashlib.sha256(file_bytes).hexdigest(),
@@ -1954,6 +1955,7 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
         force_refresh=False,
         user_policy_type=None,
         correlation_id=None,
+        **kwargs,
     ):
         sha = hashlib.sha256(file_bytes).hexdigest()
         run = ExtractionRun(

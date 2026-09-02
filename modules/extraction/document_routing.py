@@ -37,8 +37,13 @@ def routing_needs_llm_classifier(
     user_policy_type: Optional[str],
     doc_type_hint: Optional[str],
     policy_type_hint: Optional[str],
+    user_document_type: Optional[str] = None,
 ) -> bool:
-    return not user_policy_type and not (doc_type_hint and policy_type_hint)
+    if user_policy_type:
+        return False
+    if user_document_type and policy_type_hint:
+        return False
+    return not (doc_type_hint and policy_type_hint)
 
 
 def infer_policy_type_hint(processor: PdfProcessor) -> Optional[str]:
@@ -204,11 +209,27 @@ def effective_extraction_goal(decision: RoutingDecision) -> str:
     return "full_policy"
 
 
+def _pin_user_document_type(classification: dict, user_document_type: Optional[str]) -> dict:
+    if not user_document_type:
+        return classification
+    inferred = classification.get("document_type")
+    signals = list(classification.get("signals") or [])
+    if "user_selected" not in signals:
+        signals.append("user_selected")
+    if inferred and inferred != user_document_type:
+        signals.append(f"document_type_disagreement:{inferred}")
+    pinned = dict(classification)
+    pinned["document_type"] = user_document_type
+    pinned["signals"] = signals
+    return pinned
+
+
 def resolve_routing(
     *,
     processor: PdfProcessor,
     user_policy_type: Optional[str],
     classify_fn: Callable[[], dict],
+    user_document_type: Optional[str] = None,
 ) -> RoutingDecision:
     """Resolve classification, scoped policy type, and extraction goal."""
     doc_type_hint = infer_document_type_hint(processor)
@@ -229,6 +250,21 @@ def resolve_routing(
             "User-selected policy type: "
             f"{user_policy_type}; classifier skipped "
             f"(document_type={detected_doc}, source={'text_hint' if doc_type_hint else 'default'})"
+        )
+    elif user_document_type and policy_type_hint:
+        classification = {
+            "document_type": user_document_type,
+            "policy_type": policy_type_hint,
+            "confidence": "high",
+            "signals": ["user_selected", f"text_hint:{policy_type_hint}"]
+            + ([f"text_hint:{doc_type_hint}"] if doc_type_hint else []),
+        }
+        scoped_policy_type = policy_type_hint
+        skip_reason = "user_pinned"
+        logger.info(
+            "User-selected document type: "
+            f"{user_document_type}; classifier skipped "
+            f"(policy_type={policy_type_hint})"
         )
     elif doc_type_hint and policy_type_hint:
         classification = {
@@ -260,6 +296,7 @@ def resolve_routing(
             scoped_policy_type = policy_type_hint
         skip_reason = "llm"
 
+    classification = _pin_user_document_type(classification, user_document_type)
     doc_type = classification.get("document_type", "unknown")
     extraction_goal, extractable = _lookup_taxonomy(doc_type)
     return RoutingDecision(

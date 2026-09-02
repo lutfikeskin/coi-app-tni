@@ -1,0 +1,131 @@
+<section id="evaluation-corpus-review" class="review-workspace" aria-labelledby="evaluation-corpus-review-heading">
+  <div class="review-status-row">
+    <div>
+      <p class="page-kicker">Review extraction</p>
+      <h2 id="evaluation-corpus-review-heading">Compare the document, extracted JSON, and expected JSON</h2>
+    </div>
+    <span class="status-badge">{{ job.status_label }}</span>
+  </div>
+  {% if request.query_params.get('saved') == '1' %}
+  <p class="form-notice notice-success" role="status">Saved PDF, extracted JSON, expected JSON, and a manifest stub. The accuracy manifest was not changed.</p>
+  {% endif %}
+
+  {% if not review.available %}
+  <div class="process-queue-empty">
+    <span aria-hidden="true">!</span>
+    <div>
+      <h3>Review unavailable</h3>
+      <p>{{ review.unavailable_reason }}</p>
+    </div>
+  </div>
+  {% else %}
+  <div class="review-context" aria-label="Document summary">
+    <span><strong>{{ job.document_type or review.document_type }}</strong> document</span>
+    <span><strong>{{ job.policy_type or review.policy_type }}</strong> product</span>
+    <span>Carrier <strong>{{ job.carrier or "—" }}</strong></span>
+    <span>Compare <strong>{{ job.compare_mode or "—" }}</strong></span>
+  </div>
+
+  <div class="review-split">
+    <aside class="review-split-viewer" aria-labelledby="review-source-heading">
+      <div class="review-panel-heading">
+        <div><p class="page-kicker">Source</p><h3 id="review-source-heading">Uploaded PDF</h3></div>
+        {% if review.has_source_document %}<a href="{{ review.document_href }}" target="_blank" rel="noopener">Open PDF</a>{% endif %}
+      </div>
+      {% if review.has_source_document %}
+      <div class="pdf-preview-frame" id="review-pdf-viewer" aria-label="Source document preview">
+        <iframe src="{{ review.document_href }}" title="Uploaded policy PDF" width="100%" height="760"></iframe>
+      </div>
+      {% else %}
+      <p class="section-empty">The source PDF is no longer available for preview.</p>
+      {% endif %}
+    </aside>
+
+    <div class="review-split-fields">
+      <form
+        method="post"
+        action="/admin/evaluation-corpus/jobs/{{ review.job_uuid }}/save"
+        class="review-save-form"
+        id="evaluation-corpus-review-form"
+        hx-post="/admin/evaluation-corpus/jobs/{{ review.job_uuid }}/expected"
+        hx-trigger="change delay:200ms, input delay:400ms"
+        hx-target="#corpus-json-panes"
+        hx-swap="outerHTML"
+      >
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+
+        {% if review.can_save %}
+        {% macro review_editable_field(field) -%}
+            <div class="review-field{% if field.error %} has-error{% endif %}{% if field.edited %} is-edited{% endif %}" data-review-field>
+              <div class="review-field-head">
+                <label class="review-field-label" for="review-field-{{ field.name }}">{{ field.label }}</label>
+                <div class="review-field-meta">
+                  {% if field.edited %}
+                  <button type="button" class="field-restore-button" data-restore-field="{{ field.name }}" data-restore-value="{{ field.extracted_value }}">Restore</button>
+                  {% endif %}
+                </div>
+              </div>
+              <input
+                id="review-field-{{ field.name }}"
+                class="review-field-input"
+                type="{{ field.input_type }}"
+                name="{{ field.name }}"
+                value="{{ field.value }}"
+                placeholder="Not extracted"
+                data-review-field-input
+              >
+            </div>
+        {%- endmacro %}
+
+        <section class="review-data-section" aria-labelledby="review-policy-fields-heading">
+          <div class="section-heading">
+            <h3 id="review-policy-fields-heading">Policy details</h3>
+          </div>
+          {% if review.editable_identity_fields %}
+          <div class="review-field-list" data-review-field-list>
+          {% for field in review.editable_identity_fields %}{{ review_editable_field(field) }}{% endfor %}
+          </div>
+          {% elif not review.editable_limit_fields %}
+          <p class="section-empty">No editable policy fields were extracted.</p>
+          {% endif %}
+        </section>
+
+        {% if review.editable_limit_fields %}
+        <section class="review-data-section" aria-labelledby="review-policy-limits-heading">
+          <div class="section-heading">
+            <h3 id="review-policy-limits-heading">Policy limits</h3>
+          </div>
+          <div class="review-field-list" data-review-field-list>
+          {% for field in review.editable_limit_fields %}{{ review_editable_field(field) }}{% endfor %}
+          </div>
+        </section>
+        {% endif %}
+
+        {% from "fragments/process_policies_review_editors.html" import review_vehicle_editor, review_driver_editor, review_coverage_editor, review_interest_editor %}
+        {% if review.coverage_editor %}{{ review_coverage_editor(review.coverage_editor) }}{% endif %}
+        {% if review.vehicle_editor %}{{ review_vehicle_editor(review.vehicle_editor) }}{% endif %}
+        {% if review.driver_editor %}{{ review_driver_editor(review.driver_editor) }}{% endif %}
+        {% if review.interest_editor %}{{ review_interest_editor(review.interest_editor) }}{% endif %}
+        <section class="review-action-bar" aria-label="Corpus save">
+          <label class="update-confirmation" for="corpus-replace">
+            <input id="corpus-replace" type="checkbox" name="replace" value="1">
+            Replace existing files with this slug
+          </label>
+          <div class="review-action-buttons">
+            <button type="submit" class="primary-button">Save to evaluation corpus</button>
+          </div>
+        </section>
+        {% else %}
+        <section class="review-data-section">
+          <div class="section-heading"><h3>Policy details</h3></div>
+          {% if review.policy_fields %}<dl class="record-grid">{% for field in review.policy_fields %}<div><dt>{{ field.label }}</dt><dd>{{ field.value }}</dd></div>{% endfor %}</dl>
+          {% else %}<p class="section-empty">No policy fields were extracted.</p>{% endif %}
+        </section>
+        {% endif %}
+      </form>
+    </div>
+  </div>
+
+  {% include "fragments/evaluation_corpus_json.html" %}
+  {% endif %}
+</section>

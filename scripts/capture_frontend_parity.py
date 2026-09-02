@@ -37,6 +37,7 @@ WEB_PAGES = {
     "create-coi": f"/coi/create?query={POLICY_NUMBER}",
     "bitrix": "/admin/bitrix-premiums",
     "telemetry": "/admin/telemetry",
+    "evaluation-corpus": "/admin/evaluation-corpus",
     "audit": "/admin/audit-log",
     "settings": "/admin/settings",
 }

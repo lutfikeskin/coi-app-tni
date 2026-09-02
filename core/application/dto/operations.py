@@ -156,6 +156,8 @@ class ExtractionJobDetail:
     has_review_payload: bool = False
     can_retry: bool = False
     retry_unavailable_reason: str = ""
+    purpose: str = ""
+    corpus: Mapping[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
