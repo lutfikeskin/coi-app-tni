@@ -3,21 +3,14 @@
     <div>
       <p class="page-kicker">Start here</p>
     </div>
-    <span class="process-upload-limit">Up to {{ runs.upload.max_files }} PDFs · {{ runs.upload.max_bytes_label }} each</span>
+    <span class="process-upload-limit">Up to {{ runs.upload.max_files }} PDFs · {{ runs.upload.max_bytes_label }}
+      each</span>
   </div>
   {% if not runs.upload.enabled %}<p class="form-notice notice-warning">{{ runs.upload.note }}</p>{% endif %}
   {% if runs.upload.enabled %}
-  <form
-    class="process-upload-form"
-    method="post"
-    action="/policies/process/uploads"
-    enctype="multipart/form-data"
-    data-csrf-multipart
-    data-upload-form
-    data-upload-max-files="{{ runs.upload.max_files }}"
-    data-upload-max-bytes="{{ runs.upload.max_bytes }}"
-    data-extraction-loading
-  >
+  <form class="process-upload-form" method="post" action="/policies/process/uploads" enctype="multipart/form-data"
+    data-csrf-multipart data-upload-form data-upload-max-files="{{ runs.upload.max_files }}"
+    data-upload-max-bytes="{{ runs.upload.max_bytes }}" data-extraction-loading>
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="idempotency_key" value="{{ runs.upload.idempotency_key }}">
     <div class="process-upload-files">
@@ -25,15 +18,8 @@
         aria-label="Drag and drop PDFs here, or choose files">
         <span class="upload-dropzone-icon" aria-hidden="true">↑</span>
         <p><strong>Drop policy PDFs here</strong><span>or choose files from your computer</span></p>
-        <input
-          id="process-policy-files"
-          type="file"
-          name="file"
-          accept="application/pdf,.pdf"
-          multiple
-          required
-          data-upload-input
-        >
+        <input id="process-policy-files" type="file" name="file" accept="application/pdf,.pdf" multiple required
+          aria-label="Policy PDF files" data-upload-input>
       </div>
       <div class="upload-selection" data-upload-selection hidden>
         <div class="upload-selection-heading">
@@ -72,7 +58,8 @@
     </details>
     <div class="process-upload-actions">
       <button type="submit" class="primary-button process-primary-action">Start Extraction</button>
-      <div id="upload-progress" class="upload-progress" hidden role="status" aria-live="polite" aria-busy="true" data-phase="prepare">
+      <div id="upload-progress" class="upload-progress" hidden role="status" aria-live="polite" aria-busy="true"
+        data-phase="prepare">
         <div class="upload-progress-header">
           <p class="upload-progress-text" data-upload-progress-text>Preparing…</p>
           <span class="upload-progress-pct" data-upload-progress-pct>0%</span>
