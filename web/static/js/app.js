@@ -128,9 +128,14 @@
         setProgress(Math.max(displayPct, 72), 'Upload complete', fileLabel, 'upload');
         startProcessingCreep(fileLabel);
       },
-      complete(fileLabel) {
+      queued(fileLabel) {
         stopCreep();
-        setProgress(100, 'Queued — opening results…', fileLabel, 'done');
+        setProgress(
+          Math.max(displayPct, targetPct, 94),
+          'Extraction started…',
+          `${fileLabel} · Opening live status`,
+          'process',
+        );
       },
     };
   };
@@ -178,7 +183,7 @@
     }
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 400) {
-        if (progress) progress.complete('Redirecting to the live queue…');
+        if (progress) progress.queued(fileLabel);
         const loc = xhr.responseURL || action;
         window.setTimeout(() => window.location.assign(loc), isExtraction ? 450 : 0);
         return;

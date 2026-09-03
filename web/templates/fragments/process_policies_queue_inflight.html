@@ -35,9 +35,15 @@
               <td data-label="Status"><span class="status-badge status-{{ row.status }}">{{ row.status_label }}</span></td>
               <td data-label="Details">
                 {% if row.status == 'queued' %}
-                  Waiting for the next available worker. This list updates automatically.
+                  <div class="process-row-progress">
+                    <progress max="100" value="8">Waiting</progress>
+                    <small>Waiting for the next available worker</small>
+                  </div>
                 {% elif row.status == 'processing' %}
-                  Extracting…
+                  <div class="process-row-progress">
+                    <progress max="100">Extracting</progress>
+                    <small>Extraction is running</small>
+                  </div>
                 {% elif row.error_message %}
                   <span class="inline-error">{{ row.error_message }}</span>
                 {% else %}
