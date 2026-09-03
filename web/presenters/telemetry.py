@@ -14,6 +14,7 @@ class MetricView:
     value: str
     delta: str
     note: str
+    tone: str = "neutral"
 
 
 @dataclass(frozen=True)
@@ -42,15 +43,19 @@ def present_telemetry(snapshot: TelemetrySnapshot) -> dict:
     extraction = dashboard.extraction
     usage = dashboard.usage
     coi = dashboard.coi
+    def metric(label: str, value: str, change: tuple[str, str], note: str) -> MetricView:
+        change_label, tone = change
+        return MetricView(label, value, change_label, note, tone)
+
     metrics = (
-        MetricView("Extractions", f"{extraction['total']:,}", delta(extraction["total"], dashboard.previous_extraction["total"])[0], "Started or completed jobs"),
-        MetricView("Failure rate", f"{extraction['failure_rate']:.1f}%", delta(extraction["failure_rate"], dashboard.previous_extraction["failure_rate"], inverse=True)[0], f"{extraction['failed']} failures"),
-        MetricView("COIs generated", f"{coi['total']:,}", delta(coi["total"], dashboard.previous_coi["total"])[0], f"{coi['single']} single · {coi['bulk']} bulk"),
-        MetricView("LLM spend", f"${usage.spend:.4f}", delta(usage.spend, dashboard.previous_usage.spend)[0], f"{usage.calls} calls"),
-        MetricView("Cache hits", f"{extraction['cache_hits']:,}", delta(extraction["cache_hits"], dashboard.previous_extraction["cache_hits"])[0], "Avoided extraction calls"),
-        MetricView("LLM calls", f"{usage.calls:,}", f"{usage.success} ok / {usage.issues} issue", "API usage ledger"),
-        MetricView("Retries", f"{dashboard.retries:,}", delta(dashboard.retries, dashboard.previous_retries, inverse=True)[0], "Retry pressure"),
-        MetricView("Avg LLM latency", f"{usage.avg_latency_ms:,} ms", delta(usage.avg_latency_ms, dashboard.previous_usage.avg_latency_ms, inverse=True)[0], "Mean request latency"),
+        metric("Extractions", f"{extraction['total']:,}", delta(extraction["total"], dashboard.previous_extraction["total"]), "Started or completed jobs"),
+        metric("Failure rate", f"{extraction['failure_rate']:.1f}%", delta(extraction["failure_rate"], dashboard.previous_extraction["failure_rate"], inverse=True), f"{extraction['failed']} failures"),
+        metric("COIs generated", f"{coi['total']:,}", delta(coi["total"], dashboard.previous_coi["total"]), f"{coi['single']} single · {coi['bulk']} bulk"),
+        metric("LLM spend", f"${usage.spend:.4f}", delta(usage.spend, dashboard.previous_usage.spend, inverse=True), f"{usage.calls} calls"),
+        metric("Cache hits", f"{extraction['cache_hits']:,}", delta(extraction["cache_hits"], dashboard.previous_extraction["cache_hits"]), "Avoided extraction calls"),
+        MetricView("LLM calls", f"{usage.calls:,}", f"{usage.success} ok / {usage.issues} issue", "API usage ledger", "critical" if usage.issues else "healthy"),
+        metric("Retries", f"{dashboard.retries:,}", delta(dashboard.retries, dashboard.previous_retries, inverse=True), "Retry pressure"),
+        metric("Avg LLM latency", f"{usage.avg_latency_ms:,} ms", delta(usage.avg_latency_ms, dashboard.previous_usage.avg_latency_ms, inverse=True), "Mean request latency"),
     )
     extraction_counts = (
         ("API success", extraction["completed_success"]),

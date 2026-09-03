@@ -1,10 +1,16 @@
 {% extends "shell/base.html" %}
 {% import "macros/ui.html" as ui %}
 {% block content %}
-{{ ui.page_header("telemetry-heading", "Administration", "Telemetry", "Operational health for extraction, COI production, and LLM usage.") }}
-<form class="telemetry-range" method="get" action="/admin/telemetry" hx-get="/admin/telemetry" hx-target="#telemetry-content" hx-swap="outerHTML" hx-push-url="true" hx-trigger="submit, change">
-  <label for="telemetry-range">Time range</label><select id="telemetry-range" name="range">{% for option in telemetry.range_options %}<option value="{{ option }}" {% if option == telemetry.range_label %}selected{% endif %}>{{ option }}</option>{% endfor %}</select>
-  <button type="submit">Refresh</button>
-</form>
+{% call ui.page_header("telemetry-heading", "Administration", "Telemetry", "Operational health for extraction, COI production, and LLM usage.") %}
+  <form class="telemetry-range" method="get" action="/admin/telemetry" hx-get="/admin/telemetry" hx-target="#telemetry-content" hx-swap="outerHTML" hx-push-url="true" hx-trigger="submit, change">
+    <label for="telemetry-range">Time range</label>
+    <select id="telemetry-range" name="range" aria-label="Telemetry time range">
+      {% for option in telemetry.range_options %}
+        <option value="{{ option }}" {% if option == telemetry.range_label %}selected{% endif %}>{{ option }}</option>
+      {% endfor %}
+    </select>
+    <button type="submit">Refresh</button>
+  </form>
+{% endcall %}
 {% include "fragments/telemetry_content.html" %}
 {% endblock %}
