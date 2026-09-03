@@ -109,13 +109,18 @@ async def lifespan(app: FastAPI):
 
 
 class _StaticAssetRevalidateMiddleware(BaseHTTPMiddleware):
-    """Force browsers to revalidate CSS/JS so local UI edits are not stuck behind heuristic cache."""
+    """Tune CSS/JS cache: no-cache locally; short public cache in production."""
 
     async def dispatch(self, request: Request, call_next) -> Response:
         response = await call_next(request)
         path = request.url.path
         if path.startswith("/static/css/") or path.startswith("/static/js/"):
-            response.headers["Cache-Control"] = "no-cache"
+            settings: WebSettings = request.app.state.web_settings
+            if settings.is_production:
+                # Short TTL avoids sticky stale UI after deploy without per-navigation DB round-trips.
+                response.headers["Cache-Control"] = "public, max-age=300"
+            else:
+                response.headers["Cache-Control"] = "no-cache"
         return response
 
 

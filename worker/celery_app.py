@@ -23,7 +23,7 @@ def _positive_int(name: str, default: int) -> int:
 
 
 def _beat_schedule() -> dict[str, dict[str, object]]:
-    reconcile_seconds = _positive_int("WEB_JOB_RECONCILE_INTERVAL_SECONDS", 30)
+    reconcile_seconds = _positive_int("WEB_JOB_RECONCILE_INTERVAL_SECONDS", 120)
     cleanup_seconds = _positive_int("WEB_JOB_CLEANUP_INTERVAL_SECONDS", 300)
     return {
         "reconcile-durable-jobs": {
@@ -45,8 +45,9 @@ celery_app.conf.update(
     task_track_started=True,
     task_acks_late=True,
     worker_prefetch_multiplier=1,
-    worker_concurrency=1,
-    worker_max_tasks_per_child=1,
+    worker_concurrency=_positive_int("CELERY_WORKER_CONCURRENCY", 2),
+    # Recycle occasionally for leak isolation; avoid 1 (cold-import every task).
+    worker_max_tasks_per_child=_positive_int("CELERY_MAX_TASKS_PER_CHILD", 100),
     broker_connection_retry_on_startup=True,
     beat_schedule=_beat_schedule(),
 )

@@ -7,6 +7,7 @@ case "${SERVICE_ROLE:-web}" in
     exec uvicorn web.app:app \
       --host 0.0.0.0 \
       --port "${PORT:-8080}" \
+      --workers "${WEB_UVICORN_WORKERS:-2}" \
       --proxy-headers \
       --forwarded-allow-ips='*'
     ;;

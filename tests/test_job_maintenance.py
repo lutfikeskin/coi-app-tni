@@ -315,4 +315,6 @@ def test_celery_maintenance_tasks_run_eagerly(tmp_path, monkeypatch):
     assert reconcile_durable_jobs()["outbox_published"] == 0
     assert cleanup_expired_artifacts()["artifacts_deleted"] == 0
     assert "reconcile-durable-jobs" in celery_app.conf.beat_schedule
+    assert celery_app.conf.beat_schedule["reconcile-durable-jobs"]["schedule"] == 120.0
+    assert celery_app.conf.worker_max_tasks_per_child == 100
     assert "cleanup-expired-artifacts" in celery_app.conf.beat_schedule

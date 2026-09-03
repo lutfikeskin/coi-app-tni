@@ -226,6 +226,38 @@ def test_invalid_session_cookie_is_cleared(monkeypatch, tmp_path):
     assert "Max-Age=0" in response.headers["set-cookie"]
 
 
+def test_static_assets_skip_session_lookup_and_keep_cookie(monkeypatch, tmp_path):
+    monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "web-static-session.db"))
+
+    with TestClient(create_app()) as client:
+        client.cookies.set("coi_session", "invalid-session-token")
+        response = client.get("/static/css/tokens.css")
+
+    assert response.status_code == 200
+    assert "set-cookie" not in response.headers
+
+
+def test_static_css_cache_control_depends_on_environment(monkeypatch, tmp_path):
+    monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "web-static-cache.db"))
+
+    with TestClient(create_app()) as client:
+        development = client.get("/static/css/tokens.css")
+    assert development.status_code == 200
+    assert development.headers["Cache-Control"] == "no-cache"
+
+    production_settings = WebSettings(
+        environment="production",
+        public_origin="https://coi.example.com",
+        allowed_hosts=("testserver",),
+    )
+    with TestClient(
+        create_app(production_settings, rate_limiter=MemoryRateLimiter())
+    ) as client:
+        production = client.get("/static/css/tokens.css")
+    assert production.status_code == 200
+    assert production.headers["Cache-Control"] == "public, max-age=300"
+
+
 def test_build_runtime_bridges_web_gemini_key_into_extraction_executor(
     monkeypatch, tmp_path
 ):

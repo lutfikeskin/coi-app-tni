@@ -152,7 +152,9 @@ def install_security_middleware(app, settings: WebSettings) -> None:
         )
         request.state.web_session = None
 
-        raw_token = request.cookies.get(settings.session_cookie_name)
+        # Static assets never need auth identity; skip the per-request session DB hit.
+        is_static = request.url.path.startswith("/static/")
+        raw_token = None if is_static else request.cookies.get(settings.session_cookie_name)
         if raw_token:
             with request.app.state.runtime.unit_of_work() as uow:
                 service = request.app.state.runtime.web_sessions(
