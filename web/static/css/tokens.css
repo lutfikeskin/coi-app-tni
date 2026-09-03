@@ -82,6 +82,7 @@ body {
 :where(button, input, select, textarea) { font: inherit; }
 :where(input, select, textarea) { border-radius: var(--radius-sm); }
 :where(a, button, input, select, textarea, summary):focus-visible {
+  outline: 3px solid var(--focus);
   outline: 3px solid color-mix(in srgb, var(--focus) 35%, transparent);
   outline-offset: 2px;
 }

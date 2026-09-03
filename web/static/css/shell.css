@@ -1,3 +1,8 @@
+/* FROZEN (Wave 1, 2026-09-03) — new rules go in pages/components css.
+   shell.css owns shell chrome only (rail, nav, topbar, content frame).
+   Page systems (policy-table, dashboard, reports, detail-grid) live in
+   pages.css / process-policies.css / create-coi.css, which load later and
+   win ties. Do not add page rules here. */
 * {
   box-sizing: border-box;
 }
@@ -672,6 +677,7 @@ h1,
 a:focus-visible,
 button:focus-visible,
 summary:focus-visible {
+  outline: 3px solid var(--focus);
   outline: 3px solid color-mix(in srgb, var(--focus) 35%, transparent);
   outline-offset: 2px;
 }
@@ -887,7 +893,7 @@ summary:focus-visible {
 }
 
 .policy-filters label {
-  font-size: .62rem;
+  font-size: .68rem;
   font-weight: 700;
   letter-spacing: .04em;
 }
@@ -1075,8 +1081,8 @@ th[aria-sort="descending"] .policy-sort-link.is-active::after {
   top: 0;
   z-index: 1;
   padding: 7px 10px;
-  color: #fff;
-  background: var(--navy-2);
+  /* color/background owned by pages.css (.policy-table th light theme), which
+     loads later at equal specificity and wins. Do not re-add dark values here. */
   text-align: left;
   font-size: .62rem;
   letter-spacing: .04em;
@@ -1094,9 +1100,7 @@ th[aria-sort="descending"] .policy-sort-link.is-active::after {
   border-bottom: 0;
 }
 
-.policy-table tbody tr:hover {
-  background: #f7fafb;
-}
+/* tbody hover owned by pages.css (brand-soft), later at equal specificity. */
 
 .policy-table td:first-child a {
   color: var(--brand);
@@ -1413,7 +1417,7 @@ th[aria-sort="descending"] .policy-sort-link.is-active::after {
 
 .report-builder label,
 .report-filters label {
-  font-size: .62rem;
+  font-size: .68rem;
   font-weight: 700;
   letter-spacing: .04em;
   text-transform: uppercase;
@@ -1634,6 +1638,14 @@ th[aria-sort="descending"] .policy-sort-link.is-active::after {
 }
 
 @media (max-width: 1100px) {
+  .metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .expiration-columns {
+    grid-template-columns: 1fr;
+  }
+
   .policy-filters {
     grid-template-columns: 1fr 1fr;
   }

@@ -1,0 +1,76 @@
+"""Wave 0: HTMX fragment contract tests (static template analysis).
+
+Guarantees no hx-target points at a missing id, and hx-get/post mutating
+fragments carry explicit swap/target contracts. Runs without a server.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+TEMPLATES = REPO / "web" / "templates"
+
+TARGET_RE = re.compile(r'hx-target="([^"]+)"')
+ID_RE = re.compile(r'\bid="([^"]+)"')
+OOB_RE = re.compile(r'hx-swap-oob="([^"]*)"')
+GET_RE = re.compile(r'hx-(get|post)="([^"]+)"')
+
+
+def _iter_templates():
+    return sorted(TEMPLATES.rglob("*.html"))
+
+
+def test_hx_targets_resolve_to_known_ids():
+    """Every hx-target='#x' / 'this' / 'closest …' / 'find …' must be valid;
+    every '#x' must exist as id= in some template."""
+    known_ids: set[str] = set()
+    for path in _iter_templates():
+        text = path.read_text(encoding="utf-8")
+        known_ids.update(ID_RE.findall(text))
+    # ids rendered dynamically via {{ ... }} are still literal in source; ok.
+    missing: list[str] = []
+    for path in _iter_templates():
+        text = path.read_text(encoding="utf-8")
+        for target in TARGET_RE.findall(text):
+            t = target.strip()
+            if t in ("this", "none"):
+                continue
+            if t.startswith("closest ") or t.startswith("find "):
+                continue
+            if t.startswith("#"):
+                if t[1:] not in known_ids:
+                    missing.append(f"{path.relative_to(REPO)}: {t}")
+            else:
+                missing.append(f"{path.relative_to(REPO)}: unsupported hx-target '{t}'")
+    assert not missing, "hx-targets with no matching id=:\n" + "\n".join(missing)
+
+
+def test_hx_oob_targets_resolve():
+    """hx-swap-oob='outerHTML:#x' targets must exist as ids."""
+    known_ids: set[str] = set()
+    for path in _iter_templates():
+        known_ids.update(ID_RE.findall(path.read_text(encoding="utf-8")))
+    bad: list[str] = []
+    for path in _iter_templates():
+        for oob in OOB_RE.findall(path.read_text(encoding="utf-8")):
+            if oob.strip() in ("", "true", "outerHTML", "innerHTML", "beforeend"):
+                continue
+            m = re.search(r"#([\w\-]+)", oob)
+            if m and m.group(1) not in known_ids:
+                bad.append(f"{path.relative_to(REPO)}: {oob}")
+    assert not bad, "hx-swap-oob with no matching id=:\n" + "\n".join(bad)
+
+
+def test_mutating_hx_requests_declare_swap():
+    """hx-get/hx-post elements should declare hx-swap (explicit contract)."""
+    offenders: list[str] = []
+    for path in _iter_templates():
+        text = path.read_text(encoding="utf-8")
+        for tag in re.findall(r"<[^>]*hx-(?:get|post)=\"[^\"]+\"[^>]*>", text):
+            if "hx-swap" not in tag and "hx-select" not in tag:
+                offenders.append(f"{path.relative_to(REPO)}: {tag[:120]}")
+    # Allowlist: fragments that intentionally rely on default innerHTML swap
+    # are still flagged here so new code stays explicit.
+    assert not offenders, "hx-get/post without hx-swap:\n" + "\n".join(offenders[:30])

@@ -1,18 +1,9 @@
 {% extends "shell/base.html" %}
+{% import "macros/ui.html" as ui %}
 {% block content %}
-<header class="process-page-heading page-h">
-  <div>
-    <div class="crumbs" aria-label="Breadcrumb">
-      <span>Workspace</span>
-      <span>Process Policies</span>
-    </div>
-    <h1>Process Policies</h1>
-    <p class="page-lede">Drop PDFs. They extract in the background, then you can save them here or open review first.</p>
-  </div>
-  <div class="h-actions">
-    <a class="process-manual-link refresh-label" href="/policies/process/manual">Enter a policy manually</a>
-  </div>
-</header>
+{% call ui.page_header("process-page-heading", "Process Policies", "Process Policies", "Drop PDFs. They extract in the background, then you can save them here or open review first.") %}
+<a class="process-manual-link refresh-label" href="/policies/process/manual">Enter a policy manually</a>
+{% endcall %}
 
 <ol class="process-stepper" aria-label="Workflow steps">
   <li class="is-active"><span>1</span><div><strong>Upload</strong><small>Choose PDFs</small></div></li>
