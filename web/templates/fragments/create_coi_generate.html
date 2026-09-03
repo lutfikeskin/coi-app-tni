@@ -173,8 +173,11 @@
 </form>
 
   <div class="coi-generate-actions">
+    {% if coi.mode == 'bulk' %}
     <button type="submit" form="create-coi-generate-form" class="primary-button" {% if not coi.can_generate %}disabled{% endif %}>{{ coi.generate_label }}</button>
-    {% if coi.can_draft_email %}
+    {% elif coi.can_generate %}
+    <button type="submit" form="create-coi-generate-form" name="delivery_action" value="draft" class="secondary-button">Draft email</button>
+    {% elif coi.can_draft_email %}
     <form method="post" action="{{ coi.draft_email_action }}" class="coi-draft-email-form">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <input type="hidden" name="return_to" value="create">
@@ -196,7 +199,7 @@
     >{{ coi.draft_email_label }}</button>
     {% endif %}
     {% if not coi.can_generate %}
-    <p class="section-empty">Select a certificate holder to enable {{ 'ZIP' if coi.mode == 'bulk' else 'PDF' }} generation.</p>
+    <p class="section-empty">Select a certificate holder to enable the PDF preview, download, and email draft.</p>
     {% endif %}
   </div>
 {% elif coi.mode == 'bulk' %}

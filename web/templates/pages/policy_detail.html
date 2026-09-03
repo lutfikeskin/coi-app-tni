@@ -1,62 +1,72 @@
 {% extends "shell/base.html" %}
 {% block content %}
 <div class="policy-workspace">
-<nav class="policy-breadcrumb" aria-label="Breadcrumb">
-  <a class="back-link" href="{{ detail.updated_back_href }}">← Back to policies</a>
-  <span class="policy-breadcrumb-sep" aria-hidden="true">/</span>
-  <span>Policy #{{ detail.policy.id }}</span>
-</nav>
+  <nav class="policy-breadcrumb" aria-label="Breadcrumb">
+    <a class="back-link" href="{{ detail.updated_back_href }}">← Back to policies</a>
+    <span class="policy-breadcrumb-sep" aria-hidden="true">/</span>
+    <span>Policy #{{ detail.policy.id }}</span>
+  </nav>
 
-<header class="policy-hero">
-  <div class="policy-hero-main">
-    <div class="policy-avatar-lg" aria-hidden="true">{{ detail.policy.insured_name[:1]|upper if detail.policy.insured_name else "?" }}</div>
-    <div class="policy-hero-copy">
-      <div class="policy-hero-kicker">
-        <span class="page-kicker">Policy record #{{ detail.policy.id }}</span>
-        <span class="status-badge status-{{ detail.policy.status }}">{{ detail.status_label }}</span>
+  <header class="policy-hero">
+    <div class="policy-hero-main">
+      <div class="policy-avatar-lg" aria-hidden="true">{{ detail.policy.insured_name[:1]|upper if
+        detail.policy.insured_name else "?" }}</div>
+      <div class="policy-hero-copy">
+        <div class="policy-hero-kicker">
+          <span class="status-badge status-{{ detail.policy.status }}">{{ detail.status_label }}</span>
+        </div>
+        <h1>{{ detail.policy.policy_number }}</h1>
+        <p class="policy-hero-insured">{{ detail.policy.insured_name }}{% if detail.policy.business_name %} <span
+            class="policy-hero-business">· {{ detail.policy.business_name }}</span>{% endif %}</p>
+        {% if detail.policy.address %}
+        <p class="policy-hero-address">{{ detail.policy.address }}</p>
+        {% endif %}
+        <div class="policy-hero-meta">
+          <span class="policy-hero-meta-item"><span class="meta-label">Carrier</span><strong>{{
+              detail.policy.carrier_name or '—' }}</strong></span>
+          <span class="policy-hero-meta-item"><span class="meta-label">Type</span><strong>{{ (detail.policy.policy_type
+              or 'Unclassified')|replace('_',' ')|title }}</strong></span>
+          <span class="policy-hero-meta-item"><span class="meta-label">Term</span><strong>{{ detail.term
+              }}</strong></span>
+        </div>
       </div>
-      <h1>{{ detail.policy.policy_number }}</h1>
-      <p class="policy-hero-insured">{{ detail.policy.insured_name }}{% if detail.policy.business_name %} <span class="policy-hero-business">· {{ detail.policy.business_name }}</span>{% endif %}</p>
-      {% set _addr = detail.policy.address or detail.policy.insured_address or '' %}
-      {% set _city = detail.policy.insured_city or '' %}
-      {% set _state = detail.policy.insured_state_code or detail.policy.insured_state or '' %}
-      {% set _zip = detail.policy.insured_zip or '' %}
-      {% if _addr or _city or _state or _zip %}
-      <p class="policy-hero-address">{{ _addr }}{% if _addr and (_city or _state or _zip) %}, {% endif %}{{ _city }}{% if _city and (_state or _zip) %}, {% endif %}{{ _state }}{% if _zip %} {{ _zip }}{% endif %}</p>
-      {% endif %}
-      <div class="policy-hero-meta">
-        <span class="policy-hero-meta-item"><span class="meta-label">Carrier</span><strong>{{ detail.policy.carrier_name or '—' }}</strong></span>
-        <span class="policy-hero-meta-item"><span class="meta-label">Type</span><strong>{{ (detail.policy.policy_type or 'Unclassified')|replace('_',' ')|title }}</strong></span>
-        <span class="policy-hero-meta-item"><span class="meta-label">Term</span><strong>{{ detail.term }}</strong></span>
+      <div class="policy-hero-actions">
+        <a class="secondary-button policy-hero-action" href="{{ detail.history_href }}">View history</a>
+        <a class="primary-button policy-hero-action" href="/coi/create?policy_id={{ detail.policy.id }}">Create COI</a>
       </div>
     </div>
-    <div class="policy-hero-actions">
-      <a class="secondary-button policy-hero-action" href="{{ detail.history_href }}">View history</a>
-      <a class="primary-button policy-hero-action" href="/coi/create?policy_id={{ detail.policy.id }}">Create COI</a>
+    <div class="policy-stats-bar">
+      <div class="policy-stat"><span>Premium</span><strong>{{ detail.policy.premium or '—' }}</strong></div>
+      <div class="policy-stat"><span>NAIC</span><strong>{{ detail.policy.naic_number or '—' }}</strong></div>
+      <div class="policy-stat"><span>Underwriter</span><strong>{{ detail.policy.underwriter_name or '—' }}</strong>
+      </div>
+      <div class="policy-stat"><span>Financial responsibility</span><strong>{{
+          detail.policy.financial_responsibility_name or '—' }}</strong></div>
     </div>
+  </header>
+
+  <div class="policy-grid">
+    <main class="policy-main">
+      {% if edit_mode %}{% include "fragments/policy_details_editor.html" %}{% else %}{% include
+      "fragments/policy_details_read.html" %}{% endif %}
+      {% if coverage_edit_mode %}{% include "fragments/policy_coverages_editor.html" %}{% else %}{% include
+      "fragments/policy_coverages_read.html" %}{% endif %}
+    </main>
+    <aside class="policy-side">
+      {% if vehicle_edit_mode %}{% include "fragments/policy_vehicles_editor.html" %}{% else %}{% include
+      "fragments/policy_vehicles_read.html" %}{% endif %}
+      {% if driver_edit_mode %}{% include "fragments/policy_drivers_editor.html" %}{% else %}{% include
+      "fragments/policy_drivers_read.html" %}{% endif %}
+      {% if interest_edit_mode %}{% include "fragments/policy_interests_editor.html" %}{% else %}{% include
+      "fragments/policy_interests_read.html" %}{% endif %}
+    </aside>
   </div>
-  <div class="policy-stats-bar">
-    <div class="policy-stat"><span>Premium</span><strong>{{ detail.policy.premium or '—' }}</strong></div>
-    <div class="policy-stat"><span>NAIC</span><strong>{{ detail.policy.naic_number or '—' }}</strong></div>
-    <div class="policy-stat"><span>Underwriter</span><strong>{{ detail.policy.underwriter_name or '—' }}</strong></div>
-    <div class="policy-stat"><span>Financial responsibility</span><strong>{{ detail.policy.financial_responsibility_name or '—' }}</strong></div>
-  </div>
-</header>
 
-<div class="policy-grid">
-  <main class="policy-main">
-    {% if edit_mode %}{% include "fragments/policy_details_editor.html" %}{% else %}{% include "fragments/policy_details_read.html" %}{% endif %}
-    {% if coverage_edit_mode %}{% include "fragments/policy_coverages_editor.html" %}{% else %}{% include "fragments/policy_coverages_read.html" %}{% endif %}
-  </main>
-  <aside class="policy-side">
-    {% if vehicle_edit_mode %}{% include "fragments/policy_vehicles_editor.html" %}{% else %}{% include "fragments/policy_vehicles_read.html" %}{% endif %}
-    {% if driver_edit_mode %}{% include "fragments/policy_drivers_editor.html" %}{% else %}{% include "fragments/policy_drivers_read.html" %}{% endif %}
-    {% if interest_edit_mode %}{% include "fragments/policy_interests_editor.html" %}{% else %}{% include "fragments/policy_interests_read.html" %}{% endif %}
-  </aside>
-</div>
+  {% if delete_confirm_mode %}{% include "fragments/policy_delete_confirmation.html" %}{% elif delete_view %}{% include
+  "fragments/policy_delete_read.html" %}{% endif %}
 
-{% if delete_confirm_mode %}{% include "fragments/policy_delete_confirmation.html" %}{% elif delete_view %}{% include "fragments/policy_delete_read.html" %}{% endif %}
-
-<div class="policy-workspace-footer read-only-note"><strong>Customer workspace</strong> — edit policy details, coverages, vehicles, drivers and interests above. History is versioned; deletion is guarded. <span class="visually-hidden">Controlled-write migration slice.</span></div>
+  <div class="policy-workspace-footer read-only-note"><strong>Customer workspace</strong> — edit policy details,
+    coverages, vehicles, drivers and interests above. History is versioned; deletion is guarded. <span
+      class="visually-hidden">Controlled-write migration slice.</span></div>
 </div>
 {% endblock %}

@@ -94,10 +94,11 @@ def no_loss_page(
             )
             if recent.items:
                 first = recent.items[0]
+                parsed_id = int(first.id)
                 policy_ctx = request.app.state.runtime.coi_query(
                     uow.session,
                     actor=context.actor,
-                ).policy_context(int(first.id))
+                ).policy_context(parsed_id)
 
     notice = ""
     if missing_policy:

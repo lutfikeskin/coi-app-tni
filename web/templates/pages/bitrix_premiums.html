@@ -1,12 +1,11 @@
 {% extends "shell/base.html" %}
 {% import "macros/ui.html" as ui %}
 {% block content %}
-{{ ui.page_header("telemetry-heading", "Administration", "Bitrix Premiums", "Preview Bitrix premium matches, export the current view, confirm-apply auto matches, and run Sync now.") }}
+<div class="bx-page">
+  {{ ui.page_header("telemetry-heading", "Administration", "Bitrix Premiums", "Preview Bitrix premium records, sync on a
+  schedule, and import exact policy-number matches.") }}
 
-{% include "fragments/bitrix_sync_status.html" %}
-{% include "fragments/bitrix_preview_workspace.html" %}
-
-<p class="section-empty">
-  Large-preview pagination and durable preview snapshots remain deferred; this page uses a short-lived server preview for the current browser session.
-</p>
+  {% include "fragments/bitrix_sync_status.html" %}
+  {% include "fragments/bitrix_preview_workspace.html" %}
+</div>
 {% endblock %}

@@ -989,6 +989,31 @@ def coi_preview_artifact(
     )
 
 
+@router.get("/coi/create/preview/{job_uuid}/artifact/download")
+def download_coi_preview_artifact(
+    job_uuid: str,
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
+):
+    with request.app.state.runtime.unit_of_work() as uow:
+        composition = request.app.state.runtime.coi_composition(
+            uow.session,
+            actor=context.actor,
+        )
+        content, filename, content_type = composition.load_preview_bytes(job_uuid)
+    safe_name = filename.replace('"', "")
+    return Response(
+        content=content,
+        media_type=content_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{safe_name}"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Length": str(len(content)),
+        },
+    )
+
+
 @router.post("/coi/create/generate")
 def create_coi_generate(
     request: Request,
@@ -1031,12 +1056,16 @@ def create_coi_generate(
     holder_state: str = Form(""),
     holder_zip: str = Form(""),
     holder_email: str = Form(""),
+    delivery_action: str = Form("download"),
     context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
 ):
     parsed_id = _parse_policy_id(policy_id)
     assert parsed_id is not None
     holders = _holders_from_query(holder)
     cleaned_mode = _normalize_mode(mode)
+    wants_draft = cleaned_mode == "single" and (delivery_action or "").strip().lower() == "draft"
+    if wants_draft:
+        require_capability(context, Capability.GMAIL_CONNECT)
     key = (idempotency_key or "").strip() or str(uuid4())
     coverage = parse_coverage_form(
         has_general_liability=has_general_liability,
@@ -1158,6 +1187,42 @@ def create_coi_generate(
             notice="Fix the validation errors before generating a certificate.",
             status_code=422,
         )
+    if wants_draft:
+        gmail_error = ""
+        with request.app.state.runtime.unit_of_work() as uow:
+            credentials_info, account_email, gmail_error = _resolve_gmail_credentials(
+                request, context, uow.session
+            )
+            if credentials_info is not None:
+                service = request.app.state.runtime.coi_gmail_drafts(
+                    uow.session,
+                    actor=context.actor,
+                    actor_user_id=context.user_id,
+                )
+                try:
+                    service.create_or_resume_single(
+                        outcome.job.job_uuid,
+                        sender_email=context.user_email or "",
+                        recipient_text=holder_email,
+                        credentials_info=credentials_info,
+                        account_email=account_email,
+                        allow_blank_recipient=not bool((holder_email or "").strip()),
+                    )
+                except ApplicationValidationError as exc:
+                    gmail_error = str(exc.detail)
+            uow.commit()
+        return RedirectResponse(
+            create_coi_redirect_url(
+                policy_id=parsed_id,
+                holders=holders,
+                mode=cleaned_mode,
+                job_uuid=outcome.job.job_uuid,
+                draft=not bool(gmail_error),
+                draft_error=gmail_error,
+            ),
+            status_code=303,
+        )
+
     return RedirectResponse(
         create_coi_redirect_url(
             policy_id=parsed_id,

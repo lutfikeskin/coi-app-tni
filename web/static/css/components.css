@@ -25,11 +25,12 @@
   font-size: 13px;
 }
 
-:where(.migration-card, .policy-table-wrap, .report-builder, .report-estimate, .detail-grid, .record-list, .coverage-grid article, .deferred-report-grid article, .expiration-group, .analytics-panel, .recent-panel, .lookup-panel, .process-upload, .process-queue, .review-workspace, .coi-workspace, .coi-panel, .coi-preview, .telemetry-card, .audit-results, .bitrix-card) {
+:where(.migration-card, .policy-table-wrap, .report-builder, .report-estimate, .detail-grid, .record-list, .coverage-grid article, .deferred-report-grid article, .expiration-group, .analytics-panel, .recent-panel, .lookup-panel, .process-upload, .process-queue, .review-workspace, .coi-workspace, .coi-panel, .coi-preview, .telemetry-card, .audit-results, .bitrix-card, .bx-sync-card, .bx-table-wrap) {
   border-color: var(--border-soft);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-quiet);
 }
+
 .policy-filters,
 .customer-filters {
   border: 0;
@@ -84,8 +85,7 @@
 }
 
 /* Canonical primary (blue) button — match Database Search. */
-:where(
-  .policy-filters button,
+:where(.policy-filters button,
   .customer-filters button,
   .report-builder button,
   .report-filters button,
@@ -102,8 +102,7 @@
   .coi-holder-popover-actions .primary-button,
   .coi-generate-actions .primary-button,
   .coi-policy-search-row > button,
-  .coi-mode-toggle .primary-button
-) {
+  .coi-mode-toggle .primary-button) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -139,7 +138,7 @@
 .completion-actions .primary-button,
 .coi-holder-popover-actions .primary-button,
 .coi-generate-actions .primary-button,
-.coi-policy-search-row > button,
+.coi-policy-search-row>button,
 .coi-mode-toggle .primary-button {
   color: #fff;
   font-size: .78rem;
@@ -163,10 +162,9 @@
 .completion-actions .primary-button:hover,
 .coi-holder-popover-actions .primary-button:hover,
 .coi-generate-actions .primary-button:hover,
-.coi-policy-search-row > button:hover,
+.coi-policy-search-row>button:hover,
 .coi-mode-toggle .primary-button:hover,
-:where(
-  .policy-filters button,
+:where(.policy-filters button,
   .customer-filters button,
   .report-builder button,
   .report-filters button,
@@ -175,15 +173,13 @@
   .coi-primary-action,
   .process-primary-action,
   .button-primary,
-  .primary-button
-):not(:disabled):hover {
+  .primary-button):not(:disabled):hover {
   border-color: var(--brand-dark);
   background: var(--brand-dark);
   color: #fff;
 }
 
-:where(
-  .policy-filters button,
+:where(.policy-filters button,
   .customer-filters button,
   .report-builder button,
   .report-filters button,
@@ -192,8 +188,7 @@
   .coi-primary-action,
   .process-primary-action,
   .button-primary,
-  .primary-button
-):not(:disabled):active {
+  .primary-button):not(:disabled):active {
   background: var(--brand-pressed);
   border-color: var(--brand-pressed);
   color: #fff;

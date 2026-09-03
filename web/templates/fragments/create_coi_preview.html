@@ -35,7 +35,10 @@
       height="780"
     ></iframe>
   </div>
-  <p class="section-empty">Live draft preview — use the browser PDF controls above, or <a href="{{ preview.preview_href }}" target="_blank" rel="noopener">open the draft in a new tab</a>. Regenerate the certificate below to download or email.</p>
+  <div class="coi-generate-actions">
+    <a class="primary-button" href="{{ preview.download_href }}" download>Download PDF</a>
+  </div>
+  <p class="section-empty">Live draft preview — use the browser PDF controls above, or <a href="{{ preview.preview_href }}" target="_blank" rel="noopener">open the draft in a new tab</a>.</p>
   {% elif not preview.errors %}
   <p class="coi-preview-awaiting" role="status">Select a holder and insured to view the certificate preview.</p>
   {% endif %}

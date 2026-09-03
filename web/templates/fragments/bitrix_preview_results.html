@@ -1,54 +1,57 @@
-<section id="bitrix-preview-results" class="record-section" aria-labelledby="bitrix-results-heading" aria-live="polite">
-  <div class="section-heading">
-    <div>
-      <p class="page-kicker">Match results</p>
-      <h2 id="bitrix-results-heading">Preview results</h2>
-    </div>
-    {% if page.results.has_preview %}
-    <span>{{ page.results.visible_count }} shown</span>
-    {% endif %}
-  </div>
+<section id="bitrix-preview-results" aria-labelledby="bitrix-results-heading" aria-live="polite">
 
   {% if page.results.notice %}
   <p class="form-notice notice-{{ page.results.notice_tone }}" role="alert">{{ page.results.notice }}</p>
   {% endif %}
 
   {% if not page.results.has_preview %}
-  <p class="section-empty">Click <strong>Fetch Bitrix Premiums</strong> to load records from Bitrix.</p>
+  <p class="bx-empty-hint">Click <strong>Fetch Bitrix Premiums</strong> to load records from Bitrix.</p>
   {% else %}
-  <dl class="bitrix-metrics">
-    <div><dt>Fetched</dt><dd>{{ page.results.fetched_count }}</dd></div>
-    <div><dt>Auto Match</dt><dd>{{ page.results.auto_match_count }}</dd></div>
-    <div><dt>Needs Review</dt><dd>{{ page.results.needs_review_count }}</dd></div>
-    <div><dt>No Match</dt><dd>{{ page.results.no_match_count }}</dd></div>
-    <div><dt>Ready to Import</dt><dd>{{ page.results.ready_to_import_count }}</dd></div>
+
+  <dl class="bx-metrics bx-metrics-5">
+    <div>
+      <dt>Fetched</dt>
+      <dd class="bx-metric-val">{{ page.results.fetched_count }}</dd>
+    </div>
+    <div>
+      <dt>Auto Match</dt>
+      <dd class="bx-metric-val">{{ page.results.auto_match_count }}</dd>
+    </div>
+    <div>
+      <dt>Needs Review</dt>
+      <dd class="bx-metric-val">{{ page.results.needs_review_count }}</dd>
+    </div>
+    <div>
+      <dt>No Match</dt>
+      <dd class="bx-metric-val">{{ page.results.no_match_count }}</dd>
+    </div>
+    <div>
+      <dt>Ready to Import</dt>
+      <dd class="bx-metric-val">{{ page.results.ready_to_import_count }}</dd>
+    </div>
   </dl>
 
-  <form
-    class="telemetry-range"
-    method="get"
-    action="{{ page.results.filter_action }}"
-    hx-get="{{ page.results.filter_action }}"
-    hx-target="#bitrix-preview-results"
-    hx-swap="outerHTML"
-    hx-push-url="true"
-    hx-trigger="submit, change"
-  >
-    <label for="bitrix-status-filter">Status</label>
-    <select id="bitrix-status-filter" name="status">
-      {% for option in page.results.status_options %}
-      <option value="{{ option }}" {% if option == page.results.status %}selected{% endif %}>{{ option }}</option>
-      {% endfor %}
-    </select>
-    <label>
+  <form class="bx-results-filter" method="get" action="{{ page.results.filter_action }}"
+    hx-get="{{ page.results.filter_action }}" hx-target="#bitrix-preview-results" hx-swap="outerHTML" hx-push-url="true"
+    hx-trigger="submit, change">
+    <div class="bx-field">
+      <label for="bitrix-status-filter" class="bx-label">Status</label>
+      <select id="bitrix-status-filter" name="status" class="bx-select">
+        {% for option in page.results.status_options %}
+        <option value="{{ option }}" {% if option==page.results.status %}selected{% endif %}>{{ option }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <label class="bx-check">
       <input type="checkbox" name="changed_only" value="1" {% if page.results.changed_only %}checked{% endif %}>
       Changed only
     </label>
-    <button type="submit">Apply filter</button>
+    <button type="submit" class="bx-btn-outline">Apply filter</button>
+    <span class="bx-result-count">{{ page.results.visible_count }} shown</span>
   </form>
 
-  <div class="bitrix-table-wrap">
-    <table class="bitrix-preview-table">
+  <div class="bx-table-wrap">
+    <table class="bx-table">
       <thead>
         <tr>
           <th>Status</th>
@@ -66,7 +69,8 @@
       <tbody>
         {% for row in page.results.rows %}
         <tr>
-          <td data-label="Status">{{ row.status }}</td>
+          <td data-label="Status"><span class="bx-status-pill bx-status-{{ row.status|lower|replace(' ', '-') }}">{{
+              row.status }}</span></td>
           <td data-label="Reason">{{ row.reason }}</td>
           <td data-label="Local Policy #">{{ row.local_policy_number }}</td>
           <td data-label="Bitrix Policy #">{{ row.bitrix_policy_number }}</td>
@@ -78,48 +82,34 @@
           <td data-label="Deal ID">{{ row.deal_id }}</td>
         </tr>
         {% else %}
-        <tr><td colspan="10">No rows match the current filter.</td></tr>
+        <tr>
+          <td colspan="10" class="bx-table-empty">No rows match the current filter.</td>
+        </tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
 
-  <p class="editor-actions">
-    <a href="{{ page.results.export_href }}">Download current view (CSV)</a>
-  </p>
+  <div class="bx-import-bar">
+    <a href="{{ page.results.export_href }}" class="bx-btn-outline">Download CSV</a>
 
-  <form
-    class="identity-editor"
-    method="post"
-    action="{{ page.results.apply_action }}"
-    hx-post="{{ page.results.apply_action }}"
-    hx-target="#bitrix-preview-workspace"
-    hx-swap="outerHTML"
-    hx-disabled-elt="find button[type='submit']"
-  >
-    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-    <input type="hidden" name="preview_token" value="{{ page.results.preview_token }}">
-    <input type="hidden" name="status" value="{{ page.results.status }}">
-    <input type="hidden" name="changed_only" value="{% if page.results.changed_only %}1{% else %}0{% endif %}">
-    <p class="page-kicker">Import premiums</p>
-    <p>
-      Updates premium fields for exact policy-number auto-matches. Extraction- and manual-sourced
-      premiums are not overwritten. Rows marked needs_review or no_match are skipped.
-    </p>
-    <label class="editor-boundary">
-      <input
-        type="checkbox"
-        name="confirm"
-        value="1"
-        {% if page.results.ready_to_import_count == 0 %}disabled{% endif %}
-      >
-      Confirm import of {{ page.results.ready_to_import_count }} changed auto-matched premiums
-    </label>
-    <div class="editor-actions">
-      <button type="submit" {% if page.results.ready_to_import_count == 0 %}disabled aria-disabled="true"{% endif %}>
+    <form class="bx-import-form" method="post" action="{{ page.results.apply_action }}"
+      hx-post="{{ page.results.apply_action }}" hx-target="#bitrix-preview-workspace" hx-swap="outerHTML"
+      hx-disabled-elt="find button[type='submit']">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="preview_token" value="{{ page.results.preview_token }}">
+      <input type="hidden" name="status" value="{{ page.results.status }}">
+      <input type="hidden" name="changed_only" value="{% if page.results.changed_only %}1{% else %}0{% endif %}">
+      <label class="bx-check">
+        <input type="checkbox" name="confirm" value="1" {% if page.results.ready_to_import_count==0 %}disabled{% endif
+          %}>
+        Confirm import of {{ page.results.ready_to_import_count }} auto-matched premiums
+      </label>
+      <button type="submit" class="bx-btn-primary" {% if page.results.ready_to_import_count==0 %}disabled
+        aria-disabled="true" {% endif %}>
         Import Changed Auto Matches
       </button>
-    </div>
-  </form>
+    </form>
+  </div>
   {% endif %}
 </section>

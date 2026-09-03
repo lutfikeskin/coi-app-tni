@@ -454,7 +454,8 @@ def test_create_coi_generate_preview_and_download(monkeypatch, tmp_path):
             f"/coi/create?policy_id={policy_id}&holder=Acme%20Logistics&mode=single"
         )
         assert workspace.status_code == 200
-        assert "Generate PDF" in workspace.text
+        assert "Generate PDF" not in workspace.text
+        assert "Draft email" in workspace.text
         idem = re.search(r'name="idempotency_key" value="([^"]+)"', workspace.text)
         assert idem is not None
 
@@ -555,6 +556,35 @@ def test_create_coi_generate_preview_and_download(monkeypatch, tmp_path):
         assert replay.status_code == 303
         assert _job_url_from_create_redirect(replay.headers["location"]) == job_url
 
+
+def test_document_create_pages_preview_the_recent_policy_on_first_load(monkeypatch, tmp_path):
+    db_path = tmp_path / "recent-document-preview.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+
+        for path, artifact_prefix in (
+            ("/no-loss/create", "/no-loss/create/artifact/"),
+            ("/cancellation/create", "/cancellation/create/artifact/"),
+        ):
+            page = client.get(path)
+            assert page.status_code == 200
+            assert f'name="policy_id" value="{policy_id}"' in page.text
+            assert "Download PDF" in page.text
+            preview_match = re.search(r'src="([^"]+/artifact/[^"]+)"', page.text)
+            assert preview_match is not None
+            assert preview_match.group(1).startswith(artifact_prefix)
+            preview = client.get(preview_match.group(1))
+            assert preview.status_code == 200
+            assert preview.content.startswith(b"%PDF")
+            assert preview.headers["content-type"].startswith("application/pdf")
 
 def test_create_coi_generate_with_coverage_overrides(monkeypatch, tmp_path):
     db_path = tmp_path / "coi-coverage-gen.db"
@@ -1466,6 +1496,17 @@ def test_create_coi_live_preview_returns_pdf_fragment(monkeypatch, tmp_path):
         assert artifact.content.startswith(b"%PDF")
         assert "inline" in artifact.headers.get("content-disposition", "")
         assert "private, no-store" in artifact.headers.get("cache-control", "")
+
+        download_match = re.search(
+            r'href="(/coi/create/preview/[^"]+/artifact/download)"', preview.text
+        )
+        assert download_match is not None
+        download = client.get(download_match.group(1))
+        assert download.status_code == 200
+        assert download.content.startswith(b"%PDF")
+        assert download.headers["content-type"].startswith("application/pdf")
+        assert "attachment" in download.headers.get("content-disposition", "")
+        assert ".pdf" in download.headers.get("content-disposition", "").lower()
 
         # Regenerating the preview replaces the same draft slot rather than
         # accumulating a new artifact per keystroke.

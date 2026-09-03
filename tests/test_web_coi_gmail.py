@@ -228,6 +228,52 @@ def test_gmail_draft_created_from_succeeded_job(monkeypatch, tmp_path):
         assert len(operations) == 1
         assert operations[0].status == "succeeded"
         assert operations[0].provider_url
+
+
+def test_create_page_draft_button_generates_pdf_and_drafts_email(monkeypatch, tmp_path):
+    engine, user_id, session, policy_id = _setup(
+        monkeypatch, tmp_path, "coi-gmail-direct-draft.db"
+    )
+    _connect_gmail(engine, user_id)
+    _patch_gmail_transport(monkeypatch)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        workspace = client.get(
+            f"/coi/create?policy_id={policy_id}&holder=Acme%20Logistics&mode=single"
+        )
+        idem = re.search(r'name="idempotency_key" value="([^"]+)"', workspace.text)
+        assert idem is not None
+        assert "Generate PDF" not in workspace.text
+        assert 'name="delivery_action" value="draft"' in workspace.text
+
+        response = client.post(
+            "/coi/create/generate",
+            data={
+                "_csrf": session.csrf_token,
+                "policy_id": str(policy_id),
+                "holder": "Acme Logistics",
+                "holder_email": "holder@example.com",
+                "mode": "single",
+                "coi_type": "Certificate Holder",
+                "idempotency_key": idem.group(1),
+                "delivery_action": "draft",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+
+        assert response.status_code == 303
+        assert "draft=1" in response.headers["location"]
+        result = client.get(response.headers["location"])
+        assert result.status_code == 200
+        assert "Gmail draft created" in result.text
+        assert "Download PDF" in result.text
+
+    with UnitOfWork(engine) as uow:
+        operations = uow.session.query(COIEmailOperation).filter_by(policy_id=policy_id).all()
+        assert len(operations) == 1
+        assert operations[0].status == "succeeded"
         interests = (
             uow.session.query(AdditionalInterest)
             .filter_by(policy_id=policy_id)

@@ -1,60 +1,87 @@
-<section id="bitrix-sync-status" class="record-section" aria-labelledby="bitrix-sync-heading" aria-live="polite">
-  <div class="section-heading">
-    <div>
-      <p class="page-kicker">Auto-sync</p>
-      <h2 id="bitrix-sync-heading">Sync status</h2>
+<section id="bitrix-sync-status" class="bx-sync-card" aria-labelledby="bitrix-sync-heading" aria-live="polite">
+  <details class="bx-sync-disclosure" open>
+    <summary class="bx-sync-summary">
+      <svg class="bx-chevron" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="m9 5 7 7-7 7" />
+      </svg>
+      <span>Auto-sync status</span>
+    </summary>
+
+    <div class="bx-sync-body">
+      <p class="bx-sync-config">
+        Auto-sync: <strong>{% if bitrix.auto_sync_enabled %}Enabled{% else %}Disabled{% endif %}</strong>
+        &middot; Interval: <strong>{{ bitrix.interval_hours }}h</strong>
+        &middot; Webhook: <strong>{% if bitrix.webhook_configured %}secrets{% else %}Not configured{% endif %}</strong>
+      </p>
+
+      {% if bitrix.notice %}
+      <p class="form-notice notice-{{ bitrix.notice_tone }}" role="alert">{{ bitrix.notice }}</p>
+      {% endif %}
+
+      <dl class="bx-metrics">
+        <div>
+          <dt>Last status</dt>
+          <dd class="bx-metric-val {% if bitrix.status == 'failure' %}bx-metric-signal{% endif %}">{{ bitrix.status }}
+          </dd>
+        </div>
+        <div>
+          <dt>Fetched</dt>
+          <dd class="bx-metric-val">{{ bitrix.fetched }}</dd>
+        </div>
+        <div>
+          <dt>Updated</dt>
+          <dd class="bx-metric-val">{{ bitrix.updated }}</dd>
+        </div>
+        <div>
+          <dt>Protected skips</dt>
+          <dd class="bx-metric-val">{{ bitrix.skipped_protected }}</dd>
+        </div>
+        <div>
+          <dt>CRM mismatches</dt>
+          <dd class="bx-metric-val">{{ bitrix.protected_mismatch }}</dd>
+        </div>
+        <div>
+          <dt>Failed</dt>
+          <dd
+            class="bx-metric-val {% if bitrix.failed and bitrix.failed != '0' and bitrix.failed != 0 %}bx-metric-signal{% endif %}">
+            {{ bitrix.failed }}</dd>
+        </div>
+      </dl>
+
+      <p class="bx-sync-ts">
+        Last started: {{ bitrix.started_at }} &middot; Last finished: {{ bitrix.finished_at }}
+      </p>
+
+      <p class="bx-sync-note">
+        When auto-sync runs, it fetches sold/AOR deals with premiums, matches exact policy numbers,
+        and <strong>writes</strong> auto-matched premiums (same rules as Import Changed Auto Matches).
+        Extraction- and manual-sourced display premiums are never overwritten.
+      </p>
+
+      {% if not bitrix.auto_sync_enabled %}
+      <p class="bx-sync-note">Set <code>BITRIX_AUTO_SYNC=1</code> in secrets/env to enable scheduled sync while the app
+        runs.</p>
+      {% endif %}
+
+      {% if not bitrix.webhook_configured %}
+      <p class="bx-sync-note">Add <code>BITRIX_WEBHOOK_URL</code> to secrets/env before Sync now can run.</p>
+      {% endif %}
+
+      <form class="bx-sync-form" method="post" action="{{ bitrix.sync_action }}" hx-post="{{ bitrix.sync_action }}"
+        hx-target="#bitrix-sync-status" hx-swap="outerHTML" hx-disabled-elt="find button[type='submit']"
+        hx-indicator="#bx-sync-indicator">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <button type="submit" class="bx-btn-outline" {% if bitrix.sync_running %}disabled aria-disabled="true" {% endif
+          %}>
+          {% if bitrix.sync_running %}Sync running…{% else %}Sync now{% endif %}
+        </button>
+        <span id="bx-sync-indicator" class="bx-loading htmx-indicator" role="status">
+          <svg class="bx-spinner" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="10" />
+          </svg>
+          Syncing with Bitrix…
+        </span>
+      </form>
     </div>
-  </div>
-
-  <p>
-    Auto-sync: <strong>{% if bitrix.auto_sync_enabled %}Enabled{% else %}Disabled{% endif %}</strong>
-    · Interval: <strong>{{ bitrix.interval_hours }}h</strong>
-    · Webhook: <strong>{% if bitrix.webhook_configured %}Configured{% else %}Not configured{% endif %}</strong>
-  </p>
-
-  {% if bitrix.notice %}
-  <p class="form-notice notice-{{ bitrix.notice_tone }}" role="alert">{{ bitrix.notice }}</p>
-  {% endif %}
-
-  <dl class="bitrix-metrics">
-    <div><dt>Last status</dt><dd>{{ bitrix.status }}</dd></div>
-    <div><dt>Fetched</dt><dd>{{ bitrix.fetched }}</dd></div>
-    <div><dt>Updated</dt><dd>{{ bitrix.updated }}</dd></div>
-    <div><dt>Protected skips</dt><dd>{{ bitrix.skipped_protected }}</dd></div>
-    <div><dt>CRM mismatches</dt><dd>{{ bitrix.protected_mismatch }}</dd></div>
-    <div><dt>Failed</dt><dd>{{ bitrix.failed }}</dd></div>
-  </dl>
-
-  <p class="section-empty">
-    Last started: {{ bitrix.started_at }} · Last finished: {{ bitrix.finished_at }}
-  </p>
-  <p>
-    When sync runs, it fetches sold/AOR deals with premiums, matches exact policy numbers,
-    and writes auto-matched premiums. Extraction- and manual-sourced display premiums are never overwritten.
-  </p>
-
-  {% if not bitrix.auto_sync_enabled %}
-  <p class="section-empty">Set <code>BITRIX_AUTO_SYNC=1</code> in secrets/env to enable scheduled sync while the app runs.</p>
-  {% endif %}
-
-  {% if not bitrix.webhook_configured %}
-  <p class="section-empty">Add <code>BITRIX_WEBHOOK_URL</code> to secrets/env before Sync now can run.</p>
-  {% endif %}
-
-  <form
-    class="identity-editor"
-    method="post"
-    action="{{ bitrix.sync_action }}"
-    hx-post="{{ bitrix.sync_action }}"
-    hx-target="#bitrix-sync-status"
-    hx-swap="outerHTML"
-    hx-disabled-elt="find button[type='submit']"
-  >
-    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-    <div class="editor-actions">
-      <button type="submit" {% if bitrix.sync_running %}disabled aria-disabled="true"{% endif %}>
-        {% if bitrix.sync_running %}Sync running…{% else %}Sync now{% endif %}
-      </button>
-    </div>
-  </form>
+  </details>
 </section>

@@ -232,6 +232,7 @@ class CoiPreviewPanelView:
 
     ok: bool
     preview_href: str = ""
+    download_href: str = ""
     filename: str = ""
     errors: tuple[str, ...] = ()
     warnings: tuple[str, ...] = ()
@@ -880,6 +881,7 @@ def present_coi_preview(
     return CoiPreviewPanelView(
         ok=not errors,
         preview_href=f"/coi/create/preview/{preview.job_uuid}/artifact",
+        download_href=f"/coi/create/preview/{preview.job_uuid}/artifact/download",
         filename=preview.filename,
         errors=errors,
         warnings=warnings,

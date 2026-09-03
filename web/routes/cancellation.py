@@ -113,12 +113,13 @@ def cancellation_page(
             )
             if recent.items:
                 first = recent.items[0]
-                policy_orm = portfolio.get_policy_by_id(int(first.id))
+                parsed_id = int(first.id)
+                policy_orm = portfolio.get_policy_by_id(parsed_id)
                 if policy_orm is not None:
                     policy_ctx = request.app.state.runtime.coi_query(
                         uow.session,
                         actor=context.actor,
-                    ).policy_context(int(first.id))
+                    ).policy_context(parsed_id)
                     default_policy_type = default_account_type_label(getattr(policy_orm, "account_type", None))
                     base_payload = request.app.state.runtime.coi_workflow(
                         uow.session,
