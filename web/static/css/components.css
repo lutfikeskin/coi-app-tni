@@ -101,7 +101,7 @@
   .completion-actions .primary-button,
   .coi-holder-popover-actions .primary-button,
   .coi-generate-actions .primary-button,
-  .coi-policy-search-row button,
+  .coi-policy-search-row > button,
   .coi-mode-toggle .primary-button
 ) {
   display: inline-flex;
@@ -139,7 +139,7 @@
 .completion-actions .primary-button,
 .coi-holder-popover-actions .primary-button,
 .coi-generate-actions .primary-button,
-.coi-policy-search-row button,
+.coi-policy-search-row > button,
 .coi-mode-toggle .primary-button {
   color: #fff;
   font-size: .78rem;
@@ -163,7 +163,7 @@
 .completion-actions .primary-button:hover,
 .coi-holder-popover-actions .primary-button:hover,
 .coi-generate-actions .primary-button:hover,
-.coi-policy-search-row button:hover,
+.coi-policy-search-row > button:hover,
 .coi-mode-toggle .primary-button:hover,
 :where(
   .policy-filters button,

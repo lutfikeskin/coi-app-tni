@@ -1248,7 +1248,7 @@ progress::-moz-progress-bar { background: var(--navy-2); border-radius: 0 4px 4p
 .coi-policy-search-row .coi-combobox { min-width: 0; }
 .coi-policy-search-row .coi-clear-policy { margin: 0; white-space: nowrap; }
 .coi-policy-search-row input { min-width: 0; min-height: 44px; border: 1px solid #8798a7; padding: 9px 12px; color: var(--navy); background: #fff; }
-.coi-policy-search-row button {
+.coi-policy-search-row > button {
   min-height: 32px;
   height: 32px;
   border: 1px solid var(--brand);
@@ -1433,7 +1433,7 @@ button.primary-button, button.secondary-button { font: inherit; }
 
 
 .nav-group { display: flex; flex-direction: column; border-radius: var(--radius-md); user-select: none; }
-.nav-group summary { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: var(--radius-md); color: var(--ink-secondary); font-size: 13px; font-weight: 500; letter-spacing: -.005em; cursor: pointer; list-style: none; }
+.nav-group summary { position: relative; display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: var(--radius-md); color: var(--ink-secondary); font-size: 13px; font-weight: 500; letter-spacing: -.005em; cursor: pointer; list-style: none; }
 .nav-group summary::-webkit-details-marker { display: none; }
 .nav-group summary:hover,
 .nav-group summary:focus-visible { background: var(--surface-hover); color: var(--ink-strong); }
@@ -1446,5 +1446,7 @@ button.primary-button, button.secondary-button { font: inherit; }
 .nav-group-children a:hover { background: var(--surface-hover); color: var(--ink-strong); }
 .nav-group-children a[aria-current="page"] { background: var(--surface-selected); color: var(--ink-strong); font-weight: 600; }
 .nav-group-children a .nav-icon-svg { width: 16px; height: 16px; }
+.nav-group.is-active > summary { background: var(--surface-selected); color: var(--ink-strong); font-weight: 600; }
+.nav-group.is-active > summary::before { content: ""; position: absolute; left: -10px; top: 5px; bottom: 5px; width: 3px; border-radius: 0 3px 3px 0; background: var(--brand); }
 html.nav-collapsed .nav-group-children { display: none !important; }
 html.nav-collapsed .nav-group summary .nav-group-chevron { display: none; }

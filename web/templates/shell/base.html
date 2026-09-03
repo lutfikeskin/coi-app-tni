@@ -67,7 +67,7 @@
         {% for item in nav_items if item.group == 'primary' %}
         {% if item.children %}
         {% set is_group_active = item.children | selectattr('href', 'equalto', active_path) | list %}
-        <details class="nav-group" {% if is_group_active %}open{% endif %}>
+        <details class="nav-group{% if is_group_active %} is-active{% endif %}" {% if is_group_active %}open{% endif %}>
           <summary aria-label="{{ item.label }}">
             <span class="nav-icon" aria-hidden="true">{{ ui.icon(item.icon) }}</span>
             <span class="nav-link-label">{{ item.label }}</span>
