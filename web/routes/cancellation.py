@@ -145,11 +145,19 @@ def cancellation_page(
         notice=notice,
         default_cancellation_date=date.today().isoformat(),
     )
-    shell = build_shell_context(request, context)
-    shell.update({
-        "page_title": "Create Cancellation",
-        "cancellation": cancellation,
-        "preview": CancellationPreviewPanel(
+    preview: CancellationPreviewPanel
+    if parsed_id is not None and policy_ctx is not None:
+        preview = _build_cancellation_preview(
+            request,
+            context,
+            parsed_id,
+            {
+                "policy_type": default_policy_type,
+                "cancellation_date": date.today(),
+            },
+        )
+    else:
+        preview = CancellationPreviewPanel(
             ok=False,
             preview_href="",
             download_href="",
@@ -157,7 +165,12 @@ def cancellation_page(
             errors=(),
             warnings=(),
             has_last_good=False,
-        ),
+        )
+    shell = build_shell_context(request, context)
+    shell.update({
+        "page_title": "Create Cancellation",
+        "cancellation": cancellation,
+        "preview": preview,
     })
     return templates.TemplateResponse(
         request=request,
@@ -213,6 +226,102 @@ def cancellation_select_policy(
     )
 
 
+def _build_cancellation_preview(
+    request: Request,
+    context: RequestContext,
+    policy_id: int,
+    overlay: dict[str, str | date],
+) -> CancellationPreviewPanel:
+    """Generate a cancellation request preview and return a panel."""
+    with request.app.state.runtime.unit_of_work() as uow:
+        policy = request.app.state.runtime.portfolio(uow.session, actor=context.actor).get_policy_by_id(policy_id)
+        if policy is None:
+            return CancellationPreviewPanel(
+                ok=False,
+                preview_href="",
+                download_href="",
+                filename="",
+                errors=("That policy was not found.",),
+                warnings=(),
+                has_last_good=False,
+            )
+
+        base_payload = request.app.state.runtime.coi_workflow(
+            uow.session,
+            actor=context.actor,
+        ).build_generation_payload(policy)
+        payload = dict(base_payload)
+        payload.update(overlay)
+
+        validation_errors: list[str] = []
+        if not str(payload.get("insured_name") or "").strip():
+            validation_errors.append("Insured name is required.")
+        if not str(payload.get("policy_number") or "").strip():
+            validation_errors.append("Policy number is required.")
+        if validation_errors:
+            return CancellationPreviewPanel(
+                ok=False,
+                preview_href="",
+                download_href="",
+                filename="",
+                errors=tuple(validation_errors),
+                warnings=(),
+                has_last_good=False,
+            )
+
+        try:
+            pdf = CancellationGenerator().generate(payload)
+            generation_error = None
+        except Exception as exc:
+            pdf = None
+            generation_error = str(exc)
+
+        if pdf is None or generation_error:
+            return CancellationPreviewPanel(
+                ok=False,
+                preview_href="",
+                download_href="",
+                filename="",
+                errors=(generation_error or "The cancellation request could not be generated.",),
+                warnings=(),
+                has_last_good=False,
+            )
+
+        preview_key = str(uuid4())
+        request.app.state.runtime.artifact_store().put(
+            preview_key,
+            pdf,
+            content_type="application/pdf",
+        )
+        correlation_id = new_correlation_id("cancellation")
+        delivery = request.app.state.runtime.coi_delivery(uow.session, actor=context.actor)
+        policy_id_for_url = int(policy.id)
+        delivery.record_coi_audit(
+            "cancellation.generated",
+            "success",
+            policy_id=policy_id_for_url,
+            correlation_id=correlation_id,
+            category="document",
+            metadata={
+                "source": "cancellation_pdf",
+                "byte_count": len(pdf),
+            },
+        )
+        uow.commit()
+
+    filename = safe_cancellation_pdf_filename(
+        str(payload.get("insured_name") or ""),
+        str(payload.get("policy_number") or ""),
+    )
+    return present_preview(
+        preview_key=preview_key,
+        filename=filename,
+        policy_id=policy_id_for_url,
+        insured_name=str(payload.get("insured_name") or ""),
+        correlation_id=correlation_id,
+    )
+
+
 @router.post("/cancellation/create/preview", response_class=HTMLResponse)
 def cancellation_preview(
     request: Request,
@@ -248,114 +357,18 @@ def cancellation_preview(
             status_code=200,
         )
 
-    with request.app.state.runtime.unit_of_work() as uow:
-        policy = request.app.state.runtime.portfolio(uow.session, actor=context.actor).get_policy_by_id(parsed_id)
-        if policy is None:
-            raise ResourceNotFoundError("That policy was not found.")
-
-        base_payload = request.app.state.runtime.coi_workflow(
-            uow.session,
-            actor=context.actor,
-        ).build_generation_payload(policy)
-
-        effective_cancellation_date = _parse_cancellation_date(cancellation_date)
-
-        payload = dict(base_payload)
-        payload.update({
-            "insured_name": insured_name,
-            "insured_address": insured_address,
-            "insured_city": insured_city,
-            "insured_state_code": insured_state_code,
-            "insured_zip": insured_zip,
-            "carrier_name": carrier_name,
-            "naic_number": naic_number,
-            "policy_type": policy_type,
-            "cancellation_date": effective_cancellation_date,
-        })
-
-        validation_errors: list[str] = []
-        if not str(insured_name).strip():
-            validation_errors.append("Insured name is required.")
-        if not str(payload.get("policy_number") or "").strip():
-            validation_errors.append("Policy number is required.")
-
-        if validation_errors:
-            preview = CancellationPreviewPanel(
-                ok=False,
-                preview_href="",
-                download_href="",
-                filename="",
-                errors=tuple(validation_errors),
-                warnings=(),
-                has_last_good=False,
-            )
-            return templates.TemplateResponse(
-                request=request,
-                name="fragments/create_cancellation_preview.html",
-                context={
-                    "preview": preview,
-                    "pdfjs_available": pdfjs_available(),
-                },
-            )
-
-        try:
-            pdf = CancellationGenerator().generate(payload)
-            generation_error = None
-        except Exception as exc:
-            pdf = None
-            generation_error = str(exc)
-
-        if pdf is None or generation_error:
-            preview = CancellationPreviewPanel(
-                ok=False,
-                preview_href="",
-                download_href="",
-                filename="",
-                errors=(generation_error or "The cancellation request could not be generated.",),
-                warnings=(),
-                has_last_good=False,
-            )
-            return templates.TemplateResponse(
-                request=request,
-                name="fragments/create_cancellation_preview.html",
-                context={
-                    "preview": preview,
-                    "pdfjs_available": pdfjs_available(),
-                },
-            )
-
-        preview_key = str(uuid4())
-        request.app.state.runtime.artifact_store().put(
-            preview_key,
-            pdf,
-            content_type="application/pdf",
-        )
-        correlation_id = new_correlation_id("cancellation")
-        delivery = request.app.state.runtime.coi_delivery(uow.session, actor=context.actor)
-        delivery.record_coi_audit(
-            "cancellation.generated",
-            "success",
-            policy_id=policy.id,
-            correlation_id=correlation_id,
-            category="document",
-            metadata={
-                "source": "cancellation_pdf",
-                "byte_count": len(pdf),
-            },
-        )
-        uow.commit()
-
-    filename = safe_cancellation_pdf_filename(
-        str(payload.get("insured_name") or ""),
-        str(payload.get("policy_number") or ""),
-    )
-    preview = present_preview(
-        preview_key=preview_key,
-        filename=filename,
-        policy_id=policy.id,
-        insured_name=str(payload.get("insured_name") or ""),
-        correlation_id=correlation_id,
-    )
+    overlay: dict[str, str | date] = {
+        "insured_name": insured_name,
+        "insured_address": insured_address,
+        "insured_city": insured_city,
+        "insured_state_code": insured_state_code,
+        "insured_zip": insured_zip,
+        "carrier_name": carrier_name,
+        "naic_number": naic_number,
+        "policy_type": policy_type,
+        "cancellation_date": _parse_cancellation_date(cancellation_date),
+    }
+    preview = _build_cancellation_preview(request, context, parsed_id, overlay)
     return templates.TemplateResponse(
         request=request,
         name="fragments/create_cancellation_preview.html",

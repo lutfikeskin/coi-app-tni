@@ -156,3 +156,12 @@
   .coi-generate-actions { position: static; }
   .coi-radio-row { flex-direction: column; gap: 10px; }
 }
+
+/* Read-only / disabled form fields used for data pulled from the policy record. */
+.coi-compose-form input:disabled,
+.coi-compose-form input[readonly] {
+  color: var(--ink-muted);
+  background: var(--surface-sunken);
+  border-color: var(--border-soft);
+  cursor: default;
+}

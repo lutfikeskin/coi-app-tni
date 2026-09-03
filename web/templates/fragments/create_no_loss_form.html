@@ -1,11 +1,7 @@
 {% if no_loss.policy %}
 <form id="create-no-loss-form" method="post" action="{{ no_loss.preview_action }}" class="coi-compose-form"
-  hx-post="{{ no_loss.preview_action }}"
-  hx-trigger="load, change delay:600ms, input delay:600ms"
-  hx-target="#create-no-loss-preview-panel"
-  hx-swap="outerHTML"
-  hx-sync="this:replace"
->
+  hx-post="{{ no_loss.preview_action }}" hx-trigger="change delay:600ms, input delay:600ms"
+  hx-target="#create-no-loss-preview-panel" hx-swap="outerHTML" hx-sync="this:replace">
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <input type="hidden" name="policy_id" value="{{ no_loss.selected_policy_id }}">
 
@@ -21,10 +17,12 @@
           <input id="no-loss-insured-name" type="text" name="insured_name" value="{{ no_loss.policy.insured_name }}">
         </label>
         <label for="no-loss-insured-state">State
-          <input id="no-loss-insured-state" type="text" name="insured_state_code" value="{{ no_loss.policy.insured_state_code }}" maxlength="2">
+          <input id="no-loss-insured-state" type="text" name="insured_state_code"
+            value="{{ no_loss.policy.insured_state_code }}" maxlength="2">
         </label>
         <label for="no-loss-insured-address">Address
-          <input id="no-loss-insured-address" type="text" name="insured_address" value="{{ no_loss.policy.insured_address }}">
+          <input id="no-loss-insured-address" type="text" name="insured_address"
+            value="{{ no_loss.policy.insured_address }}">
         </label>
         <label for="no-loss-insured-zip">Zip
           <input id="no-loss-insured-zip" type="text" name="insured_zip" value="{{ no_loss.policy.insured_zip }}">
@@ -50,14 +48,14 @@
       <label for="no-loss-policy-number">Policy number
         <input id="no-loss-policy-number" type="text" value="{{ no_loss.policy.policy_number }}" disabled>
       </label>
-      <label for="no-loss-removal" class="coi-coverage-check coi-field-span">
+      <label for="no-loss-removal" class="coi-coverage-check">
         <input id="no-loss-removal" type="checkbox" name="removal" value="on"
-          hx-on:change="document.getElementById('no-loss-cancellation-date').disabled = !this.checked"
-        >
+          hx-on:change="document.getElementById('no-loss-cancellation-date').disabled = !this.checked">
         Removal of Coverage/Vehicle
       </label>
-      <label for="no-loss-cancellation-date">Cancellation date
-        <input id="no-loss-cancellation-date" type="date" name="cancellation_date" value="{{ no_loss.default_cancellation_date }}" disabled>
+      <label for="no-loss-cancellation-date" class="coi-field-span">Cancellation date
+        <input id="no-loss-cancellation-date" type="date" name="cancellation_date"
+          value="{{ no_loss.default_cancellation_date }}" disabled>
       </label>
     </div>
   </section>
