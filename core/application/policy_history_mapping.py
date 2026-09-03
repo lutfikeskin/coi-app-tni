@@ -8,12 +8,67 @@ from typing import Any
 from core.application.dto.policies import PolicyHistoryChange, PolicyHistoryEntry
 from core.application.errors import ConflictError
 from core.database import PolicyRevision, PolicyRevisionChange
+from core.history_model import PolicyHistory
 
 BITRIX_HISTORY_SOURCES = frozenset({"bitrix_premium_import"})
 BITRIX_HISTORY_EVENTS = frozenset({"bitrix_premium_import"})
 PREMIUM_ONLY_HISTORY_FIELDS = frozenset(
     {"premium", "premium_amount", "premium_currency", "premium_source"}
 )
+
+
+def legacy_entry_key(history_id: int) -> str:
+    return f"legacy:{int(history_id)}"
+
+
+def revision_entry_key(revision_id: int) -> str:
+    return f"revision:{int(revision_id)}"
+
+
+def is_synthetic_import_backfill(revision: PolicyRevision) -> bool:
+    """M5 cutover baselines: hide when legacy operational history is also shown."""
+    return (
+        str(revision.source_kind or "").casefold() == "import"
+        and str(revision.change_kind or "").casefold() == "backfill"
+    )
+
+
+def legacy_history_row_to_entry(row: PolicyHistory) -> PolicyHistoryEntry:
+    """Map one ORM ``PolicyHistory`` row onto the shared UI entry shape."""
+    changes: list[PolicyHistoryChange] = []
+    for item in row.changes if isinstance(row.changes, list) else []:
+        if not isinstance(item, dict):
+            continue
+        changes.append(
+            PolicyHistoryChange(
+                field=str(item.get("field") or "Unknown field"),
+                old_value=item.get("old_value"),
+                new_value=item.get("new_value"),
+            )
+        )
+    source = str(row.source) if row.source else None
+    event_type = str(row.event_type or "UPDATE")
+    change_fields = {change.field.casefold() for change in changes}
+    is_bitrix_premium_only = bool(change_fields) and change_fields.issubset(
+        PREMIUM_ONLY_HISTORY_FIELDS
+    ) and (
+        (source or "").casefold() in BITRIX_HISTORY_SOURCES
+        or event_type.casefold() in BITRIX_HISTORY_EVENTS
+    )
+    history_id = int(row.id)
+    return PolicyHistoryEntry(
+        id=history_id,
+        timestamp=row.timestamp,
+        source=source,
+        event_type=event_type,
+        policy_version=int(row.policy_version or 1),
+        changes=tuple(changes),
+        display_kind=(
+            "bitrix_premium_sync" if is_bitrix_premium_only else "material_change"
+        ),
+        entry_key=legacy_entry_key(history_id),
+    )
+
 
 _SCALAR_FIELD_MAP = {
     "identity": {
@@ -210,8 +265,9 @@ def revision_to_history_entry(
 
     source = str(revision.source_kind or revision.source_system or "")
     event_type = str(revision.change_kind or "UPDATE").upper()
+    revision_id = int(revision.id)
     return PolicyHistoryEntry(
-        id=int(revision.id),
+        id=revision_id,
         timestamp=revision.recorded_at,
         source=source,
         event_type=event_type,
@@ -220,4 +276,5 @@ def revision_to_history_entry(
         display_kind=(
             "bitrix_premium_sync" if is_bitrix_premium_only else "material_change"
         ),
+        entry_key=revision_entry_key(revision_id),
     )

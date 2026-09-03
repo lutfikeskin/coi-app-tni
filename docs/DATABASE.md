@@ -77,7 +77,7 @@ The Needs customer assignment queue is intentionally scoped to policies with `Po
 
 ## Provenance and audit boundaries
 
-**Audit events** (`audit_events`) are append-only, user-attributed records of critical actions—separate from operational telemetry and detailed policy diffs in `policy_history`. Metadata must never contain OAuth credentials, API keys, email bodies, complete policy payloads, policy numbers, VINs, driver license numbers, or raw edit values. Policy edits store changed field names only; detailed values remain in `policy_revisions` for revision-authoritative terms and in `policy_history` for zero-revision terms.
+**Audit events** (`audit_events`) are append-only, user-attributed records of critical actions—separate from operational telemetry and detailed policy diffs in `policy_history`. Metadata must never contain OAuth credentials, API keys, email bodies, complete policy payloads, policy numbers, VINs, driver license numbers, or raw edit values. Policy edits store changed field names only; detailed values remain in `policy_revisions` for revision-backed terms and in `policy_history` for operational/legacy timeline events.
 
 **Extraction runs** (`extraction_runs`) record each PDF attempt: SHA-256, contract identity, token/cost/latency, outcome, and nullable document/policy links—not raw PDF bytes or model response text.
 
@@ -128,6 +128,6 @@ Executable cutover, rollback, migration script order, and Alembic stamping proce
 
 ## Milestone 15: revision-backed history
 
-`PolicyRevision` is the sole canonical v1 history authority for terms that have one or more revisions. `PolicyHistory` and `PolicyTransaction` are retained for compatibility and remain the read fallback for terms with zero revisions. `PolicyQueryService.list_policy_history()` chooses the authoritative source per term: revision rows when present, legacy rows otherwise.
+`PolicyRevision` is the sole canonical v1 write-path history authority for terms that have one or more revisions. `PolicyHistory` and `PolicyTransaction` are retained for compatibility. `PolicyQueryService.list_policy_history()` merges legacy operational `PolicyHistory` events with non-baseline revisions when both exist (hiding synthetic M5 `import`/`backfill` rows), falls back to revision-only history when legacy rows are absent, and uses legacy rows alone for terms with zero revisions.
 
 Canonical content mutations (reviewed extraction create/update, direct and batch extraction, manual create and collection edits, Bitrix premium sync, and COI-generated additional interests) create exactly one `PolicyRevision` and one `PolicyRevisionChange` in the caller's transaction. The projection callback mutates the current `Policy` / child rows without adding legacy canonical history and without adding canonical-state `PolicyTransaction` rows. Legacy policies that already have a `PolicyTerm` but no `PolicyRevision` fail closed on canonical content updates until the explicit M5 backfill has populated baselines for all existing terms. Non-canonical operational events, metadata changes, deletion state, endorsement summaries, policy relationships, and replacement lifecycle flags continue to use existing tables.

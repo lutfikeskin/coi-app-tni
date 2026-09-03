@@ -1813,6 +1813,58 @@ def test_failed_job_can_be_discarded(monkeypatch, tmp_path):
             assert job.error_code == "discarded_by_user"
 
 
+def test_cancelled_job_can_be_discarded(monkeypatch, tmp_path):
+    db_path = tmp_path / "process-queue-discard-cancelled.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    session = _session(init_db(str(db_path)), role="user", email="operator@example.com")
+    pdf = _blank_pdf()
+    sha = hashlib.sha256(pdf).hexdigest()
+
+    with TestClient(create_app(_settings(extraction_jobs_inline_enabled=True), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        runtime = client.app.state.runtime
+        with UnitOfWork(runtime.engine) as uow:
+            user = uow.session.query(AppUser).filter_by(email="operator@example.com").one()
+            actor = AuditActor(user_id=int(user.id), email=user.email, role=user.role)
+            created = ExtractionJobService(
+                uow.session, runtime.artifact_store(), actor=actor
+            ).create_process_pdf_job(
+                content=pdf,
+                filename="cancel-discard.pdf",
+                content_type="application/pdf",
+                sha256=sha,
+                idempotency_key="queue-cancel-discard-1",
+            )
+            job = JobOperationsService(uow.session).get(str(created.snapshot.job_id))
+            job.status = "cancelled"
+            job.error_code = "cancelled"
+            job.error_detail = "Cancelled during execution."
+            job.cancellation_requested = True
+            uow.commit()
+            job_uuid = str(created.snapshot.job_id)
+
+        queue_page = client.get("/policies/process")
+        assert "cancel-discard.pdf" in queue_page.text
+        assert f'action="/policies/process/jobs/{job_uuid}/discard"' in queue_page.text
+        assert ">Discard<" in queue_page.text
+
+        discarded = client.post(
+            f"/policies/process/jobs/{job_uuid}/discard",
+            data={"_csrf": session.csrf_token},
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert discarded.status_code == 303
+
+        refreshed_queue = client.get("/policies/process")
+        assert "cancel-discard.pdf" not in refreshed_queue.text
+
+        with UnitOfWork(runtime.engine) as uow:
+            job = JobOperationsService(uow.session).get(job_uuid)
+            assert job.status == "cancelled"
+            assert job.error_code == "discarded_by_user"
+
+
 def test_failed_job_with_extraction_run_still_shows_failure(monkeypatch, tmp_path):
     db_path = tmp_path / "process-failed-linked-run.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
@@ -2067,12 +2119,12 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
         assert "Update existing policy" in review_text
         assert "Create as new policy" in review_text
         assert "disabled" in review_text
-        assert "Customer assignment" in review_text
-        assert "No customer match — needs assignment" in review_text
-        assert "Create new customer and save" in review_text
-        assert review_text.count("Save without customer") == 1
-        assert 'name="new_customer_first_name"' in review_text
-        assert 'name="new_customer_last_name"' in review_text
+        assert "Open matched policy" in review_text
+        assert f"?back={job_path}/review" in review_text
+        assert "Customer assignment" not in review_text
+        assert "Create new customer and save" not in review_text
+        assert 'name="new_customer_first_name"' not in review_text
+        assert 'name="new_customer_last_name"' not in review_text
 
         blocked = client.post(
             f"{job_path}/save",

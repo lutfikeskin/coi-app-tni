@@ -70,23 +70,31 @@
         {% if review.run_href %}<a class="review-technical-link" href="{{ review.run_href }}">Technical details</a>{% endif %}
       </div>
 
-      {% if review.has_existing_policy or review.customer_match or review.related_policies %}
-      <section class="review-match-summary" aria-labelledby="review-match-heading">
-        <div class="review-match-heading">
-          <div>
-            <h3 id="review-match-heading">{% if review.is_noop_match %}Policy already up to date{% elif review.has_existing_policy %}Existing policy found{% else %}Customer matching{% endif %}</h3>
+      {% if review.has_existing_policy or review.related_policies %}
+      <section class="review-match-summary{% if review.has_existing_policy %} review-match-summary-duplicate{% elif review.is_noop_match %} review-match-summary-noop{% endif %}" aria-labelledby="review-match-heading">
+        <div class="review-match-banner">
+          <div class="review-match-banner-copy">
+            <h3 id="review-match-heading">{% if review.is_noop_match %}Policy already up to date{% elif review.has_existing_policy %}Existing policy found{% else %}Related policies{% endif %}</h3>
             <p>{{ review.duplicate_message }}</p>
-          </div>
-          <div class="review-match-actions">
-            {% if review.diff_rows %}
-            <button type="button" class="secondary-button review-diff-trigger" popovertarget="review-diff-popover">View differences <span class="review-diff-count">{{ review.duplicate_change_count }} changed field(s)</span></button>
-            {% endif %}
-            {% if review.duplicate_policy_href %}<a href="{{ review.duplicate_policy_href }}">Open policy</a>{% endif %}
           </div>
         </div>
 
         {% if review.is_noop_match %}
-        <p class="form-notice notice-success" role="status">Saving acknowledges the exact match without writing policy history.</p>
+        <p class="review-match-note review-match-note-success" role="status">Saving acknowledges the exact match without writing policy history.</p>
+        {% endif %}
+
+        {% if review.diff_rows or review.duplicate_policy_href %}
+        <div class="review-match-toolbar">
+          {% if review.diff_rows %}
+          <button type="button" class="review-match-action review-match-action-diff secondary-button" popovertarget="review-diff-popover">
+            View differences
+            <span class="review-diff-count">{{ review.duplicate_change_count }} changed</span>
+          </button>
+          {% endif %}
+          {% if review.duplicate_policy_href %}
+          <a class="review-match-action review-match-action-link" href="{{ review.duplicate_policy_href }}">Open matched policy</a>
+          {% endif %}
+        </div>
         {% endif %}
 
         {% if review.diff_rows %}
@@ -96,80 +104,49 @@
             <button type="button" class="review-diff-popover-close" popovertarget="review-diff-popover" popovertargetaction="hide" aria-label="Close differences">×</button>
           </div>
           <div class="review-diff-popover-body">
-            <div class="table-wrap">
-              <table class="data-table review-diff-table">
-                <thead><tr><th scope="col">Field</th><th scope="col">Database</th><th scope="col">Review value</th></tr></thead>
-                <tbody>
-                {% for row in review.diff_rows %}{% if row.change_kind != 'unchanged' %}
-                  <tr class="diff-{{ row.change_kind }}"><td>{{ row.label }}</td><td>{{ row.database_value }}</td><td>{{ row.edited_value }}</td></tr>
-                {% endif %}{% endfor %}
-                </tbody>
-              </table>
+            <div class="review-diff-list">
+              {% for row in review.diff_rows %}{% if row.change_kind != 'unchanged' %}
+              <article class="review-diff-item review-diff-item-{{ row.change_kind }}">
+                <h4>{{ row.label }}</h4>
+                <div class="review-diff-pair">
+                  <div class="review-diff-side">
+                    <span class="review-diff-kicker">Database</span>
+                    <p class="review-diff-value{% if row.database_value == '—' or row.database_value == 'None' %} is-empty{% endif %}">{{ row.database_value }}</p>
+                  </div>
+                  <div class="review-diff-side">
+                    <span class="review-diff-kicker">Review</span>
+                    <p class="review-diff-value{% if row.edited_value == '—' or row.edited_value == 'None' %} is-empty{% endif %}">{{ row.edited_value }}</p>
+                  </div>
+                </div>
+              </article>
+              {% endif %}{% endfor %}
             </div>
           </div>
         </div>
         {% endif %}
 
-        {% if review.customer_match %}
-        <details class="review-customer-match">
-          <summary>Customer assignment <span>{{ review.customer_match.status_label }}</span></summary>
-          {% if review.customer_match.reason %}<p>{{ review.customer_match.reason }}</p>{% endif %}
-          {% if review.can_save and review.customer_match.needs_confirm and review.customer_match.customer_id %}
-          <div class="button-row">
-            <button type="submit" class="primary-button" form="process-policies-review-form" name="customer_match_action" value="confirm"
-              formaction="{{ review.draft_action }}"
-              onclick="this.form.confirm_customer_id.value='{{ review.customer_match.customer_id }}'; this.form.expected_draft_version && (this.form.expected_draft_version.value='{{ review.draft_version }}');">Add to existing customer</button>
-          </div>
-          {% endif %}
-          {% if review.can_save %}
-          <div class="review-field-list review-customer-fields" aria-label="New servicing contact">
-            <div class="review-field">
-              <div class="review-field-head">
-                <label class="review-field-label" for="new-customer-first-name">First name</label>
-              </div>
-              <input
-                id="new-customer-first-name"
-                class="review-field-input"
-                form="process-policies-review-form"
-                type="text"
-                name="new_customer_first_name"
-                autocomplete="given-name"
-                placeholder="Not extracted"
-              >
-            </div>
-            <div class="review-field">
-              <div class="review-field-head">
-                <label class="review-field-label" for="new-customer-last-name">Last name</label>
-              </div>
-              <input
-                id="new-customer-last-name"
-                class="review-field-input"
-                form="process-policies-review-form"
-                type="text"
-                name="new_customer_last_name"
-                autocomplete="family-name"
-                placeholder="Not extracted"
-              >
-            </div>
-          </div>
-          <div class="button-row">
-            <button type="submit" class="secondary-button" form="process-policies-review-form" name="customer_match_action" value="create" formaction="{{ review.save_action }}">Create new customer and save</button>
-            <button type="submit" class="quiet-button" form="process-policies-review-form" name="customer_match_action" value="deny" formaction="{{ review.save_action }}">Save without customer</button>
-          </div>
-          <input form="process-policies-review-form" type="hidden" name="confirm_customer_id"
-            value="{% if review.customer_match.confirmed_customer_id %}{{ review.customer_match.confirmed_customer_id }}{% endif %}">
-          {% endif %}
-        </details>
-        {% endif %}
-
         {% if review.can_save and review.has_existing_policy %}
-        <div class="review-duplicate-actions">
-          <p class="review-collection-row-title">Save as</p>
-          <div class="review-choice-row">
-            <label><input form="process-policies-review-form" type="radio" name="duplicate_action" value="update_existing" {% if review.selected_duplicate_action != 'create_new' %}checked{% endif %}> Update existing policy</label>
-            <label {% if not review.create_new_allowed %}class="is-disabled"{% endif %}><input form="process-policies-review-form" type="radio" name="duplicate_action" value="create_new" {% if review.selected_duplicate_action == 'create_new' %}checked{% endif %} {% if not review.create_new_allowed %}disabled{% endif %}> Create as new policy</label>
+        <div class="review-match-decision">
+          <p class="review-match-decision-label">Save as</p>
+          <div class="review-save-options">
+            <label class="review-save-option">
+              <input form="process-policies-review-form" type="radio" name="duplicate_action" value="update_existing" {% if review.selected_duplicate_action != 'create_new' %}checked{% endif %}>
+              <span class="review-save-option-copy">
+                <strong>Update existing policy</strong>
+                <small>Apply extracted changes to the matched record</small>
+              </span>
+            </label>
+            <label class="review-save-option{% if not review.create_new_allowed %} is-disabled{% endif %}">
+              <input form="process-policies-review-form" type="radio" name="duplicate_action" value="create_new" {% if review.selected_duplicate_action == 'create_new' %}checked{% endif %} {% if not review.create_new_allowed %}disabled{% endif %}>
+              <span class="review-save-option-copy">
+                <strong>Create as new policy</strong>
+                <small>Keep the existing record and save this as a separate policy</small>
+              </span>
+            </label>
           </div>
-          {% if not review.create_new_allowed %}<small>Edit the incoming policy number first to create a separate policy.</small>{% endif %}
+          {% if not review.create_new_allowed %}
+          <p class="review-match-note">Edit the incoming policy number first to create a separate policy.</p>
+          {% endif %}
         </div>
         {% elif review.can_save %}
         <input form="process-policies-review-form" type="hidden" name="duplicate_action" value="create_new">

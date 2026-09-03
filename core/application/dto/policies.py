@@ -140,6 +140,7 @@ class PolicyHistoryEntry:
     policy_version: int
     changes: tuple[PolicyHistoryChange, ...]
     display_kind: str = "material_change"
+    entry_key: str = ""
 
 
 @dataclass(frozen=True)

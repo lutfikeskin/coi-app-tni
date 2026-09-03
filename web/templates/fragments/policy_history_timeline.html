@@ -2,8 +2,8 @@
   {% for entry in history.entries %}
   <li class="history-timeline-item{% if entry.selected %} is-selected{% endif %}">
     <a
-      href="/database/policies/{{ history.policy_id }}/history?page={{ history.page }}&entry={{ entry.id }}"
-      hx-get="/database/policies/{{ history.policy_id }}/history?page={{ history.page }}&entry={{ entry.id }}"
+      href="/database/policies/{{ history.policy_id }}/history?page={{ history.page }}&entry={{ entry.entry_key }}"
+      hx-get="/database/policies/{{ history.policy_id }}/history?page={{ history.page }}&entry={{ entry.entry_key }}"
       hx-target="#policy-history-detail"
       hx-swap="outerHTML"
       hx-push-url="true"

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 from urllib.parse import parse_qsl, urlencode, urlsplit
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -55,12 +55,33 @@ _POLICY_DETAIL_BACK_QUERY_KEYS = {
 }
 
 
+def _safe_extraction_review_back_href(path: str) -> str | None:
+    """Allow return only to a Process Policies extraction review page."""
+    prefix = "/policies/process/jobs/"
+    suffix = "/review"
+    if not path.startswith(prefix) or not path.endswith(suffix):
+        return None
+    raw_uuid = path[len(prefix) : -len(suffix)]
+    try:
+        parsed_uuid = UUID(raw_uuid)
+    except ValueError:
+        return None
+    if str(parsed_uuid) != raw_uuid.lower():
+        return None
+    return f"{prefix}{raw_uuid}/review"
+
+
 def _safe_policy_detail_back_href(back: str) -> str:
-    """Allow local database-list return URLs only, preserving allowed filters."""
+    """Allow local database-list or extraction-review return URLs only."""
     default = "/database/policies"
     parsed = urlsplit(back)
     if parsed.scheme or parsed.netloc or parsed.fragment:
         return default
+    review_back = _safe_extraction_review_back_href(parsed.path)
+    if review_back is not None:
+        if parsed.query:
+            return default
+        return review_back
     allowed_keys = _POLICY_DETAIL_BACK_QUERY_KEYS.get(parsed.path)
     if allowed_keys is None:
         return default
@@ -756,7 +777,7 @@ def policy_history(
     policy_id: int,
     request: Request,
     page: int = 1,
-    entry: int | None = None,
+    entry: str | None = None,
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
 ):
     try:
@@ -778,10 +799,15 @@ def policy_history(
             "The requested policy no longer exists.",
             error_code="policy.not_found",
         )
+    selected_entry_key = None
+    if entry and (
+        entry.startswith("legacy:") or entry.startswith("revision:")
+    ):
+        selected_entry_key = entry
     history_view = present_policy_history(
         result,
         policy_id=policy_id,
-        selected_entry_id=entry,
+        selected_entry_key=selected_entry_key,
     )
     if request.headers.get("HX-Request", "").lower() == "true":
         if request.headers.get("HX-Target") == "policy-history-detail":

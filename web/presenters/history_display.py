@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 from typing import Any
 
@@ -27,6 +28,9 @@ COLLECTION_FIELDS = frozenset(
 
 EVENT_LABELS: dict[str, str] = {
     "COI_INTEREST_ADDED": "ADDITIONAL INTEREST ADDED",
+    "AI_EXTRACTION": "AI EXTRACTION",
+    "BITRIX_PREMIUM_IMPORT": "BITRIX PREMIUM IMPORT",
+    "MANUAL_EDIT": "MANUAL EDIT",
 }
 
 FIELD_LABELS: dict[str, str] = {
@@ -113,6 +117,8 @@ def history_minimal_value(field: str, value: object) -> str:
         if field in HIDDEN_IN_MINIMAL or field.endswith("_extras"):
             return f"{len(value)} metadata fields"
         return _format_simple_dict(value)
+    if field == "document_type":
+        return _format_document_type(value)
     return _scalar_text(value)
 
 
@@ -158,6 +164,47 @@ def history_values_equal(field: str, old_value: object, new_value: object) -> bo
 
 def hide_in_minimal(field: str) -> bool:
     return field in HIDDEN_IN_MINIMAL or field.endswith("_extras")
+
+
+def format_review_diff_pair(
+    field: str, old_value: object, new_value: object
+) -> tuple[str, str] | None:
+    """History-style before/after text, or None when the field should stay hidden."""
+    if hide_in_minimal(field):
+        return None
+    if field == "additional_interests":
+        return _additional_interest_addition_pair(old_value, new_value)
+    if field in COLLECTION_FIELDS:
+        if history_values_equal(field, old_value, new_value):
+            return None
+        return history_collection_delta_values(field, old_value, new_value)
+    old_minimal = history_minimal_value(field, old_value)
+    new_minimal = history_minimal_value(field, new_value)
+    if old_minimal == new_minimal:
+        return None
+    return old_minimal, new_minimal
+
+
+def _additional_interest_addition_pair(
+    old_value: object, new_value: object
+) -> tuple[str, str] | None:
+    """Review diffs show additional-interest additions only; removals are not extraction facts."""
+    old_items = list(old_value) if isinstance(old_value, (list, tuple)) else []
+    new_items = list(new_value) if isinstance(new_value, (list, tuple)) else []
+    old_counts = Counter(_normalize_sig(item) for item in old_items)
+    new_counts = Counter(_normalize_sig(item) for item in new_items)
+    added_sigs = list((new_counts - old_counts).elements())
+    if not added_sigs:
+        return None
+    added_items = _items_for_sigs(new_items, added_sigs)
+    after = "\n\n".join(
+        line
+        for item in added_items
+        if (line := _format_collection_item("additional_interests", item))
+    )
+    if not after:
+        return None
+    return "—", after
 
 
 def _normalize_sig(item: Any) -> tuple:
@@ -272,8 +319,80 @@ def _format_driver_sig(sig: tuple | list) -> str:
 
 def _format_interest_sig(sig: tuple | list) -> str:
     name, address, interest_type = _pad_sig(sig, 3)
-    parts = [part for part in (name, interest_type, address) if part]
-    return " — ".join(parts) if parts else "Additional interest"
+    lines: list[str] = []
+    if name:
+        lines.append(_pretty_title(name))
+    if interest_type:
+        lines.append(_pretty_title(interest_type.replace("_", " ")))
+    if address:
+        lines.extend(_pretty_address_lines(address))
+    return "\n".join(lines) if lines else "Additional interest"
+
+
+def _format_document_type(value: object) -> str:
+    text = _scalar_text(value)
+    if text.lower() in {"—", "none", "null", "nan"}:
+        return "—"
+    cleaned = text.replace("_", " ").strip()
+    if not cleaned:
+        return "—"
+    if cleaned.islower() or cleaned.isupper():
+        return cleaned.title()
+    return cleaned
+
+
+def _pretty_title(text: str) -> str:
+    abbreviations = {
+        "inc": "Inc",
+        "llc": "LLC",
+        "ltd": "Ltd",
+        "lp": "LP",
+        "llp": "LLP",
+        "dba": "DBA",
+        "co": "Co",
+        "naic": "NAIC",
+    }
+    words: list[str] = []
+    for index, word in enumerate(text.replace("_", " ").split()):
+        key = word.lower().rstrip(".")
+        if key in abbreviations:
+            suffix = "." if word.endswith(".") else ""
+            words.append(abbreviations[key] + suffix)
+            continue
+        if len(word) == 2 and word.isalpha() and index > 0:
+            words.append(word.upper())
+            continue
+        if re.fullmatch(r"\d+(st|nd|rd|th)", word, flags=re.IGNORECASE):
+            words.append(word[:-2] + word[-2:].lower())
+            continue
+        if word.islower() or word.isupper():
+            words.append(word.title())
+            continue
+        words.append(word)
+    return " ".join(words)
+
+
+def _pretty_address_lines(address: str) -> list[str]:
+    compact = " ".join(address.replace("\r", "\n").replace("\n", ", ").split())
+    parts = [part.strip(" ,") for part in compact.split(",") if part.strip(" ,")]
+    if len(parts) >= 2:
+        street = _pretty_title(parts[0])
+        locality = ", ".join(_pretty_address_locality(part) for part in parts[1:])
+        return [street, locality]
+    return [_pretty_title(compact)] if compact else []
+
+
+def _pretty_address_locality(text: str) -> str:
+    words: list[str] = []
+    for word in text.split():
+        if len(word) == 2 and word.isalpha():
+            words.append(word.upper())
+            continue
+        if word.isdigit() or (len(word) >= 5 and word[:5].isdigit()):
+            words.append(word)
+            continue
+        words.append(_pretty_title(word))
+    return " ".join(words)
 
 
 def _format_coverage_sig(sig: tuple | list) -> str:

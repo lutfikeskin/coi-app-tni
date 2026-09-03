@@ -530,7 +530,7 @@ def present_process_policies_queue(
             open_href=review_href or job_href,
             can_cancel=snapshot.status in {JobStatus.QUEUED, JobStatus.RUNNING},
             can_retry=detail.can_retry,
-            can_discard=snapshot.status == JobStatus.FAILED,
+            can_discard=snapshot.status in {JobStatus.FAILED, JobStatus.CANCELLED},
             cancel_href=f"/policies/process/jobs/{snapshot.job_id}/cancel",
             retry_href=f"/policies/process/jobs/{snapshot.job_id}/retry",
             retry_idempotency_key=str(uuid4()),
@@ -695,7 +695,7 @@ def present_process_policies_job(
         retry_unavailable_reason=detail.retry_unavailable_reason,
         retry_href=f"/policies/process/jobs/{snapshot.job_id}/retry",
         retry_idempotency_key=str(uuid4()),
-        can_discard=status == JobStatus.FAILED,
+        can_discard=status in {JobStatus.FAILED, JobStatus.CANCELLED},
         discard_href=f"/policies/process/jobs/{snapshot.job_id}/discard",
         decision_available=decision.decision_available,
         can_save_extracted=decision.can_save_extracted,
@@ -786,7 +786,10 @@ def present_process_policies_review(
     duplicate = review.duplicate
     duplicate_policy_href = None
     if duplicate is not None and duplicate.existing_policy_id is not None:
-        duplicate_policy_href = f"/database/policies/{duplicate.existing_policy_id}"
+        review_back = f"/policies/process/jobs/{review.job_uuid}/review"
+        duplicate_policy_href = (
+            f"/database/policies/{duplicate.existing_policy_id}?back={review_back}"
+        )
     run_href = (
         f"/policies/process/runs/{review.extraction_run_id}"
         if review.extraction_run_id is not None
@@ -926,10 +929,8 @@ def present_process_policies_review(
         duplicate_action=duplicate.action if duplicate else "—",
         duplicate_message=duplicate.message if duplicate else "—",
         duplicate_policy_href=duplicate_policy_href,
-        duplicate_change_count=(
-            str(duplicate.change_count)
-            if duplicate is not None and duplicate.change_count is not None
-            else "—"
+        duplicate_change_count=str(
+            sum(1 for row in review.diff_rows if row.change_kind != "unchanged")
         ),
         run_href=run_href,
         job_href=f"/policies/process/jobs/{review.job_uuid}",

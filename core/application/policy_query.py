@@ -31,7 +31,6 @@ from core.application.dto.policies import (
     DriverSummary,
     PolicyDeletionImpact,
     PolicyDetail,
-    PolicyHistoryChange,
     PolicyHistoryEntry,
     PolicySearchQuery,
     PolicySummary,
@@ -39,9 +38,8 @@ from core.application.dto.policies import (
 )
 from core.application.policy_factory import normalize_policy_data
 from core.application.policy_history_mapping import (
-    BITRIX_HISTORY_EVENTS,
-    BITRIX_HISTORY_SOURCES,
-    PREMIUM_ONLY_HISTORY_FIELDS,
+    is_synthetic_import_backfill,
+    legacy_history_row_to_entry,
     revision_to_history_entry,
     validated_revision_paths,
 )
@@ -715,14 +713,28 @@ class PolicyQueryService:
         if policy is None:
             return None
 
-        # A term with at least one validated revision is revision-authoritative.
-        if term is not None and self._term_has_revisions(
+        has_revisions = term is not None and self._term_has_revisions(
             int(term.tenant_id), int(term.id)
-        ):
-            return self._list_revision_history(term, page=page, page_size=page_size)
+        )
+        if not has_revisions:
+            return self._list_legacy_policy_history(
+                policy_id, page=page, page_size=page_size
+            )
 
-        # Legacy fallback for policies/terms that have never entered revision authority.
-        return self._list_legacy_policy_history(policy_id, page=page, page_size=page_size)
+        assert term is not None
+        legacy_count = (
+            self.session.query(func.count(PolicyHistory.id))
+            .filter(PolicyHistory.policy_id == policy_id)
+            .scalar()
+        )
+        if int(legacy_count or 0) > 0:
+            return self._list_merged_policy_history(
+                policy_id,
+                term,
+                page=page,
+                page_size=page_size,
+            )
+        return self._list_revision_history(term, page=page, page_size=page_size)
 
     def _resolve_policy_term_for_history(
         self,
@@ -781,14 +793,37 @@ class PolicyQueryService:
         policy, term, _ = self._resolve_policy_term_for_history(policy_id)
         if policy is None:
             return 0
-        if term is not None and self._term_has_revisions(
+        has_revisions = term is not None and self._term_has_revisions(
             int(term.tenant_id), int(term.id)
-        ):
-            return self.session.query(PolicyRevision).filter_by(
-                tenant_id=int(term.tenant_id),
-                policy_term_id=int(term.id),
-            ).count()
-        return self.session.query(PolicyHistory).filter_by(policy_id=policy_id).count()
+        )
+        if not has_revisions:
+            return (
+                self.session.query(PolicyHistory).filter_by(policy_id=policy_id).count()
+            )
+        assert term is not None
+        legacy_count = (
+            self.session.query(func.count(PolicyHistory.id))
+            .filter(PolicyHistory.policy_id == policy_id)
+            .scalar()
+        )
+        legacy_count = int(legacy_count or 0)
+        if legacy_count > 0:
+            revisions = (
+                self.session.query(PolicyRevision)
+                .filter(
+                    PolicyRevision.tenant_id == int(term.tenant_id),
+                    PolicyRevision.policy_term_id == int(term.id),
+                )
+                .all()
+            )
+            visible = sum(
+                1 for row in revisions if not is_synthetic_import_backfill(row)
+            )
+            return legacy_count + visible
+        return self.session.query(PolicyRevision).filter_by(
+            tenant_id=int(term.tenant_id),
+            policy_term_id=int(term.id),
+        ).count()
 
     def _term_has_revisions(self, tenant_id: int, policy_term_id: int) -> bool:
         rows = (
@@ -821,43 +856,92 @@ class PolicyQueryService:
             .limit(page_size)
             .all()
         )
-        entries = []
-        for row in rows:
-            changes = []
-            for item in row.changes if isinstance(row.changes, list) else []:
-                if not isinstance(item, dict):
-                    continue
-                changes.append(
-                    PolicyHistoryChange(
-                        field=str(item.get("field") or "Unknown field"),
-                        old_value=item.get("old_value"),
-                        new_value=item.get("new_value"),
-                    )
-                )
-            source = str(row.source) if row.source else None
-            event_type = str(row.event_type or "UPDATE")
-            change_fields = {change.field.casefold() for change in changes}
-            is_bitrix_premium_only = bool(change_fields) and change_fields.issubset(
-                PREMIUM_ONLY_HISTORY_FIELDS
-            ) and (
-                (source or "").casefold() in BITRIX_HISTORY_SOURCES
-                or event_type.casefold() in BITRIX_HISTORY_EVENTS
+        entries = [legacy_history_row_to_entry(row) for row in rows]
+        return PageResult(
+            items=tuple(entries),
+            page=page,
+            page_size=page_size,
+            total_items=total,
+        )
+
+    def _list_merged_policy_history(
+        self,
+        policy_id: int,
+        term: PolicyTerm,
+        *,
+        page: int,
+        page_size: int,
+    ) -> PageResult[PolicyHistoryEntry]:
+        """Legacy operational events plus non-baseline revisions, newest first."""
+        tenant_id = int(term.tenant_id)
+        policy_term_id = int(term.id)
+
+        legacy_keys = (
+            self.session.query(PolicyHistory.id, PolicyHistory.timestamp)
+            .filter(PolicyHistory.policy_id == policy_id)
+            .all()
+        )
+        revisions = (
+            self.session.query(PolicyRevision)
+            .filter(
+                PolicyRevision.tenant_id == tenant_id,
+                PolicyRevision.policy_term_id == policy_term_id,
             )
-            entries.append(
-                PolicyHistoryEntry(
-                    id=int(row.id),
-                    timestamp=row.timestamp,
-                    source=source,
-                    event_type=event_type,
-                    policy_version=int(row.policy_version or 1),
-                    changes=tuple(changes),
-                    display_kind=(
-                        "bitrix_premium_sync"
-                        if is_bitrix_premium_only
-                        else "material_change"
-                    ),
-                )
+            .all()
+        )
+        revision_by_id = {int(row.id): row for row in revisions}
+        index: list[tuple[str, int, object, int]] = [
+            ("legacy", int(row_id), timestamp, int(row_id))
+            for row_id, timestamp in legacy_keys
+        ]
+        for row in revisions:
+            if is_synthetic_import_backfill(row):
+                continue
+            revision_id = int(row.id)
+            index.append(
+                ("revision", revision_id, row.recorded_at, revision_id)
             )
+        index.sort(
+            key=lambda item: (
+                item[2] is not None,
+                item[2],
+                item[3],
+            ),
+            reverse=True,
+        )
+        total = len(index)
+        page_slice = index[(page - 1) * page_size : page * page_size]
+
+        legacy_ids = [item[1] for item in page_slice if item[0] == "legacy"]
+        revision_ids = [item[1] for item in page_slice if item[0] == "revision"]
+
+        legacy_map: dict[int, PolicyHistoryEntry] = {}
+        if legacy_ids:
+            legacy_rows = (
+                self.session.query(PolicyHistory)
+                .filter(PolicyHistory.id.in_(legacy_ids))
+                .all()
+            )
+            legacy_map = {
+                int(row.id): legacy_history_row_to_entry(row) for row in legacy_rows
+            }
+
+        revision_entries = self._history_entries_for_revisions(
+            term,
+            [revision_by_id[revision_id] for revision_id in revision_ids],
+        )
+        revision_map = {entry.id: entry for entry in revision_entries}
+
+        entries: list[PolicyHistoryEntry] = []
+        for kind, item_id, _timestamp, _tie in page_slice:
+            if kind == "legacy":
+                entry = legacy_map.get(item_id)
+            else:
+                entry = revision_map.get(item_id)
+            if entry is None:
+                raise ConflictError("policy history page entry is missing")
+            entries.append(entry)
+
         return PageResult(
             items=tuple(entries),
             page=page,
@@ -895,6 +979,24 @@ class PolicyQueryService:
             .limit(page_size)
             .all()
         )
+        entries = self._history_entries_for_revisions(term, page_items)
+        return PageResult(
+            items=tuple(entries),
+            page=page,
+            page_size=page_size,
+            total_items=total,
+        )
+
+    def _history_entries_for_revisions(
+        self,
+        term: PolicyTerm,
+        page_items: list[PolicyRevision],
+    ) -> list[PolicyHistoryEntry]:
+        if not page_items:
+            return []
+
+        tenant_id = int(term.tenant_id)
+        policy_term_id = int(term.id)
 
         # Load the exact predecessor for every page item, plus the predecessor of
         # the oldest item on the page. This keeps the query bounded while still
@@ -915,14 +1017,14 @@ class PolicyQueryService:
                 )
                 .all()
             )
-            for p in predecessors:
-                predecessor_map[int(p.id)] = p
+            for predecessor in predecessors:
+                predecessor_map[int(predecessor.id)] = predecessor
 
         # Load the change rows for this page in one bounded query. The
         # uniqueness constraint is defense in depth; the reader still checks
         # cardinality so a malformed database never silently overwrites a row
         # in ``change_map``.
-        to_revision_ids = [int(r.id) for r in page_items]
+        to_revision_ids = [int(row.id) for row in page_items]
         change_rows = (
             self.session.query(PolicyRevisionChange)
             .filter(
@@ -936,7 +1038,7 @@ class PolicyQueryService:
         for change in change_rows:
             change_map.setdefault(int(change.to_revision_id), []).append(change)
 
-        entries = []
+        entries: list[PolicyHistoryEntry] = []
         for row in page_items:
             revision_id = int(row.id)
             matching_changes = change_map.get(revision_id, [])
@@ -992,13 +1094,7 @@ class PolicyQueryService:
                 )
             validated_revision_paths(change, row)
             entries.append(revision_to_history_entry(row, previous, change))
-
-        return PageResult(
-            items=tuple(entries),
-            page=page,
-            page_size=page_size,
-            total_items=total,
-        )
+        return entries
 
     def _snapshot_content(
         self,

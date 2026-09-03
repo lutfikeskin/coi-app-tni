@@ -170,6 +170,7 @@ class PolicyDetailView:
     status_label: str
     term: str
     updated_back_href: str
+    updated_back_label: str
     history_href: str
     notice: str | None = None
     notice_tone: str = "success"
@@ -333,6 +334,7 @@ class PolicyHistoryChangeView:
 @dataclass(frozen=True)
 class PolicyHistoryEntryView:
     id: int
+    entry_key: str
     timestamp: str
     source: str
     event_type: str
@@ -1119,11 +1121,16 @@ def present_policy_detail(
     notice: str | None = None,
     notice_tone: str = "success",
 ) -> PolicyDetailView:
+    if back_href.startswith("/policies/process/jobs/") and back_href.endswith("/review"):
+        back_label = "← Back to review"
+    else:
+        back_label = "← Back to policies"
     return PolicyDetailView(
         policy=policy,
         status_label=_status_label(policy.status),
         term=f"{_date_label(policy.effective_date)} – {_date_label(policy.expiration_date)}",
         updated_back_href=back_href,
+        updated_back_label=back_label,
         history_href=f"/database/policies/{policy.id}/history",
         notice=notice,
         notice_tone=notice_tone,
@@ -1167,7 +1174,7 @@ def present_policy_history(
     result: PageResult[PolicyHistoryEntry],
     *,
     policy_id: int,
-    selected_entry_id: int | None = None,
+    selected_entry_key: str | None = None,
 ) -> PolicyHistoryView:
     rendered_entries: list[PolicyHistoryEntryView] = []
     for item in result.items:
@@ -1215,9 +1222,11 @@ def present_policy_history(
             rendered_changes = [rc for rc in rendered_changes if rc.field not in scalar_labels]
         changes = tuple(rendered_changes)
         has_minimal_changes = any(change.show_in_minimal for change in changes)
+        entry_key = item.entry_key or f"legacy:{item.id}"
         rendered_entries.append(
             PolicyHistoryEntryView(
                 id=item.id,
+                entry_key=entry_key,
                 timestamp=item.timestamp.strftime("%b %d, %Y · %I:%M %p"),
                 source=(
                     "Bitrix"
@@ -1231,7 +1240,7 @@ def present_policy_history(
                 ),
                 version_label=f"History version {item.policy_version}",
                 changes=changes,
-                selected=item.id == selected_entry_id,
+                selected=bool(selected_entry_key) and entry_key == selected_entry_key,
                 compact=compact,
                 summary=(
                     "Premium data synchronized successfully."
@@ -1252,7 +1261,7 @@ def present_policy_history(
     if selected_entry is None and entries:
         selected_entry = replace(entries[0], selected=True)
         entries = tuple(
-            selected_entry if entry.id == selected_entry.id else entry
+            selected_entry if entry.entry_key == selected_entry.entry_key else entry
             for entry in entries
         )
     base = f"/database/policies/{policy_id}/history"

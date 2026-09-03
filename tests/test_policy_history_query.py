@@ -153,8 +153,18 @@ def _canonical_test_content(snapshot):
     return content
 
 
-def _make_revision(session, term, number, snapshot, previous_id, change_kind, paths=None):
-    snapshot = _canonical_test_content(snapshot)
+def _make_revision(
+    session,
+    term,
+    number,
+    snapshot,
+    previous_id,
+    change_kind,
+    paths=None,
+    *,
+    source_kind: str | None = None,
+):
+    snapshot = _canonical_test_content(snapshot) if isinstance(snapshot, dict) else snapshot
     content_hash = hashlib.sha256(
         json.dumps(snapshot, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
     ).hexdigest()
@@ -168,7 +178,7 @@ def _make_revision(session, term, number, snapshot, previous_id, change_kind, pa
         content_hash=content_hash,
         change_kind=change_kind,
         recorded_at=datetime.utcnow() - timedelta(minutes=10 - number),
-        source_kind=change_kind,
+        source_kind=source_kind if source_kind is not None else change_kind,
     )
     session.add(revision)
     session.flush()
@@ -249,16 +259,108 @@ def test_revision_history_paginates_and_resolves_page_boundary_predecessor(mock_
 
     result = PolicyQueryService(mock_db_session).list_policy_history(policy.id, page=1, page_size=2)
 
-    assert result.total_items == 3
+    assert result.total_items == 4
     assert len(result.items) == 2
-    # Newest first; the injected legacy row is ignored once revisions exist.
-    assert result.items[0].policy_version == 3
-    assert result.items[1].policy_version == 2
-    assert all(change.field != "legacy" for item in result.items for change in item.changes)
-    # Page 2 should have one item and the predecessor chain for it must be exact.
+    # Newest first: legacy operational event, then revision #3.
+    assert result.items[0].event_type == "LEGACY"
+    assert result.items[0].entry_key.startswith("legacy:")
+    assert result.items[1].policy_version == 3
+    assert result.items[1].entry_key.startswith("revision:")
+    # Page 2 keeps revision predecessor resolution for remaining revisions.
     page2 = PolicyQueryService(mock_db_session).list_policy_history(policy.id, page=2, page_size=2)
-    assert len(page2.items) == 1
-    assert page2.items[0].policy_version == 1
+    assert len(page2.items) == 2
+    assert page2.items[0].policy_version == 2
+    assert page2.items[1].policy_version == 1
+
+
+def test_merged_history_hides_synthetic_import_backfill(mock_db_session):
+    master = PolicyMaster(
+        tenant_id=1,
+        carrier_name="Carrier",
+        policy_number_raw="REV-BACKFILL",
+        policy_number_normalized="rev-backfill",
+        lob_code="ca",
+    )
+    mock_db_session.add(master)
+    mock_db_session.flush()
+    term = PolicyTerm(tenant_id=1, policy_master_id=master.id, term_sequence=1)
+    mock_db_session.add(term)
+    mock_db_session.flush()
+    policy = Policy(
+        policy_number="REV-BACKFILL",
+        policy_term_id=term.id,
+        policy_master_id=master.id,
+    )
+    mock_db_session.add(policy)
+    mock_db_session.flush()
+    _make_revision(
+        mock_db_session,
+        term,
+        1,
+        {"identity": {"carrier_name": "Carrier"}},
+        None,
+        "backfill",
+        ["$"],
+        source_kind="import",
+    )
+    mock_db_session.add(
+        PolicyHistory(
+            policy_id=policy.id,
+            timestamp=datetime.utcnow(),
+            source="AI_Extraction",
+            event_type="AI_EXTRACTION",
+            policy_version=1,
+            changes=[{"field": "carrier_name", "old_value": None, "new_value": "Carrier"}],
+        )
+    )
+    mock_db_session.commit()
+
+    result = PolicyQueryService(mock_db_session).list_policy_history(policy.id)
+
+    assert result is not None
+    assert result.total_items == 1
+    assert result.items[0].event_type == "AI_EXTRACTION"
+    assert result.items[0].entry_key.startswith("legacy:")
+
+
+def test_revision_only_history_keeps_import_backfill_when_no_legacy(mock_db_session):
+    master = PolicyMaster(
+        tenant_id=1,
+        carrier_name="Carrier",
+        policy_number_raw="REV-ONLY-BF",
+        policy_number_normalized="rev-only-bf",
+        lob_code="ca",
+    )
+    mock_db_session.add(master)
+    mock_db_session.flush()
+    term = PolicyTerm(tenant_id=1, policy_master_id=master.id, term_sequence=1)
+    mock_db_session.add(term)
+    mock_db_session.flush()
+    policy = Policy(
+        policy_number="REV-ONLY-BF",
+        policy_term_id=term.id,
+        policy_master_id=master.id,
+    )
+    mock_db_session.add(policy)
+    mock_db_session.flush()
+    _make_revision(
+        mock_db_session,
+        term,
+        1,
+        {"identity": {"carrier_name": "Carrier"}},
+        None,
+        "backfill",
+        ["$"],
+        source_kind="import",
+    )
+    mock_db_session.commit()
+
+    result = PolicyQueryService(mock_db_session).list_policy_history(policy.id)
+
+    assert result is not None
+    assert result.total_items == 1
+    assert result.items[0].event_type == "BACKFILL"
+    assert result.items[0].entry_key.startswith("revision:")
 
 
 def test_revision_history_fails_closed_on_missing_change_row(mock_db_session):

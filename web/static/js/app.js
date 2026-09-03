@@ -185,7 +185,10 @@
       if (xhr.status >= 200 && xhr.status < 400) {
         if (progress) progress.queued(fileLabel);
         const loc = xhr.responseURL || action;
-        window.setTimeout(() => window.location.assign(loc), isExtraction ? 450 : 0);
+        window.setTimeout(() => {
+          progress?.hide();
+          window.location.assign(loc);
+        }, isExtraction ? 450 : 0);
         return;
       }
       progress?.hide();

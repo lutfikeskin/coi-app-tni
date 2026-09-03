@@ -907,6 +907,17 @@ def _duplicate_summary(preview: PolicyReviewPreview | None) -> ExtractionReviewD
     )
 
 
+def _diff_change_kind(old_display: str, new_display: str) -> str:
+    blank = {"—", "None", ""}
+    old_blank = old_display in blank
+    new_blank = new_display in blank
+    if old_blank and not new_blank:
+        return "added"
+    if new_blank and not old_blank:
+        return "removed"
+    return "changed"
+
+
 def build_diff_rows(
     preview: PolicyReviewPreview | None,
     *,
@@ -918,36 +929,48 @@ def build_diff_rows(
     if not isinstance(changes, list):
         return ()
     edited = edited_policy if isinstance(edited_policy, Mapping) else {}
+    # Lazy import: web.presenters.history_display is loaded via web/__init__.py →
+    # web.app → extraction_jobs → this module, so a top-level import cycles.
+    from web.presenters.history_display import (
+        format_review_diff_pair,
+        hide_in_minimal,
+        history_field_label,
+        history_minimal_value,
+    )
     rows: list[ExtractionReviewDiffRow] = []
     for change in changes[:80]:
         if not isinstance(change, dict):
             continue
         field = str(change.get("field") or "").strip()
-        if not field:
+        if not field or hide_in_minimal(field):
             continue
         old_value = change.get("old_value")
         new_value = change.get("new_value")
-        old_text = "—" if old_value in (None, "") else str(old_value)
-        new_text = "—" if new_value in (None, "") else str(new_value)
-        edited_raw = edited.get(field) if field in edited else new_value
-        edited_text = "—" if edited_raw in (None, "") else str(edited_raw)
-        if old_value in (None, "") and new_value not in (None, ""):
-            kind = "added"
-        elif new_value in (None, "") and old_value not in (None, ""):
-            kind = "removed"
-        elif old_text == new_text:
-            kind = "unchanged"
+        formatted = format_review_diff_pair(field, old_value, new_value)
+        if formatted is None and field not in edited:
+            continue
+        old_text, extracted_text = formatted or (
+            history_minimal_value(field, old_value),
+            history_minimal_value(field, new_value),
+        )
+        review_value = new_value
+        if field in edited:
+            review_value = edited.get(field)
+        review_formatted = format_review_diff_pair(field, old_value, review_value)
+        if review_formatted is None:
+            edited_text = history_minimal_value(field, review_value)
         else:
-            kind = "changed"
-        if edited_text != new_text and edited_text != "—":
-            kind = "changed"
+            edited_text = review_formatted[1]
+        if old_text == edited_text and old_text == extracted_text:
+            continue
+        kind = _diff_change_kind(old_text, edited_text)
         rows.append(
             ExtractionReviewDiffRow(
                 field=field,
-                label=field.replace("_", " ").title(),
-                database_value=old_text[:200],
-                extracted_value=new_text[:200],
-                edited_value=edited_text[:200],
+                label=history_field_label(field),
+                database_value=old_text,
+                extracted_value=extracted_text,
+                edited_value=edited_text,
                 change_kind=kind,
             )
         )

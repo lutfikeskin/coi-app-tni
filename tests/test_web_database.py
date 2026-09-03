@@ -1742,6 +1742,32 @@ def test_policy_detail_is_detached_and_exposes_controlled_edit(monkeypatch, tmp_
     assert missing.json()["error_code"] == "policy.not_found"
 
 
+def test_policy_detail_back_link_returns_to_extraction_review(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-policy-detail-review-back.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=3)
+    review_back = "/policies/process/jobs/16dcd8d7-a238-41c9-aa21-2c24834ff166/review"
+    with UnitOfWork(engine) as uow:
+        policy_id = int(uow.session.query(Policy).filter_by(policy_number="TNI-0002").one().id)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        allowed = client.get(f"/database/policies/{policy_id}", params={"back": review_back})
+        rejected = client.get(
+            f"/database/policies/{policy_id}",
+            params={"back": "https://evil.example/policies/process"},
+        )
+
+    assert allowed.status_code == 200
+    assert f'href="{review_back}"' in allowed.text
+    assert "← Back to review" in allowed.text
+    assert rejected.status_code == 200
+    assert 'href="/database/policies"' in rejected.text
+    assert "← Back to policies" in rejected.text
+    assert "← Back to review" not in rejected.text
+
+
 def test_pinned_htmx_asset_is_served_locally(monkeypatch, tmp_path):
     monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "web-htmx-asset.db"))
     asset = Path("web/static/vendor/htmx/htmx-2.0.9.min.js")
@@ -2419,6 +2445,7 @@ def test_policy_history_is_paginated_safe_and_htmx_addressable(monkeypatch, tmp_
             .all()
         ]
         selected_history_id = history_ids[1]
+        selected_entry_key = f"legacy:{selected_history_id}"
 
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
@@ -2429,10 +2456,10 @@ def test_policy_history_is_paginated_safe_and_htmx_addressable(monkeypatch, tmp_
             headers={"HX-Request": "true"},
         )
         selected = client.get(
-            f"/database/policies/{policy_id}/history?entry={selected_history_id}",
+            f"/database/policies/{policy_id}/history?entry={selected_entry_key}",
         )
         selected_fragment = client.get(
-            f"/database/policies/{policy_id}/history?entry={selected_history_id}",
+            f"/database/policies/{policy_id}/history?entry={selected_entry_key}",
             headers={
                 "HX-Request": "true",
                 "HX-Target": "policy-history-detail",
@@ -2449,6 +2476,7 @@ def test_policy_history_is_paginated_safe_and_htmx_addressable(monkeypatch, tmp_
     assert '<section id="policy-history"' not in detail.text
     assert "Policy history" in history_page.text
     assert "History version 1" in history_page.text
+    assert "MANUAL EDIT" in history_page.text
     assert 'class="history-timeline"' in history_page.text
     assert 'class="history-timeline-item is-selected"' in history_page.text
     assert 'id="policy-history-detail"' in history_page.text
@@ -2465,7 +2493,7 @@ def test_policy_history_is_paginated_safe_and_htmx_addressable(monkeypatch, tmp_
     assert "History version 11" in fragment.text
     assert "<html" not in fragment.text
     assert 'hx-target="#policy-history"' in fragment.text
-    assert f"entry={selected_history_id}" in selected.text
+    assert f"entry={selected_entry_key}" in selected.text
     assert f"aria-current=\"true\"" in selected.text
     assert '<html' not in selected_fragment.text
     assert '<article id="policy-history-detail"' in selected_fragment.text
@@ -2582,7 +2610,7 @@ def test_coi_interest_history_title_and_diff_only_rows(monkeypatch, tmp_path):
     assert history.status_code == 200
     assert "ADDITIONAL INTEREST ADDED" in history.text
     assert "Coi Interest Added" not in history.text
-    assert "4u logistics llc" in history.text
+    assert "4U Logistics LLC" in history.text
     assert "Cargo Limit" not in history.text
     assert "$100,000" not in history.text
     # Minimal view shows only the added interest, not the unchanged existing one.
@@ -2593,7 +2621,7 @@ def test_coi_interest_history_title_and_diff_only_rows(monkeypatch, tmp_path):
     minimal_chunks = history.text.split('class="history-value-minimal">')[1:]
     minimal_values = [chunk.split("</span>", 1)[0] for chunk in minimal_chunks]
     assert "—" in minimal_values
-    assert any("4u logistics llc" in value for value in minimal_values)
+    assert any("4U Logistics LLC" in value for value in minimal_values)
     assert not any("Existing Bank" in value for value in minimal_values)
 
 

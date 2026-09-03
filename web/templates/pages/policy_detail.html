@@ -2,7 +2,7 @@
 {% block content %}
 <div class="policy-workspace">
   <nav class="policy-breadcrumb" aria-label="Breadcrumb">
-    <a class="back-link" href="{{ detail.updated_back_href }}">← Back to policies</a>
+    <a class="back-link" href="{{ detail.updated_back_href }}">{{ detail.updated_back_label }}</a>
     <span class="policy-breadcrumb-sep" aria-hidden="true">/</span>
     <span>Policy #{{ detail.policy.id }}</span>
   </nav>
