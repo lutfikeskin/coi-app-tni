@@ -65,7 +65,7 @@ def _tracked_baseline_payload(report: dict[str, Any]) -> dict[str, Any]:
             "version": contract.get("version"),
             "routing_model": contract.get("routing_model"),
             "extraction_model": contract.get("extraction_model"),
-            "thinking_budget": contract.get("thinking_budget"),
+            "thinking_level": contract.get("thinking_level"),
             "config_fingerprint": contract.get("config_fingerprint"),
             "cache_version": contract.get("cache_version"),
         },

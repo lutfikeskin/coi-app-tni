@@ -97,7 +97,7 @@ class StructuredGenerationRequest:
     response_schema: JsonMapping
     document: OpaqueDocumentReference | None = None
     cache: OpaqueCacheReference | None = None
-    thinking_budget: int = 0
+    thinking_level: str = "minimal"
     response_mime_type: str = "application/json"
     request_type: str = "extraction"
     correlation_id: str | None = None

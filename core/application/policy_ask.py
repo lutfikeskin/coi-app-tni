@@ -8,6 +8,7 @@ from sqlalchemy import text
 
 from core.application.policy_normalization import SQL_SCHEMA_CONTEXT
 from core.application.usage_service import UsageService
+from core.extraction_contract import EXTRACTION_MODEL, THINKING_LEVEL
 
 
 class PolicyAskService:
@@ -22,19 +23,22 @@ class PolicyAskService:
 
         try:
             response = client.models.generate_content(
-                model="gemini-3.1-flash-lite",
+                model=EXTRACTION_MODEL,
                 contents=[
                     SQL_SCHEMA_CONTEXT,
                     f"User Question: {user_query}\nSQL:",
                 ],
                 config=types.GenerateContentConfig(
-                    thinking_config=types.ThinkingConfig(thinking_budget=0)
+                    temperature=0.0,
+                    thinking_config=types.ThinkingConfig(
+                        thinking_level=THINKING_LEVEL
+                    ),
                 ),
             )
             usage_md = getattr(response, "usage_metadata", None)
             if usage_md:
                 UsageService(self.session).log_usage(
-                    model_name="gemini-3.1-flash-lite",
+                    model_name=EXTRACTION_MODEL,
                     input_tokens=usage_md.prompt_token_count or 0,
                     output_tokens=usage_md.candidates_token_count or 0,
                     request_type="query_sql",

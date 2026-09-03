@@ -10,7 +10,7 @@ from core.extraction_contract import (
     EXTRACTION_CONTRACT_VERSION,
     EXTRACTION_MODEL,
     ROUTING_MODEL,
-    THINKING_BUDGET,
+    THINKING_LEVEL,
     static_carrier_hints_digest,
 )
 
@@ -110,7 +110,7 @@ def _compute_cache_version() -> str:
         + EXTRACTION_CONTRACT_VERSION
         + EXTRACTION_MODEL
         + ROUTING_MODEL
-        + str(THINKING_BUDGET)
+        + THINKING_LEVEL
         + static_carrier_hints_digest()
     )
     return hashlib.md5(content.encode()).hexdigest()[:8]

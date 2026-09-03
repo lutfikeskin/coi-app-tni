@@ -10,7 +10,7 @@ from core.database import ApiUsage, get_session
 from modules.extraction.extraction_contract import (
     EXTRACTION_MODEL,
     ROUTING_MODEL,
-    THINKING_BUDGET,
+    THINKING_LEVEL,
 )
 from modules.extraction.gemini_transport import GeminiTransport
 from modules.extraction.provider import (
@@ -133,7 +133,7 @@ def test_generate_translates_uploaded_document_and_returns_neutral_usage():
             prompt="classify",
             response_schema={"type": "OBJECT", "required": ["policy_type"]},
             document=document,
-            thinking_budget=THINKING_BUDGET,
+            thinking_level=THINKING_LEVEL,
             request_type="classification",
             correlation_id="corr-1",
         )
@@ -149,7 +149,7 @@ def test_generate_translates_uploaded_document_and_returns_neutral_usage():
         "required": ["policy_type"],
     }
     assert config.temperature == 0.0
-    assert config.thinking_config.thinking_budget == THINKING_BUDGET
+    assert config.thinking_config.thinking_level.value.lower() == THINKING_LEVEL
     assert result.text == '{"ok": true}'
     assert result.model == ROUTING_MODEL
     assert result.usage == TokenUsage(

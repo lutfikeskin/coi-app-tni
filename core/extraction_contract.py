@@ -6,10 +6,10 @@ import hashlib
 from pathlib import Path
 
 
-ROUTING_MODEL = "gemini-3.1-flash-lite"
-EXTRACTION_MODEL = "gemini-3.1-flash-lite"
-EXTRACTION_CONTRACT_VERSION = "2026.07.09.1"
-THINKING_BUDGET = 0
+ROUTING_MODEL = "gemini-3.5-flash-lite"
+EXTRACTION_MODEL = "gemini-3.5-flash-lite"
+EXTRACTION_CONTRACT_VERSION = "2026.09.03.1"
+THINKING_LEVEL = "minimal"
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _CARRIER_HINTS_PATH = _REPO_ROOT / "data" / "carrier_hints.json"
@@ -25,6 +25,6 @@ def static_carrier_hints_digest() -> str:
 
 def extraction_contract_fingerprint() -> str:
     payload = "|".join(
-        (EXTRACTION_CONTRACT_VERSION, ROUTING_MODEL, EXTRACTION_MODEL, str(THINKING_BUDGET), static_carrier_hints_digest())
+        (EXTRACTION_CONTRACT_VERSION, ROUTING_MODEL, EXTRACTION_MODEL, THINKING_LEVEL, static_carrier_hints_digest())
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]

@@ -69,7 +69,7 @@ def test_unknown_goal_falls_back_to_full_policy_dispatch():
 
 
 def test_invoke_uses_passed_commercial_auto_profile_without_provider_types():
-    from modules.extraction.extraction_contract import EXTRACTION_MODEL, THINKING_BUDGET
+    from modules.extraction.extraction_contract import EXTRACTION_MODEL, THINKING_LEVEL
     from modules.extraction.product_profiles import COMMERCIAL_AUTO_PROFILE
     from modules.extraction.prompts import get_extract_all_prompt
 
@@ -116,4 +116,4 @@ def test_invoke_uses_passed_commercial_auto_profile_without_provider_types():
     )
     assert request.response_schema["type"] == "OBJECT"
     assert request.response_schema["properties"]["policy"]["type"] == "OBJECT"
-    assert request.thinking_budget == THINKING_BUDGET
+    assert request.thinking_level == THINKING_LEVEL

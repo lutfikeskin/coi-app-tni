@@ -278,7 +278,7 @@ class GeminiTransport:
             response_mime_type=request.response_mime_type,
             response_schema=self._thaw(request.response_schema),
             thinking_config=types.ThinkingConfig(
-                thinking_budget=request.thinking_budget
+                thinking_level=request.thinking_level
             ),
         )
         # The baseline deliberately forces deterministic generation in the

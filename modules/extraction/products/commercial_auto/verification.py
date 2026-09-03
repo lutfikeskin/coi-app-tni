@@ -14,7 +14,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping
 
-from core.extraction_contract import EXTRACTION_MODEL, THINKING_BUDGET
+from core.extraction_contract import EXTRACTION_MODEL, THINKING_LEVEL
 from utils.naic_utils import normalize_naic
 from utils.vehicle_utils import normalize_vin
 
@@ -178,7 +178,7 @@ def build_targeted_verification_request(
     cache: CacheReference | None = None,
     correlation_id: str | None = None,
     model: str = EXTRACTION_MODEL,
-    thinking_budget: int = THINKING_BUDGET,
+    thinking_level: str = THINKING_LEVEL,
 ) -> StructuredGenerationRequest:
     """Build one neutral request containing only the bounded target set."""
     target_list = tuple(targets)
@@ -212,7 +212,7 @@ def build_targeted_verification_request(
         response_schema=TARGETED_VERIFICATION_RESPONSE_SCHEMA,
         document=document,
         cache=cache,
-        thinking_budget=thinking_budget,
+        thinking_level=thinking_level,
         request_type=TARGETED_VERIFICATION_REQUEST_TYPE,
         correlation_id=correlation_id,
         metadata={

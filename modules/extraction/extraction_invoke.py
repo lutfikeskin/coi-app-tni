@@ -2,7 +2,7 @@
 
 from typing import Any, Callable, Optional
 
-from .extraction_contract import EXTRACTION_MODEL, THINKING_BUDGET
+from .extraction_contract import EXTRACTION_MODEL, THINKING_LEVEL
 from .provider import (
     OpaqueCacheReference,
     OpaqueDocumentReference,
@@ -98,7 +98,7 @@ def invoke_extraction(
         response_schema=schema,
         document=uploaded_file if not active_cache else None,
         cache=active_cache,
-        thinking_budget=THINKING_BUDGET,
+        thinking_level=THINKING_LEVEL,
         request_type=request_type,
         correlation_id=correlation_id,
     )

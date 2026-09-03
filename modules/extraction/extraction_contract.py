@@ -8,7 +8,7 @@ from core.extraction_contract import (
     EXTRACTION_CONTRACT_VERSION,
     EXTRACTION_MODEL,
     ROUTING_MODEL,
-    THINKING_BUDGET,
+    THINKING_LEVEL,
     extraction_contract_fingerprint,
     static_carrier_hints_digest,
 )
@@ -17,7 +17,7 @@ __all__ = [
     "EXTRACTION_CONTRACT_VERSION",
     "EXTRACTION_MODEL",
     "ROUTING_MODEL",
-    "THINKING_BUDGET",
+    "THINKING_LEVEL",
     "extraction_contract_fingerprint",
     "static_carrier_hints_digest",
 ]

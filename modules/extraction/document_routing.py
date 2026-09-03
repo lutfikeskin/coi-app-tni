@@ -8,7 +8,7 @@ from core.document_taxonomy import DOCUMENT_TYPES
 from core.logger import logger
 
 from .extraction_response import parse_json_response
-from .extraction_contract import ROUTING_MODEL, THINKING_BUDGET
+from .extraction_contract import ROUTING_MODEL, THINKING_LEVEL
 from .provider import (
     OpaqueCacheReference,
     OpaqueDocumentReference,
@@ -183,7 +183,7 @@ def classify_policy(
         response_schema=CLASSIFICATION_SCHEMA,
         document=uploaded_file if not active_cache else None,
         cache=active_cache,
-        thinking_budget=THINKING_BUDGET,
+        thinking_level=THINKING_LEVEL,
         request_type="classification",
         correlation_id=correlation_id,
     )

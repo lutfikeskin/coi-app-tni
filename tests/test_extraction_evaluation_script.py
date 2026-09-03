@@ -537,7 +537,7 @@ def test_contract_identity_includes_cache_version_with_extraction_contract():
     assert identity["version"] == EXTRACTION_CONTRACT_VERSION
     assert identity["routing_model"]
     assert identity["extraction_model"]
-    assert identity["thinking_budget"] == 0
+    assert identity["thinking_level"] == "minimal"
     assert identity["config_fingerprint"]
     assert identity["cache_version"].startswith("v_auto_")
     assert "sha256" not in identity["cache_version"]
@@ -594,7 +594,7 @@ def test_readiness_report_records_frozen_evaluation_contract(tmp_path, monkeypat
     assert "metrics" not in report
     assert report["contract"]["cache_version"].startswith("v_auto_")
     assert report["contract"]["config_fingerprint"]
-    assert report["contract"]["thinking_budget"] == 0
+    assert report["contract"]["thinking_level"] == "minimal"
     assert report["metrics_contract"] == METRICS_CONTRACT
     assert report["cohort"]["authority"] == COHORT_AUTHORITY
     assert report["cohort"]["path"] == "tests/accuracy_manifest.json"
@@ -649,7 +649,7 @@ def test_cache_only_identity_change_is_not_semantic_contract_change(
         ("version", "changed-contract"),
         ("routing_model", "changed-routing"),
         ("extraction_model", "changed-extraction"),
-        ("thinking_budget", 1),
+        ("thinking_level", "high"),
         ("config_fingerprint", "changed-fingerprint"),
     ):
         current = _sample_report("2026-07-19T12:00:00+00:00", 0.8)
@@ -2079,7 +2079,7 @@ def test_authorized_m07_main_sets_live_execution_before_gate_invocation(
         ("version", "mutated-contract-version"),
         ("routing_model", "mutated-routing-model"),
         ("extraction_model", "mutated-extraction-model"),
-        ("thinking_budget", 1),
+        ("thinking_level", "high"),
         ("config_fingerprint", "mutated-config-fingerprint"),
     ],
 )

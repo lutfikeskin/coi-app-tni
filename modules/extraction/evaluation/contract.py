@@ -11,7 +11,7 @@ from core.extraction_contract import (
     EXTRACTION_CONTRACT_VERSION,
     EXTRACTION_MODEL,
     ROUTING_MODEL,
-    THINKING_BUDGET,
+    THINKING_LEVEL,
     extraction_contract_fingerprint,
 )
 
@@ -128,7 +128,7 @@ _SEMANTIC_CONTRACT_KEYS = (
     "version",
     "routing_model",
     "extraction_model",
-    "thinking_budget",
+    "thinking_level",
     "config_fingerprint",
 )
 
@@ -144,7 +144,7 @@ def _contract_identity() -> dict[str, Any]:
         "version": EXTRACTION_CONTRACT_VERSION,
         "routing_model": ROUTING_MODEL,
         "extraction_model": EXTRACTION_MODEL,
-        "thinking_budget": THINKING_BUDGET,
+        "thinking_level": THINKING_LEVEL,
         "config_fingerprint": extraction_contract_fingerprint(),
         "cache_version": CACHE_VERSION,
     }
