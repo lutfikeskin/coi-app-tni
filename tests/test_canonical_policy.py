@@ -226,6 +226,19 @@ def test_adapters_do_not_mutate_input_payload():
     assert payload == original
 
 
+def test_naic_enrichment_does_not_mutate_caller_payload_bytes():
+    policy = _policy_facts(carrier_name="Progressive")
+    policy.pop("naic_number")
+    payload = _payload(policy=policy)
+    before = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+
+    draft = draft_from_normalized_payload(payload)
+
+    after = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    assert after == before
+    assert draft.content.identity.naic_number == "24260"
+
+
 @pytest.mark.parametrize("source_kind", ["document", "api", "import", "manual"])
 def test_all_source_kinds_converge_on_the_same_content_hash(source_kind):
     snapshot = _snapshot(source=_source(source_kind=source_kind, source_system=source_kind))
