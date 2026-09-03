@@ -7,10 +7,6 @@ from urllib.parse import urlencode
 
 from core.application.dto.coi import CoiPolicyContext
 from core.application.dto.policies import PolicySummary
-from modules.cancellation.generator import (
-    agency_code_for_carrier,
-    default_account_type_label,
-)
 
 
 @dataclass(frozen=True)
@@ -70,34 +66,19 @@ def present_search_results(
     )
 
 
-def _policy_type_default(policy) -> str:
-    return default_account_type_label(getattr(policy, "account_type", None))
-
-
-def _agency_code_default(policy) -> str:
-    from core.application.coi_workflow import COIWorkflowService
-    payload = COIWorkflowService().build_generation_payload(policy)
-    return agency_code_for_carrier(
-        payload.get("carrier_name"),
-        payload.get("display_carrier_name"),
-        payload.get("underwriter_name"),
-    )
-
-
 def present_cancellation(
     *,
     search_query: str,
     selected_policy_id: int | None,
     policy: CoiPolicyContext | None,
     search_items: tuple[PolicySummary, ...],
-    policy_orm=None,
+    default_policy_type: str = "",
+    agency_code: str = "",
     missing_policy: bool = False,
     notice: str = "",
     default_cancellation_date: str = "",
 ) -> CancellationPage:
     base_qs = urlencode({"query": search_query}) if search_query else ""
-    default_policy_type = _policy_type_default(policy_orm) if policy_orm else ""
-    agency_code = _agency_code_default(policy_orm) if policy_orm else ""
     return CancellationPage(
         search_query=search_query,
         selected_policy_id=selected_policy_id,

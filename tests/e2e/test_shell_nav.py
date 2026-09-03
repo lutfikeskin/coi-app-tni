@@ -13,9 +13,16 @@ OPERATOR_LABELS = ("Dashboard", "Process Policies", "Database", "Create COI")
 ADMIN_LABELS = ("Bitrix Premiums", "Telemetry", "Evaluation Corpus", "Audit Log")
 
 
+def _expand_create_documents(nav):
+    group = nav.locator("details.nav-group")
+    if group.get_attribute("open") is None:
+        group.locator("summary").first.click()
+
+
 def test_admin_shell_shows_operator_and_admin_nav(admin_page):
     errors = attach_console_collector(admin_page)
     nav = admin_page.locator("nav.primary-nav")
+    _expand_create_documents(nav)
     for label in OPERATOR_LABELS + ADMIN_LABELS:
         expect(nav.get_by_role("link", name=label, exact=True)).to_be_visible()
     assert_no_csrf_json_error(admin_page)
@@ -24,6 +31,7 @@ def test_admin_shell_shows_operator_and_admin_nav(admin_page):
 
 def test_operator_shell_hides_admin_nav(operator_page):
     nav = operator_page.locator("nav.primary-nav")
+    _expand_create_documents(nav)
     for label in OPERATOR_LABELS:
         expect(nav.get_by_role("link", name=label, exact=True)).to_be_visible()
     for label in ADMIN_LABELS:

@@ -21,7 +21,11 @@ from core.application.dto.policies import PolicySearchQuery
 from core.application.errors import ApplicationValidationError, FieldError, ResourceNotFoundError
 from core.telemetry import new_correlation_id
 from modules.cancellation import CancellationGenerator
-from modules.cancellation.generator import safe_cancellation_pdf_filename
+from modules.cancellation.generator import (
+    agency_code_for_carrier,
+    default_account_type_label,
+    safe_cancellation_pdf_filename,
+)
 from web.pdfjs import pdfjs_available
 from web.presenters.cancellation import (
     CancellationPage,
@@ -74,9 +78,11 @@ def cancellation_page(
     context: RequestContext = Depends(require_http_capability(Capability.CANCELLATION_COMPOSE)),
 ):
     parsed_id = _parse_policy_id(policy_id) if policy_id not in (None, "") else None
+    default_policy_type = ""
+    agency_code = ""
     with request.app.state.runtime.unit_of_work() as uow:
         portfolio = request.app.state.runtime.portfolio(uow.session, actor=context.actor)
-        search_items = portfolio.list_policy_summaries(
+        search_result = portfolio.list_policy_summaries(
             PolicySearchQuery(query=query, page=1, page_size=10)
         )
         policy_ctx = None
@@ -89,20 +95,40 @@ def cancellation_page(
                     uow.session,
                     actor=context.actor,
                 ).policy_context(parsed_id)
+                default_policy_type = default_account_type_label(getattr(policy_orm, "account_type", None))
+                base_payload = request.app.state.runtime.coi_workflow(
+                    uow.session,
+                    actor=context.actor,
+                ).build_generation_payload(policy_orm)
+                agency_code = agency_code_for_carrier(
+                    base_payload.get("carrier_name"),
+                    base_payload.get("display_carrier_name"),
+                    base_payload.get("underwriter_name"),
+                )
             else:
                 missing_policy = True
         elif not query:
             recent = portfolio.list_policy_summaries(
                 PolicySearchQuery(query="", page=1, page_size=1)
             )
-            if recent:
-                first = recent[0]
+            if recent.items:
+                first = recent.items[0]
                 policy_orm = portfolio.get_policy_by_id(int(first.id))
                 if policy_orm is not None:
                     policy_ctx = request.app.state.runtime.coi_query(
                         uow.session,
                         actor=context.actor,
                     ).policy_context(int(first.id))
+                    default_policy_type = default_account_type_label(getattr(policy_orm, "account_type", None))
+                    base_payload = request.app.state.runtime.coi_workflow(
+                        uow.session,
+                        actor=context.actor,
+                    ).build_generation_payload(policy_orm)
+                    agency_code = agency_code_for_carrier(
+                        base_payload.get("carrier_name"),
+                        base_payload.get("display_carrier_name"),
+                        base_payload.get("underwriter_name"),
+                    )
 
     notice = ""
     if missing_policy:
@@ -112,8 +138,9 @@ def cancellation_page(
         search_query=query,
         selected_policy_id=parsed_id,
         policy=policy_ctx,
-        search_items=tuple(search_items),
-        policy_orm=policy_orm,
+        search_items=tuple(search_result.items),
+        default_policy_type=default_policy_type,
+        agency_code=agency_code,
         missing_policy=missing_policy,
         notice=notice,
         default_cancellation_date=date.today().isoformat(),
@@ -122,6 +149,15 @@ def cancellation_page(
     shell.update({
         "page_title": "Create Cancellation",
         "cancellation": cancellation,
+        "preview": CancellationPreviewPanel(
+            ok=False,
+            preview_href="",
+            download_href="",
+            filename="",
+            errors=(),
+            warnings=(),
+            has_last_good=False,
+        ),
     })
     return templates.TemplateResponse(
         request=request,
@@ -138,15 +174,16 @@ def cancellation_search(
 ):
     with request.app.state.runtime.unit_of_work() as uow:
         portfolio = request.app.state.runtime.portfolio(uow.session, actor=context.actor)
-        search_items = portfolio.list_policy_summaries(
+        search_result = portfolio.list_policy_summaries(
             PolicySearchQuery(query=query, page=1, page_size=10)
         )
     cancellation = present_cancellation(
         search_query=query,
         selected_policy_id=None,
         policy=None,
-        search_items=tuple(search_items),
-        policy_orm=None,
+        search_items=tuple(search_result.items),
+        default_policy_type="",
+        agency_code="",
     )
     return templates.TemplateResponse(
         request=request,

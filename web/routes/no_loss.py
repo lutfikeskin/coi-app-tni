@@ -76,7 +76,7 @@ def no_loss_page(
     parsed_id = _parse_policy_id(policy_id) if policy_id not in (None, "") else None
     with request.app.state.runtime.unit_of_work() as uow:
         portfolio = request.app.state.runtime.portfolio(uow.session, actor=context.actor)
-        search_items = portfolio.list_policy_summaries(
+        search_result = portfolio.list_policy_summaries(
             PolicySearchQuery(query=query, page=1, page_size=10)
         )
         policy_ctx = None
@@ -92,8 +92,8 @@ def no_loss_page(
             recent = portfolio.list_policy_summaries(
                 PolicySearchQuery(query="", page=1, page_size=1)
             )
-            if recent:
-                first = recent[0]
+            if recent.items:
+                first = recent.items[0]
                 policy_ctx = request.app.state.runtime.coi_query(
                     uow.session,
                     actor=context.actor,
@@ -107,7 +107,7 @@ def no_loss_page(
         search_query=query,
         selected_policy_id=parsed_id,
         policy=policy_ctx,
-        search_items=tuple(search_items),
+        search_items=tuple(search_result.items),
         missing_policy=missing_policy,
         notice=notice,
         default_cancellation_date=date.today().isoformat(),
@@ -116,6 +116,15 @@ def no_loss_page(
     shell.update({
         "page_title": "Create No Loss Statement",
         "no_loss": no_loss,
+        "preview": NoLossPreviewPanel(
+            ok=False,
+            preview_href="",
+            download_href="",
+            filename="",
+            errors=(),
+            warnings=(),
+            has_last_good=False,
+        ),
     })
     return templates.TemplateResponse(
         request=request,
@@ -132,14 +141,14 @@ def no_loss_search(
 ):
     with request.app.state.runtime.unit_of_work() as uow:
         portfolio = request.app.state.runtime.portfolio(uow.session, actor=context.actor)
-        search_items = portfolio.list_policy_summaries(
+        search_result = portfolio.list_policy_summaries(
             PolicySearchQuery(query=query, page=1, page_size=10)
         )
     no_loss = present_no_loss(
         search_query=query,
         selected_policy_id=None,
         policy=None,
-        search_items=tuple(search_items),
+        search_items=tuple(search_result.items),
     )
     return templates.TemplateResponse(
         request=request,
