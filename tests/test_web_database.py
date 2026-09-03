@@ -479,6 +479,7 @@ def test_htmx_request_returns_only_matching_results_fragment(monkeypatch, tmp_pa
     assert 'name="htmx-config" content=\'{"includeIndicatorStyles": false}\'' in full.text
     assert 'rel="icon" href="http://testserver/static/brand/logo.png"' in full.text
     assert "/static/js/app.js" in full.text
+    assert full.text.count("/static/js/review-draft-autosave.js") == 1
     assert 'hx-trigger="submit, input changed delay:350ms' in full.text
     assert "<html" not in fragment.text
     assert "Application navigation" not in fragment.text

@@ -5,9 +5,11 @@ from types import SimpleNamespace
 
 import pytest
 
-import scripts.run_extraction_evaluation as evaluation_script
 from accuracy_harness import fixture_inventory
-from scripts.run_extraction_evaluation import (
+from modules.extraction.evaluation import cli as evaluation_script
+from modules.extraction.evaluation import live_runner as evaluation_live
+from modules.extraction.evaluation import report as evaluation_report
+from modules.extraction.evaluation import (
     COHORT_AUTHORITY,
     DEFAULT_BASELINE_REPORT,
     METRICS_CONTRACT,
@@ -269,7 +271,7 @@ def test_private_case_ids_hash_paths_instead_of_persisting_names(tmp_path, monke
     (private_root / "document.json").write_text("{}", encoding="utf-8")
     (private_root / "document.pdf").write_bytes(b"%PDF-1.7")
     monkeypatch.setenv("EXTRACTION_PRIVATE_ACCURACY_ROOT", str(tmp_path))
-    monkeypatch.setattr(evaluation_script, "fixture_inventory", lambda: [])
+    monkeypatch.setattr(evaluation_live, "fixture_inventory", lambda: [])
 
     cases = _live_cases("private")
 
@@ -290,7 +292,7 @@ def test_release_default_includes_every_sanitized_and_private_case(tmp_path, mon
     private_golden.write_text("{}", encoding="utf-8")
     monkeypatch.setenv("EXTRACTION_PRIVATE_ACCURACY_ROOT", str(tmp_path))
     monkeypatch.setattr(
-        evaluation_script,
+        evaluation_live,
         "fixture_inventory",
         lambda: [
             {
@@ -386,7 +388,7 @@ def test_schema3_default_baseline_is_not_compared_to_schema4(tmp_path, monkeypat
     schema3_paths = _persist_report(schema3, tmp_path)
     monkeypatch.delenv("ACCURACY_BASELINE_REPORT", raising=False)
     monkeypatch.setattr(
-        evaluation_script,
+        evaluation_report,
         "DEFAULT_BASELINE_REPORT",
         Path(schema3_paths["history"]),
     )
@@ -432,7 +434,7 @@ def test_default_tracked_schema4_is_used_when_history_has_newer_schema3(
     _persist_report(schema3, tmp_path)
     monkeypatch.delenv("ACCURACY_BASELINE_REPORT", raising=False)
     monkeypatch.setattr(
-        evaluation_script,
+        evaluation_report,
         "DEFAULT_BASELINE_REPORT",
         Path(compatible_paths["history"]),
     )
@@ -841,7 +843,7 @@ def test_m07_gate_persists_only_safe_repeat_aggregates(tmp_path, monkeypatch):
     public = _public_m07_gate(gate)
     report = _sample_report("2026-07-19T13:00:00+00:00", 0.8)
     report["m07_live_gate"] = gate
-    monkeypatch.setattr(evaluation_script, "_find_baseline", lambda *_: None)
+    monkeypatch.setattr(evaluation_report, "_find_baseline", lambda *_: None)
     paths = _persist_report(report, tmp_path)
     persisted = Path(paths["latest_json"]).read_text(encoding="utf-8")
 
@@ -970,7 +972,7 @@ def test_run_live_cases_stops_mid_cohort_after_completed_fixture_reaches_cost_ca
     from core import extraction_canonical, extraction_compare
     from modules import extraction
 
-    monkeypatch.setattr(evaluation_script, "_live_cases", lambda _tier: cases)
+    monkeypatch.setattr(evaluation_live, "_live_cases", lambda _tier: cases)
     monkeypatch.setattr(
         extraction_canonical,
         "canonicalize_extraction_payload",
@@ -983,7 +985,7 @@ def test_run_live_cases_stops_mid_cohort_after_completed_fixture_reaches_cost_ca
     )
     monkeypatch.setattr(extraction, "process_pdf", process_pdf)
 
-    report = evaluation_script._run_live_cases(
+    report = evaluation_live._run_live_cases(
         "environment-only-key",
         max_cases=3,
         max_provider_cost_usd=1.0,
@@ -1570,7 +1572,7 @@ def test_unset_env_uses_tracked_baseline_not_history(tmp_path, monkeypatch):
     tracked_path.write_text(
         json.dumps(_tracked_baseline_payload(tracked)), encoding="utf-8"
     )
-    monkeypatch.setattr(evaluation_script, "DEFAULT_BASELINE_REPORT", tracked_path)
+    monkeypatch.setattr(evaluation_report, "DEFAULT_BASELINE_REPORT", tracked_path)
 
     history = _sample_report("2026-07-19T10:00:00+00:00", 0.8)
     _persist_report(history, tmp_path)
@@ -1588,7 +1590,7 @@ def test_explicit_baseline_env_overrides_tracked_default(tmp_path, monkeypatch):
     tracked_path.write_text(
         json.dumps(_tracked_baseline_payload(tracked)), encoding="utf-8"
     )
-    monkeypatch.setattr(evaluation_script, "DEFAULT_BASELINE_REPORT", tracked_path)
+    monkeypatch.setattr(evaluation_report, "DEFAULT_BASELINE_REPORT", tracked_path)
 
     override = _sample_report("2026-07-19T10:00:00+00:00", 0.8)
     override_paths = _persist_report(override, tmp_path)
@@ -1774,7 +1776,7 @@ def test_non_gate_evaluation_does_not_publish_stage_aggregates(
     from modules import extraction
 
     monkeypatch.setattr(
-        evaluation_script,
+        evaluation_live,
         "_live_cases",
         lambda _tier: [
             {
@@ -1797,7 +1799,7 @@ def test_non_gate_evaluation_does_not_publish_stage_aggregates(
     )
     monkeypatch.setattr(extraction, "process_pdf", process_pdf)
 
-    report = evaluation_script._run_live_cases(
+    report = evaluation_live._run_live_cases(
         "environment-only-key", max_cases=1
     )
 
@@ -1996,7 +1998,7 @@ def test_m07_stage_aggregate_sanitization_drops_sensitive_sentinels(
 
     report = _sample_report("2026-07-19T14:00:00+00:00", 0.8)
     report["m07_live_gate"] = gate
-    monkeypatch.setattr(evaluation_script, "_find_baseline", lambda *_: None)
+    monkeypatch.setattr(evaluation_report, "_find_baseline", lambda *_: None)
     paths = _persist_report(report, tmp_path)
     persisted = Path(paths["latest_json"]).read_text(encoding="utf-8")
     rendered = Path(paths["latest_markdown"]).read_text(encoding="utf-8")

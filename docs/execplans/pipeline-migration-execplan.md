@@ -9,6 +9,16 @@
 
 Git cannot create nested `pipeline-migration/m00-*` refs while the integration branch `pipeline-migration` exists. Milestone 0 therefore uses `pipeline-migration-m00-architecture-baseline`. This plan is the accepted future architecture. It is not a description of current runtime behavior.
 
+## Implementation Status
+
+The M0–M15 architecture is implemented, with these acceptance gates still open:
+
+- M5 implementation is complete; the explicitly gated production backfill is pending.
+- M11 single-pass verification is implemented; measurable value on the evaluation corpus is pending.
+- M12 `ONE_SHOT` authority is active; `TARGETED` implementation and its measurable-value gate are deferred.
+
+This status does not authorize a new product, a live-provider run, production backfill, or production authority change.
+
 ---
 
 ## Executive Summary
@@ -1265,7 +1275,7 @@ pipeline-migration-pre-m16-cleanup
 
 ### Steps
 
-1. Reconcile the repository's documentation contracts and record the completed M0–M15 state.
+1. Reconcile the repository's documentation contracts and record the implemented M0–M15 architecture together with its open gates.
 2. Run provider-free deterministic and local browser verification, and report unavailable PostgreSQL evidence without weakening its gate.
 
 ### Non-Goals
