@@ -12,12 +12,13 @@ from urllib.parse import urlencode
 
 from sqlalchemy.orm import Session
 
+from core.application.document_issuances import record_certificate_issuance
 from core.audit import AuditActor, AuditService
 from core.application.policy_persistence import PolicyPersistenceService
 from core.collection_compare import additional_interest_compare_sig
 from core.coi_draft_operations import COIDraftOperationService, validate_recipients
 from core.coi_payload import COIService
-from core.database import AdditionalInterest, Policy
+from core.database import AdditionalInterest, DocumentIssuance, Policy
 from core.history_service import HistoryService
 from core.policy_limits import format_policy_limits, resolve_policy_limits
 from core.telemetry import TelemetryService, new_correlation_id
@@ -304,6 +305,40 @@ class COIWorkflowService:
         self.session.flush()
         return COIInterestRecordResult(
             created=created, interest_id=interest_id
+        )
+
+    def record_certificate_issuance(
+        self,
+        interest: COIGeneratedInterest,
+        *,
+        interest_id: int | None,
+        delivery_channel: str,
+        correlation_id: str | None = None,
+        batch_uuid: str | None = None,
+    ) -> DocumentIssuance:
+        """Record one delivered certificate even when the holder already exists."""
+        if self.session is None:
+            raise ValueError("A database session is required to record a document issuance.")
+        policy = self.session.get(Policy, interest.policy_id)
+        if policy is None:
+            raise ValueError("Policy not found.")
+        return record_certificate_issuance(
+            self.session,
+            policy=policy,
+            holder_name=clean_coi_text(interest.holder_name),
+            holder_address=build_full_address(
+                interest.address,
+                interest.city,
+                interest.state,
+                interest.zip_code,
+            ),
+            interest_type=clean_coi_text(interest.interest_type) or None,
+            additional_interest_id=interest_id,
+            delivery_channel=delivery_channel,
+            batch_uuid=batch_uuid,
+            actor_user_id=self.actor.user_id if self.actor is not None else None,
+            actor_email=self.actor.email if self.actor is not None else None,
+            correlation_id=correlation_id,
         )
 
     def prepare_draft_operation(self, **kwargs):

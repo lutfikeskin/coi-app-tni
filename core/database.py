@@ -1020,6 +1020,7 @@ class Policy(Base):
     coverages = relationship("Coverage", back_populates="policy", cascade="all, delete-orphan")
     history = relationship("PolicyHistory", back_populates="policy", cascade="all, delete-orphan")
     additional_interests = relationship("AdditionalInterest", back_populates="policy", cascade="all, delete-orphan")
+    document_issuances = relationship("DocumentIssuance", back_populates="policy")
     customer = relationship("Customer", back_populates="policies")
     account = relationship("Account", back_populates="policies", foreign_keys=[account_id])
     policy_master = relationship("PolicyMaster", back_populates="policies", foreign_keys=[policy_master_id])
@@ -1166,6 +1167,52 @@ class AdditionalInterest(Base):
     interest_type = Column(String) # e.g. "Certificate Holder", "Additional Insured", "Loss Payee"
     
     policy = relationship("Policy", back_populates="additional_interests")
+
+
+class DocumentIssuance(Base):
+    """Append-only record of one printed or delivered certificate/document."""
+
+    __tablename__ = "document_issuances"
+    __table_args__ = (
+        CheckConstraint("tenant_id > 0", name="ck_document_issuances_tenant_positive"),
+        CheckConstraint(
+            "length(document_kind) > 0",
+            name="ck_document_issuances_kind_nonempty",
+        ),
+        CheckConstraint(
+            "length(delivery_channel) > 0",
+            name="ck_document_issuances_channel_nonempty",
+        ),
+        Index("ix_document_issuances_policy_issued", "tenant_id", "policy_id", "issued_at"),
+        Index("ix_document_issuances_holder_key", "tenant_id", "holder_name_key"),
+        Index("ix_document_issuances_batch_uuid", "batch_uuid"),
+        Index("ix_document_issuances_correlation_id", "correlation_id"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1)
+    issued_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    policy_id = Column(Integer, ForeignKey("policies.id", ondelete="SET NULL"), nullable=True)
+    customer_id = Column(Integer, ForeignKey("customers.id", ondelete="SET NULL"), nullable=True)
+    additional_interest_id = Column(
+        Integer, ForeignKey("additional_interests.id", ondelete="SET NULL"), nullable=True
+    )
+    holder_name = Column(String, nullable=False)
+    holder_name_key = Column(String, nullable=False)
+    holder_address = Column(String, nullable=True)
+    interest_type = Column(String, nullable=True)
+    document_kind = Column(String, nullable=False, default="certificate_of_insurance")
+    delivery_channel = Column(String, nullable=False)
+    batch_uuid = Column(String, nullable=True)
+    actor_user_id = Column(Integer, ForeignKey("app_users.id", ondelete="SET NULL"), nullable=True)
+    actor_email = Column(String, nullable=True)
+    correlation_id = Column(String, nullable=True)
+    source_table = Column(String, nullable=True)
+
+    policy = relationship("Policy", back_populates="document_issuances")
+    customer = relationship("Customer")
+    additional_interest = relationship("AdditionalInterest")
+
 
 class Coverage(Base):
     __tablename__ = 'coverages'

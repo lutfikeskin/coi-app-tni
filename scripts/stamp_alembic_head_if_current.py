@@ -41,6 +41,7 @@ ENTERPRISE_TABLES = (
     "jobs",
     "job_outbox",
     "artifacts",
+    "document_issuances",
 )
 
 ALEMBIC_HEAD_REVISION = repository_heads()[0]

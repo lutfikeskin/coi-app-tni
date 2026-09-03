@@ -14,6 +14,8 @@ from views.coi.page_context import CreateCOPageContext
 def record_coi_interests(
     ctx: CreateCOPageContext,
     interests: list[COIGeneratedInterest] | tuple[COIGeneratedInterest, ...],
+    *,
+    delivery_channel: str = "single_pdf",
 ) -> None:
     """Persist generated holders only after an explicit delivery action."""
     if not interests:
@@ -21,7 +23,12 @@ def record_coi_interests(
     with ctx.runtime.session_scope() as interest_session:
         workflow = ctx.fresh_coi_workflow(interest_session)
         for interest in interests:
-            workflow.record_generated_interest(interest)
+            result = workflow.record_generated_interest(interest)
+            workflow.record_certificate_issuance(
+                interest,
+                interest_id=result.interest_id,
+                delivery_channel=delivery_channel,
+            )
 
 
 def record_coi_download(
@@ -31,7 +38,7 @@ def record_coi_download(
     interests: tuple[COIGeneratedInterest, ...] = (),
 ) -> None:
     """Save generated holders and record a COI download audit event."""
-    record_coi_interests(ctx, interests)
+    record_coi_interests(ctx, interests, delivery_channel=source)
     with ctx.runtime.session_scope() as audit_session:
         ctx.fresh_delivery(audit_session).record_coi_audit(
             "coi.downloaded",
@@ -138,5 +145,5 @@ def create_coi_gmail_draft(
         policy_id=policy_id,
     )
     if result.status == "succeeded":
-        record_coi_interests(ctx, (generated_interest,))
+        record_coi_interests(ctx, (generated_interest,), delivery_channel="gmail_draft")
     return result

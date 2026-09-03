@@ -19,6 +19,13 @@ from sqlalchemy import Boolean, Date, DateTime, JSON, LargeBinary, func, select,
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
+from core.application.document_issuances import (
+    SOURCE_TO_TARGET_TABLES,
+    TARGET_TO_SOURCE_TABLES,
+    LEGACY_SOURCE_ONLY_COLUMNS,
+    LEGACY_SOURCE_TABLE,
+    issuance_values_from_legacy_row,
+)
 from core.application.identity_service import DEFAULT_TENANT_ID
 from core.application.policy_lifecycle import PolicyLifecycleService
 from core.application.policy_transactions import PolicyTransactionService
@@ -59,6 +66,7 @@ EXCLUDED_TABLES = frozenset(
     }
 )
 LINEAGE_TABLES = frozenset({"data_migration_runs", "data_migration_row_maps"})
+SKIPPED_SOURCE_TABLES = EXCLUDED_TABLES | LINEAGE_TABLES
 # Artifact metadata is deliberately expired and can be maintained after import.
 # Its row map and count remain reconciliation evidence, but its mutable fields
 # cannot be used as an immutable target hash baseline.
@@ -78,6 +86,8 @@ TRANSFORMED_TABLES = frozenset(
         "jobs",
         "job_outbox",
         "artifacts",
+        "coi_issuances",
+        "document_issuances",
     }
 )
 
@@ -226,10 +236,21 @@ def inventory_prepared_source(source: PreparedSource) -> dict[str, Any]:
         quick_check = connection.execute("PRAGMA quick_check").fetchone()[0]
         if quick_check != "ok":
             raise LegacyMigrationError("SQLite quick_check failed.")
-        fk_violations = connection.execute("PRAGMA foreign_key_check").fetchall()
+        all_fk_violations = connection.execute("PRAGMA foreign_key_check").fetchall()
+        fk_violations = [
+            row
+            for row in all_fk_violations
+            if str(row[0]) not in SKIPPED_SOURCE_TABLES
+            and not (
+                str(row[0]) == LEGACY_SOURCE_TABLE
+                and str(row[2]) == "additional_interests"
+            )
+        ]
         tables = _source_tables(connection)
         target_tables = set(Base.metadata.tables)
-        unknown = sorted(set(tables) - target_tables - EXCLUDED_TABLES - LINEAGE_TABLES)
+        unknown = sorted(
+            set(tables) - target_tables - SKIPPED_SOURCE_TABLES - set(SOURCE_TO_TARGET_TABLES)
+        )
         if unknown:
             raise LegacyMigrationError(f"Unsupported source tables: {unknown}.")
         counts: dict[str, int] = {}
@@ -241,15 +262,23 @@ def inventory_prepared_source(source: PreparedSource) -> dict[str, Any]:
                 connection.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
             )
             hashes[table] = _table_hash(connection, table)
-            if table in EXCLUDED_TABLES or table in LINEAGE_TABLES:
+            if table in SKIPPED_SOURCE_TABLES:
                 classifications[table] = "excluded"
                 continue
-            classifications[table] = "transformed" if table in TRANSFORMED_TABLES else "imported"
+            target_name = SOURCE_TO_TARGET_TABLES.get(table, table)
+            classifications[table] = (
+                "transformed" if table in TRANSFORMED_TABLES else "imported"
+            )
             source_columns = {
                 row[1] for row in connection.execute(f'PRAGMA table_info("{table}")')
             }
-            target_columns = {column.name for column in Base.metadata.tables[table].columns}
-            extras = sorted(source_columns - target_columns)
+            target_columns = {
+                column.name for column in Base.metadata.tables[target_name].columns
+            }
+            allowed_extras = (
+                LEGACY_SOURCE_ONLY_COLUMNS if table in SOURCE_TO_TARGET_TABLES else set()
+            )
+            extras = sorted(source_columns - target_columns - allowed_extras)
             if extras:
                 ignored_columns[table] = extras
         if ignored_columns:
@@ -334,6 +363,13 @@ def _require_empty_target(connection) -> None:
         )
 
 
+def _id_set(connection, table_name: str) -> set[int]:
+    return {
+        int(row[0])
+        for row in connection.execute(text(f'SELECT id FROM "{table_name}"'))
+    }
+
+
 def _copy_source_tables(
     source_connection: sqlite3.Connection,
     target_connection,
@@ -362,11 +398,20 @@ def _copy_source_tables(
 
     for table in Base.metadata.sorted_tables:
         name = table.name
-        if name in LINEAGE_TABLES or name in EXCLUDED_TABLES or name not in source_tables:
+        source_name = TARGET_TO_SOURCE_TABLES.get(name, name)
+        if name in SKIPPED_SOURCE_TABLES or source_name not in source_tables:
             continue
         target_columns = {column.name: column for column in table.columns}
         rows: list[dict[str, Any]] = []
-        for source_row in _source_rows(source_connection, name):
+        existing_ids: dict[str, set[int]] | None = None
+        if name == "document_issuances":
+            existing_ids = {
+                "policies": _id_set(target_connection, "policies"),
+                "customers": _id_set(target_connection, "customers"),
+                "additional_interests": _id_set(target_connection, "additional_interests"),
+                "app_users": _id_set(target_connection, "app_users"),
+            }
+        for source_row in _source_rows(source_connection, source_name):
             source_id = source_row.get("id", source_row["__source_rowid__"])
             status = str(source_row.get("status") or "")
             if name == "jobs" and status not in {
@@ -385,16 +430,32 @@ def _copy_source_tables(
             if name == "job_outbox" and status in {"pending", "dispatching"}:
                 exclude_row(name, source_id)
                 continue
-            try:
-                values = {
-                    key: _coerce_value(target_columns[key], value)
-                    for key, value in source_row.items()
-                    if key in target_columns
-                }
-            except (TypeError, ValueError) as exc:
-                raise LegacyMigrationError(
-                    f"Source table {name} row ID {source_id} has an invalid typed value."
-                ) from exc
+            if name == "document_issuances":
+                if existing_ids is None:
+                    raise LegacyMigrationError("Document issuance import is missing target IDs.")
+                values = issuance_values_from_legacy_row(
+                    source_row,
+                    policy_ids=existing_ids["policies"],
+                    customer_ids=existing_ids["customers"],
+                    additional_interest_ids=existing_ids["additional_interests"],
+                    actor_ids=existing_ids["app_users"],
+                )
+                if not values["holder_name"]:
+                    exclude_row(source_name, source_id)
+                    continue
+                if values.get("id") is None:
+                    values.pop("id", None)
+            else:
+                try:
+                    values = {
+                        key: _coerce_value(target_columns[key], value)
+                        for key, value in source_row.items()
+                        if key in target_columns
+                    }
+                except (TypeError, ValueError) as exc:
+                    raise LegacyMigrationError(
+                        f"Source table {name} row ID {source_id} has an invalid typed value."
+                    ) from exc
             if name == "jobs":
                 included_job_ids.add(int(source_id))
             if name == "policies" and values.get("replaced_by_policy_id") is not None:
@@ -419,17 +480,19 @@ def _copy_source_tables(
             maps.append(
                 {
                     "run_id": run_id,
-                    "source_table": name,
+                    "source_table": source_name,
                     "source_id": str(source_id),
                     "target_table": name,
                     "target_id": str(values.get("id", source_id)),
-                    "action": "transformed" if name in TRANSFORMED_TABLES else "imported",
+                    "action": "transformed"
+                    if source_name in TRANSFORMED_TABLES or name in TRANSFORMED_TABLES
+                    else "imported",
                 }
             )
         if rows:
             target_connection.execute(table.insert(), rows)
 
-    for name in sorted(source_tables & (EXCLUDED_TABLES | LINEAGE_TABLES)):
+    for name in sorted(source_tables & SKIPPED_SOURCE_TABLES):
         for source_row in _source_rows(source_connection, name):
             source_id = source_row.get("id", source_row["__source_rowid__"])
             exclude_row(name, source_id)

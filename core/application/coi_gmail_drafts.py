@@ -256,6 +256,7 @@ class CoiGmailDraftService:
                 job_uuid,
                 holder_names=(holder_name,),
                 correlation_id=run_id,
+                delivery_channel="gmail_draft",
             )
         self.delivery.record_gmail_draft_event(
             "gmail_coi_draft_created",
@@ -421,6 +422,7 @@ class CoiGmailDraftService:
             self.composition.record_generated_interests_for_job(
                 job_uuid,
                 holder_names=succeeded_holders,
+                delivery_channel="bulk_gmail_draft",
             )
         return results
 

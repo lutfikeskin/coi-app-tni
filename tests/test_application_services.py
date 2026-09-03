@@ -36,6 +36,7 @@ from core.database import (
     AuditEvent,
     Customer,
     CustomerEntity,
+    DocumentIssuance,
     Driver,
     Coverage,
     Policy,
@@ -580,6 +581,46 @@ def test_coi_workflow_records_generated_interest_idempotently(mock_db_session):
         "coi_type": "Certificate Holder",
         "status": "created",
     }
+
+
+def test_coi_workflow_records_each_certificate_print(mock_db_session):
+    policy = Policy(
+        policy_number="COI-PRINT-1",
+        insured_name="W&G LOGISTIC NO LIMITS LLC",
+    )
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+    seed_policy_master_term_and_baseline(mock_db_session, policy)
+    service = COIWorkflowService(
+        session=mock_db_session,
+        actor=AuditActor(user_id=None, email="agent@example.com", role="user"),
+    )
+    request = COIGeneratedInterest(
+        policy_id=policy.id,
+        holder_name="Delta Express INC",
+        address="100 Main St",
+        city="Dallas",
+        state="TX",
+        zip_code="75001",
+        interest_type="Certificate Holder",
+    )
+
+    first = service.record_generated_interest(request)
+    service.record_certificate_issuance(
+        request, interest_id=first.interest_id, delivery_channel="single_pdf"
+    )
+    second = service.record_generated_interest(request)
+    service.record_certificate_issuance(
+        request, interest_id=second.interest_id, delivery_channel="gmail_draft"
+    )
+
+    rows = mock_db_session.query(DocumentIssuance).order_by(DocumentIssuance.id).all()
+    assert second.created is False
+    assert len(policy.additional_interests) == 1
+    assert len(rows) == 2
+    assert [row.delivery_channel for row in rows] == ["single_pdf", "gmail_draft"]
+    assert rows[0].holder_name_key == rows[1].holder_name_key
+    assert rows[0].document_kind == "certificate_of_insurance"
 
 
 def test_coi_workflow_preserves_manual_interests_and_distinguishes_type(mock_db_session):

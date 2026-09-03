@@ -112,6 +112,32 @@ def test_inventory_rejects_unknown_tables(tmp_path):
         inventory_source(sqlite_path=source)
 
 
+def test_inventory_maps_legacy_coi_issuances(tmp_path):
+    source = _source_database(tmp_path)
+    connection = sqlite3.connect(source)
+    try:
+        connection.execute(
+            "CREATE TABLE coi_issuances ("
+            "id INTEGER PRIMARY KEY, "
+            "additional_interest_id INTEGER, "
+            "FOREIGN KEY (additional_interest_id) REFERENCES additional_interests(id)"
+            ")"
+        )
+        connection.execute(
+            "INSERT INTO coi_issuances (id, additional_interest_id) VALUES (1, 999)"
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    report = inventory_source(sqlite_path=source)
+
+    assert report["ok"] is True
+    assert report["counts"]["coi_issuances"] == 1
+    assert report["classifications"]["coi_issuances"] == "transformed"
+    assert report["finding_count"] == 0
+
+
 def test_identity_normalization_never_merges_same_name_customers(tmp_path):
     engine = init_db(str(tmp_path / "identity.db"))
     session = get_session(engine)

@@ -259,7 +259,9 @@ def _render_bulk_batch_review(
                 if str(interest.holder_name).strip().casefold() in succeeded_names
             )
             if succeeded_interests:
-                record_coi_interests(ctx, succeeded_interests)
+                record_coi_interests(
+                    ctx, succeeded_interests, delivery_channel="bulk_gmail_draft"
+                )
 
             batch_state["draft_confirmed"] = True
             batch_state["rows"] = _merge_bulk_operation_results(batch_state["rows"], results)

@@ -814,6 +814,11 @@ class CoiCompositionService:
         self.record_generated_interests_for_job(
             job_uuid,
             correlation_id=correlation_id,
+            delivery_channel=(
+                "bulk_zip"
+                if detail is not None and detail.job_type == COI_GENERATE_BULK_ZIP_JOB_TYPE
+                else "single_pdf"
+            ),
         )
         self.delivery.record_coi_audit(
             "coi.downloaded",
@@ -835,6 +840,7 @@ class CoiCompositionService:
         *,
         holder_names: list[str] | tuple[str, ...] | None = None,
         correlation_id: str | None = None,
+        delivery_channel: str = "single_pdf",
     ) -> list[COIInterestRecordResult]:
         """Persist generated COI holders after download or successful Gmail draft delivery."""
         interests = self._generated_interests_for_job(
@@ -843,12 +849,17 @@ class CoiCompositionService:
         )
         results: list[COIInterestRecordResult] = []
         for interest in interests:
-            results.append(
-                self.workflow.record_generated_interest(
-                    interest,
-                    correlation_id=correlation_id,
-                )
+            result = self.workflow.record_generated_interest(
+                interest,
+                correlation_id=correlation_id,
             )
+            self.workflow.record_certificate_issuance(
+                interest,
+                interest_id=result.interest_id,
+                delivery_channel=delivery_channel,
+                correlation_id=correlation_id,
+            )
+            results.append(result)
         return results
 
     def _holder_snapshot(self, holder: dict) -> dict[str, str]:
