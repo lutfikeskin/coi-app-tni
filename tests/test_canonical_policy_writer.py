@@ -261,9 +261,55 @@ def test_exact_noop_stays_revision_free(mock_db_session):
 
     assert result.success is True
     assert result.updated_existing is False
+    assert result.no_change is True
     assert "No changes detected" in result.message
     assert _counts(mock_db_session, policy.id)["revisions"] == before["revisions"]
     assert mock_db_session.query(PolicyHistory).filter_by(policy_id=policy.id).count() == 0
+
+
+def test_exact_noop_without_identity_does_not_relink_customer(
+    mock_db_session,
+    monkeypatch,
+):
+    review = PolicyReviewService(mock_db_session)
+    payload = _payload("WRITER-NOOP-NO-IDENTITY")
+    assert review.save_reviewed(copy.deepcopy(payload)).success is True
+
+    def unexpected(*_args, **_kwargs):
+        raise AssertionError("identity work must not run without an explicit decision")
+
+    monkeypatch.setattr(review.persistence, "_link_customer_from_extraction", unexpected)
+    monkeypatch.setattr(review.persistence, "_sync_identity_bridge", unexpected)
+
+    result = review.save_reviewed(copy.deepcopy(payload), has_existing_policy=True)
+
+    assert result.success is True
+    assert result.no_change is True
+
+
+def test_legacy_organization_customer_exact_noop_succeeds(mock_db_session):
+    review = PolicyReviewService(mock_db_session)
+    payload = _payload("WRITER-LEGACY-ORG-NOOP")
+    assert review.save_reviewed(copy.deepcopy(payload)).success is True
+    policy = (
+        mock_db_session.query(Policy)
+        .filter_by(policy_number="WRITER-LEGACY-ORG-NOOP")
+        .one()
+    )
+    legacy_customer = Customer(full_name="LEGACY LOGISTICS LLC")
+    mock_db_session.add(legacy_customer)
+    mock_db_session.flush()
+    policy.customer_id = legacy_customer.id
+    mock_db_session.commit()
+    before_revisions = mock_db_session.query(PolicyRevision).count()
+
+    result = review.save_reviewed(copy.deepcopy(payload), has_existing_policy=True)
+
+    mock_db_session.refresh(policy)
+    assert result.success is True
+    assert result.no_change is True
+    assert policy.customer_id == legacy_customer.id
+    assert mock_db_session.query(PolicyRevision).count() == before_revisions
 
 
 def test_identity_only_update_stays_revision_free(mock_db_session):
@@ -284,6 +330,7 @@ def test_identity_only_update_stays_revision_free(mock_db_session):
 
     mock_db_session.refresh(policy)
     assert result.success is True
+    assert result.no_change is True
     assert policy.customer_id == customer.id
     assert mock_db_session.query(PolicyRevision).count() == before
     assert mock_db_session.query(PolicyHistory).filter_by(policy_id=policy.id).count() == 0

@@ -12,6 +12,17 @@ from core.database import get_session
 
 
 SessionFactory = Callable[[Engine], Session]
+PostCommitCallback = Callable[[], None]
+_POST_COMMIT_CALLBACKS_KEY = "unit_of_work_post_commit_callbacks"
+
+
+def register_post_commit_callback(
+    session: Session,
+    callback: PostCommitCallback,
+) -> None:
+    """Run an external side effect only after the owning UoW commits."""
+    callbacks = session.info.setdefault(_POST_COMMIT_CALLBACKS_KEY, [])
+    callbacks.append(callback)
 
 
 class UnitOfWork:
@@ -59,11 +70,15 @@ class UnitOfWork:
 
         self.session.commit()
         self._committed = True
+        callbacks = self.session.info.pop(_POST_COMMIT_CALLBACKS_KEY, [])
+        for callback in callbacks:
+            callback()
 
     def rollback(self) -> None:
         """Roll back pending work while keeping the context usable."""
 
         self.session.rollback()
+        self.session.info.pop(_POST_COMMIT_CALLBACKS_KEY, None)
         self._committed = False
 
     def close(self) -> None:

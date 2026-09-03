@@ -906,6 +906,7 @@ class JobOperationsService:
             .update(
                 {
                     Artifact.status: ArtifactStatus.EXPIRED.value,
+                    Artifact.expires_at: now,
                     Artifact.delete_error_code: None,
                 },
                 synchronize_session=False,

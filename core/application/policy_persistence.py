@@ -26,7 +26,6 @@ from core.application.canonical_policy_writer import (
     CHANGE_KIND_MANUAL_EDIT,
     CHANGE_KIND_PREMIUM_SYNC,
     CHANGE_KIND_RE_EXTRACTION,
-    CanonicalPolicyWriter,
     CanonicalProjectionResult,
     UnsuccessfulProjectionError,
 )
@@ -455,6 +454,9 @@ class PolicyPersistenceService:
                     "latest policy revision is required before updating the projection"
                 )
             canonical_payload = normalize_policy_data(extraction_result, skip_nhtsa=True)
+            canonical_payload["product_extensions"] = copy.deepcopy(
+                extraction_result.get("product_extensions") or {}
+            )
             normalize_policy_naic_fields(canonical_payload.setdefault("policy", {}), existing)
             result = self._apply_canonical_write(
                 canonical_payload,
@@ -475,6 +477,9 @@ class PolicyPersistenceService:
             return self._result_tuple_from_canonical(result, updated=True)
 
         canonical_payload = normalize_policy_data(extraction_result, skip_nhtsa=True)
+        canonical_payload["product_extensions"] = copy.deepcopy(
+            extraction_result.get("product_extensions") or {}
+        )
         normalize_policy_naic_fields(canonical_payload.setdefault("policy", {}), None)
         new_policy = create_policy_from_dict(
             self._flatten_payload_to_policy_dict(canonical_payload),
@@ -523,25 +528,6 @@ class PolicyPersistenceService:
                 type(exc).__name__,
             )
             raise
-
-    def _persist_reviewed_extraction(
-        self,
-        extraction_result,
-        *,
-        review_identity: ReviewIdentityDecision | None = None,
-    ) -> tuple[bool, str, Policy | None, Document | None]:
-        """Reviewed dual-write seam: persist projection and return the exact document."""
-        self._last_persisted_document = None
-        success, message = self._save_policy_from_extraction_impl(
-            extraction_result,
-            review_identity=review_identity,
-        )
-        policy = None
-        if success:
-            policy_number = (extraction_result.get("policy") or {}).get("policy_number")
-            if policy_number:
-                policy = self._queries.get_policy_by_number(policy_number)
-        return success, message, policy, self._last_persisted_document
 
     def _save_policy_from_extraction_impl(
         self,
@@ -947,39 +933,11 @@ class PolicyPersistenceService:
         policy_block = final_payload.setdefault("policy", {})
         normalize_policy_naic_fields(policy_block, policy)
 
-        # Lifecycle status is deliberately outside canonical v1. Unchanged
-        # lifecycle values are excluded from canonical change detection.
-        canonical_preview_payload = dict(final_payload)
-        canonical_preview_payload["policy"] = {
-            key: value
-            for key, value in policy_block.items()
-            if key not in {"status", "policy_status"}
-        }
-        is_changed, _, _ = HistoryService(self.session).preview_changes(
-            policy, canonical_preview_payload
-        )
-
-        # The zero-revision baseline gate must run before the manual no-op
-        # shortcut. A term link alone is not enough to establish revision
-        # authority, and this path must not write telemetry/audit rows first.
         term = self.session.get(PolicyTerm, policy.policy_term_id)
         if term is None:
             raise ConflictError(
                 "latest policy revision is required before updating the projection"
             )
-        if not is_changed:
-            CanonicalPolicyWriter(self.session, actor=self.actor)._require_matching_baseline(
-                policy, term
-            )
-            self._record_policy_event(
-                "policy_manual_update_noop",
-                status="skipped",
-                policy=policy,
-                commit=False,
-            )
-            if commit:
-                self.session.commit()
-            return True, "No changes detected."
         sidecar = self._manual_sidecar_from_policy(policy, overlay=final_payload)
         canonical_payload = self._build_full_canonical_payload_from_policy(
             policy,
@@ -999,6 +957,16 @@ class PolicyPersistenceService:
         )
         if not result.success:
             return False, result.message or ""
+        if result.no_change:
+            self._record_policy_event(
+                "policy_manual_update_noop",
+                status="skipped",
+                policy=policy,
+                commit=False,
+            )
+            if commit:
+                self.session.commit()
+            return True, "No changes detected."
         if commit:
             self.session.commit()
         return True, "Updated."
@@ -1156,6 +1124,10 @@ class PolicyPersistenceService:
             source_system=source_system,
             correlation_id=correlation_id,
         )
+        sidecar = self._operational_sidecar(
+            sidecar,
+            allow_assignments=source_system != "extraction",
+        )
         projection_callback = self._canonical_projection_callback(
             sidecar=sidecar,
             policy_term=policy_term,
@@ -1169,19 +1141,20 @@ class PolicyPersistenceService:
             # from extraction review. Apply only that noncanonical identity
             # operation; never run the full projection callback.
             if existing_policy is not None and source_system == "extraction":
-                resolver = CustomerResolver(self.session)
-                ok, error_message = self._link_customer_from_extraction(
-                    existing_policy,
-                    dict(sidecar),
-                    resolver=resolver,
-                    review_identity=review_identity,
-                )
-                if not ok:
-                    return CanonicalProjectionResult(
-                        success=False,
-                        message=error_message or "",
+                if review_identity is not None and review_identity.has_decision:
+                    resolver = CustomerResolver(self.session)
+                    ok, error_message = self._link_customer_from_extraction(
+                        existing_policy,
+                        dict(sidecar),
+                        resolver=resolver,
+                        review_identity=review_identity,
                     )
-                self._sync_identity_bridge(existing_policy, dict(sidecar))
+                    if not ok:
+                        return CanonicalProjectionResult(
+                            success=False,
+                            message=error_message or "",
+                        )
+                    self._sync_identity_bridge(existing_policy, dict(sidecar))
                 run_id = sidecar.get("_extraction_run_id")
                 if isinstance(run_id, int) and not isinstance(run_id, bool) and run_id > 0:
                     source_hash = sidecar.get("_source_document_sha256")
@@ -1224,6 +1197,32 @@ class PolicyPersistenceService:
             projection_callback,
             no_op_callback=_no_op_callback,
         )
+
+    def _operational_sidecar(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        allow_assignments: bool = False,
+    ) -> dict[str, Any]:
+        """Return the explicitly allowlisted noncanonical extraction metadata."""
+        sidecar: dict[str, Any] = {}
+        for key in self._OPERATIONAL_TOP_KEYS:
+            if key in payload:
+                sidecar[key] = copy.deepcopy(payload[key])
+
+        raw_policy = payload.get("policy") or {}
+        sidecar_policy: dict[str, Any] = {}
+        if self._FORMATTING_EXCEPTION in raw_policy:
+            sidecar_policy[self._FORMATTING_EXCEPTION] = raw_policy[
+                self._FORMATTING_EXCEPTION
+            ]
+        for key in self._OPERATIONAL_POLICY_KEYS:
+            if key in {"customer_id", "account_id"} and not allow_assignments:
+                continue
+            if key in raw_policy:
+                sidecar_policy[key] = copy.deepcopy(raw_policy[key])
+        sidecar["policy"] = sidecar_policy
+        return sidecar
 
     def _draft_from_canonical_payload(
         self,
