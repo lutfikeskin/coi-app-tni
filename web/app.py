@@ -29,8 +29,10 @@ from web.routes.database_customers import router as database_customers_router
 from web.routes.database_reports import router as database_reports_router
 from web.routes.gmail import router as gmail_router
 from web.routes.health import router as health_router
+from web.routes.cancellation import router as cancellation_router
 from web.routes.coi import router as coi_router
 from web.routes.evaluation_corpus import router as evaluation_corpus_router
+from web.routes.no_loss import router as no_loss_router
 from web.routes.process_policies import router as process_policies_router
 from web.routes.shell import router as shell_router
 from web.routes.telemetry import router as telemetry_router
@@ -146,7 +148,9 @@ def create_app(
     app.include_router(audit_router)
     app.include_router(auth_router)
     app.include_router(bitrix_router)
+    app.include_router(cancellation_router)
     app.include_router(coi_router)
+    app.include_router(no_loss_router)
     app.include_router(database_router)
     app.include_router(database_customers_router)
     app.include_router(database_reports_router)

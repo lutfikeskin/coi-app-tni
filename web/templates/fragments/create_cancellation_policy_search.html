@@ -1,0 +1,34 @@
+<div class="coi-policy-search">
+  <div class="coi-policy-search-row">
+    <div class="coi-combobox" data-combobox>
+      <input
+        id="create-cancellation-query"
+        name="query"
+        type="text"
+        role="combobox"
+        aria-label="Search by policy number, insured name, VIN, or Additional Interest"
+        aria-expanded="false"
+        aria-controls="create-cancellation-search-results"
+        aria-autocomplete="list"
+        value=""
+        autocomplete="off"
+        data-combobox-input
+        placeholder="{% if cancellation.policy %}{{ cancellation.policy.policy_number }} — {{ cancellation.policy.insured_name }} · {{ cancellation.policy.carrier_name }}{% else %}Type a policy number, insured, VIN, or interest{% endif %}"
+        hx-get="/cancellation/create/search"
+        hx-target="#create-cancellation-search-results"
+        hx-swap="innerHTML"
+        hx-trigger="input changed delay:300ms"
+        hx-include="closest .coi-combobox"
+      >
+      {% if cancellation.selected_policy_id %}
+      <input type="hidden" name="policy_id" value="{{ cancellation.selected_policy_id }}">
+      {% endif %}
+      <div id="create-cancellation-search-results" class="coi-combobox-popup" data-combobox-list>
+        {% include "fragments/create_cancellation_policy_search_results.html" %}
+      </div>
+    </div>
+    {% if cancellation.policy %}
+    <a class="coi-reset-link coi-clear-policy" href="{{ cancellation.clear_policy_href }}">Clear</a>
+    {% endif %}
+  </div>
+</div>

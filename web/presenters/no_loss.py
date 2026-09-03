@@ -1,0 +1,122 @@
+"""Display models for the Create No Loss Statement page."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from urllib.parse import urlencode
+
+from core.application.dto.coi import CoiPolicyContext
+from core.application.dto.policies import PolicySummary
+
+
+@dataclass(frozen=True)
+class NoLossSearchResultView:
+    policy_id: int
+    policy_number: str
+    insured_name: str
+    carrier: str
+    status: str
+    select_action: str
+
+
+@dataclass(frozen=True)
+class NoLossPage:
+    search_query: str
+    selected_policy_id: int | None
+    policy: CoiPolicyContext | None
+    search_results: tuple[NoLossSearchResultView, ...]
+    missing_policy: bool
+    notice: str
+    search_action: str
+    select_action: str
+    preview_action: str
+    page_note: str
+    default_cancellation_date: str
+    clear_policy_href: str
+
+
+@dataclass(frozen=True)
+class NoLossPreviewPanel:
+    ok: bool
+    preview_href: str
+    download_href: str
+    filename: str
+    errors: tuple[str, ...]
+    warnings: tuple[str, ...]
+    has_last_good: bool
+
+
+def present_search_results(
+    items: tuple[PolicySummary, ...],
+    *,
+    select_action: str,
+) -> tuple[NoLossSearchResultView, ...]:
+    return tuple(
+        NoLossSearchResultView(
+            policy_id=item.id,
+            policy_number=item.policy_number or "No policy number",
+            insured_name=item.insured_name or "—",
+            carrier=item.carrier_name or "Carrier not recorded",
+            status=item.status or "—",
+            select_action=select_action,
+        )
+        for item in items
+    )
+
+
+def present_no_loss(
+    *,
+    search_query: str,
+    selected_policy_id: int | None,
+    policy: CoiPolicyContext | None,
+    search_items: tuple[PolicySummary, ...],
+    missing_policy: bool = False,
+    notice: str = "",
+    default_cancellation_date: str = "",
+) -> NoLossPage:
+    base_qs = urlencode({"query": search_query}) if search_query else ""
+    return NoLossPage(
+        search_query=search_query,
+        selected_policy_id=selected_policy_id,
+        policy=policy,
+        search_results=present_search_results(
+            search_items,
+            select_action="/no-loss/create/select-policy",
+        ),
+        missing_policy=missing_policy,
+        notice=notice,
+        search_action="/no-loss/create" + (f"?{base_qs}" if base_qs else ""),
+        select_action="/no-loss/create/select-policy",
+        preview_action="/no-loss/create/preview",
+        page_note="Generate a Statement of No Loss using data from an existing policy.",
+        default_cancellation_date=default_cancellation_date,
+        clear_policy_href="/no-loss/create",
+    )
+
+
+def present_preview(
+    *,
+    preview_key: str,
+    filename: str,
+    policy_id: int,
+    insured_name: str,
+    correlation_id: str,
+    errors: tuple[str, ...] = (),
+    warnings: tuple[str, ...] = (),
+) -> NoLossPreviewPanel:
+    download_qs = urlencode(
+        {
+            "policy_id": str(policy_id),
+            "insured_name": str(insured_name or ""),
+            "correlation_id": correlation_id,
+        }
+    )
+    return NoLossPreviewPanel(
+        ok=not errors,
+        preview_href=f"/no-loss/create/artifact/{preview_key}",
+        download_href=f"/no-loss/create/artifact/{preview_key}/download?{download_qs}",
+        filename=filename,
+        errors=errors,
+        warnings=warnings,
+        has_last_good=True,
+    )

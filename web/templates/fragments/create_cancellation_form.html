@@ -1,0 +1,73 @@
+{% if cancellation.policy %}
+<form id="create-cancellation-form" method="post" action="{{ cancellation.preview_action }}" class="coi-compose-form"
+  hx-post="{{ cancellation.preview_action }}"
+  hx-trigger="load, change delay:600ms, input delay:600ms"
+  hx-target="#create-cancellation-preview-panel"
+  hx-swap="outerHTML"
+  hx-sync="this:replace"
+>
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <input type="hidden" name="policy_id" value="{{ cancellation.selected_policy_id }}">
+
+  <section class="coi-card coi-editor-section coi-insured-section" aria-labelledby="create-cancellation-insured-heading">
+    <div class="coi-card-heading">
+      <h3 id="create-cancellation-insured-heading">Insured Details</h3>
+    </div>
+    <p class="section-empty">Edits here affect only the generated PDF, never the saved policy record.</p>
+    <fieldset class="insured-overlay">
+      <legend class="visually-hidden">Insured and carrier</legend>
+      <div class="coi-field-grid">
+        <label for="cancellation-insured-name">Insured Name
+          <input id="cancellation-insured-name" type="text" name="insured_name" value="{{ cancellation.policy.insured_name }}">
+        </label>
+        <label for="cancellation-insured-state">State
+          <input id="cancellation-insured-state" type="text" name="insured_state_code" value="{{ cancellation.policy.insured_state_code }}" maxlength="2">
+        </label>
+        <label for="cancellation-insured-address">Address
+          <input id="cancellation-insured-address" type="text" name="insured_address" value="{{ cancellation.policy.insured_address }}">
+        </label>
+        <label for="cancellation-insured-zip">Zip
+          <input id="cancellation-insured-zip" type="text" name="insured_zip" value="{{ cancellation.policy.insured_zip }}">
+        </label>
+        <label for="cancellation-insured-city">City
+          <input id="cancellation-insured-city" type="text" name="insured_city" value="{{ cancellation.policy.insured_city }}">
+        </label>
+        <label for="cancellation-naic">Insurer NAIC #
+          <input id="cancellation-naic" type="text" name="naic_number" value="{{ cancellation.policy.naic_number }}">
+        </label>
+        <label for="cancellation-carrier" class="coi-field-span">Insurer Legal Name
+          <input id="cancellation-carrier" type="text" name="carrier_name" value="{{ cancellation.policy.carrier_name }}">
+        </label>
+      </div>
+    </fieldset>
+  </section>
+
+  <section class="coi-card coi-editor-section" aria-labelledby="create-cancellation-details-heading">
+    <div class="coi-card-heading">
+      <h3 id="create-cancellation-details-heading">Cancellation Details</h3>
+    </div>
+    <div class="coi-field-grid">
+      <label for="cancellation-policy-number">Policy number
+        <input id="cancellation-policy-number" type="text" value="{{ cancellation.policy.policy_number }}" disabled>
+      </label>
+      <label for="cancellation-policy-type">Policy type
+        <input id="cancellation-policy-type" type="text" name="policy_type" value="{{ cancellation.default_policy_type }}">
+      </label>
+      <label for="cancellation-term-effective">Policy term effective
+        <input id="cancellation-term-effective" type="text" value="{{ cancellation.policy.effective_date.strftime('%m/%d/%Y') if cancellation.policy.effective_date else '' }}" disabled>
+      </label>
+      <label for="cancellation-term-expiration">Policy term expiration
+        <input id="cancellation-term-expiration" type="text" value="{{ cancellation.policy.expiration_date.strftime('%m/%d/%Y') if cancellation.policy.expiration_date else '' }}" disabled>
+      </label>
+      <label for="cancellation-date">Cancellation date
+        <input id="cancellation-date" type="date" name="cancellation_date" value="{{ cancellation.default_cancellation_date }}">
+      </label>
+      <label for="cancellation-agency-code">Agency code
+        <input id="cancellation-agency-code" type="text" value="{{ cancellation.agency_code }}" disabled>
+      </label>
+    </div>
+  </section>
+</form>
+{% else %}
+<p class="section-empty">Search and select a policy to create a cancellation request.</p>
+{% endif %}

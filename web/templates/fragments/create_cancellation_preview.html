@@ -1,0 +1,44 @@
+<div id="create-cancellation-preview-panel" class="coi-preview-panel" aria-live="polite">
+  <div class="section-heading">
+    <div>
+      <p class="coi-step-label">Step 2 of 2</p>
+      <h3>Preview &amp; download</h3>
+    </div>
+  </div>
+  <p id="create-cancellation-preview-indicator" class="htmx-indicator" role="status">Generating preview…</p>
+
+  {% if preview.errors %}
+  <div class="form-notice notice-error" role="alert">
+    <h4>Preview could not be updated</h4>
+    <ul>
+      {% for error in preview.errors %}<li>{{ error }}</li>{% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  {% if preview.warnings %}
+  <div class="form-notice notice-warning" role="status">
+    <ul>
+      {% for warning in preview.warnings %}<li>{{ warning }}</li>{% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  {% if preview.has_last_good %}
+  <p class="coi-preview-filename">{{ preview.filename }}</p>
+  <div class="pdf-preview-frame">
+    <iframe
+      src="{{ preview.preview_href }}"
+      title="Cancellation request preview"
+      width="100%"
+      height="780"
+    ></iframe>
+  </div>
+  <div class="coi-generate-actions">
+    <a class="primary-button" href="{{ preview.download_href }}" download>Download PDF</a>
+  </div>
+  <p class="section-empty">Use the browser PDF controls above, or <a href="{{ preview.preview_href }}" target="_blank" rel="noopener">open the preview in a new tab</a>.</p>
+  {% elif not preview.errors %}
+  <p class="coi-preview-awaiting" role="status">Select a policy and complete the form to view the cancellation request preview.</p>
+  {% endif %}
+</div>

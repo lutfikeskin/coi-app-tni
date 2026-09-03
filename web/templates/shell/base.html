@@ -1,6 +1,7 @@
 <!doctype html>
 {% import "macros/ui.html" as ui %}
 <html lang="en">
+
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -30,6 +31,7 @@
   <script src="{{ url_for('static', path='/js/review-draft-autosave.js') }}" defer></script>
   <script src="{{ url_for('static', path='/js/shell.js') }}" defer></script>
 </head>
+
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
   <div class="shell">
@@ -63,16 +65,40 @@
       <nav aria-label="Primary" class="primary-nav">
         <p class="nav-label">Workspace</p>
         {% for item in nav_items if item.group == 'primary' %}
-        <a href="{{ item.href }}" {% if item.href == active_path or (item.href == '/database' and active_path.startswith('/database')) %}aria-current="page"{% endif %} aria-label="{{ item.label }}">
+        {% if item.children %}
+        {% set is_group_active = item.children | selectattr('href', 'equalto', active_path) | list %}
+        <details class="nav-group" {% if is_group_active %}open{% endif %}>
+          <summary aria-label="{{ item.label }}">
+            <span class="nav-icon" aria-hidden="true">{{ ui.icon(item.icon) }}</span>
+            <span class="nav-link-label">{{ item.label }}</span>
+            <span class="rail-popover" role="tooltip" aria-hidden="true">{{ item.label }}</span>
+            <span class="nav-group-chevron" aria-hidden="true">{{ ui.icon('chevron-down') }}</span>
+          </summary>
+          <div class="nav-group-children">
+            {% for child in item.children %}
+            <a href="{{ child.href }}" class="nav-child-link" {% if child.href==active_path %}aria-current="page" {%
+              endif %} aria-label="{{ child.label }}">
+              <span class="nav-icon" aria-hidden="true">{{ ui.icon(child.icon) }}</span>
+              <span class="nav-link-label">{{ child.label }}</span>
+              <span class="rail-popover" role="tooltip" aria-hidden="true">{{ child.label }}</span>
+            </a>
+            {% endfor %}
+          </div>
+        </details>
+        {% else %}
+        <a href="{{ item.href }}" {% if item.href==active_path or (item.href=='/database' and
+          active_path.startswith('/database')) %}aria-current="page" {% endif %} aria-label="{{ item.label }}">
           <span class="nav-icon" aria-hidden="true">{{ ui.icon(item.icon) }}</span>
           <span class="nav-link-label">{{ item.label }}</span>
           <span class="rail-popover" role="tooltip" aria-hidden="true">{{ item.label }}</span>
         </a>
+        {% endif %}
         {% endfor %}
         {% if nav_items | selectattr('group', 'equalto', 'admin') | list %}
         <p class="nav-label admin-label">Insights</p>
         {% for item in nav_items if item.group == 'admin' %}
-        <a href="{{ item.href }}" {% if item.href == active_path or (item.href == '/database' and active_path.startswith('/database')) %}aria-current="page"{% endif %} aria-label="{{ item.label }}">
+        <a href="{{ item.href }}" {% if item.href==active_path or (item.href=='/database' and
+          active_path.startswith('/database')) %}aria-current="page" {% endif %} aria-label="{{ item.label }}">
           <span class="nav-icon" aria-hidden="true">{{ ui.icon(item.icon) }}</span>
           <span class="nav-link-label">{{ item.label }}</span>
           <span class="rail-popover" role="tooltip" aria-hidden="true">{{ item.label }}</span>
@@ -83,12 +109,26 @@
 
       <div class="rail-utility">
         <details class="service-status">
-          <summary><span class="utility-icon" aria-hidden="true">{{ ui.icon('activity') }}</span><span class="utility-label">Service status</span><span class="rail-popover" role="tooltip" aria-hidden="true">Service status</span></summary>
+          <summary><span class="utility-icon" aria-hidden="true">{{ ui.icon('activity') }}</span><span
+              class="utility-label">Service status</span><span class="rail-popover" role="tooltip"
+              aria-hidden="true">Service status</span></summary>
           <dl>
-            <div><dt>Gemini</dt><dd>{{ gemini_status }}</dd></div>
-            <div class="gmail-row"><dt>Gmail</dt><dd>{% include "fragments/gmail_status.html" %}</dd></div>
-            <div><dt>Usage</dt><dd>{{ usage_status }}</dd></div>
-            {% if daily_cost is not none %}<div><dt>Today</dt><dd>${{ '%.4f' | format(daily_cost) }} · {{ daily_calls }} calls</dd></div>{% endif %}
+            <div>
+              <dt>Gemini</dt>
+              <dd>{{ gemini_status }}</dd>
+            </div>
+            <div class="gmail-row">
+              <dt>Gmail</dt>
+              <dd>{% include "fragments/gmail_status.html" %}</dd>
+            </div>
+            <div>
+              <dt>Usage</dt>
+              <dd>{{ usage_status }}</dd>
+            </div>
+            {% if daily_cost is not none %}<div>
+              <dt>Today</dt>
+              <dd>${{ '%.4f' | format(daily_cost) }} · {{ daily_calls }} calls</dd>
+            </div>{% endif %}
           </dl>
         </details>
 
@@ -101,10 +141,14 @@
             </div>
           </div>
           <div class="identity-actions">
-            {% if settings_visible %}<a href="/admin/settings" aria-label="Settings"><span class="utility-icon" aria-hidden="true">{{ ui.icon('settings') }}</span><span class="utility-label">Settings</span><span class="rail-popover" role="tooltip" aria-hidden="true">Settings</span></a>{% endif %}
+            {% if settings_visible %}<a href="/admin/settings" aria-label="Settings"><span class="utility-icon"
+                aria-hidden="true">{{ ui.icon('settings') }}</span><span class="utility-label">Settings</span><span
+                class="rail-popover" role="tooltip" aria-hidden="true">Settings</span></a>{% endif %}
             <form method="post" action="/auth/logout">
               <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-              <button type="submit" aria-label="Log out"><span class="utility-icon" aria-hidden="true">{{ ui.icon('logout') }}</span><span class="utility-label">Log out</span><span class="rail-popover" role="tooltip" aria-hidden="true">Log out</span></button>
+              <button type="submit" aria-label="Log out"><span class="utility-icon" aria-hidden="true">{{
+                  ui.icon('logout') }}</span><span class="utility-label">Log out</span><span class="rail-popover"
+                  role="tooltip" aria-hidden="true">Log out</span></button>
             </form>
           </div>
         </div>
@@ -115,14 +159,16 @@
 
     <div class="workspace">
       <div class="topbar">
-        <span class="topbar-meta" title="Usage">{{ usage_status }}{% if daily_cost is not none %} · ${{ '%.2f' | format(daily_cost) }}{% endif %}</span>
+        <span class="topbar-meta" title="Usage">{{ usage_status }}{% if daily_cost is not none %} · ${{ '%.2f' |
+          format(daily_cost) }}{% endif %}</span>
       </div>
 
       <main class="content" id="main-content" tabindex="-1">
         <div class="global-status" role="status" aria-live="polite"></div>
-{% block content %}{% endblock %}
+        {% block content %}{% endblock %}
       </main>
     </div>
   </div>
 </body>
+
 </html>

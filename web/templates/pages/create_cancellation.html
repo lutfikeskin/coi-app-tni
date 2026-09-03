@@ -1,0 +1,6 @@
+{% extends "shell/base.html" %}
+{% import "macros/ui.html" as ui %}
+{% block content %}
+{{ ui.page_header("cancellation-page-heading", "Documents", "Create Cancellation", cancellation.page_note) }}
+{% include "fragments/create_cancellation_workspace.html" %}
+{% endblock %}

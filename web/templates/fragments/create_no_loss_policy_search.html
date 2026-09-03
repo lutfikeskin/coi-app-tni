@@ -1,0 +1,34 @@
+<div class="coi-policy-search">
+  <div class="coi-policy-search-row">
+    <div class="coi-combobox" data-combobox>
+      <input
+        id="create-no-loss-query"
+        name="query"
+        type="text"
+        role="combobox"
+        aria-label="Search by policy number, insured name, VIN, or Additional Interest"
+        aria-expanded="false"
+        aria-controls="create-no-loss-search-results"
+        aria-autocomplete="list"
+        value=""
+        autocomplete="off"
+        data-combobox-input
+        placeholder="{% if no_loss.policy %}{{ no_loss.policy.policy_number }} — {{ no_loss.policy.insured_name }} · {{ no_loss.policy.carrier_name }}{% else %}Type a policy number, insured, VIN, or interest{% endif %}"
+        hx-get="/no-loss/create/search"
+        hx-target="#create-no-loss-search-results"
+        hx-swap="innerHTML"
+        hx-trigger="input changed delay:300ms"
+        hx-include="closest .coi-combobox"
+      >
+      {% if no_loss.selected_policy_id %}
+      <input type="hidden" name="policy_id" value="{{ no_loss.selected_policy_id }}">
+      {% endif %}
+      <div id="create-no-loss-search-results" class="coi-combobox-popup" data-combobox-list>
+        {% include "fragments/create_no_loss_policy_search_results.html" %}
+      </div>
+    </div>
+    {% if no_loss.policy %}
+    <a class="coi-reset-link coi-clear-policy" href="{{ no_loss.clear_policy_href }}">Clear</a>
+    {% endif %}
+  </div>
+</div>

@@ -1,0 +1,6 @@
+{% extends "shell/base.html" %}
+{% import "macros/ui.html" as ui %}
+{% block content %}
+{{ ui.page_header("no-loss-page-heading", "Documents", "Create No Loss Statement", no_loss.page_note) }}
+{% include "fragments/create_no_loss_workspace.html" %}
+{% endblock %}

@@ -1,0 +1,19 @@
+{% if cancellation.search_results %}
+<ul class="coi-combobox-options" role="listbox" aria-label="Matching policies">
+  {% for policy in cancellation.search_results %}
+  <li role="presentation">
+    <form method="post" action="{{ policy.select_action }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="policy_id" value="{{ policy.policy_id }}">
+      <input type="hidden" name="query" value="{{ cancellation.search_query }}">
+      <button type="submit" role="option" class="coi-combobox-option{% if cancellation.selected_policy_id == policy.policy_id %} is-selected{% endif %}" aria-selected="{{ 'true' if cancellation.selected_policy_id == policy.policy_id else 'false' }}">
+        <strong>{{ policy.policy_number }}</strong>
+        <span>{{ policy.insured_name }} · {{ policy.carrier }} · {{ policy.status }}</span>
+      </button>
+    </form>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="coi-combobox-empty" aria-live="polite">No policies match{% if cancellation.search_query %} “{{ cancellation.search_query }}”{% endif %}.</p>
+{% endif %}

@@ -20,6 +20,8 @@ from core.database import (
 from modules.coi.holders import build_full_address
 
 DOCUMENT_KIND_CERTIFICATE = "certificate_of_insurance"
+DOCUMENT_KIND_NO_LOSS = "no_loss_statement"
+DOCUMENT_KIND_CANCELLATION = "cancellation_request"
 LEGACY_SOURCE_TABLE = "coi_issuances"
 LEGACY_SOURCE_ONLY_COLUMNS = frozenset({"policy_number", "insured_name"})
 SOURCE_TO_TARGET_TABLES = {LEGACY_SOURCE_TABLE: DocumentIssuance.__tablename__}
@@ -148,6 +150,55 @@ def import_legacy_issuance_rows(
     }
 
 
+def record_document_issuance(
+    session: Session,
+    *,
+    policy: Policy,
+    document_kind: str,
+    holder_name: str,
+    holder_address: str | None = None,
+    interest_type: str | None = None,
+    additional_interest_id: int | None = None,
+    delivery_channel: str,
+    batch_uuid: str | None = None,
+    actor_user_id: int | None = None,
+    actor_email: str | None = None,
+    correlation_id: str | None = None,
+    issued_at: datetime | None = None,
+) -> DocumentIssuance:
+    """Record one delivered/printed document of any kind."""
+    name = str(holder_name or "").strip()
+    if not name:
+        raise ValueError("Holder name is required.")
+    kind = str(document_kind or "").strip()
+    if not kind:
+        raise ValueError("Document kind is required.")
+    channel = str(delivery_channel or "").strip()
+    if not channel:
+        raise ValueError("Delivery channel is required.")
+    row = DocumentIssuance(
+        tenant_id=DEFAULT_TENANT_ID,
+        issued_at=issued_at or datetime.utcnow(),
+        policy_id=policy.id,
+        customer_id=policy.customer_id,
+        additional_interest_id=additional_interest_id,
+        holder_name=name,
+        holder_name_key=holder_name_key(name),
+        holder_address=(str(holder_address or "").strip() or None),
+        interest_type=(str(interest_type or "").strip() or None),
+        document_kind=kind,
+        delivery_channel=channel,
+        batch_uuid=batch_uuid,
+        actor_user_id=actor_user_id,
+        actor_email=actor_email,
+        correlation_id=correlation_id,
+        source_table=None,
+    )
+    session.add(row)
+    session.flush()
+    return row
+
+
 def record_certificate_issuance(
     session: Session,
     *,
@@ -164,33 +215,21 @@ def record_certificate_issuance(
     issued_at: datetime | None = None,
 ) -> DocumentIssuance:
     """Record one delivered certificate. Duplicates are intentional (count prints)."""
-    name = str(holder_name or "").strip()
-    if not name:
-        raise ValueError("Holder name is required.")
-    channel = str(delivery_channel or "").strip()
-    if not channel:
-        raise ValueError("Delivery channel is required.")
-    row = DocumentIssuance(
-        tenant_id=DEFAULT_TENANT_ID,
-        issued_at=issued_at or datetime.utcnow(),
-        policy_id=policy.id,
-        customer_id=policy.customer_id,
-        additional_interest_id=additional_interest_id,
-        holder_name=name,
-        holder_name_key=holder_name_key(name),
-        holder_address=(str(holder_address or "").strip() or None),
-        interest_type=(str(interest_type or "").strip() or None),
+    return record_document_issuance(
+        session,
+        policy=policy,
         document_kind=DOCUMENT_KIND_CERTIFICATE,
-        delivery_channel=channel,
+        holder_name=holder_name,
+        holder_address=holder_address,
+        interest_type=interest_type,
+        additional_interest_id=additional_interest_id,
+        delivery_channel=delivery_channel,
         batch_uuid=batch_uuid,
         actor_user_id=actor_user_id,
         actor_email=actor_email,
         correlation_id=correlation_id,
-        source_table=None,
+        issued_at=issued_at,
     )
-    session.add(row)
-    session.flush()
-    return row
 
 
 def holder_issuance_counts(session: Session, policy_id: int) -> list[tuple[str, int]]:

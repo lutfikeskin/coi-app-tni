@@ -34,11 +34,12 @@ class COIDeliveryService:
         policy_id: int,
         correlation_id: str | None = None,
         metadata: dict | None = None,
+        category: str = "coi",
     ) -> None:
         record_audit(
             self.session,
             action,
-            category="coi",
+            category=category,
             outcome=outcome,
             actor=self.actor,
             correlation_id=correlation_id,

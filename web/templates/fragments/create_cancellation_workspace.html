@@ -1,0 +1,30 @@
+<section id="create-cancellation-workspace" class="coi-workspace" aria-labelledby="create-cancellation-heading">
+  <div class="coi-workflow-intro">
+    <div>
+      <p class="coi-step-label">Step 1 of 2</p>
+      <h2 id="create-cancellation-heading">Choose a policy</h2>
+    </div>
+  </div>
+  <div class="coi-top-bar">
+    <div class="coi-top-search">
+      {% include "fragments/create_cancellation_policy_search.html" %}
+    </div>
+  </div>
+
+  {% if cancellation.notice %}
+  <p class="form-notice notice-warning" role="status">{{ cancellation.notice }}</p>
+  {% endif %}
+
+  {% if cancellation.policy and not cancellation.policy.eligible and cancellation.policy.ineligible_reason %}
+  <p class="form-notice notice-warning" role="status">{{ cancellation.policy.ineligible_reason }}</p>
+  {% endif %}
+
+  <div class="create-coi-split{% if not cancellation.policy %} is-awaiting-policy{% endif %}">
+    <div class="create-coi-split-form">
+      {% include "fragments/create_cancellation_form.html" %}
+    </div>
+    <div class="create-coi-split-preview">
+      {% include "fragments/create_cancellation_preview.html" %}
+    </div>
+  </div>
+</section>

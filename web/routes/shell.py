@@ -26,13 +26,24 @@ class NavItem:
     capability: Capability
     group: str = "primary"
     icon: str = "grid"
+    children: tuple["NavItem", ...] = ()
 
 
 NAV_ITEMS = (
     NavItem("Dashboard", "/dashboard", Capability.POLICY_READ, icon="grid"),
     NavItem("Process Policies", "/policies/process", Capability.POLICY_WRITE, icon="document"),
     NavItem("Database", "/database", Capability.POLICY_READ, icon="database"),
-    NavItem("Create COI", "/coi/create", Capability.COI_COMPOSE, icon="document-plus"),
+    NavItem(
+        "Create Documents",
+        "#",
+        Capability.POLICY_READ,
+        icon="document-plus",
+        children=(
+            NavItem("Create COI", "/coi/create", Capability.COI_COMPOSE, "documents", "document"),
+            NavItem("Create No Loss Statement", "/no-loss/create", Capability.NO_LOSS_COMPOSE, "documents", "document"),
+            NavItem("Create Cancellation", "/cancellation/create", Capability.CANCELLATION_COMPOSE, "documents", "document"),
+        ),
+    ),
     NavItem("Bitrix Premiums", "/admin/bitrix-premiums", Capability.BITRIX_MANAGE, "admin", "sync"),
     NavItem("Telemetry", "/admin/telemetry", Capability.TELEMETRY_READ, "admin", "pulse"),
     NavItem("Evaluation Corpus", "/admin/evaluation-corpus", Capability.TELEMETRY_READ, "admin", "document"),
@@ -45,6 +56,8 @@ PAGE_TITLES = {
     "/policies/process": "Process Policies",
     "/database": "Database",
     "/coi/create": "Create COI",
+    "/no-loss/create": "Create No Loss Statement",
+    "/cancellation/create": "Create Cancellation",
     "/admin/bitrix-premiums": "Bitrix Premiums",
     "/admin/telemetry": "Telemetry",
     "/admin/evaluation-corpus": "Evaluation Corpus",
@@ -54,7 +67,23 @@ PAGE_TITLES = {
 
 
 def build_shell_context(request: Request, context: RequestContext) -> dict:
-    visible = [item for item in NAV_ITEMS if item.capability in context.capabilities]
+    visible: list[NavItem] = []
+    for item in NAV_ITEMS:
+        if item.children:
+            child_items = tuple(
+                child for child in item.children if child.capability in context.capabilities
+            )
+            if child_items:
+                visible.append(NavItem(
+                    item.label,
+                    item.href,
+                    item.capability,
+                    item.group,
+                    item.icon,
+                    child_items,
+                ))
+        elif item.capability in context.capabilities:
+            visible.append(item)
     settings_visible = any(
         capability in context.capabilities
         for capability in {
