@@ -112,7 +112,11 @@ def test_shell_contains_accessible_navigation_and_logout(monkeypatch, tmp_path):
     assert 'class="rail-brand-toggle"' in response.text
     assert 'class="rail-popover" role="tooltip"' in response.text
     assert 'aria-label="Open Sidebar"' in response.text
-    assert "tni.nav.collapsed" in response.text
+    # Pre-paint nav state lives in nav-prepaint.js (external, CSP has no inline
+    # script); the asset itself carries the persisted-state key.
+    assert "/js/nav-prepaint.js" in response.text
+    nav_prepaint = Path("web/static/js/nav-prepaint.js").read_text(encoding="utf-8")
+    assert "tni.nav.collapsed" in nav_prepaint
     assert 'class="nav-icon"' in response.text
     assert 'title="{{ item.label }}"' not in response.text
     assert 'aria-controls="shell-nav" aria-expanded="true"' in response.text

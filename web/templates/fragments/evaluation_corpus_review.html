@@ -47,7 +47,7 @@
         action="/admin/evaluation-corpus/jobs/{{ review.job_uuid }}/save"
         class="review-save-form"
         id="evaluation-corpus-review-form"
-        hx-post="/admin/evaluation-corpus/jobs/{{ review.job_uuid }}/expected"
+        data-allow-error-swap hx-post="/admin/evaluation-corpus/jobs/{{ review.job_uuid }}/expected"
         hx-trigger="change delay:200ms, input delay:400ms"
         hx-target="#corpus-json-panes"
         hx-swap="outerHTML"

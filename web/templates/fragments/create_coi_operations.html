@@ -4,7 +4,7 @@
     <button
       type="button"
       class="coi-reset-link"
-      hx-post="{{ coi.compose_reactive_action }}"
+      data-allow-error-swap hx-post="{{ coi.compose_reactive_action }}"
       hx-target="#create-coi-operations-section"
       hx-swap="outerHTML"
       hx-include="#create-coi-generate-form, #create-coi-type-radios"

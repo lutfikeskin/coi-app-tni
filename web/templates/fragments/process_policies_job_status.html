@@ -41,7 +41,7 @@
     {% endif %}
     <div class="process-job-status-actions">
       {% if job.can_retry %}
-      <form method="post" action="{{ job.retry_href }}" hx-post="{{ job.retry_href }}" hx-target="#process-policies-job-status" hx-swap="outerHTML">
+      <form method="post" action="{{ job.retry_href }}" data-allow-error-swap hx-post="{{ job.retry_href }}" hx-target="#process-policies-job-status" hx-swap="outerHTML">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <input type="hidden" name="idempotency_key" value="{{ job.retry_idempotency_key }}">
         <button type="submit" class="primary-button">Retry extraction</button>
@@ -50,7 +50,7 @@
       <p class="form-notice" role="status">{{ job.retry_unavailable_reason }}</p>
       {% endif %}
       {% if job.can_discard %}
-      <form method="post" action="{{ job.discard_href }}" hx-post="{{ job.discard_href }}" hx-target="#process-policies-job-status" hx-swap="outerHTML">
+      <form method="post" action="{{ job.discard_href }}" data-allow-error-swap hx-post="{{ job.discard_href }}" hx-target="#process-policies-job-status" hx-swap="outerHTML">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <button type="submit" class="secondary-button">Discard failed extraction</button>
       </form>
@@ -63,7 +63,7 @@
     <p class="form-notice" role="status">{{ job.error_message or "This extraction job was cancelled." }}</p>
     <div class="process-job-status-actions">
       {% if job.can_retry %}
-      <form method="post" action="{{ job.retry_href }}" hx-post="{{ job.retry_href }}" hx-target="#process-policies-job-status" hx-swap="outerHTML">
+      <form method="post" action="{{ job.retry_href }}" data-allow-error-swap hx-post="{{ job.retry_href }}" hx-target="#process-policies-job-status" hx-swap="outerHTML">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <input type="hidden" name="idempotency_key" value="{{ job.retry_idempotency_key }}">
         <button type="submit" class="primary-button">Retry extraction</button>

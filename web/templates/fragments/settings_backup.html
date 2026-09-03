@@ -8,11 +8,11 @@
     <div><span class="status-badge status-success">Ready</span><strong>{{ prepared_backup.filename }}</strong><small>{{ '{:,}'.format(prepared_backup.size_bytes) }} bytes · expires after 30 minutes or download</small></div>
     <div class="settings-row-actions">
       <a class="primary-button" href="/admin/settings/backup/{{ prepared_backup.token }}/download">Download ZIP</a>
-      <form method="post" action="/admin/settings/backup/discard" hx-post="/admin/settings/backup/discard" hx-target="#backup" hx-swap="outerHTML"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="token" value="{{ prepared_backup.token }}"><button class="secondary-button" type="submit">Discard</button></form>
+      <form method="post" action="/admin/settings/backup/discard" data-allow-error-swap hx-post="/admin/settings/backup/discard" hx-target="#backup" hx-swap="outerHTML"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="token" value="{{ prepared_backup.token }}"><button class="secondary-button" type="submit">Discard</button></form>
     </div>
   </div>
   {% else %}
-  <form method="post" action="/admin/settings/backup/prepare" hx-post="/admin/settings/backup/prepare" hx-target="#backup" hx-swap="outerHTML" hx-indicator="#backup-preparing">
+  <form method="post" action="/admin/settings/backup/prepare" data-allow-error-swap hx-post="/admin/settings/backup/prepare" hx-target="#backup" hx-swap="outerHTML" hx-indicator="#backup-preparing">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="primary-button" type="submit">Prepare backup</button><span id="backup-preparing" class="htmx-indicator" role="status">Building backup…</span>
   </form>
   {% endif %}

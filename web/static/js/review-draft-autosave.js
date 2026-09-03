@@ -1,5 +1,11 @@
 (() => {
-  const REVIEW_SAVE_ONLY_FIELDS = new Set(['confirm_existing_update']);
+  // Canonical serializeForm lives in form-serialize.js; fallback below keeps
+  // autosave working if that asset fails to load.
+  const REVIEW_SAVE_ONLY_FIELDS = new Set(
+    (window.TNIFormSerialize && window.TNIFormSerialize.REVIEW_SAVE_ONLY_FIELDS) || [
+      'confirm_existing_update',
+    ]
+  );
   const REVIEW_DRAFT_AUTOSAVE_RETRY_DELAYS = [700, 1400, 2800];
   let draftAutosaveTimer = null;
   let draftAutosaveInFlight = false;
@@ -8,17 +14,19 @@
   let activeReviewDraftAutosaveForm = null;
   let reviewSaveInProgress = false;
 
-  const serializeForm = (form) => {
-    const data = new FormData(form);
-    const parts = [];
-    for (const [key, value] of data.entries()) {
-      if (key === '_csrf' || key === 'idempotency_key') continue;
-      if (REVIEW_SAVE_ONLY_FIELDS.has(key)) continue;
-      parts.push(`${key}=${String(value)}`);
-    }
-    parts.sort();
-    return parts.join('&');
-  };
+  const serializeForm =
+    (window.TNIFormSerialize && window.TNIFormSerialize.serializeForm) ||
+    ((form) => {
+      const data = new FormData(form);
+      const parts = [];
+      for (const [key, value] of data.entries()) {
+        if (key === '_csrf' || key === 'idempotency_key') continue;
+        if (REVIEW_SAVE_ONLY_FIELDS.has(key)) continue;
+        parts.push(`${key}=${String(value)}`);
+      }
+      parts.sort();
+      return parts.join('&');
+    });
 
   const isReviewSaveOnlyControl = (target) => (
     target instanceof HTMLInputElement && REVIEW_SAVE_ONLY_FIELDS.has(target.name)

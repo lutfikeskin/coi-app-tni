@@ -28,7 +28,7 @@
   {% if can_cancel or can_retry %}
   <div class="report-job-actions">
     {% if can_cancel %}
-    <form method="post" action="{{ cancel_href }}" hx-post="{{ cancel_href }}" hx-target="#report-job-status" hx-swap="outerHTML">
+    <form method="post" action="{{ cancel_href }}" data-allow-error-swap hx-post="{{ cancel_href }}" hx-target="#report-job-status" hx-swap="outerHTML">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <button type="submit" class="row-action">Cancel report</button>
     </form>

@@ -50,7 +50,8 @@ def test_security_headers_and_request_metadata_are_added(monkeypatch, tmp_path):
     assert response.headers["Referrer-Policy"] == "same-origin"
     csp = response.headers["Content-Security-Policy"]
     assert "default-src 'self'" in csp
-    assert "script-src 'self' 'sha256-Ft10dQabtXgm3syV6ipqpSwXmot/ajY35XOMz5uPENI='" in csp
+    assert "script-src 'self'" in csp
+    assert "sha256-" not in csp
     assert "'unsafe-inline'" not in csp
     assert "Strict-Transport-Security" not in response.headers
 

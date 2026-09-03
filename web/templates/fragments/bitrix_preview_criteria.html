@@ -6,7 +6,7 @@
   {% endif %}
 
   <form class="bx-criteria-form" method="post" action="{{ page.criteria.preview_action }}"
-    hx-post="{{ page.criteria.preview_action }}" hx-target="#bitrix-preview-workspace" hx-swap="outerHTML"
+    data-allow-error-swap hx-post="{{ page.criteria.preview_action }}" hx-target="#bitrix-preview-workspace" hx-swap="outerHTML"
     hx-disabled-elt="find button[type='submit']" hx-indicator="#bx-fetch-indicator">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
 

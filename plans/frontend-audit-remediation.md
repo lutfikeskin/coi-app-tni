@@ -104,3 +104,46 @@ Every wave (before → after):
   - `tests/test_web_bitrix.py::test_admin_bitrix_page_shows_status_without_webhook_secret`
   - `tests/test_web_database.py::test_dashboard_and_database_assignment_queue_have_full_page_and_htmx_parity`
 - E2E `pytest tests/e2e -m e2e`: **44 passed**.
+
+## Appendix B — Wave 1 + Wave 2 record (2026-09-03, branch wave2-js-hygiene stacked on wave1)
+
+Wave 1 (branch `wave1-css-layering`, commit `55686c4`):
+- 1.1 `shell.css` FROZEN header; removed dead `color/background` in `.policy-table th`
+  (pages.css light theme already wins — verified light in baseline screenshot) and
+  dead `tbody tr:hover`. Full block-move deferred: pages.css already owns these
+  systems with equal-specificity later rules — moving shell's copies would flip
+  winners. Reconciliation is follow-up work, not this wave.
+- 1.2 `asset_version` (?v=short-sha, `dev` fallback) on all shell css/js links;
+  static middleware `max-age=300` untouched. All pages render via
+  `build_shell_context`, so no `?v=`-less links remain in shell base.
+- 1.3 `process_policies.html` header via `ui.page_header` (pixel-identical per
+ Plannotator before/after compare). Other 14 hand-rolled headers are bespoke
+  heroes (avatars, badges, back-links) the macro cannot express — left as-is.
+  Focus-outline `var(--focus)` fallbacks (tokens/shell); `.metric-grid` +
+  `.expiration-columns` 1100px breakpoint; filter labels `.62rem`→`.68rem`.
+  Remaining 38 color-mix sites degrade gracefully (borders/backgrounds) — deferred.
+- 1.4 Verified: contract tests pass, 20/20 E2E (process/dashboard/shell/baseline),
+  before/after screenshots identical except timestamps.
+
+Wave 2 (branch `wave2-js-hygiene`):
+- 2.1 New `web/static/js/form-serialize.js` (encoded, checkbox-aware incl.
+  explicit `!unchecked`, file name+size); `app.js` + `review-draft-autosave.js`
+  delegate with local fallbacks. Baselines recomputed at load in both files.
+- 2.2 `app.js` (799 lines) split by byte-exact move: `upload.js`, `combobox.js`,
+  `dirty-leave.js` (exposes `window.TNIDirtyLeave`), `pdf-viewer.js`, thin `app.js`
+  (CSRF, htmx globals, editors, slider, auto-download, COI reset, dirty-guard via
+  `window.TNIDirtyLeave` with submit-allowing fallback). Listener inventory 31→30
+  after 2.5 merge; `node --check` clean on all assets.
+- 2.3 `htmx:beforeSwap` 409/422 override scoped to `[data-allow-error-swap]`
+  (38/38 hx-post triggers tagged, enforced by new contract test);
+  `htmx:responseError` reads per-form `data-error-message` (7 key forms tagged),
+  global fallback preserved.
+- 2.4 Inline nav-collapse snippet → sync `nav-prepaint.js` (head-first, pre-paint
+  preserved); CSP drops `sha256` hash entirely; zero inline `<script>` remain in
+  templates. `tests/test_web_app.py` + `tests/test_web_shell.py` asserts updated
+  to the new contract (one Wave 2 regression caught and fixed here).
+- 2.5 Dual extraction-submit handlers merged into one (XHR path + native busy
+  fallback); progress behavior preserved.
+- 2.6 Verified: closure `1513 passed, 25 skipped, 4 failed` (identical 4
+  pre-existing failures as Wave 0 baseline); E2E `44 passed` incl. console-error
+  and CSRF asserts across upload/review/COI/database flows.

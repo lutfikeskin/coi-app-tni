@@ -178,7 +178,7 @@
       {% endif %}
 
       {% if review.can_save %}
-      <form method="post" action="{{ review.save_action }}" class="review-save-form" id="process-policies-review-form"
+      <form method="post" action="{{ review.save_action }}" data-error-message="The policy could not be saved. Your review edits remain on this page." class="review-save-form" id="process-policies-review-form"
         data-dirty-leave data-dirty-leave-message="You have unsaved review edits. Leave without saving?"
         data-review-draft-autosave data-review-draft-action="{{ review.draft_action }}">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">

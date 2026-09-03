@@ -6,7 +6,7 @@
     <div><span>Today’s calls</span><strong>{{ daily_calls }}</strong></div>
     <div><span>Estimated cost</span><strong>${{ '%.4f' | format(daily_cost) }}</strong></div>
   </div>
-  <form class="settings-confirm-form" method="post" action="/admin/settings/usage/reset" hx-post="/admin/settings/usage/reset" hx-target="#usage" hx-swap="outerHTML">
+  <form class="settings-confirm-form" method="post" action="/admin/settings/usage/reset" data-allow-error-swap hx-post="/admin/settings/usage/reset" hx-target="#usage" hx-swap="outerHTML">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <label><input type="checkbox" name="confirm" value="reset" required> I understand this clears all recorded API usage rows.</label>
     <button class="secondary-button" type="submit">Reset usage meter</button>
