@@ -45,6 +45,26 @@ def test_extraction_gemini_sdk_is_confined_to_the_adapter():
     assert offenders == []
 
 
+def test_extraction_pipeline_does_not_import_or_construct_gemini_adapter():
+    path = ROOT / "modules" / "extraction" / "pipeline.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    imported_modules: list[str] = []
+    constructed_names: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported_modules.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            imported_modules.append(node.module or "")
+        elif isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name):
+                constructed_names.append(node.func.id)
+            elif isinstance(node.func, ast.Attribute):
+                constructed_names.append(node.func.attr)
+
+    assert not any(module.endswith("gemini_transport") for module in imported_modules)
+    assert "GeminiTransport" not in constructed_names
+
+
 def test_views_do_not_construct_migrated_backend_services_directly():
     forbidden_calls = {
         "PolicyService",

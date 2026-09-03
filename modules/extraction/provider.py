@@ -140,6 +140,33 @@ class StructuredGenerationProvider(Protocol):
     ) -> StructuredGenerationResult: ...
 
 
+class ExtractionProvider(StructuredGenerationProvider, Protocol):
+    """Complete provider boundary required by the extraction runtime."""
+
+    def upload_document(self, file_bytes: bytes) -> OpaqueDocumentReference: ...
+
+    def delete_document(self, document: OpaqueDocumentReference) -> None: ...
+
+    def get_reusable_cache(
+        self, file_hash: str, cache_store: Any
+    ) -> OpaqueCacheReference | None: ...
+
+    def create_cache(
+        self, document: OpaqueDocumentReference, ttl: str = "300s"
+    ) -> OpaqueCacheReference | None: ...
+
+    def save_cache_metadata(
+        self,
+        file_hash: str,
+        cache_store: Any,
+        cache: OpaqueCacheReference,
+    ) -> None: ...
+
+    def retries_for(self, correlation_id: str) -> int: ...
+
+    def last_call_retries(self) -> int: ...
+
+
 # Short names are intentionally aliases, not separate contracts.  They keep
 # the boundary readable for adapters/tests while retaining the explicit names
 # above for production call sites.
@@ -156,6 +183,7 @@ __all__ = [
     "CacheReference",
     "DocumentRef",
     "DocumentReference",
+    "ExtractionProvider",
     "OpaqueCacheReference",
     "OpaqueDocumentReference",
     "StructuredGenerationProvider",

@@ -1,7 +1,6 @@
 import time
-from typing import Callable, Optional
+from typing import Optional
 
-from core.database import get_db_engine, get_session
 from core.logger import logger
 from core.telemetry import persist_event, new_correlation_id, short_hash
 from core.application.usage_service import UsageService
@@ -42,7 +41,7 @@ from .document_routing import (
     resolve_routing,
     routing_needs_llm_classifier,
 )
-from .gemini_transport import GeminiTransport
+from .provider import ExtractionProvider
 from .extraction_contract import EXTRACTION_MODEL, extraction_contract_fingerprint
 from .extraction_evidence import build_field_evidence
 from .pdf_ops import PdfProcessor
@@ -65,32 +64,25 @@ def _elapsed_ms(started_at: float) -> int:
     return max(0, round((time.perf_counter() - started_at) * 1000))
 
 
-def _gemini_context_status(uploaded_file, active_cache) -> str:
+def _provider_context_status(uploaded_file, active_cache) -> str:
     if not active_cache:
         return "unavailable"
     return "created" if uploaded_file else "reused"
 
 
-class GeminiExtractionPipeline:
+class ExtractionPipeline:
     def __init__(
         self,
-        api_key: str,
         session,
         *,
-        session_factory: Callable[[], object] | None = None,
+        provider: ExtractionProvider,
+        usage_service: UsageService | None = None,
     ):
         self.session = session
-        self.usage_service = UsageService(self.session)
+        self.usage_service = usage_service or UsageService(self.session)
         self.run_service = ExtractionRunService(self.session)
         self.kb = CarrierKnowledgeBase()
-        provider_session_factory = session_factory or (
-            lambda: get_session(session.get_bind())
-        )
-        self._transport = GeminiTransport(
-            api_key=api_key,
-            usage_service=self.usage_service,
-            session_factory=provider_session_factory,
-        )
+        self._provider = provider
 
     def run(
         self,
@@ -207,13 +199,13 @@ class GeminiExtractionPipeline:
         extraction_goal = None
         try:
             context_started = time.perf_counter()
-            uploaded_file, active_cache = self._prepare_gemini_context(
+            uploaded_file, active_cache = self._prepare_provider_context(
                 file_bytes, processor, ctx, cache_system, status_callback
             )
             self._record_run_step(
                 ctx,
                 "gemini_context",
-                _gemini_context_status(uploaded_file, active_cache),
+                _provider_context_status(uploaded_file, active_cache),
                 duration_ms=_elapsed_ms(context_started),
             )
             if routing_needs_llm_classifier(
@@ -230,7 +222,7 @@ class GeminiExtractionPipeline:
                 user_policy_type=user_policy_type,
                 user_document_type=user_document_type,
                 classify_fn=lambda: classify_policy(
-                    self._transport,
+                    self._provider,
                     active_cache=active_cache,
                     uploaded_file=uploaded_file,
                     correlation_id=ctx.correlation_id,
@@ -292,7 +284,7 @@ class GeminiExtractionPipeline:
             invocation_started = time.perf_counter()
             response = invoke_extraction(
                 extraction_goal,
-                transport=self._transport,
+                transport=self._provider,
                 active_cache=active_cache,
                 uploaded_file=uploaded_file,
                 user_policy_type=user_policy_type,
@@ -441,7 +433,7 @@ class GeminiExtractionPipeline:
                 # Mark it consumed before cleanup so an unexpected control-flow
                 # failure cannot make the finally block delete it twice.
                 uploaded_file = None
-                self._cleanup_uploaded_file(ctx, document_to_cleanup)
+                self._cleanup_uploaded_document(ctx, document_to_cleanup)
 
             outcome = success_outcome(self.session, ctx, started_at, final_result)
             self._finish_run(
@@ -468,13 +460,13 @@ class GeminiExtractionPipeline:
             if uploaded_file is not None:
                 document_to_cleanup = uploaded_file
                 uploaded_file = None
-                self._cleanup_uploaded_file(ctx, document_to_cleanup)
+                self._cleanup_uploaded_document(ctx, document_to_cleanup)
 
-    def _cleanup_uploaded_file(self, ctx: ExtractionContext, uploaded_file) -> None:
+    def _cleanup_uploaded_document(self, ctx: ExtractionContext, uploaded_file) -> None:
         """Best-effort cleanup for one temporary provider document reference."""
         cleanup_started = time.perf_counter()
         try:
-            self._transport.delete_uploaded_file(uploaded_file)
+            self._provider.delete_document(uploaded_file)
             cleanup_status = "success"
         except Exception:
             cleanup_status = "failed"
@@ -581,13 +573,13 @@ class GeminiExtractionPipeline:
     def _retry_count(self, correlation_id: str, before: int = 0) -> int:
         try:
             cumulative = self._safe_nonnegative_int(
-                self._transport.retries_for(correlation_id)
+                self._provider.retries_for(correlation_id)
             )
         except Exception:
             cumulative = 0
         try:
             last_call = self._safe_nonnegative_int(
-                getattr(self._transport, "_last_call_retries", 0)
+                self._provider.last_call_retries()
             )
         except Exception:
             last_call = 0
@@ -676,7 +668,7 @@ class GeminiExtractionPipeline:
         retry_before = 0
         try:
             retry_before = self._safe_nonnegative_int(
-                self._transport.retries_for(ctx.correlation_id)
+                self._provider.retries_for(ctx.correlation_id)
             )
         except Exception:
             pass
@@ -697,7 +689,7 @@ class GeminiExtractionPipeline:
             if request is None:
                 raise ValueError("targeted verification request unavailable")
             attempted = True
-            response = self._transport.generate_structured(request)
+            response = self._provider.generate_structured(request)
             elapsed_ms = _elapsed_ms(call_started)
             retry_count = self._retry_count(ctx.correlation_id, retry_before)
             usage = self._response_usage_metadata(
@@ -741,18 +733,15 @@ class GeminiExtractionPipeline:
                     ctx.usage_metadata["llm_retries"] = max(
                         self._safe_nonnegative_int(ctx.usage_metadata.get("llm_retries")),
                         self._safe_nonnegative_int(
-                            self._transport.retries_for(ctx.correlation_id)
+                            self._provider.retries_for(ctx.correlation_id)
                         ),
                     )
                 except Exception:
                     pass
 
-        if attempted:
-            final_validation = self._apply_deterministic_validation(
-                final_result, ctx, profile
-            )
-        else:
-            final_validation = initial_validation
+        final_validation = self._apply_deterministic_validation(
+            final_result, ctx, profile
+        )
         final_result["verification"] = metadata_fn(
             targets,
             used_in_current_run=attempted,
@@ -847,7 +836,7 @@ class GeminiExtractionPipeline:
             return
         result = final_result or {}
         usage = dict(usage or {})
-        usage["llm_retries"] = self._transport.retries_for(ctx.correlation_id)
+        usage["llm_retries"] = self._provider.retries_for(ctx.correlation_id)
         validation = result.get("validation") if isinstance(result, dict) else {}
         validation_summary = (
             validation.get("summary")
@@ -903,29 +892,29 @@ class GeminiExtractionPipeline:
             self._rollback_lifecycle_session()
             logger.warning(f"Extraction run failure persistence unavailable: {exc}")
 
-    def _prepare_gemini_context(
+    def _prepare_provider_context(
         self, file_bytes, processor, ctx, cache_system, status_callback
     ):
         if status_callback:
             status_callback(" Checking Context Cache...")
-        active_cache = self._transport.get_reusable_cache(ctx.file_hash, cache_system)
+        active_cache = self._provider.get_reusable_cache(ctx.file_hash, cache_system)
         uploaded_file = None
 
         if not active_cache:
-            logger.info("Uploading to Gemini File API...")
+            logger.info("Uploading document to extraction provider...")
             if status_callback:
                 status_callback(" Reading the Document...")
-            uploaded_file = self._transport.upload_to_gemini(file_bytes)
-            logger.info("File uploaded to Gemini")
+            uploaded_file = self._provider.upload_document(file_bytes)
+            logger.info("Document uploaded to extraction provider")
 
             if status_callback:
                 status_callback(" Creating Context Cache...")
             if not cache_system.is_marked_non_cacheable(
                 ctx.file_hash
             ) and self._should_attempt_cache(processor):
-                active_cache = self._transport.create_cache(uploaded_file)
+                active_cache = self._provider.create_cache(uploaded_file)
                 if active_cache:
-                    self._transport.save_cache_metadata(
+                    self._provider.save_cache_metadata(
                         ctx.file_hash, cache_system, active_cache
                     )
             else:
@@ -942,7 +931,7 @@ class GeminiExtractionPipeline:
         ctx.usage_metadata["llm_retries"] = ctx.usage_metadata.get(
             "llm_retries", 0
         ) + self._safe_nonnegative_int(
-            getattr(self._transport, "_last_call_retries", 0)
+            self._provider.last_call_retries()
         )
         usage = getattr(response, "usage", None)
         if usage is None:
@@ -1011,19 +1000,16 @@ def process_pdf(
     correlation_id: Optional[str] = None,
     session=None,
 ):
-    owns_session = session is None
-    if session is None:
-        session = get_session(get_db_engine())
-    try:
-        pipeline = GeminiExtractionPipeline(api_key=api_key, session=session)
-        return pipeline.run(
-            file_bytes,
-            status_callback,
-            force_refresh=force_refresh,
-            user_policy_type=user_policy_type,
-            user_document_type=user_document_type,
-            correlation_id=correlation_id,
-        )
-    finally:
-        if owns_session:
-            session.close()
+    """Compatibility entry point; provider composition lives in ``entry.py``."""
+    from .entry import process_pdf as composed_process_pdf
+
+    return composed_process_pdf(
+        file_bytes,
+        api_key,
+        status_callback=status_callback,
+        force_refresh=force_refresh,
+        user_policy_type=user_policy_type,
+        user_document_type=user_document_type,
+        correlation_id=correlation_id,
+        session=session,
+    )

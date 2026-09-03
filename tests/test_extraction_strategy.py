@@ -12,7 +12,7 @@ import pytest
 from core.database import AppEvent, ExtractionRun
 from core.extraction_contract import extraction_contract_fingerprint
 from modules.extraction.document_routing import RoutingDecision
-from modules.extraction.pipeline import GeminiExtractionPipeline
+from modules.extraction.pipeline import ExtractionPipeline
 from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
 from modules.extraction.provider import OpaqueDocumentReference, StructuredGenerationResult
 from modules.extraction.strategy import (
@@ -238,8 +238,7 @@ def _decision():
 def test_pipeline_uses_bounded_metadata_as_runtime_guard(mock_db_session):
     processor = _processor_mock()
     transport = MagicMock()
-    pipeline = GeminiExtractionPipeline(api_key="dummy", session=mock_db_session)
-    pipeline._transport = transport
+    pipeline = ExtractionPipeline(session=mock_db_session, provider=transport)
     deferred = StrategyDecision(
         strategy=ExtractionStrategy.TARGETED,
         reason_code=DEFAULT_STRATEGY_REASON_CODE,
@@ -254,7 +253,7 @@ def test_pipeline_uses_bounded_metadata_as_runtime_guard(mock_db_session):
             with pytest.raises(ValueError, match="TARGETED extraction is deferred"):
                 pipeline.run(b"%PDF-strategy", force_refresh=True)
 
-    transport.upload_to_gemini.assert_not_called()
+    transport.upload_document.assert_not_called()
     transport.generate_structured.assert_not_called()
     assert (
         mock_db_session.query(AppEvent)
@@ -271,12 +270,11 @@ def test_pipeline_persists_one_shot_metadata_without_extra_provider_call(mock_db
     processor = _processor_mock()
     transport = MagicMock()
     transport.get_reusable_cache.return_value = None
-    transport.upload_to_gemini.return_value = OpaqueDocumentReference("document-ref")
+    transport.upload_document.return_value = OpaqueDocumentReference("document-ref")
     transport.create_cache.return_value = None
-    transport._last_call_retries = 0
+    transport.last_call_retries.return_value = 0
     transport.retries_for.return_value = 0
-    pipeline = GeminiExtractionPipeline(api_key="dummy", session=mock_db_session)
-    pipeline._transport = transport
+    pipeline = ExtractionPipeline(session=mock_db_session, provider=transport)
 
     patches = [
         patch("modules.extraction.pipeline.ExtractionCache", return_value=cache),

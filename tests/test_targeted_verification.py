@@ -150,7 +150,7 @@ def test_cache_reference_is_supported_without_document_reference():
 
 
 def test_cache_hit_resets_current_usage_without_losing_prior_correction_provenance():
-    from modules.extraction.pipeline import GeminiExtractionPipeline
+    from modules.extraction.pipeline import ExtractionPipeline
     from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
 
     cached = {
@@ -171,7 +171,7 @@ def test_cache_hit_resets_current_usage_without_losing_prior_correction_provenan
         }
     }
 
-    GeminiExtractionPipeline._mark_cached_verification(cached, COMMERCIAL_AUTO_PROFILE)
+    ExtractionPipeline._mark_cached_verification(cached, COMMERCIAL_AUTO_PROFILE)
 
     assert cached["verification"]["used_in_current_run"] is False
     assert cached["verification"]["call_count"] == 0
@@ -267,17 +267,16 @@ def _run_profiled_pipeline(
     processor = _processor()
     transport = MagicMock()
     transport.get_reusable_cache.return_value = None
-    transport.upload_to_gemini.return_value = OpaqueDocumentReference("document-ref")
+    transport.upload_document.return_value = OpaqueDocumentReference("document-ref")
     transport.create_cache.return_value = None
+    transport.last_call_retries.return_value = 0
     transport.retries_for.return_value = 0
-    transport._last_call_retries = 0
     transport.generate_structured.return_value = verifier_response or StructuredGenerationResult(
         text="not-json"
     )
-    from modules.extraction.pipeline import GeminiExtractionPipeline
+    from modules.extraction.pipeline import ExtractionPipeline
 
-    pipeline = GeminiExtractionPipeline(api_key="dummy", session=mock_db_session)
-    pipeline._transport = transport
+    pipeline = ExtractionPipeline(session=mock_db_session, provider=transport)
     patches = _pipeline_patches(
         cache,
         processor,
@@ -296,7 +295,7 @@ def _run_profiled_pipeline(
 
 
 def test_pipeline_makes_one_batched_call_and_validates_once_after_it(mock_db_session):
-    from modules.extraction.pipeline import GeminiExtractionPipeline
+    from modules.extraction.pipeline import ExtractionPipeline
     from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
 
     cache = MagicMock()
@@ -305,10 +304,10 @@ def test_pipeline_makes_one_batched_call_and_validates_once_after_it(mock_db_ses
     processor = _processor()
     transport = MagicMock()
     transport.get_reusable_cache.return_value = None
-    transport.upload_to_gemini.return_value = OpaqueDocumentReference("document-ref")
+    transport.upload_document.return_value = OpaqueDocumentReference("document-ref")
     transport.create_cache.return_value = None
+    transport.last_call_retries.return_value = 0
     transport.retries_for.return_value = 0
-    transport._last_call_retries = 0
     transport.generate_structured.return_value = StructuredGenerationResult(
         text=(
             '[{"target_id":"target-0","resolution":"CORRECTED",'
@@ -319,8 +318,7 @@ def test_pipeline_makes_one_batched_call_and_validates_once_after_it(mock_db_ses
         usage=TokenUsage(input_tokens=10, output_tokens=4, total_tokens=14),
         latency_ms=17,
     )
-    pipeline = GeminiExtractionPipeline(api_key="dummy", session=mock_db_session)
-    pipeline._transport = transport
+    pipeline = ExtractionPipeline(session=mock_db_session, provider=transport)
     assembled = _payload()
     assembled["policy"]["policy_number"] = "POL-1"
     patches = _pipeline_patches(cache, processor, assembled, COMMERCIAL_AUTO_PROFILE)
@@ -502,7 +500,7 @@ def test_full_cache_hit_skips_provider_and_resets_current_verifier_usage(
     mock_db_session,
 ):
     from core.database import ExtractionRun
-    from modules.extraction.pipeline import GeminiExtractionPipeline
+    from modules.extraction.pipeline import ExtractionPipeline
 
     cached = _payload()
     cached["policy"]["policy_number"] = "POL-1"
@@ -534,10 +532,9 @@ def test_full_cache_hit_skips_provider_and_resets_current_verifier_usage(
     cache.get.return_value = cached
     processor = _processor()
     transport = MagicMock()
+    transport.last_call_retries.return_value = 0
     transport.retries_for.return_value = 0
-    transport._last_call_retries = 0
-    pipeline = GeminiExtractionPipeline(api_key="dummy", session=mock_db_session)
-    pipeline._transport = transport
+    pipeline = ExtractionPipeline(session=mock_db_session, provider=transport)
 
     with patch(
         "modules.extraction.pipeline.ExtractionCache", return_value=cache
@@ -548,10 +545,10 @@ def test_full_cache_hit_skips_provider_and_resets_current_verifier_usage(
     assert usage["source"] == "cache"
     assert usage["cost"] == 0
     transport.get_reusable_cache.assert_not_called()
-    transport.upload_to_gemini.assert_not_called()
+    transport.upload_document.assert_not_called()
     transport.create_cache.assert_not_called()
     transport.generate_structured.assert_not_called()
-    transport.delete_uploaded_file.assert_not_called()
+    transport.delete_document.assert_not_called()
     assert data["verification"]["used_in_current_run"] is False
     assert data["verification"]["current_run"]["call_count"] == 0
     assert data["verification"]["verifier"]["usage"]["cost"] == 0.0
@@ -572,7 +569,7 @@ def test_full_cache_hit_skips_provider_and_resets_current_verifier_usage(
 
 def test_provider_failure_attempts_once_and_revalidates_once_without_mutation():
     from modules.extraction.extraction_types import ExtractionContext
-    from modules.extraction.pipeline import GeminiExtractionPipeline
+    from modules.extraction.pipeline import ExtractionPipeline
     from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
 
     class CountingProfile:
@@ -589,12 +586,12 @@ def test_provider_failure_attempts_once_and_revalidates_once_without_mutation():
         verification_metadata = COMMERCIAL_AUTO_PROFILE.verification_metadata
 
     profile = CountingProfile()
-    pipeline = object.__new__(GeminiExtractionPipeline)
+    pipeline = object.__new__(ExtractionPipeline)
     transport = MagicMock()
+    transport.last_call_retries.return_value = 0
     transport.retries_for.return_value = 0
-    transport._last_call_retries = 0
     transport.generate_structured.side_effect = RuntimeError("offline test transport")
-    pipeline._transport = transport
+    pipeline._provider = transport
     pipeline.run_service = MagicMock()
     pipeline.usage_service = MagicMock()
     context = ExtractionContext(file_bytes=b"", file_hash="m11-provider-failure", correlation_id="corr-provider-failure")
@@ -619,3 +616,60 @@ def test_provider_failure_attempts_once_and_revalidates_once_without_mutation():
     assert final.summary["total_count"] == initial.summary["total_count"]
     assert payload["verification"]["status"] == "provider_failed"
     assert payload["verification"]["call_count"] == 1
+
+
+def test_request_build_failure_keeps_initial_result_and_revalidates():
+    from modules.extraction.extraction_types import ExtractionContext
+    from modules.extraction.pipeline import ExtractionPipeline
+    from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
+
+    class BrokenRequestProfile:
+        def __init__(self):
+            self.validation_calls = 0
+
+        def validate_result(self, final_result, context=None, processor=None):
+            self.validation_calls += 1
+            return COMMERCIAL_AUTO_PROFILE.validate_result(final_result, context, processor)
+
+        def build_targeted_verification_request(self, *args, **kwargs):
+            raise ValueError("request unavailable")
+
+        verification_targets = COMMERCIAL_AUTO_PROFILE.verification_targets
+        apply_targeted_verification = COMMERCIAL_AUTO_PROFILE.apply_targeted_verification
+        verification_metadata = COMMERCIAL_AUTO_PROFILE.verification_metadata
+
+    profile = BrokenRequestProfile()
+    provider = MagicMock()
+    provider.retries_for.return_value = 0
+    provider.last_call_retries.return_value = 0
+    pipeline = object.__new__(ExtractionPipeline)
+    pipeline._provider = provider
+    pipeline.run_service = MagicMock()
+    pipeline.usage_service = MagicMock()
+    context = ExtractionContext(
+        file_bytes=b"",
+        file_hash="m11-request-failure",
+        correlation_id="corr-request-failure",
+    )
+    payload = _payload()
+    original = deepcopy(payload)
+    initial = profile.validate_result(payload, context, None)
+
+    final = pipeline._run_targeted_verification(
+        payload,
+        context,
+        profile,
+        initial,
+        page_count=2,
+        uploaded_file=OpaqueDocumentReference("document-ref"),
+        active_cache=None,
+    )
+
+    assert profile.validation_calls == 2
+    provider.generate_structured.assert_not_called()
+    assert final.summary["total_count"] == initial.summary["total_count"]
+    assert payload["vehicles"] == original["vehicles"]
+    assert payload["policy"] == original["policy"]
+    assert payload["verification"]["status"] == "unusable_output"
+    assert payload["verification"]["call_count"] == 0
+    assert payload["verification"]["usage"]["total_tokens"] == 0
