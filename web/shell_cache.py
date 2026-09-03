@@ -34,6 +34,10 @@ class ShellStatusCache:
         with self._lock:
             self._usage = (self._expires_at(), value)
 
+    def invalidate_usage(self) -> None:
+        with self._lock:
+            self._usage = None
+
     def get_gmail(self, user_id: int) -> GmailStatusView | None:
         now = time.monotonic()
         with self._lock:

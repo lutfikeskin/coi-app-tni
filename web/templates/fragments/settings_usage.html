@@ -1,0 +1,14 @@
+{% import "macros/ui.html" as ui %}
+<section class="surface-card settings-section" id="usage" aria-labelledby="usage-heading">
+  <div class="settings-section-heading"><div><span class="settings-kicker">Daily activity</span><h2 id="usage-heading">Usage</h2></div></div>
+  {% if notice %}{{ ui.notice(notice.message, notice.kind, 'alert' if notice.kind == 'error' else 'status') }}{% endif %}
+  <div class="settings-metrics">
+    <div><span>Today’s calls</span><strong>{{ daily_calls }}</strong></div>
+    <div><span>Estimated cost</span><strong>${{ '%.4f' | format(daily_cost) }}</strong></div>
+  </div>
+  <form class="settings-confirm-form" method="post" action="/admin/settings/usage/reset" hx-post="/admin/settings/usage/reset" hx-target="#usage" hx-swap="outerHTML">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label><input type="checkbox" name="confirm" value="reset" required> I understand this clears all recorded API usage rows.</label>
+    <button class="secondary-button" type="submit">Reset usage meter</button>
+  </form>
+</section>

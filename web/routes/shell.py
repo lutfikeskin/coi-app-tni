@@ -203,11 +203,3 @@ def dashboard(
         template_name="pages/dashboard.html",
         extra={"dashboard": present_dashboard(data, lookup_query=lookup_query, lookup=lookup)},
     )
-
-
-@router.get("/admin/settings", response_class=HTMLResponse)
-def settings_page(
-    request: Request,
-    context: RequestContext = Depends(require_http_capability(Capability.ADMIN_USERS)),
-):
-    return _render(request, context, template_name="pages/migration_placeholder.html")

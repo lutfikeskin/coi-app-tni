@@ -115,7 +115,8 @@ def test_shell_contains_accessible_navigation_and_logout(monkeypatch, tmp_path):
     assert "tni.nav.collapsed" in response.text
     assert 'class="nav-icon"' in response.text
     assert 'title="{{ item.label }}"' not in response.text
-    assert 'aria-controls="shell-nav" aria-expanded="true" aria-label="Collapse navigation"' in response.text
+    assert 'aria-controls="shell-nav" aria-expanded="true"' in response.text
+    assert 'aria-label="Collapse navigation"' in response.text
     assert response.text.count('class="nav-icon"') >= 7
     assert 'class="nav-link-label">Dashboard</span>' in response.text
     assert 'class="nav-link-label">Audit Log</span>' in response.text
@@ -162,8 +163,8 @@ def test_create_coi_destination_is_migrated_shell(monkeypatch, tmp_path):
     assert "COI History" not in response.text
 
 
-def test_settings_placeholder_destination_is_guarded_and_not_a_404(monkeypatch, tmp_path):
-    db_path = tmp_path / "shell-settings-placeholder.db"
+def test_settings_destination_is_migrated_and_guarded(monkeypatch, tmp_path):
+    db_path = tmp_path / "shell-settings.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     session = _session(init_db(str(db_path)), role="admin", email="admin@example.com")
 
@@ -172,8 +173,10 @@ def test_settings_placeholder_destination_is_guarded_and_not_a_404(monkeypatch, 
         response = client.get("/admin/settings")
 
     assert response.status_code == 200
-    assert "Not yet migrated" in response.text
-    assert "current production application" in response.text
+    assert "Not yet migrated" not in response.text
+    assert "Manage access, operational controls" in response.text
+    assert 'href="/admin/settings" aria-label="Settings"' in response.text
+    assert 'aria-current="page"' in response.text
 
 
 def test_shell_status_cache_removes_repeated_navigation_queries(monkeypatch, tmp_path):
@@ -186,5 +189,5 @@ def test_shell_status_cache_removes_repeated_navigation_queries(monkeypatch, tmp
         first = client.get("/admin/settings")
         second = client.get("/admin/settings")
 
-    assert 'desc="2 queries"' in first.headers["Server-Timing"]
-    assert 'desc="1 queries"' in second.headers["Server-Timing"]
+    assert 'desc="6 queries"' in first.headers["Server-Timing"]
+    assert 'desc="5 queries"' in second.headers["Server-Timing"]

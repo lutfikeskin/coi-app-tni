@@ -1,0 +1,34 @@
+{% import "macros/ui.html" as ui %}
+<section class="surface-card settings-section" id="users" aria-labelledby="users-heading">
+  <div class="settings-section-heading">
+    <div><span class="settings-kicker">Access control</span><h2 id="users-heading">Users</h2></div>
+    <span class="settings-count">{{ overview.pending | length }} pending</span>
+  </div>
+  {% if notice %}{{ ui.notice(notice.message, notice.kind, 'alert' if notice.kind == 'error' else 'status') }}{% endif %}
+  {% if overview.pending %}
+  <div class="settings-user-list">
+    {% for user in overview.pending %}
+    <article class="settings-user-row">
+      <div><strong>{{ user.email }}</strong><span>{{ user.name or user.domain or 'No profile name' }}</span></div>
+      <div class="settings-row-actions">
+        <form method="post" action="/admin/settings/users/{{ user.id }}/approve" hx-post="/admin/settings/users/{{ user.id }}/approve" hx-target="#users" hx-swap="outerHTML">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="secondary-button" type="submit">Approve</button>
+        </form>
+        <form method="post" action="/admin/settings/users/{{ user.id }}/deny" hx-post="/admin/settings/users/{{ user.id }}/deny" hx-target="#users" hx-swap="outerHTML">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="danger-button compact" type="submit">Deny</button>
+        </form>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}<p class="settings-empty">No pending users.</p>{% endif %}
+
+  <details class="settings-disclosure">
+    <summary>Recent app users</summary>
+    {% if overview.recent %}
+    <div class="settings-table-wrap"><table><thead><tr><th>User</th><th>Role</th><th>Status</th><th>Last seen</th></tr></thead><tbody>
+      {% for user in overview.recent %}<tr><td><strong>{{ user.email }}</strong><small>{{ user.name or user.domain or '' }}</small></td><td>{{ user.role | title }}</td><td><span class="status-badge status-{{ user.status }}">{{ user.status | title }}</span></td><td>{{ user.last_seen_at.strftime('%b %d, %Y · %I:%M %p') if user.last_seen_at else '—' }}</td></tr>{% endfor %}
+    </tbody></table></div>
+    {% else %}<p class="settings-empty">No app users recorded yet.</p>{% endif %}
+  </details>
+</section>

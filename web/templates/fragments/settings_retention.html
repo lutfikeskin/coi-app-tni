@@ -1,0 +1,10 @@
+{% import "macros/ui.html" as ui %}
+<section class="surface-card settings-section settings-danger-section" id="retention" aria-labelledby="retention-heading">
+  <div class="settings-section-heading"><div><span class="settings-kicker">Data lifecycle</span><h2 id="retention-heading">Retention</h2></div></div>
+  <p>Remove operational history older than the configured retention period. Current records remain available.</p>
+  {% if notice %}{{ ui.notice(notice.message, notice.kind, 'alert' if notice.kind == 'error' else 'status') }}{% endif %}
+  <div class="settings-operation-list">
+    <article><div><strong>Telemetry events</strong><span>Keep {{ event_retention_days }} days</span></div><form method="post" action="/admin/settings/retention/telemetry" hx-post="/admin/settings/retention/telemetry" hx-target="#retention" hx-swap="outerHTML"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><label><input type="checkbox" name="confirm" value="telemetry" required> Confirm cleanup</label><button class="danger-button compact" type="submit">Clear old telemetry</button></form></article>
+    <article><div><strong>Audit events</strong><span>Keep {{ audit_retention_days }} days</span></div><form method="post" action="/admin/settings/retention/audit" hx-post="/admin/settings/retention/audit" hx-target="#retention" hx-swap="outerHTML"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><label><input type="checkbox" name="confirm" value="audit" required> Confirm cleanup</label><button class="danger-button compact" type="submit">Clear expired audit</button></form></article>
+  </div>
+</section>

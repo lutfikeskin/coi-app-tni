@@ -18,6 +18,7 @@ from core.application.artifact_storage_s3 import S3ArtifactStore
 from core.application.bitrix_preview_store import BitrixPreviewStore
 from core.application.job_dispatch import CeleryJobDispatcher, InlineJobDispatcher
 from core.application.malware_scan import build_malware_scanner
+from core.application.prepared_backup_store import PreparedBackupStore
 from core.platform.config import RuntimeSettings
 from core.platform.runtime import AppRuntime
 from web.errors import install_error_handlers
@@ -36,6 +37,7 @@ from web.routes.evaluation_corpus import router as evaluation_corpus_router
 from web.routes.no_loss import router as no_loss_router
 from web.routes.process_policies import router as process_policies_router
 from web.routes.shell import router as shell_router
+from web.routes.settings import router as settings_router
 from web.routes.telemetry import router as telemetry_router
 from web.security.rate_limit import RateLimiter, build_rate_limiter
 from web.settings import WebSettings
@@ -150,6 +152,7 @@ def create_app(
     app.state.rate_limiter_override = rate_limiter
     app.state.bitrix_preview_store = BitrixPreviewStore()
     app.state.shell_status_cache = ShellStatusCache()
+    app.state.prepared_backup_store = PreparedBackupStore()
     install_security_middleware(app, web_settings)
     install_error_handlers(app)
     app.add_middleware(_StaticAssetRevalidateMiddleware)
@@ -181,6 +184,7 @@ def create_app(
     app.include_router(evaluation_corpus_router)
     app.include_router(gmail_router)
     app.include_router(process_policies_router)
+    app.include_router(settings_router)
     app.include_router(shell_router)
     app.include_router(telemetry_router)
     app.include_router(health_router)

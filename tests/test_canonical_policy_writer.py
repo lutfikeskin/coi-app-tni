@@ -214,7 +214,7 @@ def test_reviewed_update_writes_second_revision_after_direct_issuance(mock_db_se
     assert mock_db_session.query(PolicyTransaction).count() == 0
 
 
-def test_reviewed_create_and_update_round_trip_children_and_clearing(mock_db_session):
+def test_reviewed_update_clears_extracted_children_and_preserves_interests(mock_db_session):
     review = PolicyReviewService(mock_db_session)
     created = review.save_reviewed(_full_payload("WRITER-KIDS"))
     policy = mock_db_session.query(Policy).filter_by(policy_number="WRITER-KIDS").one()
@@ -239,7 +239,7 @@ def test_reviewed_create_and_update_round_trip_children_and_clearing(mock_db_ses
     assert policy.vehicles == []
     assert policy.drivers == []
     assert policy.coverages == []
-    assert policy.additional_interests == []
+    assert [row.name for row in policy.additional_interests] == ["Bank Interest"]
     assert second.revision_number == 2
     assert second.previous_revision_id == first.id
     assert first.canonical_snapshot["vehicles"]
@@ -247,7 +247,9 @@ def test_reviewed_create_and_update_round_trip_children_and_clearing(mock_db_ses
     assert second.canonical_snapshot["vehicles"] == []
     assert second.canonical_snapshot["coverages"] == []
     assert second.canonical_snapshot["drivers"] == []
-    assert second.canonical_snapshot["additional_interests"] == []
+    assert [row["name"] for row in second.canonical_snapshot["additional_interests"]] == [
+        "Bank Interest"
+    ]
 
 
 def test_exact_noop_stays_revision_free(mock_db_session):
@@ -636,6 +638,39 @@ def test_issuance_rejects_preexisting_revision(mock_db_session):
     assert mock_db_session.query(Policy).count() == 0
     assert mock_db_session.query(PolicyRevision).count() == 1
     assert _counts(mock_db_session) == before
+
+
+def test_re_extraction_preserves_existing_additional_interests(mock_db_session):
+    review = PolicyReviewService(mock_db_session)
+    initial = _payload("WRITER-INTEREST", premium="$1,000")
+    initial["additional_interests"] = [
+        {
+            "name": "Manual Certificate Holder",
+            "address": "100 Main St",
+            "interest_type": "Certificate Holder",
+        }
+    ]
+    assert review.save_reviewed(initial).success is True
+
+    update = _payload("WRITER-INTEREST", premium="$2,000")
+    update["additional_interests"] = [
+        {
+            "name": "Extracted Replacement",
+            "address": "200 Other St",
+            "interest_type": "Additional Insured",
+        }
+    ]
+    result = review.save_reviewed(update, has_existing_policy=True)
+
+    mock_db_session.expire_all()
+    policy = mock_db_session.query(Policy).filter_by(policy_number="WRITER-INTEREST").one()
+    assert result.success is True
+    assert policy.premium == "$2,000"
+    assert [
+        (interest.name, interest.address, interest.interest_type)
+        for interest in policy.additional_interests
+    ] == [("Manual Certificate Holder", "100 Main St", "Certificate Holder")]
+    assert mock_db_session.query(PolicyRevision).filter_by(policy_term_id=policy.policy_term_id).count() == 2
 
 
 def test_late_equivalence_rolls_back_projection_and_side_tables(mock_db_session):
@@ -1121,7 +1156,7 @@ def test_reviewed_save_product_extensions_roundtrip(mock_db_session):
     assert mock_db_session.query(Vehicle).filter_by(policy_id=policy.id).count() == 0
     assert mock_db_session.query(Driver).filter_by(policy_id=policy.id).count() == 0
     assert mock_db_session.query(Coverage).filter_by(policy_id=policy.id).count() == 0
-    assert mock_db_session.query(AdditionalInterest).filter_by(policy_id=policy.id).count() == 0
+    assert mock_db_session.query(AdditionalInterest).filter_by(policy_id=policy.id).count() == 1
 
     revisions = (
         mock_db_session.query(PolicyRevision)
@@ -1132,7 +1167,9 @@ def test_reviewed_save_product_extensions_roundtrip(mock_db_session):
     assert revisions[1].canonical_snapshot["vehicles"] == []
     assert revisions[1].canonical_snapshot["drivers"] == []
     assert revisions[1].canonical_snapshot["coverages"] == []
-    assert revisions[1].canonical_snapshot["additional_interests"] == []
+    assert [row["name"] for row in revisions[1].canonical_snapshot["additional_interests"]] == [
+        "Bank Interest"
+    ]
     assert revisions[1].canonical_snapshot["product_extensions"] == {
         "commercial_auto.fleet_rating": "A"
     }

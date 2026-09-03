@@ -458,6 +458,7 @@ def test_upload_and_job_status_with_inline_executor(monkeypatch, tmp_path):
         client.cookies.set("coi_session", session.raw_token)
         page = client.get("/policies/process")
         assert "Start Extraction" in page.text
+        assert 'id="upload-progress"' in page.text
         csrf, idem = _csrf_and_idempotency(page.text)
         assert idem
         response = client.post(
@@ -530,6 +531,38 @@ def test_upload_and_job_status_with_inline_executor(monkeypatch, tmp_path):
         assert "Recent activity" in settled_queue.text
         assert "Completed" in settled_queue.text
         assert "All documents handled." in settled_queue.text
+
+
+def test_queued_extraction_uses_status_badge_without_queue_progress(monkeypatch, tmp_path):
+    db_path = tmp_path / "process-queued-status.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _session(engine, role="user", email="operator@example.com")
+    pdf = _blank_pdf()
+    with UnitOfWork(engine) as uow:
+        user = uow.session.query(AppUser).filter_by(email="operator@example.com").one()
+        actor = AuditActor(user_id=int(user.id), email=user.email, role=user.role)
+        ExtractionJobService(uow.session, InMemoryArtifactStore(), actor=actor).create_process_pdf_job(
+            content=pdf,
+            filename="queued.pdf",
+            content_type="application/pdf",
+            sha256=hashlib.sha256(pdf).hexdigest(),
+            idempotency_key="queued-status-1",
+        )
+        uow.commit()
+
+    with TestClient(
+        create_app(
+            _settings(extraction_jobs_inline_enabled=True),
+            rate_limiter=MemoryRateLimiter(),
+        )
+    ) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        queue = client.get("/policies/process")
+        assert "status-queued" in queue.text
+        assert "process-row-progress" not in queue.text
+        assert "Waiting for the next available worker" not in queue.text
+
 
 def test_save_and_skip_review_actions(monkeypatch, tmp_path):
     db_path = tmp_path / "process-save-skip.db"
@@ -2026,19 +2059,20 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
         assert completion.headers["location"] == f"{job_path}/review"
         review = client.get(f"{job_path}/review")
         assert review.status_code == 200
-        assert "Existing policy found" in review.text
-        assert "View differences" in review.text
-        assert "confirm_existing_update" in review.text
-        assert "premium" in review.text.lower()
-        assert "Update existing policy" in review.text
-        assert "Create as new policy" in review.text
-        assert "disabled" in review.text
-        assert "Customer assignment" in review.text
-        assert "No customer match — needs assignment" in review.text
-        assert "Create new customer and save" in review.text
-        assert review.text.count("Save without customer") == 1
-        assert 'name="new_customer_first_name"' in review.text
-        assert 'name="new_customer_last_name"' in review.text
+        review_text = re.sub(r"\s+", " ", review.text)
+        assert "Existing policy found" in review_text
+        assert 'id="review-diff-popover"' in review_text
+        assert "confirm_existing_update" in review_text
+        assert "premium" in review_text.lower()
+        assert "Update existing policy" in review_text
+        assert "Create as new policy" in review_text
+        assert "disabled" in review_text
+        assert "Customer assignment" in review_text
+        assert "No customer match — needs assignment" in review_text
+        assert "Create new customer and save" in review_text
+        assert review_text.count("Save without customer") == 1
+        assert 'name="new_customer_first_name"' in review_text
+        assert 'name="new_customer_last_name"' in review_text
 
         blocked = client.post(
             f"{job_path}/save",

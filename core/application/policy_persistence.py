@@ -454,6 +454,14 @@ class PolicyPersistenceService:
                     "latest policy revision is required before updating the projection"
                 )
             canonical_payload = normalize_policy_data(extraction_result, skip_nhtsa=True)
+            canonical_payload["additional_interests"] = [
+                {
+                    "name": interest.name,
+                    "address": interest.address,
+                    "interest_type": interest.interest_type,
+                }
+                for interest in existing.additional_interests
+            ]
             canonical_payload["product_extensions"] = copy.deepcopy(
                 extraction_result.get("product_extensions") or {}
             )

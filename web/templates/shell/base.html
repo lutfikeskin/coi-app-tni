@@ -46,8 +46,10 @@
       <div class="rail-brand">
         <div class="rail-brand-mark">
           <img class="rail-mark" src="{{ url_for('static', path='/brand/logo.png') }}" alt="" width="40" height="40">
-          <button class="rail-brand-toggle" type="button" aria-controls="shell-nav" aria-expanded="false" aria-label="Open Sidebar" hidden>
-            <img class="rail-brand-logo" src="{{ url_for('static', path='/brand/logo.png') }}" alt="" width="40" height="40">
+          <button class="rail-brand-toggle" type="button" aria-controls="shell-nav" aria-expanded="false"
+            aria-label="Open Sidebar" hidden>
+            <img class="rail-brand-logo" src="{{ url_for('static', path='/brand/logo.png') }}" alt="" width="40"
+              height="40">
             <span class="rail-open-icon" aria-hidden="true">{{ ui.icon('sidebar') }}</span>
             <span class="rail-popover" role="tooltip" aria-hidden="true">Open Sidebar</span>
           </button>
@@ -56,7 +58,8 @@
           <strong>TNI</strong>
           <span>Ops Platform</span>
         </div>
-        <button class="rail-collapse-toggle" type="button" aria-controls="shell-nav" aria-expanded="true" aria-label="Collapse navigation">
+        <button class="rail-collapse-toggle" type="button" aria-controls="shell-nav" aria-expanded="true"
+          aria-label="Collapse navigation">
           {{ ui.icon('chevron-left') }}
         </button>
         <button class="nav-close" type="button" aria-label="Close navigation">Close</button>
@@ -141,7 +144,8 @@
             </div>
           </div>
           <div class="identity-actions">
-            {% if settings_visible %}<a href="/admin/settings" aria-label="Settings"><span class="utility-icon"
+            {% if settings_visible %}<a href="/admin/settings" aria-label="Settings" {% if
+              active_path=='/admin/settings' %}aria-current="page" {% endif %}><span class="utility-icon"
                 aria-hidden="true">{{ ui.icon('settings') }}</span><span class="utility-label">Settings</span><span
                 class="rail-popover" role="tooltip" aria-hidden="true">Settings</span></a>{% endif %}
             <form method="post" action="/auth/logout">
