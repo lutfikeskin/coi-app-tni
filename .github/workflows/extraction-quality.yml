@@ -73,6 +73,7 @@ jobs:
           tests/test_job_concurrency_postgres.py
           tests/test_policy_revision_backfill_postgres.py
           tests/test_canonical_policy_writer_postgres.py
+          tests/test_extraction_jobs.py::test_postgres_failure_before_disposition_rolls_back_entire_job_save
           tests/test_postgres_lifecycle.py
 
   live-readiness:

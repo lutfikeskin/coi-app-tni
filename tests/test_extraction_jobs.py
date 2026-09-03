@@ -22,8 +22,10 @@ from core.application.extraction_jobs import (
     EXTRACTION_PROCESS_PDF_JOB_TYPE,
     ExtractionJobExecutor,
     ExtractionJobService,
+    JobReviewSaveCommand,
     RoutedJobExecutor,
 )
+from core.application.identity_service import ReviewIdentityDecision
 from core.application.policy_review import PolicyReviewService, ReviewSaveCommand
 from core.application.job_operations import JobIdempotencyConflictError, JobOperationsService
 from core.application.malware_scan import (
@@ -46,6 +48,8 @@ from core.database import (
     ExtractionRun,
     Policy,
     PolicyHistory,
+    PolicyRelationship,
+    PolicyRevision,
     init_db,
 )
 from core.extraction_service import ExtractionService
@@ -65,24 +69,58 @@ def _actor() -> AuditActor:
     return AuditActor(user_id=1, email="op@example.com", role="user")
 
 
-def _review_service(session, store) -> PolicyReviewService:
-    return PolicyReviewService(session, actor=_actor(), artifact_store=store)
+def _review_service(session, store) -> ExtractionJobService:
+    return ExtractionJobService(session, store, actor=_actor())
 
 
 def _save_review_for_job(session, store, job_uuid: str, **kwargs):
-    if "collection_overrides" in kwargs:
-        kwargs["collections"] = kwargs.pop("collection_overrides")
-    return _review_service(session, store).save(
-        ReviewSaveCommand(job_uuid=job_uuid, **kwargs)
+    identity_keys = ("confirm_customer_id", "deny_customer_match", "create_customer_name")
+    identity_kwargs = {key: kwargs.pop(key) for key in identity_keys if key in kwargs}
+    if identity_kwargs:
+        kwargs["review_identity"] = ReviewIdentityDecision(**identity_kwargs)
+    return _review_service(session, store).save_review(
+        JobReviewSaveCommand(job_uuid=job_uuid, **kwargs)
     )
 
 
-def test_extraction_job_service_does_not_expose_review_save():
-    assert not hasattr(ExtractionJobService, "save_review_for_job")
+def test_extraction_job_service_owns_review_save():
+    assert hasattr(ExtractionJobService, "save_review")
     assert hasattr(PolicyReviewService, "save")
 
 
-def _saveable_payload(*, policy_number: str = "POL-SAVE-1", extractable: bool | None = None) -> dict:
+def test_review_save_command_job_compatibility_delegates_to_job_owner(tmp_path):
+    engine = init_db(str(tmp_path / "review-command-compat.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="compat-create")
+    _execute_with_payload(
+        engine,
+        store,
+        job_uuid,
+        _saveable_payload(policy_number="POL-COMPAT-1"),
+    )
+
+    with UnitOfWork(engine) as uow:
+        result = PolicyReviewService(
+            uow.session,
+            actor=_actor(),
+            artifact_store=store,
+        ).save(
+            ReviewSaveCommand(
+                job_uuid=job_uuid,
+                idempotency_key="compat-save",
+            )
+        )
+        uow.commit()
+
+    assert result.success is True
+    assert result.disposition == "saved"
+
+
+def _saveable_payload(
+    *,
+    policy_number: str = "POL-SAVE-1",
+    extractable: bool | None = None,
+) -> dict:
     payload: dict = {
         "document_type": "policy",
         "classification": {"policy_type": "commercial_auto", "document_type": "policy_declaration"},
@@ -438,7 +476,7 @@ def test_skip_review_without_result_artifact_removes_job_from_queue(tmp_path):
         assert review.can_skip is True
 
     with UnitOfWork(engine) as uow:
-        result = _review_service(uow.session, store).skip(
+        result = _review_service(uow.session, store).skip_review(
             job_uuid, idempotency_key="skip-missing-snapshot"
         )
         uow.commit()
@@ -447,7 +485,7 @@ def test_skip_review_without_result_artifact_removes_job_from_queue(tmp_path):
     with UnitOfWork(engine) as uow:
         job = JobOperationsService(uow.session).get(job_uuid)
         assert job.result_summary_json["review_disposition"] == "discarded"
-        replay = _review_service(uow.session, store).skip(
+        replay = _review_service(uow.session, store).skip_review(
             job_uuid, idempotency_key="skip-missing-snapshot"
         )
         assert replay.disposition == "discarded"
@@ -591,6 +629,247 @@ def test_save_review_for_job_creates_policy(tmp_path):
         assert job.result_summary_json["review_disposition"] == "saved"
         assert job.result_summary_json["review_idempotency_key"] == "save-key-1"
         assert job.result_summary_json["policy_id"] == result.policy_id
+
+
+def test_create_failure_before_disposition_rolls_back_entire_job_save(
+    tmp_path,
+    monkeypatch,
+):
+    engine = init_db(str(tmp_path / "extract-create-atomic.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="atomic-create")
+    _execute_with_payload(
+        engine,
+        store,
+        job_uuid,
+        _saveable_payload(policy_number="POL-ATOMIC-CREATE"),
+    )
+
+    monkeypatch.setattr(
+        ExtractionJobService,
+        "_after_policy_review_saved",
+        lambda *_args: (_ for _ in ()).throw(RuntimeError("injected disposition failure")),
+    )
+    with pytest.raises(RuntimeError, match="injected disposition failure"):
+        with UnitOfWork(engine) as uow:
+            _save_review_for_job(
+                uow.session,
+                store,
+                job_uuid,
+                idempotency_key="atomic-create-save",
+            )
+
+    with UnitOfWork(engine) as uow:
+        job = JobOperationsService(uow.session).get(job_uuid)
+        run = uow.session.get(
+            ExtractionRun,
+            int(job.result_summary_json["extraction_run_id"]),
+        )
+        result_artifact = JobOperationsService(uow.session).result_artifact_for_job(job)
+        assert uow.session.query(Policy).filter_by(policy_number="POL-ATOMIC-CREATE").count() == 0
+        assert uow.session.query(PolicyRevision).count() == 0
+        assert run.policy_id is None
+        assert run.document_id is None
+        assert "review_disposition" not in job.result_summary_json
+        assert result_artifact.status == ArtifactStatus.READY.value
+        assert store.get(result_artifact.storage_key)
+
+
+@pytest.mark.postgres
+def test_postgres_failure_before_disposition_rolls_back_entire_job_save(
+    postgres_database_factory,
+    monkeypatch,
+):
+    import sqlalchemy as sa
+    from alembic import command
+    from alembic.config import Config
+
+    database_url = postgres_database_factory()
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    command.upgrade(Config("alembic.ini"), "head")
+    engine = sa.create_engine(database_url)
+    store = InMemoryArtifactStore()
+    try:
+        job_uuid, _ = _seed_user_and_job(
+            engine,
+            store,
+            idempotency_key="pg-atomic-create",
+        )
+        _execute_with_payload(
+            engine,
+            store,
+            job_uuid,
+            _saveable_payload(policy_number="PG-POL-ATOMIC-CREATE"),
+        )
+        monkeypatch.setattr(
+            ExtractionJobService,
+            "_after_policy_review_saved",
+            lambda *_args: (_ for _ in ()).throw(
+                RuntimeError("injected disposition failure")
+            ),
+        )
+
+        with pytest.raises(RuntimeError, match="injected disposition failure"):
+            with UnitOfWork(engine) as uow:
+                _save_review_for_job(
+                    uow.session,
+                    store,
+                    job_uuid,
+                    idempotency_key="pg-atomic-create-save",
+                )
+
+        with UnitOfWork(engine) as uow:
+            job = JobOperationsService(uow.session).get(job_uuid)
+            run = uow.session.get(
+                ExtractionRun,
+                int(job.result_summary_json["extraction_run_id"]),
+            )
+            assert uow.session.query(Policy).filter_by(
+                policy_number="PG-POL-ATOMIC-CREATE"
+            ).count() == 0
+            assert uow.session.query(PolicyRevision).count() == 0
+            assert run.policy_id is None
+            assert run.document_id is None
+            assert "review_disposition" not in job.result_summary_json
+    finally:
+        engine.dispose()
+
+
+def test_commit_failure_keeps_review_artifacts_available(tmp_path, monkeypatch):
+    engine = init_db(str(tmp_path / "extract-commit-artifact-atomic.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="atomic-commit")
+    _execute_with_payload(
+        engine,
+        store,
+        job_uuid,
+        _saveable_payload(policy_number="POL-ATOMIC-COMMIT"),
+    )
+
+    with pytest.raises(RuntimeError, match="injected commit failure"):
+        with UnitOfWork(engine) as uow:
+            _save_review_for_job(
+                uow.session,
+                store,
+                job_uuid,
+                idempotency_key="atomic-commit-save",
+            )
+            monkeypatch.setattr(
+                uow.session,
+                "commit",
+                lambda: (_ for _ in ()).throw(RuntimeError("injected commit failure")),
+            )
+            uow.commit()
+
+    with UnitOfWork(engine) as uow:
+        job = JobOperationsService(uow.session).get(job_uuid)
+        artifacts = uow.session.query(Artifact).filter_by(job_id=job.id).all()
+        assert "review_disposition" not in job.result_summary_json
+        assert uow.session.query(Policy).filter_by(policy_number="POL-ATOMIC-COMMIT").count() == 0
+        assert all(artifact.status == ArtifactStatus.READY.value for artifact in artifacts)
+        assert all(store.get(artifact.storage_key) for artifact in artifacts)
+
+
+def test_update_failure_before_disposition_rolls_back_policy_and_revision(
+    tmp_path,
+    monkeypatch,
+):
+    engine = init_db(str(tmp_path / "extract-update-atomic.db"))
+    store = InMemoryArtifactStore()
+    initial = _saveable_payload(policy_number="POL-ATOMIC-UPDATE")
+    first_job, _ = _seed_user_and_job(engine, store, idempotency_key="atomic-update-first")
+    _execute_with_payload(engine, store, first_job, initial)
+    with UnitOfWork(engine) as uow:
+        first = _save_review_for_job(
+            uow.session,
+            store,
+            first_job,
+            idempotency_key="atomic-update-first-save",
+        )
+        uow.commit()
+
+    changed = _saveable_payload(policy_number="POL-ATOMIC-UPDATE")
+    changed["policy"]["premium"] = "$9,999"
+    retry_job, _ = _seed_user_and_job(engine, store, idempotency_key="atomic-update-retry")
+    _execute_with_payload(engine, store, retry_job, changed)
+    monkeypatch.setattr(
+        ExtractionJobService,
+        "_after_policy_review_saved",
+        lambda *_args: (_ for _ in ()).throw(RuntimeError("injected disposition failure")),
+    )
+
+    with pytest.raises(RuntimeError, match="injected disposition failure"):
+        with UnitOfWork(engine) as uow:
+            _save_review_for_job(
+                uow.session,
+                store,
+                retry_job,
+                idempotency_key="atomic-update-retry-save",
+                confirm_existing_update=True,
+            )
+
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.get(Policy, int(first.policy_id))
+        job = JobOperationsService(uow.session).get(retry_job)
+        run = uow.session.get(
+            ExtractionRun,
+            int(job.result_summary_json["extraction_run_id"]),
+        )
+        assert policy.premium != "$9,999"
+        assert uow.session.query(PolicyRevision).filter_by(
+            policy_term_id=policy.policy_term_id
+        ).count() == 1
+        assert run.policy_id is None
+        assert run.document_id is None
+        assert "review_disposition" not in job.result_summary_json
+
+
+def test_related_policy_save_cleans_job_artifacts_after_commit(tmp_path):
+    engine = init_db(str(tmp_path / "extract-related-cleanup.db"))
+    store = InMemoryArtifactStore()
+    with UnitOfWork(engine) as uow:
+        parent = PolicyReviewService(uow.session).save_reviewed(
+            _saveable_payload(policy_number="POL-REL-PARENT"),
+            commit=False,
+        )
+        assert parent.success is True
+        parent_id = int(
+            uow.session.query(Policy)
+            .filter_by(policy_number="POL-REL-PARENT")
+            .one()
+            .id
+        )
+        uow.commit()
+
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="related-save")
+    _execute_with_payload(
+        engine,
+        store,
+        job_uuid,
+        _saveable_payload(policy_number="POL-REL-CHILD"),
+    )
+    with UnitOfWork(engine) as uow:
+        result = _save_review_for_job(
+            uow.session,
+            store,
+            job_uuid,
+            idempotency_key="related-save-key",
+            related_policy_id=parent_id,
+            relationship_type="related",
+        )
+        uow.commit()
+
+    assert result.success is True
+    with UnitOfWork(engine) as uow:
+        job = JobOperationsService(uow.session).get(job_uuid)
+        artifacts = uow.session.query(Artifact).filter_by(job_id=job.id).all()
+        assert uow.session.query(PolicyRelationship).filter_by(
+            related_policy_id=parent_id
+        ).count() == 1
+        assert all(artifact.status == ArtifactStatus.DELETED.value for artifact in artifacts)
+        for artifact in artifacts:
+            with pytest.raises(ArtifactNotFoundError):
+                store.get(artifact.storage_key)
 
 
 def test_save_review_exact_noop_leaves_no_prohibited_rows(tmp_path):
@@ -791,7 +1070,7 @@ def test_skip_review_for_job_stamps_discarded(tmp_path):
     _execute_with_payload(engine, store, job_uuid, _saveable_payload())
 
     with UnitOfWork(engine) as uow:
-        result = _review_service(uow.session, store).skip(
+        result = _review_service(uow.session, store).skip_review(
             job_uuid, idempotency_key="skip-key-1"
         )
         uow.commit()
@@ -824,6 +1103,56 @@ def test_save_review_idempotent_replay_and_conflict(tmp_path):
     assert replay.policy_id == first.policy_id
 
 
+def test_idempotent_replay_retries_failed_artifact_cleanup(tmp_path):
+    engine = init_db(str(tmp_path / "extract-save-cleanup-retry.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="cleanup-retry")
+    _execute_with_payload(
+        engine,
+        store,
+        job_uuid,
+        _saveable_payload(policy_number="POL-CLEANUP-RETRY"),
+    )
+    store.inject_failure("delete", count=1)
+
+    with UnitOfWork(engine) as uow:
+        first = _save_review_for_job(
+            uow.session,
+            store,
+            job_uuid,
+            idempotency_key="cleanup-retry-save",
+        )
+        uow.commit()
+
+    with UnitOfWork(engine) as uow:
+        job = JobOperationsService(uow.session).get(job_uuid)
+        expired = uow.session.query(Artifact).filter_by(
+            job_id=job.id,
+            status=ArtifactStatus.EXPIRED.value,
+        ).one()
+        assert expired.delete_error_code == "store_delete_failed"
+        assert store.get(expired.storage_key)
+
+    with UnitOfWork(engine) as uow:
+        replay = _save_review_for_job(
+            uow.session,
+            store,
+            job_uuid,
+            idempotency_key="cleanup-retry-save",
+        )
+        uow.commit()
+
+    assert first.created is True
+    assert replay.created is False
+    with UnitOfWork(engine) as uow:
+        job = JobOperationsService(uow.session).get(job_uuid)
+        artifacts = uow.session.query(Artifact).filter_by(job_id=job.id).all()
+        assert all(artifact.status == ArtifactStatus.DELETED.value for artifact in artifacts)
+        for artifact in artifacts:
+            with pytest.raises(ArtifactNotFoundError):
+                store.get(artifact.storage_key)
+
+
 def test_skip_after_save_conflicts(tmp_path):
     engine = init_db(str(tmp_path / "extract-skip-conflict.db"))
     store = InMemoryArtifactStore()
@@ -833,7 +1162,9 @@ def test_skip_after_save_conflicts(tmp_path):
     with UnitOfWork(engine) as uow:
         _save_review_for_job(uow.session, store, job_uuid, idempotency_key="save-first")
         with pytest.raises(IdempotencyConflictError):
-            _review_service(uow.session, store).skip(job_uuid, idempotency_key="skip-later")
+            _review_service(uow.session, store).skip_review(
+                job_uuid, idempotency_key="skip-later"
+            )
         uow.commit()
 
 
@@ -851,7 +1182,9 @@ def test_save_rejects_non_extractable(tmp_path):
     with UnitOfWork(engine) as uow:
         with pytest.raises(ApplicationValidationError, match="not extractable"):
             _save_review_for_job(uow.session, store, job_uuid, idempotency_key="save-ne")
-        skipped = _review_service(uow.session, store).skip(job_uuid, idempotency_key="skip-ne")
+        skipped = _review_service(uow.session, store).skip_review(
+            job_uuid, idempotency_key="skip-ne"
+        )
         uow.commit()
 
     assert skipped.disposition == "discarded"
@@ -1055,7 +1388,7 @@ def test_review_draft_upsert_survives_reload_and_stale_version(tmp_path):
 
     with UnitOfWork(engine) as uow:
         service = ExtractionJobService(uow.session, store, actor=_actor())
-        discarded = _review_service(uow.session, store).discard_draft(job_uuid)
+        discarded = _review_service(uow.session, store).discard_review_draft(job_uuid)
         assert discarded.draft_version == 0
         assert discarded.has_draft is False
         assert any(
@@ -1122,7 +1455,9 @@ def test_skip_review_clears_draft(tmp_path):
             expected_draft_version=0,
             policy_overrides={"insured_name": "Will Discard"},
         )
-        _review_service(uow.session, store).skip(job_uuid, idempotency_key="skip-draft")
+        _review_service(uow.session, store).skip_review(
+            job_uuid, idempotency_key="skip-draft"
+        )
         uow.commit()
 
     with UnitOfWork(engine) as uow:

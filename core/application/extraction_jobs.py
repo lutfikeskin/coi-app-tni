@@ -6,6 +6,7 @@ import copy
 import hashlib
 import json
 import os
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Callable, Mapping
 from uuid import uuid4
@@ -77,7 +78,7 @@ from core.database import AppUser, Artifact, ExtractionRun, Job, get_session
 from core.document_taxonomy import DOCUMENT_TYPES
 from core.extraction_service import ExtractionService
 from core.logger import logger
-from core.platform.unit_of_work import UnitOfWork
+from core.platform.unit_of_work import UnitOfWork, register_post_commit_callback
 from modules.extraction.schemas import CLASSIFICATION_SCHEMA
 from modules.extraction.validation import (
     SystemReviewResult,
@@ -109,6 +110,21 @@ SUPPORTED_DOCUMENT_TYPE_OVERRIDES: tuple[str, ...] = tuple(
 def extraction_request_fingerprint(payload: dict[str, object]) -> str:
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True)
+class JobReviewSaveCommand:
+    job_uuid: str
+    idempotency_key: str
+    policy_overrides: Mapping[str, object] | None = None
+    collection_overrides: ReviewCollectionOverrides | None = None
+    duplicate_action: str | None = None
+    confirm_existing_update: bool = False
+    review_identity: ReviewIdentityDecision | None = None
+    commercial_owner_name: str = ""
+    related_policy_id: int | None = None
+    relationship_type: str | None = None
+    require_pass: bool = False
 
 
 class ExtractionJobService:
@@ -1130,6 +1146,39 @@ class ExtractionJobService:
             raise ResourceNotFoundError("Extraction job was not found.")
         return review
 
+    def discard_review_draft(self, job_uuid: str) -> ExtractionReviewRead:
+        """Discard a job-owned review draft inside the caller's transaction."""
+        return self._execute_discard_review_draft(job_uuid)
+
+    def save_review(self, command: JobReviewSaveCommand) -> ReviewDispositionResult:
+        """Persist one reviewed job while retaining job lifecycle ownership."""
+        if command.require_pass:
+            gate_review = self.get_review_for_job(command.job_uuid)
+            if (
+                gate_review is None
+                or not gate_review.available
+                or gate_review.system_review_disposition != "PASS"
+            ):
+                raise ApplicationValidationError(
+                    "This extraction requires review before it can be saved from the queue.",
+                    field_errors=(FieldError("return_to", "Open review before saving."),),
+                )
+        identity = command.review_identity or ReviewIdentityDecision()
+        return self._execute_review_save(
+            command.job_uuid,
+            idempotency_key=command.idempotency_key,
+            policy_overrides=command.policy_overrides,
+            collection_overrides=command.collection_overrides,
+            duplicate_action=command.duplicate_action,
+            confirm_existing_update=command.confirm_existing_update,
+            confirm_customer_id=identity.confirm_customer_id,
+            deny_customer_match=identity.deny_customer_match,
+            commercial_owner_name=command.commercial_owner_name,
+            create_customer_name=identity.create_customer_name,
+            related_policy_id=command.related_policy_id,
+            relationship_type=command.relationship_type,
+        )
+
     def _execute_review_save(
         self,
         job_uuid: str,
@@ -1150,6 +1199,7 @@ class ExtractionJobService:
         job = self._require_succeeded_job(job_uuid)
         existing = self._replay_or_conflict_disposition(job, key, expected_actions=("saved", "noop_acknowledged"))
         if existing is not None:
+            self._schedule_expired_artifact_cleanup(job)
             return existing
 
         loaded = self._load_result_payload(job)
@@ -1248,6 +1298,7 @@ class ExtractionJobService:
             )
             if not success:
                 raise ApplicationValidationError(message or "Related policy save failed.")
+            self._after_policy_review_saved(job, reviewed)
             policy_id = self._resolve_policy_id_after_save(
                 job,
                 reviewed,
@@ -1261,6 +1312,7 @@ class ExtractionJobService:
                 policy_id=policy_id,
                 message=message or "Saved with relationship.",
             )
+            self._dispose_extraction_artifacts(job)
             return ReviewDispositionResult(
                 job_uuid=str(job.job_uuid),
                 disposition="saved",
@@ -1316,16 +1368,10 @@ class ExtractionJobService:
             raise ApplicationValidationError(
                 result.message or "The extraction could not be saved.",
             )
+        self._after_policy_review_saved(job, reviewed)
 
         disposition = "saved"
-        if (
-            preview.has_existing_policy
-            and preview.duplicate_info.get("status") == "exact_policy_match"
-            and preview.diff_preview is not None
-            and not preview.diff_preview.get("is_changed")
-            and (action or "update_existing") == "update_existing"
-            and "customer assignment" not in (result.message or "").casefold()
-        ):
+        if result.no_change and "customer assignment" not in (result.message or "").casefold():
             disposition = "noop_acknowledged"
 
         if disposition == "noop_acknowledged":
@@ -1362,6 +1408,10 @@ class ExtractionJobService:
         """Failure-injection seam; caller UnitOfWork owns no-op persistence."""
         return None
 
+    def _after_policy_review_saved(self, job: Job, reviewed: Mapping[str, object]) -> None:
+        """Failure-injection seam after policy write and before disposition."""
+        return None
+
     def _execute_review_skip(
         self,
         job_uuid: str,
@@ -1372,6 +1422,7 @@ class ExtractionJobService:
         job = self._require_succeeded_job(job_uuid)
         existing = self._replay_or_conflict_disposition(job, key, expected_actions=("discarded",))
         if existing is not None:
+            self._schedule_expired_artifact_cleanup(job)
             return existing
 
         message = "Review discarded without saving."
@@ -1392,8 +1443,17 @@ class ExtractionJobService:
             success=True,
         )
 
+    def skip_review(
+        self,
+        job_uuid: str,
+        *,
+        idempotency_key: str,
+    ) -> ReviewDispositionResult:
+        """Discard a review while retaining job disposition ownership."""
+        return self._execute_review_skip(job_uuid, idempotency_key=idempotency_key)
+
     def _dispose_extraction_artifacts(self, job: Job) -> None:
-        """Delete every transient artifact associated with one extraction job.
+        """Expire every transient artifact and delete bytes after commit.
 
         This service is invoked only after a terminal review decision or an
         explicit failed-job discard. It intentionally does not touch artifacts
@@ -1409,21 +1469,72 @@ class ExtractionJobService:
             if artifact.status == ArtifactStatus.DELETED.value:
                 continue
             self.operations.mark_artifact_expired(int(artifact.id))
+            self._schedule_artifact_delete(
+                artifact_id=int(artifact.id),
+                storage_key=str(artifact.storage_key),
+            )
+
+    def _schedule_artifact_delete(
+        self,
+        *,
+        artifact_id: int | None,
+        storage_key: str,
+    ) -> None:
+        engine = self.session.get_bind()
+
+        def delete_after_commit() -> None:
             try:
-                self.artifact_store.delete(str(artifact.storage_key))
+                self.artifact_store.delete(storage_key)
             except ArtifactNotFoundError:
                 pass
             except Exception:
                 logger.exception(
-                    "Failed to delete extraction artifact job_uuid=%s artifact_id=%s",
-                    job.job_uuid,
-                    artifact.id,
+                    "Failed to delete extraction artifact artifact_id=%s",
+                    artifact_id,
                 )
-                self.operations.record_artifact_delete_error(
-                    int(artifact.id), error_code="store_delete_failed"
-                )
-                continue
-            self.operations.mark_artifact_deleted(int(artifact.id))
+                if artifact_id is not None:
+                    try:
+                        with UnitOfWork(engine) as cleanup_uow:
+                            JobOperationsService(
+                                cleanup_uow.session
+                            ).record_artifact_delete_error(
+                                artifact_id,
+                                error_code="store_delete_failed",
+                            )
+                            cleanup_uow.commit()
+                    except Exception:
+                        logger.exception(
+                            "Failed to record artifact cleanup error artifact_id=%s",
+                            artifact_id,
+                        )
+                return
+            if artifact_id is not None:
+                try:
+                    with UnitOfWork(engine) as cleanup_uow:
+                        JobOperationsService(cleanup_uow.session).mark_artifact_deleted(
+                            artifact_id
+                        )
+                        cleanup_uow.commit()
+                except Exception:
+                    logger.exception(
+                        "Failed to mark artifact deleted artifact_id=%s",
+                        artifact_id,
+                    )
+
+        register_post_commit_callback(self.session, delete_after_commit)
+
+    def _schedule_expired_artifact_cleanup(self, job: Job) -> None:
+        artifacts = (
+            self.session.query(Artifact)
+            .filter_by(job_id=job.id, status=ArtifactStatus.EXPIRED.value)
+            .order_by(Artifact.id.asc())
+            .all()
+        )
+        for artifact in artifacts:
+            self._schedule_artifact_delete(
+                artifact_id=int(artifact.id),
+                storage_key=str(artifact.storage_key),
+            )
 
     def _require_idempotency_key(self, idempotency_key: str) -> str:
         key = (idempotency_key or "").strip()
@@ -1801,10 +1912,10 @@ class ExtractionJobService:
     def _clear_review_draft(self, job: Job) -> None:
         artifact = self.operations.draft_artifact_for_job(job)
         if artifact is not None:
-            try:
-                self.artifact_store.delete(str(artifact.storage_key))
-            except Exception:
-                pass
+            self._schedule_artifact_delete(
+                artifact_id=None,
+                storage_key=str(artifact.storage_key),
+            )
             self.session.delete(artifact)
             self.session.flush()
         summary = dict(job.result_summary_json or {})

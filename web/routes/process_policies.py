@@ -20,7 +20,10 @@ from core.application.errors import (
     StaleVersionError,
     UnsupportedMediaError,
 )
-from core.application.extraction_jobs import SUPPORTED_POLICY_TYPE_OVERRIDES
+from core.application.extraction_jobs import (
+    JobReviewSaveCommand,
+    SUPPORTED_POLICY_TYPE_OVERRIDES,
+)
 from core.application.extraction_review import (
     ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS,
     build_manual_entry_policy_payload,
@@ -32,7 +35,6 @@ from core.application.pdf_upload import validate_pdf_magic_and_type
 from core.application.policy_collection_edits import form_items
 from web.pdfjs import pdfjs_available
 from core.application.identity_service import ReviewIdentityDecision
-from core.application.policy_review import ReviewSaveCommand
 from web.presenters.process_policies import (
     present_process_policies_detail,
     present_process_policies_job,
@@ -775,9 +777,9 @@ def process_policies_job_review_draft_discard(
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
     with request.app.state.runtime.unit_of_work() as uow:
-        review = request.app.state.runtime.policy_review(
+        review = request.app.state.runtime.extraction_jobs(
             uow.session, actor=context.actor
-        ).discard_draft(job_uuid)
+        ).discard_review_draft(job_uuid)
         uow.commit()
     return _review_page(
         request,
@@ -852,30 +854,14 @@ async def process_policies_job_save(
     }
     return_to = str(form.get("return_to") or "").strip().lower()
     with request.app.state.runtime.unit_of_work() as uow:
-        # The queue's compact action is an automation affordance, not a human
-        # review override.  Only a deterministic PASS may use it; REVIEW and
-        # BLOCK must go through the existing review save path.
-        if return_to == "queue":
-            gate_review = request.app.state.runtime.extraction_jobs(
-                uow.session, actor=context.actor
-            ).get_review_for_job(job_uuid)
-            if (
-                gate_review is None
-                or not gate_review.available
-                or gate_review.system_review_disposition != "PASS"
-            ):
-                raise ApplicationValidationError(
-                    "This extraction requires review before it can be saved from the queue.",
-                    field_errors=(FieldError("return_to", "Open review before saving."),),
-                )
-        result = request.app.state.runtime.policy_review(
+        result = request.app.state.runtime.extraction_jobs(
             uow.session, actor=context.actor
-        ).save(
-            ReviewSaveCommand(
+        ).save_review(
+            JobReviewSaveCommand(
                 job_uuid=job_uuid,
                 idempotency_key=idempotency_key,
                 policy_overrides=overrides or None,
-                collections=collections,
+                collection_overrides=collections,
                 duplicate_action=duplicate_action,
                 confirm_existing_update=confirm_existing_update,
                 review_identity=ReviewIdentityDecision(
@@ -886,6 +872,7 @@ async def process_policies_job_save(
                 commercial_owner_name=commercial_owner_name,
                 related_policy_id=related_policy_id,
                 relationship_type=relationship_type,
+                require_pass=return_to == "queue",
             )
         )
         uow.commit()
@@ -923,9 +910,9 @@ def process_policies_job_skip(
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
     with request.app.state.runtime.unit_of_work() as uow:
-        request.app.state.runtime.policy_review(
+        request.app.state.runtime.extraction_jobs(
             uow.session, actor=context.actor
-        ).skip(job_uuid, idempotency_key=idempotency_key)
+        ).skip_review(job_uuid, idempotency_key=idempotency_key)
         uow.commit()
     if request.headers.get("HX-Request", "").lower() == "true":
         return _queue_status_response(request, context)

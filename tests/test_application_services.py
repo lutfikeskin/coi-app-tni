@@ -202,6 +202,62 @@ def test_policy_review_save_reviewed_copies_payload_and_sets_duplicate_action(mo
     assert "_duplicate_action" not in payload
 
 
+def test_policy_review_owns_one_central_commit(mock_db_session, monkeypatch):
+    review = PolicyReviewService(mock_db_session)
+    persistence_calls = []
+    commit_calls = []
+    rollback_calls = []
+
+    def persist(_payload, *, commit, review_identity):
+        persistence_calls.append((commit, review_identity.has_decision))
+        return True, "Saved successfully"
+
+    monkeypatch.setattr(review.persistence, "save_policy_from_extraction", persist)
+    monkeypatch.setattr(mock_db_session, "commit", lambda: commit_calls.append(True))
+    monkeypatch.setattr(mock_db_session, "rollback", lambda: rollback_calls.append(True))
+
+    result = review.save_reviewed(_review_extraction(policy_number="REV-COMMIT"))
+
+    assert result.success is True
+    assert persistence_calls == [(False, False)]
+    assert commit_calls == [True]
+    assert rollback_calls == []
+
+
+def test_policy_review_does_not_implement_projection_persistence():
+    from core.application.policy_persistence import PolicyPersistenceService
+
+    assert not hasattr(PolicyReviewService, "_write_reviewed_create")
+    assert not hasattr(PolicyReviewService, "_write_reviewed_update")
+    assert not hasattr(PolicyReviewService, "_persist_canonical_projection")
+    assert hasattr(PolicyPersistenceService, "_persist_canonical_projection")
+
+
+def test_policy_review_commit_false_propagates_failure_without_rollback(
+    mock_db_session,
+    monkeypatch,
+):
+    from core.application.canonical_policy_writer import UnsuccessfulProjectionError
+
+    review = PolicyReviewService(mock_db_session)
+    rollback_calls = []
+
+    monkeypatch.setattr(
+        review.persistence,
+        "save_policy_from_extraction",
+        lambda _payload, *, commit, review_identity: (False, "projection rejected"),
+    )
+    monkeypatch.setattr(mock_db_session, "rollback", lambda: rollback_calls.append(True))
+
+    with pytest.raises(UnsuccessfulProjectionError, match="projection rejected"):
+        review.save_reviewed(
+            _review_extraction(policy_number="REV-UOW-FAIL"),
+            commit=False,
+        )
+
+    assert rollback_calls == []
+
+
 def test_reviewed_coi_summary_saves_as_single_policy_update(mock_db_session):
     review = PolicyReviewService(mock_db_session)
     created = review.save_reviewed(

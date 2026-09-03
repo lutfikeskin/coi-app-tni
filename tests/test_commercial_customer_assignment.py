@@ -4,7 +4,7 @@ from datetime import datetime
 
 import pytest
 
-from core.application.identity_service import IdentityService
+from core.application.identity_service import IdentityService, ReviewIdentityDecision
 from core.application.policy_persistence import PolicyPersistenceService
 from core.database import AccountAssignmentDecision, AccountPartyRole, Customer, Party, Policy
 from tests.policy_app import PolicyService
@@ -39,7 +39,8 @@ def test_exact_duplicate_can_apply_confirmed_customer_without_history(mock_db_se
 
     history_before = mock_db_session.query(Policy).filter_by(policy_number="ASSIGN-EXACT-1").one().history
     ok, message = service.save_policy_from_extraction(
-        _commercial_payload("ASSIGN-EXACT-1", customer_id=customer.id)
+        _commercial_payload("ASSIGN-EXACT-1"),
+        review_identity=ReviewIdentityDecision(confirm_customer_id=customer.id),
     )
 
     assert ok is True
