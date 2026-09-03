@@ -31,14 +31,7 @@
     </div>
   </dl>
 
-  {% if dashboard.has_needs_customer_assignment %}
-  <aside class="read-only-note" aria-labelledby="customer-assignment-title">
-    <strong id="customer-assignment-title">Customer assignment needed</strong>
-    <span>{{ dashboard.needs_customer_assignment_count }} active {% if dashboard.needs_customer_assignment_count == '1'
-      %}policy needs{% else %}policies need{% endif %} a confirmed servicing customer.</span>
-    <a href="/database/needs-customer-assignment">Open assignment queue</a>
-  </aside>
-  {% endif %}
+
 
   <section class="dashboard-section expiration-section" aria-labelledby="expiration-title">
     <div class="dashboard-section-heading">
@@ -125,8 +118,8 @@
       </div>
       <form method="get" action="/dashboard" class="dashboard-lookup"><label for="dashboard-query">Policy, insured,
           carrier, or customer</label>
-        <div><input id="dashboard-query" name="query" type="search" value="{{ dashboard.lookup_query }}" placeholder="Search by policy number or name"><button
-            type="submit">Search</button></div>
+        <div><input id="dashboard-query" name="query" type="search" value="{{ dashboard.lookup_query }}"
+            placeholder="Search by policy number or name"><button type="submit">Search</button></div>
       </form>
       {% if dashboard.lookup_query %}
       {% if dashboard.lookup_results %}<ul class="lookup-results" aria-live="polite">{% for policy in
