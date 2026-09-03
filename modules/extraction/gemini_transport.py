@@ -74,12 +74,16 @@ class GeminiTransport:
         """Return retries across every provider call belonging to one run."""
         return self._retries_by_correlation.get(correlation_id, 0)
 
+    def last_call_retries(self) -> int:
+        """Return the retry count for the most recent provider call."""
+        return self._last_call_retries
+
     def _default_session_factory(self) -> Callable[[], Any] | None:
         """Derive an independent session factory for real SQLAlchemy callers.
 
         A few adapter-only tests inject a non-SQLAlchemy usage double.  Those
-        callers retain the old in-memory seam; production pipeline callers
-        pass a real engine-backed factory from ``pipeline.py``.
+        callers retain the old in-memory seam; the production composition root
+        passes a real engine-backed factory from ``entry.py``.
         """
         source_session = getattr(self.usage_service, "session", None)
         try:
@@ -146,7 +150,7 @@ class GeminiTransport:
     def _new_reference(prefix: str) -> str:
         return f"{prefix}_{uuid.uuid4().hex}"
 
-    def upload_to_gemini(self, file_bytes: bytes) -> OpaqueDocumentReference:
+    def upload_document(self, file_bytes: bytes) -> OpaqueDocumentReference:
         """Upload bytes and return an opaque adapter-owned document reference."""
         with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp:
             tmp.write(file_bytes)
@@ -200,7 +204,7 @@ class GeminiTransport:
             model=EXTRACTION_MODEL,
         )
 
-    def delete_uploaded_file(self, document: DocumentReference) -> None:
+    def delete_document(self, document: DocumentReference) -> None:
         """Delete a temporary remote file and discard its adapter reference."""
         sdk_file = self._documents.pop(document.token, None)
         if sdk_file is None:

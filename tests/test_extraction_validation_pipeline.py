@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from core.database import ExtractionRun
-from modules.extraction.pipeline import GeminiExtractionPipeline
+from modules.extraction.pipeline import ExtractionPipeline
 from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
 from modules.extraction.provider import OpaqueDocumentReference, StructuredGenerationResult
 from modules.extraction.document_routing import RoutingDecision
@@ -36,9 +36,9 @@ def _decision():
 def _transport():
     transport = MagicMock()
     transport.get_reusable_cache.return_value = None
-    transport.upload_to_gemini.return_value = OpaqueDocumentReference("document-ref")
+    transport.upload_document.return_value = OpaqueDocumentReference("document-ref")
     transport.create_cache.return_value = None
-    transport._last_call_retries = 0
+    transport.last_call_retries.return_value = 0
     transport.retries_for.return_value = 0
     return transport
 
@@ -89,8 +89,7 @@ def test_fresh_commercial_auto_run_attaches_validation_and_safe_run_summary(mock
     cache.is_marked_non_cacheable.return_value = False
     processor = _processor()
     transport = _transport()
-    pipeline = GeminiExtractionPipeline(api_key="dummy", session=mock_db_session)
-    pipeline._transport = transport
+    pipeline = ExtractionPipeline(session=mock_db_session, provider=transport)
 
     patches = _common_patches(cache, processor, transport)
     for context in patches:
@@ -127,8 +126,7 @@ def test_fresh_result_uses_routed_commercial_auto_validator_when_result_classifi
     cache.is_marked_non_cacheable.return_value = False
     processor = _processor()
     transport = _transport()
-    pipeline = GeminiExtractionPipeline(api_key="dummy", session=mock_db_session)
-    pipeline._transport = transport
+    pipeline = ExtractionPipeline(session=mock_db_session, provider=transport)
 
     patches = _common_patches(
         cache,
@@ -173,8 +171,7 @@ def test_cached_user_selection_keeps_commercial_auto_effective_and_records_model
     cache.get.return_value = cached
     processor = _processor()
     transport = _transport()
-    pipeline = GeminiExtractionPipeline(api_key="dummy", session=mock_db_session)
-    pipeline._transport = transport
+    pipeline = ExtractionPipeline(session=mock_db_session, provider=transport)
 
     with patch("modules.extraction.pipeline.ExtractionCache", return_value=cache), patch(
         "modules.extraction.pipeline.PdfProcessor", return_value=processor
@@ -198,7 +195,7 @@ def test_cached_user_selection_keeps_commercial_auto_effective_and_records_model
     assert data["extraction_audit"]["classification_warnings"]
     transport.generate_structured.assert_not_called()
     transport.get_reusable_cache.assert_not_called()
-    transport.upload_to_gemini.assert_not_called()
+    transport.upload_document.assert_not_called()
     transport.create_cache.assert_not_called()
     saved = mock_db_session.get(ExtractionRun, data["_extraction_run_id"])
     assert saved.resolved_policy_type == "commercial_auto"
@@ -222,8 +219,7 @@ def test_cached_commercial_auto_run_revalidates_without_provider_and_persists_su
     cache.get.return_value = cached
     processor = _processor()
     transport = _transport()
-    pipeline = GeminiExtractionPipeline(api_key="dummy", session=mock_db_session)
-    pipeline._transport = transport
+    pipeline = ExtractionPipeline(session=mock_db_session, provider=transport)
 
     with patch("modules.extraction.pipeline.ExtractionCache", return_value=cache), patch(
         "modules.extraction.pipeline.PdfProcessor", return_value=processor
@@ -236,7 +232,7 @@ def test_cached_commercial_auto_run_revalidates_without_provider_and_persists_su
     assert usage["source"] == "cache"
     assert data["validation"]["summary"]["total_count"] == 1
     transport.generate_structured.assert_not_called()
-    transport.upload_to_gemini.assert_not_called()
+    transport.upload_document.assert_not_called()
     saved = mock_db_session.get(ExtractionRun, data["_extraction_run_id"])
     assert saved.quality_flags_json["validation"] == data["validation"]["summary"]
     assert saved.resolved_policy_type == "commercial_auto"

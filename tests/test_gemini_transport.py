@@ -87,7 +87,7 @@ def test_upload_cache_and_delete_keep_sdk_objects_inside_adapter(tmp_path):
     client = FakeClient()
     transport = GeminiTransport(client=client, usage_service=usage)
 
-    document = transport.upload_to_gemini(b"pdf")
+    document = transport.upload_document(b"pdf")
     assert isinstance(document, OpaqueDocumentReference)
     assert document.token.startswith("document_")
     assert not hasattr(document, "name")
@@ -116,7 +116,7 @@ def test_upload_cache_and_delete_keep_sdk_objects_inside_adapter(tmp_path):
         model=EXTRACTION_MODEL,
     )
 
-    transport.delete_uploaded_file(document)
+    transport.delete_document(document)
     client.files.delete.assert_called_once_with(name="files/uploaded")
     assert document.token not in transport._documents
 
@@ -125,7 +125,7 @@ def test_generate_translates_uploaded_document_and_returns_neutral_usage():
     usage = FakeUsageService()
     client = FakeClient()
     transport = GeminiTransport(client=client, usage_service=usage)
-    document = transport.upload_to_gemini(b"pdf")
+    document = transport.upload_document(b"pdf")
 
     result = transport.generate_structured(
         _request(
@@ -167,7 +167,7 @@ def test_generate_uses_cache_reference_with_prompt_only_contents():
     usage = FakeUsageService()
     client = FakeClient()
     transport = GeminiTransport(client=client, usage_service=usage)
-    document = transport.upload_to_gemini(b"pdf")
+    document = transport.upload_document(b"pdf")
     cache = transport.create_cache(document)
 
     transport.generate_structured(
@@ -226,7 +226,7 @@ def test_generate_retries_retryable_failures_with_baseline_backoff():
     assert client.models.generate_content.call_count == 3
     assert [call.args[0] for call in sleep.call_args_list] == [1.0, 1.5]
     assert transport.retries_for("corr-retry") == 2
-    assert transport._last_call_retries == 2
+    assert transport.last_call_retries() == 2
     assert usage.logged == []
 
 

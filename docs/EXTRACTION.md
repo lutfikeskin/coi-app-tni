@@ -6,12 +6,12 @@ This document states durable extraction invariants. Prompts, schemas, routing, a
 
 ## Architecture
 
-The current one-shot `GeminiExtractionPipeline` orchestrates PDF extraction. Global prompts and schemas, deterministic local-text repairs, and one-shot Gemini invocation are present-state behavior, not the target architecture. Callers use `ExtractionService.process_pdf` (injected session) or `modules.extraction.process_pdf` (tests/scripts). Both return `(data, usage_metadata, error_message)`.
+The one-shot `ExtractionPipeline` orchestrates PDF extraction through an injected provider-neutral contract. The production entry point composes the Gemini adapter; SDK types stay inside that adapter. Callers use `ExtractionService.process_pdf` (injected session) or `modules.extraction.process_pdf` (tests/scripts). Both return `(data, usage_metadata, error_message)`.
 
 High-level flow:
 
 ```text
-validate → local cache → Gemini upload/context → routing/classification
+validate → local cache → provider document/context → routing/classification
   → invoke extraction → parse/postprocess → assemble/canonicalize → cache save
 ```
 

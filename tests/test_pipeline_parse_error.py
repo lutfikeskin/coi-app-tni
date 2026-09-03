@@ -5,7 +5,7 @@ import pytest
 
 import modules.extraction.pipeline as pipeline_module
 from core.database import ExtractionRun
-from modules.extraction.pipeline import GeminiExtractionPipeline
+from modules.extraction.pipeline import ExtractionPipeline
 from modules.extraction.provider import (
     OpaqueCacheReference,
     OpaqueDocumentReference,
@@ -16,17 +16,15 @@ from modules.extraction.provider import (
 
 @pytest.fixture
 def pipeline(mock_db_session):
-    return GeminiExtractionPipeline(api_key="dummy", session=mock_db_session)
+    return ExtractionPipeline(session=mock_db_session, provider=MagicMock())
 
 
 class TestPipelineParseError:
     @patch("modules.extraction.pipeline.ExtractionCache")
     @patch("modules.extraction.pipeline.PdfProcessor")
     @patch("modules.extraction.pipeline.resolve_routing")
-    @patch("modules.extraction.pipeline.GeminiTransport")
     def test_parse_error_returns_tuple_without_exception(
         self,
-        mock_transport_cls,
         mock_resolve_routing,
         mock_pdf_cls,
         mock_cache_cls,
@@ -57,13 +55,14 @@ class TestPipelineParseError:
             skip_reason="text_hints",
         )
 
-        transport = mock_transport_cls.return_value
+        transport = pipeline._provider
         transport.get_reusable_cache.return_value = None
-        transport.upload_to_gemini.return_value = OpaqueDocumentReference(
+        transport.upload_document.return_value = OpaqueDocumentReference(
             "document-mock"
         )
         transport.create_cache.return_value = None
-        transport._last_call_retries = 0
+        transport.last_call_retries.return_value = 0
+        transport.retries_for.return_value = 0
         transport.generate_structured.return_value = StructuredGenerationResult(
             text="not valid json",
             usage=TokenUsage(
@@ -74,7 +73,6 @@ class TestPipelineParseError:
             ),
         )
 
-        pipeline._transport = transport
 
         with patch.object(pipeline, "_should_attempt_cache", return_value=False):
             data, usage, error_msg = pipeline.run(
@@ -128,11 +126,11 @@ def _run_instrumented_pipeline(
 
     transport = MagicMock()
     transport.get_reusable_cache.return_value = reusable_cache
-    transport.upload_to_gemini.return_value = uploaded_file
+    transport.upload_document.return_value = uploaded_file
     transport.create_cache.return_value = created_cache
-    transport.delete_uploaded_file.side_effect = delete_error
+    transport.delete_document.side_effect = delete_error
+    transport.last_call_retries.return_value = 0
     transport.retries_for.return_value = 0
-    transport._last_call_retries = 0
 
     processor = MagicMock()
     processor.get_hash.return_value = "abc123"
@@ -198,8 +196,6 @@ def _run_instrumented_pipeline(
         return_value=[],
     ), patch(
         "modules.extraction.pipeline.build_field_evidence", return_value={}
-    ), patch(
-        "modules.extraction.pipeline.GeminiTransport", return_value=transport
     ), patch.object(
         pipeline_module, "time", FakeClock(ticks)
     ), patch.object(
@@ -208,7 +204,7 @@ def _run_instrumented_pipeline(
         variant_cls.return_value.check_and_record.return_value = {
             "status": "known"
         }
-        pipeline._transport = transport
+        pipeline._provider = transport
         data, usage, error = pipeline.run(b"%PDF-mock-bytes", force_refresh=True)
     return data, usage, error, transport, client
 
@@ -258,13 +254,13 @@ class TestPipelineDiagnosticStages:
         assert step_names.index("gemini_file_cleanup") < step_names.index("completed")
 
         transport.get_reusable_cache.assert_called_once()
-        transport.upload_to_gemini.assert_called_once_with(b"%PDF-mock-bytes")
+        transport.upload_document.assert_called_once_with(b"%PDF-mock-bytes")
         transport.create_cache.assert_called_once_with(uploaded_file)
         transport.save_cache_metadata.assert_called_once()
         save_args = transport.save_cache_metadata.call_args.args
         assert save_args[0] == "abc123"
         assert save_args[2] is created_cache
-        transport.delete_uploaded_file.assert_called_once_with(uploaded_file)
+        transport.delete_document.assert_called_once_with(uploaded_file)
 
     @pytest.mark.parametrize(
         ("scenario", "expected_status"),
@@ -304,19 +300,19 @@ class TestPipelineDiagnosticStages:
         }
 
         if scenario == "reused":
-            transport.upload_to_gemini.assert_not_called()
+            transport.upload_document.assert_not_called()
             transport.create_cache.assert_not_called()
-            transport.delete_uploaded_file.assert_not_called()
+            transport.delete_document.assert_not_called()
             assert "gemini_file_cleanup" not in steps
         else:
-            transport.upload_to_gemini.assert_called_once()
+            transport.upload_document.assert_called_once()
             cleanup = steps["gemini_file_cleanup"]
             assert set(cleanup) == {"name", "status", "duration_ms"}
             assert cleanup["name"] == "gemini_file_cleanup"
             assert cleanup["status"] == "success"
             assert isinstance(cleanup["duration_ms"], int)
             assert cleanup["duration_ms"] >= 0
-            transport.delete_uploaded_file.assert_called_once_with(
+            transport.delete_document.assert_called_once_with(
                 kwargs["uploaded_file"]
             )
 
@@ -336,7 +332,7 @@ class TestPipelineDiagnosticStages:
         cleanup = steps["gemini_file_cleanup"]
         assert set(cleanup) == {"name", "status", "duration_ms"}
         assert cleanup["status"] == "failed"
-        transport.delete_uploaded_file.assert_called_once()
+        transport.delete_document.assert_called_once()
 
     def test_success_survives_lifecycle_session_failure_after_cleanup(
         self, pipeline, mock_db_session, monkeypatch
@@ -357,6 +353,6 @@ class TestPipelineDiagnosticStages:
 
         assert error is None
         assert data["classification"] == {"policy_type": "commercial_auto"}
-        transport.delete_uploaded_file.assert_called_once_with(
+        transport.delete_document.assert_called_once_with(
             OpaqueDocumentReference("document-mock-upload")
         )
