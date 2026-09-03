@@ -6,15 +6,38 @@
   {% if error %}
   <div class="alert" role="alert" tabindex="-1">
     <strong>Sign-in was not completed.</strong>
-    <span>{% if error == 'google_unavailable' %}Google sign-in is not configured for this environment.{% else %}Check your credentials and try again.{% endif %}</span>
+    <span>{% if error == 'google_unavailable' %}Google sign-in is not configured for this environment.{% else %}Check
+      your credentials and try again.{% endif %}</span>
   </div>
   {% endif %}
 
   <div class="action-stack">
     {% if google_enabled %}
-    <a class="button button-primary" href="/auth/login?next={{ next_target | urlencode }}">Continue with Google</a>
+    <a class="btn-google" href="/auth/login?next={{ next_target | urlencode }}">
+      <svg aria-label="Google logo" width="20" height="20" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+        <g>
+          <path d="m0 0H512V512H0" fill="#fff"></path>
+          <path fill="#34a853" d="M153 292c30 82 118 95 171 60h62v48A192 192 0 0190 341"></path>
+          <path fill="#4285f4" d="m386 400a140 175 0 0053-179H260v74h102q-7 37-38 57"></path>
+          <path fill="#fbbc02" d="m90 341a208 200 0 010-171l63 49q-12 37 0 73"></path>
+          <path fill="#ea4335" d="m153 219c22-69 116-109 179-50l55-54c-78-75-230-72-297 55"></path>
+        </g>
+      </svg>
+      Login with Google
+    </a>
     {% else %}
-    <button class="button button-primary" type="button" disabled>Google sign-in unavailable</button>
+    <button class="btn-google btn-google-disabled" type="button" disabled>
+      <svg aria-label="Google logo" width="20" height="20" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+        <g>
+          <path d="m0 0H512V512H0" fill="#fff"></path>
+          <path fill="#34a853" d="M153 292c30 82 118 95 171 60h62v48A192 192 0 0190 341"></path>
+          <path fill="#4285f4" d="m386 400a140 175 0 0053-179H260v74h102q-7 37-38 57"></path>
+          <path fill="#fbbc02" d="m90 341a208 200 0 010-171l63 49q-12 37 0 73"></path>
+          <path fill="#ea4335" d="m153 219c22-69 116-109 179-50l55-54c-78-75-230-72-297 55"></path>
+        </g>
+      </svg>
+      Google sign-in unavailable
+    </button>
     {% endif %}
 
     {% if local_login_enabled %}

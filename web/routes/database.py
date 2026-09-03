@@ -11,6 +11,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from core.application.authorization import Capability
+from core.database import Policy as PolicyModel
 from core.application.context import RequestContext
 from core.application.dto.policies import PolicySearchQuery
 from core.application.errors import (
@@ -29,6 +30,7 @@ from core.application.policy_collection_edits import (
     parse_vehicle_rows,
 )
 from web.presenters.database import (
+    present_assignment_groups,
     present_coverage_editor,
     present_customer_assignment,
     present_policy_delete,
@@ -131,17 +133,20 @@ def needs_customer_assignment_list(
         ) from exc
 
     with request.app.state.runtime.unit_of_work() as uow:
-        result = request.app.state.runtime.portfolio(
+        portfolio = request.app.state.runtime.portfolio(
             uow.session, actor=context.actor
-        ).list_needs_customer_assignment(search)
+        )
+        result = portfolio.list_needs_customer_assignment(search)
+        groups_raw = portfolio.list_needs_customer_assignment_grouped()
     view = present_policy_results(
         result,
         search,
         base_path="/database/needs-customer-assignment",
         detail_base_path="/database/needs-customer-assignment",
         empty_title="No policies need customer assignment",
-        empty_message="Every saved policy has a servicing person. New ones appear here when they are saved without one.",
+        empty_message="Every active policy has a servicing person. New ones appear here when they are saved without one.",
     )
+    groups = present_assignment_groups(groups_raw)
     assignment_notice = (
         "Customer assigned. That policy left the queue."
         if assigned.strip().lower() in {"1", "true", "yes"}
@@ -163,6 +168,7 @@ def needs_customer_assignment_list(
                 "database_tab_target": True,
                 "active_database_tab": "needs_customer_assignment",
                 "results": view,
+                "groups": groups,
                 "results_url": results_url,
                 "assignment_notice": assignment_notice,
             },
@@ -173,6 +179,7 @@ def needs_customer_assignment_list(
             name="fragments/database_assignment_results.html",
             context={
                 "results": view,
+                "groups": groups,
                 "results_url": results_url,
             },
         )
@@ -182,6 +189,7 @@ def needs_customer_assignment_list(
         {
             "page_title": "Needs customer assignment",
             "results": view,
+            "groups": groups,
             "results_url": results_url,
             "assignment_notice": assignment_notice,
             "active_database_tab": "needs_customer_assignment",
@@ -411,6 +419,180 @@ def needs_customer_assignment_resolve(
         else:
             errors["form"] = message
         return _reload_view(message=message)
+
+    return RedirectResponse(
+        "/database/needs-customer-assignment?assigned=1",
+        status_code=303,
+    )
+
+
+@router.get("/database/needs-customer-assignment/group/{group_key:path}", response_class=HTMLResponse)
+def needs_customer_assignment_group_detail(
+    group_key: str,
+    request: Request,
+    customer_q: str = "",
+    account_q: str = "",
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+):
+    tenant_id = context.tenant_id
+    if tenant_id is None or int(tenant_id) < 1:
+        raise ApplicationValidationError(
+            "Assignment requires trusted tenant context.",
+            field_errors=(FieldError("tenant", "Trusted tenant context is required."),),
+        )
+    with request.app.state.runtime.unit_of_work() as uow:
+        portfolio = request.app.state.runtime.portfolio(uow.session, actor=context.actor)
+        groups = portfolio.list_needs_customer_assignment_grouped()
+        target = None
+        for g in groups:
+            if g.group_key == group_key:
+                target = g
+                break
+        if target is None:
+            raise ResourceNotFoundError(
+                "This assignment group no longer exists.",
+                error_code="assignment_group.not_found",
+            )
+        customer_candidates = portfolio.search_assignment_customer_candidates(
+            customer_q, tenant_id=int(tenant_id), limit=10
+        )
+        account_candidates = portfolio.search_assignment_account_candidates(
+            account_q, tenant_id=int(tenant_id), limit=10
+        )
+    group_view = present_assignment_groups((target,))[0]
+    from web.presenters.database import AssignmentCandidateView  # noqa: local reuse
+    shell = build_shell_context(request, context)
+    shell.update(
+        {
+            "page_title": f"Bulk assign · {target.display_name}",
+            "group": group_view,
+            "customer_candidates": tuple(
+                AssignmentCandidateView(
+                    id=c.id, label=c.label,
+                    secondary=c.secondary or f"Customer #{c.id}",
+                    select_value=str(c.id),
+                )
+                for c in customer_candidates
+            ),
+            "account_candidates": tuple(
+                AssignmentCandidateView(
+                    id=c.id, label=c.label,
+                    secondary=c.secondary or f"Account #{c.id}",
+                    select_value=str(c.id),
+                )
+                for c in account_candidates
+            ),
+            "customer_query": customer_q.strip(),
+            "account_query": account_q.strip(),
+            "csrf_token": request.state.web_session.csrf_token,
+            "active_database_tab": "needs_customer_assignment",
+            "errors": {},
+        }
+    )
+    return templates.TemplateResponse(
+        request=request,
+        name="pages/database_group_assignment.html",
+        context=shell,
+    )
+
+
+@router.post("/database/needs-customer-assignment/group/{group_key:path}", response_class=HTMLResponse)
+def needs_customer_assignment_group_resolve(
+    group_key: str,
+    request: Request,
+    customer_id: str = Form(""),
+    account_id: str = Form(""),
+    customer_q: str = Form(""),
+    account_q: str = Form(""),
+    new_customer_first_name: str = Form(""),
+    new_customer_last_name: str = Form(""),
+    create_separate_account: str = Form(""),
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+):
+    tenant_id = context.tenant_id
+    if tenant_id is None or int(tenant_id) < 1:
+        raise ApplicationValidationError(
+            "Assignment requires trusted tenant context.",
+            field_errors=(FieldError("tenant", "Trusted tenant context is required."),),
+        )
+    selected_customer_id, customer_error = _parse_optional_id(customer_id, field="customer")
+    selected_account_id, account_error = _parse_optional_id(account_id, field="account")
+    first_name = new_customer_first_name.strip()
+    last_name = new_customer_last_name.strip()
+    creating_person = bool(first_name or last_name)
+    create_separate = create_separate_account.strip().lower() in {"1", "true", "on", "yes"}
+    errors: dict[str, str] = {}
+    if customer_error:
+        errors["customer_id"] = customer_error
+    if account_error:
+        errors["account_id"] = account_error
+    if creating_person and selected_customer_id is not None:
+        errors["customer_id"] = "Choose either an existing customer or create a new person."
+    if create_separate and selected_account_id is not None:
+        errors["account_id"] = "Choose either an existing account or create a separate account."
+    if creating_person and (not first_name or not last_name):
+        errors["new_customer_first_name"] = "First name and last name are required."
+    if (
+        not creating_person
+        and selected_customer_id is None
+        and selected_account_id is None
+        and not create_separate
+    ):
+        errors["form"] = "Select a servicing customer, create a new person, or link a commercial account."
+    if errors:
+        return RedirectResponse(
+            f"/database/needs-customer-assignment/group/{group_key}?customer_q={customer_q}&account_q={account_q}",
+            status_code=303,
+        )
+
+    with request.app.state.runtime.unit_of_work() as uow:
+        portfolio = request.app.state.runtime.portfolio(uow.session, actor=context.actor)
+        groups = portfolio.list_needs_customer_assignment_grouped()
+        target = None
+        for g in groups:
+            if g.group_key == group_key:
+                target = g
+                break
+        if target is None:
+            raise ResourceNotFoundError(
+                "This assignment group no longer exists.",
+                error_code="assignment_group.not_found",
+            )
+
+        identity_svc = request.app.state.runtime.identity(uow.session, actor=context.actor)
+        if creating_person:
+            first_policy = uow.session.get(PolicyModel, target.policies[0].id)
+            if first_policy is None:
+                raise ResourceNotFoundError("Lead policy not found.", error_code="policy.not_found")
+            new_customer = identity_svc._create_person_customer(
+                first_name=first_name,
+                last_name=last_name,
+                tenant_id=int(tenant_id),
+                policy=first_policy,
+            )
+            uow.session.flush()
+            selected_customer_id = int(new_customer.id)
+
+        if create_separate and selected_account_id is None:
+            first_policy = uow.session.get(PolicyModel, target.policies[0].id)
+            if first_policy is None:
+                raise ResourceNotFoundError("Lead policy not found.", error_code="policy.not_found")
+            new_account = identity_svc._create_separate_commercial_account(
+                tenant_id=int(tenant_id),
+                policy=first_policy,
+            )
+            uow.session.flush()
+            selected_account_id = int(new_account.id)
+
+        policy_ids = [p.id for p in target.policies]
+        identity_svc.bulk_resolve_customer_assignment(
+            policy_ids=policy_ids,
+            customer_id=selected_customer_id,
+            account_id=selected_account_id,
+            tenant_id=int(tenant_id),
+            correlation_id=context.correlation_id,
+        )
+        uow.commit()
 
     return RedirectResponse(
         "/database/needs-customer-assignment?assigned=1",

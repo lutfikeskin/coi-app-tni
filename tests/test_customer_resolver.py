@@ -2,7 +2,7 @@ from core.customer_resolver import CustomerResolver
 from core.database import Customer
 
 
-def test_exact_person_name_is_suggested_not_auto_confirmed(mock_db_session):
+def test_exact_person_name_is_confirmed_for_personal_auto(mock_db_session):
     customer = Customer(full_name="Ari Galli")
     mock_db_session.add(customer)
     mock_db_session.commit()
@@ -12,8 +12,70 @@ def test_exact_person_name_is_suggested_not_auto_confirmed(mock_db_session):
     )
 
     assert resolution["customer"].id == customer.id
+    assert resolution["confidence"] == "confirmed"
+    assert resolution["needs_review"] is False
+
+
+def test_exact_person_name_case_insensitive_match_is_confirmed(mock_db_session):
+    customer = Customer(full_name="Ari Galli")
+    mock_db_session.add(customer)
+    mock_db_session.commit()
+
+    resolution = CustomerResolver(mock_db_session).resolve(
+        {"policy": {"insured_name": "ARI GALLI"}, "classification": {"policy_type": "personal_auto"}}
+    )
+
+    assert resolution["customer"].id == customer.id
+    assert resolution["confidence"] == "confirmed"
+
+
+def test_entity_variant_match_stays_suggested(mock_db_session):
+    from core.database import CustomerEntity
+
+    customer = Customer(full_name="Ari Galli")
+    mock_db_session.add(customer)
+    mock_db_session.flush()
+    mock_db_session.add(
+        CustomerEntity(
+            customer_id=customer.id,
+            entity_name="Ari G",
+            entity_type="personal",
+            is_primary=False,
+            source="manual",
+        )
+    )
+    mock_db_session.commit()
+
+    resolution = CustomerResolver(mock_db_session).resolve(
+        {"policy": {"insured_name": "Ari G"}, "classification": {"policy_type": "personal_auto"}}
+    )
+
+    assert resolution["customer"].id == customer.id
     assert resolution["confidence"] == "suggested"
-    assert resolution["needs_review"] is True
+
+
+def test_commercial_exact_name_stays_suggested(mock_db_session):
+    from core.database import CustomerEntity
+
+    customer = Customer(full_name="ABC Trucking LLC")
+    mock_db_session.add(customer)
+    mock_db_session.flush()
+    mock_db_session.add(
+        CustomerEntity(
+            customer_id=customer.id,
+            entity_name="ABC Trucking LLC",
+            entity_type="business",
+            is_primary=True,
+            source="extraction",
+        )
+    )
+    mock_db_session.commit()
+
+    resolution = CustomerResolver(mock_db_session).resolve(
+        {"policy": {"insured_name": "ABC Trucking LLC"}, "classification": {"policy_type": "commercial_auto"}}
+    )
+
+    assert resolution["confidence"] == "suggested"
 
 
 def test_dba_person_owner_is_extracted_from_commercial_insured_name():

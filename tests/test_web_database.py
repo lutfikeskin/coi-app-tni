@@ -132,6 +132,232 @@ def _seed_customer_directory(engine, *, orphan_count: int = 26):
         return int(active.id), tuple(int(customer.id) for customer in orphans)
 
 
+def test_needs_customer_assignment_excludes_expired_and_canceled(monkeypatch, tmp_path):
+    """Expired, canceled, and other non-active policies must not appear in the queue."""
+    db_path = tmp_path / "needs-customer-active.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    today = date.today()
+    with UnitOfWork(engine) as uow:
+        user = AppUser(email="operator@example.com", role="user", status="approved")
+        uow.session.add(user)
+        uow.session.flush()
+        active_policy = Policy(
+            policy_number="ACTIVE-001",
+            insured_name="Active Fleet LLC",
+            carrier_name="Northstar",
+            policy_type="commercial_auto",
+            effective_date=today - timedelta(days=30),
+            expiration_date=today + timedelta(days=335),
+            policy_status="active",
+            status="Active",
+        )
+        expired_policy = Policy(
+            policy_number="EXPIRED-001",
+            insured_name="Expired Fleet LLC",
+            carrier_name="Northstar",
+            policy_type="commercial_auto",
+            effective_date=today - timedelta(days=400),
+            expiration_date=today - timedelta(days=35),
+            policy_status="active",
+            status="Active",
+        )
+        canceled_policy = Policy(
+            policy_number="CANCELED-001",
+            insured_name="Canceled Fleet LLC",
+            carrier_name="Northstar",
+            policy_type="commercial_auto",
+            effective_date=today - timedelta(days=30),
+            expiration_date=today + timedelta(days=335),
+            policy_status="canceled",
+            status="Canceled",
+        )
+        future_policy = Policy(
+            policy_number="FUTURE-001",
+            insured_name="Future Fleet LLC",
+            carrier_name="Northstar",
+            policy_type="commercial_auto",
+            effective_date=today + timedelta(days=30),
+            expiration_date=today + timedelta(days=395),
+            policy_status="active",
+            status="Active",
+        )
+        uow.session.add_all([active_policy, expired_policy, canceled_policy, future_policy])
+        uow.commit()
+
+    from core.application.policy_query import PolicyQueryService
+
+    with UnitOfWork(engine) as uow:
+        qs = PolicyQueryService(uow.session)
+        count = qs.count_needs_customer_assignment()
+        result = qs.list_needs_customer_assignment(PolicySearchQuery(page=1, page_size=25))
+
+    assert count == 1
+    assert result.total_items == 1
+    assert result.items[0].policy_number == "ACTIVE-001"
+
+
+def test_grouped_assignment_groups_by_account_then_name(monkeypatch, tmp_path):
+    """Policies with the same account_id form one group; others group by insured name."""
+    db_path = tmp_path / "grouped-assignment.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    today = date.today()
+    with UnitOfWork(engine) as uow:
+        user = AppUser(email="operator@example.com", role="user", status="approved")
+        uow.session.add(user)
+        uow.session.flush()
+        account = Account(
+            tenant_id=1,
+            account_type="commercial",
+            display_name="ABC Trucking LLC",
+            status="active",
+        )
+        uow.session.add(account)
+        uow.session.flush()
+        for i in range(3):
+            p = Policy(
+                policy_number=f"GRP-A-{i+1:03d}",
+                insured_name="ABC Trucking LLC",
+                carrier_name="Northstar",
+                policy_type="commercial_auto",
+                effective_date=today - timedelta(days=30),
+                expiration_date=today + timedelta(days=335),
+                policy_status="active",
+                status="Active",
+                account_id=account.id,
+            )
+            uow.session.add(p)
+        for i in range(2):
+            p = Policy(
+                policy_number=f"GRP-B-{i+1:03d}",
+                insured_name="John Smith",
+                carrier_name="Harbor",
+                policy_type="personal_auto",
+                effective_date=today - timedelta(days=30),
+                expiration_date=today + timedelta(days=335),
+                policy_status="active",
+                status="Active",
+            )
+            uow.session.add(p)
+        uow.commit()
+
+    from core.application.policy_query import PolicyQueryService
+
+    with UnitOfWork(engine) as uow:
+        groups = PolicyQueryService(uow.session).list_needs_customer_assignment_grouped()
+
+    assert len(groups) == 2
+    by_name = {g.display_name: g for g in groups}
+    assert "ABC Trucking LLC" in by_name
+    assert "John Smith" in by_name
+    assert by_name["ABC Trucking LLC"].policy_count == 3
+    assert by_name["ABC Trucking LLC"].account_id is not None
+    assert by_name["John Smith"].policy_count == 2
+    assert by_name["John Smith"].account_id is None
+
+
+def test_grouped_assignment_page_shows_groups(monkeypatch, tmp_path):
+    """The assignment queue page renders group cards."""
+    db_path = tmp_path / "grouped-web.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=5)
+    with UnitOfWork(engine) as uow:
+        account = Account(
+            tenant_id=1,
+            account_type="commercial",
+            display_name="Fleet Group",
+            status="active",
+        )
+        uow.session.add(account)
+        uow.session.flush()
+        for p in uow.session.query(Policy).filter(Policy.customer_id.is_(None)).all():
+            p.account_id = account.id
+        uow.commit()
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get("/database/needs-customer-assignment")
+
+    assert page.status_code == 200
+    assert "Assignment groups" in page.text
+    assert "Fleet Group" in page.text
+    assert "assignment-group-action" in page.text
+
+
+def test_bulk_assignment_resolves_all_policies_in_group(monkeypatch, tmp_path):
+    """Bulk POST assigns a customer to all policies in a group."""
+    db_path = tmp_path / "bulk-resolve.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=3)
+    today = date.today()
+    with UnitOfWork(engine) as uow:
+        org = Party(
+            tenant_id=1, party_type="organization",
+            legal_name="Fleet LLC", display_name="Fleet LLC", status="active",
+        )
+        account = Account(
+            tenant_id=1, account_type="commercial",
+            display_name="Fleet LLC", status="active",
+        )
+        person = Party(
+            tenant_id=1, party_type="person",
+            legal_name="Ari Galli", display_name="Ari Galli", status="active",
+        )
+        customer = Customer(full_name="Ari Galli", party=person)
+        uow.session.add_all([org, account, person, customer])
+        uow.session.flush()
+        uow.session.add(
+            AccountPartyRole(
+                tenant_id=1, account_id=account.id,
+                party_id=org.id, role_code="named_insured",
+            )
+        )
+        for p in uow.session.query(Policy).filter(Policy.customer_id.is_(None)).all():
+            p.account_id = account.id
+            p.insured_name = "Fleet LLC"
+        uow.commit()
+        customer_id = int(customer.id)
+        account_id = int(account.id)
+
+    with UnitOfWork(engine) as uow:
+        from core.application.policy_query import PolicyQueryService
+        groups = PolicyQueryService(uow.session).list_needs_customer_assignment_grouped()
+    assert len(groups) >= 1
+    group_key = groups[0].group_key
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        detail = client.get(f"/database/needs-customer-assignment/group/{group_key}")
+        assert detail.status_code == 200
+        assert "Bulk assignment" in detail.text
+
+        resolved = client.post(
+            f"/database/needs-customer-assignment/group/{group_key}",
+            data={
+                "_csrf": session.csrf_token,
+                "customer_id": str(customer_id),
+                "account_id": str(account_id),
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert resolved.status_code == 303
+
+    with UnitOfWork(engine) as uow:
+        # TNI-0001 (index 0) is expired and excluded from the active-only group,
+        # so it remains unassigned. The other active policies get assigned.
+        active_unassigned = uow.session.query(Policy).filter(
+            Policy.customer_id.is_(None),
+            Policy.expiration_date >= date.today(),
+        ).count()
+        assigned_count = uow.session.query(Policy).filter(Policy.customer_id == customer_id).count()
+    assert active_unassigned == 0
+    assert assigned_count >= 2
+
+
 def test_needs_customer_assignment_query_uses_only_null_customer_id(monkeypatch, tmp_path):
     db_path = tmp_path / "needs-customer-query.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
@@ -177,7 +403,7 @@ def test_dashboard_and_database_assignment_queue_have_full_page_and_htmx_parity(
 
     assert dashboard.status_code == 200
     assert "Customer assignment needed" in dashboard.text
-    assert "2 policies need a confirmed servicing customer" in dashboard.text
+    assert "2 active policies need a confirmed servicing customer" in dashboard.text
     assert 'href="/database/needs-customer-assignment"' in dashboard.text
     assert full_page.status_code == 200
     assert 'class="database-page"' in full_page.text

@@ -131,6 +131,7 @@ async def gmail_callback(
                 metadata={"provider": "google"},
             )
             uow.commit()
+        request.app.state.shell_status_cache.invalidate_gmail(context.user_id)
         return RedirectResponse(
             f"{safe_gmail_return(result.redirect_after)}?gmail=connected",
             status_code=303,
@@ -172,6 +173,7 @@ async def gmail_disconnect(
                 actor=_actor(context),
             )
             uow.commit()
+        request.app.state.shell_status_cache.invalidate_gmail(context.user_id)
         result = "disconnected"
     except Exception:
         result = "disconnect_error"

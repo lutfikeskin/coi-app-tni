@@ -98,20 +98,40 @@ def build_shell_context(request: Request, context: RequestContext) -> dict:
     usage_status = "Usage unavailable"
     daily_cost = None
     daily_calls = None
-    try:
-        with request.app.state.runtime.unit_of_work() as uow:
-            usage = request.app.state.runtime.usage(uow.session)
-            daily_cost = float(usage.get_daily_usage())
-            daily_calls = int(usage.get_todays_call_count())
-            usage_status = "Available"
-    except Exception:
-        pass
+    cache = request.app.state.shell_status_cache
+    usage_summary = cache.get_usage()
+    gmail = cache.get_gmail(context.user_id) if context.user_id is not None else None
 
-    gmail = load_gmail_status(
-        request.app.state.runtime,
-        request.app.state.web_settings,
-        context,
-    )
+    if usage_summary is None or gmail is None:
+        try:
+            with request.app.state.runtime.unit_of_work() as uow:
+                if usage_summary is None:
+                    usage_summary = request.app.state.runtime.usage(
+                        uow.session
+                    ).get_today_summary()
+                    cache.put_usage(usage_summary)
+                if gmail is None:
+                    gmail = load_gmail_status(
+                        request.app.state.runtime,
+                        request.app.state.web_settings,
+                        context,
+                        session=uow.session,
+                    )
+                    if context.user_id is not None:
+                        cache.put_gmail(context.user_id, gmail)
+        except Exception:
+            pass
+
+    if usage_summary is not None:
+        daily_cost, daily_calls = usage_summary
+        usage_status = "Available"
+
+    if gmail is None:
+        gmail = load_gmail_status(
+            request.app.state.runtime,
+            request.app.state.web_settings,
+            context,
+        )
     email = context.user_email or ""
     local = email.split("@", 1)[0]
     parts = [part for part in local.replace(".", " ").replace("_", " ").split() if part]

@@ -9,7 +9,7 @@ from collections.abc import Iterator, Mapping
 from typing import Any
 from datetime import date, timedelta
 
-from sqlalchemy import case, func, or_
+from sqlalchemy import and_, case, func, or_
 from sqlalchemy.orm import Session, selectinload
 
 from core.application.errors import ApplicationValidationError, ConflictError
@@ -25,6 +25,7 @@ from core.application.dto.customers import (
 from core.application.dto.policies import (
     AdditionalInterestSummary,
     AssignmentCandidate,
+    AssignmentGroup,
     CoverageSummary,
     CustomerAssignmentContext,
     DriverSummary,
@@ -97,8 +98,38 @@ class PolicyQueryService:
         self.actor = actor
 
     def get_dashboard_metrics(self):
-        total_policies = self.session.query(Policy).count()
-        total_vehicles = self.session.query(Vehicle).count()
+        vehicle_count = self.session.query(func.count(Vehicle.id)).scalar_subquery()
+        status_expression = self._policy_status_expression()
+        total_policies, total_vehicles, active_policies, needs_assignment = (
+            self.session.query(
+                func.count(Policy.id),
+                vehicle_count,
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (status_expression == "active", 1),
+                            else_=0,
+                        )
+                    ),
+                    0,
+                ),
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (
+                                and_(
+                                    Policy.customer_id.is_(None),
+                                    status_expression == "active",
+                                ),
+                                1,
+                            ),
+                            else_=0,
+                        )
+                    ),
+                    0,
+                ),
+            ).one()
+        )
 
         all_premiums = self.session.query(Policy.premium).all()
         total_premium = 0.0
@@ -111,7 +142,13 @@ class PolicyQueryService:
                 except ValueError:
                     pass
 
-        return total_policies, total_vehicles, total_premium
+        return (
+            int(total_policies or 0),
+            int(total_vehicles or 0),
+            total_premium,
+            int(active_policies or 0),
+            int(needs_assignment or 0),
+        )
 
     def get_recent_policies(self, limit=10):
         return (
@@ -219,20 +256,27 @@ class PolicyQueryService:
         )
 
     def count_needs_customer_assignment(self) -> int:
-        """Count policies with no persisted servicing Customer.
+        """Count active policies with no persisted servicing Customer.
 
         A null foreign key is the only signal used here. Names, drivers, VINs,
         addresses, and extracted suggestions are not identity proof.
+        Expired, canceled, and other non-active policies are excluded.
         """
-        return self.session.query(Policy).filter(Policy.customer_id.is_(None)).count()
+        return (
+            self.session.query(Policy)
+            .filter(Policy.customer_id.is_(None))
+            .filter(self._policy_status_expression() == "active")
+            .count()
+        )
 
     def list_needs_customer_assignment(
         self, query: PolicySearchQuery
     ) -> PageResult[PolicySummary]:
-        """Return detached policies structurally known to lack a Customer."""
+        """Return detached active policies structurally known to lack a Customer."""
         policies = (
             self.session.query(Policy)
             .filter(Policy.customer_id.is_(None))
+            .filter(self._policy_status_expression() == "active")
             .order_by(Policy.updated_at.desc(), Policy.id.desc())
         )
         total = policies.count()
@@ -261,6 +305,65 @@ class PolicyQueryService:
             page_size=query.page_size,
             total_items=total,
         )
+
+    def list_needs_customer_assignment_grouped(self) -> tuple[AssignmentGroup, ...]:
+        """Group active unassigned policies by account or insured name."""
+        policies = (
+            self.session.query(Policy)
+            .outerjoin(Account, Policy.account_id == Account.id)
+            .filter(Policy.customer_id.is_(None))
+            .filter(self._policy_status_expression() == "active")
+            .order_by(Policy.account_id.desc(), Policy.insured_name, Policy.id)
+            .all()
+        )
+        groups: dict[str, list[Policy]] = {}
+        group_meta: dict[str, tuple[str, int | None]] = {}
+        for policy in policies:
+            if policy.account_id is not None:
+                key = f"account:{policy.account_id}"
+                display = (
+                    policy.account.display_name
+                    if policy.account is not None
+                    else str(policy.insured_name or "Unknown")
+                )
+                group_meta[key] = (display, int(policy.account_id))
+            else:
+                normalized = (policy.insured_name or "Unknown insured").strip().upper()
+                key = f"name:{normalized}"
+                group_meta[key] = (
+                    str(policy.insured_name or "Unknown insured"),
+                    None,
+                )
+            groups.setdefault(key, []).append(policy)
+
+        result = []
+        for key, group_policies in groups.items():
+            display_name, account_id = group_meta[key]
+            result.append(
+                AssignmentGroup(
+                    group_key=key,
+                    display_name=display_name,
+                    account_id=account_id,
+                    policy_count=len(group_policies),
+                    policies=tuple(
+                        PolicySummary(
+                            id=int(p.id),
+                            policy_number=str(p.policy_number or ""),
+                            insured_name=str(p.insured_name or p.business_name or "Unknown insured"),
+                            carrier_name=str(p.carrier_name) if p.carrier_name else None,
+                            underwriter_name=str(p.underwriter_name) if p.underwriter_name else None,
+                            policy_type=str(p.policy_type) if p.policy_type else None,
+                            effective_date=p.effective_date,
+                            expiration_date=p.expiration_date,
+                            status=resolve_policy_status(p),
+                            updated_at=p.updated_at,
+                        )
+                        for p in group_policies
+                    ),
+                )
+            )
+        result.sort(key=lambda g: (-g.policy_count, g.display_name))
+        return tuple(result)
 
     def get_customer_assignment_context(
         self, policy_id: int, *, tenant_id: int

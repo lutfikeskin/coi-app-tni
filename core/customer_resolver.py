@@ -40,7 +40,7 @@ class CustomerResolver:
     def _resolve_personal(self, insured_name: str) -> dict:
         exact = self.session.query(Customer).filter(Customer.full_name.ilike(insured_name)).first()
         if exact:
-            return self._matched(exact, "suggested", f"Exact name match: '{insured_name}'")
+            return self._matched(exact, "confirmed", f"Exact name match: '{insured_name}'")
 
         entity_match = (
             self.session.query(Customer)

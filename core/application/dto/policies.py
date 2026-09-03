@@ -189,3 +189,14 @@ class CustomerAssignmentContext:
     account_id: int | None
     account_display_name: str | None
     customer_id: int | None
+
+
+@dataclass(frozen=True)
+class AssignmentGroup:
+    """Active unassigned policies grouped by account or insured name."""
+
+    group_key: str
+    display_name: str
+    account_id: int | None
+    policy_count: int
+    policies: tuple[PolicySummary, ...]

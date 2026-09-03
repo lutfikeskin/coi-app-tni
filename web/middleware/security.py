@@ -177,7 +177,10 @@ def install_security_middleware(app, settings: WebSettings) -> None:
                         recent_authenticated_at=resolved.recently_authenticated_at,
                     )
                     request.state.web_session = resolved
-                    uow.commit()
+                    # Persist the sliding idle timeout only when resolve changed it.
+                    # Most navigations are read-only and should not issue a COMMIT.
+                    if uow.session.dirty:
+                        uow.commit()
 
         rate_result: RateLimitResult | None = None
         if request.method in _UNSAFE_METHODS:

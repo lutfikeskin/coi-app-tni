@@ -28,3 +28,22 @@
 - Existing Telemetry route/render tests: passed.
 - Whitespace and patch validation: passed.
 - Browser-based visual comparison was not run at the user's request.
+
+## Dashboard panel refresh
+
+- Source: supplied desktop screenshot of the carrier distribution, expiration timeline, recent policies, and quick lookup panels.
+- The four panels now share the application's card, border, radius, spacing, and status language.
+- Chart labels, counts, progress tracks, recent-policy rows, and the quick lookup hierarchy were tightened for faster scanning.
+- Responsive behavior preserves a single-column layout and a full-width search action on small screens.
+- Existing dashboard route/render tests pass.
+- Browser-based visual comparison was not run at the user's request.
+- Final result: blocked (visual comparison intentionally omitted).
+
+## No Loss removal control
+
+- Source: supplied desktop screenshot of the Statement Details form.
+- The removal checkbox and label now share one horizontal row aligned with the policy input.
+- Label size and weight were reduced to match secondary form controls.
+- Checkbox dimensions are isolated from the generic full-width input rules.
+- Browser-based visual comparison was not run at the user's request.
+- Final result: blocked (visual comparison intentionally omitted).

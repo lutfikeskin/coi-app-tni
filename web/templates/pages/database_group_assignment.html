@@ -1,0 +1,156 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<div class="database-page assignment-workspace">
+<nav class="policy-breadcrumb" aria-label="Breadcrumb">
+  <a class="back-link" href="/database/needs-customer-assignment">← Back to assignment queue</a>
+  <span class="policy-breadcrumb-sep" aria-hidden="true">/</span>
+  <span>{{ group.display_name }}</span>
+</nav>
+
+<header class="assignment-hero">
+  <div class="assignment-hero-copy">
+    <p class="page-kicker">Bulk assignment</p>
+    <h1>{{ group.display_name }}</h1>
+    <p>Assign a servicing customer to all {{ group.policy_count }} {% if group.policy_count == 1 %}policy{% else %}policies{% endif %} in this group.</p>
+  </div>
+  {% if group.account_id %}
+  <span class="status-badge status-active">Account #{{ group.account_id }}</span>
+  {% else %}
+  <span class="status-badge status-expired">No account linked</span>
+  {% endif %}
+</header>
+
+<details class="assignment-group-card" open>
+  <summary class="assignment-group-summary">
+    <span class="assignment-group-name">Policies in this group</span>
+    <span class="assignment-group-count">{{ group.policy_count }}</span>
+  </summary>
+  <div class="assignment-group-policies">
+    <table class="policy-table compact-table">
+      <thead><tr><th>Policy</th><th>Type</th><th>Term</th></tr></thead>
+      <tbody>
+      {% for p in group.policies %}
+        <tr>
+          <td>{{ p.policy_number }}</td>
+          <td>{{ p.policy_type }}</td>
+          <td>{{ p.term }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</details>
+
+<form method="post" action="/database/needs-customer-assignment/group/{{ group.group_key }}" class="assignment-form">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <input type="hidden" name="customer_q" value="{{ customer_query }}">
+  <input type="hidden" name="account_q" value="{{ account_query }}">
+
+  <section class="assignment-section" aria-labelledby="bulk-customer-heading">
+    <header class="assignment-section-heading">
+      <p class="assignment-step">1</p>
+      <div>
+        <h2 id="bulk-customer-heading">Confirm servicing customer</h2>
+        <p>Required. This person will be assigned to all {{ group.policy_count }} policies.</p>
+      </div>
+    </header>
+    <div class="assignment-search">
+      <label for="bulk-customer-q">Search servicing customers
+        <input id="bulk-customer-q" form="bulk-customer-search" name="customer_q" value="{{ customer_query }}" autocomplete="off" placeholder="Person name">
+      </label>
+      <button type="submit" form="bulk-customer-search">Search candidates</button>
+    </div>
+    {% if errors.customer_id %}<p class="field-error">{{ errors.customer_id }}</p>{% endif %}
+    {% if customer_candidates %}
+    <div class="policy-table-wrap">
+      <table class="policy-table">
+        <caption class="visually-hidden">Customer candidates</caption>
+        <thead><tr><th scope="col">Select</th><th scope="col">Customer</th><th scope="col">ID</th></tr></thead>
+        <tbody>
+        {% for candidate in customer_candidates %}
+          <tr>
+            <td><input type="radio" name="customer_id" value="{{ candidate.select_value }}" id="customer-{{ candidate.id }}"></td>
+            <td><label for="customer-{{ candidate.id }}">{{ candidate.label }}</label></td>
+            <td>{{ candidate.secondary }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% elif customer_query %}
+    <p class="assignment-empty">No people matched "{{ customer_query }}". Add a new person below.</p>
+    {% else %}
+    <p class="assignment-empty">Search for an existing person, or add a new person below.</p>
+    {% endif %}
+    <div class="assignment-create">
+      <h3>Or add a new person</h3>
+      <div class="form-grid" aria-label="Create new servicing contact">
+        <label for="new-customer-first-name">First name
+          <input id="new-customer-first-name" type="text" name="new_customer_first_name" value="" autocomplete="given-name">
+        </label>
+        <label for="new-customer-last-name">Last name
+          <input id="new-customer-last-name" type="text" name="new_customer_last_name" value="" autocomplete="family-name">
+        </label>
+      </div>
+      {% if errors.new_customer_first_name %}<p class="field-error">{{ errors.new_customer_first_name }}</p>{% endif %}
+    </div>
+  </section>
+
+  <section class="assignment-section" aria-labelledby="bulk-account-heading">
+    <header class="assignment-section-heading">
+      <p class="assignment-step">2</p>
+      <div>
+        <h2 id="bulk-account-heading">Commercial account</h2>
+        {% if group.account_id %}
+        <p>All policies already linked to Account #{{ group.account_id }}.</p>
+        {% else %}
+        <p>Optional. Link an existing commercial account or create one.</p>
+        {% endif %}
+      </div>
+    </header>
+    {% if errors.account_id %}<p class="field-error">{{ errors.account_id }}</p>{% endif %}
+    <div class="assignment-account-search">
+      <label for="bulk-account-q">Search commercial accounts
+        <input id="bulk-account-q" form="bulk-account-search" name="account_q" value="{{ account_query }}" autocomplete="off" placeholder="Company or account name">
+      </label>
+      <button type="submit" form="bulk-account-search">Search accounts</button>
+    </div>
+    {% if account_candidates %}
+    <div class="policy-table-wrap">
+      <table class="policy-table">
+        <caption class="visually-hidden">Account candidates</caption>
+        <thead><tr><th scope="col">Select</th><th scope="col">Account</th><th scope="col">ID</th></tr></thead>
+        <tbody>
+        {% for candidate in account_candidates %}
+          <tr>
+            <td><input type="radio" name="account_id" value="{{ candidate.select_value }}" id="account-{{ candidate.id }}"></td>
+            <td><label for="account-{{ candidate.id }}">{{ candidate.label }}</label></td>
+            <td>{{ candidate.secondary }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+    <label class="assignment-separate">
+      <input type="checkbox" name="create_separate_account" value="1">
+      Create a separate commercial account from "{{ group.display_name }}"
+    </label>
+  </section>
+
+  {% if errors.form %}<p class="field-error">{{ errors.form }}</p>{% endif %}
+
+  <div class="editor-actions assignment-actions">
+    <button type="submit">Assign all {{ group.policy_count }} policies</button>
+    <a href="/database/needs-customer-assignment">Cancel</a>
+  </div>
+</form>
+
+<form id="bulk-customer-search" method="get" action="/database/needs-customer-assignment/group/{{ group.group_key }}" hidden>
+  <input type="hidden" name="account_q" value="{{ account_query }}">
+</form>
+<form id="bulk-account-search" method="get" action="/database/needs-customer-assignment/group/{{ group.group_key }}" hidden>
+  <input type="hidden" name="customer_q" value="{{ customer_query }}">
+</form>
+</div>
+{% endblock %}

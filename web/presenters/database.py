@@ -23,6 +23,7 @@ from core.application.policy_collection_edits import (
 
 from core.application.dto.policies import (
     AssignmentCandidate,
+    AssignmentGroup,
     CustomerAssignmentContext,
     PolicyDetail,
     PolicyHistoryEntry,
@@ -682,6 +683,48 @@ def present_customer_assignment(
         message=message,
         message_tone=message_tone,
         errors=errors or {},
+    )
+
+
+@dataclass(frozen=True)
+class AssignmentGroupPolicyView:
+    id: int
+    policy_number: str
+    policy_type: str
+    term: str
+
+
+@dataclass(frozen=True)
+class AssignmentGroupView:
+    group_key: str
+    display_name: str
+    account_id: int | None
+    policy_count: int
+    policies: tuple[AssignmentGroupPolicyView, ...]
+    detail_href: str
+
+
+def present_assignment_groups(
+    groups: tuple[AssignmentGroup, ...],
+) -> tuple[AssignmentGroupView, ...]:
+    return tuple(
+        AssignmentGroupView(
+            group_key=group.group_key,
+            display_name=group.display_name,
+            account_id=group.account_id,
+            policy_count=group.policy_count,
+            policies=tuple(
+                AssignmentGroupPolicyView(
+                    id=p.id,
+                    policy_number=p.policy_number or "No policy number",
+                    policy_type=(p.policy_type or "Unclassified").replace("_", " ").title(),
+                    term=f"{_date_label(p.effective_date)} – {_date_label(p.expiration_date)}",
+                )
+                for p in group.policies
+            ),
+            detail_href=f"/database/needs-customer-assignment/group/{group.group_key}",
+        )
+        for group in groups
     )
 
 

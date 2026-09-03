@@ -174,3 +174,17 @@ def test_settings_placeholder_destination_is_guarded_and_not_a_404(monkeypatch, 
     assert response.status_code == 200
     assert "Not yet migrated" in response.text
     assert "current production application" in response.text
+
+
+def test_shell_status_cache_removes_repeated_navigation_queries(monkeypatch, tmp_path):
+    db_path = tmp_path / "shell-cache.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    session = _session(init_db(str(db_path)), role="admin", email="admin@example.com")
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        first = client.get("/admin/settings")
+        second = client.get("/admin/settings")
+
+    assert 'desc="2 queries"' in first.headers["Server-Timing"]
+    assert 'desc="1 queries"' in second.headers["Server-Timing"]

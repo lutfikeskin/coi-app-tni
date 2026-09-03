@@ -116,6 +116,16 @@ class UsageService:
         ).scalar() or 0.0
         return total_cost
 
+    def get_today_summary(self) -> tuple[float, int]:
+        """Return today's cost and call count with one database round trip."""
+        today_start = _today_start_utc_naive()
+        total_cost, call_count = (
+            self.session.query(func.sum(ApiUsage.cost), func.count(ApiUsage.id))
+            .filter(ApiUsage.timestamp >= today_start)
+            .one()
+        )
+        return float(total_cost or 0.0), int(call_count or 0)
+
     def get_todays_call_count(self) -> int:
         today_start = _today_start_utc_naive()
         return self.session.query(func.count(ApiUsage.id)).filter(  # pylint: disable=not-callable

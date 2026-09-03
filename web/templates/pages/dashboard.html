@@ -2,69 +2,144 @@
 {% import "macros/ui.html" as ui %}
 {% block content %}
 <div class="dashboard-page">
-{% call ui.page_header("dashboard-heading", "Dashboard", "Portfolio health", "Review urgent expirations, portfolio composition, and recently updated policies.") %}
+  {% call ui.page_header("dashboard-heading", "Dashboard", "Portfolio health", "Review urgent expirations, portfolio
+  composition, and recently updated policies.") %}
   <p class="refresh-label">Refreshed {{ dashboard.refreshed_label }}</p>
   <a class="button-primary process-primary-action" href="/policies/process">+ Process policies</a>
-{% endcall %}
+  {% endcall %}
 
-<dl class="metric-grid" aria-label="Portfolio summary">
-  <div><dt>Total policies</dt><dd>{{ dashboard.total_policies }}</dd><a href="/database/policies">Browse all policies</a></div>
-  <div><dt>Active policies</dt><dd>{{ dashboard.active_policies }}</dd><a href="/database/policies?status=active">View active policies</a></div>
-  <div class="metric-urgent"><dt>Expiring ≤ 30 d</dt><dd>{{ dashboard.expiring_soon_count }}</dd><span>Immediate review queue</span></div>
-  <div><dt>Vehicles insured</dt><dd>{{ dashboard.total_vehicles }}</dd><span>Across the portfolio</span></div>
-  <div class="metric-highlight"><dt>Recorded premium</dt><dd>{{ dashboard.total_premium }}</dd><span>Parsed from policy records</span></div>
-</dl>
-
-{% if dashboard.has_needs_customer_assignment %}
-<aside class="read-only-note" aria-labelledby="customer-assignment-title">
-  <strong id="customer-assignment-title">Customer assignment needed</strong>
-  <span>{{ dashboard.needs_customer_assignment_count }} {% if dashboard.needs_customer_assignment_count == '1' %}policy needs{% else %}policies need{% endif %} a confirmed servicing customer.</span>
-  <a href="/database/needs-customer-assignment">Open assignment queue</a>
-</aside>
-{% endif %}
-
-<section class="dashboard-section expiration-section" aria-labelledby="expiration-title">
-  <div class="dashboard-section-heading"><div><p class="page-kicker">Work queue</p><h2 id="expiration-title">Upcoming expirations</h2></div><a href="/database/policies?sort=expiration_asc">Open expiration-sorted Database</a></div>
-  <div class="expiration-columns">
-    <div class="expiration-group urgent-group">
-      <h3>Within 30 days <span>{{ dashboard.expiring_soon | length }} shown</span></h3>
-      {% if dashboard.expiring_soon %}
-      <ul>{% for policy in dashboard.expiring_soon %}<li><div><a href="{{ policy.detail_href }}">{{ policy.policy_number }}</a><strong>{{ policy.insured_name }}</strong><span>{{ policy.carrier }}</span></div><div class="expiration-date"><strong>{{ policy.expiration_label }}</strong><span>{{ policy.days_label }}</span></div></li>{% endfor %}</ul>
-      {% else %}<p class="dashboard-empty">No policies expire within the next 30 days.</p>{% endif %}
+  <dl class="metric-grid" aria-label="Portfolio summary">
+    <div>
+      <dt>Total policies</dt>
+      <dd>{{ dashboard.total_policies }}</dd><a href="/database/policies">Browse all policies</a>
     </div>
-    <div class="expiration-group warning-group">
-      <h3>31–60 days <span>{{ dashboard.expiring_later | length }} shown</span></h3>
-      {% if dashboard.expiring_later %}
-      <ul>{% for policy in dashboard.expiring_later %}<li><div><a href="{{ policy.detail_href }}">{{ policy.policy_number }}</a><strong>{{ policy.insured_name }}</strong><span>{{ policy.carrier }}</span></div><div class="expiration-date"><strong>{{ policy.expiration_label }}</strong><span>{{ policy.days_label }}</span></div></li>{% endfor %}</ul>
-      {% else %}<p class="dashboard-empty">No policies expire 31–60 days from now.</p>{% endif %}
+    <div>
+      <dt>Active policies</dt>
+      <dd>{{ dashboard.active_policies }}</dd><a href="/database/policies?status=active">View active policies</a>
     </div>
-  </div>
-</section>
+    <div class="metric-urgent">
+      <dt>Expiring ≤ 30 d</dt>
+      <dd>{{ dashboard.expiring_soon_count }}</dd><span>Immediate review queue</span>
+    </div>
+    <div>
+      <dt>Vehicles insured</dt>
+      <dd>{{ dashboard.total_vehicles }}</dd><span>Across the portfolio</span>
+    </div>
+    <div class="metric-highlight">
+      <dt>Recorded premium</dt>
+      <dd>{{ dashboard.total_premium }}</dd><span>Parsed from policy records</span>
+    </div>
+  </dl>
 
-<div class="analytics-grid">
-<section class="dashboard-section analytics-panel" aria-labelledby="carrier-title">
-  <div class="dashboard-section-heading"><div><p class="page-kicker">Distribution</p><h2 id="carrier-title">Policies by carrier</h2></div></div>
-  {% if dashboard.carrier_bars %}<ol class="carrier-bars">{% for bar in dashboard.carrier_bars %}<li><a href="{{ bar.href }}"><span>{{ bar.label }}</span><strong>{{ bar.count }}</strong><progress max="100" value="{{ bar.width_percent }}">{{ bar.width_percent }}%</progress></a></li>{% endfor %}</ol>{% else %}<p class="dashboard-empty">Carrier information is not available yet.</p>{% endif %}
-</section>
-<section class="dashboard-section analytics-panel" aria-labelledby="timeline-title">
-  <div class="dashboard-section-heading"><div><p class="page-kicker">Six-month outlook</p><h2 id="timeline-title">Expiration timeline</h2></div></div>
-  {% if dashboard.timeline_bars %}<ol class="timeline-bars">{% for bar in dashboard.timeline_bars %}<li><strong>{{ bar.count }}</strong><progress max="100" value="{{ bar.height_percent }}">{{ bar.height_percent }}%</progress><span>{{ bar.label }}</span></li>{% endfor %}</ol>{% else %}<p class="dashboard-empty">No expiration dates are available for the next six months.</p>{% endif %}
-</section>
-</div>
-
-<div class="dashboard-lower-grid">
-<section class="dashboard-section recent-panel" aria-labelledby="recent-title">
-  <div class="dashboard-section-heading"><div><p class="page-kicker">Recency</p><h2 id="recent-title">Recently updated policies</h2></div><a href="/database/policies?sort=updated_desc">View all</a></div>
-  {% if dashboard.recent_policies %}<ul class="recent-policies">{% for policy in dashboard.recent_policies %}<li><a href="{{ policy.detail_href }}"><strong>{{ policy.policy_number }}</strong><span>{{ policy.insured_name }}</span><small>{{ policy.carrier }}</small></a></li>{% endfor %}</ul>{% else %}<p class="dashboard-empty">No policy activity is available yet.</p>{% endif %}
-</section>
-<section class="dashboard-section lookup-panel" aria-labelledby="lookup-title">
-  <div class="dashboard-section-heading"><div><p class="page-kicker">Quick lookup</p><h2 id="lookup-title">Find a policy</h2></div></div>
-  <form method="get" action="/dashboard" class="dashboard-lookup"><label for="dashboard-query">Policy, insured, carrier, or customer</label><div><input id="dashboard-query" name="query" type="search" value="{{ dashboard.lookup_query }}"><button type="submit">Search</button></div></form>
-  {% if dashboard.lookup_query %}
-    {% if dashboard.lookup_results %}<ul class="lookup-results" aria-live="polite">{% for policy in dashboard.lookup_results %}<li><div><a href="{{ policy.detail_href }}">{{ policy.policy_number }}</a><span>{{ policy.insured_name }} · {{ policy.carrier }}</span></div><a class="coi-shortcut" href="{{ policy.coi_href }}">Open Create COI</a></li>{% endfor %}</ul>
-    {% else %}<p class="dashboard-empty" aria-live="polite">No policies match “{{ dashboard.lookup_query }}”.</p>{% endif %}
+  {% if dashboard.has_needs_customer_assignment %}
+  <aside class="read-only-note" aria-labelledby="customer-assignment-title">
+    <strong id="customer-assignment-title">Customer assignment needed</strong>
+    <span>{{ dashboard.needs_customer_assignment_count }} active {% if dashboard.needs_customer_assignment_count == '1'
+      %}policy needs{% else %}policies need{% endif %} a confirmed servicing customer.</span>
+    <a href="/database/needs-customer-assignment">Open assignment queue</a>
+  </aside>
   {% endif %}
-</section>
-</div>
+
+  <section class="dashboard-section expiration-section" aria-labelledby="expiration-title">
+    <div class="dashboard-section-heading">
+      <div>
+        <p class="page-kicker">Work queue</p>
+        <h2 id="expiration-title">Upcoming expirations</h2>
+      </div><a href="/database/policies?sort=expiration_asc">Open expiration-sorted Database</a>
+    </div>
+    <div class="expiration-columns">
+      <div class="expiration-group urgent-group">
+        <h3>Within 30 days <span>{{ dashboard.expiring_soon | length }} shown</span></h3>
+        {% if dashboard.expiring_soon %}
+        <ul>{% for policy in dashboard.expiring_soon %}<li>
+            <div><a href="{{ policy.detail_href }}">{{ policy.policy_number }}</a><strong>{{ policy.insured_name
+                }}</strong><span>{{ policy.carrier }}</span></div>
+            <div class="expiration-date"><strong>{{ policy.expiration_label }}</strong><span>{{ policy.days_label
+                }}</span></div>
+          </li>{% endfor %}</ul>
+        {% else %}<p class="dashboard-empty">No policies expire within the next 30 days.</p>{% endif %}
+      </div>
+      <div class="expiration-group warning-group">
+        <h3>31–60 days <span>{{ dashboard.expiring_later | length }} shown</span></h3>
+        {% if dashboard.expiring_later %}
+        <ul>{% for policy in dashboard.expiring_later %}<li>
+            <div><a href="{{ policy.detail_href }}">{{ policy.policy_number }}</a><strong>{{ policy.insured_name
+                }}</strong><span>{{ policy.carrier }}</span></div>
+            <div class="expiration-date"><strong>{{ policy.expiration_label }}</strong><span>{{ policy.days_label
+                }}</span></div>
+          </li>{% endfor %}</ul>
+        {% else %}<p class="dashboard-empty">No policies expire 31–60 days from now.</p>{% endif %}
+      </div>
+    </div>
+  </section>
+
+  <div class="analytics-grid">
+    <section class="dashboard-section analytics-panel" aria-labelledby="carrier-title">
+      <div class="dashboard-section-heading">
+        <div>
+          <p class="page-kicker">Distribution</p>
+          <h2 id="carrier-title">Policies by carrier</h2>
+        </div>
+        <span class="dashboard-panel-meta">{{ dashboard.total_policies }} total</span>
+      </div>
+      {% if dashboard.carrier_bars %}<ol class="carrier-bars">{% for bar in dashboard.carrier_bars %}<li><a
+            href="{{ bar.href }}"><span>{{ bar.label }}</span><strong>{{ bar.count }}</strong><progress max="100"
+              value="{{ bar.width_percent }}">{{ bar.width_percent }}%</progress></a></li>{% endfor %}</ol>{% else %}<p
+        class="dashboard-empty">Carrier information is not available yet.</p>{% endif %}
+    </section>
+    <section class="dashboard-section analytics-panel" aria-labelledby="timeline-title">
+      <div class="dashboard-section-heading">
+        <div>
+          <p class="page-kicker">Six-month outlook</p>
+          <h2 id="timeline-title">Expiration timeline</h2>
+        </div>
+        <span class="dashboard-panel-meta">Next 6 months</span>
+      </div>
+      {% if dashboard.timeline_bars %}<ol class="timeline-bars">{% for bar in dashboard.timeline_bars %}<li><strong>{{
+            bar.count }}</strong><progress max="100" value="{{ bar.height_percent }}">{{ bar.height_percent
+            }}%</progress><span>{{ bar.label }}</span></li>{% endfor %}</ol>{% else %}<p class="dashboard-empty">No
+        expiration dates are available for the next six months.</p>{% endif %}
+    </section>
+  </div>
+
+  <div class="dashboard-lower-grid">
+    <section class="dashboard-section recent-panel" aria-labelledby="recent-title">
+      <div class="dashboard-section-heading">
+        <div>
+          <p class="page-kicker">Recency</p>
+          <h2 id="recent-title">Recently updated policies</h2>
+        </div><a class="dashboard-panel-link" href="/database/policies?sort=updated_desc">View all policies</a>
+      </div>
+      {% if dashboard.recent_policies %}<ul class="recent-policies">{% for policy in dashboard.recent_policies %}<li><a
+            href="{{ policy.detail_href }}"><strong>{{ policy.policy_number }}</strong><span>{{ policy.insured_name
+              }}</span><small>{{ policy.carrier }}</small></a></li>{% endfor %}</ul>{% else %}<p
+        class="dashboard-empty">No policy activity is available yet.</p>{% endif %}
+    </section>
+    <section class="dashboard-section lookup-panel" aria-labelledby="lookup-title">
+      <div class="dashboard-section-heading">
+        <div>
+          <p class="page-kicker">Quick lookup</p>
+          <h2 id="lookup-title">Find a policy</h2>
+        </div>
+        <span class="dashboard-panel-meta">Direct access</span>
+      </div>
+      <form method="get" action="/dashboard" class="dashboard-lookup"><label for="dashboard-query">Policy, insured,
+          carrier, or customer</label>
+        <div><input id="dashboard-query" name="query" type="search" value="{{ dashboard.lookup_query }}" placeholder="Search by policy number or name"><button
+            type="submit">Search</button></div>
+      </form>
+      {% if dashboard.lookup_query %}
+      {% if dashboard.lookup_results %}<ul class="lookup-results" aria-live="polite">{% for policy in
+        dashboard.lookup_results %}<li>
+          <div><a href="{{ policy.detail_href }}">{{ policy.policy_number }}</a><span>{{ policy.insured_name }} · {{
+              policy.carrier }}</span></div><a class="coi-shortcut" href="{{ policy.coi_href }}">Open Create COI</a>
+        </li>{% endfor %}</ul>
+      {% else %}<p class="dashboard-empty" aria-live="polite">No policies match “{{ dashboard.lookup_query }}”.</p>{%
+      endif %}
+      {% else %}
+      <p class="dashboard-lookup-hint">Search the portfolio to open a policy or start creating a COI.</p>
+      {% endif %}
+    </section>
+  </div>
 </div>
 {% endblock %}

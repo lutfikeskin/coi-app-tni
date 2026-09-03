@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from core.application.dto.common import PageResult
 from core.application.dto.customers import CustomerDetail, CustomerSearchQuery, CustomerSummary
 from core.application.dto.policies import (
+    AssignmentGroup,
     DashboardPolicySummary,
     PolicyDetail,
     PolicySearchQuery,
@@ -64,11 +65,25 @@ class PortfolioService:
         timeline_months: int = 6,
     ) -> PortfolioDashboardData:
         today = date.today()
-        total_policies, total_vehicles, total_premium = self.query.get_dashboard_metrics()
-        expiring_soon_all = list(self.query.get_expiring_policies(days=days_soon))
-        expiring_later_all = list(self.query.get_expiring_policies(days=days_later))
-        soon_ids = {policy.id for policy in expiring_soon_all}
-        expiring_later_all = [policy for policy in expiring_later_all if policy.id not in soon_ids]
+        (
+            total_policies,
+            total_vehicles,
+            total_premium,
+            active_policies,
+            needs_customer_assignment_count,
+        ) = self.query.get_dashboard_metrics()
+        expiring_all = list(self.query.get_expiring_policies(days=days_later))
+        soon_cutoff = today + timedelta(days=days_soon)
+        expiring_soon_all = [
+            policy
+            for policy in expiring_all
+            if policy.expiration_date and policy.expiration_date <= soon_cutoff
+        ]
+        expiring_later_all = [
+            policy
+            for policy in expiring_all
+            if policy.expiration_date and policy.expiration_date > soon_cutoff
+        ]
 
         def detach(policy: Policy) -> DashboardPolicySummary:
             expiration = policy.expiration_date
@@ -85,9 +100,9 @@ class PortfolioService:
 
         return PortfolioDashboardData(
             total_policies=total_policies,
-            active_policies=self.query.count_policies_by_status("active"),
+            active_policies=active_policies,
             expiring_soon_count=len(expiring_soon_all),
-            needs_customer_assignment_count=self.query.count_needs_customer_assignment(),
+            needs_customer_assignment_count=needs_customer_assignment_count,
             total_vehicles=total_vehicles,
             total_premium=total_premium,
             daily_spend=self.usage.get_daily_usage(),
@@ -109,6 +124,9 @@ class PortfolioService:
         self, query: PolicySearchQuery
     ) -> PageResult[PolicySummary]:
         return self.query.list_needs_customer_assignment(query)
+
+    def list_needs_customer_assignment_grouped(self) -> tuple[AssignmentGroup, ...]:
+        return self.query.list_needs_customer_assignment_grouped()
 
     def get_customer_assignment_context(
         self, policy_id: int, *, tenant_id: int

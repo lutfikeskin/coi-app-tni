@@ -6,12 +6,13 @@
     <h1>Database</h1>
     <p>Search and inspect policies, customers, assignments, and operational reports.</p>
     {% elif active_database_tab == "needs_customer_assignment" %}
-    <p class="page-kicker">Assignment queue</p>
+    <p class="page-kicker">Assignment queue · Active policies only</p>
     <h1>Needs customer assignment</h1>
     {% if results and results.total_items %}
-    <p>{{ results.total_items }} {% if results.total_items == 1 %}policy has{% else %}policies have{% endif %} no servicing person. Assign who you service and they leave this list.</p>
+    <p>{{ results.total_items }} active {% if results.total_items == 1 %}policy has{% else %}policies have{% endif %} no
+      servicing person. Expired and canceled policies are excluded.</p>
     {% else %}
-    <p>Every saved policy has a servicing person. New ones appear here when they are saved without one.</p>
+    <p>Every active policy has a servicing person. New ones appear here when they are saved without one.</p>
     {% endif %}
     {% elif active_database_tab == "reports" %}
     <p class="page-kicker">Controlled exports</p>

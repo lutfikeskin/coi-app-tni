@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+from sqlalchemy import event
 
 from core.application.admin_service import AdminService
 from core.application import backup_service as backup_service_module
@@ -449,7 +450,17 @@ def test_portfolio_dashboard_data_includes_totals_usage_and_buckets(mock_db_sess
     )
     mock_db_session.commit()
 
-    dashboard = PortfolioService(mock_db_session).dashboard()
+    statements: list[str] = []
+    engine = mock_db_session.get_bind()
+
+    def capture_statement(_conn, _cursor, statement, _parameters, _context, _executemany):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", capture_statement)
+    try:
+        dashboard = PortfolioService(mock_db_session).dashboard()
+    finally:
+        event.remove(engine, "before_cursor_execute", capture_statement)
 
     assert dashboard.total_policies == 2
     assert dashboard.total_vehicles == 1
@@ -459,6 +470,7 @@ def test_portfolio_dashboard_data_includes_totals_usage_and_buckets(mock_db_sess
     assert [policy.policy_number for policy in dashboard.expiring_later] == ["PORT-LATER"]
     assert dashboard.carrier_distribution == {"Portfolio Carrier": 2}
     assert dashboard.recent_policies
+    assert len(statements) == 7
 
 
 def test_portfolio_customer_search_and_count_respect_orphan_filter(mock_db_session):

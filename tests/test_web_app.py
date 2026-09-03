@@ -55,6 +55,18 @@ def test_security_headers_and_request_metadata_are_added(monkeypatch, tmp_path):
     assert "Strict-Transport-Security" not in response.headers
 
 
+def test_responses_include_application_and_database_server_timing(monkeypatch, tmp_path):
+    monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "web-timing.db"))
+
+    with TestClient(create_app()) as client:
+        response = client.get("/health/ready")
+
+    timing = response.headers["Server-Timing"]
+    assert "app;dur=" in timing
+    assert "db;dur=" in timing
+    assert 'desc="1 queries"' in timing
+
+
 def test_invalid_request_identifier_is_replaced(monkeypatch, tmp_path):
     monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "web-request-id.db"))
 

@@ -385,6 +385,40 @@ class IdentityService:
             raise StaleVersionError("This policy changed after you opened it. Reload and try again.") from exc
         return decision
 
+    def bulk_resolve_customer_assignment(
+        self,
+        *,
+        policy_ids: list[int],
+        customer_id: int | None,
+        account_id: int | None,
+        tenant_id: int | None,
+        correlation_id: str | None = None,
+    ) -> list[AccountAssignmentDecision]:
+        """Apply the same customer/account assignment to multiple policies."""
+        if not policy_ids:
+            return []
+        actor_id = getattr(self.actor, "user_id", None)
+        results = []
+        for pid in policy_ids:
+            policy = self.session.get(Policy, pid)
+            if policy is None or policy.customer_id is not None:
+                continue
+            key = f"bulk-{correlation_id or 'none'}-{pid}"
+            try:
+                decision = self.resolve_customer_assignment(
+                    policy_id=pid,
+                    customer_id=customer_id,
+                    account_id=account_id,
+                    expected_version=int(policy.version),
+                    idempotency_key=key,
+                    tenant_id=tenant_id,
+                    correlation_id=correlation_id,
+                )
+                results.append(decision)
+            except (ValueError, StaleVersionError):
+                continue
+        return results
+
     def _assignment_tenant_id(self, policy: Policy, tenant_id: int | None) -> int:
         if tenant_id is None or int(tenant_id) < 1:
             raise ValueError("Assignment requires trusted tenant context.")

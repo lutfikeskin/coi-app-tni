@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 from contextlib import asynccontextmanager
 from dataclasses import replace
 
@@ -38,6 +39,12 @@ from web.routes.shell import router as shell_router
 from web.routes.telemetry import router as telemetry_router
 from web.security.rate_limit import RateLimiter, build_rate_limiter
 from web.settings import WebSettings
+from web.shell_cache import ShellStatusCache
+from web.request_timing import (
+    begin_request_timing,
+    end_request_timing,
+    install_engine_query_timing,
+)
 
 
 def _build_artifact_store(settings: WebSettings):
@@ -100,6 +107,7 @@ def _build_runtime(settings: WebSettings) -> AppRuntime:
 async def lifespan(app: FastAPI):
     settings: WebSettings = app.state.web_settings
     app.state.runtime = _build_runtime(settings)
+    install_engine_query_timing(app.state.runtime.engine)
     app.state.rate_limiter = (
         app.state.rate_limiter_override
         if app.state.rate_limiter_override is not None
@@ -141,9 +149,25 @@ def create_app(
     app.state.web_settings = web_settings
     app.state.rate_limiter_override = rate_limiter
     app.state.bitrix_preview_store = BitrixPreviewStore()
+    app.state.shell_status_cache = ShellStatusCache()
     install_security_middleware(app, web_settings)
     install_error_handlers(app)
     app.add_middleware(_StaticAssetRevalidateMiddleware)
+
+    @app.middleware("http")
+    async def request_timing(request: Request, call_next):
+        started = time.perf_counter()
+        timing, token = begin_request_timing()
+        try:
+            response = await call_next(request)
+            application_ms = (time.perf_counter() - started) * 1000
+            response.headers["Server-Timing"] = (
+                f'app;dur={application_ms:.1f}, db;dur={timing.database_ms:.1f};'
+                f'desc="{timing.query_count} queries"'
+            )
+            return response
+        finally:
+            end_request_timing(token)
     app.mount("/static", StaticFiles(directory="web/static"), name="static")
     app.include_router(audit_router)
     app.include_router(auth_router)
