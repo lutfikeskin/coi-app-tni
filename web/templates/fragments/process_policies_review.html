@@ -71,13 +71,18 @@
       </div>
 
       {% if review.has_existing_policy or review.customer_match or review.related_policies %}
-      <section class="review-match-panel" aria-labelledby="review-match-heading">
+      <section class="review-match-summary" aria-labelledby="review-match-heading">
         <div class="review-match-heading">
           <div>
             <h3 id="review-match-heading">{% if review.is_noop_match %}Policy already up to date{% elif review.has_existing_policy %}Existing policy found{% else %}Customer matching{% endif %}</h3>
             <p>{{ review.duplicate_message }}</p>
           </div>
-          {% if review.duplicate_policy_href %}<a href="{{ review.duplicate_policy_href }}">Open policy</a>{% endif %}
+          <div class="review-match-actions">
+            {% if review.diff_rows %}
+            <button type="button" class="secondary-button review-diff-trigger" popovertarget="review-diff-popover">View differences <span class="review-diff-count">{{ review.duplicate_change_count }} changed field(s)</span></button>
+            {% endif %}
+            {% if review.duplicate_policy_href %}<a href="{{ review.duplicate_policy_href }}">Open policy</a>{% endif %}
+          </div>
         </div>
 
         {% if review.is_noop_match %}
@@ -85,19 +90,24 @@
         {% endif %}
 
         {% if review.diff_rows %}
-        <details class="completion-differences">
-          <summary>View differences <span>{{ review.duplicate_change_count }} changed field(s)</span></summary>
-          <div class="table-wrap">
-            <table class="data-table review-diff-table">
-              <thead><tr><th scope="col">Field</th><th scope="col">Database</th><th scope="col">Review value</th></tr></thead>
-              <tbody>
-              {% for row in review.diff_rows %}{% if row.change_kind != 'unchanged' %}
-                <tr class="diff-{{ row.change_kind }}"><td>{{ row.label }}</td><td>{{ row.database_value }}</td><td>{{ row.edited_value }}</td></tr>
-              {% endif %}{% endfor %}
-              </tbody>
-            </table>
+        <div id="review-diff-popover" class="review-diff-popover" popover role="dialog" aria-modal="true" aria-labelledby="review-diff-popover-heading">
+          <div class="review-diff-popover-heading">
+            <h3 id="review-diff-popover-heading">Differences</h3>
+            <button type="button" class="review-diff-popover-close" popovertarget="review-diff-popover" popovertargetaction="hide" aria-label="Close differences">×</button>
           </div>
-        </details>
+          <div class="review-diff-popover-body">
+            <div class="table-wrap">
+              <table class="data-table review-diff-table">
+                <thead><tr><th scope="col">Field</th><th scope="col">Database</th><th scope="col">Review value</th></tr></thead>
+                <tbody>
+                {% for row in review.diff_rows %}{% if row.change_kind != 'unchanged' %}
+                  <tr class="diff-{{ row.change_kind }}"><td>{{ row.label }}</td><td>{{ row.database_value }}</td><td>{{ row.edited_value }}</td></tr>
+                {% endif %}{% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
         {% endif %}
 
         {% if review.customer_match %}
@@ -209,9 +219,6 @@
               <div class="review-field-head">
                 <label class="review-field-label" for="review-field-{{ field.name }}">{{ field.label }}</label>
                 <div class="review-field-meta">
-                  {% if field.confidence_label in ['Low', 'Medium', 'High'] %}
-                  <span class="confidence-badge confidence-badge-{{ field.confidence_label|lower }}" title="Historical model metadata; not used for disposition, ordering, or save authority">Model confidence: {{ field.confidence_label }}</span>
-                  {% endif %}
                   {% if field.evidence_page %}
                   <button
                     type="button"
@@ -249,9 +256,6 @@
         <section class="review-data-section" aria-labelledby="review-policy-fields-heading">
           <div class="section-heading">
             <h3 id="review-policy-fields-heading">Policy details</h3>
-            {% if review.low_confidence_count or review.medium_confidence_count %}
-            <small>Model confidence is historical metadata only; it does not control disposition, order, or save authority.</small>
-            {% endif %}
           </div>
           {% if review.editable_identity_fields %}
           <div class="review-field-list" data-review-field-list>
