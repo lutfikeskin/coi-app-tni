@@ -443,6 +443,66 @@ def test_document_select_policy_htmx_swaps_workspace(monkeypatch, tmp_path):
             assert "COI-WEB-1" in hx.text
 
 
+def test_document_htmx_history_restore_returns_full_page(monkeypatch, tmp_path):
+    db_path = tmp_path / "document-htmx-history.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+
+    restore_headers = {
+        "HX-Request": "true",
+        "HX-History-Restore-Request": "true",
+    }
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+
+        coi = client.get(
+            f"/coi/create?policy_id={policy_id}",
+            headers=restore_headers,
+        )
+        assert coi.status_code == 200
+        assert "Create Certificate of Insurance" in coi.text
+        assert "TNI Ops Platform" in coi.text
+        assert 'id="create-coi-workspace"' in coi.text
+
+        fragment = client.get(
+            f"/coi/create?policy_id={policy_id}",
+            headers={"HX-Request": "true"},
+        )
+        assert fragment.status_code == 200
+        assert "Create Certificate of Insurance" not in fragment.text
+        assert "TNI Ops Platform" not in fragment.text
+        assert 'id="create-coi-workspace"' in fragment.text
+
+        for path, heading, workspace_id in (
+            (
+                f"/cancellation/create?policy_id={policy_id}",
+                "Create Cancellation",
+                "create-cancellation-workspace",
+            ),
+            (
+                f"/no-loss/create?policy_id={policy_id}",
+                "Create No Loss Statement",
+                "create-no-loss-workspace",
+            ),
+        ):
+            restored = client.get(path, headers=restore_headers)
+            assert restored.status_code == 200
+            assert heading in restored.text
+            assert "TNI Ops Platform" in restored.text
+            assert f'id="{workspace_id}"' in restored.text
+
+            swapped = client.get(path, headers={"HX-Request": "true"})
+            assert swapped.status_code == 200
+            assert heading not in swapped.text
+            assert "TNI Ops Platform" not in swapped.text
+            assert f'id="{workspace_id}"' in swapped.text
+
+
 def test_create_coi_does_not_render_persisted_drivers(monkeypatch, tmp_path):
     db_path = tmp_path / "coi-drivers.db"
     holders = tmp_path / "holders.json"

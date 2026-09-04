@@ -112,6 +112,9 @@ def _holders_from_query(raw: list[str] | None) -> tuple[str, ...]:
 
 
 def _is_htmx(request: Request) -> bool:
+    # History restores swap into <body>; a workspace fragment would drop the shell.
+    if request.headers.get("HX-History-Restore-Request", "").lower() == "true":
+        return False
     return request.headers.get("HX-Request", "").lower() == "true"
 
 
@@ -240,7 +243,7 @@ def _render_create_coi(
                 "csrf_token": request.state.web_session.csrf_token,
             },
             status_code=status_code,
-            headers={"Vary": "HX-Request"},
+            headers={"Vary": "HX-Request, HX-History-Restore-Request"},
         )
     shell = build_shell_context(request, context)
     shell.update(

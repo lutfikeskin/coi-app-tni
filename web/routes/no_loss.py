@@ -68,6 +68,9 @@ def _parse_cancellation_date(raw: str | None) -> date | None:
 
 
 def _is_htmx(request: Request) -> bool:
+    # History restores swap into <body>; a workspace fragment would drop the shell.
+    if request.headers.get("HX-History-Restore-Request", "").lower() == "true":
+        return False
     return request.headers.get("HX-Request", "").lower() == "true"
 
 
@@ -169,7 +172,7 @@ def _render_no_loss(
                 "preview": preview,
                 "csrf_token": request.state.web_session.csrf_token,
             },
-            headers={"Vary": "HX-Request"},
+            headers={"Vary": "HX-Request, HX-History-Restore-Request"},
         )
     shell = build_shell_context(request, context)
     shell.update({
