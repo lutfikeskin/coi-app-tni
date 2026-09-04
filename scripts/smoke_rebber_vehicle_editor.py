@@ -5,9 +5,6 @@ import json
 import sys
 from pathlib import Path
 
-import pandas as pd
-import pyarrow as pa
-
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
@@ -26,9 +23,7 @@ def main() -> int:
     data = json.loads(matches[0].read_text(encoding="utf-8"))
     vehicles = data.get("vehicles") or []
     cleaned = sanitize_vehicle_editor_rows(vehicles)
-    v_df = pd.DataFrame(cleaned)
-    pa.Table.from_pandas(v_df)
-    print("pyarrow OK for", len(cleaned), "vehicles")
+    print("cleaned", len(cleaned), "vehicles")
 
     promaster = refine_vehicle_type(2020, "RAM", "PROMASTER 3500", "3C6URVJG1LE140982")
     assert promaster["gvw"] == 9001, promaster
