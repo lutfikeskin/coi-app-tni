@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 from typing import Annotated
+from urllib.parse import urlencode
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Form, Query, Request
@@ -66,14 +67,33 @@ def _parse_cancellation_date(raw: str | None) -> date | None:
         ) from exc
 
 
-@router.get("/no-loss/create", response_class=HTMLResponse)
-def no_loss_page(
+def _is_htmx(request: Request) -> bool:
+    return request.headers.get("HX-Request", "").lower() == "true"
+
+
+def _hx_workspace_response(response, *, push_url: str):
+    response.headers["HX-Push-Url"] = push_url
+    response.headers["Vary"] = "HX-Request"
+    return response
+
+
+def _no_loss_redirect_url(*, policy_id: int | None, query: str = "") -> str:
+    params: list[tuple[str, str]] = []
+    if policy_id is not None:
+        params.append(("policy_id", str(policy_id)))
+    if query:
+        params.append(("query", query))
+    return f"/no-loss/create?{urlencode(params)}" if params else "/no-loss/create"
+
+
+def _build_no_loss_page(
     request: Request,
-    policy_id: str | None = None,
-    query: str = "",
-    context: RequestContext = Depends(require_http_capability(Capability.NO_LOSS_COMPOSE)),
-):
-    parsed_id = _parse_policy_id(policy_id) if policy_id not in (None, "") else None
+    context: RequestContext,
+    *,
+    policy_id: int | None,
+    query: str,
+) -> tuple[NoLossPage, NoLossPreviewPanel]:
+    parsed_id = policy_id
     with request.app.state.runtime.unit_of_work() as uow:
         portfolio = request.app.state.runtime.portfolio(uow.session, actor=context.actor)
         search_result = portfolio.list_policy_summaries(
@@ -131,6 +151,26 @@ def no_loss_page(
             warnings=(),
             has_last_good=False,
         )
+    return no_loss, preview
+
+
+def _render_no_loss(
+    request: Request,
+    context: RequestContext,
+    no_loss: NoLossPage,
+    preview: NoLossPreviewPanel,
+):
+    if _is_htmx(request):
+        return templates.TemplateResponse(
+            request=request,
+            name="fragments/create_no_loss_workspace.html",
+            context={
+                "no_loss": no_loss,
+                "preview": preview,
+                "csrf_token": request.state.web_session.csrf_token,
+            },
+            headers={"Vary": "HX-Request"},
+        )
     shell = build_shell_context(request, context)
     shell.update({
         "page_title": "Create No Loss Statement",
@@ -142,6 +182,23 @@ def no_loss_page(
         name="pages/create_no_loss_statement.html",
         context=shell,
     )
+
+
+@router.get("/no-loss/create", response_class=HTMLResponse)
+def no_loss_page(
+    request: Request,
+    policy_id: str | None = None,
+    query: str = "",
+    context: RequestContext = Depends(require_http_capability(Capability.NO_LOSS_COMPOSE)),
+):
+    parsed_id = _parse_policy_id(policy_id) if policy_id not in (None, "") else None
+    no_loss, preview = _build_no_loss_page(
+        request,
+        context,
+        policy_id=parsed_id,
+        query=query,
+    )
+    return _render_no_loss(request, context, no_loss, preview)
 
 
 @router.get("/no-loss/create/search", response_class=HTMLResponse)
@@ -179,14 +236,19 @@ def no_loss_select_policy(
     context: RequestContext = Depends(require_http_capability(Capability.NO_LOSS_COMPOSE)),
 ):
     parsed_id = _parse_policy_id(policy_id)
-    params = [("policy_id", str(parsed_id))]
-    if query:
-        params.append(("query", query))
-    from urllib.parse import urlencode
-    return RedirectResponse(
-        f"/no-loss/create?{urlencode(params)}",
-        status_code=303,
-    )
+    redirect_url = _no_loss_redirect_url(policy_id=parsed_id, query=query)
+    if _is_htmx(request):
+        no_loss, preview = _build_no_loss_page(
+            request,
+            context,
+            policy_id=parsed_id,
+            query=query,
+        )
+        return _hx_workspace_response(
+            _render_no_loss(request, context, no_loss, preview),
+            push_url=redirect_url,
+        )
+    return RedirectResponse(redirect_url, status_code=303)
 
 
 def _build_no_loss_preview(

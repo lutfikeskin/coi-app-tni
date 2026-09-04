@@ -2,7 +2,7 @@
 <ul class="coi-combobox-options" role="listbox" aria-label="Matching policies">
   {% for policy in coi.search_results %}
   <li role="presentation">
-    <form method="post" action="{{ policy.select_action }}">
+    <form method="post" action="{{ policy.select_action }}" data-allow-error-swap hx-post="{{ policy.select_action }}" hx-target="#create-coi-workspace" hx-swap="outerHTML" hx-push-url="true">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <input type="hidden" name="policy_id" value="{{ policy.policy_id }}">
       {% for selected in coi.selected_holder_names %}

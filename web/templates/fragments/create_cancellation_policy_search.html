@@ -28,7 +28,7 @@
       </div>
     </div>
     {% if cancellation.policy %}
-    <a class="coi-reset-link coi-clear-policy" href="{{ cancellation.clear_policy_href }}">Clear</a>
+    <a class="coi-reset-link coi-clear-policy" href="{{ cancellation.clear_policy_href }}" hx-get="{{ cancellation.clear_policy_href }}" hx-target="#create-cancellation-workspace" hx-swap="outerHTML" hx-push-url="true">Clear</a>
     {% endif %}
   </div>
   {% if cancellation.policy %}

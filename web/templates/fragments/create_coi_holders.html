@@ -7,7 +7,7 @@
     {% endfor %}
   </div>
 
-  <form id="coi-holder-selection-form" method="post" action="{{ coi.select_holder_action }}">
+  <form id="coi-holder-selection-form" method="post" action="{{ coi.select_holder_action }}" data-allow-error-swap hx-post="{{ coi.select_holder_action }}" hx-target="#create-coi-workspace" hx-swap="outerHTML" hx-push-url="true">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     {% if coi.selected_policy_id %}<input type="hidden" name="policy_id" value="{{ coi.selected_policy_id }}">{% endif %}
     <input type="hidden" name="mode" value="{{ coi.mode }}">
@@ -22,7 +22,7 @@
       <div class="button-row">
         <strong id="coi-selected-holders-heading">Selected holders</strong>
         {% if coi.selected_holder_names %}
-        <a class="coi-reset-link coi-clear-holders" href="{{ coi.clear_holders_href }}">Clear all</a>
+        <a class="coi-reset-link coi-clear-holders" href="{{ coi.clear_holders_href }}" hx-get="{{ coi.clear_holders_href }}" hx-target="#create-coi-workspace" hx-swap="outerHTML" hx-push-url="true">Clear all</a>
         {% endif %}
       </div>
       <span role="status">Selected {{ coi.selected_holder_count }} holder{% if coi.selected_holder_count != 1 %}s{% endif %} for bulk generation · {{ coi.selected_holder_count }} of {{ coi.max_bulk_holders }}</span>
@@ -55,30 +55,38 @@
   {% endif %}
 
   <div class="coi-holder-quickfill">
+    {% if coi.mode != 'bulk' and coi.selected_holder_name %}
+    <p id="coi-selected-holder" class="coi-selected-value">Selected holder: <strong>{{ coi.selected_holder_name }}</strong>{% if coi.selected_holder_summary %} · {{ coi.selected_holder_summary }}{% endif %}</p>
+    {% endif %}
     <label for="coi-holder-query">{% if coi.mode == 'bulk' %}Search holder library{% else %}Quick fill from holder library{% endif %}</label>
-    <div class="coi-combobox" data-combobox>
-      <input
-        id="coi-holder-query"
-        name="query"
-        type="search"
-        role="combobox"
-        aria-expanded="false"
-        aria-controls="coi-holder-options"
-        aria-autocomplete="list"
-        autocomplete="off"
-        data-combobox-input
-        value="{% if coi.mode != 'bulk' and coi.selected_holder_name %}{% else %}{{ coi.holder_search_query }}{% endif %}"
-        placeholder="Type a holder name, address, or email…"
-        hx-get="{{ coi.holder_search_action }}"
-        hx-trigger="input changed delay:300ms, focus"
-        hx-target="#coi-holder-search-results"
-        hx-swap="outerHTML"
-        hx-include="#coi-holder-search-state"
-        hx-sync="this:replace"
-      >
-      <div id="coi-holder-options" class="coi-combobox-popup" data-combobox-list>
-        {% with picker=coi %}{% include "fragments/create_coi_holder_results.html" %}{% endwith %}
+    <div class="coi-policy-search-row">
+      <div class="coi-combobox" data-combobox>
+        <input
+          id="coi-holder-query"
+          name="query"
+          type="search"
+          role="combobox"
+          aria-expanded="false"
+          aria-controls="coi-holder-options"
+          aria-autocomplete="list"
+          autocomplete="off"
+          data-combobox-input
+          value="{% if coi.mode != 'bulk' and coi.selected_holder_name %}{% else %}{{ coi.holder_search_query }}{% endif %}"
+          placeholder="Type a holder name, address, or email…"
+          hx-get="{{ coi.holder_search_action }}"
+          hx-trigger="input changed delay:300ms, focus"
+          hx-target="#coi-holder-search-results"
+          hx-swap="outerHTML"
+          hx-include="#coi-holder-search-state"
+          hx-sync="this:replace"
+        >
+        <div id="coi-holder-options" class="coi-combobox-popup" data-combobox-list>
+          {% with picker=coi %}{% include "fragments/create_coi_holder_results.html" %}{% endwith %}
+        </div>
       </div>
+      {% if coi.mode != 'bulk' and coi.selected_holder_name %}
+      <a class="coi-reset-link coi-clear-holders" href="{{ coi.clear_holders_href }}" hx-get="{{ coi.clear_holders_href }}" hx-target="#create-coi-workspace" hx-swap="outerHTML" hx-push-url="true">Clear</a>
+      {% endif %}
     </div>
   </div>
 </div>

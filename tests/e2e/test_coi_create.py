@@ -43,6 +43,7 @@ def _select_first_holder(admin_page) -> None:
     options.first.click()
     expect(holder_input).to_have_attribute("placeholder", re.compile(r"^Type a holder name"))
     expect(holder_input).to_have_value("")
+    expect(admin_page.locator("#coi-selected-holder")).to_contain_text(selected_name)
 
 
 def test_create_coi_page_loads(admin_page, base_url):
