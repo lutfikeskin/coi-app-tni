@@ -1,8 +1,8 @@
 # Page contracts
 
-Canonical product and HTTP-trace contracts for migrating the TNI insurance document platform from its production Streamlit presentation to the in-repository FastAPI, Jinja2, and HTMX frontend.
+Canonical product and HTTP-trace contracts for the TNI insurance document platform FastAPI / Jinja / HTMX presentation. Streamlit on `legacy/streamlit` is the frozen CCM baseline for parity, not the production product.
 
-**Baseline inspected:** `coi-app-tni` `main` at `4420caf` on 2026-07-12 and preserved in migration-branch commit `4f9c055`. On 2026-07-13, technology-specific wording was revised for FastAPI/Jinja/HTMX without changing the protected Streamlit behavior. The source application remains live; re-baseline affected contracts whenever its page behavior or application-service boundaries change.
+**Baseline inspected:** `coi-app-tni` `main` at `4420caf` on 2026-07-12 and preserved in migration-branch commit `4f9c055`. On 2026-07-13, technology-specific wording was revised for FastAPI/Jinja/HTMX without changing the protected Streamlit behavior. Re-baseline affected contracts when page behavior or application-service boundaries change.
 
 ## Contract policy
 
@@ -59,7 +59,7 @@ Server-side authorization is mandatory even when navigation hides an unavailable
 5. **Wave 4 — COI:** single/bulk composition, preview, PDF generation, coverage/ops editors, Lienholder vehicles, and Gmail prepare/confirm/reconcile (code-complete; cutover evidence remains open).
 6. **Wave 5 — administration:** users, API-key/usage controls, retention, and backup/restore.
 
-Streamlit remains production until a workflow's approved contract, API slice, frontend implementation, automated tests, and operator parity validation are complete.
+FastAPI on `main` is production. Streamlit remains a frozen CCM deploy until a workflow’s recorded operator parity and an owner retirement decision are complete. Contract status stays `Approved` until that evidence exists; code-complete is not `Implemented`.
 
 ## Source coverage matrix
 

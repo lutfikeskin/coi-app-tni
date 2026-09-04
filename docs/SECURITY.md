@@ -2,7 +2,7 @@
 
 Mandatory agent constraints: [`AGENTS.md`](../AGENTS.md). Incident response and recovery procedures: [`OPERATIONS.md`](OPERATIONS.md). Affected surfaces and verification: [`DEVELOPMENT.md`](DEVELOPMENT.md).
 
-This document defines minimum production security controls for the FastAPI/Jinja/HTMX application. It supplements data-integrity and extraction rules; it does not weaken them. The HTTP application is not production-ready until these controls are implemented and tested. Streamlit remains production until each workflow passes security and page-contract gates.
+This document defines minimum production security controls for the FastAPI/Jinja/HTMX application. It supplements data-integrity and extraction rules; it does not weaken them. Railway FastAPI on `main` is the production HTTP application. Streamlit on `legacy/streamlit` is a frozen CCM deploy.
 
 ## Security principles
 
@@ -15,7 +15,7 @@ This document defines minimum production security controls for the FastAPI/Jinja
 7. Keep Jinja autoescape enabled; do not mark dynamic content safe.
 8. Fail closed in production when mandatory authentication, encryption, storage, scanning, or trusted-proxy settings are missing.
 9. Record security-relevant outcomes without recording sensitive content.
-10. Preserve production continuity: migration code and staging configuration must not alter the `main` deployment.
+10. Preserve production continuity: do not point Streamlit Cloud at `main`, and do not develop features on `legacy/streamlit`.
 
 ## Threat boundaries
 

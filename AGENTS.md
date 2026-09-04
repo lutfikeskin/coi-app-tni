@@ -20,7 +20,7 @@ Active migration plan:
 docs/execplans/pipeline-migration-execplan.md
 ```
 
-`main` is FastAPI / Jinja / HTMX, deployed on Railway. `legacy/streamlit` is the frozen Streamlit Cloud CCM app (hotfix only). Use GitHub Flow: short-lived branches and PRs into `main`. Do not add `dev` or `staging` git branches. Do not develop on `legacy/streamlit`.
+`main` is FastAPI / Jinja / HTMX, deployed on Railway. Pipeline-migration milestones 0–15 are implemented there. `legacy/streamlit` is the frozen Streamlit Cloud CCM app (hotfix only). Use GitHub Flow: short-lived branches and PRs into `main`. Do not add `dev` or `staging` git branches. Do not develop on `legacy/streamlit`.
 
 This file contains **project-specific architectural and migration rules**.
 

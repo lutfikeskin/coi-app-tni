@@ -13,9 +13,9 @@ This document owns verified deployment, worker, storage, configuration, observab
 - A future Railway staging environment is optional and would deploy a SHA or the same `main` history, not a second long-lived git branch.
 - Production data may enter a non-production environment only through an explicitly approved sanitized copy process.
 
-## Target production topology
+## Production topology
 
-**Target (not yet production):** Railway Pro with separate services before daily business or customer data depends on the web application.
+Railway hosts the FastAPI product on `main` with separate services. Daily business use still has open hardening gates (malware scanner, recorded restore drills) listed in [`ROADMAP.md`](ROADMAP.md).
 
 | Service | Role |
 |---------|------|
@@ -51,8 +51,9 @@ Production startup fails closed when mandatory configuration is missing or unsaf
 - upload and bulk-operation limits;
 - artifact retention by kind;
 - OpenTelemetry endpoint and service identity;
-- feature flags for each migrated workflow;
 - maintenance-mode control.
+
+Per-workflow production feature flags are not implemented. Job dispatch uses `WEB_EXTRACTION_JOBS_CELERY` / `WEB_REPORT_JOBS_CELERY`, not page-level flags.
 
 Never put production secret values in this document, commits, container images, build arguments, logs, or portable exports.
 
@@ -170,15 +171,15 @@ For each page or shared-flow contract:
 2. Confirm full-page and HTMX implementations use the same canonical routes.
 3. Run unit, integration, browser, accessibility, authorization, CSRF, IDOR, conflict, and rollback tests.
 4. Verify dashboards, logs, alerts, job visibility, and safe error correlation.
-5. Complete an operator parity walkthrough against Streamlit and record discrepancies.
-6. Test the workflow feature flag in staging; deploy web behavior disabled in production; enable for the approved group; observe the defined soak period.
-7. Make the equivalent Streamlit mutation read-only or unavailable; mark the contract `Implemented` with evidence.
+5. Complete an operator parity walkthrough against frozen Streamlit and record discrepancies.
+6. Per-workflow feature flags are not built. Do not invent a flag to mark cutover complete.
+7. After recorded evidence and an owner decision, keep Streamlit Cloud on `legacy/streamlit` hotfix-only and mark the contract `Implemented`.
 
 Read-only pages may coexist longer. Mutation paths must not remain independently active in both UIs without a documented concurrency policy.
 
 **Workflow rollback** (production defect on a migrated workflow):
 
-1. Disable its web feature flag; route users to Streamlit; re-enable Streamlit mutation if it was disabled.
+1. Keep Railway FastAPI as the product. Streamlit Cloud on `legacy/streamlit` is a separate frozen app, not a flag-toggled rollback of Railway writes.
 2. Keep PostgreSQL, job records, artifact metadata, audit, and telemetry intact.
 3. Stop or quarantine only affected queued jobs if needed; reconcile ambiguous provider operations before retries.
 4. Record incident and correlation/job IDs without sensitive content; fix and retest on staging before re-enabling.

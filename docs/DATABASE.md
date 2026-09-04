@@ -6,9 +6,9 @@ This document states durable data invariants. Current schema truth lives in ORM 
 
 ## Datastore roles
 
-Production Streamlit uses SQLite through SQLAlchemy. PostgreSQL is the target shared durable database for Streamlit and FastAPI; production remains on SQLite until documented cutover gates pass. Both presentations must share managed PostgreSQL before a new-web write workflow is cut over.
+Railway FastAPI on `main` uses PostgreSQL through SQLAlchemy (`DATABASE_URL`). Redis and private object storage sit beside it. SQLite remains the frozen Streamlit Cloud datastore and the local/legacy compatibility path. `init_db()` is the SQLite compatibility bootstrap: create missing tables, apply additive legacy column upgrades, and serialize initialization with an exclusive lock. On PostgreSQL, `init_db()` never creates tables: it requires the database to be stamped at the sole repository Alembic head and tells the operator to run `python -m alembic upgrade head` otherwise.
 
-Existing Alembic migration files are immutable; schema changes require a new migration. `init_db()` remains the compatibility bootstrap for direct SQLite deployments: create missing tables, apply additive legacy column upgrades, and serialize initialization with an exclusive lock. On PostgreSQL, `init_db()` never creates tables: it requires the database to be stamped at the sole repository Alembic head and tells the operator to run `python -m alembic upgrade head` otherwise.
+Do not treat Streamlit SQLite as a rollback target after Railway PostgreSQL has received writes. Existing Alembic migration files are immutable; schema changes require a new migration.
 
 Application callers obtain sessions through `get_db_engine()` / `AppRuntime.session_scope()`; this boundary does not change schema history.
 
@@ -30,16 +30,9 @@ Milestone 5 adds a deliberately narrow, all-or-nothing backfill from the current
 
 The reviewed content-changing save path now calls `PolicyRevisionService` through `CanonicalPolicyWriter` inside the existing commit/UoW boundary. Writer and revision service never commit or roll back; any post-mutation projection, equivalence, provenance, or revision failure raises so the caller rolls back projection, history, provenance, extracted fields, documents, transactions, audit/telemetry, revisions, changes, and links together. The reviewed-save boundary does not persist failure AppEvent/AuditEvent rows after that rollback, and a conflicting `create_new` reviewed save leaves those tables unchanged. Updates require an existing latest revision that canonically equals the pre-write projection (Milestone 5 baseline or a prior writer revision). Missing or divergent history fails before mutation; the writer does not manufacture a baseline. Issuance requires a locked term with no policy and no revision so a reviewed create is always revision `#1`. Tenant is never inferred: term, master, draft, and every linked account (`Policy.account_id` and `PolicyMaster.account_id`), document, and extraction-run tenant must be positive and equal, the policy must be the only row on the locked term, and a reused document with a null `policy_term_id` may be completed to that term in the same transaction. The projection seam returns the exact persisted or reused document; declared extraction-run and document-hash provenance is preserved fail-closed so `PolicyRevisionService` raises on disagreement instead of dropping the run or substituting another document's hash. Existing `policies` and child tables remain the current operational projection. Schema changes continue to land only through new Alembic migrations. Legacy SQLite deployments receive the new nullable columns and unique indexes additively through `init_db()`; composite foreign keys on an existing `policy_revisions` table require `alembic upgrade head`. Such partially initialized schemas are never stamped as current head — `schema_matches_head()` verifies the source foreign keys and check constraint — and `alembic upgrade head` completes them to full parity instead of skipping them. The migration's batch rewrite of a populated `policy_revisions` table temporarily lifts SQLite foreign-key enforcement (via an autocommit block, since the pragma is ignored inside a transaction) and verifies integrity with `PRAGMA foreign_key_check` once enforcement is restored.
 
-Until that cutover:
+Existing Alembic files stay immutable. Railway PostgreSQL already received the Sep 2 conversion and M5 revision backfill; do not describe that as a pending Streamlit SQLite cutover.
 
-- a canonical no-op re-extraction still creates no new `PolicyHistory`, `Document`, or `ExtractedField` row
-- extraction provenance remains on `ExtractionRun`, `Document`, and `ExtractedField`
-- related policy, collection, history, provenance, and audit writes succeed or fail together
-- renewal continues to use `PolicyMaster` / `PolicyTerm` effective windows
-- tenant isolation remains required on every tenant-owned relationship
-- existing Alembic files stay immutable
-
-Production Streamlit remains on SQLite until documented PostgreSQL cutover gates pass. Those datastore roles do not change in Milestone 0.
+Production Streamlit Cloud remains on SQLite on `legacy/streamlit`. Those datastore roles do not change in later extraction milestones.
 
 ## Authoritative data concepts
 
@@ -95,7 +88,9 @@ One-time PostgreSQL conversion uses `scripts/migrate_sqlite_to_postgres.py`. It 
 
 Credentials, OAuth state, sessions, authentication attempts, nonterminal jobs/outbox rows, artifact bytes, and obsolete mutation receipts are excluded from the active target and counted in the ID-only report. Terminal job history is retained; its artifact metadata is marked expired with a non-routable legacy storage key so unavailable source bytes cannot be served or deleted from the active artifact store. Legacy overflow GVW values are normalized with `parse_gvw_pounds`; the unchanged source remains the forensic record. COI holder data is copied to the ignored path configured by `COI_HOLDERS_PATH`.
 
-## Durable jobs and artifacts (migration branch)
+## Durable jobs and artifacts
+
+Generic job schema (`jobs`, `job_outbox`, `artifacts`) holds authoritative operation state, transactional outbox envelopes, and private artifact metadata. Workers must claim jobs safely under at-least-once delivery. Artifact bytes use environment-selected storage adapters; browser routes authorize before streaming.
 
 Generic job schema (`jobs`, `job_outbox`, `artifacts`) holds authoritative operation state, transactional outbox envelopes, and private artifact metadata. Workers must claim jobs safely under at-least-once delivery. Artifact bytes use environment-selected storage adapters; browser routes authorize before streaming.
 
@@ -103,12 +98,14 @@ Web session and authentication state tables (`web_sessions`, `web_auth_attempts`
 
 ## PostgreSQL promotion gates
 
-Do not promote production PostgreSQL or cut over write workflows until:
+Railway FastAPI already uses managed PostgreSQL. The remaining gates are recovery, soak, and malware-scanner evidence, not “has PostgreSQL been promoted.”
+
+Do not treat hosted PostgreSQL as unfinished until:
 
 1. Legacy coverage, vehicle, NAIC, and enterprise backfill gates are finished and verified on production data copies.
-2. A rehearsed SQLite export/import, row-count and referential-integrity verification, application smoke tests, backup/restore rehearsal, and explicit rollback decision point have passed.
+2. A rehearsed backup/restore, row-count and referential-integrity verification, application smoke tests, and explicit rollback decision point have passed.
 
-The local-beta converter and strict reconciler satisfy the implementation portion of this gate. Promotion still requires a rehearsal of the newest authoritative bundle, manual sample review, hosted recovery evidence, and the documented soak.
+The local-beta converter and the Sep 2 Railway import satisfy the conversion portion. Hosted recovery drills and soak records remain open.
 
 Executable cutover, rollback, migration script order, and Alembic stamping procedures belong in [`OPERATIONS.md`](OPERATIONS.md) and completed ExecPlans—not here.
 

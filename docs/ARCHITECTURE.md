@@ -2,18 +2,18 @@
 
 This document records durable architectural decisions and boundaries for the Insurance Document Platform. It describes constraints and rationale, not a file inventory. Verify current behavior in runtime configuration, code, migrations, and tests before implementing.
 
-The Streamlit and FastAPI/Jinja/HTMX material below is present-state and cutover context. The pipeline-migration target is labeled separately and is not implemented yet.
+FastAPI / Jinja / HTMX on `main` is the production product. Pipeline-migration milestones 0–15 are implemented there. Streamlit remains a frozen CCM deploy on `legacy/streamlit`.
 
 ## System context
 
 Two presentation surfaces share the same backend:
 
-- **Production:** Streamlit on `main`, deployed for CCM operators today.
-- **Migration:** FastAPI, Jinja2, and HTMX on `feat/htmx-jinja-migration` (reviewed child branches merge back there). Production continues on Streamlit until each workflow passes page-contract cutover gates.
+- **Production:** FastAPI, Jinja2, and HTMX on `main`, deployed on Railway for operators today.
+- **Frozen CCM tool:** Streamlit on `legacy/streamlit` (Streamlit Cloud). Hotfix only; do not add features.
 
-The active architecture migration is `pipeline-migration`, started from `feat/htmx-jinja-migration`. Living detail is [`execplans/pipeline-migration-execplan.md`](execplans/pipeline-migration-execplan.md). Milestones 0–6 have landed through the bounded reviewed dual-write. Extraction runtime is unchanged; current `Policy` rows remain operational authority.
+Historical presentation baseline is `feat/htmx-jinja-migration`. Architecture milestones 0–15 landed through the former `pipeline-migration` integration branch, now `main`. Living detail is [`execplans/pipeline-migration-execplan.md`](execplans/pipeline-migration-execplan.md). Dual persistence authority: immutable `PolicyRevision` is canonical v1 history; current `Policy` / child rows remain the operational projection.
 
-Workers handle long-running or retryable work outside the browser request. Managed PostgreSQL, Redis, and private object storage are required before web write cutover; SQLite remains acceptable for the current Streamlit deployment until then.
+Workers handle long-running or retryable work outside the browser request. Railway production uses managed PostgreSQL, Redis, and private object storage. SQLite remains acceptable for local development and the frozen Streamlit Cloud app.
 
 The local HTMX beta may use PostgreSQL with inline jobs and ignored filesystem artifacts. PostgreSQL startup is Alembic-owned and revision-checked; application runtime code never calls ORM `create_all`. This local profile proves application and conversion behavior but does not replace the managed worker, object-storage, recovery, rollback, and soak gates required for production.
 
@@ -97,28 +97,15 @@ Pending and denied users receive authentication and access-state routes only. Ro
 
 ## Migration and cutover
 
-Follow [`page-contracts/README.md`](page-contracts/README.md) for observable workflow behavior and cutover evidence. Work proceeds in waves:
+Follow [`page-contracts/README.md`](page-contracts/README.md) for observable workflow behavior and remaining cutover evidence. Presentation waves 0–5 are implemented on `main` (auth through admin settings). Page-contract status remains `Approved` until operator parity, recorded cutover evidence, and Streamlit retirement are complete. Per-workflow production feature flags are not implemented; do not document them as if they exist.
 
-1. Auth, access, shell, Gmail boundary, shared feedback.
-2. Read-only dashboard, database, telemetry, audit, policy search and detail.
-3. Policy and customer mutations, Bitrix controls.
-4. Extraction upload, jobs, review, and save.
-5. COI composition, document generation, Gmail delivery.
-6. Users, settings, retention, portable export, and restore.
+Railway FastAPI already writes to managed PostgreSQL. Returning the Railway dataset to the Streamlit SQLite file is prohibited. The frozen Streamlit Cloud app is a separate SQLite-era deploy, not a rollback target for Railway writes.
 
-Each workflow requires an approved contract, shared-service implementation, automated tests, operator parity evidence, active telemetry, a feature flag, and tested rollback before production cutover. At write cutover, retire or read-only the equivalent Streamlit mutation.
+See [`OPERATIONS.md`](OPERATIONS.md) for deployment topology and recovery. Remaining presentation evidence lives in [`execplans/htmx_jinja_migration.md`](execplans/htmx_jinja_migration.md). Product expansion after M15 still requires explicit authorization.
 
-Before the first web write reaches production, both presentations must share managed PostgreSQL. Returning to the SQLite file after PostgreSQL receives new writes is prohibited.
+Milestone 2 added the source-neutral `CanonicalPolicyDraft` / `CanonicalPolicySnapshot` contract in `core/canonical_policy.py` (in-memory write shape plus hash/no-op and Policy-projection adapters). Milestone 6 consumed it on the reviewed save path. Milestone 15 expanded canonical v1 writes onto `CanonicalPolicyWriter` as described below. Do not treat the M6 dual-write sentence as current.
 
-The migration branch may deploy only to a separate staging service and hostname with non-production secrets and isolated storage. Production continues to track `main` until cutover gates pass. See [`OPERATIONS.md`](OPERATIONS.md) for deployment topology and recovery.
-
-Frontend production-readiness and page-contract cutover remain unresolved. Implementation detail for that presentation migration lives in [`execplans/htmx_jinja_migration.md`](execplans/htmx_jinja_migration.md) and related living ExecPlans indexed in [`execplans/README.md`](execplans/README.md).
-
-The active architecture migration is `pipeline-migration`. Later milestones require explicit authorization.
-
-Milestone 2 adds a source-neutral `CanonicalPolicyDraft` / `CanonicalPolicySnapshot` contract in `core/canonical_policy.py`. That module is a pure in-memory write shape plus hash/no-op and Policy-projection adapters. The adapters perform no explicit database query, but callers must provide loaded or detached child relationships to avoid implicit SQLAlchemy lazy loads. It remains the in-memory write shape. Milestone 6 consumes it on the reviewed content-changing save path only; other persistence paths still write mutable `Policy` plus `PolicyHistory` without a revision.
-
-Milestone 14 introduces `PolicyDraftApplicationService` (`core/application/policy_drafts.py`) as the source-neutral `ApplyPolicyDraft` use case. It is provider-free and does not import extraction, Gemini, or provider modules; Gemini independence pre-existed and M14 moves input authority to the canonical draft rather than only removing imports. The reviewed content-changing create/update path in `PolicyReviewService.save_reviewed` now routes through this boundary: canonical draft scalar facts and child collections are authoritative, while the reviewed extraction payload is an explicitly allowlisted operational sidecar (classification, confidence, provenance, review context, and the documented raw `policy_number` formatting exception). Arbitrary raw fields cannot override canonical facts, and product extensions remain namespaced canonical content. `CanonicalPolicyWriter` still coordinates `PolicyRevision` and the current `Policy` projection transactionally in the caller's transaction, without itself committing or rolling back. Manual, bulk, endorsement, relationship, direct, and other excluded paths remain outside the M14 cutover. Tenant constraints and legacy `DEFAULT_TENANT_ID` identity defaults are guarded and explicitly deferred; no schema or Alembic change was needed.
+Milestone 14 introduced `PolicyDraftApplicationService` (`core/application/policy_drafts.py`) as the source-neutral `ApplyPolicyDraft` use case. It is provider-free and does not import extraction, Gemini, or provider modules. Canonical draft scalar facts and child collections are authoritative; the reviewed extraction payload is an allowlisted operational sidecar (classification, confidence, provenance, review context, and the documented raw `policy_number` formatting exception). `CanonicalPolicyWriter` coordinates `PolicyRevision` and the current `Policy` projection in the caller's transaction without committing or rolling back. Endorsement summaries and policy-relationship linking remain revision-free operational state. Tenant constraints and legacy `DEFAULT_TENANT_ID` identity defaults are guarded and explicitly deferred.
 
 
 ## Milestone 15: History Cutover
