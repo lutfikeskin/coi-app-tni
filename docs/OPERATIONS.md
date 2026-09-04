@@ -2,16 +2,16 @@
 
 Mandatory agent constraints: [`AGENTS.md`](../AGENTS.md). Local development and test selection: [`DEVELOPMENT.md`](DEVELOPMENT.md). Security policy: [`SECURITY.md`](SECURITY.md). Data invariants and promotion gates: [`DATABASE.md`](DATABASE.md). Current sequencing and open gates: [`ROADMAP.md`](ROADMAP.md).
 
-This document owns verified deployment, worker, storage, configuration, observability, cutover, rollback, and recovery procedures for the FastAPI/Jinja/HTMX migration branch. Production today remains Streamlit on SQLite on `main`; procedures below describe the migration staging target and rehearsed local infrastructure unless labeled otherwise.
+This document owns verified deployment, worker, storage, configuration, observability, cutover, rollback, and recovery procedures for the FastAPI/Jinja/HTMX product on `main`. Railway hosts that product. Streamlit Cloud remains a frozen CCM deploy from `legacy/streamlit`.
 
 ## Branch and environment policy
 
-- `main` is the production Streamlit branch.
-- `feat/htmx-jinja-migration` is the approved migration branch.
-- Do not push migration commits directly to `main` or repoint the production service to the migration branch.
-- Hosted migration previews use a separate staging service and hostname with isolated PostgreSQL, Redis, object storage, secrets, OAuth callbacks, and provider test configuration.
-- Production data may enter staging only through an explicitly approved sanitized copy process.
-- Integrate production fixes from `main` into the migration branch regularly and rerun the deterministic suite per [`DEVELOPMENT.md`](DEVELOPMENT.md).
+- `main` is the production FastAPI / Jinja / HTMX branch. Railway `web`, `worker`, and `scheduler` deploy from it.
+- `legacy/streamlit` is the frozen Streamlit Cloud CCM app. Hotfix only; do not add features.
+- `feat/htmx-jinja-migration` is historical presentation baseline, not an integration branch.
+- Open PRs to `main`. There is no `dev` or `staging` git branch.
+- A future Railway staging environment is optional and would deploy a SHA or the same `main` history, not a second long-lived git branch.
+- Production data may enter a non-production environment only through an explicitly approved sanitized copy process.
 
 ## Target production topology
 

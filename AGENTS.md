@@ -2,16 +2,16 @@
 
 ## Project
 
-Repository baseline:
+Default / production branch:
+
+```text
+main
+```
+
+Historical presentation baseline:
 
 ```text
 feat/htmx-jinja-migration
-```
-
-Migration integration branch:
-
-```text
-pipeline-migration
 ```
 
 Active migration plan:
@@ -19,6 +19,8 @@ Active migration plan:
 ```text
 docs/execplans/pipeline-migration-execplan.md
 ```
+
+`main` is FastAPI / Jinja / HTMX, deployed on Railway. `legacy/streamlit` is the frozen Streamlit Cloud CCM app (hotfix only). Use GitHub Flow: short-lived branches and PRs into `main`. Do not add `dev` or `staging` git branches. Do not develop on `legacy/streamlit`.
 
 This file contains **project-specific architectural and migration rules**.
 
@@ -378,7 +380,7 @@ Each migration milestone should normally be:
 Child branches should start from:
 
 ```text
-pipeline-migration
+main
 ```
 
 Do not:

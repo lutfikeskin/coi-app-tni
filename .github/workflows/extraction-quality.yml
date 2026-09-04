@@ -2,7 +2,7 @@ name: Extraction quality
 
 on:
   pull_request:
-    branches: [pipeline-migration]
+    branches: [main]
   workflow_dispatch:
     inputs:
       tier:
