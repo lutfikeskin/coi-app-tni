@@ -15,8 +15,8 @@
     <div class="coi-mode-control">
       <span>Generation mode</span>
       <div class="coi-mode-toggle button-row" role="group" aria-label="Certificate mode">
-        <a class="{% if coi.mode == 'single' %}primary-button{% else %}secondary-button{% endif %}" href="{{ coi.mode_single_href }}"{% if coi.mode == 'single' %} aria-current="page"{% endif %}>Single</a>
-        <a class="{% if coi.mode == 'bulk' %}primary-button{% else %}secondary-button{% endif %}" href="{{ coi.mode_bulk_href }}"{% if coi.mode == 'bulk' %} aria-current="page"{% endif %}>Bulk</a>
+        <a class="{% if coi.mode == 'single' %}primary-button{% else %}secondary-button{% endif %}" href="{{ coi.mode_single_href }}" hx-get="{{ coi.mode_single_href }}" hx-target="#create-coi-workspace" hx-swap="outerHTML" hx-push-url="true"{% if coi.mode == 'single' %} aria-current="page"{% endif %}>Single</a>
+        <a class="{% if coi.mode == 'bulk' %}primary-button{% else %}secondary-button{% endif %}" href="{{ coi.mode_bulk_href }}" hx-get="{{ coi.mode_bulk_href }}" hx-target="#create-coi-workspace" hx-swap="outerHTML" hx-push-url="true"{% if coi.mode == 'bulk' %} aria-current="page"{% endif %}>Bulk</a>
       </div>
     </div>
   </div>

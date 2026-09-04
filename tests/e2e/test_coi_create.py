@@ -43,6 +43,7 @@ def _select_first_holder(admin_page) -> None:
     options.first.click()
     expect(holder_input).to_have_attribute("placeholder", re.compile(r"^Type a holder name"))
     expect(holder_input).to_have_value("")
+    expect(admin_page.locator("#coi-selected-holder")).to_contain_text(selected_name)
 
 
 def test_create_coi_page_loads(admin_page, base_url):
@@ -211,7 +212,7 @@ def test_selected_policy_controls_reflow_without_clipping(admin_page, base_url):
     admin_page.goto(f"{base_url}/coi/create")
     _select_policy(admin_page)
 
-    search_row = admin_page.locator(".coi-policy-search-row")
+    search_row = admin_page.locator(".coi-policy-search .coi-policy-search-row")
     query = admin_page.locator("#create-coi-query")
     clear = admin_page.locator(".coi-clear-policy")
     expect(search_row).to_be_visible()

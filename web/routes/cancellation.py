@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 from typing import Annotated
+from urllib.parse import urlencode
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Form, Query, Request
@@ -70,14 +71,36 @@ def _parse_cancellation_date(raw: str | None) -> date:
         ) from exc
 
 
-@router.get("/cancellation/create", response_class=HTMLResponse)
-def cancellation_page(
+def _is_htmx(request: Request) -> bool:
+    # History restores swap into <body>; a workspace fragment would drop the shell.
+    if request.headers.get("HX-History-Restore-Request", "").lower() == "true":
+        return False
+    return request.headers.get("HX-Request", "").lower() == "true"
+
+
+def _hx_workspace_response(response, *, push_url: str):
+    response.headers["HX-Push-Url"] = push_url
+    response.headers["Vary"] = "HX-Request"
+    return response
+
+
+def _cancellation_redirect_url(*, policy_id: int | None, query: str = "") -> str:
+    params: list[tuple[str, str]] = []
+    if policy_id is not None:
+        params.append(("policy_id", str(policy_id)))
+    if query:
+        params.append(("query", query))
+    return f"/cancellation/create?{urlencode(params)}" if params else "/cancellation/create"
+
+
+def _build_cancellation_page(
     request: Request,
-    policy_id: str | None = None,
-    query: str = "",
-    context: RequestContext = Depends(require_http_capability(Capability.CANCELLATION_COMPOSE)),
-):
-    parsed_id = _parse_policy_id(policy_id) if policy_id not in (None, "") else None
+    context: RequestContext,
+    *,
+    policy_id: int | None,
+    query: str,
+) -> tuple[CancellationPage, CancellationPreviewPanel]:
+    parsed_id = policy_id
     default_policy_type = ""
     agency_code = ""
     with request.app.state.runtime.unit_of_work() as uow:
@@ -167,6 +190,26 @@ def cancellation_page(
             warnings=(),
             has_last_good=False,
         )
+    return cancellation, preview
+
+
+def _render_cancellation(
+    request: Request,
+    context: RequestContext,
+    cancellation: CancellationPage,
+    preview: CancellationPreviewPanel,
+):
+    if _is_htmx(request):
+        return templates.TemplateResponse(
+            request=request,
+            name="fragments/create_cancellation_workspace.html",
+            context={
+                "cancellation": cancellation,
+                "preview": preview,
+                "csrf_token": request.state.web_session.csrf_token,
+            },
+            headers={"Vary": "HX-Request, HX-History-Restore-Request"},
+        )
     shell = build_shell_context(request, context)
     shell.update({
         "page_title": "Create Cancellation",
@@ -178,6 +221,23 @@ def cancellation_page(
         name="pages/create_cancellation.html",
         context=shell,
     )
+
+
+@router.get("/cancellation/create", response_class=HTMLResponse)
+def cancellation_page(
+    request: Request,
+    policy_id: str | None = None,
+    query: str = "",
+    context: RequestContext = Depends(require_http_capability(Capability.CANCELLATION_COMPOSE)),
+):
+    parsed_id = _parse_policy_id(policy_id) if policy_id not in (None, "") else None
+    cancellation, preview = _build_cancellation_page(
+        request,
+        context,
+        policy_id=parsed_id,
+        query=query,
+    )
+    return _render_cancellation(request, context, cancellation, preview)
 
 
 @router.get("/cancellation/create/search", response_class=HTMLResponse)
@@ -217,14 +277,19 @@ def cancellation_select_policy(
     context: RequestContext = Depends(require_http_capability(Capability.CANCELLATION_COMPOSE)),
 ):
     parsed_id = _parse_policy_id(policy_id)
-    params = [("policy_id", str(parsed_id))]
-    if query:
-        params.append(("query", query))
-    from urllib.parse import urlencode
-    return RedirectResponse(
-        f"/cancellation/create?{urlencode(params)}",
-        status_code=303,
-    )
+    redirect_url = _cancellation_redirect_url(policy_id=parsed_id, query=query)
+    if _is_htmx(request):
+        cancellation, preview = _build_cancellation_page(
+            request,
+            context,
+            policy_id=parsed_id,
+            query=query,
+        )
+        return _hx_workspace_response(
+            _render_cancellation(request, context, cancellation, preview),
+            push_url=redirect_url,
+        )
+    return RedirectResponse(redirect_url, status_code=303)
 
 
 def _build_cancellation_preview(

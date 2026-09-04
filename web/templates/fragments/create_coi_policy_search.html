@@ -34,7 +34,7 @@
       </div>
     </div>
     {% if coi.policy %}
-    <a class="coi-reset-link coi-clear-policy" href="{{ coi.clear_policy_href }}">Clear</a>
+    <a class="coi-reset-link coi-clear-policy" href="{{ coi.clear_policy_href }}" hx-get="{{ coi.clear_policy_href }}" hx-target="#create-coi-workspace" hx-swap="outerHTML" hx-push-url="true">Clear</a>
     {% endif %}
   </div>
 </div>

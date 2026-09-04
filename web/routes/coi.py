@@ -111,6 +111,19 @@ def _holders_from_query(raw: list[str] | None) -> tuple[str, ...]:
     return normalize_holder_names(*raw)
 
 
+def _is_htmx(request: Request) -> bool:
+    # History restores swap into <body>; a workspace fragment would drop the shell.
+    if request.headers.get("HX-History-Restore-Request", "").lower() == "true":
+        return False
+    return request.headers.get("HX-Request", "").lower() == "true"
+
+
+def _hx_workspace_response(response, *, push_url: str):
+    response.headers["HX-Push-Url"] = push_url
+    response.headers["Vary"] = "HX-Request"
+    return response
+
+
 def _load_page(
     request: Request,
     context: RequestContext,
@@ -219,7 +232,7 @@ def _render_create_coi(
     resolved_preview = (
         preview if preview is not None else _current_preview_view(request, context, page.selected_policy_id)
     )
-    if request.headers.get("HX-Request", "").lower() == "true":
+    if _is_htmx(request):
         return templates.TemplateResponse(
             request=request,
             name="fragments/create_coi_workspace.html",
@@ -230,6 +243,7 @@ def _render_create_coi(
                 "csrf_token": request.state.web_session.csrf_token,
             },
             status_code=status_code,
+            headers={"Vary": "HX-Request, HX-History-Restore-Request"},
         )
     shell = build_shell_context(request, context)
     shell.update(
@@ -563,14 +577,17 @@ def create_coi_select_policy(
             "That policy was not found.",
             field_errors=(FieldError("policy_id", "Select a policy from search results."),),
         )
-    return RedirectResponse(
-        create_coi_redirect_url(
-            policy_id=page.selected_policy_id,
-            holders=page.selected_holder_names,
-            mode=cleaned_mode,
-        ),
-        status_code=303,
+    redirect_url = create_coi_redirect_url(
+        policy_id=page.selected_policy_id,
+        holders=page.selected_holder_names,
+        mode=cleaned_mode,
     )
+    if _is_htmx(request):
+        return _hx_workspace_response(
+            _render_create_coi(request, context, page),
+            push_url=redirect_url,
+        )
+    return RedirectResponse(redirect_url, status_code=303)
 
 
 @router.post("/coi/create/select-holder")
@@ -633,14 +650,17 @@ def create_coi_select_holder(
             "That holder is not in the library.",
             field_errors=(FieldError("holder", "Choose a holder from the library."),),
         )
-    return RedirectResponse(
-        create_coi_redirect_url(
-            policy_id=page.selected_policy_id,
-            holders=page.selected_holder_names,
-            mode=cleaned_mode,
-        ),
-        status_code=303,
+    redirect_url = create_coi_redirect_url(
+        policy_id=page.selected_policy_id,
+        holders=page.selected_holder_names,
+        mode=cleaned_mode,
     )
+    if _is_htmx(request):
+        return _hx_workspace_response(
+            _render_create_coi(request, context, page),
+            push_url=redirect_url,
+        )
+    return RedirectResponse(redirect_url, status_code=303)
 
 
 @router.post("/coi/create/holders", response_class=HTMLResponse)

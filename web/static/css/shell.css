@@ -4235,7 +4235,8 @@ progress::-moz-progress-bar {
   min-width: 0;
 }
 
-.coi-policy-search-row .coi-clear-policy {
+.coi-policy-search-row .coi-clear-policy,
+.coi-policy-search-row .coi-clear-holders {
   margin: 0;
   white-space: nowrap;
 }
@@ -4746,6 +4747,10 @@ button.secondary-button {
 
 .coi-holder-quickfill {
   margin-bottom: 12px;
+}
+
+.coi-holder-quickfill .coi-selected-value {
+  margin: 0 0 8px;
 }
 
 .coi-quickfill-form {

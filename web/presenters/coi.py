@@ -24,6 +24,7 @@ from core.application.dto.coi import (
     CoiVehicleOption,
 )
 from core.application.dto.policies import PolicySummary
+from modules.coi.holders import build_full_address
 from web.presenters.gmail import GmailStatusView
 
 DEFAULT_WEB_COI_TYPE = "Additional Insured"
@@ -161,6 +162,7 @@ class CreateCoiView:
     search_query: str
     selected_policy_id: int | None
     selected_holder_name: str
+    selected_holder_summary: str
     selected_holder_names: tuple[str, ...]
     selected_holder_count: int
     max_bulk_holders: int
@@ -480,6 +482,17 @@ def _normalize_coi_type(raw: str | None) -> str:
     return cleaned if cleaned in COI_TYPES else DEFAULT_WEB_COI_TYPE
 
 
+def _holder_address_summary(compose: CoiComposeView | None) -> str:
+    if compose is None:
+        return ""
+    return build_full_address(
+        compose.holder_address,
+        compose.holder_city,
+        compose.holder_state,
+        compose.holder_zip,
+    ).replace("\n", ", ")
+
+
 def _present_holder_views(options, *, mode: str) -> tuple[CoiHolderView, ...]:
     return tuple(
         CoiHolderView(
@@ -615,6 +628,7 @@ def present_create_coi(
         search_query=page.search_query or "",
         selected_policy_id=base_policy_id,
         selected_holder_name=selected_names[0] if selected_names else "",
+        selected_holder_summary=_holder_address_summary(compose_view),
         selected_holder_names=selected_names,
         selected_holder_count=len(selected_names),
         max_bulk_holders=MAX_BULK_HOLDERS,

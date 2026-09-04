@@ -239,6 +239,9 @@ def test_create_coi_shell_replaces_placeholder(monkeypatch, tmp_path):
         # Wave 3: selection surfaces in the overlay value, never the placeholder.
         assert 'placeholder="Type a holder name' in single_coverage.text
         assert 'id="holder-name-overlay"' in single_coverage.text
+        assert 'id="coi-selected-holder"' in single_coverage.text
+        assert "Selected holder:" in single_coverage.text
+        assert "100 Dock St" in single_coverage.text
         assert 'value="Acme Logistics"' in single_coverage.text
         assert "Coverages to Include" in single_coverage.text
         assert "General Liability" in single_coverage.text
@@ -321,6 +324,185 @@ def test_create_coi_shell_replaces_placeholder(monkeypatch, tmp_path):
         assert "Generate ZIP" in composed.text
 
 
+def test_create_coi_htmx_select_swaps_workspace(monkeypatch, tmp_path):
+    db_path = tmp_path / "coi-htmx-select.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        hx_headers = {
+            "X-CSRF-Token": session.csrf_token,
+            "HX-Request": "true",
+        }
+
+        selected = client.post(
+            "/coi/create/select-policy",
+            data={
+                "_csrf": session.csrf_token,
+                "policy_id": str(policy_id),
+                "mode": "single",
+            },
+            headers=hx_headers,
+            follow_redirects=False,
+        )
+        assert selected.status_code == 200
+        assert selected.headers.get("HX-Push-Url", "").startswith("/coi/create?")
+        assert f"policy_id={policy_id}" in selected.headers["HX-Push-Url"]
+        assert 'id="create-coi-workspace"' in selected.text
+        assert "Certificate Holder Details" in selected.text
+        assert "Create Certificate of Insurance" not in selected.text
+        assert "TNI Ops Platform" not in selected.text
+
+        holder = client.post(
+            "/coi/create/select-holder",
+            data={
+                "_csrf": session.csrf_token,
+                "holder": "Acme Logistics",
+                "policy_id": str(policy_id),
+                "mode": "single",
+            },
+            headers=hx_headers,
+            follow_redirects=False,
+        )
+        assert holder.status_code == 200
+        push_url = holder.headers.get("HX-Push-Url", "")
+        assert f"policy_id={policy_id}" in push_url
+        assert "holder=Acme+Logistics" in push_url or "holder=Acme%20Logistics" in push_url
+        assert 'id="create-coi-workspace"' in holder.text
+        assert 'id="coi-selected-holder"' in holder.text
+        assert "Selected holder:" in holder.text
+        assert "Acme Logistics" in holder.text
+        assert "100 Dock St" in holder.text
+        assert "Create Certificate of Insurance" not in holder.text
+
+        bulk = client.post(
+            "/coi/create/select-holder",
+            data={
+                "_csrf": session.csrf_token,
+                "holder": "Acme Logistics",
+                "policy_id": str(policy_id),
+                "mode": "bulk",
+            },
+            headers=hx_headers,
+            follow_redirects=False,
+        )
+        assert bulk.status_code == 200
+        assert "mode=bulk" in bulk.headers.get("HX-Push-Url", "")
+        assert 'id="coi-selected-holder"' not in bulk.text
+        assert "Selected holders" in bulk.text
+
+
+def test_document_select_policy_htmx_swaps_workspace(monkeypatch, tmp_path):
+    db_path = tmp_path / "document-htmx-select.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        hx_headers = {
+            "X-CSRF-Token": session.csrf_token,
+            "HX-Request": "true",
+        }
+
+        for path, workspace_id, page_heading in (
+            ("/cancellation/create/select-policy", "create-cancellation-workspace", "Create Cancellation"),
+            ("/no-loss/create/select-policy", "create-no-loss-workspace", "Create No Loss Statement"),
+        ):
+            full = client.post(
+                path,
+                data={"_csrf": session.csrf_token, "policy_id": str(policy_id)},
+                headers={"X-CSRF-Token": session.csrf_token},
+                follow_redirects=False,
+            )
+            assert full.status_code == 303
+            assert f"policy_id={policy_id}" in full.headers["location"]
+
+            hx = client.post(
+                path,
+                data={"_csrf": session.csrf_token, "policy_id": str(policy_id)},
+                headers=hx_headers,
+                follow_redirects=False,
+            )
+            assert hx.status_code == 200
+            assert f'id="{workspace_id}"' in hx.text
+            assert f"policy_id={policy_id}" in hx.headers.get("HX-Push-Url", "")
+            assert page_heading not in hx.text
+            assert "TNI Ops Platform" not in hx.text
+            assert "Selected policy:" in hx.text
+            assert "COI-WEB-1" in hx.text
+
+
+def test_document_htmx_history_restore_returns_full_page(monkeypatch, tmp_path):
+    db_path = tmp_path / "document-htmx-history.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+
+    restore_headers = {
+        "HX-Request": "true",
+        "HX-History-Restore-Request": "true",
+    }
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+
+        coi = client.get(
+            f"/coi/create?policy_id={policy_id}",
+            headers=restore_headers,
+        )
+        assert coi.status_code == 200
+        assert "Create Certificate of Insurance" in coi.text
+        assert "TNI Ops Platform" in coi.text
+        assert 'id="create-coi-workspace"' in coi.text
+
+        fragment = client.get(
+            f"/coi/create?policy_id={policy_id}",
+            headers={"HX-Request": "true"},
+        )
+        assert fragment.status_code == 200
+        assert "Create Certificate of Insurance" not in fragment.text
+        assert "TNI Ops Platform" not in fragment.text
+        assert 'id="create-coi-workspace"' in fragment.text
+
+        for path, heading, workspace_id in (
+            (
+                f"/cancellation/create?policy_id={policy_id}",
+                "Create Cancellation",
+                "create-cancellation-workspace",
+            ),
+            (
+                f"/no-loss/create?policy_id={policy_id}",
+                "Create No Loss Statement",
+                "create-no-loss-workspace",
+            ),
+        ):
+            restored = client.get(path, headers=restore_headers)
+            assert restored.status_code == 200
+            assert heading in restored.text
+            assert "TNI Ops Platform" in restored.text
+            assert f'id="{workspace_id}"' in restored.text
+
+            swapped = client.get(path, headers={"HX-Request": "true"})
+            assert swapped.status_code == 200
+            assert heading not in swapped.text
+            assert "TNI Ops Platform" not in swapped.text
+            assert f'id="{workspace_id}"' in swapped.text
+
+
 def test_create_coi_does_not_render_persisted_drivers(monkeypatch, tmp_path):
     db_path = tmp_path / "coi-drivers.db"
     holders = tmp_path / "holders.json"
@@ -377,7 +559,8 @@ def test_bulk_holder_search_is_bounded_and_incremental(monkeypatch, tmp_path):
         client.cookies.set("coi_session", session.raw_token)
         page = client.get(f"/coi/create?policy_id={policy_id}&mode=bulk")
         assert page.status_code == 200
-        assert page.text.count('form="coi-holder-selection-form"') == 10
+        # Shared selection form plus one form per bounded search result.
+        assert page.text.count('hx-post="/coi/create/select-holder"') == 11
         assert "Showing 10 of 30 matches" in page.text
         assert names[0] in page.text
         assert names[-1] not in page.text
@@ -393,8 +576,8 @@ def test_bulk_holder_search_is_bounded_and_incremental(monkeypatch, tmp_path):
             headers={"HX-Request": "true"},
         )
         assert results.status_code == 200
-        assert names[-1] in results.text
-        assert names[0] not in results.text
+        assert f"<strong>{names[-1]}</strong>" in results.text
+        assert f"<strong>{names[0]}</strong>" not in results.text
         assert "1 matching holder" in results.text
 
         no_match = client.get(
