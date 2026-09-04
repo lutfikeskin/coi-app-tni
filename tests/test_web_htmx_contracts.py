@@ -124,6 +124,28 @@ def _media_1100_bodies(css: str) -> list[str]:
     return bodies
 
 
+def test_no_loss_cancellation_date_is_submittable():
+    """Disabled inputs are omitted from HTMX serialize; lock with readonly."""
+    html = (TEMPLATES / "fragments" / "create_no_loss_form.html").read_text(
+        encoding="utf-8"
+    )
+    match = re.search(r"<input[^>]*id=\"no-loss-cancellation-date\"[^>]*>", html)
+    assert match is not None
+    tag = match.group(0)
+    assert re.search(r"(?<![\w-])disabled(?![\w-])", tag) is None
+    assert "readonly" in tag
+    assert 'name="cancellation_date"' in tag
+
+
+def test_upload_js_announces_server_queued_counts():
+    """In-place queue refresh must announce ?uploaded= / ?upload_errors=."""
+    js = (REPO / "web" / "static" / "js" / "upload.js").read_text(encoding="utf-8")
+    assert "uploadCompleteAnnouncement" in js
+    assert "params.get('uploaded')" in js
+    assert "params.get('upload_errors')" in js
+    assert "Nothing was queued" in js
+
+
 def test_page_metric_grid_1100_lives_in_pages_css_not_frozen_shell():
     shell = (REPO / "web" / "static" / "css" / "shell.css").read_text(encoding="utf-8")
     pages = (REPO / "web" / "static" / "css" / "pages.css").read_text(encoding="utf-8")

@@ -1,10 +1,13 @@
 /* Create COI page styles. */
 
-/* Dim labels whose control is disabled (replaces the old inline opacity hack
-   and the CSP-blocked hx-on toggle; see data-enable-target in app.js). */
+/* Dim labels whose control is locked (replaces the old inline opacity hack
+   and the CSP-blocked hx-on toggle; see data-enable-target in app.js).
+   Prefer [readonly] over :disabled so HTMX still serializes the value. */
 .coi-field-grid label:has(> input:disabled),
+.coi-field-grid label:has(> input[readonly]),
 .coi-field-grid label:has(> select:disabled),
-.coi-field-grid label:has(> textarea:disabled) {
+.coi-field-grid label:has(> textarea:disabled),
+.coi-field-grid label:has(> textarea[readonly]) {
   opacity: .45;
 }
 
@@ -182,4 +185,5 @@
   background: var(--surface-sunken);
   border-color: var(--border-soft);
   cursor: default;
+  pointer-events: none;
 }
