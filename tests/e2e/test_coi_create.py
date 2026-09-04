@@ -212,7 +212,7 @@ def test_selected_policy_controls_reflow_without_clipping(admin_page, base_url):
     admin_page.goto(f"{base_url}/coi/create")
     _select_policy(admin_page)
 
-    search_row = admin_page.locator(".coi-policy-search-row")
+    search_row = admin_page.locator(".coi-policy-search .coi-policy-search-row")
     query = admin_page.locator("#create-coi-query")
     clear = admin_page.locator(".coi-clear-policy")
     expect(search_row).to_be_visible()

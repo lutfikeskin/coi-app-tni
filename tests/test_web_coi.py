@@ -559,7 +559,8 @@ def test_bulk_holder_search_is_bounded_and_incremental(monkeypatch, tmp_path):
         client.cookies.set("coi_session", session.raw_token)
         page = client.get(f"/coi/create?policy_id={policy_id}&mode=bulk")
         assert page.status_code == 200
-        assert page.text.count('form="coi-holder-selection-form"') == 10
+        # Shared selection form plus one form per bounded search result.
+        assert page.text.count('hx-post="/coi/create/select-holder"') == 11
         assert "Showing 10 of 30 matches" in page.text
         assert names[0] in page.text
         assert names[-1] not in page.text
@@ -575,8 +576,8 @@ def test_bulk_holder_search_is_bounded_and_incremental(monkeypatch, tmp_path):
             headers={"HX-Request": "true"},
         )
         assert results.status_code == 200
-        assert names[-1] in results.text
-        assert names[0] not in results.text
+        assert f"<strong>{names[-1]}</strong>" in results.text
+        assert f"<strong>{names[0]}</strong>" not in results.text
         assert "1 matching holder" in results.text
 
         no_match = client.get(

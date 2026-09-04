@@ -3,21 +3,27 @@
   <ul class="coi-combobox-options" role="listbox" aria-label="Holder library">
     {% for holder in picker.holders %}
     <li role="presentation" data-combobox-option-item>
-      <button
-        type="submit"
-        form="coi-holder-selection-form"
-        name="holder"
-        value="{{ holder.name }}"
-        role="option"
-        class="coi-combobox-option{% if holder.selected %} is-selected{% endif %}"
-        aria-selected="{{ 'true' if holder.selected else 'false' }}"
-        {% if picker.mode == 'bulk' and picker.selected_holder_count >= picker.max_bulk_holders and not holder.selected %}disabled{% endif %}
-      >
-        <strong>{{ holder.name }}</strong>
-        <span>{{ holder.address_summary }}</span>
-        {% if holder.email %}<span>{{ holder.email }}</span>{% endif %}
-        <small>{{ holder.select_label }}</small>
-      </button>
+      <form method="post" action="{{ picker.select_holder_action }}" data-allow-error-swap hx-post="{{ picker.select_holder_action }}" hx-target="#create-coi-workspace" hx-swap="outerHTML" hx-push-url="true">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        {% if picker.selected_policy_id %}<input type="hidden" name="policy_id" value="{{ picker.selected_policy_id }}">{% endif %}
+        <input type="hidden" name="mode" value="{{ picker.mode }}">
+        {% for selected in picker.selected_holder_names %}
+        <input type="hidden" name="selected_holder" value="{{ selected }}">
+        {% endfor %}
+        <input type="hidden" name="holder" value="{{ holder.name }}">
+        <button
+          type="submit"
+          role="option"
+          class="coi-combobox-option{% if holder.selected %} is-selected{% endif %}"
+          aria-selected="{{ 'true' if holder.selected else 'false' }}"
+          {% if picker.mode == 'bulk' and picker.selected_holder_count >= picker.max_bulk_holders and not holder.selected %}disabled{% endif %}
+        >
+          <strong>{{ holder.name }}</strong>
+          <span>{{ holder.address_summary }}</span>
+          {% if holder.email %}<span>{{ holder.email }}</span>{% endif %}
+          <small>{{ holder.select_label }}</small>
+        </button>
+      </form>
     </li>
     {% endfor %}
   </ul>
