@@ -57,10 +57,19 @@ def test_review_evidence_jump_and_restore_autosave(admin_page, base_url, e2e_see
 
     evidence = admin_page.locator('[data-pdf-jump="2"]')
     expect(evidence).to_be_visible()
+    viewer = admin_page.locator("#review-pdf-viewer")
+    expect(viewer.locator("iframe")).to_have_attribute("loading", "lazy")
     evidence.click()
-    expect(admin_page.locator("#review-pdf-viewer iframe")).to_have_attribute(
-        "src", re.compile(r"#page=2$")
-    )
+    # Enhanced path (PDF.js canvas + toolbar) or iframe-fragment fallback.
+    try:
+        expect(viewer.locator("canvas.coi-pdf-canvas")).to_be_attached(timeout=10_000)
+        expect(viewer.locator("[data-pdf-page-label]")).to_have_text(
+            re.compile(r"Page 2 / 2"), timeout=10_000
+        )
+    except AssertionError:
+        expect(viewer.locator("iframe")).to_have_attribute(
+            "src", re.compile(r"#page=2$")
+        )
 
     insured_name = admin_page.locator('input[name="insured_name"]')
     with admin_page.expect_response(re.compile(r"/review/draft$"), timeout=10_000) as draft_info:
@@ -167,7 +176,8 @@ def test_review_draft_recovery_preserves_unrelated_htmx_error(
         "Draft autosave could not be completed. Retrying your edits.", timeout=10_000
     )
 
-    # A non-review HTMX failure replaces the draft status and clears its marker.
+    # A non-review HTMX failure lands in the assertive errors region, leaving
+    # the polite draft status alone (Wave 3 channel split).
     admin_page.evaluate(
         """() => {
           const source = document.createElement('button');
@@ -176,15 +186,14 @@ def test_review_draft_recovery_preserves_unrelated_htmx_error(
         }"""
     )
     unrelated_error = "The page could not be refreshed. Your search options are unchanged."
-    expect(admin_page.locator(".global-status")).to_have_text(
+    expect(admin_page.locator(".global-errors")).to_have_text(
         unrelated_error, timeout=10_000
     )
-    assert admin_page.locator(".global-status").evaluate(
-        "element => !element.hasAttribute('data-status-source')"
-    )
+    expect(admin_page.locator(".global-errors")).to_have_attribute("role", "alert")
+    assert "Retrying your edits" not in (admin_page.locator(".global-errors").inner_text() or "")
 
     expect(admin_page.get_by_text("Draft saved.")).to_be_visible(timeout=10_000)
-    expect(admin_page.locator(".global-status")).to_have_text(unrelated_error)
+    expect(admin_page.locator(".global-errors")).to_have_text(unrelated_error)
     assert attempts == 2
 
 
@@ -476,4 +485,35 @@ def test_upload_cancel_aborts_inflight_post(admin_page, base_url, tmp_path):
         "button", name="Start Extraction"
     )
     expect(start).to_be_enabled()
+    assert_no_console_errors(errors)
+
+
+def test_popover_fallback_without_native_api(admin_page, base_url):
+    """Wave 3: without the Popover API, triggers emulate open/Escape/focus-return."""
+    errors = attach_console_collector(admin_page)
+    admin_page.goto(f"{base_url}/dashboard")
+    admin_page.evaluate("""() => {
+      delete HTMLElement.prototype.showPopover;
+      delete HTMLElement.prototype.togglePopover;
+      delete HTMLElement.prototype.hidePopover;
+      const trigger = document.createElement('button');
+      trigger.type = 'button';
+      trigger.id = 'fallback-trigger';
+      trigger.textContent = 'Open fallback dialog';
+      trigger.setAttribute('popovertarget', 'fallback-popover');
+      const popover = document.createElement('div');
+      popover.id = 'fallback-popover';
+      popover.setAttribute('popover', '');
+      popover.innerHTML = '<button type=\"button\" id=\"fallback-close\">Close</button>';
+      document.body.append(trigger, popover);
+    }""")
+    popover = admin_page.locator("#fallback-popover")
+    trigger = admin_page.locator("#fallback-trigger")
+    assert popover.evaluate("element => getComputedStyle(element).display") == "none"
+    trigger.click()
+    expect(popover).to_be_visible()
+    expect(admin_page.locator("#fallback-close")).to_be_focused()
+    admin_page.keyboard.press("Escape")
+    assert popover.evaluate("element => getComputedStyle(element).display") == "none"
+    expect(trigger).to_be_focused()
     assert_no_console_errors(errors)

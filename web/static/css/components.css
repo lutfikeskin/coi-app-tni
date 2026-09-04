@@ -357,6 +357,18 @@
   }
 }
 
+/* Global assertive error region (Wave 3): empty (and therefore silent) until
+   client-side failures write to it. Mirrors .form-notice.notice-error. */
+.global-errors:not(:empty) {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border: 1px solid #efb4ad;
+  border-radius: var(--radius-sm);
+  background: var(--signal-soft);
+  color: var(--signal-dark);
+  font-weight: 600;
+}
+
 /* Native details read like Streamlit expanders and keep a no-JavaScript baseline. */
 :where(details.service-status, details.process-recent-activity, details.completion-differences, details.record-disclosure) {
   border: 1px solid var(--border);

@@ -146,18 +146,38 @@
     if (output) output.value = slider.value;
   });
 
+  // Wave 3: hard failures announce in the assertive errors region, leaving
+  // the polite status region for transient/background updates (autosave,
+  // upload progress). The old statusSource handoff is obsolete.
+  // Shared announcers for sibling modules (upload.js loads earlier and
+  // falls back locally when this file has not executed).
+  window.TNIAnnounce = {
+    error(message) {
+      const errors = document.querySelector('.global-errors');
+      if (errors) errors.textContent = message;
+      else {
+        const fallback = document.querySelector('.global-status');
+        if (fallback) fallback.textContent = message;
+      }
+    },
+    status(message) {
+      const status = document.querySelector('.global-status');
+      if (status) status.textContent = message;
+    },
+  };
+
+  const announceGlobalError = (message) => window.TNIAnnounce.error(message);
+
   document.body.addEventListener('htmx:responseError', (event) => {
-    const announcement = document.querySelector('.global-status');
-    if (!announcement) return;
     const elt = event.detail?.elt;
     if (elt instanceof Element && elt.closest('form[data-review-draft-autosave]')) {
       return;
     }
     const scoped = elt instanceof Element && elt.closest('[data-error-message]');
-    delete announcement.dataset.statusSource;
-    announcement.textContent =
+    announceGlobalError(
       (scoped && scoped.getAttribute('data-error-message')) ||
-      'The page could not be refreshed. Your search options are unchanged.';
+      'The page could not be refreshed. Your search options are unchanged.'
+    );
   });
 
   document.body.addEventListener('input', (event) => {
@@ -244,6 +264,56 @@
     document.querySelectorAll('details.policy-columns[open]').forEach((chooser) => {
       if (!chooser.contains(event.target)) chooser.removeAttribute('open');
     });
+  });
+
+  // Native popover fallback (Wave 3): browsers without the Popover API ignore
+  // popovertarget and would leave [popover] content inline in the layout.
+  // Emulate open/close with a class plus Escape handling and focus return.
+  // Detection runs per interaction so tests can simulate absence. Modern
+  // browsers keep full native behavior (this handler exits early).
+  const popoverApiPresent = () =>
+    typeof HTMLElement !== 'undefined' && 'showPopover' in HTMLElement.prototype;
+
+  const closeFallbackPopover = (popover, trigger) => {
+    popover.classList.remove('popover-fallback-open');
+    if (trigger instanceof HTMLElement) trigger.focus();
+  };
+
+  document.body.addEventListener('click', (event) => {
+    if (popoverApiPresent()) return;
+    const hideAction = event.target?.closest?.('[popovertargetaction="hide"]');
+    const trigger = event.target?.closest?.('[popovertarget]');
+    if (hideAction) {
+      const popover = hideAction.closest('[popover]')
+        || document.getElementById(hideAction.getAttribute('popovertarget'));
+      if (popover?.classList.contains('popover-fallback-open')) {
+        const opener = popover.dataset.fallbackTrigger
+          ? document.getElementById(popover.dataset.fallbackTrigger)
+          : null;
+        closeFallbackPopover(popover, opener);
+      }
+      return;
+    }
+    if (!trigger || trigger === hideAction) return;
+    const popover = document.getElementById(trigger.getAttribute('popovertarget'));
+    if (!popover || !popover.hasAttribute('popover')) return;
+    event.preventDefault();
+    if (!trigger.id) trigger.id = `popover-trigger-${popover.id}`;
+    popover.dataset.fallbackTrigger = trigger.id;
+    popover.classList.add('popover-fallback-open');
+    const focusTarget = popover.querySelector('[data-popover-autofocus]')
+      || popover.querySelector('button, [href], input, select, textarea, [tabindex]');
+    if (focusTarget instanceof HTMLElement) focusTarget.focus();
+  });
+
+  document.body.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || popoverApiPresent()) return;
+    const open = document.querySelector('.popover-fallback-open');
+    if (!open) return;
+    const trigger = open.dataset.fallbackTrigger
+      ? document.getElementById(open.dataset.fallbackTrigger)
+      : null;
+    closeFallbackPopover(open, trigger);
   });
 
 })();

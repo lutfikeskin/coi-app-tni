@@ -6,6 +6,16 @@
   // The currently in-flight multipart upload, if any (cancellable). Declared
   // up here so the submit handler below never hits the temporal dead zone.
   let activeUploadXhr = null;
+  // Wave 3: failures go to the assertive errors region (shared announcer
+  // when app.js has executed, local fallback otherwise).
+  const announceUploadError = (message) => {
+    if (window.TNIAnnounce) window.TNIAnnounce.error(message);
+    else {
+      const errors = document.querySelector('.global-errors')
+        || document.querySelector('.global-status');
+      if (errors) errors.textContent = message;
+    }
+  };
 
   const formatUploadBytes = (bytes) => {
     const n = Number(bytes) || 0;
@@ -223,20 +233,16 @@
         return;
       }
       progress?.hide();
-      const announcement = document.querySelector('.global-status');
-      if (announcement) {
-        announcement.textContent =
-          'The upload was rejected (' + xhr.status + '). Refresh the page and try again.';
-      }
+      announceUploadError(
+        'The upload was rejected (' + xhr.status + '). Refresh the page and try again.'
+      );
     };
     xhr.onerror = () => {
       activeUploadXhr = null;
       progress?.hide();
-      const announcement = document.querySelector('.global-status');
-      if (announcement) {
-        announcement.textContent =
-          'The upload could not be submitted. Check your connection and try again.';
-      }
+      announceUploadError(
+        'The upload could not be submitted. Check your connection and try again.'
+      );
     };
     xhr.onabort = () => {
       activeUploadXhr = null;
