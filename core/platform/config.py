@@ -1,4 +1,4 @@
-"""Runtime settings shared by Streamlit and future backend entry points."""
+"""Runtime settings for FastAPI, workers, and other backend entry points."""
 
 from __future__ import annotations
 

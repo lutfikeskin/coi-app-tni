@@ -635,33 +635,6 @@ h1,
   flex-wrap: wrap;
 }
 
-.migration-card {
-  max-width: 860px;
-  display: grid;
-  grid-template-columns: 86px minmax(0, 1fr);
-  gap: 24px;
-  margin-top: 56px;
-  padding: 30px;
-  border: 1px solid var(--hairline);
-  background: var(--surface);
-  border-radius: 10px;
-  box-shadow: var(--elevation);
-}
-
-.card-index {
-  color: var(--brand);
-  font: 700 2rem/1 var(--font-mono);
-}
-
-.migration-card h2 {
-  margin: 6px 0 10px;
-  font: 700 1.55rem/1.15 var(--font-display);
-}
-
-.migration-card p {
-  color: var(--muted);
-}
-
 .text-link {
   font-weight: 700;
   text-decoration-color: var(--brand);
@@ -799,12 +772,6 @@ summary:focus-visible {
 
   .content {
     padding: 18px 16px 48px;
-  }
-
-  .migration-card {
-    grid-template-columns: 1fr;
-    margin-top: 38px;
-    padding: 24px;
   }
 }
 

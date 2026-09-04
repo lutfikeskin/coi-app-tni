@@ -180,25 +180,3 @@ def test_records_to_form_items_round_trip_normalizes_driver_exclusion():
     assert parsed.errors == {}
     assert parsed.normalized[0]["is_excluded"] is True
     assert parsed.normalized[0]["full_name"] == "Ada Lovelace"
-
-
-def test_streamlit_collection_helper_normalizes_vin_through_shared_parser():
-    from views.process_policies_review_form import _normalized_collection_records
-
-    rows = _normalized_collection_records(
-        "vehicles",
-        [
-            {
-                "year": "2020",
-                "make": "Ford",
-                "model": "F150",
-                "vin": "1ftfw1et5dfc10312",
-                "gvw": "8500",
-                "type": "Truck",
-                "chassis": "",
-                "body": "",
-            }
-        ],
-    )
-    assert rows[0]["vin"] == "1FTFW1ET5DFC10312"
-    assert rows[0]["year"] == 2020

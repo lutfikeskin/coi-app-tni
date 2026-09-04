@@ -3,12 +3,7 @@
 from __future__ import annotations
 
 import os
-try:
-    import tomllib
-except ModuleNotFoundError:  # Python < 3.11
-    import tomli as tomllib
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Mapping
 from urllib.parse import urlsplit
 
@@ -125,13 +120,9 @@ class WebSettings:
         if environment == "production" and origin.scheme != "https":
             raise ValueError("WEB_PUBLIC_ORIGIN must use HTTPS in production.")
         local_password = (source.get("APP_PASSWORD") or "").strip()
-        if not local_password and environment != "production":
-            local_password = _local_password_from_secrets()
         if environment == "production" and local_password:
             raise ValueError("APP_PASSWORD local login is not allowed in production.")
         gemini_api_key = (source.get("GEMINI_API_KEY") or "").strip()
-        if not gemini_api_key and environment != "production":
-            gemini_api_key = _local_secret_value("GEMINI_API_KEY")
 
         explicit_version = (source.get("WEB_ASSET_VERSION") or "").strip()
         if explicit_version:
@@ -219,22 +210,6 @@ class WebSettings:
             gemini_api_key=gemini_api_key,
             asset_version=asset_version,
         )
-
-
-def _local_secret_value(name: str) -> str:
-    path = Path(".streamlit/secrets.toml")
-    if not path.is_file():
-        return ""
-    try:
-        with path.open("rb") as handle:
-            data = tomllib.load(handle)
-    except (OSError, tomllib.TOMLDecodeError):
-        return ""
-    return str(data.get(name) or "").strip()
-
-
-def _local_password_from_secrets() -> str:
-    return _local_secret_value("APP_PASSWORD")
 
 
 def _bounded_setting(

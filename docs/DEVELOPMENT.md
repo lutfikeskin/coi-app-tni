@@ -36,8 +36,8 @@ The commands below are starting points—adjust them after inspecting the affect
 | Extraction routing/invocation/PDF parsing | `pytest tests/test_document_routing.py tests/test_extraction_invoke.py tests/test_pdf_ops.py tests/test_pipeline_parse_error.py -v` |
 | Extraction run, corrections, or no-op provenance | `pytest tests/test_extraction_runs.py tests/test_extraction_corrections.py tests/test_extracted_field_persistence.py -v` |
 | Coverage, canonical limits, GL flat repair | `pytest tests/test_coverage_persistence.py tests/test_policy_limits.py tests/test_policy_limits_gl.py tests/test_extraction_canonical.py -v` |
-| Policy review and update diff | `pytest tests/test_policy_update_diff.py tests/test_policy_update_diff_display.py tests/test_policy_persistence_finalize.py -v` |
-| COI workflow and delivery | `pytest tests/test_application_services.py tests/test_coi_gmail_actions.py tests/test_bulk_logic.py -v` |
+| Policy review and update diff | `pytest tests/test_policy_update_diff.py tests/test_policy_persistence_finalize.py -v` |
+| COI workflow and delivery | `pytest tests/test_application_services.py tests/test_bulk_logic.py tests/test_web_coi_gmail.py -v` |
 | FastAPI COI | `pytest tests/test_web_coi.py tests/test_web_coi_gmail.py tests/test_coi_holders.py tests/test_coi_coverage_overrides.py tests/test_web_shell.py tests/test_web_dashboard.py -v` |
 | FastAPI Process Policies | `pytest tests/test_web_process_policies.py tests/test_extraction_jobs.py tests/test_prompt_routing.py tests/test_memo_coverage_repairs.py -v` |
 | Web auth/security | `pytest tests/test_web_auth.py tests/test_web_sessions.py tests/test_web_rate_limit.py -v` |
@@ -98,20 +98,9 @@ also require `--replace`. Promotion rejects repository-local or symlinked
 bundles, malformed content, and internal/provider-response fields. It writes
 a content-free privacy receipt but does not modify `tests/accuracy_manifest.json`.
 
-## Streamlit runtime smoke
-
-Start the production interface with a local password supplied through the environment or an ignored local secrets file. Never commit the value.
-
-```powershell
-$env:APP_PASSWORD = "<local-development-password>"
-.\.venv\Scripts\python.exe -m streamlit run app.py
-```
-
-When relevant, click through upload/review, COI creation, database views, telemetry/audit, and backup export/import. Set `GEMINI_API_KEY` only when exercising live extraction.
-
 ## FastAPI and HTMX runtime smoke
 
-Follow [`OPERATIONS.md`](OPERATIONS.md) for required environment variables and optional PostgreSQL/Redis services. A local app process can be started with:
+Follow [`OPERATIONS.md`](OPERATIONS.md) for required environment variables and optional PostgreSQL/Redis services. Local login uses `APP_PASSWORD` from the environment. A local app process can be started with:
 
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn web.app:create_app --factory --host 127.0.0.1 --port 8080
@@ -137,14 +126,6 @@ Then run:
 ```
 
 The E2E suite starts its own ephemeral Uvicorn server; do not point it at a manually started server.
-
-For a sanitized visual-parity review, capture both Streamlit and web surfaces with the deterministic E2E fixture (same Playwright install as above):
-
-```powershell
-.\.venv\Scripts\python.exe scripts\capture_frontend_parity.py
-```
-
-The capture script is msedge-only, auto-starts both Uvicorn and Streamlit on temporary ports, and writes ignored screenshots to `output/playwright/streamlit-parity/`. It never reads the repository's local secrets file or customer data.
 
 When Create COI policy/holder search, responsive selection controls, or keyboard combobox behavior changes, include `tests/e2e/test_coi_create.py` (bounded holder pick, 768×759 / 200% zoom reflow for `.coi-policy-search-row`, and ArrowDown/Enter selection after the HTMX results settle). Pair with `pytest tests/test_web_coi.py tests/test_coi_holders.py -v` for the HTMX `GET /coi/create/holder-search` and 25-holder server guard. When Process Policies upload/queue/review presentation changes, include `tests/e2e/test_process_policies.py` with `tests/test_web_process_policies.py`.
 

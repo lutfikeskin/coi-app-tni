@@ -2,11 +2,11 @@
 
 This document records durable architectural decisions and boundaries for the Insurance Document Platform. It describes constraints and rationale, not a file inventory. Verify current behavior in runtime configuration, code, migrations, and tests before implementing.
 
-FastAPI / Jinja / HTMX on `main` is the production product. Pipeline-migration milestones 0–15 are implemented there. Streamlit remains a frozen CCM deploy on `legacy/streamlit`.
+FastAPI / Jinja / HTMX on `main` is the production product. Pipeline-migration milestones 0–15 are implemented there. Streamlit presentation is removed from this branch. Streamlit Cloud remains a frozen CCM deploy on `legacy/streamlit`.
 
 ## System context
 
-Two presentation surfaces share the same backend:
+The production presentation on `main` is FastAPI, Jinja2, and HTMX, deployed on Railway.
 
 - **Production:** FastAPI, Jinja2, and HTMX on `main`, deployed on Railway for operators today.
 - **Frozen CCM tool:** Streamlit on `legacy/streamlit` (Streamlit Cloud). Hotfix only; do not add features.
@@ -35,7 +35,7 @@ Celery worker
         -> artifact storage / external provider / SQLAlchemy
 ```
 
-Streamlit and FastAPI are presentation adapters only. Both call the same application services through `AppRuntime` factories.
+FastAPI is the presentation adapter. It calls application services through `AppRuntime` factories.
 
 `core/application/` must not import FastAPI, Starlette, Jinja, HTMX, Celery, or Streamlit. Routes, presenters, and templates must not import ORM models to calculate product behavior or commit transactions independently.
 
@@ -43,7 +43,7 @@ Streamlit and FastAPI are presentation adapters only. Both call the same applica
 
 | Layer | Owns | Must not own |
 |---|---|---|
-| **Presentation** (Streamlit views, FastAPI routes, Jinja templates, HTMX fragments) | HTTP/session transport, CSRF wiring, request parsing, response selection, formatting DTOs for display | Insurance rules, authorization truth, provider calls, artifact paths, secrets |
+| **Presentation** (FastAPI routes, Jinja templates, HTMX fragments) | HTTP/session transport, CSRF wiring, request parsing, response selection, formatting DTOs for display | Insurance rules, authorization truth, provider calls, artifact paths, secrets |
 | **Application** (`core/application/`) | Use cases, unit-of-work boundaries, detached DTOs, capability checks at service entry, idempotency and conflict handling | Framework types, template concerns, direct ORM leakage to callers |
 | **Domain & integrations** | Normalization, extraction contracts, audit events, provider adapters | UI state, cookie/session mechanics |
 | **Persistence & providers** | SQLAlchemy models, migrations, external APIs, object storage | Presentation formatting, route-level authorization shortcuts |
@@ -52,9 +52,9 @@ Business logic belongs in application services, not in views, routes, presenters
 
 ## AppRuntime and shared services
 
-`AppRuntime` constructs process-scoped resources once (database engine, settings, provider clients) and exposes application service factories per request or job. This keeps Streamlit pages, FastAPI routes, and workers on identical behavior without duplicating wiring or growing monolithic service modules.
+`AppRuntime` constructs process-scoped resources once (database engine, settings, provider clients) and exposes application service factories per request or job. This keeps FastAPI routes and workers on identical behavior without duplicating wiring or growing monolithic service modules.
 
-Streamlit and FastAPI/HTMX are adapters over the same deepened application modules: Policy Review (`PolicyReviewService.save`), Policy collections (`parse_named_collections`), Customer identity (`IdentityService`), and Certificate issuance (`CoiCompositionService`). Presentation code loads input, calls a service through `AppRuntime`, and renders or serializes the result. Do not construct migrated backend services directly in views or routes; architecture tests enforce this boundary.
+FastAPI/HTMX adapters sit over the same application modules: Policy Review (`PolicyReviewService.save`), Policy collections (`parse_named_collections`), Customer identity (`IdentityService`), and Certificate issuance (`CoiCompositionService`). Presentation code loads input, calls a service through `AppRuntime`, and renders or serializes the result. Do not construct migrated backend services directly in routes; architecture tests enforce this boundary.
 
 Application services return detached DTOs. Presentation layers map HTTP/form syntax into commands and map results into view models—they do not decide normalization, recency, coverage structure, relationship type, or COI validity.
 

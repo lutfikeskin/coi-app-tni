@@ -85,7 +85,7 @@ def build_default_artifact_store() -> ArtifactStore:
 
 
 class AppRuntime:
-    """Backend service factory shared by Streamlit and future frontends."""
+    """Backend service factory for FastAPI, workers, and scripts."""
 
     def __init__(
         self,
@@ -130,11 +130,11 @@ class AppRuntime:
 
     @contextmanager
     def session_scope(self) -> Iterator:
-        """Open the legacy Streamlit transaction boundary.
+        """Open a commit-on-exit session for scripts and compatibility callers.
 
-        This compatibility helper commits on normal exit. New HTTP and worker
+        This helper commits on normal exit. New HTTP and worker
         callers should use ``unit_of_work()`` and commit explicitly. Services
-        opened inside this legacy scope may still commit independently until
+        opened inside this scope may still commit independently until
         their service family is migrated.
         """
         session = get_session(self.engine)

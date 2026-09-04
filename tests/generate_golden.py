@@ -46,22 +46,10 @@ if __name__ == "__main__":
     
     args = parser.parse_args()
     
-    api_key = args.key
-    if not api_key:
-        try:
-            with open(".streamlit/secrets.toml", "r") as f:
-                for line in f:
-                    if "GEMINI_API_KEY" in line:
-                        api_key = line.split('=')[1].strip().strip('"')
-                        break
-        except:
-            pass
-            
-    if not api_key:
-        api_key = os.environ.get("GEMINI_API_KEY")
+    api_key = args.key or os.environ.get("GEMINI_API_KEY")
 
     if not api_key:
-        print("Error: API Key required. Pass with --key or ensure it's in env/secrets.")
+        print("Error: API Key required. Pass with --key or set GEMINI_API_KEY.")
         sys.exit(1)
 
     generate_golden(args.pdf_path, api_key=api_key)

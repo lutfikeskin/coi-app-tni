@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -47,7 +46,6 @@ from core.database import (
     init_db,
 )
 from core.platform.runtime import AppRuntime
-from core.platform.streamlit_adapter import runtime_settings_from_streamlit
 from tests.policy_app import PolicyService
 
 
@@ -1185,26 +1183,6 @@ def test_telemetry_query_service_exposes_view_dataframes(mock_db_session):
     assert by_type.iloc[0]["request_type"] == "extraction"
     assert set(incidents["source"]) == {"app_event", "llm_usage"}
     assert summary.iloc[0]["event_name"] == "extraction_failed"
-
-
-def test_runtime_settings_from_streamlit_adapter_prefers_session_and_secrets(monkeypatch):
-    monkeypatch.setenv("ADMIN_EMAILS", "env-admin@example.com")
-    fake_st = SimpleNamespace(
-        session_state={"GEMINI_API_KEY": "session-key"},
-        secrets={
-            "GMAIL_TOKEN_ENCRYPTION_KEY": "token-key",
-            "BITRIX_WEBHOOK_URL": "https://example.bitrix24.com/rest/1/token/",
-            "AUTO_APPROVED_DOMAINS": "agency.test",
-        },
-    )
-
-    settings = runtime_settings_from_streamlit(fake_st)
-
-    assert settings.gemini_api_key == "session-key"
-    assert settings.gmail_token_encryption_key == "token-key"
-    assert settings.bitrix_webhook_url == "https://example.bitrix24.com/rest/1/token/"
-    assert settings.admin_emails == ("env-admin@example.com",)
-    assert settings.auto_approved_domains == ("agency.test",)
 
 
 def test_coi_delivery_service_records_coi_audit(mock_db_session):

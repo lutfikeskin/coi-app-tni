@@ -1,15 +1,15 @@
 # Page contracts
 
-Canonical product and HTTP-trace contracts for the TNI insurance document platform FastAPI / Jinja / HTMX presentation. Streamlit on `legacy/streamlit` is the frozen CCM baseline for parity, not the production product.
+Canonical product and HTTP-trace contracts for the TNI insurance document platform FastAPI / Jinja / HTMX presentation. Streamlit presentation is removed from `main`. Streamlit Cloud on `legacy/streamlit` is a frozen CCM deploy, not the production product.
 
-**Baseline inspected:** `coi-app-tni` `main` at `4420caf` on 2026-07-12 and preserved in migration-branch commit `4f9c055`. On 2026-07-13, technology-specific wording was revised for FastAPI/Jinja/HTMX without changing the protected Streamlit behavior. Re-baseline affected contracts when page behavior or application-service boundaries change.
+**Baseline inspected:** `coi-app-tni` `main` at `4420caf` on 2026-07-12 and preserved in migration-branch commit `4f9c055`. On 2026-07-13, technology-specific wording was revised for FastAPI/Jinja/HTMX. Re-baseline affected contracts when page behavior or application-service boundaries change.
 
 ## Contract policy
 
-[`../ARCHITECTURE.md`](../ARCHITECTURE.md) owns technical boundaries, runtime composition, and route/presentation constraints. These page contracts own observable workflow behavior, parity expectations, and cutover evidence.
+[`../ARCHITECTURE.md`](../ARCHITECTURE.md) owns technical boundaries, runtime composition, and route/presentation constraints. These page contracts own observable workflow behavior and cutover evidence.
 
 - `coi-app-tni` remains authoritative for business rules and current behavior. Source references in these contracts are snapshots, not copied implementation.
-- A parity baseline protects user outcomes, validation, permissions, audit, and data integrity. Intentional server-rendered UX improvements are labeled separately.
+- A contract protects user outcomes, validation, permissions, audit, and data integrity. Intentional server-rendered UX improvements are labeled separately.
 - Backend entries describe required full-page routes, HTMX fragments, form actions, jobs, artifacts, and machine APIs by purpose. Exact request/response schemas are designed with each implementation slice, not invented here.
 - Visual sections define hierarchy, information, states, and responsive behavior. Final visual language requires a later concept and design-system approval pass.
 - Each contract was **Baselined** against the backend and approved as the migration baseline on 2026-07-13. A shipped, verified slice becomes **Implemented**.
@@ -59,44 +59,24 @@ Server-side authorization is mandatory even when navigation hides an unavailable
 5. **Wave 4 — COI:** single/bulk composition, preview, PDF generation, coverage/ops editors, Lienholder vehicles, and Gmail prepare/confirm/reconcile (code-complete; cutover evidence remains open).
 6. **Wave 5 — administration:** users, API-key/usage controls, retention, and backup/restore.
 
-FastAPI on `main` is production. Streamlit remains a frozen CCM deploy until a workflow’s recorded operator parity and an owner retirement decision are complete. Contract status stays `Approved` until that evidence exists; code-complete is not `Implemented`.
+FastAPI is the only presentation on `main`. Contract status stays `Approved` until recorded operator evidence exists; code-complete is not `Implemented`.
 
 ## Source coverage matrix
 
-Every current Streamlit view module is assigned below. Package markers are mapped for completeness.
+Streamlit `views/` modules were removed from `main`. Current FastAPI sources:
 
-| Backend view module | Contract coverage |
+| Backend module | Contract coverage |
 |---|---|
-| `views/admin_users.py` | PC-09 |
-| `views/audit_log.py` | PC-08 |
-| `views/bitrix_premiums.py`, `views/bitrix_premiums_support.py` | PC-06 |
-| `views/create_coi.py` | PC-05, FC-04 |
-| `views/dashboard.py` | PC-02, FC-01 |
-| `views/database_page.py`, `views/database_reports_ui.py` | PC-04, FC-01, FC-02 |
-| `views/edit_dialog.py` | FC-02 |
-| `views/policy_search_ui.py` | FC-01 |
-| `views/policy_update_diff_display.py` | FC-02, FC-03 |
-| `views/process_policies.py` | PC-03, FC-03 |
-| `views/process_policies_extraction.py` | FC-03 |
-| `views/process_policies_review.py` | FC-03 |
-| `views/process_policies_review_duplicate.py` | FC-03 |
-| `views/process_policies_review_form.py` | FC-03 |
-| `views/process_policies_review_relationships.py` | FC-03 |
-| `views/process_policies_endorsement.py` | FC-03 |
-| `views/process_policy_limit_fields.py` | FC-03 |
-| `views/settings_backup.py` | PC-09, FC-06 |
-| `views/telemetry.py` | PC-07 |
-| `views/coi/__init__.py` | PC-05 package boundary |
-| `views/coi/bulk_ui.py` | FC-04 |
-| `views/coi/coi_draft_flow.py` | FC-04, FC-05 |
-| `views/coi/form_state.py` | PC-05, FC-04 |
-| `views/coi/gmail_draft_ui.py` | FC-05 |
-| `views/coi/holder_ui.py` | FC-04 |
-| `views/coi/page_context.py` | PC-05, FC-04, FC-05 |
-| `views/coi/policy_picker.py` | FC-01, PC-05 |
-| `views/coi/preview_ui.py` | FC-04 |
+| `web/app.py`, `web/routes/auth.py`, `web/routes/shell.py` | PC-00, PC-01, PC-02 |
+| `web/routes/process_policies.py`, `web/presenters/process_policies.py` | PC-03, FC-03 |
+| `web/routes/database.py`, `web/presenters/database.py`, `web/presenters/history_display.py` | PC-04, FC-01, FC-02 |
+| `web/routes/coi.py`, `web/presenters/coi.py` | PC-05, FC-04, FC-05 |
+| `web/routes/bitrix.py`, `web/presenters/bitrix.py` | PC-06 |
+| `web/routes/telemetry.py`, `web/presenters/telemetry.py` | PC-07 |
+| `web/routes/audit.py`, `web/presenters/audit.py` | PC-08 |
+| `web/routes/settings.py` | PC-09, FC-06 |
 
-`app.py` is covered by PC-00, PC-01, PC-09, FC-05, and FC-06.
+Shared application services remain in `core/application/` as listed on each page and flow contract.
 
 ## Cross-contract decisions
 
@@ -107,7 +87,7 @@ Every current Streamlit view module is assigned below. Package markers are mappe
 
 ## Open decisions before implementation
 
-These could not be derived safely from current Streamlit behavior and are intentionally deferred:
+These could not be derived safely from the original Streamlit baseline and are intentionally deferred:
 
 - Approved visual concepts, design tokens, typography, icon system, density, and exact responsive breakpoints.
 - Final FastAPI route inventory and whether complex detail/edit surfaces use pages, dialogs, or both.

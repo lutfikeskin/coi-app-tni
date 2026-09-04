@@ -28,7 +28,7 @@ def register_post_commit_callback(
 class UnitOfWork:
     """Own one SQLAlchemy session and require explicit commit for writes.
 
-    Existing Streamlit callers continue to use ``AppRuntime.session_scope``.
+    Compatibility callers continue to use ``AppRuntime.session_scope``.
     New HTTP and worker use cases should enter this context, call services with
     ``uow.session``, and call ``uow.commit()`` only after the complete use case
     succeeds. Leaving the context without committing rolls back any pending

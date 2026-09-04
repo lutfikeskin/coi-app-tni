@@ -1,16 +1,9 @@
 
-import google.generativeai as genai
 import os
-import tomllib
+
+import google.generativeai as genai
 
 def get_key():
-    try:
-        if os.path.exists(".streamlit/secrets.toml"):
-            with open(".streamlit/secrets.toml", "rb") as f:
-                secrets = tomllib.load(f)
-                return secrets.get("GEMINI_API_KEY", "")
-    except Exception as e:
-        print(f"Error reading secrets: {e}")
     return os.getenv("GEMINI_API_KEY", "")
 
 api_key = get_key()

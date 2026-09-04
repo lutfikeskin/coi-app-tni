@@ -5,7 +5,12 @@ from types import SimpleNamespace
 
 import pypdf
 
-from core.coi_draft_operations import COIDraftOperationResult
+from core.application.coi_workflow import (
+    build_gmail_compose_url,
+    has_meaningful_limit,
+    safe_coi_pdf_filename,
+)
+from core.display_format import format_limit_for_pdf
 from core.services import COIService
 from modules.coi import COIGenerator
 from modules.coi.generator import (
@@ -19,53 +24,6 @@ from modules.coi.generator import (
     _load_template_bytes,
     _split_insured_name,
 )
-from views.coi.bulk_ui import (
-    _bulk_review_display_rows,
-    _bulk_review_row,
-    _merge_bulk_operation_results,
-)
-from views.create_coi import (
-    _build_gmail_compose_url,
-    _has_meaningful_limit,
-    _money_display,
-    _safe_coi_pdf_filename,
-)
-
-
-def test_bulk_review_keeps_skipped_recipient_and_merges_detached_result():
-    rows = [
-        _bulk_review_row(
-            holder_name="Valid Holder",
-            recipient="valid@example.com",
-            pdf_status="Generated",
-            draft_status="Prepared",
-            operation_uuid="operation-1",
-        ),
-        _bulk_review_row(
-            holder_name="Missing Email",
-            recipient="",
-            pdf_status="Generated",
-            draft_status="Skipped",
-            issue="No saved recipient",
-        ),
-    ]
-    result = COIDraftOperationResult(
-        operation_uuid="operation-1",
-        batch_uuid="batch-1",
-        holder_name="Valid Holder",
-        recipients=("valid@example.com",),
-        status="succeeded",
-        attempt_count=1,
-        provider_url="https://mail.google.com/draft",
-        error_message="",
-    )
-
-    display = _bulk_review_display_rows(_merge_bulk_operation_results(rows, [result]))
-
-    assert display[0]["Gmail draft"] == "Succeeded"
-    assert display[0]["Open draft"] == "https://mail.google.com/draft"
-    assert display[1]["PDF"] == "Generated"
-    assert display[1]["Gmail draft"] == "Skipped"
 
 
 def _base_policy(**overrides):
@@ -538,7 +496,7 @@ def test_bulk_generation_logic_uses_safe_filenames():
             pdf = gen.generate_coi(_base_policy(), {**comp_data, "description": "Standard Description"})
             assert pdf
             zf.writestr(
-                _safe_coi_pdf_filename("Test Insured", comp_data.get("name", "")),
+                safe_coi_pdf_filename("Test Insured", comp_data.get("name", "")),
                 pdf,
             )
 
@@ -750,12 +708,12 @@ def test_generation_payload_resolves_naic_from_underwriter_before_carrier():
 
 
 def test_nullish_limits_and_slash_emails_are_normalized():
-    assert not _has_meaningful_limit("null")
-    assert not _has_meaningful_limit("N/A")
-    assert _has_meaningful_limit("$100K Cargo")
-    assert _money_display("1000") == "$1,000"
-    assert _money_display("1,000") == "$1,000"
-    assert _money_display("$1,000") == "$1,000"
+    assert not has_meaningful_limit("null")
+    assert not has_meaningful_limit("N/A")
+    assert has_meaningful_limit("$100K Cargo")
+    assert format_limit_for_pdf("1000") == "$1,000"
+    assert format_limit_for_pdf("1,000") == "$1,000"
+    assert format_limit_for_pdf("$1,000") == "$1,000"
 
-    url = _build_gmail_compose_url("Insured", "one@example.com / two@example.com;three@example.com")
+    url = build_gmail_compose_url("Insured", "one@example.com / two@example.com;three@example.com")
     assert "to=one%40example.com%2Ctwo%40example.com%2Cthree%40example.com" in url

@@ -27,7 +27,7 @@ Railway hosts the FastAPI product on `main` with separate services. Daily busine
 | **object storage** | Private S3-compatible bucket for quarantined uploads and authorized artifacts |
 | **malware scanner** | Deferred integration; uploads retain structural validation and currently use the allow-all scanner until a real private scan service is introduced |
 | **observability** | Platform logs plus approved OpenTelemetry endpoint and alert destination |
-| **legacy Streamlit** | Separate service/hostname during migration |
+| **legacy Streamlit** | Frozen CCM on `legacy/streamlit` / Streamlit Cloud; hotfix only |
 
 Do not rely on service-local disk for durable PDFs, COIs, ZIPs, backups, uploads, review state, or job status.
 
@@ -59,7 +59,7 @@ Never put production secret values in this document, commits, container images, 
 
 ## Local infrastructure rehearsal
 
-Use these verified entry points when exercising cutover, worker, or storage behavior locally. Full developer workflow (Playwright, Streamlit smoke, parity capture) lives in [`DEVELOPMENT.md`](DEVELOPMENT.md).
+Use these verified entry points when exercising cutover, worker, or storage behavior locally. Full developer workflow (Playwright, FastAPI smoke) lives in [`DEVELOPMENT.md`](DEVELOPMENT.md).
 
 Start the checked-in compose profile:
 
@@ -105,7 +105,7 @@ Images must:
 - use bounded writable temporary storage;
 - contain no `.env`, local database, cache, log, upload, generated document, backup, OAuth material, or protected fixture;
 - expose no secret through build arguments or image history;
-- start Uvicorn or Celery directly rather than legacy Streamlit/Gunicorn comments;
+- start Uvicorn or Celery directly;
 - use the same supported Python version as CI.
 
 Run migrations as a release/pre-deploy step, not independently from every replica. Do not use `Base.metadata.create_all()` as the production migration mechanism.
@@ -130,7 +130,7 @@ Production promotion is never automatic from the migration branch. Each workflow
 
 ## PostgreSQL cutover and recovery
 
-The first production web write cannot occur while Streamlit remains on SQLite alone. Schema invariants and promotion gates: [`DATABASE.md`](DATABASE.md).
+Production FastAPI already runs against Railway PostgreSQL. Remaining schema invariants and promotion gates: [`DATABASE.md`](DATABASE.md).
 
 **Cutover sequence:**
 
@@ -171,11 +171,11 @@ For each page or shared-flow contract:
 2. Confirm full-page and HTMX implementations use the same canonical routes.
 3. Run unit, integration, browser, accessibility, authorization, CSRF, IDOR, conflict, and rollback tests.
 4. Verify dashboards, logs, alerts, job visibility, and safe error correlation.
-5. Complete an operator parity walkthrough against frozen Streamlit and record discrepancies.
+5. Complete an operator walkthrough of the FastAPI workflow and record discrepancies.
 6. Per-workflow feature flags are not built. Do not invent a flag to mark cutover complete.
 7. After recorded evidence and an owner decision, keep Streamlit Cloud on `legacy/streamlit` hotfix-only and mark the contract `Implemented`.
 
-Read-only pages may coexist longer. Mutation paths must not remain independently active in both UIs without a documented concurrency policy.
+Read-only and mutation paths must not remain independently active in duplicate UIs without a documented concurrency policy.
 
 **Workflow rollback** (production defect on a migrated workflow):
 
@@ -188,7 +188,7 @@ UI rollback does not mean database rollback after production PostgreSQL writes b
 
 ## Schema migration rollback
 
-Alembic changes follow expand-and-contract sequencing: add nullable structures first; deploy tolerant code; backfill in restartable batches; verify counts and invariants; switch reads/writes; remove legacy structures only after Streamlit retirement.
+Alembic changes follow expand-and-contract sequencing: add nullable structures first; deploy tolerant code; backfill in restartable batches; verify counts and invariants; switch reads/writes; remove legacy structures only after they have no remaining callers.
 
 Existing migration files are immutable. If a migration fails before commit, repair the cause and rerun when idempotent; do not stamp complete without verification. Do not use schema downgrade as the default incident response when newer data depends on the expanded schema—prefer feature rollback and forward repair.
 
@@ -242,12 +242,12 @@ Policy detail: [`SECURITY.md`](SECURITY.md). Operational steps:
 
 **Suspected credential or session compromise:** disable affected feature/provider if needed; revoke affected sessions; rotate secrets through the approved secret store; reconcile provider operations; preserve sanitized logs, audit, job, and correlation evidence; verify portable exports and images did not contain the secret; document impact and remediation.
 
-**Authorization bypass or sensitive-data disclosure:** disable the affected workflow flag and route users to Streamlit; do not delete investigation evidence.
+**Authorization bypass or sensitive-data disclosure:** disable the affected workflow flag; do not delete investigation evidence.
 
 **Malicious upload:** keep quarantined and inaccessible; record a safe security event; follow approved retention/destruction policy.
 
 ## Streamlit retirement
 
-Retire Streamlit only after all page and flow contracts are `Implemented`, no legacy-only production mutation remains, operators completed migration communication, final data and audit reconciliation passes, backup and recovery runbooks were exercised by someone other than the implementer, the web service completed approved production soak, severity-one and severity-two defects are resolved, and a final owner decision authorizes retirement. Deferred scope: [`ROADMAP.md`](ROADMAP.md) **Deferred decisions** (Wave 5 administration, portable export, full retirement).
+Streamlit presentation is removed from `main`. The FastAPI / Jinja / HTMX app is the only product on this branch. The frozen CCM Streamlit Cloud app remains on `legacy/streamlit` (hotfix only).
 
-Remove Streamlit views, dependencies, compatibility transaction behavior, old feature flags, and legacy binary document storage in separate cleanup releases—not combined with the final workflow launch.
+Compatibility transaction helpers (`AppRuntime.session_scope`), old feature flags, and legacy binary document storage are still deferred cleanup and must not be combined with unrelated product work.
