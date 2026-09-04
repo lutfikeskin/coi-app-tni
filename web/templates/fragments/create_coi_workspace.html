@@ -15,8 +15,8 @@
     <div class="coi-mode-control">
       <span>Generation mode</span>
       <div class="coi-mode-toggle button-row" role="group" aria-label="Certificate mode">
-        <a class="{% if coi.mode == 'single' %}primary-button{% else %}secondary-button{% endif %}" href="{{ coi.mode_single_href }}"{% if coi.mode == 'single' %} aria-current="true"{% endif %}>Single</a>
-        <a class="{% if coi.mode == 'bulk' %}primary-button{% else %}secondary-button{% endif %}" href="{{ coi.mode_bulk_href }}"{% if coi.mode == 'bulk' %} aria-current="true"{% endif %}>Bulk</a>
+        <a class="{% if coi.mode == 'single' %}primary-button{% else %}secondary-button{% endif %}" href="{{ coi.mode_single_href }}"{% if coi.mode == 'single' %} aria-current="page"{% endif %}>Single</a>
+        <a class="{% if coi.mode == 'bulk' %}primary-button{% else %}secondary-button{% endif %}" href="{{ coi.mode_bulk_href }}"{% if coi.mode == 'bulk' %} aria-current="page"{% endif %}>Bulk</a>
       </div>
     </div>
   </div>

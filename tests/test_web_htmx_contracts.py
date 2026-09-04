@@ -75,6 +75,20 @@ def test_hx_post_triggers_opt_into_error_swap():
     assert not offenders, "hx-post without data-allow-error-swap:\n" + "\n".join(offenders[:30])
 
 
+def test_no_inline_handlers_or_styles():
+    """CSP is script-src 'self' with no hash/unsafe-inline: inline event
+    handlers never execute and hx-on needs unsafe-eval. Templates must not
+    contain onclick=/on*= attributes, hx-on:*, or style= attributes."""
+    offenders: list[str] = []
+    handler_re = re.compile(r"\son\w+\s*=|hx-on:[\w-]+")
+    for path in _iter_templates():
+        for match in handler_re.finditer(path.read_text(encoding="utf-8")):
+            offenders.append(f"{path.relative_to(REPO)}: ...{match.group(0)[:60]}...")
+        for tag in re.findall(r"<[^>]*\\sstyle=\"[^\"]+\"[^>]*>", path.read_text(encoding="utf-8")):
+            offenders.append(f"{path.relative_to(REPO)}: {tag[:100]}")
+    assert not offenders, "inline handlers/styles (dead under CSP):\n" + "\n".join(offenders[:30])
+
+
 def test_mutating_hx_requests_declare_swap():
     """hx-get/hx-post elements should declare hx-swap (explicit contract)."""
     offenders: list[str] = []

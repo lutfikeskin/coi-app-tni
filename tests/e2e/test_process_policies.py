@@ -517,3 +517,28 @@ def test_popover_fallback_without_native_api(admin_page, base_url):
     assert popover.evaluate("element => getComputedStyle(element).display") == "none"
     expect(trigger).to_be_focused()
     assert_no_console_errors(errors)
+
+
+def test_related_policy_button_stages_hidden_value(admin_page, base_url):
+    """Wave 4: data-set-related-policy stages the hidden input (CSP-safe)."""
+    errors = attach_console_collector(admin_page)
+    admin_page.goto(f"{base_url}/dashboard")
+    admin_page.evaluate("""() => {
+      const form = document.createElement('form');
+      form.id = 'stage-form';
+      form.addEventListener('submit', (event) => event.preventDefault());
+      const hidden = document.createElement('input');
+      hidden.type = 'hidden';
+      hidden.name = 'related_policy_id';
+      hidden.value = '';
+      hidden.setAttribute('form', 'stage-form');
+      const button = document.createElement('button');
+      button.type = 'submit';
+      button.setAttribute('form', 'stage-form');
+      button.setAttribute('data-set-related-policy', '4242');
+      button.textContent = 'Stage';
+      document.body.append(form, hidden, button);
+    }""")
+    admin_page.locator("button[data-set-related-policy]").click()
+    expect(admin_page.locator('input[name="related_policy_id"]')).to_have_value("4242")
+    assert_no_console_errors(errors)

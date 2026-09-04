@@ -1,5 +1,8 @@
 """Shared COI download audit and Gmail draft orchestration."""
 
+# Streamlit UI (pre-HTMX-migration) — new UI work goes in web/presenters +
+# web/templates; do not extend this module.
+
 from __future__ import annotations
 
 import time
@@ -18,6 +21,7 @@ def record_coi_interests(
     delivery_channel: str = "single_pdf",
 ) -> None:
     """Persist generated holders only after an explicit delivery action."""
+
     if not interests:
         return
     with ctx.runtime.session_scope() as interest_session:

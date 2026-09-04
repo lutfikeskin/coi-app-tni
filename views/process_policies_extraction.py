@@ -1,5 +1,8 @@
 """Upload and batch extraction UI for Process Policies."""
 
+# Streamlit UI (pre-HTMX-migration) — new UI work goes in web/presenters +
+# web/templates; do not extend this module.
+
 from __future__ import annotations
 
 import time
@@ -134,6 +137,7 @@ def _classify_error(message: str | None) -> str:
 
 def render_upload_and_extract(app_runtime, api_key: str, *, expanded: bool) -> None:
     """Render Step 1 upload widgets and run single or parallel extraction."""
+
     with st.expander("Step 1: Upload & Extract", expanded=expanded):
         if not api_key:
             st.warning("⚠️ Access Restricted: Please add your Gemini API Key in Settings to proceed.")

@@ -1,5 +1,8 @@
 """Bulk COI generation UI for the Create COI page."""
 
+# Streamlit UI (pre-HTMX-migration) — new UI work goes in web/presenters +
+# web/templates; do not extend this module.
+
 from __future__ import annotations
 
 import io
@@ -30,6 +33,7 @@ from views.coi.preview_ui import _generate_coi_preview_pdf, _render_single_previ
 
 def _safe_bulk_zip_filename(insured_name: str) -> str:
     """Build a Windows-safe bulk ZIP filename."""
+
     return workflow_safe_bulk_zip_filename(insured_name)
 
 

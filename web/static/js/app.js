@@ -306,6 +306,22 @@
     if (focusTarget instanceof HTMLElement) focusTarget.focus();
   });
 
+  // Wave 4: declarative enable/disable. A checkbox with data-enable-target
+  // toggles disabled on the named control (replaces CSP-blocked hx-on
+  // handlers, which need unsafe-eval and never execute). Dimming is pure CSS
+  // via :has() in create-coi.css; function works without it.
+  document.body.addEventListener('change', (event) => {
+    const toggle = event.target?.closest?.('[data-enable-target]');
+    if (!(toggle instanceof HTMLInputElement)) return;
+    const target = document.getElementById(toggle.getAttribute('data-enable-target') || '');
+    if (
+      !(target instanceof HTMLInputElement)
+      && !(target instanceof HTMLSelectElement)
+      && !(target instanceof HTMLTextAreaElement)
+    ) return;
+    target.disabled = !toggle.checked;
+  });
+
   document.body.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape' || popoverApiPresent()) return;
     const open = document.querySelector('.popover-fallback-open');

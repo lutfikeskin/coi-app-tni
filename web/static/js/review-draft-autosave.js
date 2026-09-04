@@ -300,6 +300,24 @@
   document.body.addEventListener('pointerdown', preserveRestoreFocus);
   document.body.addEventListener('mousedown', preserveRestoreFocus);
 
+  // Wave 4: stage the related-policy id before the native form(formaction)
+  // submit. Replaces a CSP-blocked inline onclick (script-src 'self' forbids
+  // inline handlers), which silently submitted an empty related_policy_id.
+  // No preventDefault: the native submit must proceed with the staged value.
+  document.body.addEventListener('click', (event) => {
+    const button = event.target?.closest?.('[data-set-related-policy]');
+    if (!button) return;
+    const formId = button.getAttribute('form') || '';
+    const form = formId ? document.getElementById(formId) : button.closest('form');
+    const hidden = form?.querySelector?.('input[name="related_policy_id"]')
+      || (formId
+        ? document.querySelector(`input[name="related_policy_id"][form="${CSS.escape(formId)}"]`)
+        : null);
+    if (hidden instanceof HTMLInputElement) {
+      hidden.value = button.getAttribute('data-set-related-policy') || '';
+    }
+  });
+
   document.body.addEventListener('click', (event) => {
     const field = event.target?.closest?.('[data-review-field]');
     if (!field || event.target.closest('button, a, input, select, textarea, label')) return;

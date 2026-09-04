@@ -1,3 +1,6 @@
+# Streamlit UI (pre-HTMX-migration) — new UI work goes in web/presenters +
+# web/templates; do not extend this module.
+
 """Create COI page context — bundles runtime services for one page render."""
 
 from __future__ import annotations

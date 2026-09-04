@@ -193,7 +193,8 @@ def test_create_coi_shell_replaces_placeholder(monkeypatch, tmp_path):
         assert "Step 1 of 3" in page.text
         assert "Choose a policy" in page.text
         assert "Generation mode" in page.text
-        assert 'aria-current="true">Single' in page.text
+        # Wave 4: mode toggle uses aria-current="page" (separate URLs).
+        assert 'aria-current="page">Single' in page.text
         assert 'id="create-coi-query"' in page.text
         assert 'aria-label="Search by policy number, insured name, VIN, or Additional Interest"' in page.text
         assert 'data-combobox' in page.text

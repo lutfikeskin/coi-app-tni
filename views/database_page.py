@@ -1,3 +1,6 @@
+# Streamlit UI (pre-HTMX-migration) — new UI work goes in web/presenters +
+# web/templates; do not extend this module.
+
 import streamlit as st
 import pandas as pd
 from datetime import date

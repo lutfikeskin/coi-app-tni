@@ -1,5 +1,8 @@
 """Human-readable formatters for policy update diff previews."""
 
+# Streamlit UI (pre-HTMX-migration) — new UI work goes in web/presenters +
+# web/templates; do not extend this module.
+
 from __future__ import annotations
 
 from collections import Counter, defaultdict
@@ -367,6 +370,7 @@ def _lines_for_signatures(
     payload: dict[str, Any] | None,
 ) -> list[str]:
     """Render only changed rows, preserving payload casing whenever available."""
+
     remaining = Counter(signatures)
     lines: list[str] = []
     records = _payload_records(field, payload)

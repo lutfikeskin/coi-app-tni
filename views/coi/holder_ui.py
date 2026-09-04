@@ -1,5 +1,8 @@
 """Certificate holder UI for the Create COI page."""
 
+# Streamlit UI (pre-HTMX-migration) — new UI work goes in web/presenters +
+# web/templates; do not extend this module.
+
 from __future__ import annotations
 
 import re
@@ -99,6 +102,7 @@ def _render_add_holder_popover(
 
 def _format_vehicle_option(v) -> str:
     """Render a vehicle for the Lienholder multiselect: 'Year Make Model - VIN'."""
+
     parts = [str(v.year or "").strip(), (v.make or "").strip(), (v.model or "").strip()]
     head = " ".join(p for p in parts if p) or "Vehicle"
     return f"{head} - {v.vin or 'no VIN'}"

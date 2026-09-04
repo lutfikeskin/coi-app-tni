@@ -1,3 +1,6 @@
+# Streamlit UI (pre-HTMX-migration) — new UI work goes in web/presenters +
+# web/templates; do not extend this module.
+
 """Endorsement review UI for Process Policies."""
 
 from __future__ import annotations

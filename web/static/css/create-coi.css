@@ -1,5 +1,13 @@
 /* Create COI page styles. */
 
+/* Dim labels whose control is disabled (replaces the old inline opacity hack
+   and the CSP-blocked hx-on toggle; see data-enable-target in app.js). */
+.coi-field-grid label:has(> input:disabled),
+.coi-field-grid label:has(> select:disabled),
+.coi-field-grid label:has(> textarea:disabled) {
+  opacity: .45;
+}
+
 /* Selected-value chip: real text for the chosen policy (never placeholder). */
 .coi-selected-value {
   margin: 8px 0 0;

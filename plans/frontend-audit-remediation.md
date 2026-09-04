@@ -193,3 +193,37 @@ Wave 2 (branch `wave2-js-hygiene`):
 - 3.8 Verified: E2E 53 passed (44 baseline + 9 new); closure suite 1522
   passed with only the 4 pre-existing Wave-0 failures. Two stale asserts on
   intended contracts updated (holder placeholder, dropzone label).
+
+## Appendix D — Wave 4 record (2026-09-04, branch wave4-polish)
+
+- 4.1 Topbar: hidden entirely on mobile (was an empty 56px bar); desktop
+  unchanged. Verified via 390px screenshots (no dead bar, no breakage).
+- 4.2 Stepper driven by live state (`saved`/`manual_saved` query, `uploaded`
+  query, queue waiting/active/decision rows) with `aria-current="step"`;
+  mode toggle `aria-current="true"`→`"page"` (timeline `"true"` kept: valid
+  for a current item in a set). 30 `views/*.py` files marked as Streamlit
+  pre-migration UI (new work goes in `web/`). Two plain process notices via
+  `ui.notice` (rich linked ones stay hand-rolled: macro takes plain text).
+  Last inline `style=` removed; CSP-dead `hx-on:` toggle replaced with
+  `data-enable-target` + disabled state (`:has()` dimming, server already
+  ignores the date unless Removal is on). Last inline `onclick` (relationship
+  buttons, silently submitting empty ids under CSP) replaced with
+  `data-set-related-policy` + delegated staging. Contract test bans inline
+  handlers/styles. E2E: no-loss toggle, synthetic staging test.
+- Verification: E2E 55 passed (53 + no-loss + staging); closure 1525 passed
+  with only the 4 pre-existing Wave-0 failures. One stale backend assert on
+  the intended aria-current change updated along the way.
+
+## Deferred / follow-up (not in agreed scope)
+
+- Full page-block move out of `shell.css` (needs rule-by-rule reconciliation;
+  pages.css already owns those systems).
+- Remaining 38 `color-mix` fallbacks beyond focus outlines.
+- Autosave: disposition badges/match summaries/tables don't refresh on
+  409/422 (form + notice do); stale-409 goes quiet until fresh input (same
+  as pre-migration semantics, now with exact-count E2E locking it in).
+- `#policy-results` section-level `aria-live` (same SR-spam pattern as the
+  queue had); run-list/run-detail live regions.
+- COI validation-error strings lack field refs — summary-to-field links need
+  presenter work.
+- `views/*.py` Streamlit code itself untouched (headers only).

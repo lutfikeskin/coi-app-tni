@@ -1,5 +1,8 @@
 """Create COI Gmail/draft UI helpers and service bundle."""
 
+# Streamlit UI (pre-HTMX-migration) — new UI work goes in web/presenters +
+# web/templates; do not extend this module.
+
 from __future__ import annotations
 
 import os
@@ -180,6 +183,7 @@ def disconnect_gmail_account(
 
 def render_gmail_connect_prompt(backend: CreateCOIServices) -> None:
     """Show connect/reconnect UI on Create COI when Gmail is not ready."""
+
     current_user = st.session_state.get("current_app_user") or {}
     if not current_user.get("id") or backend.oauth_config is None:
         return

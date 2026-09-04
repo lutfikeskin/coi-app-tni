@@ -1,5 +1,8 @@
 """COI preview, PDF generation, and delivery UI for the Create COI page."""
 
+# Streamlit UI (pre-HTMX-migration) — new UI work goes in web/presenters +
+# web/templates; do not extend this module.
+
 from __future__ import annotations
 
 import hashlib
@@ -41,6 +44,7 @@ def _single_coi_draft_matches(
     current_hash: str,
 ) -> bool:
     """Match a persisted single-COI draft operation to the current preview."""
+
     return (
         op.batch_uuid is None
         and op.operation_uuid != ignored_uuid

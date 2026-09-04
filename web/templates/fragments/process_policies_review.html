@@ -158,7 +158,7 @@
           <ul class="lookup-results">
           {% for item in review.related_policies %}
             <li><div><strong>{{ item.relationship_label }}</strong><span>{{ item.policy_number }} · {{ item.insured_name }} · {{ item.carrier_name }}</span></div>
-              <button type="submit" class="secondary-button" form="process-policies-review-form" name="relationship_type" value="{{ item.relationship_type }}" formaction="{{ review.save_action }}" onclick="this.form.related_policy_id.value='{{ item.policy_id }}';">Save as {{ item.relationship_label }}</button></li>
+              <button type="submit" class="secondary-button" form="process-policies-review-form" name="relationship_type" value="{{ item.relationship_type }}" formaction="{{ review.save_action }}" data-set-related-policy="{{ item.policy_id }}">Save as {{ item.relationship_label }}</button></li>
           {% endfor %}
           </ul>
           <input form="process-policies-review-form" type="hidden" name="related_policy_id" value="">

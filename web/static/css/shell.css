@@ -791,11 +791,9 @@ summary:focus-visible {
     display: block;
   }
 
+  /* Wave 4: the topbar carries only usage meta (hidden on mobile), so the
+     bar itself is dead space on small screens — remove it entirely. */
   .topbar {
-    padding: 0 16px;
-  }
-
-  .topbar-meta {
     display: none;
   }
 

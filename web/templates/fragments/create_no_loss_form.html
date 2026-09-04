@@ -50,12 +50,12 @@
       </label>
       <label for="no-loss-removal" class="coi-coverage-check">
         <input id="no-loss-removal" type="checkbox" name="removal" value="on"
-          hx-on:change="document.getElementById('no-loss-cancellation-date').closest('label').style.opacity = this.checked ? '1' : '.45'">
+          data-enable-target="no-loss-cancellation-date">
         Removal of Coverage/Vehicle
       </label>
-      <label for="no-loss-cancellation-date" class="coi-field-span" style="opacity:.45">Cancellation date
+      <label for="no-loss-cancellation-date" class="coi-field-span">Cancellation date
         <input id="no-loss-cancellation-date" type="date" name="cancellation_date"
-          value="{{ no_loss.default_cancellation_date }}">
+          value="{{ no_loss.default_cancellation_date }}" disabled>
       </label>
     </div>
   </section>

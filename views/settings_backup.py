@@ -1,5 +1,8 @@
 """Backup and import controls for Settings dialog."""
 
+# Streamlit UI (pre-HTMX-migration) — new UI work goes in web/presenters +
+# web/templates; do not extend this module.
+
 from __future__ import annotations
 
 import os
@@ -28,6 +31,7 @@ def _record_backup_export(
     metadata: dict[str, Any] | None = None,
 ) -> None:
     """Streamlit on_click callback: fresh session for export audit rows."""
+
     with app_runtime.session_scope() as session:
         app_runtime.backup(
             session,
