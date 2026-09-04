@@ -276,3 +276,130 @@ def test_upload_submits_without_auth_or_csrf_failure(admin_page, base_url, tmp_p
         or "succeeded" in body
         or "upload" in body
     )
+
+
+def test_review_autosave_preserves_focus_and_pdf_viewer(admin_page, base_url, e2e_seed):
+    """Wave 3: form-only autosave swap keeps focus/caret and the PDF iframe."""
+    errors = attach_console_collector(admin_page)
+    admin_page.goto(
+        f"{base_url}/policies/process/jobs/{e2e_seed.review_job_uuid}/review"
+    )
+    field = admin_page.locator('input[name="insured_name"]')
+    iframe = admin_page.locator("#review-pdf-viewer iframe")
+    expect(iframe).to_be_attached()
+    iframe_id = iframe.evaluate("element => element.src")
+
+    field.click()
+    field.press_sequentially(" Focus", delay=30)
+    with admin_page.expect_response(re.compile(r"/review/draft$"), timeout=10_000):
+        pass
+    admin_page.wait_for_timeout(2_500)  # debounce + swap + settle
+    expect(admin_page.get_by_text("Draft saved.")).to_be_visible(timeout=10_000)
+
+    expect(admin_page.locator('input[name="insured_name"]')).to_be_focused()
+    assert "Focus" in (admin_page.locator('input[name="insured_name"]').input_value() or "")
+    # PDF viewer untouched by the form-only swap: same frame, same src.
+    expect(admin_page.locator("#review-pdf-viewer iframe")).to_be_attached()
+    assert admin_page.locator("#review-pdf-viewer iframe").evaluate("element => element.src") == iframe_id
+    assert_no_console_errors(errors)
+    assert_no_csrf_json_error(admin_page)
+
+
+def _forged_conflict_body(admin_page):
+    """Forge a stale-version draft response: absurd version + marker notice."""
+    forged = re.sub(
+        r'name="expected_draft_version" value="\d+"',
+        'name="expected_draft_version" value="99"',
+        admin_page.content(),
+        count=1,
+    )
+    forged = re.sub(
+        r'(<p id="process-policies-draft-notice"[^>]*?) hidden(?:="")?(>)',
+        r'\1\2',
+        forged,
+        count=1,
+    )
+    forged = re.sub(
+        r'(<p id="process-policies-draft-notice"[^>]*>).*?(</p>)',
+        r'\1STALENESS-MARKER-409\2',
+        forged,
+        count=1,
+        flags=re.DOTALL,
+    )
+    assert "STALENESS-MARKER-409" in forged
+    return forged
+
+
+def _conflict_console_filter(errors):
+    # Browsers log failed XHRs to the console; 409 noise is expected here.
+    unexpected = [e for e in errors if "409" not in e and "Conflict" not in e]
+    assert not unexpected, f"Unexpected browser console errors: {unexpected}"
+
+
+def test_review_autosave_conflict_syncs_notice(admin_page, base_url, e2e_seed):
+    """Wave 3: persistent 409s keep the conflict notice mirrored via the
+    form-only swap (no full-section swap, workspace intact)."""
+    errors = attach_console_collector(admin_page)
+    admin_page.goto(
+        f"{base_url}/policies/process/jobs/{e2e_seed.review_job_uuid}/review"
+    )
+    forged = _forged_conflict_body(admin_page)
+    attempts = 0
+
+    def intercept_conflict(route):
+        nonlocal attempts
+        attempts += 1
+        route.fulfill(status=409, content_type="text/html", body=forged)
+
+    admin_page.route(re.compile(r".*/review/draft$"), intercept_conflict)
+    admin_page.locator('input[name="insured_name"]').fill("Conflict proof")
+    # Every response refreshes the marker, so it is stably visible.
+    expect(admin_page.get_by_text("STALENESS-MARKER-409")).to_be_visible(timeout=10_000)
+    expect(admin_page.locator("#process-policies-review")).to_be_visible()
+    expect(admin_page.locator("#process-policies-review-form")).to_be_visible()
+    expect(admin_page.locator("#review-pdf-viewer")).to_be_visible()
+    # Autosave keeps trying while the form is genuinely dirty.
+    assert attempts >= 2, "autosave gave up while dirty"
+    _conflict_console_filter(errors)
+    assert_no_csrf_json_error(admin_page)
+
+
+def test_review_autosave_conflict_recovers_on_next_keystroke(admin_page, base_url, e2e_seed):
+    """Wave 3: one forged 409, then the real server rejects v99 (stale) with
+    its own conflict notice and goes quiet; the next keystroke saves cleanly.
+    Bounded posts throughout, workspace intact."""
+    errors = attach_console_collector(admin_page)
+    admin_page.goto(
+        f"{base_url}/policies/process/jobs/{e2e_seed.review_job_uuid}/review"
+    )
+    forged = _forged_conflict_body(admin_page)
+    attempts = 0
+
+    def intercept_conflict(route):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            route.fulfill(status=409, content_type="text/html", body=forged)
+        else:
+            route.continue_()
+
+    admin_page.route(re.compile(r".*/review/draft$"), intercept_conflict)
+    admin_page.locator('input[name="insured_name"]').fill("Conflict proof")
+    # send#1 forged-409; send#2 hits the real server, which rejects v99 as
+    # stale and renders its own conflict notice via the narrow swap.
+    expect(admin_page.get_by_text("changed after you opened it")).to_be_visible(timeout=15_000)
+    expect(admin_page.locator("#process-policies-review")).to_be_visible()
+    expect(admin_page.locator("#process-policies-review-form")).to_be_visible()
+    expect(admin_page.locator("#review-pdf-viewer")).to_be_visible()
+    admin_page.wait_for_timeout(2_000)
+    assert attempts == 2, f"expected exactly 2 draft posts, saw {attempts}"
+    # Fresh input after the conflict saves against the adopted version.
+    admin_page.locator('input[name="insured_name"]').fill("Conflict proof!")
+    expect(admin_page.get_by_text("Draft saved.")).to_be_visible(timeout=15_000)
+    admin_page.wait_for_timeout(2_000)
+    assert attempts == 3, f"expected exactly 3 draft posts, saw {attempts}"
+    _conflict_console_filter(errors)
+    assert_no_csrf_json_error(admin_page)
+    # Leave the shared seeded job as found for later tests.
+    with admin_page.expect_response(re.compile(r"/review/draft$"), timeout=10_000):
+        admin_page.locator('input[name="insured_name"]').fill("Ada Lovelace")

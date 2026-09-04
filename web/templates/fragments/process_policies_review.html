@@ -8,9 +8,9 @@
   </div>
 
   {% if review.notice %}<p class="form-notice notice-success" role="status">{{ review.notice }}</p>{% endif %}
-  {% if review.draft_notice %}
-  <p class="form-notice {% if review.draft_notice_tone == 'error' %}notice-warning{% elif review.draft_notice_tone == 'success' %}notice-success{% endif %}" role="status">{{ review.draft_notice }}</p>
-  {% endif %}
+  {# Always rendered (hidden when empty) so draft autosave can sync it without
+     swapping the whole section. Never remove this id. #}
+  <p id="process-policies-draft-notice" class="form-notice {% if review.draft_notice_tone == 'error' %}notice-warning{% elif review.draft_notice_tone == 'success' %}notice-success{% endif %}" role="status"{% if not review.draft_notice %} hidden{% endif %}>{{ review.draft_notice }}</p>
   {% if review.disposition_message %}<p class="form-notice" role="status">{{ review.disposition_message }}</p>{% endif %}
   {% if review.policy_href %}<p class="review-saved-link"><a class="primary-button" href="{{ review.policy_href }}">Open saved policy</a></p>{% endif %}
 
@@ -178,7 +178,7 @@
       {% endif %}
 
       {% if review.can_save %}
-      <form method="post" action="{{ review.save_action }}" data-error-message="The policy could not be saved. Your review edits remain on this page." class="review-save-form" id="process-policies-review-form"
+      <form method="post" action="{{ review.save_action }}" data-error-message="The policy could not be saved. Your review edits remain on this page." data-allow-error-swap class="review-save-form" id="process-policies-review-form"
         data-dirty-leave data-dirty-leave-message="You have unsaved review edits. Leave without saving?"
         data-review-draft-autosave data-review-draft-action="{{ review.draft_action }}">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
