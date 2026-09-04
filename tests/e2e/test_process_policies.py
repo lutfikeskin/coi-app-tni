@@ -418,3 +418,62 @@ def test_upload_dropzone_exposes_single_tab_stop(admin_page, base_url):
     expect(file_input).to_be_focused()
     assert_no_console_errors(errors)
     assert_no_csrf_json_error(admin_page)
+
+
+def test_upload_refreshes_queue_without_full_reload(admin_page, base_url, tmp_path):
+    """Wave 3: successful upload refreshes the queue in place (no navigation)."""
+    from support.seed import blank_pdf
+
+    errors = attach_console_collector(admin_page)
+    pdf_path = tmp_path / "upload-noreload.pdf"
+    pdf_path.write_bytes(blank_pdf())
+    admin_page.goto(f"{base_url}/policies/process")
+    # NOTE: history.replaceState also fires framenavigated, so only full
+    # document loads count as reloads here.
+    loads = []
+    admin_page.on("load", lambda page: loads.append(page.url))
+    admin_page.locator("[data-upload-input]").set_input_files(str(pdf_path))
+    admin_page.locator("form[data-upload-form]").get_by_role(
+        "button", name="Start Extraction"
+    ).click()
+    expect(admin_page.locator(".global-status")).to_have_text(
+        re.compile(r"Upload complete\."), timeout=60_000
+    )
+    expect(admin_page).to_have_url(re.compile(r"uploaded=1"))
+    queue = admin_page.locator("#process-policies-queue")
+    expect(queue).to_be_visible()
+    # The uploaded file shows up in the live queue without a reload.
+    expect(queue).to_contain_text("upload-noreload.pdf", timeout=15_000)
+    assert not loads, f"upload caused full document loads: {loads}"
+    assert_no_console_errors(errors)
+    assert_no_csrf_json_error(admin_page)
+
+
+def test_upload_cancel_aborts_inflight_post(admin_page, base_url, tmp_path):
+    """Wave 3: Cancel aborts a stalled upload and restores the form."""
+    from support.seed import blank_pdf
+
+    errors = attach_console_collector(admin_page)
+    pdf_path = tmp_path / "upload-cancel.pdf"
+    pdf_path.write_bytes(blank_pdf())
+
+    def stall_upload(route):
+        # Never respond: the request hangs until the test cancels it.
+        return None
+
+    admin_page.route("**/policies/process/uploads", stall_upload)
+    admin_page.goto(f"{base_url}/policies/process")
+    admin_page.locator("[data-upload-input]").set_input_files(str(pdf_path))
+    admin_page.locator("form[data-upload-form]").get_by_role(
+        "button", name="Start Extraction"
+    ).click()
+    cancel = admin_page.locator("[data-upload-cancel]")
+    expect(cancel).to_be_visible(timeout=10_000)
+    cancel.click()
+    expect(admin_page.locator("#upload-progress")).to_be_hidden(timeout=10_000)
+    expect(admin_page.locator(".global-status")).to_have_text("Upload cancelled.")
+    start = admin_page.locator("form[data-upload-form]").get_by_role(
+        "button", name="Start Extraction"
+    )
+    expect(start).to_be_enabled()
+    assert_no_console_errors(errors)

@@ -3,6 +3,9 @@
 // form-serialize -> upload -> combobox -> dirty-leave -> pdf-viewer -> app.
 (() => {
   const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content;
+  // The currently in-flight multipart upload, if any (cancellable). Declared
+  // up here so the submit handler below never hits the temporal dead zone.
+  let activeUploadXhr = null;
 
   const formatUploadBytes = (bytes) => {
     const n = Number(bytes) || 0;
@@ -75,13 +78,14 @@
     const startProcessingCreep = (fileLabel) => {
       stopCreep();
       const floor = Math.max(displayPct, targetPct, 72);
-      setProgress(floor, 'Processing on server…', fileLabel, 'process');
+      // Honest copy: the bar cannot know server progress; it waits.
+      setProgress(floor, 'Upload complete. Waiting for server…', fileLabel, 'process');
       creepTimer = window.setInterval(() => {
         if (targetPct >= 94) {
           stopCreep();
           return;
         }
-        setProgress(Math.min(94, targetPct + 0.7), 'Queueing extraction…', fileLabel, 'process');
+        setProgress(Math.min(94, targetPct + 0.7), 'Waiting for server…', fileLabel, 'process');
       }, 220);
     };
 
@@ -131,8 +135,8 @@
         stopCreep();
         setProgress(
           Math.max(displayPct, targetPct, 94),
-          'Extraction started…',
-          `${fileLabel} · Opening live status`,
+          'Upload complete.',
+          `${fileLabel} · Refreshing the extraction queue…`,
           'process',
         );
       },
@@ -189,11 +193,31 @@
       };
     }
     xhr.onload = () => {
+      activeUploadXhr = null;
       if (xhr.status >= 200 && xhr.status < 400) {
         if (progress) progress.queued(fileLabel);
         const loc = xhr.responseURL || action;
         window.setTimeout(() => {
           progress?.hide();
+          if (typeof htmx !== 'undefined' && document.getElementById('process-policies-queue-inflight')) {
+            // Stay on the page: refresh the live queue in place instead of a
+            // full reload. The ?uploaded= query is kept in the URL so a
+            // refresh still shows the server notice. NOTE: never fetch the
+            // page URL with HX-Request here — that route returns the run-list
+            // fragment, not the queue. The queue-status endpoint owns this.
+            try { window.history.replaceState({}, '', loc); } catch (_) { /* ignore */ }
+            const announcement = document.querySelector('.global-status');
+            if (announcement) {
+              announcement.textContent =
+                `Upload complete. ${fileLabel} queued — follow progress in the extraction queue.`;
+            }
+            htmx.ajax('GET', '/policies/process/queue/status', {
+              target: '#process-policies-queue-inflight',
+              swap: 'outerHTML',
+              select: '#process-policies-queue-inflight',
+            });
+            return;
+          }
           window.location.assign(loc);
         }, isExtraction ? 450 : 0);
         return;
@@ -206,6 +230,7 @@
       }
     };
     xhr.onerror = () => {
+      activeUploadXhr = null;
       progress?.hide();
       const announcement = document.querySelector('.global-status');
       if (announcement) {
@@ -213,7 +238,23 @@
           'The upload could not be submitted. Check your connection and try again.';
       }
     };
+    xhr.onabort = () => {
+      activeUploadXhr = null;
+      progress?.hide();
+      const announcement = document.querySelector('.global-status');
+      if (announcement) announcement.textContent = 'Upload cancelled.';
+    };
+    activeUploadXhr = xhr;
     xhr.send(formData);
+  });
+
+  // Wave 3: cancel the in-flight multipart upload, if any.
+  document.body.addEventListener('click', (event) => {
+    if (!event.target?.closest?.('[data-upload-cancel]')) return;
+    if (activeUploadXhr) {
+      activeUploadXhr.abort();
+      activeUploadXhr = null;
+    }
   });
 
   const describeUploadSelection = (form) => {
