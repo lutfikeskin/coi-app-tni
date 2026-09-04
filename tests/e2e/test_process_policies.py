@@ -449,7 +449,7 @@ def test_upload_refreshes_queue_without_full_reload(admin_page, base_url, tmp_pa
         "button", name="Start Extraction"
     ).click()
     expect(admin_page.locator(".global-status")).to_have_text(
-        re.compile(r"Upload complete\."), timeout=60_000
+        re.compile(r"Upload complete\. 1 file queued"), timeout=60_000
     )
     expect(admin_page).to_have_url(re.compile(r"uploaded=1"))
     queue = admin_page.locator("#process-policies-queue")

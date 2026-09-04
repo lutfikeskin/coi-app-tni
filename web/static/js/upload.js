@@ -23,6 +23,36 @@
     return `${(n / 1024 / 1024).toFixed(1)} MB`;
   };
 
+  // In-place queue refresh never paints the Jinja ?uploaded= notice. Read
+  // accepted vs rejected counts from the 303 Location instead of claiming
+  // the client file picker selection was queued.
+  const uploadCompleteAnnouncement = (locationUrl, fallbackFileLabel) => {
+    try {
+      const params = new URL(locationUrl, window.location.origin).searchParams;
+      const rawUploaded = params.get('uploaded');
+      if (rawUploaded !== null && rawUploaded !== '') {
+        const uploaded = Number(rawUploaded);
+        const errors = Number(params.get('upload_errors') || 0);
+        if (Number.isFinite(uploaded)) {
+          if (uploaded <= 0) {
+            if (errors > 0) {
+              return `Upload finished. ${errors} file${errors === 1 ? ' was' : 's were'} rejected. Nothing was queued.`;
+            }
+            return 'Upload finished. No files were queued.';
+          }
+          const queued = `${uploaded} file${uploaded === 1 ? '' : 's'} queued`;
+          if (errors > 0) {
+            return `Upload complete. ${queued}, ${errors} rejected. Follow progress in the extraction queue.`;
+          }
+          return `Upload complete. ${queued} — follow progress in the extraction queue.`;
+        }
+      }
+    } catch (_) { /* fall through */ }
+    return fallbackFileLabel
+      ? `Upload complete. ${fallbackFileLabel} queued — follow progress in the extraction queue.`
+      : 'Upload complete. Follow progress in the extraction queue.';
+  };
+
   const createUploadProgress = (form) => {
     const progress = form?.querySelector?.('#upload-progress') || document.getElementById('upload-progress');
     const button = form?.querySelector?.('button[type="submit"]');
@@ -220,8 +250,7 @@
             try { window.history.replaceState({}, '', loc); } catch (_) { /* ignore */ }
             const announcement = document.querySelector('.global-status');
             if (announcement) {
-              announcement.textContent =
-                `Upload complete. ${fileLabel} queued — follow progress in the extraction queue.`;
+              announcement.textContent = uploadCompleteAnnouncement(loc, fileLabel);
             }
             if (window.TNIAnnounce) window.TNIAnnounce.clearError();
             else {

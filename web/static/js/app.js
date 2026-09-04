@@ -329,20 +329,21 @@
     if (focusTarget instanceof HTMLElement) focusTarget.focus();
   });
 
-  // Wave 4: declarative enable/disable. A checkbox with data-enable-target
-  // toggles disabled on the named control (replaces CSP-blocked hx-on
-  // handlers, which need unsafe-eval and never execute). Dimming is pure CSS
-  // via :has() in create-coi.css; function works without it.
+  // Wave 4: a checkbox with data-enable-target locks the named control.
+  // Use readonly, never disabled — HTMX/form serialization omits disabled
+  // fields, and the server already ignores the date unless Removal is on.
+  // Dimming is pure CSS via :has() in create-coi.css.
   document.body.addEventListener('change', (event) => {
     const toggle = event.target?.closest?.('[data-enable-target]');
     if (!(toggle instanceof HTMLInputElement)) return;
     const target = document.getElementById(toggle.getAttribute('data-enable-target') || '');
     if (
       !(target instanceof HTMLInputElement)
-      && !(target instanceof HTMLSelectElement)
       && !(target instanceof HTMLTextAreaElement)
     ) return;
-    target.disabled = !toggle.checked;
+    const lock = !toggle.checked;
+    target.readOnly = lock;
+    target.setAttribute('aria-disabled', lock ? 'true' : 'false');
   });
 
   document.body.addEventListener('keydown', (event) => {
