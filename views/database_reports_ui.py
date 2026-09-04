@@ -1,3 +1,6 @@
+# Streamlit UI (pre-HTMX-migration) — new UI work goes in web/presenters +
+# web/templates; do not extend this module.
+
 """Reports menu UI for the Database page."""
 
 from __future__ import annotations

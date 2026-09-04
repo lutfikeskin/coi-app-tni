@@ -9,27 +9,26 @@
   <title>{{ page_title }} · TNI COI Platform</title>
   <meta name="csrf-token" content="{{ csrf_token }}">
   <meta name="htmx-config" content='{"includeIndicatorStyles": false}'>
+  <script src="{{ url_for('static', path='/js/nav-prepaint.js') }}?v={{ asset_version }}"></script>
   <link rel="icon" href="{{ url_for('static', path='/brand/logo.png') }}" type="image/png">
-  <link rel="stylesheet" href="{{ url_for('static', path='/css/tokens.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', path='/css/shell.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', path='/css/components.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', path='/css/pages.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', path='/css/process-policies.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', path='/css/create-coi.css') }}">
-  <script>
-    try {
-      if (window.localStorage.getItem('tni.nav.collapsed') === 'true') {
-        document.documentElement.classList.add('nav-collapsed');
-      }
-    } catch (_) { /* Storage may be unavailable. */ }
-  </script>
+  <link rel="stylesheet" href="{{ url_for('static', path='/css/tokens.css') }}?v={{ asset_version }}">
+  <link rel="stylesheet" href="{{ url_for('static', path='/css/shell.css') }}?v={{ asset_version }}">
+  <link rel="stylesheet" href="{{ url_for('static', path='/css/components.css') }}?v={{ asset_version }}">
+  <link rel="stylesheet" href="{{ url_for('static', path='/css/pages.css') }}?v={{ asset_version }}">
+  <link rel="stylesheet" href="{{ url_for('static', path='/css/process-policies.css') }}?v={{ asset_version }}">
+  <link rel="stylesheet" href="{{ url_for('static', path='/css/create-coi.css') }}?v={{ asset_version }}">
   <script src="{{ url_for('static', path='/vendor/htmx/htmx-2.0.9.min.js') }}" defer></script>
   {% if pdfjs_available %}
   <script src="{{ url_for('static', path='/vendor/pdfjs/pdf.min.js') }}" defer></script>
   {% endif %}
-  <script src="{{ url_for('static', path='/js/app.js') }}" defer></script>
-  <script src="{{ url_for('static', path='/js/review-draft-autosave.js') }}" defer></script>
-  <script src="{{ url_for('static', path='/js/shell.js') }}" defer></script>
+  <script src="{{ url_for('static', path='/js/form-serialize.js') }}?v={{ asset_version }}" defer></script>
+  <script src="{{ url_for('static', path='/js/upload.js') }}?v={{ asset_version }}" defer></script>
+  <script src="{{ url_for('static', path='/js/combobox.js') }}?v={{ asset_version }}" defer></script>
+  <script src="{{ url_for('static', path='/js/dirty-leave.js') }}?v={{ asset_version }}" defer></script>
+  <script src="{{ url_for('static', path='/js/pdf-viewer.js') }}?v={{ asset_version }}" defer></script>
+  <script src="{{ url_for('static', path='/js/app.js') }}?v={{ asset_version }}" defer></script>
+  <script src="{{ url_for('static', path='/js/review-draft-autosave.js') }}?v={{ asset_version }}" defer></script>
+  <script src="{{ url_for('static', path='/js/shell.js') }}?v={{ asset_version }}" defer></script>
 </head>
 
 <body>
@@ -169,6 +168,7 @@
 
       <main class="content" id="main-content" tabindex="-1">
         <div class="global-status" role="status" aria-live="polite"></div>
+        <div class="global-errors" role="alert"></div>
         {% block content %}{% endblock %}
       </main>
     </div>

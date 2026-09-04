@@ -1,5 +1,11 @@
 (() => {
-  const REVIEW_SAVE_ONLY_FIELDS = new Set(['confirm_existing_update']);
+  // Canonical serializeForm lives in form-serialize.js; fallback below keeps
+  // autosave working if that asset fails to load.
+  const REVIEW_SAVE_ONLY_FIELDS = new Set(
+    (window.TNIFormSerialize && window.TNIFormSerialize.REVIEW_SAVE_ONLY_FIELDS) || [
+      'confirm_existing_update',
+    ]
+  );
   const REVIEW_DRAFT_AUTOSAVE_RETRY_DELAYS = [700, 1400, 2800];
   let draftAutosaveTimer = null;
   let draftAutosaveInFlight = false;
@@ -7,18 +13,23 @@
   let queuedReviewDraftValues = null;
   let activeReviewDraftAutosaveForm = null;
   let reviewSaveInProgress = false;
+  // Focus snapshot taken at autosave send time so the narrowed form-only swap
+  // can hand focus back to the field the user was editing.
+  let pendingAutosaveFocus = null;
 
-  const serializeForm = (form) => {
-    const data = new FormData(form);
-    const parts = [];
-    for (const [key, value] of data.entries()) {
-      if (key === '_csrf' || key === 'idempotency_key') continue;
-      if (REVIEW_SAVE_ONLY_FIELDS.has(key)) continue;
-      parts.push(`${key}=${String(value)}`);
-    }
-    parts.sort();
-    return parts.join('&');
-  };
+  const serializeForm =
+    (window.TNIFormSerialize && window.TNIFormSerialize.serializeForm) ||
+    ((form) => {
+      const data = new FormData(form);
+      const parts = [];
+      for (const [key, value] of data.entries()) {
+        if (key === '_csrf' || key === 'idempotency_key') continue;
+        if (REVIEW_SAVE_ONLY_FIELDS.has(key)) continue;
+        parts.push(`${key}=${String(value)}`);
+      }
+      parts.sort();
+      return parts.join('&');
+    });
 
   const isReviewSaveOnlyControl = (target) => (
     target instanceof HTMLInputElement && REVIEW_SAVE_ONLY_FIELDS.has(target.name)
@@ -108,8 +119,57 @@
     queuedReviewDraftValues = null;
   };
 
+  const captureAutosaveFocus = (form) => {
+    pendingAutosaveFocus = null;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.name && form.contains(active)) {
+      pendingAutosaveFocus = {
+        name: active.name,
+        start: typeof active.selectionStart === 'number' ? active.selectionStart : null,
+        end: typeof active.selectionEnd === 'number' ? active.selectionEnd : null,
+      };
+    }
+  };
+
+  const restoreAutosaveFocus = () => {
+    const snapshot = pendingAutosaveFocus;
+    pendingAutosaveFocus = null;
+    if (!snapshot || document.activeElement !== document.body) return;
+    const field = document.querySelector(
+      `form[data-review-draft-autosave] [name="${CSS.escape(snapshot.name)}"]`
+    );
+    if (!(field instanceof HTMLElement)) return;
+    field.focus({ preventScroll: true });
+    try {
+      if (snapshot.start !== null && typeof field.setSelectionRange === 'function') {
+        field.setSelectionRange(snapshot.start, snapshot.end ?? snapshot.start);
+      }
+    } catch (_) {
+      /* Non-text controls have no caret; focus alone is the win. */
+    }
+  };
+
+  // The section-level draft notice lives outside the autosave-swapped form.
+  // Mirror it from the autosave response so "Draft saved." keeps working.
+  const syncDraftNotice = (responseText) => {
+    const live = document.getElementById('process-policies-draft-notice');
+    if (!live || typeof responseText !== 'string' || !responseText) return;
+    let fresh = null;
+    try {
+      fresh = new DOMParser()
+        .parseFromString(responseText, 'text/html')
+        .getElementById('process-policies-draft-notice');
+    } catch (_) {
+      return;
+    }
+    // Replace only: error bodies (500 pages, plain text) carry no slot and
+    // must never clear the live notice.
+    if (fresh) live.replaceWith(fresh);
+  };
+
   const sendReviewDraftAutosave = (form) => {
     if (reviewSaveInProgress) return;
+    if (!(form instanceof HTMLFormElement) || !form.isConnected) return;
     if (!reviewDraftForm(form) || typeof htmx === 'undefined' || !isDirtyLeaveForm(form)) return;
     if (draftAutosaveInFlight) {
       queueReviewDraftValues(form);
@@ -119,13 +179,23 @@
     if (!action) return;
     draftAutosaveInFlight = true;
     activeReviewDraftAutosaveForm = form;
+    captureAutosaveFocus(form);
     form.addEventListener('htmx:afterRequest', (event) => {
-      finishReviewDraftAutosave(form, event.detail.xhr?.status ?? 0);
+      const xhr = event.detail.xhr;
+      finishReviewDraftAutosave(form, xhr?.status ?? 0, xhr?.responseText);
     }, { once: true });
+    // NOTE (Wave 3 debug): a full-section fallback via htmx.swap() was tried
+    // for 409s and reverted. htmx.swap() moves focus itself, the extra swap
+    // fires detach-blur which queues values, and the narrow swap cannot be
+    // reliably cancelled from here in 2.0.9 — the combination resent in a
+    // tight loop. 409s therefore take the same form-only path as 2xx, with
+    // the section-level conflict notice mirrored by syncDraftNotice below.
+    // Disposition badges/summaries refresh on the next save/discard instead.
     htmx.ajax('POST', action, {
       source: form,
-      target: '#process-policies-review',
+      target: '#process-policies-review-form',
       swap: 'outerHTML',
+      select: '#process-policies-review-form',
     });
   };
 
@@ -143,12 +213,13 @@
     }, delay);
   };
 
-  const finishReviewDraftAutosave = (form, status) => {
+  const finishReviewDraftAutosave = (form, status, responseText) => {
     if (form !== activeReviewDraftAutosaveForm) return;
     activeReviewDraftAutosaveForm = null;
     draftAutosaveInFlight = false;
     if (reviewSaveInProgress) {
       queuedReviewDraftValues = null;
+      pendingAutosaveFocus = null;
       return;
     }
     const current = document.querySelector('form[data-review-draft-autosave]');
@@ -156,7 +227,13 @@
     if (status >= 200 && status < 300) {
       resetReviewDraftAutosaveRetries(current);
       announceReviewDraftAutosaveRecovery();
+      syncDraftNotice(responseText);
+    } else if (status === 409 || status === 422) {
+      // Validation/stale responses swap the form only; mirror the
+      // section-level notice (e.g. version-conflict text) the same way.
+      syncDraftNotice(responseText);
     }
+    restoreAutosaveFocus();
     if (queuedReviewDraftValues) {
       const values = queuedReviewDraftValues;
       queuedReviewDraftValues = null;
@@ -194,6 +271,10 @@
   document.body.addEventListener('focusout', (event) => {
     if (isReviewSaveOnlyControl(event.target)) return;
     const form = event.target?.closest?.('form[data-review-draft-autosave]');
+    // Swaps detach the focused field, firing focusout on a stale subtree.
+    // Never resend from a detached form: its baseline predates the swap and
+    // always reads dirty, which self-perpetuates (observed as a 409 storm).
+    if (!form?.isConnected) return;
     if (!reviewDraftForm(form) || !isDirtyLeaveForm(form)) return;
     if (draftAutosaveTimer) window.clearTimeout(draftAutosaveTimer);
     draftAutosaveTimer = null;
@@ -218,6 +299,24 @@
   };
   document.body.addEventListener('pointerdown', preserveRestoreFocus);
   document.body.addEventListener('mousedown', preserveRestoreFocus);
+
+  // Wave 4: stage the related-policy id before the native form(formaction)
+  // submit. Replaces a CSP-blocked inline onclick (script-src 'self' forbids
+  // inline handlers), which silently submitted an empty related_policy_id.
+  // No preventDefault: the native submit must proceed with the staged value.
+  document.body.addEventListener('click', (event) => {
+    const button = event.target?.closest?.('[data-set-related-policy]');
+    if (!button) return;
+    const formId = button.getAttribute('form') || '';
+    const form = formId ? document.getElementById(formId) : button.closest('form');
+    const hidden = form?.querySelector?.('input[name="related_policy_id"]')
+      || (formId
+        ? document.querySelector(`input[name="related_policy_id"][form="${CSS.escape(formId)}"]`)
+        : null);
+    if (hidden instanceof HTMLInputElement) {
+      hidden.value = button.getAttribute('data-set-related-policy') || '';
+    }
+  });
 
   document.body.addEventListener('click', (event) => {
     const field = event.target?.closest?.('[data-review-field]');

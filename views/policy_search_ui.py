@@ -1,5 +1,8 @@
 """Shared policy search selectbox (Database + Create COI)."""
 
+# Streamlit UI (pre-HTMX-migration) — new UI work goes in web/presenters +
+# web/templates; do not extend this module.
+
 from __future__ import annotations
 
 from collections import Counter
@@ -40,6 +43,7 @@ def _policy_number_counts(policies: list[Any]) -> Counter[str]:
 
 def policy_option_value(policy, number_counts: Counter[str]) -> str:
     """Use policy numbers as option values so typed numbers match existing options."""
+
     number = (policy.policy_number or "").strip()
     if number and number_counts.get(number, 0) == 1:
         return number

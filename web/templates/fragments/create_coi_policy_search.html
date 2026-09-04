@@ -13,7 +13,7 @@
         value=""
         autocomplete="off"
         data-combobox-input
-        placeholder="{% if coi.policy %}{{ coi.policy.policy_number }} — {{ coi.policy.insured_name }} · {{ coi.policy.carrier_name }}{% else %}Type a policy number, insured, VIN, or interest{% endif %}"
+        placeholder="Type a policy number, insured, VIN, or interest"
         hx-get="/coi/create/search"
         hx-target="#create-coi-search-results"
         hx-swap="innerHTML"

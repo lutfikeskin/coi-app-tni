@@ -230,7 +230,10 @@
   text-align: center;
   cursor: pointer;
 }
-.upload-dropzone:hover, .upload-dropzone:focus-visible, .upload-dropzone.is-dragover { border-color: var(--brand); background: var(--brand-selected); outline: none; }
+.upload-dropzone:hover, .upload-dropzone:focus-within, .upload-dropzone.is-dragover { border-color: var(--brand); background: var(--brand-selected); outline: none; }
+.upload-dropzone:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 35%, transparent); }
+.upload-dropzone input[type="file"] { border-radius: var(--radius-sm); }
+.upload-dropzone input[type="file"]:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .upload-dropzone-icon { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; color: var(--brand-dark); background: var(--surface); box-shadow: var(--shadow-quiet); font-size: 1.4rem; font-weight: 800; }
 .upload-dropzone p { display: grid; gap: 3px; margin: 0; color: var(--ink-secondary); font-size: .86rem; }
 .upload-dropzone p strong { color: var(--ink-strong); font-size: 1rem; }
@@ -680,6 +683,22 @@
   border-top: 1px solid var(--border-soft);
 }
 .review-related-policies summary { color: var(--brand-dark); font-size: .8rem; font-weight: 700; cursor: pointer; }
+/* Popover fallback tier (Wave 3): without the Popover API, [popover] content
+   would render inline. Keep it hidden until the JS fallback opens it. */
+[popover] {
+  display: none;
+}
+[popover]:popover-open {
+  display: block;
+}
+.popover-fallback-open {
+  display: block;
+  position: fixed;
+  top: 6vh;
+  left: 50%;
+  z-index: 80;
+  transform: translateX(-50%);
+}
 .review-diff-popover {
   width: min(680px, calc(100vw - 32px));
   max-height: min(760px, calc(100vh - 32px));

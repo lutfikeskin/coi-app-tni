@@ -1,0 +1,5 @@
+<ol id="process-policies-stepper" class="process-stepper" aria-label="Workflow steps"{% if stepper_oob %} hx-swap-oob="outerHTML"{% endif %}>
+  <li{% if queue.workflow_step == 1 %} class="is-active" aria-current="step"{% endif %}><span>1</span><div><strong>Upload</strong><small>Choose PDFs</small></div></li>
+  <li{% if queue.workflow_step == 2 %} class="is-active" aria-current="step"{% endif %}><span>2</span><div><strong>Extract</strong><small>Runs automatically</small></div></li>
+  <li{% if queue.workflow_step == 3 %} class="is-active" aria-current="step"{% endif %}><span>3</span><div><strong>Save</strong><small>Or review first</small></div></li>
+</ol>

@@ -7,13 +7,16 @@
   </div>
   <div class="coi-top-bar">
     <div class="coi-top-search">
+      {% if coi.policy %}
+      <p class="coi-selected-value">Selected policy: <strong>{{ coi.policy.policy_number }} — {{ coi.policy.insured_name }}</strong> · {{ coi.policy.carrier_name }}</p>
+      {% endif %}
       {% include "fragments/create_coi_policy_search.html" %}
     </div>
     <div class="coi-mode-control">
       <span>Generation mode</span>
       <div class="coi-mode-toggle button-row" role="group" aria-label="Certificate mode">
-        <a class="{% if coi.mode == 'single' %}primary-button{% else %}secondary-button{% endif %}" href="{{ coi.mode_single_href }}"{% if coi.mode == 'single' %} aria-current="true"{% endif %}>Single</a>
-        <a class="{% if coi.mode == 'bulk' %}primary-button{% else %}secondary-button{% endif %}" href="{{ coi.mode_bulk_href }}"{% if coi.mode == 'bulk' %} aria-current="true"{% endif %}>Bulk</a>
+        <a class="{% if coi.mode == 'single' %}primary-button{% else %}secondary-button{% endif %}" href="{{ coi.mode_single_href }}"{% if coi.mode == 'single' %} aria-current="page"{% endif %}>Single</a>
+        <a class="{% if coi.mode == 'bulk' %}primary-button{% else %}secondary-button{% endif %}" href="{{ coi.mode_bulk_href }}"{% if coi.mode == 'bulk' %} aria-current="page"{% endif %}>Bulk</a>
       </div>
     </div>
   </div>

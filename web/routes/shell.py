@@ -147,6 +147,7 @@ def build_shell_context(request: Request, context: RequestContext) -> dict:
         "settings_visible": settings_visible,
         "active_path": request.url.path,
         "page_title": PAGE_TITLES.get(request.url.path, "TNI COI Platform"),
+        "asset_version": request.app.state.web_settings.asset_version,
         "identity_email": context.user_email,
         "identity_initials": initials,
         "role_label": "Admin" if context.is_admin else "Operator",

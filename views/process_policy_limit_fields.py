@@ -1,5 +1,8 @@
 """Coverage limit fields for the Process Policies review form."""
 
+# Streamlit UI (pre-HTMX-migration) — new UI work goes in web/presenters +
+# web/templates; do not extend this module.
+
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -15,6 +18,7 @@ def render_limit_fields(
     confidence_label_fn: Callable[[str, str, dict], str],
 ) -> dict[str, str]:
     """Render limit inputs and return edited values keyed for save payload."""
+
     st.markdown("##### Coverage Limits")
     primary_limits, cargo_limits = st.columns(2)
     with primary_limits:

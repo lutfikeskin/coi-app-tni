@@ -1,5 +1,8 @@
 """Review queue UI for Process Policies."""
 
+# Streamlit UI (pre-HTMX-migration) — new UI work goes in web/presenters +
+# web/templates; do not extend this module.
+
 from __future__ import annotations
 
 import streamlit as st
@@ -24,6 +27,7 @@ def _carrier_display(carrier_name: str | None, underwriter_name: str | None) -> 
 
 def get_source_help(field_name, field_evidence):
     """Return only conservative, deterministic page evidence for review."""
+
     if not field_evidence:
         return None
     if isinstance(field_evidence, dict):

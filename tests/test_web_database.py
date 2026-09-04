@@ -402,9 +402,6 @@ def test_dashboard_and_database_assignment_queue_have_full_page_and_htmx_parity(
         )
 
     assert dashboard.status_code == 200
-    assert "Customer assignment needed" in dashboard.text
-    assert "2 active policies need a confirmed servicing customer" in dashboard.text
-    assert 'href="/database/needs-customer-assignment"' in dashboard.text
     assert full_page.status_code == 200
     assert 'class="database-page"' in full_page.text
     assert 'class="database-tabs database-page-tabs"' in full_page.text

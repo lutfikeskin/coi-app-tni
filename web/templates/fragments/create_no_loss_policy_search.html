@@ -13,7 +13,7 @@
         value=""
         autocomplete="off"
         data-combobox-input
-        placeholder="{% if no_loss.policy %}{{ no_loss.policy.policy_number }} — {{ no_loss.policy.insured_name }} · {{ no_loss.policy.carrier_name }}{% else %}Type a policy number, insured, VIN, or interest{% endif %}"
+        placeholder="Type a policy number, insured, VIN, or interest"
         hx-get="/no-loss/create/search"
         hx-target="#create-no-loss-search-results"
         hx-swap="innerHTML"
@@ -31,4 +31,7 @@
     <a class="coi-reset-link coi-clear-policy" href="{{ no_loss.clear_policy_href }}">Clear</a>
     {% endif %}
   </div>
+  {% if no_loss.policy %}
+  <p class="coi-selected-value">Selected policy: <strong>{{ no_loss.policy.policy_number }} — {{ no_loss.policy.insured_name }}</strong></p>
+  {% endif %}
 </div>

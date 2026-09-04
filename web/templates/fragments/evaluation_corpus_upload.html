@@ -84,8 +84,7 @@
       </div>
     </details>
     <div class="process-upload-files">
-      <div class="upload-dropzone" data-upload-dropzone tabindex="0" role="button"
-        aria-label="Drag and drop PDFs here, or choose files">
+      <div class="upload-dropzone" data-upload-dropzone>
         <span class="upload-dropzone-icon" aria-hidden="true">↑</span>
         <p><strong>Drop evaluation PDFs here</strong><span>or choose files from your computer</span></p>
         <input
@@ -95,6 +94,7 @@
           accept="application/pdf,.pdf"
           multiple
           required
+          aria-label="Evaluation corpus PDF files"
           data-upload-input
         >
       </div>

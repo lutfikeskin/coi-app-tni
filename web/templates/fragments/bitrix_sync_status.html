@@ -11,7 +11,7 @@
       <p class="bx-sync-config">
         Auto-sync: <strong>{% if bitrix.auto_sync_enabled %}Enabled{% else %}Disabled{% endif %}</strong>
         &middot; Interval: <strong>{{ bitrix.interval_hours }}h</strong>
-        &middot; Webhook: <strong>{% if bitrix.webhook_configured %}secrets{% else %}Not configured{% endif %}</strong>
+        &middot; Webhook: <strong>{% if bitrix.webhook_configured %}Configured{% else %}Not configured{% endif %}</strong>
       </p>
 
       {% if bitrix.notice %}
@@ -67,7 +67,7 @@
       <p class="bx-sync-note">Add <code>BITRIX_WEBHOOK_URL</code> to secrets/env before Sync now can run.</p>
       {% endif %}
 
-      <form class="bx-sync-form" method="post" action="{{ bitrix.sync_action }}" hx-post="{{ bitrix.sync_action }}"
+      <form class="bx-sync-form" method="post" action="{{ bitrix.sync_action }}" data-allow-error-swap hx-post="{{ bitrix.sync_action }}"
         hx-target="#bitrix-sync-status" hx-swap="outerHTML" hx-disabled-elt="find button[type='submit']"
         hx-indicator="#bx-sync-indicator">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">

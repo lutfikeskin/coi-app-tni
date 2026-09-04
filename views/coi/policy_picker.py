@@ -1,5 +1,8 @@
 """COI policy search and selection orchestration."""
 
+# Streamlit UI (pre-HTMX-migration) — new UI work goes in web/presenters +
+# web/templates; do not extend this module.
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -54,6 +57,7 @@ def render_coi_policy_picker(
     mode_toggle: Callable[[], bool] | None = None,
 ) -> CoiPolicyPickerResult | None:
     """Render search UI and resolve the active COI policy."""
+
     focus_policy_id = _parse_deep_link_policy_id(session_state)
 
     default_policy_id = focus_policy_id

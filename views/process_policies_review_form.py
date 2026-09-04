@@ -1,5 +1,8 @@
 """Review form column UI for Process Policies."""
 
+# Streamlit UI (pre-HTMX-migration) — new UI work goes in web/presenters +
+# web/templates; do not extend this module.
+
 from __future__ import annotations
 
 import copy
@@ -43,6 +46,7 @@ def _registry_display_name(coverage_code: str | None) -> str | None:
 
 def _coverage_type_label(coverage: dict) -> str | None:
     """Best-effort Coverage Type label for the review data_editor."""
+
     label = coverage.get("display_name") or coverage.get("type")
     if label:
         return str(label)

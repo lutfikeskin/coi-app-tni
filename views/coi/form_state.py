@@ -1,3 +1,6 @@
+# Streamlit UI (pre-HTMX-migration) — new UI work goes in web/presenters +
+# web/templates; do not extend this module.
+
 """COI form state dataclasses and shared form constants."""
 
 from __future__ import annotations

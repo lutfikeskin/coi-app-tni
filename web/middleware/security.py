@@ -18,8 +18,7 @@ from web.settings import WebSettings
 
 _SECURITY_HEADERS = {
     "Content-Security-Policy": (
-        "default-src 'self'; script-src 'self' "
-        "'sha256-Ft10dQabtXgm3syV6ipqpSwXmot/ajY35XOMz5uPENI='; "
+        "default-src 'self'; script-src 'self'; "
         "base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'"
     ),
     "X-Content-Type-Options": "nosniff",

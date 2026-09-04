@@ -140,6 +140,14 @@ def test_evaluation_corpus_page_requires_intake_questions(monkeypatch, tmp_path)
     assert EXTRACTION_UPLOAD_MAX_FILES == 10
     assert f'data-upload-max-files="{EXTRACTION_UPLOAD_MAX_FILES}"' in process.text
     assert "Saving never writes a Policy" in page.text
+    assert 'data-upload-dropzone tabindex' not in page.text
+    assert 'data-upload-dropzone" tabindex' not in page.text
+    dropzone = re.search(
+        r'<div class="upload-dropzone" data-upload-dropzone[^>]*>', page.text
+    )
+    assert dropzone is not None
+    assert "tabindex" not in dropzone.group(0)
+    assert "role=" not in dropzone.group(0)
 
 
 def test_upload_rejects_missing_questions(monkeypatch, tmp_path):

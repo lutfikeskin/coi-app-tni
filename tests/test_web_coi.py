@@ -193,7 +193,8 @@ def test_create_coi_shell_replaces_placeholder(monkeypatch, tmp_path):
         assert "Step 1 of 3" in page.text
         assert "Choose a policy" in page.text
         assert "Generation mode" in page.text
-        assert 'aria-current="true">Single' in page.text
+        # Wave 4: mode toggle uses aria-current="page" (separate URLs).
+        assert 'aria-current="page">Single' in page.text
         assert 'id="create-coi-query"' in page.text
         assert 'aria-label="Search by policy number, insured name, VIN, or Additional Interest"' in page.text
         assert 'data-combobox' in page.text
@@ -235,7 +236,10 @@ def test_create_coi_shell_replaces_placeholder(monkeypatch, tmp_path):
         )
         assert single_coverage.status_code == 200
         assert 'id="coi-holder-query"' in single_coverage.text
-        assert 'placeholder="Acme Logistics"' in single_coverage.text
+        # Wave 3: selection surfaces in the overlay value, never the placeholder.
+        assert 'placeholder="Type a holder name' in single_coverage.text
+        assert 'id="holder-name-overlay"' in single_coverage.text
+        assert 'value="Acme Logistics"' in single_coverage.text
         assert "Coverages to Include" in single_coverage.text
         assert "General Liability" in single_coverage.text
         # Vehicles picker is Lienholder-only (matches Streamlit).

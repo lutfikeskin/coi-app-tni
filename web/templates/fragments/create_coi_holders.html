@@ -68,7 +68,7 @@
         autocomplete="off"
         data-combobox-input
         value="{% if coi.mode != 'bulk' and coi.selected_holder_name %}{% else %}{{ coi.holder_search_query }}{% endif %}"
-        placeholder="{% if coi.mode != 'bulk' and coi.selected_holder_name %}{{ coi.selected_holder_name }}{% else %}Type a holder name, address, or email…{% endif %}"
+        placeholder="Type a holder name, address, or email…"
         hx-get="{{ coi.holder_search_action }}"
         hx-trigger="input changed delay:300ms, focus"
         hx-target="#coi-holder-search-results"

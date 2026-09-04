@@ -16,7 +16,7 @@
   {% else %}
   <form method="post"
         action="{{ url_for('policy_delete', policy_id=delete_view.policy_id) }}"
-        hx-post="{{ url_for('policy_delete', policy_id=delete_view.policy_id) }}"
+        data-allow-error-swap hx-post="{{ url_for('policy_delete', policy_id=delete_view.policy_id) }}"
         hx-target="#policy-delete"
         hx-swap="outerHTML">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">

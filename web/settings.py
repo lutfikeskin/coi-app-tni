@@ -15,6 +15,18 @@ from urllib.parse import urlsplit
 from core.gmail_service import GmailOAuthConfig
 from core.platform.config import parse_csv
 
+_ASSET_VERSION_MAX_LEN = 64
+_ASSET_VERSION_EXTRA = frozenset("._-")
+
+
+def _asset_version_token(value: str) -> str:
+    token = value.strip()
+    if not token or len(token) > _ASSET_VERSION_MAX_LEN:
+        return ""
+    if not all(ch.isalnum() or ch in _ASSET_VERSION_EXTRA for ch in token):
+        return ""
+    return token
+
 
 @dataclass(frozen=True)
 class WebSettings:
@@ -48,6 +60,7 @@ class WebSettings:
     gmail_redirect_uri: str = ""
     gmail_token_encryption_key: str = ""
     gemini_api_key: str = ""
+    asset_version: str = "dev"
 
     def __post_init__(self) -> None:
         if self.report_sync_row_limit < 1 or self.report_sync_row_limit > 100_000:
@@ -119,6 +132,13 @@ class WebSettings:
         gemini_api_key = (source.get("GEMINI_API_KEY") or "").strip()
         if not gemini_api_key and environment != "production":
             gemini_api_key = _local_secret_value("GEMINI_API_KEY")
+
+        explicit_version = (source.get("WEB_ASSET_VERSION") or "").strip()
+        if explicit_version:
+            asset_version = _asset_version_token(explicit_version) or "dev"
+        else:
+            railway_sha = (source.get("RAILWAY_GIT_COMMIT_SHA") or "").strip()
+            asset_version = _asset_version_token(railway_sha[:12]) or "dev"
 
         allowed_hosts = parse_csv(source.get("WEB_ALLOWED_HOSTS"))
         if not allowed_hosts:
@@ -197,6 +217,7 @@ class WebSettings:
                 source.get("GMAIL_TOKEN_ENCRYPTION_KEY") or ""
             ).strip(),
             gemini_api_key=gemini_api_key,
+            asset_version=asset_version,
         )
 
 

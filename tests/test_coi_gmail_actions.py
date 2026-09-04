@@ -282,7 +282,11 @@ def test_create_coi_gmail_draft_persists_interest_only_after_success(monkeypatch
         def enqueue(self, **kwargs):
             return SimpleNamespace(operation_uuid="op-1")
 
-    monkeypatch.setattr(coi_draft_flow, "record_coi_interests", lambda ctx, interests: recorded.append(list(interests)))
+    monkeypatch.setattr(
+        coi_draft_flow,
+        "record_coi_interests",
+        lambda ctx, interests, **kwargs: recorded.append(list(interests)),
+    )
     monkeypatch.setattr(
         coi_draft_flow,
         "process_coi_gmail_draft",

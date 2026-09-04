@@ -57,10 +57,19 @@ def test_review_evidence_jump_and_restore_autosave(admin_page, base_url, e2e_see
 
     evidence = admin_page.locator('[data-pdf-jump="2"]')
     expect(evidence).to_be_visible()
+    viewer = admin_page.locator("#review-pdf-viewer")
+    expect(viewer.locator("iframe")).to_have_attribute("loading", "lazy")
     evidence.click()
-    expect(admin_page.locator("#review-pdf-viewer iframe")).to_have_attribute(
-        "src", re.compile(r"#page=2$")
-    )
+    # Enhanced path (PDF.js canvas + toolbar) or iframe-fragment fallback.
+    try:
+        expect(viewer.locator("canvas.coi-pdf-canvas")).to_be_attached(timeout=10_000)
+        expect(viewer.locator("[data-pdf-page-label]")).to_have_text(
+            re.compile(r"Page 2 / 2"), timeout=10_000
+        )
+    except AssertionError:
+        expect(viewer.locator("iframe")).to_have_attribute(
+            "src", re.compile(r"#page=2$")
+        )
 
     insured_name = admin_page.locator('input[name="insured_name"]')
     with admin_page.expect_response(re.compile(r"/review/draft$"), timeout=10_000) as draft_info:
@@ -167,7 +176,8 @@ def test_review_draft_recovery_preserves_unrelated_htmx_error(
         "Draft autosave could not be completed. Retrying your edits.", timeout=10_000
     )
 
-    # A non-review HTMX failure replaces the draft status and clears its marker.
+    # A non-review HTMX failure lands in the assertive errors region, leaving
+    # the polite draft status alone (Wave 3 channel split).
     admin_page.evaluate(
         """() => {
           const source = document.createElement('button');
@@ -176,15 +186,14 @@ def test_review_draft_recovery_preserves_unrelated_htmx_error(
         }"""
     )
     unrelated_error = "The page could not be refreshed. Your search options are unchanged."
-    expect(admin_page.locator(".global-status")).to_have_text(
+    expect(admin_page.locator(".global-errors")).to_have_text(
         unrelated_error, timeout=10_000
     )
-    assert admin_page.locator(".global-status").evaluate(
-        "element => !element.hasAttribute('data-status-source')"
-    )
+    expect(admin_page.locator(".global-errors")).to_have_attribute("role", "alert")
+    assert "Retrying your edits" not in (admin_page.locator(".global-errors").inner_text() or "")
 
     expect(admin_page.get_by_text("Draft saved.")).to_be_visible(timeout=10_000)
-    expect(admin_page.locator(".global-status")).to_have_text(unrelated_error)
+    expect(admin_page.locator(".global-errors")).to_have_text(unrelated_error)
     assert attempts == 2
 
 
@@ -276,3 +285,268 @@ def test_upload_submits_without_auth_or_csrf_failure(admin_page, base_url, tmp_p
         or "succeeded" in body
         or "upload" in body
     )
+
+
+def test_review_autosave_preserves_focus_and_pdf_viewer(admin_page, base_url, e2e_seed):
+    """Wave 3: form-only autosave swap keeps focus/caret and the PDF iframe."""
+    errors = attach_console_collector(admin_page)
+    admin_page.goto(
+        f"{base_url}/policies/process/jobs/{e2e_seed.review_job_uuid}/review"
+    )
+    field = admin_page.locator('input[name="insured_name"]')
+    iframe = admin_page.locator("#review-pdf-viewer iframe")
+    expect(iframe).to_be_attached()
+    iframe_id = iframe.evaluate("element => element.src")
+
+    field.click()
+    field.press_sequentially(" Focus", delay=30)
+    with admin_page.expect_response(re.compile(r"/review/draft$"), timeout=10_000):
+        pass
+    admin_page.wait_for_timeout(2_500)  # debounce + swap + settle
+    expect(admin_page.get_by_text("Draft saved.")).to_be_visible(timeout=10_000)
+
+    expect(admin_page.locator('input[name="insured_name"]')).to_be_focused()
+    assert "Focus" in (admin_page.locator('input[name="insured_name"]').input_value() or "")
+    # PDF viewer untouched by the form-only swap: same frame, same src.
+    expect(admin_page.locator("#review-pdf-viewer iframe")).to_be_attached()
+    assert admin_page.locator("#review-pdf-viewer iframe").evaluate("element => element.src") == iframe_id
+    assert_no_console_errors(errors)
+    assert_no_csrf_json_error(admin_page)
+
+
+def _forged_conflict_body(admin_page):
+    """Forge a stale-version draft response: absurd version + marker notice."""
+    forged = re.sub(
+        r'name="expected_draft_version" value="\d+"',
+        'name="expected_draft_version" value="99"',
+        admin_page.content(),
+        count=1,
+    )
+    forged = re.sub(
+        r'(<p id="process-policies-draft-notice"[^>]*?) hidden(?:="")?(>)',
+        r'\1\2',
+        forged,
+        count=1,
+    )
+    forged = re.sub(
+        r'(<p id="process-policies-draft-notice"[^>]*>).*?(</p>)',
+        r'\1STALENESS-MARKER-409\2',
+        forged,
+        count=1,
+        flags=re.DOTALL,
+    )
+    assert "STALENESS-MARKER-409" in forged
+    return forged
+
+
+def _conflict_console_filter(errors):
+    # Browsers log failed XHRs to the console; 409 noise is expected here.
+    unexpected = [e for e in errors if "409" not in e and "Conflict" not in e]
+    assert not unexpected, f"Unexpected browser console errors: {unexpected}"
+
+
+def test_review_autosave_conflict_syncs_notice(admin_page, base_url, e2e_seed):
+    """Wave 3: persistent 409s keep the conflict notice mirrored via the
+    form-only swap (no full-section swap, workspace intact)."""
+    errors = attach_console_collector(admin_page)
+    admin_page.goto(
+        f"{base_url}/policies/process/jobs/{e2e_seed.review_job_uuid}/review"
+    )
+    forged = _forged_conflict_body(admin_page)
+    attempts = 0
+
+    def intercept_conflict(route):
+        nonlocal attempts
+        attempts += 1
+        route.fulfill(status=409, content_type="text/html", body=forged)
+
+    admin_page.route(re.compile(r".*/review/draft$"), intercept_conflict)
+    admin_page.locator('input[name="insured_name"]').fill("Conflict proof")
+    # Every response refreshes the marker, so it is stably visible.
+    expect(admin_page.get_by_text("STALENESS-MARKER-409")).to_be_visible(timeout=10_000)
+    expect(admin_page.locator("#process-policies-review")).to_be_visible()
+    expect(admin_page.locator("#process-policies-review-form")).to_be_visible()
+    expect(admin_page.locator("#review-pdf-viewer")).to_be_visible()
+    # Autosave keeps trying while the form is genuinely dirty.
+    assert attempts >= 2, "autosave gave up while dirty"
+    _conflict_console_filter(errors)
+    assert_no_csrf_json_error(admin_page)
+
+
+def test_review_autosave_conflict_recovers_on_next_keystroke(admin_page, base_url, e2e_seed):
+    """Wave 3: one forged 409, then the real server rejects v99 (stale) with
+    its own conflict notice and goes quiet; the next keystroke saves cleanly.
+    Bounded posts throughout, workspace intact."""
+    errors = attach_console_collector(admin_page)
+    admin_page.goto(
+        f"{base_url}/policies/process/jobs/{e2e_seed.review_job_uuid}/review"
+    )
+    forged = _forged_conflict_body(admin_page)
+    attempts = 0
+
+    def intercept_conflict(route):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            route.fulfill(status=409, content_type="text/html", body=forged)
+        else:
+            route.continue_()
+
+    admin_page.route(re.compile(r".*/review/draft$"), intercept_conflict)
+    admin_page.locator('input[name="insured_name"]').fill("Conflict proof")
+    # send#1 forged-409; send#2 hits the real server, which rejects v99 as
+    # stale and renders its own conflict notice via the narrow swap.
+    expect(admin_page.get_by_text("changed after you opened it")).to_be_visible(timeout=15_000)
+    expect(admin_page.locator("#process-policies-review")).to_be_visible()
+    expect(admin_page.locator("#process-policies-review-form")).to_be_visible()
+    expect(admin_page.locator("#review-pdf-viewer")).to_be_visible()
+    admin_page.wait_for_timeout(2_000)
+    assert attempts == 2, f"expected exactly 2 draft posts, saw {attempts}"
+    # Fresh input after the conflict saves against the adopted version.
+    admin_page.locator('input[name="insured_name"]').fill("Conflict proof!")
+    expect(admin_page.get_by_text("Draft saved.")).to_be_visible(timeout=15_000)
+    admin_page.wait_for_timeout(2_000)
+    assert attempts == 3, f"expected exactly 3 draft posts, saw {attempts}"
+    _conflict_console_filter(errors)
+    assert_no_csrf_json_error(admin_page)
+    # Leave the shared seeded job as found for later tests.
+    with admin_page.expect_response(re.compile(r"/review/draft$"), timeout=10_000):
+        admin_page.locator('input[name="insured_name"]').fill("Ada Lovelace")
+
+
+def test_upload_dropzone_exposes_single_tab_stop(admin_page, base_url):
+    """Wave 3: the file input (not the wrapper div) is the keyboard control."""
+    errors = attach_console_collector(admin_page)
+    admin_page.goto(f"{base_url}/policies/process")
+    zone = admin_page.locator("[data-upload-dropzone]")
+    expect(zone).to_be_visible()
+    assert zone.get_attribute("tabindex") is None
+    assert zone.get_attribute("role") is None
+    file_input = admin_page.locator("[data-upload-input]")
+    file_input.focus()
+    expect(file_input).to_be_focused()
+    assert_no_console_errors(errors)
+    assert_no_csrf_json_error(admin_page)
+
+
+def test_upload_refreshes_queue_without_full_reload(admin_page, base_url, tmp_path):
+    """Wave 3: successful upload refreshes the queue in place (no navigation)."""
+    from support.seed import blank_pdf
+
+    errors = attach_console_collector(admin_page)
+    pdf_path = tmp_path / "upload-noreload.pdf"
+    pdf_path.write_bytes(blank_pdf())
+    admin_page.goto(f"{base_url}/policies/process")
+    admin_page.evaluate(
+        "() => { document.querySelector('.global-errors').textContent = 'stale error'; }"
+    )
+    # NOTE: history.replaceState also fires framenavigated, so only full
+    # document loads count as reloads here.
+    loads = []
+    admin_page.on("load", lambda page: loads.append(page.url))
+    admin_page.locator("[data-upload-input]").set_input_files(str(pdf_path))
+    admin_page.locator("form[data-upload-form]").get_by_role(
+        "button", name="Start Extraction"
+    ).click()
+    expect(admin_page.locator(".global-status")).to_have_text(
+        re.compile(r"Upload complete\."), timeout=60_000
+    )
+    expect(admin_page).to_have_url(re.compile(r"uploaded=1"))
+    queue = admin_page.locator("#process-policies-queue")
+    expect(queue).to_be_visible()
+    # The uploaded file shows up in the live queue without a reload.
+    expect(queue).to_contain_text("upload-noreload.pdf", timeout=15_000)
+    expect(queue.locator(".process-queue-empty")).to_have_count(0)
+    badge = queue.locator(".process-queue-count")
+    if badge.count():
+        expect(badge.first).not_to_have_text("")
+    expect(admin_page.locator(".global-errors")).to_have_text("")
+    assert not loads, f"upload caused full document loads: {loads}"
+    assert_no_console_errors(errors)
+    assert_no_csrf_json_error(admin_page)
+
+
+def test_upload_cancel_aborts_inflight_post(admin_page, base_url, tmp_path):
+    """Wave 3: Cancel aborts a stalled upload and restores the form."""
+    from support.seed import blank_pdf
+
+    errors = attach_console_collector(admin_page)
+    pdf_path = tmp_path / "upload-cancel.pdf"
+    pdf_path.write_bytes(blank_pdf())
+
+    def stall_upload(route):
+        # Never respond: the request hangs until the test cancels it.
+        return None
+
+    admin_page.route("**/policies/process/uploads", stall_upload)
+    admin_page.goto(f"{base_url}/policies/process")
+    admin_page.locator("[data-upload-input]").set_input_files(str(pdf_path))
+    admin_page.locator("form[data-upload-form]").get_by_role(
+        "button", name="Start Extraction"
+    ).click()
+    cancel = admin_page.locator("[data-upload-cancel]")
+    expect(cancel).to_be_visible(timeout=10_000)
+    cancel.click()
+    expect(admin_page.locator("#upload-progress")).to_be_hidden(timeout=10_000)
+    expect(admin_page.locator(".global-status")).to_have_text("Upload cancelled.")
+    start = admin_page.locator("form[data-upload-form]").get_by_role(
+        "button", name="Start Extraction"
+    )
+    expect(start).to_be_enabled()
+    assert_no_console_errors(errors)
+
+
+def test_popover_fallback_without_native_api(admin_page, base_url):
+    """Wave 3: without the Popover API, triggers emulate open/Escape/focus-return."""
+    errors = attach_console_collector(admin_page)
+    admin_page.goto(f"{base_url}/dashboard")
+    admin_page.evaluate("""() => {
+      delete HTMLElement.prototype.showPopover;
+      delete HTMLElement.prototype.togglePopover;
+      delete HTMLElement.prototype.hidePopover;
+      const trigger = document.createElement('button');
+      trigger.type = 'button';
+      trigger.id = 'fallback-trigger';
+      trigger.textContent = 'Open fallback dialog';
+      trigger.setAttribute('popovertarget', 'fallback-popover');
+      const popover = document.createElement('div');
+      popover.id = 'fallback-popover';
+      popover.setAttribute('popover', '');
+      popover.innerHTML = '<button type=\"button\" id=\"fallback-close\">Close</button>';
+      document.body.append(trigger, popover);
+    }""")
+    popover = admin_page.locator("#fallback-popover")
+    trigger = admin_page.locator("#fallback-trigger")
+    assert popover.evaluate("element => getComputedStyle(element).display") == "none"
+    trigger.click()
+    expect(popover).to_be_visible()
+    expect(admin_page.locator("#fallback-close")).to_be_focused()
+    admin_page.keyboard.press("Escape")
+    assert popover.evaluate("element => getComputedStyle(element).display") == "none"
+    expect(trigger).to_be_focused()
+    assert_no_console_errors(errors)
+
+
+def test_related_policy_button_stages_hidden_value(admin_page, base_url):
+    """Wave 4: data-set-related-policy stages the hidden input (CSP-safe)."""
+    errors = attach_console_collector(admin_page)
+    admin_page.goto(f"{base_url}/dashboard")
+    admin_page.evaluate("""() => {
+      const form = document.createElement('form');
+      form.id = 'stage-form';
+      form.addEventListener('submit', (event) => event.preventDefault());
+      const hidden = document.createElement('input');
+      hidden.type = 'hidden';
+      hidden.name = 'related_policy_id';
+      hidden.value = '';
+      hidden.setAttribute('form', 'stage-form');
+      const button = document.createElement('button');
+      button.type = 'submit';
+      button.setAttribute('form', 'stage-form');
+      button.setAttribute('data-set-related-policy', '4242');
+      button.textContent = 'Stage';
+      document.body.append(form, hidden, button);
+    }""")
+    admin_page.locator("button[data-set-related-policy]").click()
+    expect(admin_page.locator('input[name="related_policy_id"]')).to_have_value("4242")
+    assert_no_console_errors(errors)
