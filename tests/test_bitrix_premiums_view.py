@@ -4,7 +4,7 @@ from integrations.bitrix.premium_import import BitrixPremiumMatch, BitrixPremium
 
 
 def test_bitrix_premium_view_rows_and_filters():
-    from views.bitrix_premiums_support import filter_matches, match_rows
+    from integrations.bitrix.preview_support import filter_matches, match_rows
 
     matches = [_match("auto_match", True), _match("no_match", False)]
 
@@ -19,7 +19,7 @@ def test_bitrix_premium_view_rows_and_filters():
 
 
 def test_bitrix_premium_view_importable_matches_are_exact_changed_premiums():
-    from views.bitrix_premiums_support import importable_matches
+    from integrations.bitrix.preview_support import importable_matches
 
     matches = [
         _match("auto_match", True),

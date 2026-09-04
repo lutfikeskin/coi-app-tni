@@ -417,8 +417,7 @@ def present_process_policies_upload(
     else:
         note = (
             "Durable web upload is disabled. Set WEB_EXTRACTION_JOBS_INLINE=1 "
-            "(development) or WEB_EXTRACTION_JOBS_CELERY=1 to enable. Streamlit "
-            "remains the upload path."
+            "(development) or WEB_EXTRACTION_JOBS_CELERY=1 to enable."
         )
     policy_type_options = (
         ProcessPoliciesPolicyTypeOption(

@@ -2,9 +2,11 @@
 
 This ExecPlan is a living document. The sections `Progress`, `Surprises & Discoveries`, `Decision Log`, and `Outcomes & Retrospective` must be kept current as work proceeds. Maintain this document in accordance with `.agent/PLANS.md`.
 
+**Historical:** Streamlit presentation has been removed from `main`. FastAPI / Jinja / HTMX is the only product on this branch. The frozen CCM app remains on `legacy/streamlit`. Treat the original “Streamlit is production” framing below as archive context, not current runtime.
+
 ## Purpose / Big Picture
 
-The production application is still the Streamlit interface on `main`. This plan governs the replacement FastAPI, Jinja2, and HTMX presentation on `feat/htmx-jinja-migration`. The goal is not a visual rewrite in isolation: each workflow must use the existing application services and database truth, preserve Streamlit until cutover gates are met, and become independently observable, testable, accessible, authorized, auditable, and reversible.
+This plan governed replacing the Streamlit interface with FastAPI, Jinja2, and HTMX. The goal was not a visual rewrite in isolation: each workflow must use the existing application services and database truth, and become independently observable, testable, accessible, authorized, auditable, and reversible.
 
 After the migration, an approved operator can use the web application for the same policy, customer, report, extraction, COI, integration, telemetry, audit, and administration workflows currently provided by Streamlit. Production cutover remains workflow-by-workflow. A route or template existing does not mean its contract is implemented or production-ready; the relevant page and flow contracts become `Implemented` only after all cutover evidence is recorded.
 

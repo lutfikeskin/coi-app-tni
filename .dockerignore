@@ -1,11 +1,11 @@
 .git
 .gitignore
 .venv
+.streamlit/secrets.toml
 __pycache__
 *.pyc
 *.pyo
 *.pyd
-.streamlit/secrets.toml
 insurance_data.db
 Dockerfile
 README.md

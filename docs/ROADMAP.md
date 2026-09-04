@@ -10,11 +10,11 @@ Decision-oriented view of current direction for the TNI COI deployment copy. Ver
 
 **Architecture migration** (now on `main`; historically `pipeline-migration`) has implemented the M0–M15 architecture. Railway PostgreSQL received the M5 revision backfill (551 `policy_revisions` on the Sep 2 converted corpus). M11’s bounded single verifier pass is implemented but its measurable-value gate is pending. M12 keeps `ONE_SHOT` as the active authority; `TARGETED` remains inactive. Canonical v1 content changes flow through `CanonicalPolicyDraft` and `CanonicalPolicyWriter` into immutable `PolicyRevision` history plus the current operational `Policy` projection. Terms with revisions read history only from `PolicyRevision` / `PolicyRevisionChange`; legacy `PolicyHistory` is a bounded fallback for zero-revision terms. M16 still requires separate authorization and selection of one product. Living detail: [`execplans/pipeline-migration-execplan.md`](execplans/pipeline-migration-execplan.md).
 
-**Presentation** on `main` is FastAPI/Jinja/HTMX through `AppRuntime`. Waves 0–5 are implemented in code (auth, shell, database, Bitrix admin, Process Policies, Create COI, admin settings). Page-contract status is still `Approved`, not `Implemented`: recorded operator parity, supported-browser/accessibility evidence, and Streamlit retirement remain open. Per-workflow production feature flags do not exist.
+**Presentation** on `main` is FastAPI/Jinja/HTMX through `AppRuntime`. Waves 0–5 are implemented in code (auth, shell, database, Bitrix admin, Process Policies, Create COI, admin settings). Streamlit `views/` and `app.py` are removed from this branch. Page-contract status is still `Approved`, not `Implemented`: recorded operator evidence and Streamlit Cloud retirement remain open. Per-workflow production feature flags do not exist.
 
 **Identity after cutover:** commercial policies may have `account_id` and null `customer_id`. That is expected (no invented servicing person), not a failed backfill. The Database assignment queue is optional contact work.
 
-**Bitrix premium import** MVP is operational in FastAPI (`/admin/bitrix-premiums`) and in the frozen Streamlit app: read-only fetch, policy-number matching, review, apply with audit, and scheduled auto-sync. Ranked multi-signal matching and memorandum upload automation remain future work.
+**Bitrix premium import** MVP is operational in FastAPI (`/admin/bitrix-premiums`). Ranked multi-signal matching and memorandum upload automation remain future work.
 
 ## Near-term outcomes
 
@@ -22,7 +22,7 @@ The M0–M15 implementation is present on `main`. Open extraction gates are M11 
 
 The next presentation step is recorded operator evidence, not another UI rewrite. Detail: [`execplans/htmx_jinja_migration.md`](execplans/htmx_jinja_migration.md).
 
-- Record operator parity for Process Policies and Create COI against the frozen Streamlit app. Active detail: [`execplans/streamlit_parity_web_workflows_2026-07.md`](execplans/streamlit_parity_web_workflows_2026-07.md).
+- Record operator evidence for Process Policies and Create COI on FastAPI.
 - Rehearse Railway backup/restore, object-storage recovery, and soak. Malware scanning is still allow-all.
 - Confirm Railway Celery vs inline job dispatch from actual service env (`WEB_EXTRACTION_JOBS_CELERY` / `WEB_REPORT_JOBS_CELERY`); do not assume from local defaults.
 - Build the extraction evaluation corpus required for protected accuracy baselines. See [`execplans/extraction_enterprise_hardening.md`](execplans/extraction_enterprise_hardening.md).
@@ -47,7 +47,7 @@ Cutover requirements and observable contracts are defined in [`page-contracts/RE
 
 Explicitly not committed until prerequisites or credentials exist:
 
-- **Streamlit retirement:** FastAPI admin settings (users, usage, retention, backup/restore) exist on `main`. Full Streamlit Cloud retirement still needs recorded cutover evidence and an owner decision.
+- **Streamlit Cloud:** FastAPI admin settings (users, usage, retention, backup/restore) exist on `main`, and Streamlit presentation is removed from this branch. Full Streamlit Cloud retirement still needs recorded cutover evidence and an owner decision.
 - **Railway DR / soak:** Hosted PostgreSQL is already the FastAPI production datastore. Managed restore drills, soak records, and malware-scanner cutover remain deferred. Hobby-tier hosting is for demos; Pro-tier is required before daily business dependence.
 - **Provider integrations:** EZLynx and IVANS adapters behind contract-gated credentials; shared integration mapping table and conflict review screens.
 - **Bitrix memorandum automation:** Webhook-driven PDF fetch, background extraction, status fields on CRM records, and idempotent reconciliation.

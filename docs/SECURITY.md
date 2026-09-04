@@ -77,7 +77,7 @@ The unused natural-language SQL method in `PolicyQueryService` must not be expos
 
 Neutralize spreadsheet formula injection in CSV and XLSX exports. Export generation and download are separate auditable operations.
 
-Production secrets live in the approved secret manager—never source control, images, logs, browser responses, templates, or portable backups. Protect OIDC credentials, Gmail encryption key, Gemini API key, provider credentials, session/CSRF material, and database/storage/scanner credentials. Never commit credential files or Gemini-key-shaped artifacts at the repository root; dev keys belong in environment variables or ignored `.streamlit/secrets.toml` only.
+Production secrets live in the approved secret manager—never source control, images, logs, browser responses, templates, or portable backups. Protect OIDC credentials, Gmail encryption key, Gemini API key, provider credentials, session/CSRF material, and database/storage/scanner credentials. Never commit credential files or Gemini-key-shaped artifacts at the repository root; local development keys belong in environment variables only.
 
 ## Logging, audit, and telemetry
 
@@ -95,4 +95,4 @@ Run dedicated security review before first public staging exposure, before first
 
 ## Incident expectations
 
-On suspected session or credential compromise: revoke affected sessions, rotate relevant secrets, disable affected provider operations, preserve sanitized evidence, audit the response. On malicious upload: quarantine, record safe outcome, follow retention policy without exposing content to templates or processors. On ambiguous external side effect: stop automatic retry and reconcile using provider identifiers. On authorization bypass or sensitive-data disclosure: disable affected feature and return workflow to Streamlit while remediation proceeds. Detailed runbooks: [`OPERATIONS.md`](OPERATIONS.md).
+On suspected session or credential compromise: revoke affected sessions, rotate relevant secrets, disable affected provider operations, preserve sanitized evidence, audit the response. On malicious upload: quarantine, record safe outcome, follow retention policy without exposing content to templates or processors. On ambiguous external side effect: stop automatic retry and reconcile using provider identifiers. On authorization bypass or sensitive-data disclosure: disable the affected feature while remediation proceeds. Detailed runbooks: [`OPERATIONS.md`](OPERATIONS.md).

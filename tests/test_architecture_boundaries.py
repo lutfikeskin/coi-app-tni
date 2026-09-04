@@ -65,75 +65,15 @@ def test_extraction_pipeline_does_not_import_or_construct_gemini_adapter():
     assert "GeminiTransport" not in constructed_names
 
 
-def test_views_do_not_construct_migrated_backend_services_directly():
-    forbidden_calls = {
-        "PolicyService",
-        "PolicyQueryService",
-        "PolicyPersistenceService",
-        "TelemetryQueryService",
-        "COIDraftOperationService",
-        "GmailCredentialService",
-        "ExtractionService",
-        "AuditService",
-        "TelemetryService",
-        "append_coi_holder",
-        "load_coi_holders",
-    }
-    offenders: list[str] = []
-    for path in _python_files(ROOT / "views", ROOT / "app.py"):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            func = node.func
-            name = func.id if isinstance(func, ast.Name) else None
-            if name in forbidden_calls:
-                offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}: {name}()")
-
-    assert offenders == []
-
-
-def test_views_do_not_use_hidden_app_runtime_session_state_lookup():
-    offenders: list[str] = []
-    for path in _python_files(ROOT / "views"):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Subscript):
-                if ast.unparse(node.value) == "st.session_state" and ast.unparse(node.slice) in {
-                    "'_app_runtime'",
-                    '"_app_runtime"',
-                }:
-                    offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}")
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                if ast.unparse(node.func.value) == "st.session_state" and node.func.attr == "get":
-                    if node.args and ast.unparse(node.args[0]) in {"'_app_runtime'", '"_app_runtime"'}:
-                        offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}")
-
-    assert offenders == []
-
-
-def test_views_do_not_call_log_event_directly():
-    offenders: list[str] = []
-    for path in _python_files(ROOT / "views", ROOT / "app.py"):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call):
-                func = node.func
-                if isinstance(func, ast.Name) and func.id == "log_event":
-                    offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}: log_event()")
-
-    assert offenders == []
-
-
 def test_backend_layers_do_not_import_streamlit():
     checked_roots = [
-        ROOT / "core" / "application",
-        ROOT / "core" / "platform",
+        ROOT / "core",
         ROOT / "modules",
+        ROOT / "web",
+        ROOT / "worker",
     ]
-    checked_files = [ROOT / "core" / "services.py"]
     offenders: list[str] = []
-    for path in _python_files(*checked_roots, *checked_files):
+    for path in _python_files(*checked_roots):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -147,6 +87,28 @@ def test_backend_layers_do_not_import_streamlit():
     assert offenders == []
 
 
+def test_streamlit_presentation_is_not_on_main():
+    leftover = []
+    if (ROOT / "app.py").exists():
+        leftover.append("app.py")
+    if (ROOT / "views").exists():
+        leftover.append("views/")
+    if (ROOT / "core" / "platform" / "streamlit_adapter.py").exists():
+        leftover.append("core/platform/streamlit_adapter.py")
+    assert leftover == []
+
+
+def test_requirements_do_not_include_streamlit():
+    requirements = (ROOT / "requirements.txt").read_text(encoding="utf-8")
+    offenders = [
+        line.strip()
+        for line in requirements.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+        and line.split(">", 1)[0].split("=", 1)[0].split("<", 1)[0].strip().lower().startswith("streamlit")
+    ]
+    assert offenders == []
+
+
 def test_docs_do_not_contain_generated_pdf_outputs():
     offenders = [
         str(path.relative_to(ROOT))
@@ -157,104 +119,9 @@ def test_docs_do_not_contain_generated_pdf_outputs():
     assert offenders == []
 
 
-_CUSTOMER_RESOLVER_ALLOWLIST = {
-    ROOT / "views" / "process_policies_review.py",
-    ROOT / "views" / "process_policies_review_form.py",
-    ROOT / "views" / "process_policies_review_duplicate.py",
-}
-
-_GET_SESSION_ALLOWLIST = {
-    ROOT / "views" / "create_coi.py",
-    ROOT / "views" / "process_policies.py",
-    ROOT / "views" / "process_policies_review.py",
-    ROOT / "views" / "process_policies_review_form.py",
-    ROOT / "views" / "process_policies_review_duplicate.py",
-    ROOT / "views" / "process_policies_endorsement.py",
-    ROOT / "views" / "process_policies_extraction.py",
-    ROOT / "views" / "coi" / "bulk_ui.py",
-    ROOT / "views" / "coi" / "gmail_draft_ui.py",
-    ROOT / "views" / "coi" / "holder_ui.py",
-    ROOT / "views" / "coi" / "preview_ui.py",
-}
-
-
-def test_views_do_not_construct_customer_resolver_outside_review_modules():
-    offenders: list[str] = []
-    for path in _python_files(ROOT / "views", ROOT / "app.py"):
-        if path in _CUSTOMER_RESOLVER_ALLOWLIST:
-            continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            func = node.func
-            if isinstance(func, ast.Name) and func.id == "CustomerResolver":
-                offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}: CustomerResolver()")
-
-    assert offenders == []
-
-
-def test_views_use_get_session_only_in_documented_coi_and_review_modules():
-    offenders: list[str] = []
-    for path in _python_files(ROOT / "views", ROOT / "app.py"):
-        if path in _GET_SESSION_ALLOWLIST:
-            continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            func = node.func
-            if isinstance(func, ast.Name) and func.id == "get_session":
-                offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}: get_session()")
-
-    assert offenders == []
-
-
-def test_views_do_not_import_integration_sync_run():
-    offenders: list[str] = []
-    for path in _python_files(ROOT / "views", ROOT / "app.py"):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    if alias.name.endswith("IntegrationSyncRun"):
-                        offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}: import {alias.name}")
-            elif isinstance(node, ast.ImportFrom):
-                module = node.module or ""
-                for alias in node.names:
-                    if alias.name == "IntegrationSyncRun":
-                        offenders.append(
-                            f"{path.relative_to(ROOT)}:{node.lineno}: from {module} import IntegrationSyncRun"
-                        )
-
-    assert offenders == []
-
-
-def test_views_do_not_import_gmail_or_telemetry_directly():
-    forbidden_modules = {
-        "core.gmail_service",
-        "core.telemetry",
-        "core.coi_draft_operations",
-    }
-    offenders: list[str] = []
-    for path in _python_files(ROOT / "views", ROOT / "app.py"):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    if alias.name in forbidden_modules:
-                        offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}: import {alias.name}")
-            elif isinstance(node, ast.ImportFrom):
-                module = node.module or ""
-                if module in forbidden_modules:
-                    offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}: from {module}")
-
-    assert offenders == []
-
-
 def test_production_code_does_not_define_or_import_policy_service_facade():
     offenders: list[str] = []
-    for path in _python_files(ROOT / "core", ROOT / "web", ROOT / "views", ROOT / "app.py"):
+    for path in _python_files(ROOT / "core", ROOT / "web"):
         text = path.read_text(encoding="utf-8")
         rel = str(path.relative_to(ROOT))
         if "class PolicyService" in text:

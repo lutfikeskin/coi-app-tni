@@ -25,7 +25,7 @@
   font-size: 13px;
 }
 
-:where(.migration-card, .policy-table-wrap, .report-builder, .report-estimate, .detail-grid, .record-list, .coverage-grid article, .deferred-report-grid article, .expiration-group, .analytics-panel, .recent-panel, .lookup-panel, .process-upload, .process-queue, .review-workspace, .coi-workspace, .coi-panel, .coi-preview, .telemetry-card, .audit-results, .bitrix-card, .bx-sync-card, .bx-table-wrap) {
+:where(.policy-table-wrap, .report-builder, .report-estimate, .detail-grid, .record-list, .coverage-grid article, .deferred-report-grid article, .expiration-group, .analytics-panel, .recent-panel, .lookup-panel, .process-upload, .process-queue, .review-workspace, .coi-workspace, .coi-panel, .coi-preview, .telemetry-card, .audit-results, .bitrix-card, .bx-sync-card, .bx-table-wrap) {
   border-color: var(--border-soft);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-quiet);

@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from core.database import AppEvent, ApiUsage, get_session, init_db
 from core.services import UsageService
 from core.telemetry import TelemetryService, log_timing, persist_event, private_hash, redact_payload
-from views.telemetry import _build_window, _coi_stats, _extraction_stats
+from core.application.telemetry_queries import build_window, coi_stats, extraction_stats
 
 
 def test_redact_payload_masks_sensitive_fields(monkeypatch):
@@ -122,7 +122,7 @@ def test_telemetry_coi_stats_counts_bulk_generated_files(tmp_path):
         metadata={"generated_count": 20, "requested_count": 20},
     )
 
-    stats = _coi_stats(session, _build_window("Last 30 days"))
+    stats = coi_stats(session, build_window("Last 30 days"))
 
     assert stats["single"] == 1
     assert stats["bulk"] == 20
@@ -186,7 +186,7 @@ def test_extraction_stats_counts_persisted_events(tmp_path):
         metadata={"file_hash": "hash2"},
     )
 
-    stats = _extraction_stats(session, _build_window("Last 30 days"))
+    stats = extraction_stats(session, build_window("Last 30 days"))
 
     assert stats["started"] == 1
     assert stats["completed_success"] == 1
