@@ -73,3 +73,23 @@ def test_database_tabs_swap_content_without_reloading_shell(admin_page, base_url
     expect(admin_page.locator("#customer-results")).to_be_visible()
     expect(admin_page.locator("#policy-results")).to_have_count(0)
     expect(admin_page.locator('#database-tabs a[aria-current="page"]')).to_have_text("Customers")
+
+
+def test_column_chooser_dismisses_on_escape_and_outside_click(admin_page, base_url):
+    """Wave 3: the column chooser closes on Escape and outside clicks."""
+    errors = attach_console_collector(admin_page)
+    admin_page.goto(f"{base_url}/database/policies")
+    chooser = admin_page.locator("details.policy-columns")
+    expect(chooser).to_be_visible()
+    summary = chooser.locator("summary")
+    summary.click()
+    expect(chooser).to_have_attribute("open", "")
+    admin_page.keyboard.press("Escape")
+    assert chooser.evaluate("element => !element.hasAttribute('open')")
+    expect(summary).to_be_focused()
+    summary.click()
+    expect(chooser).to_have_attribute("open", "")
+    admin_page.locator("h1").click()
+    assert chooser.evaluate("element => !element.hasAttribute('open')")
+    assert_no_console_errors(errors)
+    assert_no_csrf_json_error(admin_page)

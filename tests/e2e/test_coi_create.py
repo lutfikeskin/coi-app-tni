@@ -24,8 +24,10 @@ def _select_policy(admin_page) -> None:
     results = admin_page.locator("#create-coi-search-results")
     expect(results).to_contain_text(POLICY_NUMBER, timeout=10000)
     results.locator(".coi-combobox-option", has_text=POLICY_NUMBER).first.click()
+    # Selection surfaces as real text (chip), never as placeholder content.
+    expect(admin_page.locator(".coi-selected-value")).to_contain_text(POLICY_NUMBER)
     expect(admin_page.locator("#create-coi-query")).to_have_attribute(
-        "placeholder", re.compile(POLICY_NUMBER)
+        "placeholder", re.compile(r"^Type a policy number")
     )
     expect(admin_page.locator(".coi-clear-policy")).to_be_visible()
 
@@ -39,7 +41,7 @@ def _select_first_holder(admin_page) -> None:
     expect(options.first).to_be_visible()
     selected_name = options.first.locator("strong").inner_text().strip()
     options.first.click()
-    expect(holder_input).to_have_attribute("placeholder", selected_name)
+    expect(holder_input).to_have_attribute("placeholder", re.compile(r"^Type a holder name"))
     expect(holder_input).to_have_value("")
 
 
@@ -155,11 +157,35 @@ def test_holder_search_is_keyboard_operable(admin_page, base_url):
         holder_input.click()
     options = admin_page.locator("#coi-holder-options .coi-combobox-option")
     expect(options.first).to_be_visible(timeout=10000)
+    # APG pattern: DOM focus stays in the input; arrows move a virtual cursor.
     holder_input.press("ArrowDown")
-    focused = admin_page.locator("#coi-holder-options .coi-combobox-option:focus")
-    expect(focused).to_be_visible(timeout=10000)
-    focused.press("Enter")
+    expect(holder_input).to_be_focused()
+    expect(holder_input).to_have_attribute("aria-activedescendant", re.compile(r".+"))
+    active_id = holder_input.get_attribute("aria-activedescendant")
+    assert active_id
+    expect(admin_page.locator(f"#{active_id}")).to_be_visible()
+    holder_input.press("Enter")
     expect(admin_page.locator("#holder-name-overlay")).to_be_visible(timeout=10000)
+
+
+def test_policy_combobox_keeps_focus_and_announces_active(admin_page, base_url):
+    errors = attach_console_collector(admin_page)
+    admin_page.goto(f"{base_url}/coi/create")
+    box = admin_page.locator("#create-coi-query")
+    box.fill(POLICY_NUMBER)
+    results = admin_page.locator("#create-coi-search-results")
+    expect(results).to_contain_text(POLICY_NUMBER, timeout=10000)
+    box.press("ArrowDown")
+    expect(box).to_be_focused()
+    expect(box).to_have_attribute("aria-expanded", "true")
+    active_id = box.get_attribute("aria-activedescendant")
+    assert active_id, "ArrowDown must expose an active option"
+    active_number = admin_page.locator(f"#{active_id} strong").inner_text().strip()
+    assert active_number
+    box.press("Enter")
+    expect(admin_page.locator(".coi-selected-value")).to_contain_text(active_number)
+    assert_no_console_errors(errors)
+    assert_no_csrf_json_error(admin_page)
 
 
 def test_preview_generates_after_policy_and_holder_selected(admin_page, base_url):

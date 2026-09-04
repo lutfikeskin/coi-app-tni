@@ -1,4 +1,7 @@
-<section id="process-policies-queue" class="process-queue" aria-live="polite">
+<section id="process-policies-queue" class="process-queue">
+  {# No section-level live region: the whole queue re-renders on poll and would
+     re-announce every table. Status changes announce via the count badge and
+     empty states below, each role="status". #}
   <div class="section-heading process-queue-heading">
     <div>
       <p class="page-kicker">Live</p>

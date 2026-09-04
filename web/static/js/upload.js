@@ -321,11 +321,10 @@
       if (!form) return;
       describeUploadSelection(form);
     });
-    zone.addEventListener('keydown', (event) => {
-      if (!['Enter', ' '].includes(event.key)) return;
-      event.preventDefault();
-      zone.querySelector('[data-upload-input]')?.click();
-    });
   });
+  // NOTE (Wave 3): the dropzone wrapper is intentionally NOT focusable. The
+  // file input inside is the keyboard control (native Space/Enter), with
+  // :focus-within styling on the wrapper. The former keydown-forwarder here
+  // was removed with the wrapper's tabindex/role.
 
 })();

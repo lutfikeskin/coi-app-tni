@@ -7,6 +7,9 @@
   </div>
   <div class="coi-top-bar">
     <div class="coi-top-search">
+      {% if coi.policy %}
+      <p class="coi-selected-value">Selected policy: <strong>{{ coi.policy.policy_number }} — {{ coi.policy.insured_name }}</strong> · {{ coi.policy.carrier_name }}</p>
+      {% endif %}
       {% include "fragments/create_coi_policy_search.html" %}
     </div>
     <div class="coi-mode-control">

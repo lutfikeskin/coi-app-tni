@@ -14,8 +14,7 @@
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="idempotency_key" value="{{ runs.upload.idempotency_key }}">
     <div class="process-upload-files">
-      <div class="upload-dropzone" data-upload-dropzone tabindex="0" role="button"
-        aria-label="Drag and drop PDFs here, or choose files">
+      <div class="upload-dropzone" data-upload-dropzone>
         <span class="upload-dropzone-icon" aria-hidden="true">↑</span>
         <p><strong>Drop policy PDFs here</strong><span>or choose files from your computer</span></p>
         <input id="process-policy-files" type="file" name="file" accept="application/pdf,.pdf" multiple required

@@ -1,5 +1,15 @@
 /* Create COI page styles. */
 
+/* Selected-value chip: real text for the chosen policy (never placeholder). */
+.coi-selected-value {
+  margin: 8px 0 0;
+  color: var(--ink-secondary);
+  font-size: .8rem;
+}
+.coi-selected-value strong {
+  color: var(--ink-strong);
+}
+
 /* COI: a staged form and document preview, using the existing server-side workspace. */
 .coi-workspace { margin-top: 28px; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .coi-top-bar { padding: 12px; border: 1px solid var(--border-soft); border-radius: var(--radius-md); background: rgba(255,255,255,.76); box-shadow: var(--shadow-quiet); }

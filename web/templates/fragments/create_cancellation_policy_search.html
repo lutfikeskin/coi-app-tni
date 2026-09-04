@@ -13,7 +13,7 @@
         value=""
         autocomplete="off"
         data-combobox-input
-        placeholder="{% if cancellation.policy %}{{ cancellation.policy.policy_number }} — {{ cancellation.policy.insured_name }} · {{ cancellation.policy.carrier_name }}{% else %}Type a policy number, insured, VIN, or interest{% endif %}"
+        placeholder="Type a policy number, insured, VIN, or interest"
         hx-get="/cancellation/create/search"
         hx-target="#create-cancellation-search-results"
         hx-swap="innerHTML"
@@ -31,4 +31,7 @@
     <a class="coi-reset-link coi-clear-policy" href="{{ cancellation.clear_policy_href }}">Clear</a>
     {% endif %}
   </div>
+  {% if cancellation.policy %}
+  <p class="coi-selected-value">Selected policy: <strong>{{ cancellation.policy.policy_number }} — {{ cancellation.policy.insured_name }}</strong></p>
+  {% endif %}
 </div>

@@ -403,3 +403,18 @@ def test_review_autosave_conflict_recovers_on_next_keystroke(admin_page, base_ur
     # Leave the shared seeded job as found for later tests.
     with admin_page.expect_response(re.compile(r"/review/draft$"), timeout=10_000):
         admin_page.locator('input[name="insured_name"]').fill("Ada Lovelace")
+
+
+def test_upload_dropzone_exposes_single_tab_stop(admin_page, base_url):
+    """Wave 3: the file input (not the wrapper div) is the keyboard control."""
+    errors = attach_console_collector(admin_page)
+    admin_page.goto(f"{base_url}/policies/process")
+    zone = admin_page.locator("[data-upload-dropzone]")
+    expect(zone).to_be_visible()
+    assert zone.get_attribute("tabindex") is None
+    assert zone.get_attribute("role") is None
+    file_input = admin_page.locator("[data-upload-input]")
+    file_input.focus()
+    expect(file_input).to_be_focused()
+    assert_no_console_errors(errors)
+    assert_no_csrf_json_error(admin_page)
