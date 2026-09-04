@@ -432,6 +432,24 @@
   background: var(--brand-soft);
 }
 
+@media (max-width: 1100px) {
+  .metric-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .expiration-columns {
+    grid-template-columns: 1fr;
+  }
+
+  .policy-filters {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .search-field {
+    grid-column: 1 / -1;
+  }
+}
+
 .carrier-bars progress,
 .timeline-bars progress {
   accent-color: var(--brand);

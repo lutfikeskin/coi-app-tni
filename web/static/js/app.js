@@ -160,6 +160,10 @@
         if (fallback) fallback.textContent = message;
       }
     },
+    clearError() {
+      const errors = document.querySelector('.global-errors');
+      if (errors) errors.textContent = '';
+    },
     status(message) {
       const status = document.querySelector('.global-status');
       if (status) status.textContent = message;
@@ -167,6 +171,25 @@
   };
 
   const announceGlobalError = (message) => window.TNIAnnounce.error(message);
+
+  document.body.addEventListener('htmx:afterRequest', (event) => {
+    const xhr = event.detail?.xhr;
+    if (!xhr || xhr.status < 200 || xhr.status >= 300) return;
+    const path = event.detail?.pathInfo?.requestPath || xhr.responseURL || '';
+    if (String(path).includes('/review/draft')) return;
+    const elt = event.detail?.elt;
+    const target = event.detail?.target;
+    if (elt instanceof Element && elt.closest('form[data-review-draft-autosave]')) {
+      return;
+    }
+    if (target instanceof Element && (
+      target.id === 'process-policies-review-form'
+      || target.closest('form[data-review-draft-autosave]')
+    )) {
+      return;
+    }
+    window.TNIAnnounce.clearError();
+  });
 
   document.body.addEventListener('htmx:responseError', (event) => {
     const elt = event.detail?.elt;

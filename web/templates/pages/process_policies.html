@@ -5,16 +5,7 @@
 <a class="process-manual-link refresh-label" href="/policies/process/manual">Enter a policy manually</a>
 {% endcall %}
 
-{# Wave 4: the stepper reflects live state instead of pinning step 1. queue
-   comes from the page context (same object as the queue fragment below). #}
-{% set _saved = request.query_params.get('saved') == '1' or request.query_params.get('manual_saved') == '1' %}
-{% set _extracting = request.query_params.get('uploaded') or queue.waiting_count or queue.active_rows or queue.decision_rows %}
-{% set _step = 3 if _saved else (2 if _extracting else 1) %}
-<ol class="process-stepper" aria-label="Workflow steps">
-  <li{% if _step == 1 %} class="is-active" aria-current="step"{% endif %}><span>1</span><div><strong>Upload</strong><small>Choose PDFs</small></div></li>
-  <li{% if _step == 2 %} class="is-active" aria-current="step"{% endif %}><span>2</span><div><strong>Extract</strong><small>Runs automatically</small></div></li>
-  <li{% if _step == 3 %} class="is-active" aria-current="step"{% endif %}><span>3</span><div><strong>Save</strong><small>Or review first</small></div></li>
-</ol>
+{% include "fragments/process_policies_stepper.html" %}
 
 {# Wave 4: plain notices via the shared macro; rich linked notices below stay
    hand-rolled because ui.notice takes plain text. #}

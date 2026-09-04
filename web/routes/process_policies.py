@@ -293,7 +293,19 @@ def _queue_view(request: Request, context: RequestContext):
                     # Keep the queue available even when one review artifact is stale
                     # or unavailable. The job page renders the scoped safe error.
                     continue
-    return present_process_policies_queue(details, reviews=reviews)
+    return present_process_policies_queue(
+        details,
+        reviews=reviews,
+        saved=(
+            request.query_params.get("saved") == "1"
+            or request.query_params.get("manual_saved") == "1"
+        ),
+    )
+
+
+def _hx_target_id(request: Request) -> str:
+    raw = (request.headers.get("HX-Target") or "").strip()
+    return raw[1:] if raw.startswith("#") else raw
 
 
 def _queue_status_response(
@@ -307,7 +319,7 @@ def _queue_status_response(
         template_name = (
             "fragments/process_policies_queue_poll.html"
             if poll_partial
-            else "fragments/process_policies_queue.html"
+            else "fragments/process_policies_queue_hx.html"
         )
         return templates.TemplateResponse(
             request=request,
@@ -441,7 +453,8 @@ def process_policies_queue_status(
     request: Request,
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
-    return _queue_status_response(request, context, poll_partial=True)
+    poll_partial = _hx_target_id(request) != "process-policies-queue"
+    return _queue_status_response(request, context, poll_partial=poll_partial)
 
 
 def _per_file_idempotency_key(request_key: str, file_sha256: str) -> str:

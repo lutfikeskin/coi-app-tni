@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from functools import lru_cache
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse
@@ -50,22 +49,6 @@ NAV_ITEMS = (
     NavItem("Evaluation Corpus", "/admin/evaluation-corpus", Capability.TELEMETRY_READ, "admin", "document"),
     NavItem("Audit Log", "/admin/audit-log", Capability.AUDIT_READ, "admin", "audit"),
 )
-
-
-@lru_cache(maxsize=1)
-def asset_version() -> str:
-    """Short git sha for static cache-busting; 'dev' when unavailable."""
-    try:
-        import subprocess
-
-        return subprocess.run(
-            ["git", "rev-parse", "--short", "HEAD"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-        ).stdout.strip() or "dev"
-    except Exception:
-        return "dev"
 
 
 PAGE_TITLES = {
@@ -164,7 +147,7 @@ def build_shell_context(request: Request, context: RequestContext) -> dict:
         "settings_visible": settings_visible,
         "active_path": request.url.path,
         "page_title": PAGE_TITLES.get(request.url.path, "TNI COI Platform"),
-        "asset_version": asset_version(),
+        "asset_version": request.app.state.web_settings.asset_version,
         "identity_email": context.user_email,
         "identity_initials": initials,
         "role_label": "Admin" if context.is_admin else "Operator",

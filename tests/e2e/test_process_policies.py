@@ -437,6 +437,9 @@ def test_upload_refreshes_queue_without_full_reload(admin_page, base_url, tmp_pa
     pdf_path = tmp_path / "upload-noreload.pdf"
     pdf_path.write_bytes(blank_pdf())
     admin_page.goto(f"{base_url}/policies/process")
+    admin_page.evaluate(
+        "() => { document.querySelector('.global-errors').textContent = 'stale error'; }"
+    )
     # NOTE: history.replaceState also fires framenavigated, so only full
     # document loads count as reloads here.
     loads = []
@@ -453,6 +456,11 @@ def test_upload_refreshes_queue_without_full_reload(admin_page, base_url, tmp_pa
     expect(queue).to_be_visible()
     # The uploaded file shows up in the live queue without a reload.
     expect(queue).to_contain_text("upload-noreload.pdf", timeout=15_000)
+    expect(queue.locator(".process-queue-empty")).to_have_count(0)
+    badge = queue.locator(".process-queue-count")
+    if badge.count():
+        expect(badge.first).not_to_have_text("")
+    expect(admin_page.locator(".global-errors")).to_have_text("")
     assert not loads, f"upload caused full document loads: {loads}"
     assert_no_console_errors(errors)
     assert_no_csrf_json_error(admin_page)

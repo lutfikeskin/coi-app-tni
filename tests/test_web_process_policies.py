@@ -37,6 +37,7 @@ from core.database import (
 )
 from core.platform.unit_of_work import UnitOfWork
 from web.app import create_app
+from web.presenters.process_policies import process_policies_workflow_step
 from web.security.rate_limit import MemoryRateLimiter
 from web.settings import WebSettings
 
@@ -531,6 +532,116 @@ def test_upload_and_job_status_with_inline_executor(monkeypatch, tmp_path):
         assert "Recent activity" in settled_queue.text
         assert "Completed" in settled_queue.text
         assert "All documents handled." in settled_queue.text
+
+
+def test_queue_status_poll_omits_section_wrapper(monkeypatch, tmp_path):
+    db_path = tmp_path / "process-queue-poll.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _session(engine, role="user", email="operator@example.com")
+
+    with TestClient(
+        create_app(
+            _settings(extraction_jobs_inline_enabled=True),
+            rate_limiter=MemoryRateLimiter(),
+        )
+    ) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        poll = client.get(
+            "/policies/process/queue/status",
+            headers={
+                "HX-Request": "true",
+                "HX-Target": "process-policies-queue-inflight",
+            },
+        )
+
+    assert poll.status_code == 200
+    assert 'id="process-policies-queue-inflight"' in poll.text
+    assert '<section id="process-policies-queue"' not in poll.text
+    assert "Waiting for uploads" not in poll.text
+    assert "process-policies-stepper" not in poll.text
+
+
+def test_queue_status_full_target_replaces_empty_state_and_oob_stepper(
+    monkeypatch, tmp_path
+):
+    db_path = tmp_path / "process-queue-full.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _session(engine, role="user", email="operator@example.com")
+    pdf = _blank_pdf()
+    with UnitOfWork(engine) as uow:
+        user = uow.session.query(AppUser).filter_by(email="operator@example.com").one()
+        actor = AuditActor(user_id=int(user.id), email=user.email, role=user.role)
+        ExtractionJobService(
+            uow.session, InMemoryArtifactStore(), actor=actor
+        ).create_process_pdf_job(
+            content=pdf,
+            filename="full-queue.pdf",
+            content_type="application/pdf",
+            sha256=hashlib.sha256(pdf).hexdigest(),
+            idempotency_key="full-queue-status-1",
+        )
+        uow.commit()
+
+    with TestClient(
+        create_app(
+            _settings(extraction_jobs_inline_enabled=True),
+            rate_limiter=MemoryRateLimiter(),
+        )
+    ) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        hashed = client.get(
+            "/policies/process/queue/status",
+            headers={
+                "HX-Request": "true",
+                "HX-Target": "#process-policies-queue",
+            },
+        )
+        plain = client.get(
+            "/policies/process/queue/status",
+            headers={
+                "HX-Request": "true",
+                "HX-Target": "process-policies-queue",
+            },
+        )
+        saved_page = client.get("/policies/process?saved=1")
+
+    assert hashed.status_code == 200
+    assert '<section id="process-policies-queue"' in hashed.text
+    assert "full-queue.pdf" in hashed.text
+    assert "Waiting for uploads" not in hashed.text
+    assert "process-queue-count" in hashed.text
+    assert 'id="process-policies-stepper"' in hashed.text
+    assert 'hx-swap-oob="outerHTML"' in hashed.text
+    assert 'aria-current="step"' in hashed.text
+    assert "<strong>Extract</strong>" in hashed.text
+    extract_li = re.search(
+        r'<li([^>]*)><span>2</span><div><strong>Extract</strong>',
+        hashed.text,
+    )
+    assert extract_li is not None
+    assert "aria-current" in extract_li.group(1)
+    assert plain.text == hashed.text
+    assert saved_page.status_code == 200
+    save_li = re.search(
+        r'<li([^>]*)><span>3</span><div><strong>Save</strong>',
+        saved_page.text,
+    )
+    assert save_li is not None
+    assert "aria-current" in save_li.group(1)
+    stepper_tag = re.search(
+        r'<ol id="process-policies-stepper"[^>]*>', saved_page.text
+    )
+    assert stepper_tag is not None
+    assert "hx-swap-oob" not in stepper_tag.group(0)
+
+
+def test_process_policies_workflow_step_rules():
+    assert process_policies_workflow_step(saved=False, extracting=False) == 1
+    assert process_policies_workflow_step(saved=False, extracting=True) == 2
+    assert process_policies_workflow_step(saved=True, extracting=False) == 3
+    assert process_policies_workflow_step(saved=True, extracting=True) == 3
 
 
 def test_queued_extraction_uses_status_badge_without_queue_progress(monkeypatch, tmp_path):

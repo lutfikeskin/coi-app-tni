@@ -163,3 +163,33 @@ def test_settings_backup_prepare_downloads_once_and_audits(monkeypatch, tmp_path
     assert repeated.status_code == 404
     with UnitOfWork(engine) as uow:
         assert uow.session.query(AuditEvent).filter_by(action="admin.backup_exported").count() == 1
+
+
+def test_asset_version_from_env_sources():
+    explicit = WebSettings.from_env(
+        {
+            "WEB_PUBLIC_ORIGIN": "http://127.0.0.1:8080",
+            "WEB_ASSET_VERSION": "abc123",
+            "RAILWAY_GIT_COMMIT_SHA": "deadbeefdeadbeef",
+        }
+    )
+    assert explicit.asset_version == "abc123"
+
+    railway = WebSettings.from_env(
+        {
+            "WEB_PUBLIC_ORIGIN": "http://127.0.0.1:8080",
+            "RAILWAY_GIT_COMMIT_SHA": "deadbeefdeadbeef",
+        }
+    )
+    assert railway.asset_version == "deadbeefdead"
+
+    invalid = WebSettings.from_env(
+        {
+            "WEB_PUBLIC_ORIGIN": "http://127.0.0.1:8080",
+            "WEB_ASSET_VERSION": "bad token!",
+        }
+    )
+    assert invalid.asset_version == "dev"
+
+    default = WebSettings.from_env({"WEB_PUBLIC_ORIGIN": "http://127.0.0.1:8080"})
+    assert default.asset_version == "dev"

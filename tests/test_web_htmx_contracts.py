@@ -16,6 +16,7 @@ TARGET_RE = re.compile(r'hx-target="([^"]+)"')
 ID_RE = re.compile(r'\bid="([^"]+)"')
 OOB_RE = re.compile(r'hx-swap-oob="([^"]*)"')
 GET_RE = re.compile(r'hx-(get|post)="([^"]+)"')
+INLINE_STYLE_RE = re.compile(r'<[^>]*\sstyle="[^"]+"[^>]*>')
 
 
 def _iter_templates():
@@ -84,7 +85,7 @@ def test_no_inline_handlers_or_styles():
     for path in _iter_templates():
         for match in handler_re.finditer(path.read_text(encoding="utf-8")):
             offenders.append(f"{path.relative_to(REPO)}: ...{match.group(0)[:60]}...")
-        for tag in re.findall(r"<[^>]*\\sstyle=\"[^\"]+\"[^>]*>", path.read_text(encoding="utf-8")):
+        for tag in INLINE_STYLE_RE.findall(path.read_text(encoding="utf-8")):
             offenders.append(f"{path.relative_to(REPO)}: {tag[:100]}")
     assert not offenders, "inline handlers/styles (dead under CSP):\n" + "\n".join(offenders[:30])
 
@@ -100,3 +101,36 @@ def test_mutating_hx_requests_declare_swap():
     # Allowlist: fragments that intentionally rely on default innerHTML swap
     # are still flagged here so new code stays explicit.
     assert not offenders, "hx-get/post without hx-swap:\n" + "\n".join(offenders[:30])
+
+
+def test_inline_style_regex_detects_style_attributes():
+    assert INLINE_STYLE_RE.search('<div style="color:red">') is not None
+    assert INLINE_STYLE_RE.search('<div class="style">') is None
+
+
+def _media_1100_bodies(css: str) -> list[str]:
+    bodies: list[str] = []
+    for match in re.finditer(r"@media\s*\(max-width:\s*1100px\)\s*\{", css):
+        start = match.end()
+        depth = 1
+        index = start
+        while index < len(css) and depth:
+            if css[index] == "{":
+                depth += 1
+            elif css[index] == "}":
+                depth -= 1
+            index += 1
+        bodies.append(css[start : index - 1])
+    return bodies
+
+
+def test_page_metric_grid_1100_lives_in_pages_css_not_frozen_shell():
+    shell = (REPO / "web" / "static" / "css" / "shell.css").read_text(encoding="utf-8")
+    pages = (REPO / "web" / "static" / "css" / "pages.css").read_text(encoding="utf-8")
+    shell_blocks = _media_1100_bodies(shell)
+    pages_blocks = _media_1100_bodies(pages)
+    assert not any(".metric-grid" in block for block in shell_blocks)
+    assert any(
+        ".metric-grid" in block and "repeat(3" in block for block in pages_blocks
+    )
+    assert any(".expiration-columns" in block for block in pages_blocks)

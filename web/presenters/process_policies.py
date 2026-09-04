@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 from urllib.parse import urlencode
 from uuid import uuid4
 
@@ -131,6 +132,7 @@ class ProcessPoliciesQueueView:
     empty: bool
     poll: bool
     status_href: str
+    workflow_step: Literal[1, 2, 3] = 1
 
 
 @dataclass(frozen=True)
@@ -472,11 +474,21 @@ def _queue_status(detail: ExtractionJobDetail) -> tuple[str, str]:
     return status.value, status.value.replace("_", " ").title()
 
 
+def process_policies_workflow_step(*, saved: bool, extracting: bool) -> Literal[1, 2, 3]:
+    """Upload → extract → save. Saved query wins over in-flight work."""
+    if saved:
+        return 3
+    if extracting:
+        return 2
+    return 1
+
+
 def present_process_policies_queue(
     details,
     *,
     reviews: dict[str, ExtractionReviewRead] | None = None,
     status_href: str = "/policies/process/queue/status",
+    saved: bool = False,
 ) -> ProcessPoliciesQueueView:
     rows: list[ProcessPoliciesQueueRowView] = []
     active_rows: list[ProcessPoliciesQueueRowView] = []
@@ -556,6 +568,7 @@ def present_process_policies_queue(
     # ``details`` are already newest-first.  A stable rank-only sort preserves
     # created-at/id ordering inside each disposition rank.
     decision_rows.sort(key=lambda row: -row.system_review_priority)
+    extracting = bool(waiting_count or active_rows or decision_rows)
     return ProcessPoliciesQueueView(
         rows=tuple(rows),
         active_rows=tuple(active_rows),
@@ -566,6 +579,9 @@ def present_process_policies_queue(
         empty=not rows,
         poll=poll,
         status_href=status_href,
+        workflow_step=process_policies_workflow_step(
+            saved=saved, extracting=extracting
+        ),
     )
 
 

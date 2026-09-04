@@ -209,22 +209,28 @@
         const loc = xhr.responseURL || action;
         window.setTimeout(() => {
           progress?.hide();
-          if (typeof htmx !== 'undefined' && document.getElementById('process-policies-queue-inflight')) {
+          if (typeof htmx !== 'undefined' && document.getElementById('process-policies-queue')) {
             // Stay on the page: refresh the live queue in place instead of a
             // full reload. The ?uploaded= query is kept in the URL so a
             // refresh still shows the server notice. NOTE: never fetch the
             // page URL with HX-Request here — that route returns the run-list
             // fragment, not the queue. The queue-status endpoint owns this.
+            // Target the outer section (not inflight) so empty copy, count,
+            // and the OOB stepper update. Do not hx-select: that strips OOB.
             try { window.history.replaceState({}, '', loc); } catch (_) { /* ignore */ }
             const announcement = document.querySelector('.global-status');
             if (announcement) {
               announcement.textContent =
                 `Upload complete. ${fileLabel} queued — follow progress in the extraction queue.`;
             }
+            if (window.TNIAnnounce) window.TNIAnnounce.clearError();
+            else {
+              const errors = document.querySelector('.global-errors');
+              if (errors) errors.textContent = '';
+            }
             htmx.ajax('GET', '/policies/process/queue/status', {
-              target: '#process-policies-queue-inflight',
+              target: '#process-policies-queue',
               swap: 'outerHTML',
-              select: '#process-policies-queue-inflight',
             });
             return;
           }

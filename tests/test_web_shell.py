@@ -183,6 +183,28 @@ def test_settings_destination_is_migrated_and_guarded(monkeypatch, tmp_path):
     assert 'aria-current="page"' in response.text
 
 
+def test_shell_assets_use_settings_asset_version(monkeypatch, tmp_path):
+    db_path = tmp_path / "shell-asset-version.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    session = _session(init_db(str(db_path)), role="user", email="operator@example.com")
+    settings = WebSettings(
+        environment="development",
+        public_origin="http://testserver",
+        allowed_hosts=("testserver",),
+        asset_version="build-xyz",
+    )
+    source = (REPO_ROOT / "web" / "routes" / "shell.py").read_text(encoding="utf-8")
+
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        response = client.get("/database")
+
+    assert response.status_code == 200
+    assert "?v=build-xyz" in response.text
+    assert "git rev-parse" not in source
+    assert "subprocess" not in source
+
+
 def test_shell_status_cache_removes_repeated_navigation_queries(monkeypatch, tmp_path):
     db_path = tmp_path / "shell-cache.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
