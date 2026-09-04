@@ -126,7 +126,7 @@ def test_admin_bitrix_page_shows_status_without_webhook_secret(monkeypatch, tmp_
         response = client.get("/admin/bitrix-premiums")
 
     assert response.status_code == 200
-    assert "Sync status" in response.text
+    assert "Auto-sync status" in response.text
     assert "Configured" in response.text
     assert "Enabled" in response.text
     assert "Sync now" in response.text

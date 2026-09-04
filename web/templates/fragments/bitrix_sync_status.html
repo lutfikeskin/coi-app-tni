@@ -11,7 +11,7 @@
       <p class="bx-sync-config">
         Auto-sync: <strong>{% if bitrix.auto_sync_enabled %}Enabled{% else %}Disabled{% endif %}</strong>
         &middot; Interval: <strong>{{ bitrix.interval_hours }}h</strong>
-        &middot; Webhook: <strong>{% if bitrix.webhook_configured %}secrets{% else %}Not configured{% endif %}</strong>
+        &middot; Webhook: <strong>{% if bitrix.webhook_configured %}Configured{% else %}Not configured{% endif %}</strong>
       </p>
 
       {% if bitrix.notice %}
