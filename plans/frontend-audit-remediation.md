@@ -147,3 +147,49 @@ Wave 2 (branch `wave2-js-hygiene`):
 - 2.6 Verified: closure `1513 passed, 25 skipped, 4 failed` (identical 4
   pre-existing failures as Wave 0 baseline); E2E `44 passed` incl. console-error
   and CSRF asserts across upload/review/COI/database flows.
+
+## Appendix C — Wave 3 record (2026-09-04, branch wave3-interactions)
+
+- 3.1 Autosave form-only swap (`htmx.ajax` target+select
+  `#process-policies-review-form`): PDF viewer no longer reloads per keystroke.
+  Focus/caret captured at send and restored after swap; section-level draft
+  notice mirrored from the response via an always-rendered
+  `#process-policies-draft-notice` slot (hidden when empty). `isConnected`
+  guards block detach-blur resends. Draft form carries
+  `data-allow-error-swap` so 409/422 swap as content. Retry delays and
+  `expected_draft_version` semantics unchanged. E2E: focus retention + PDF
+  stability, persistent-409 notice sync, conflict recovery on next keystroke
+  with exact post counts (3). Debug findings (no prod impact): htmx 2.0.9
+  preserves focus across swaps itself; a form-level `beforeSwap` cancel +
+  manual `htmx.swap` fallback caused a resend storm (reverted); blocking
+  inside Playwright route handlers breaks interception (tests avoid it);
+  perpetual frozen-409 fixtures loop by construction — production converges
+  via version bumps (verified: 1 post, saved).
+- 3.2 Queue section `aria-live` removed; count badge/empty states
+  (`role=status`) announce. E2E contract updated.
+- 3.3 Combobox APG pattern (focus in input, `aria-activedescendant` virtual
+  cursor, re-anchor after HTMX swaps); selected values as real chip text in
+  COI/no-loss/cancellation pickers (generic placeholders); holder overlay
+  kept. Column chooser: Escape + outside-click dismissal. E2E updated to the
+  new contracts (keyboard, chip, dismissal).
+- 3.4 Dropzone wrapper unfocusable; file input is the control with
+  `:focus-within` styling; dead keydown forwarder removed. E2E tab-stop test.
+- 3.5 Upload Cancel (aborts XHR, restores form); honest progress copy
+  ("Waiting for server…"); success refreshes `/policies/process/queue/status`
+  in place via htmx.ajax + replaceState (HX page route returns the run-list
+  fragment, so it is never the refresh target); location.assign fallback.
+  E2E: no-reload refresh (load-event detector — framenavigated also fires on
+  replaceState), cancel-abort flow.
+- 3.6 PDF viewer: DPR-scaled canvas, DOM-built toolbar, load hook; review
+  viewers wired via `data-pdf-viewer` (was dormant); lazy iframes. Generic
+  Popover API fallback (class + Escape + focus return) with
+  `[popover]` hidden-until-open CSS. E2E: dual-path evidence jump, synthetic
+  fallback test. Incidental find (deferred): inline `onclick=` on relationship
+  buttons is dead under CSP `script-src 'self'` — Wave 4 item.
+- 3.7 `.global-errors` role=alert region; failures routed there, status kept
+  for transient updates (`window.TNIAnnounce` shared); `aria-invalid` +
+  `aria-describedby` on review fields and all policy editors. COI summary
+  strings lack field refs — linking them needs presenter work (deferred).
+- 3.8 Verified: E2E 53 passed (44 baseline + 9 new); closure suite 1522
+  passed with only the 4 pre-existing Wave-0 failures. Two stale asserts on
+  intended contracts updated (holder placeholder, dropzone label).

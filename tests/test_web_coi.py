@@ -235,7 +235,10 @@ def test_create_coi_shell_replaces_placeholder(monkeypatch, tmp_path):
         )
         assert single_coverage.status_code == 200
         assert 'id="coi-holder-query"' in single_coverage.text
-        assert 'placeholder="Acme Logistics"' in single_coverage.text
+        # Wave 3: selection surfaces in the overlay value, never the placeholder.
+        assert 'placeholder="Type a holder name' in single_coverage.text
+        assert 'id="holder-name-overlay"' in single_coverage.text
+        assert 'value="Acme Logistics"' in single_coverage.text
         assert "Coverages to Include" in single_coverage.text
         assert "General Liability" in single_coverage.text
         # Vehicles picker is Lienholder-only (matches Streamlit).

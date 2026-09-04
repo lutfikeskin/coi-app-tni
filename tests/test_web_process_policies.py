@@ -1459,7 +1459,10 @@ def test_multi_file_upload_creates_jobs_and_populates_queue(monkeypatch, tmp_pat
     with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
         page = client.get("/policies/process")
-        assert "Drag and drop PDFs" in page.text
+        # Wave 3: dropzone wrapper is no longer the labelled control; the
+        # file input carries the label and the zone shows visible guidance.
+        assert "Drop policy PDFs here" in page.text
+        assert 'aria-label="Policy PDF files"' in page.text
         _, idem = _csrf_and_idempotency(page.text)
         response = client.post(
             "/policies/process/uploads",
