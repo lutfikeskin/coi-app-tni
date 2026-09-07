@@ -289,5 +289,6 @@ Live provider tests require explicit authorization and suitable credentials/fixt
 - [ ] Plan for production deployment  (currently the project is deployed on Railway)
 - [ ] Consider adding data extraction library for better extraction
 - [ ] Promote Personal Auto from the thin shared AutoProductProfile to a first-class product module under modules/extraction/products/ (same shape as commercial_auto: schema, prompts, routing, ontology, validators, verification), registered via the ExtractionProductProfile seam — without growing shared global conditionals. Commercial Auto remains the reference module.
+- [ ] Group document generators `coi`, `cancellation`, and `no_loss` under `modules/documents/` (or `modules/issuance/`), keep `modules/extraction/` separate; migrate via thin re-exports at the old import paths first (avoid big-bang), then clean call sites in a follow-up. Defer until after the IT/hosting meeting — pure organizational refactor, no behavior change.
 - [ ] Adding in app AI agent with tool call based workflow for policy management document creation.
 
