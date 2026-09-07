@@ -14,15 +14,7 @@ Historical presentation baseline:
 feat/htmx-jinja-migration
 ```
 
-Active migration plan:
-
-```text
-docs/execplans/pipeline-migration-execplan.md
-```
-
-`main` is FastAPI / Jinja / HTMX, deployed on Railway. Pipeline-migration milestones 0–15 are implemented there. `legacy/streamlit` is the frozen Streamlit Cloud CCM app (hotfix only). Use GitHub Flow: short-lived branches and PRs into `main`. Do not add `dev` or `staging` git branches. Do not develop on `legacy/streamlit`.
-
-This file contains **project-specific architectural and migration rules**.
+`main` is FastAPI / Jinja / HTMX, deployed on Railway. Use GitHub Flow: short-lived branches and PRs into `main`. Do not add `dev` or `staging` git branches. Do not develop on `legacy/streamlit`.
 
 Reusable subagents should remain role-specific and implementation-agnostic. They are expected to read this file, the active ExecPlan, the current task, and the repository before acting.
 
@@ -30,80 +22,13 @@ Reusable subagents should remain role-specific and implementation-agnostic. They
 
 ## Product Goal
 
-Build a modular insurance policy data platform in which document extraction is one ingestion source into a source-neutral canonical policy domain.
-
-The target direction is:
-
-```text
-document / API / manual / import
-        ↓
-CanonicalPolicyDraft
-        ↓
-validation / review
-        ↓
-CanonicalPolicyWriter
-        ↓
-PolicyRevision + current operational projection
-```
-
-For document ingestion:
-
-```text
-PDF
-  ↓
-light preflight
-  ↓
-product + document routing
-  ↓
-product module
-  ↓
-structured AI provider
-  ↓
-deterministic validation
-  ↓
-optional one-pass targeted verification
-  ↓
-CanonicalPolicyDraft
-```
-
----
-
-## Preserve Existing Investments
-
-Do not turn this migration into a rewrite of unrelated application layers.
-
-Preserve unless a milestone explicitly changes them:
-
-- FastAPI / Jinja / HTMX presentation boundaries;
-- `AppRuntime`;
-- `core/application/`;
-- durable jobs;
-- artifact storage;
-- authorization boundaries;
-- extraction job lifecycle;
-- extraction review workflow;
-- duplicate / no-op handling;
-- document provenance;
-- `ExtractionRun`;
-- `ExtractedField`;
-- `PolicyMaster`;
-- `PolicyTerm`;
-- `Account`;
-- `Party`;
-- coverage canonicalization;
-- coverage ontology;
-- normalization utilities;
-- PostgreSQL / Alembic ownership;
-- regression comparison utilities;
-- extraction correction analytics.
+Building a modular AMS (Agency Management System) that can handle multiple insurance products and document types.
 
 ---
 
 ## Extraction Architecture Rules
 
-The extraction system is not the product.
-
-Keep the runtime small:
+We keep the runtime small and focused: We are very selective about what goes into the core pipeline and how it effects the overall system.
 
 ```text
 preflight
@@ -119,8 +44,8 @@ preflight
 
 - User-selected product type is the strongest routing signal when present.
 - Product type and document type are separate concepts.
-- Classifier disagreement should be recorded, not silently override the user.
-- Route using the effective `(product_type, document_type)` combination.
+- Classifier disagreement is recorded, but does not silently override the user.
+- Route uses the effective `(product_type, document_type)` combination for now.
 
 ### Product modules
 
@@ -139,7 +64,7 @@ The core extraction pipeline should not accumulate product-specific conditionals
 
 ### Provider boundary
 
-Gemini remains the primary provider for this migration.
+Gemini remains the primary provider for now, but the system should be designed to easily switch to another or multiple providers, including local models, pdf extraction libraries or direct API connections with insurance prodivers.
 
 Keep provider abstraction thin.
 
@@ -173,7 +98,7 @@ with reason codes.
 
 ### Targeted verification
 
-Maximum one targeted verifier pass per extraction run.
+We currently allow only one targeted verifier pass per extraction run.
 
 Flow:
 
@@ -185,7 +110,7 @@ initial extraction
 → PASS / REVIEW / BLOCK
 ```
 
-Do not create repeated verification loops.
+Do not create repeated verification loops unless it's highly justified and measured.
 
 ### Extraction strategy
 
@@ -198,11 +123,11 @@ TARGETED
 
 `ONE_SHOT` remains the default.
 
-`TARGETED` should only be introduced or expanded when evaluation proves a measurable benefit.
+`TARGETED` should only be introduced or expanded when evaluation proves a measurable benefit for bigger size documents.
 
 ### PDF preflight
 
-Keep preflight minimal.
+Keep preflight minimal and focused on essential signals.
 
 Acceptable signals include:
 
@@ -224,15 +149,13 @@ Do not introduce during this migration:
 
 - full OCR infrastructure;
 - generic document page/region graphs;
-- extraction candidate graphs;
-- evidence graphs;
-- several PDF parsing frameworks;
+- several PDF parsing frameworks unless they are proven to be significantly better than the current implementation;
 - generalized candidate-resolution engines;
 - custom extraction model training;
 - a second AI provider merely for abstraction;
 - repeated AI verifier loops.
 
-Do not build a generic document-intelligence platform.
+Do not build a generic document extraction platform.
 
 ---
 
@@ -245,6 +168,7 @@ Possible ingestion sources include:
 ```text
 AI document extraction
 carrier API
+Data Extraction libraries (not included in this version yet)
 AMS / CRM
 manual edit
 import
@@ -274,7 +198,7 @@ PolicyTerm
 PolicyRevision
 ```
 
-During migration:
+In this version:
 
 ```text
 PolicyRevision
@@ -308,21 +232,7 @@ PostgreSQL + Alembic are authoritative.
 - Avoid unnecessary JSON when a stable relational identity is required.
 - Do not claim migration verification that was not actually run.
 
-The active target SQL is a design baseline, not a direct migration script. Reconcile it against the current ORM and Alembic head before implementation.
-
----
-
-## Deferred Platform Work
-
-Do not launch these migrations unless a concrete dependency or approved milestone requires them:
-
-- broad Customer / Account / Party identity redesign;
-- `AccountServiceAssignment` migration beyond current operational needs;
-- carrier / AMS / CRM integration tables;
-- external identity framework;
-- large analytics/reporting schema expansion.
-
-Architect for extension without implementing hypothetical infrastructure prematurely.
+The active SQL is a design baseline, not a direct migration script. Reconcile it against the current ORM and Alembic head before implementation.
 
 ---
 
@@ -340,7 +250,7 @@ Architect for extension without implementing hypothetical infrastructure prematu
 
 Use the repository’s existing testing conventions.
 
-At minimum, implementation milestones should use focused tests and the project closure suite where applicable.
+At minimum, use focused tests and the project closure suite where applicable.
 
 Current closure command:
 
@@ -367,101 +277,16 @@ Live provider tests require explicit authorization and suitable credentials/fixt
 
 ---
 
-## Git / Migration Workflow
+## Future Work
 
-Each migration milestone should normally be:
+- [ ] Migrate to ACORD standards for policy management, database schema, and API design
+- [ ] Connect to external APIs for policy data retrieval
+- [ ] Implement and update comprehensive testing suite
+- [ ] Set up CI/CD pipeline
+- [ ] Document API endpoints and usage
+- [ ] Create user guides and documentation
+- [ ] Audit monitoring and logging setup
+- [ ] Plan for production deployment  (currently the project is deployed on Railway)
+- [ ] Consider adding data extraction library for better extraction
+- [ ] Adding in app AI agent with tool call based workflow for policy management document creation.
 
-```text
-1–2 meaningful implementation steps
-1 short-lived branch
-1 bounded PR
-```
-
-Child branches should start from:
-
-```text
-main
-```
-
-Do not:
-
-- start the next milestone automatically;
-- push;
-- create a PR;
-- merge;
-- change production authority;
-
-without explicit authorization where required by the active workflow.
-
----
-
-## Harness Workflow
-
-Use the BB Harness plugin only when the operator explicitly starts a run. Ordinary threads remain ordinary.
-
-Standard flow:
-
-```text
-Explore (parent)
-    ↓
-Plan / explicit DAG (parent)
-    ↓
-Worker (visible child, one node)
-    ↓
-Critic (visible child)
-    ↓
-Promote (visible child)
-```
-
-Rules:
-
-- Read `bb harness status` before every transition.
-- Treat DAG state as phase authority; do not use generic `advance` or `rewind`.
-- Work one active node at a time.
-- Child completion requires a meaningful summary or safe relative `artifacts/` reference.
-- An idle, empty, failed, interrupted, or manually stopped child is not evidence of success.
-- Critic must return `APPROVE`, structured `REWORK`, or `BLOCK` with a mandatory summary.
-- Normal correction is Critic `REWORK`; do not use `plan reopen` as a shortcut.
-- `plan reopen` and `set-phase` are recovery-only and require an explicit audit reason.
-- If Harness reports stale state, refresh and inspect the current revision and attempt. Never retry blindly.
-- Do not start the next node, push, create a PR, merge, or change production authority without the authorization required by the current task.
-
-### Explore usage
-
-Use Explore to reduce repository uncertainty before planning, especially for:
-
-- cross-cutting refactors;
-- database migrations;
-- unfamiliar subsystems;
-- authority/history changes;
-- dependency-sensitive changes;
-- legacy behavior rationalization.
-
-Keep narrow, already-localized tasks bounded; do not invent discovery work merely to fill a phase.
-
-### Exceptional specialist review
-
-A separate specialist review is optional and should address one precise exceptional-risk question, such as:
-
-- non-trivial database migration safety;
-- tenant/security boundary;
-- risky data backfill;
-- dependency/runtime decision;
-- production authority cutover.
-
-It does not replace Critic and cannot approve its own implementation.
-
----
-
-## Promote Report
-
-After Critic approval, Promote should report:
-
-1. **What changed**
-2. **Why it matters**
-3. **Architecture impact**
-4. **Verification performed**
-5. **Remaining risks / deferred work**
-6. **Next milestone**
-
-Then stop.
