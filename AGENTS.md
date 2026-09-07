@@ -288,5 +288,6 @@ Live provider tests require explicit authorization and suitable credentials/fixt
 - [ ] Audit monitoring and logging setup
 - [ ] Plan for production deployment  (currently the project is deployed on Railway)
 - [ ] Consider adding data extraction library for better extraction
+- [ ] Promote Personal Auto from the thin shared AutoProductProfile to a first-class product module under modules/extraction/products/ (same shape as commercial_auto: schema, prompts, routing, ontology, validators, verification), registered via the ExtractionProductProfile seam — without growing shared global conditionals. Commercial Auto remains the reference module.
 - [ ] Adding in app AI agent with tool call based workflow for policy management document creation.
 
