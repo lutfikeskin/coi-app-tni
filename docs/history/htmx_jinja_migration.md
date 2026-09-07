@@ -1,3 +1,5 @@
+> Historical record, archived 2026-09-07. This is not an active implementation instruction. Paths, branch names, and status statements below describe the original work and may no longer exist. Current behavior and open gates are documented in [Architecture](../ARCHITECTURE.md), [Roadmap](../ROADMAP.md), and [Operations](../OPERATIONS.md).
+
 # Complete the FastAPI, Jinja, and HTMX migration one production-safe workflow at a time
 
 This ExecPlan is a living document. The sections `Progress`, `Surprises & Discoveries`, `Decision Log`, and `Outcomes & Retrospective` must be kept current as work proceeds. Maintain this document in accordance with `.agent/PLANS.md`.

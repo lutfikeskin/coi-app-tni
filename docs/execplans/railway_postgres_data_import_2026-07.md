@@ -1,6 +1,11 @@
 # Import the SQLite staging dataset into Railway PostgreSQL
 
-This ExecPlan is a living document and must be maintained according to `.agent/PLANS.md`. It records two sequential Railway PostgreSQL imports that power the HTMX staging application. The July 2026 import loaded the then-current local SQLite staging file. The September 2026 cutover replaced that dataset with the converted Sep 2 unified backup so the staging application shows the preserved 551-policy corpus at the current Alembic head. Each import is a one-time copy; later SQLite or zip edits do not synchronize automatically. The Streamlit application on `main` is not changed.
+> Current status: FastAPI/Jinja/HTMX is deployed from `main` on Railway. The
+> import narrative below records earlier staging work; references to Streamlit
+> on `main` describe the former branch layout. Remaining evidence does not mean
+> the application migration is unfinished. See [Roadmap](../ROADMAP.md).
+
+This ExecPlan is a living document and must be maintained according to `docs/execplans/PLANS.md`. It records two sequential Railway PostgreSQL imports that power the HTMX staging application. The July 2026 import loaded the then-current local SQLite staging file. The September 2026 cutover replaced that dataset with the converted Sep 2 unified backup so the staging application shows the preserved 551-policy corpus at the current Alembic head. Each import is a one-time copy; later SQLite or zip edits do not synchronize automatically. The Streamlit application on `main` is not changed.
 
 ## Purpose / Big Picture
 

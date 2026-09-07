@@ -1,6 +1,6 @@
 # Extraction enterprise hardening
 
-This ExecPlan is a living document. Maintain it according to `.agent/PLANS.md`.
+This ExecPlan is a living document. Maintain it according to `docs/execplans/PLANS.md`.
 
 ## Purpose / Big Picture
 

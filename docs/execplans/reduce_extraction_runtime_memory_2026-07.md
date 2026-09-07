@@ -1,6 +1,6 @@
 # Reduce extraction runtime memory and transient PDF storage
 
-This ExecPlan is maintained under `.agent/PLANS.md`. It reduces Railway worker memory while keeping the PDF available for an operator's extraction review. After a terminal review decision, extraction-only source and result bytes are removed immediately; COI and report artifacts are not affected.
+This ExecPlan is maintained under `docs/execplans/PLANS.md`. It reduces Railway worker memory while keeping the PDF available for an operator's extraction review. After a terminal review decision, extraction-only source and result bytes are removed immediately; COI and report artifacts are not affected.
 
 ## Progress
 

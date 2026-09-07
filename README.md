@@ -16,5 +16,7 @@ GitHub Flow: short-lived `feat/` / `fix/` branches, PR into `main`. There is no 
 ## Docs
 
 - [Documentation index](docs/README.md)
+- [Hosting handoff review and meeting checklist](docs/HOSTING_REVIEW.md)
+- [Deployment and recovery runbook](docs/OPERATIONS.md)
 - [Agent and architecture rules](AGENTS.md)
 - Local tests and run commands: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)

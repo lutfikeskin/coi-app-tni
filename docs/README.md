@@ -11,6 +11,8 @@ These documents explain intent, decisions, and operating context. Current runtim
 | Task | Authority |
 |---|---|
 | Repository navigation and ownership | This document |
+| Hosting handoff review and meeting checklist | [`HOSTING_REVIEW.md`](HOSTING_REVIEW.md) |
+| Historical implementation records | [`history/README.md`](history/README.md) |
 | System boundaries, runtime composition, migration architecture | [`ARCHITECTURE.md`](ARCHITECTURE.md) |
 | Current state, sequencing, gates, deferred work | [`ROADMAP.md`](ROADMAP.md) |
 | Focused tests, local runs, closure gates | [`DEVELOPMENT.md`](DEVELOPMENT.md) |
@@ -20,7 +22,7 @@ These documents explain intent, decisions, and operating context. Current runtim
 | Local services, workers, storage, deployment, cutover, recovery | [`OPERATIONS.md`](OPERATIONS.md) |
 | Observable workflow and parity contracts | [`page-contracts/README.md`](page-contracts/README.md) |
 | Living implementation plans | [`execplans/README.md`](execplans/README.md) |
-| ExecPlan lifecycle and authoring | [`.agent/PLANS.md`](../.agent/PLANS.md) |
+| ExecPlan lifecycle and authoring | [`docs/execplans/PLANS.md`](execplans/PLANS.md) |
 
 ## Ownership rules
 

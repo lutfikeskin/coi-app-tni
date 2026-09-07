@@ -145,7 +145,7 @@ Prefer existing utilities unless one lightweight adapter materially improves a r
 
 ## Explicit Extraction Non-Goals
 
-Do not introduce during this migration:
+Current extraction non-goals:
 
 - full OCR infrastructure;
 - generic document page/region graphs;
@@ -279,17 +279,42 @@ Live provider tests require explicit authorization and suitable credentials/fixt
 
 ## Future Work
 
-- [ ] Migrate to ACORD standards for policy management, database schema, and API design
-- [ ] Connect to external APIs for policy data retrieval
-- [ ] Implement and update comprehensive testing suite
-- [ ] Set up CI/CD pipeline
-- [ ] Document API endpoints and usage
-- [ ] Create user guides and documentation
-- [ ] Audit monitoring and logging setup
-- [ ] Plan for production deployment  (currently the project is deployed on Railway)
-- [ ] Consider adding data extraction library for better extraction
-- [ ] Promote Personal Auto from the thin shared AutoProductProfile to a first-class product module under modules/extraction/products/ (same shape as commercial_auto: schema, prompts, routing, ontology, validators, verification), registered via the ExtractionProductProfile seam — without growing shared global conditionals. Commercial Auto remains the reference module.
-- [ ] Group document generators `coi`, `cancellation`, and `no_loss` under `modules/documents/` (or `modules/issuance/`), keep `modules/extraction/` separate; migrate via thin re-exports at the old import paths first (avoid big-bang), then clean call sites in a follow-up. Defer until after the IT/hosting meeting — pure organizational refactor, no behavior change.
-- [ ] Post-migration repo hygiene: remove or untrack leftover agent/tooling and scratch artifacts (e.g. `.agent/`, `.devin/`, `HARNESS.md`, tracked `artifacts/` worksheets, `.playwright-cli/`, `output/playwright/` screenshots, and similar leftovers), archive completed migration execplans/plans under something like `docs/history/`, simplify the repo root, and refresh README/GitHub description to FastAPI (not Streamlit). Sweep for other migration-era clutter while doing this — examples are not exhaustive. Keep Alembic history and durable `tests/test_*_migration.py` / SQLite→Postgres ops scripts. No behavior change; defer until after the IT/hosting meeting.
-- [ ] Adding in app AI agent with tool call based workflow for policy management document creation.
+Priority order for the company handoff, reviewed 2026-09-07. Work top to bottom
+within each tier; partner-owned operational work may run alongside application
+fixes. This is a backlog, not authorization to start every item. Detailed evidence
+and existing open gates remain in [Hosting review](docs/HOSTING_REVIEW.md) and
+[Roadmap](docs/ROADMAP.md).
+
+### P1 — Production safety and operational ownership
+
+- [ ] Agree hosting and maintenance ownership with the partner IT team: company-controlled accounts, access, incident response, data retention/location, and external AI processing requirements. Railway deployment already exists; the remaining task is operational acceptance, not a new deployment from scratch.
+- [ ] Reject missing or unsafe production persistence configuration: require PostgreSQL and durable private object storage for web and workers; prevent silent SQLite/in-memory fallback. Verify actual service roles, dispatch flags, one scheduler, and trusted proxy/ingress boundaries.
+- [ ] Demonstrate PostgreSQL and object-storage backup restoration in an isolated environment; record recovery time/data-loss targets, retention, recovery steps, and an accountable owner.
+- [ ] Integrate a real private malware scanner for document uploads, including quarantine and tested outage behavior. The current allow-all implementation is not scanning.
+- [ ] Verify monitoring and safe logging: actionable alerts for database, Redis, storage and worker failures, a background-job smoke check, and a tested incident notification destination. Do not log raw policy data or secrets.
+
+### P2 — Reliable releases and operator confidence
+
+- [ ] Confirm required CI checks and branch protection; align Docker/CI Python versions, adopt reviewed dependency pins/constraints, and add a production-image build/smoke check. Existing CI does not establish these controls are enforced.
+- [ ] Extend the existing test suite only for demonstrated gaps: production configuration failures, recovery/storage behavior, authorization/tenant boundaries, and critical policy/COI workflows. Complete the isolated PostgreSQL and operator evidence gates in the Roadmap; do not rebuild the test suite from scratch.
+- [ ] Strengthen extraction evaluation with reviewed sanitized fixtures and protected holdouts; measure critical-field accuracy, correction burden, cost and latency before changing extraction strategy. Live provider runs require explicit authorization.
+- [ ] Create concise operator guides for upload, review, duplicate/update handling and document issuance; record user acceptance of the primary workflows. Existing technical documentation is not a substitute for operator instructions.
+- [ ] Document supported HTTP/integration endpoints, authentication, errors and operational limits before handing integration maintenance to the partner. Do not imply a public API exists for every internal HTMX route.
+
+### P3 — Product improvements justified by business demand
+
+- [ ] Promote Personal Auto from the thin shared AutoProductProfile to a first-class product module under `modules/extraction/products/` when its usage or maintenance needs justify it. Follow the Commercial Auto reference through the ExtractionProductProfile seam without growing shared global conditionals.
+- [ ] Connect to external APIs for policy data retrieval after selecting a concrete carrier/CRM use case, securing access, and defining source ownership and conflict handling.
+- [ ] Evaluate a data extraction library only against a measured accuracy, cost or latency gap using the frozen evaluation baseline; do not add another parsing framework speculatively.
+- [ ] Assess ACORD mapping requirements for the selected integration use case before migrating policy management, schema or API contracts. Keep broad schema conversion deferred until scope and compatibility are established.
+
+### P4 — Deferred organization and exploratory features
+
+- [ ] Group document generators `coi`, `cancellation`, and `no_loss` under `modules/documents/` (or `modules/issuance/`), keeping `modules/extraction/` separate. Start with thin re-exports, then update callers in a follow-up. Pure organizational refactor with no behavior change; defer until after the IT/hosting meeting and higher-priority operational work.
+- [ ] Explore an in-app AI agent for policy management and document creation only after the underlying workflows are reliable; define tool authorization, human confirmation for consequential actions, auditability, evaluation and cost limits first.
+
+### Completed preparation
+
+- [x] Repository handoff hygiene prepared on the working branch: archived historical plans, relocated the plan authoring guide, removed tracked local tooling outputs, and excluded local secrets/test artifacts from container builds. Focused documentation/architecture checks passed. This does not mean merged or deployed.
+- [x] Prepared a bounded hosting review and meeting checklist; corrected misleading production-enforcement documentation. Live infrastructure validation and the P1 acceptance work above remain open.
 
