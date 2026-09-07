@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "mintlify": {
-      "url": "https://mcp.mintlify.com",
-      "transport": "http"
-    }
-  }
-}

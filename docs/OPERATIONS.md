@@ -35,14 +35,19 @@ Local rehearsal uses `deploy/docker-compose.yml` (PostgreSQL, Redis, MinIO, buck
 
 ## Required production configuration
 
-Production startup fails closed when mandatory configuration is missing or unsafe. Required categories:
+The following is the production handoff checklist, not a claim that every item
+is enforced at startup. Code rejects some unsafe settings (for example HTTP
+origins and local passwords in production); the operator must verify the full
+service configuration. Malware scanning is currently allow-all in every
+environment, and a scanner endpoint or fail-closed flag is not implemented.
+Required categories to verify or complete:
 
 - application environment and public origin;
 - trusted hosts and trusted proxy ranges/hops;
 - PostgreSQL URL;
 - Redis URL;
 - object-storage endpoint, region, private bucket, access credentials, and encryption policy;
-- malware-scanner endpoint and required/fail-closed flag;
+- real malware-scanner integration and a verified failure policy (open work);
 - Google OIDC client ID, client secret, exact callback URI, issuer, and allowed domains/admin accounts;
 - Gmail OAuth configuration and token encryption key;
 - Gemini API key or encrypted application-secret configuration;

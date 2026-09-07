@@ -56,3 +56,9 @@ AIzaSy*
 /assets/insurance_database.xlsx
 /data/Additionalinsuredcomps.xlsx
 /Commercial Viability of an Insurance Document Extraction Platform.pdf
+
+# Local test runs and retired assistant/browser tooling
+.pytest_cache/
+.pytest_tmp*/
+.test-tmp*/
+.devin/

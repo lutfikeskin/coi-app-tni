@@ -11,7 +11,7 @@ The production presentation on `main` is FastAPI, Jinja2, and HTMX, deployed on 
 - **Production:** FastAPI, Jinja2, and HTMX on `main`, deployed on Railway for operators today.
 - **Frozen CCM tool:** Streamlit on `legacy/streamlit` (Streamlit Cloud). Hotfix only; do not add features.
 
-Historical presentation baseline is `feat/htmx-jinja-migration`. Architecture milestones 0–15 landed through the former `pipeline-migration` integration branch, now `main`. Living detail is [`execplans/pipeline-migration-execplan.md`](execplans/pipeline-migration-execplan.md). Dual persistence authority: immutable `PolicyRevision` is canonical v1 history; current `Policy` / child rows remain the operational projection.
+Historical presentation baseline is `feat/htmx-jinja-migration`. Architecture milestones 0–15 landed through the former `pipeline-migration` integration branch, now `main`. Historical execution record is [`history/pipeline-migration-execplan.md`](history/pipeline-migration-execplan.md). Dual persistence authority: immutable `PolicyRevision` is canonical v1 history; current `Policy` / child rows remain the operational projection.
 
 Workers handle long-running or retryable work outside the browser request. Railway production uses managed PostgreSQL, Redis, and private object storage. SQLite remains acceptable for local development and the frozen Streamlit Cloud app.
 
@@ -101,7 +101,7 @@ Follow [`page-contracts/README.md`](page-contracts/README.md) for observable wor
 
 Railway FastAPI already writes to managed PostgreSQL. Returning the Railway dataset to the Streamlit SQLite file is prohibited. The frozen Streamlit Cloud app is a separate SQLite-era deploy, not a rollback target for Railway writes.
 
-See [`OPERATIONS.md`](OPERATIONS.md) for deployment topology and recovery. Remaining presentation evidence lives in [`execplans/htmx_jinja_migration.md`](execplans/htmx_jinja_migration.md). Product expansion after M15 still requires explicit authorization.
+See [`OPERATIONS.md`](OPERATIONS.md) for deployment topology and recovery. Remaining presentation evidence lives in [`history/htmx_jinja_migration.md`](history/htmx_jinja_migration.md). Product expansion after M15 still requires explicit authorization.
 
 Milestone 2 added the source-neutral `CanonicalPolicyDraft` / `CanonicalPolicySnapshot` contract in `core/canonical_policy.py` (in-memory write shape plus hash/no-op and Policy-projection adapters). Milestone 6 consumed it on the reviewed save path. Milestone 15 expanded canonical v1 writes onto `CanonicalPolicyWriter` as described below. Do not treat the M6 dual-write sentence as current.
 

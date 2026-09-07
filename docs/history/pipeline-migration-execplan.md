@@ -1,3 +1,5 @@
+> Historical record, archived 2026-09-07. This is not an active implementation instruction. Paths, branch names, and status statements below describe the original work and may no longer exist. Current behavior and open gates are documented in [Architecture](../ARCHITECTURE.md), [Roadmap](../ROADMAP.md), and [Operations](../OPERATIONS.md).
+
 # Insurance Policy Platform — Architecture Refactor & Migration Plan
 
 - **Baseline repository branch:** `feat/htmx-jinja-migration`

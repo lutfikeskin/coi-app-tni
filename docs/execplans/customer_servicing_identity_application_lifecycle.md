@@ -1,6 +1,6 @@
 # Preserve servicing-customer identity and accept Application documents as bound policies
 
-This ExecPlan is a living document. Keep its `Progress`, `Surprises & Discoveries`, `Decision Log`, and `Outcomes & Retrospective` current under [`.agent/PLANS.md`](../../.agent/PLANS.md).
+This ExecPlan is a living document. Keep its `Progress`, `Surprises & Discoveries`, `Decision Log`, and `Outcomes & Retrospective` current under [`docs/execplans/PLANS.md`](PLANS.md).
 
 ## Purpose / Big Picture
 
