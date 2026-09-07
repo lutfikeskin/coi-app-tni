@@ -1,2 +1,6 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Deployment scripts and byte-hashed extraction inputs must match Linux checkouts.
+*.sh text eol=lf
+data/carrier_hints.json text eol=lf

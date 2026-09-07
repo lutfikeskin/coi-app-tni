@@ -1,5 +1,11 @@
 # Hosting handoff review — 2026-09-07
 
+> This is the original review snapshot. Follow-up implementation on 2026-09-08
+> added shared production configuration validation, unified artifact storage and
+> an operational-check CLI. Read [Operations](OPERATIONS.md) for current behavior
+> and [Hosting acceptance](HOSTING_ACCEPTANCE.md) for unverified external gates.
+> The original findings below describe the state reviewed on 2026-09-07.
+
 ## Assessment and scope
 
 This is a bounded source review for the partner IT handoff, not a penetration

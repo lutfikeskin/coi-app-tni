@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 from core.gmail_service import GmailOAuthConfig
 from core.platform.config import parse_csv
+from core.platform.production import application_environment
 
 _ASSET_VERSION_MAX_LEN = 64
 _ASSET_VERSION_EXTRA = frozenset("._-")
@@ -110,7 +111,7 @@ class WebSettings:
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "WebSettings":
         source = env if env is not None else os.environ
-        environment = (source.get("APP_ENV") or "development").strip().lower()
+        environment = application_environment(source)
         public_origin = (source.get("WEB_PUBLIC_ORIGIN") or "http://127.0.0.1:8080").rstrip("/")
         origin = urlsplit(public_origin)
         if origin.scheme not in {"http", "https"} or not origin.hostname:

@@ -5,10 +5,14 @@ from __future__ import annotations
 import os
 from urllib.parse import quote_plus
 
+from core.platform.production import application_environment, require_postgres_url
+
 
 def resolve_database_url(db_name: str = "insurance_data.db") -> str:
     """Return SQLAlchemy URL from DATABASE_URL or a local SQLite file."""
     explicit = (os.getenv("DATABASE_URL") or "").strip()
+    if application_environment(os.environ) == "production":
+        require_postgres_url(explicit)
     if explicit:
         return explicit
 

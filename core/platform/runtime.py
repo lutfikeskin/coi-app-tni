@@ -10,9 +10,9 @@ from typing import cast
 from sqlalchemy.engine import Engine
 
 from core.application.admin_service import AdminService
-from core.application.artifact_storage import ArtifactStore, InMemoryArtifactStore
-from core.application.artifact_storage_fs import FileSystemArtifactStore
-from core.application.artifact_storage_s3 import S3ArtifactStore
+from core.application.artifact_storage import ArtifactStore
+from core.platform.artifact_storage import ArtifactStorageSettings, build_artifact_store
+from core.platform.production import validate_production_environment
 from core.application.auth_workflow import AuthWorkflowService
 from core.application.backup_service import BackupService
 from core.application.coi_composition import CoiCompositionService
@@ -60,28 +60,7 @@ from integrations.bitrix import BitrixClient, BitrixPremiumImportService
 def build_default_artifact_store() -> ArtifactStore:
     """Select memory, filesystem, or S3 artifact storage from environment."""
 
-    bucket = (os.environ.get("WEB_S3_BUCKET") or "").strip()
-    if bucket:
-        try:
-            import boto3
-        except ImportError as exc:  # pragma: no cover - dependency guard
-            raise RuntimeError("boto3 is required when WEB_S3_BUCKET is set.") from exc
-        client = boto3.client(
-            "s3",
-            endpoint_url=(os.environ.get("WEB_S3_ENDPOINT_URL") or "").strip() or None,
-            aws_access_key_id=(os.environ.get("WEB_S3_ACCESS_KEY") or "").strip() or None,
-            aws_secret_access_key=(os.environ.get("WEB_S3_SECRET_KEY") or "").strip() or None,
-            region_name=(os.environ.get("WEB_S3_REGION") or "us-east-1").strip(),
-        )
-        return S3ArtifactStore(
-            bucket=bucket,
-            client=client,
-            prefix=(os.environ.get("WEB_S3_PREFIX") or "artifacts").strip() or "artifacts",
-        )
-    artifact_dir = (os.environ.get("WEB_ARTIFACT_DIR") or "").strip()
-    if artifact_dir:
-        return FileSystemArtifactStore(artifact_dir)
-    return InMemoryArtifactStore()
+    return build_artifact_store(ArtifactStorageSettings.from_env())
 
 
 class AppRuntime:
@@ -96,6 +75,7 @@ class AppRuntime:
         job_dispatcher: JobDispatcher | None = None,
         malware_scanner: MalwareScanner | None = None,
     ) -> None:
+        validate_production_environment()
         self.engine: Engine = cast(
             Engine,
             engine if engine is not None else get_db_engine(),

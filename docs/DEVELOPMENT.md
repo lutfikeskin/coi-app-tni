@@ -10,6 +10,31 @@ Run commands from the repository root. On Windows, prefer the project interprete
 
 The shorter `pytest ...` examples below are equivalent when the virtual environment is active.
 
+## Supported release environment
+
+Docker and CI use Python 3.12 with the reviewed `requirements.lock` constraints.
+Install with `python -m pip install -c requirements.lock -r requirements-dev.txt`
+(use `requirements.txt` for runtime-only dependencies). Both input manifests stay
+human-maintained; the lock includes their transitive dependencies and platform
+markers. It is generated from those manifests, not from a workstation freeze.
+
+To refresh deliberately, use `./scripts/update-dependency-lock.ps1` from the repo
+root (uv 0.11.21 generated the initial lock), or the equivalent command:
+`uv pip compile requirements-dev.txt --python-version 3.12 --universal --output-file requirements.lock --no-header`.
+Review the diff and test an isolated Python 3.12 environment before merging.
+Do not use an unreviewed lock refresh as an incidental application fix.
+
+CI builds the actual Dockerfile and starts its image against disposable SQLite
+without provider calls. This verifies packaging/startup; PostgreSQL integration
+and the production dependency exercise remain separate acceptance evidence.
+
+On Windows, use a fresh OS temporary directory for the full suite: private-corpus
+tests intentionally reject `tmp_path` under this repository. Some security tests
+also require Windows symlink permission; report that limitation if unavailable.
+Do not weaken the production privacy checks to make an in-repository test temp
+directory work. `data/carrier_hints.json` must retain LF endings because its bytes
+are part of the frozen extraction fingerprint; `.gitattributes` enforces this.
+
 ## Baseline for every change
 
 Before merging or closing work, run:
@@ -113,7 +138,7 @@ Exercise the route or workflow changed and verify both full-page and HTMX behavi
 Install dev extras and a supported browser once:
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pip install -c requirements.lock -r requirements-dev.txt
 .\.venv\Scripts\python.exe -m playwright install msedge
 ```
 

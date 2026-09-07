@@ -6,8 +6,11 @@ import os
 
 from celery import Celery
 
+from core.platform.production import validate_production_environment
+
 
 def _broker_url() -> str:
+    validate_production_environment()
     return (os.environ.get("REDIS_URL") or "redis://127.0.0.1:6379/0").strip()
 
 

@@ -2,6 +2,10 @@
 
 set -eu
 
+: "${APP_ENV:?Set APP_ENV explicitly to production, development, or test}"
+
+python -m core.platform.production
+
 case "${SERVICE_ROLE:-web}" in
   web)
     exec uvicorn web.app:app \
@@ -9,7 +13,7 @@ case "${SERVICE_ROLE:-web}" in
       --port "${PORT:-8080}" \
       --workers "${WEB_UVICORN_WORKERS:-2}" \
       --proxy-headers \
-      --forwarded-allow-ips='*'
+      --forwarded-allow-ips="${WEB_FORWARDED_ALLOW_IPS:-127.0.0.1}"
     ;;
   worker)
     exec celery -A worker.celery_app worker \

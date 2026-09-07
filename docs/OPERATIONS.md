@@ -42,6 +42,28 @@ service configuration. Malware scanning is currently allow-all in every
 environment, and a scanner endpoint or fail-closed flag is not implemented.
 Required categories to verify or complete:
 
+The shared startup validator now rejects production without explicit
+`SERVICE_ROLE` (`web`, `worker`, or `scheduler`), a PostgreSQL `DATABASE_URL`,
+`REDIS_URL`, and `WEB_S3_BUCKET`. The web role also requires an explicit
+`WEB_FORWARDED_ALLOW_IPS`. Custom production S3 endpoints must use HTTPS and
+static access/secret keys must be supplied together; the AWS credential chain
+is supported when both are omitted. Local SQLite and filesystem/memory stores
+remain development/test options only. Validation performs no network calls and
+does not prove bucket privacy, permissions, credentials, or encryption.
+
+Run `python -m core.platform.production` inside each service environment before
+deploying this change. Keep production values in the hosting secret store.
+Set the proxy list to the verified ingress addresses; use `*` only when the
+container is reachable exclusively through the trusted proxy. The old implicit
+wildcard is no longer the default. The startup and predeploy scripts run this
+validation before launching a server, worker, scheduler, or migration.
+Both deployment scripts also require an explicit `APP_ENV`, even for a local
+container. Direct local Uvicorn execution retains the development default.
+Startup database connection timeouts remain driver/platform controlled; the
+bounded `--timeout` described below applies to the operational checker only.
+
+Deployment acceptance and recovery evidence: [Hosting acceptance](HOSTING_ACCEPTANCE.md).
+
 - application environment and public origin;
 - trusted hosts and trusted proxy ranges/hops;
 - PostgreSQL URL;
@@ -217,7 +239,9 @@ Celery Beat maintenance tasks reconcile stuck outbox rows and expire artifact me
 
 Track object-store errors, upload rejection, quarantine age, malware scan duration, artifact expiry, stream failures, and cleanup backlog.
 
-On object-store outage: readiness fails when the affected workflow requires storage; new upload/generation jobs fail safely or remain queued per policy; metadata stays in PostgreSQL; do not fall back to untracked local disk.
+On object-store outage: the operational dependency check fails; HTTP readiness
+does not test storage. New upload/generation jobs fail safely or remain queued
+per policy; metadata stays in PostgreSQL; do not fall back to untracked local disk.
 
 The current migration deployment has no malware-scanner integration. Uploads retain size, PDF-structure, MIME, hash, authorization, and quarantine checks, then use the allow-all scanner. Reintroduce fail-closed promotion only with a real scanner service and a tested rollout.
 
@@ -237,9 +261,29 @@ Alerts must route to a named operational destination with defined severity and r
 
 `GET /health/live` confirms only that the process can serve a response. It returns no dependency details.
 
-`GET /health/ready` checks with bounded timeouts: mandatory production configuration, expected Alembic revision, PostgreSQL, Redis, object storage, required malware-scanner availability, and conditions that should remove the service from traffic. Return a generic unhealthy result publicly; put component detail in protected telemetry/logs only.
+`GET /health/ready` runs a database `SELECT 1` and returns a generic result.
+Production configuration is validated at startup, and PostgreSQL initialization
+verifies the Alembic schema. Readiness is not a storage, scanner, or worker check.
+Do not restart the web service solely because a separate worker is unavailable.
 
-Workers publish heartbeat/readiness separately. The scheduler must be singleton; alert when zero or multiple active scheduler leases are detected.
+Use `python scripts/check_operational_dependencies.py` for read-only PostgreSQL,
+Redis and bucket access checks. Add `--exercise` to explicitly write/read/delete
+one synthetic UUID object and dispatch a no-argument worker smoke task. No policy
+data or AI provider calls are involved. Default per-client timeouts are five
+seconds (`--timeout` accepts 1–30). Exit codes: 0 all checks passed, 1 a check
+failed, 2 exercise checks were intentionally skipped. Output contains safe
+component statuses, not URLs, keys, task IDs or exception text.
+
+For an isolated development rehearsal use `--allow-non-production`; explicit
+PostgreSQL, Redis and S3 settings are still required. A read-only bucket check
+requires `HeadBucket` permission; it does not prove that public access is blocked.
+Run synthetic checks from the service environment on the operator's monitoring
+schedule and route failures to the agreed alert destination. Alarm scheduling
+and delivery are external setup, not implemented merely by adding this command.
+
+The scheduler must be singleton. Verify the platform replica configuration and
+maintenance task execution separately; the smoke task does not prove scheduler
+uniqueness or introduce a scheduler lease/heartbeat system.
 
 ## Security incident response
 

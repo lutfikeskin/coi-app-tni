@@ -9,6 +9,13 @@ from worker.celery_app import celery_app
 logger = logging.getLogger(__name__)
 
 
+@celery_app.task(name="ops.operational_smoke", max_retries=0)
+def operational_smoke() -> bool:
+    """Return a content-free success marker for dependency smoke checks."""
+
+    return True
+
+
 @celery_app.task(name="jobs.execute", bind=True, max_retries=0)
 def execute_job(self, job_uuid: str) -> bool:
     """Reload PostgreSQL/SQLite truth through AppRuntime and execute one job."""
