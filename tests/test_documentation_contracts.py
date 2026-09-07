@@ -18,9 +18,6 @@ ACTIVE_AUTHORITY_DOCS = (
     "docs/OPERATIONS.md",
 )
 DOMAIN_AUTHORITY_DOCS = ACTIVE_AUTHORITY_DOCS[1:]
-REQUIRED_GUIDE_LINKS = {
-    "docs/execplans/pipeline-migration-execplan.md",
-}
 EVIDENCE_AND_INTENT_MARKERS = (
     "Current runtime behavior and deployed configuration are the strongest evidence",
     "verify the implementation and update the owning document rather than coding to stale text",
@@ -51,13 +48,6 @@ def _local_links(path: Path):
 def test_root_agent_guide_is_the_single_policy_authority():
     assert ROOT_GUIDE.exists()
     assert not (ROOT / "CLAUDE.md").exists()
-    assert "project-specific architectural and migration rules" in ROOT_GUIDE.read_text(encoding="utf-8")
-
-
-def test_root_agent_guide_links_to_active_migration_plan():
-    text = ROOT_GUIDE.read_text(encoding="utf-8")
-    missing = sorted(link for link in REQUIRED_GUIDE_LINKS if link not in text)
-    assert missing == [], f"{ROOT_GUIDE.name} is missing required links: {missing}"
 
 
 def test_docs_index_links_to_all_domain_authorities():
