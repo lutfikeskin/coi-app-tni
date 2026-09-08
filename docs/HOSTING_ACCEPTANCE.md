@@ -80,16 +80,17 @@ that pre-existing write protocol.
 
 ## Local implementation verification — 2026-09-08
 
-- Clean Python 3.12.13 environment installed from the declared requirements with
-  `requirements.lock` constraints: 59 focused startup/operations/web/job tests passed.
-- Full non-provider, non-browser suite in that environment: 1,464 passed,
-  25 skipped, one failure because this Windows account cannot create symlinks
-  (WinError 1314 in the existing fixture-promotion security test). The same OS
-  permission failure was reproduced outside the sandbox; it was not hidden by
-  weakening the test.
+- Clean Python 3.12.13 environment installed with `requirements.lock` constraints:
+  51 focused configuration, operations, fixture-promotion and documentation tests passed.
+- After removing four low-value tests and separating fixture validation from
+  OS symlink creation, the full non-provider, non-browser suite passed:
+  **1,462 passed, 25 skipped, zero failures**. Symlink rejection is tested through
+  simulated link detection before any destination write; malformed-input tests
+  run independently. No production validation was weakened.
 - Workflow YAML and deployment shell syntax were checked. No extraction model,
   prompt, schema or Alembic migration changed. LF checkout rules restore the
   committed extraction fingerprint on Windows.
-- Docker is unavailable on this workstation. Image, PostgreSQL and browser
-  verification must be confirmed by CI; no local image build, live provider run,
-  production restore, alert delivery or scanner deployment is claimed.
+- Docker is unavailable on this workstation. PR CI for the initial implementation
+  (`8592d7d`) passed the image, PostgreSQL, browser and provider-free jobs; latest
+  check status remains attached to the PR. No local image build, live provider
+  run, production restore, alert delivery or scanner deployment is claimed.

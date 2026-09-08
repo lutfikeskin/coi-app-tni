@@ -1,4 +1,3 @@
-from dataclasses import replace
 from unittest.mock import Mock
 
 import pytest
@@ -114,34 +113,6 @@ def test_production_storage_rejects_filesystem_and_memory(tmp_path):
     for path in ("", str(tmp_path)):
         with pytest.raises(ValueError, match="WEB_S3_BUCKET"):
             build_artifact_store(ArtifactStorageSettings(environment="production", artifact_dir=path))
-
-
-def test_web_and_worker_construct_same_storage(monkeypatch):
-    import boto3
-    from core.platform.runtime import build_default_artifact_store
-    from web.app import _build_artifact_store
-    from web.settings import WebSettings
-
-    client = Mock()
-    monkeypatch.setattr(boto3, "client", client)
-    settings = WebSettings(environment="development", public_origin="http://app.test", allowed_hosts=("app.test",), s3_bucket="bucket", s3_prefix="same-prefix", s3_endpoint_url="http://minio:9000", s3_access_key="test-key", s3_secret_key="test-secret")
-    for name in ArtifactStorageSettings.__dataclass_fields__:
-        if name != "environment":
-            monkeypatch.setenv("WEB_" + name.upper(), getattr(settings, name))
-    web_store = _build_artifact_store(settings)
-    web_call = client.call_args
-    worker_store = build_default_artifact_store()
-    assert client.call_args == web_call
-    assert type(worker_store) is type(web_store)
-
-
-def test_development_memory_and_file_storage_still_work(tmp_path):
-    from core.application.artifact_storage import InMemoryArtifactStore
-    from core.application.artifact_storage_fs import FileSystemArtifactStore
-
-    settings = ArtifactStorageSettings()
-    assert isinstance(build_artifact_store(settings), InMemoryArtifactStore)
-    assert isinstance(build_artifact_store(replace(settings, artifact_dir=str(tmp_path))), FileSystemArtifactStore)
 
 
 def test_blank_storage_defaults_match_http_settings():

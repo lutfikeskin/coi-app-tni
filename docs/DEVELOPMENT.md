@@ -29,8 +29,8 @@ without provider calls. This verifies packaging/startup; PostgreSQL integration
 and the production dependency exercise remain separate acceptance evidence.
 
 On Windows, use a fresh OS temporary directory for the full suite: private-corpus
-tests intentionally reject `tmp_path` under this repository. Some security tests
-also require Windows symlink permission; report that limitation if unavailable.
+tests intentionally reject `tmp_path` under this repository. The fixture-promotion
+symlink policy test simulates link detection, so it needs no OS symlink privilege.
 Do not weaken the production privacy checks to make an in-repository test temp
 directory work. `data/carrier_hints.json` must retain LF endings because its bytes
 are part of the frozen extraction fingerprint; `.gitattributes` enforces this.
