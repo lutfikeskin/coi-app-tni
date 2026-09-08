@@ -7,7 +7,7 @@
   <section class="detail-grid" aria-label="Policy summary">
     <div><span>Carrier</span><strong>{{ detail.policy.carrier_name or 'Not recorded' }}</strong></div>
     <div><span>Underwriter</span><strong>{{ detail.policy.underwriter_name or 'Not recorded' }}</strong></div>
-    <div><span>Policy type</span><strong>{{ (detail.policy.policy_type or 'Unclassified') | replace('_', ' ') | title }}</strong></div>
+    <div><span>Policy type</span><strong>{{ detail.policy_type_label }}</strong></div>
     <div><span>Term</span><strong>{{ detail.term }}</strong></div>
     <div><span>Premium</span><strong>{{ detail.policy.premium or 'Not recorded' }}</strong></div>
     <div><span>NAIC</span><strong>{{ detail.policy.naic_number or 'Not recorded' }}</strong></div>

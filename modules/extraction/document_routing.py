@@ -4,6 +4,10 @@ import re
 from dataclasses import dataclass
 from typing import Callable, Optional
 
+from core.application.policy_normalization import (
+    DEFAULT_STORED_POLICY_TYPE,
+    is_unset_policy_type,
+)
 from core.document_taxonomy import DOCUMENT_TYPES
 from core.logger import logger
 
@@ -224,6 +228,22 @@ def _pin_user_document_type(classification: dict, user_document_type: Optional[s
     return pinned
 
 
+def _resolve_unset_policy_type(
+    classification: dict,
+    scoped_policy_type: Optional[str],
+) -> tuple[dict, str]:
+    classified = classification.get("policy_type")
+    if not is_unset_policy_type(classified):
+        return classification, scoped_policy_type or str(classified).strip()
+    resolved = scoped_policy_type or DEFAULT_STORED_POLICY_TYPE
+    pinned = dict(classification)
+    pinned["policy_type"] = resolved
+    signals = list(pinned.get("signals") or [])
+    signals.append("defaulted_unknown_policy_type")
+    pinned["signals"] = signals
+    return pinned, resolved
+
+
 def resolve_routing(
     *,
     processor: PdfProcessor,
@@ -297,6 +317,10 @@ def resolve_routing(
         skip_reason = "llm"
 
     classification = _pin_user_document_type(classification, user_document_type)
+    classification, scoped_policy_type = _resolve_unset_policy_type(
+        classification,
+        scoped_policy_type,
+    )
     doc_type = classification.get("document_type", "unknown")
     extraction_goal, extractable = _lookup_taxonomy(doc_type)
     return RoutingDecision(

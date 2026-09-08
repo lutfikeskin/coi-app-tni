@@ -24,6 +24,25 @@ ACCOUNT_TYPE_BY_POLICY = {
     "unknown": "Commercial",
 }
 
+DEFAULT_STORED_POLICY_TYPE = "commercial_auto"
+_UNSET_POLICY_TYPE_TOKENS = frozenset({"", "unknown"})
+
+
+def is_unset_policy_type(value: str | None) -> bool:
+    return str(value or "").strip().lower() in _UNSET_POLICY_TYPE_TOKENS
+
+
+def coerce_stored_policy_type(value: str | None) -> str:
+    """Persist a real product type; TNI's book defaults unset/unknown to commercial auto."""
+    raw = str(value or "").strip()
+    if is_unset_policy_type(raw):
+        return DEFAULT_STORED_POLICY_TYPE
+    return raw
+
+
+def format_policy_type_label(value: str | None) -> str:
+    return coerce_stored_policy_type(value).replace("_", " ").title()
+
 EXISTING_POLICY_STATUSES = frozenset({
     "exact_policy_match",
     "exact_number_carrier_conflict",

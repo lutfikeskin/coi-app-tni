@@ -20,6 +20,7 @@ from core.application.policy_collection_edits import (
     eligible_vehicle_options,
     interest_type_options,
 )
+from core.application.policy_normalization import format_policy_type_label
 
 from core.application.dto.policies import (
     AssignmentCandidate,
@@ -172,6 +173,7 @@ class PolicyDetailView:
     updated_back_href: str
     updated_back_label: str
     history_href: str
+    policy_type_label: str = ""
     notice: str | None = None
     notice_tone: str = "success"
 
@@ -522,7 +524,7 @@ def present_policy_results(
             policy_number=item.policy_number or "No policy number",
             insured_name=item.insured_name,
             carrier=item.carrier_name or item.underwriter_name or "Carrier not recorded",
-            policy_type=(item.policy_type or "Unclassified").replace("_", " ").title(),
+            policy_type=format_policy_type_label(item.policy_type),
             term=f"{_date_label(item.effective_date)} – {_date_label(item.expiration_date)}",
             status_key=item.status,
             status_label=_status_label(item.status),
@@ -719,7 +721,7 @@ def present_assignment_groups(
                 AssignmentGroupPolicyView(
                     id=p.id,
                     policy_number=p.policy_number or "No policy number",
-                    policy_type=(p.policy_type or "Unclassified").replace("_", " ").title(),
+                    policy_type=format_policy_type_label(p.policy_type),
                     term=f"{_date_label(p.effective_date)} – {_date_label(p.expiration_date)}",
                 )
                 for p in group.policies
@@ -854,7 +856,7 @@ def present_customer_detail(
         CustomerPolicyView(
             detail_href=f"/database/policies/{policy.id}",
             policy_number=policy.policy_number,
-            policy_type=(policy.policy_type or "Unclassified").replace("_", " ").title(),
+            policy_type=format_policy_type_label(policy.policy_type),
             carrier=policy.carrier_name or "Carrier not recorded",
             term=f"{_date_label(policy.effective_date)} – {_date_label(policy.expiration_date)}",
             status_key=policy.status,
@@ -1132,6 +1134,7 @@ def present_policy_detail(
         updated_back_href=back_href,
         updated_back_label=back_label,
         history_href=f"/database/policies/{policy.id}/history",
+        policy_type_label=format_policy_type_label(policy.policy_type),
         notice=notice,
         notice_tone=notice_tone,
     )

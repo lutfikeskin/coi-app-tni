@@ -140,6 +140,50 @@ class TestNormalizeCoiResult:
 
 
 
+class TestApplyParsedExtraction:
+    def test_postprocess_keeps_routing_type_when_model_returns_unknown(self):
+        ctx = ExtractionContext(file_bytes=b"x", file_hash="h")
+        ctx.classification = {
+            "document_type": "declarations_page",
+            "policy_type": "commercial_auto",
+            "signals": ["text_hint"],
+        }
+        raw = {
+            "classification": {
+                "document_type": "declarations_page",
+                "policy_type": "unknown",
+            },
+            "policy": {"insured_name": "A"},
+            "coverages": [],
+            "vehicles": [],
+            "drivers": [],
+        }
+        error = apply_parsed_extraction(raw, ctx, "full_policy")
+        assert error is None
+        assert ctx.classification["policy_type"] == "commercial_auto"
+
+    def test_postprocess_defaults_unknown_to_commercial_auto(self):
+        ctx = ExtractionContext(file_bytes=b"x", file_hash="h")
+        ctx.classification = {
+            "document_type": "declarations_page",
+            "policy_type": "unknown",
+        }
+        raw = {
+            "classification": {
+                "document_type": "declarations_page",
+                "policy_type": "unknown",
+            },
+            "policy": {"insured_name": "A"},
+            "coverages": [],
+            "vehicles": [],
+            "drivers": [],
+        }
+        error = apply_parsed_extraction(raw, ctx, "full_policy")
+        assert error is None
+        assert ctx.classification["policy_type"] == "commercial_auto"
+        assert "defaulted_unknown_policy_type" in ctx.classification["signals"]
+
+
 class TestNormalizeEndorsementResult:
     def test_shapes_endorsement_payload(self):
         raw = {

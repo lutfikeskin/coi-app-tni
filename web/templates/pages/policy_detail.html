@@ -24,8 +24,7 @@
         <div class="policy-hero-meta">
           <span class="policy-hero-meta-item"><span class="meta-label">Carrier</span><strong>{{
               detail.policy.carrier_name or '—' }}</strong></span>
-          <span class="policy-hero-meta-item"><span class="meta-label">Type</span><strong>{{ (detail.policy.policy_type
-              or 'Unclassified')|replace('_',' ')|title }}</strong></span>
+          <span class="policy-hero-meta-item"><span class="meta-label">Type</span><strong>{{ detail.policy_type_label }}</strong></span>
           <span class="policy-hero-meta-item"><span class="meta-label">Term</span><strong>{{ detail.term
               }}</strong></span>
         </div>
