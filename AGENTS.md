@@ -289,13 +289,16 @@ and existing open gates remain in [Hosting review](docs/HOSTING_REVIEW.md) and
 
 - [ ] Agree hosting and maintenance ownership with the partner IT team: company-controlled accounts, access, incident response, data retention/location, and external AI processing requirements. Railway deployment already exists; the remaining task is operational acceptance, not a new deployment from scratch.
 - [ ] Reject missing or unsafe production persistence configuration: require PostgreSQL and durable private object storage for web and workers; prevent silent SQLite/in-memory fallback. Verify actual service roles, dispatch flags, one scheduler, and trusted proxy/ingress boundaries.
+- [x] Implement shared production startup validation and shared web/worker artifact-store construction; keep deployment configuration, bucket privacy and scheduler/ingress verification open until checked in the actual service environment.
 - [ ] Demonstrate PostgreSQL and object-storage backup restoration in an isolated environment; record recovery time/data-loss targets, retention, recovery steps, and an accountable owner.
 - [ ] Integrate a real private malware scanner for document uploads, including quarantine and tested outage behavior. The current allow-all implementation is not scanning.
 - [ ] Verify monitoring and safe logging: actionable alerts for database, Redis, storage and worker failures, a background-job smoke check, and a tested incident notification destination. Do not log raw policy data or secrets.
+- [x] Add a bounded operational-check CLI with read-only checks by default and explicit synthetic S3/worker exercises; external scheduling and alarm delivery remain open.
 
 ### P2 — Reliable releases and operator confidence
 
 - [ ] Confirm required CI checks and branch protection; align Docker/CI Python versions, adopt reviewed dependency pins/constraints, and add a production-image build/smoke check. Existing CI does not establish these controls are enforced.
+- [x] Prepare Python 3.12 Docker/CI alignment, a shared resolved dependency lock, and an image build/startup CI job. Branch-protection eligibility and a successful remote image run remain separate acceptance evidence.
 - [ ] Extend the existing test suite only for demonstrated gaps: production configuration failures, recovery/storage behavior, authorization/tenant boundaries, and critical policy/COI workflows. Complete the isolated PostgreSQL and operator evidence gates in the Roadmap; do not rebuild the test suite from scratch.
 - [ ] Strengthen extraction evaluation with reviewed sanitized fixtures and protected holdouts; measure critical-field accuracy, correction burden, cost and latency before changing extraction strategy. Live provider runs require explicit authorization.
 - [ ] Create concise operator guides for upload, review, duplicate/update handling and document issuance; record user acceptance of the primary workflows. Existing technical documentation is not a substitute for operator instructions.

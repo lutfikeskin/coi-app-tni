@@ -15,6 +15,27 @@ on:
     - cron: "30 9 * * *"
 
 jobs:
+  image-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the production image with locked dependencies
+        run: docker build -t coi-image-smoke .
+      - name: Verify imports and startup without providers or production data
+        run: |
+          docker run --rm coi-image-smoke python -c 'import worker.celery_app; import web.app'
+          docker run -d --name coi-image-smoke -p 127.0.0.1:18080:8080 \
+            -e APP_ENV=development -e SERVICE_ROLE=web \
+            -e SQLITE_DB_PATH=/tmp/coi-image-smoke.db \
+            -e WEB_UVICORN_WORKERS=1 coi-image-smoke
+          trap 'docker rm -f coi-image-smoke > /dev/null' EXIT
+          if ! curl --fail --retry 20 --retry-all-errors --retry-delay 1 --max-time 3 \
+            http://127.0.0.1:18080/health/ready; then
+            docker logs coi-image-smoke
+            exit 1
+          fi
+
   provider-free:
     runs-on: ubuntu-latest
     steps:
@@ -22,7 +43,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r requirements.txt
+      - run: pip install -c requirements.lock -r requirements.txt
       - run: pytest tests/ -q --ignore=tests/test_accuracy.py --ignore=tests/e2e
 
   chromium-e2e:
@@ -32,7 +53,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r requirements-dev.txt
+      - run: pip install -c requirements.lock -r requirements-dev.txt
       - run: python -m playwright install --with-deps chromium
       - name: Run all browser tests
         env:
@@ -63,7 +84,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r requirements.txt
+      - run: pip install -c requirements.lock -r requirements.txt
       - run: alembic upgrade head
       - name: Run PostgreSQL lifecycle and writer suites
         run: >-
@@ -85,7 +106,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r requirements.txt
+      - run: pip install -c requirements.lock -r requirements.txt
       - name: Check protected evaluation prerequisites
         env:
           GEMINI_API_KEY: ${{ secrets.EXTRACTION_ACCURACY_GEMINI_API_KEY }}

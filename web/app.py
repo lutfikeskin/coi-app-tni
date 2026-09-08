@@ -12,9 +12,8 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
 
-from core.application.artifact_storage import InMemoryArtifactStore
-from core.application.artifact_storage_fs import FileSystemArtifactStore
-from core.application.artifact_storage_s3 import S3ArtifactStore
+from core.platform.artifact_storage import ArtifactStorageSettings, build_artifact_store
+from core.platform.production import validate_production_environment
 from core.application.bitrix_preview_store import BitrixPreviewStore
 from core.application.job_dispatch import CeleryJobDispatcher, InlineJobDispatcher
 from core.application.malware_scan import build_malware_scanner
@@ -50,27 +49,23 @@ from web.request_timing import (
 
 
 def _build_artifact_store(settings: WebSettings):
-    if settings.s3_bucket:
-        import boto3
-
-        client = boto3.client(
-            "s3",
-            endpoint_url=settings.s3_endpoint_url or None,
-            aws_access_key_id=settings.s3_access_key or None,
-            aws_secret_access_key=settings.s3_secret_key or None,
-            region_name=settings.s3_region,
-        )
-        return S3ArtifactStore(
-            bucket=settings.s3_bucket,
-            client=client,
-            prefix=settings.s3_prefix,
-        )
-    if settings.artifact_dir:
-        return FileSystemArtifactStore(settings.artifact_dir)
-    return InMemoryArtifactStore()
+    return build_artifact_store(ArtifactStorageSettings(
+        **{name: getattr(settings, name) for name in ArtifactStorageSettings.__dataclass_fields__}
+    ))
 
 
 def _build_runtime(settings: WebSettings) -> AppRuntime:
+    # Validate the effective settings too: callers may construct WebSettings directly.
+    startup_env = dict(os.environ)
+    startup_env.update({
+        "APP_ENV": settings.environment,
+        "REDIS_URL": settings.redis_url,
+        "WEB_S3_BUCKET": settings.s3_bucket,
+        "WEB_S3_ENDPOINT_URL": settings.s3_endpoint_url,
+        "WEB_S3_ACCESS_KEY": settings.s3_access_key,
+        "WEB_S3_SECRET_KEY": settings.s3_secret_key,
+    })
+    validate_production_environment(startup_env, role="web")
     artifact_store = _build_artifact_store(settings)
     scanner = build_malware_scanner(environment=settings.environment)
     runtime_settings = replace(

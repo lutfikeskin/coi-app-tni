@@ -13,6 +13,13 @@ from web.security.rate_limit import MemoryRateLimiter
 from web.settings import WebSettings
 
 
+def _use_local_runtime_for_presentation_test(monkeypatch):
+    """Header tests isolate middleware; production startup has dedicated tests."""
+    from core.platform.runtime import AppRuntime
+
+    monkeypatch.setattr("web.app._build_runtime", lambda settings: AppRuntime())
+
+
 def test_health_endpoints_report_live_and_ready(monkeypatch, tmp_path):
     monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "web-health.db"))
 
@@ -80,6 +87,7 @@ def test_invalid_request_identifier_is_replaced(monkeypatch, tmp_path):
 
 def test_untrusted_host_is_rejected(monkeypatch, tmp_path):
     monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "web-host.db"))
+    _use_local_runtime_for_presentation_test(monkeypatch)
     settings = WebSettings(
         environment="production",
         public_origin="https://coi.example.com",
@@ -94,6 +102,7 @@ def test_untrusted_host_is_rejected(monkeypatch, tmp_path):
 
 def test_production_responses_include_hsts(monkeypatch, tmp_path):
     monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "web-hsts.db"))
+    _use_local_runtime_for_presentation_test(monkeypatch)
     settings = WebSettings(
         environment="production",
         public_origin="https://coi.example.com",
@@ -257,6 +266,8 @@ def test_static_css_cache_control_depends_on_environment(monkeypatch, tmp_path):
         development = client.get("/static/css/tokens.css")
     assert development.status_code == 200
     assert development.headers["Cache-Control"] == "no-cache"
+
+    _use_local_runtime_for_presentation_test(monkeypatch)
 
     production_settings = WebSettings(
         environment="production",

@@ -1,4 +1,4 @@
-FROM python:3.11-slim
+FROM python:3.12-slim
 
 ENV APP_HOME=/app \
     PYTHONPATH=/app \
@@ -12,8 +12,8 @@ RUN addgroup --system app \
     && mkdir -p /app/logs \
     && chown app:app /app/logs
 
-COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.txt requirements.lock ./
+RUN pip install --no-cache-dir -c requirements.lock -r requirements.txt
 
 COPY --chown=app:app . ./
 

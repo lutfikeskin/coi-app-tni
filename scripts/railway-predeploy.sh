@@ -2,6 +2,10 @@
 
 set -eu
 
+: "${APP_ENV:?Set APP_ENV explicitly to production, development, or test}"
+
+python -m core.platform.production
+
 case "${SERVICE_ROLE:-web}" in
   web)
     exec python -m alembic upgrade head
