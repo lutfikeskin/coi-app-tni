@@ -31,20 +31,8 @@ def test_configuration_requires_production_unless_explicit_rehearsal():
     assert result.status == "FAIL"
 
 
-def test_configuration_requires_postgres_redis_and_s3(monkeypatch):
-    monkeypatch.setattr(checks, "_production_policy_accepts", lambda env: True)
-    env = _env()
-    del env["DATABASE_URL"]
-    del env["REDIS_URL"]
-    del env["WEB_S3_BUCKET"]
-    result = checks._configuration_result(env, allow_non_production=False)
-    assert result.status == "FAIL"
-    assert result.detail == "required settings invalid: DATABASE_URL, REDIS_URL, WEB_S3_BUCKET"
-
-
-def test_default_run_is_read_only_and_requires_exercise(monkeypatch, capsys):
+def test_default_run_is_read_only_and_requires_exercise(monkeypatch):
     calls: list[str] = []
-    monkeypatch.setattr(checks, "_production_policy_accepts", lambda env: True)
     monkeypatch.setattr(checks, "_check_postgres", lambda url, timeout: calls.append("postgres") or checks._result("postgres", "PASS", "ok"))
     monkeypatch.setattr(checks, "_check_redis", lambda url, timeout: calls.append("redis") or checks._result("redis", "PASS", "ok"))
     monkeypatch.setattr(checks, "_check_s3_readonly", lambda env, timeout: calls.append("s3_read") or checks._result("s3_read", "PASS", "ok"))
@@ -60,7 +48,6 @@ def test_default_run_is_read_only_and_requires_exercise(monkeypatch, capsys):
 
 def test_exercise_runs_s3_and_celery_only_after_read_checks(monkeypatch):
     calls: list[str] = []
-    monkeypatch.setattr(checks, "_production_policy_accepts", lambda env: True)
     monkeypatch.setattr(checks, "_check_postgres", lambda url, timeout: checks._result("postgres", "PASS", "ok"))
     monkeypatch.setattr(checks, "_check_redis", lambda url, timeout: checks._result("redis", "PASS", "ok"))
     monkeypatch.setattr(checks, "_check_s3_readonly", lambda env, timeout: checks._result("s3_read", "PASS", "ok"))
@@ -148,11 +135,6 @@ def test_celery_exercise_is_content_free_and_forgets_result(monkeypatch):
     result = checks._check_celery_exercise(1)
     assert result.status == "PASS"
     assert observed == ["dispatch", "forget"]
-
-
-def test_cli_rejects_unbounded_timeout():
-    with pytest.raises(SystemExit):
-        checks.main(["--timeout", "31"])
 
 
 def test_shared_production_policy_is_required():

@@ -105,16 +105,25 @@ def test_promotion_requires_both_attestations(tmp_path):
         _promote(unconfirmed, repo_root)
 
 
-def test_promotion_rejects_symlink_malformed_and_provider_response(tmp_path):
+def test_promotion_rejects_symlink_before_writing(tmp_path, monkeypatch):
     repo_root = tmp_path / "target-repo"
     bundle = _bundle(tmp_path)
     extracted = bundle / "extracted.json"
-    extracted.unlink()
-    extracted.symlink_to(bundle / "expected.json")
+    # Test our rejection policy, not the OS permission to create a symlink.
+    original_is_symlink = Path.is_symlink
+    monkeypatch.setattr(
+        Path, "is_symlink",
+        lambda path: path == extracted or original_is_symlink(path),
+    )
     with pytest.raises(PromotionError, match="symlink"):
-        _promote(bundle, repo_root)
+        _promote(bundle, repo_root, apply=True)
+    assert not repo_root.exists()
 
-    extracted.unlink()
+
+def test_promotion_rejects_malformed_and_provider_response(tmp_path):
+    repo_root = tmp_path / "target-repo"
+    bundle = _bundle(tmp_path)
+    extracted = bundle / "extracted.json"
     extracted.write_text("not-json", encoding="utf-8")
     with pytest.raises(PromotionError, match="valid JSON"):
         _promote(bundle, repo_root)
