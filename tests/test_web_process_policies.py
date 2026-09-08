@@ -369,7 +369,8 @@ def test_upload_policy_type_is_constrained_and_validated(monkeypatch, tmp_path):
         page = client.get("/policies/process")
         assert page.status_code == 200
         assert 'name="requested_policy_type"' in page.text
-        assert "Auto-detect (recommended)" in page.text
+        assert "Auto-detect" in page.text
+        assert "Auto-detect (recommended)" not in page.text
         assert 'value="commercial_auto" selected' in page.text
         assert "Choose the policy family that best matches these documents" in page.text
         assert 'type="text" name="requested_policy_type"' not in page.text

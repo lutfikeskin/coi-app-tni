@@ -282,8 +282,7 @@ Live provider tests require explicit authorization and suitable credentials/fixt
 Priority order for the company handoff, reviewed 2026-09-07. Work top to bottom
 within each tier; partner-owned operational work may run alongside application
 fixes. This is a backlog, not authorization to start every item. Detailed evidence
-and existing open gates remain in [Hosting review](docs/HOSTING_REVIEW.md) and
-[Roadmap](docs/ROADMAP.md).
+and existing open gates remain in [Roadmap](docs/ROADMAP.md).
 
 ### P1 — Production safety and operational ownership
 

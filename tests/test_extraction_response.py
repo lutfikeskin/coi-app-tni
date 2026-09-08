@@ -140,6 +140,74 @@ class TestNormalizeCoiResult:
 
 
 
+class TestApplyParsedExtraction:
+    def test_postprocess_keeps_routing_type_when_model_returns_unknown(self):
+        ctx = ExtractionContext(file_bytes=b"x", file_hash="h")
+        ctx.classification = {
+            "document_type": "declarations_page",
+            "policy_type": "commercial_auto",
+            "signals": ["text_hint"],
+        }
+        raw = {
+            "classification": {
+                "document_type": "declarations_page",
+                "policy_type": "unknown",
+            },
+            "policy": {"insured_name": "A"},
+            "coverages": [],
+            "vehicles": [],
+            "drivers": [],
+        }
+        error = apply_parsed_extraction(raw, ctx, "full_policy")
+        assert error is None
+        assert ctx.classification["policy_type"] == "commercial_auto"
+
+    def test_postprocess_rejects_unknown_without_routed_product(self):
+        ctx = ExtractionContext(file_bytes=b"x", file_hash="h")
+        ctx.classification = {
+            "document_type": "declarations_page",
+            "policy_type": "unknown",
+        }
+        raw = {
+            "classification": {
+                "document_type": "declarations_page",
+                "policy_type": "unknown",
+            },
+            "policy": {"insured_name": "A"},
+            "coverages": [],
+            "vehicles": [],
+            "drivers": [],
+        }
+        error = apply_parsed_extraction(raw, ctx, "full_policy")
+        assert error == "Unknown Policy Type"
+
+    def test_document_pin_keeps_routed_product_when_extractor_returns_unknown(self):
+        ctx = ExtractionContext(file_bytes=b"x", file_hash="h")
+        ctx.classification = {
+            "document_type": "declarations_page",
+            "policy_type": "personal_auto",
+            "signals": ["text_hint"],
+        }
+        raw = {
+            "classification": {
+                "document_type": "declarations_page",
+                "policy_type": "unknown",
+            },
+            "policy": {"insured_name": "A"},
+            "coverages": [],
+            "vehicles": [],
+            "drivers": [],
+        }
+        error = apply_parsed_extraction(
+            raw,
+            ctx,
+            "full_policy",
+            user_document_type="declarations_page",
+        )
+        assert error is None
+        assert ctx.classification["policy_type"] == "personal_auto"
+
+
 class TestNormalizeEndorsementResult:
     def test_shapes_endorsement_payload(self):
         raw = {

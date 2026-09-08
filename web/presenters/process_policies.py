@@ -21,6 +21,7 @@ from core.application.policy_collection_edits import (
     coverage_code_options,
     interest_type_options,
 )
+from core.application.policy_normalization import format_policy_type_label, is_unset_policy_type
 from web.pdfjs import pdfjs_available
 from modules.extraction.validation import (
     SystemReviewResult,
@@ -390,6 +391,15 @@ def _fmt_optional(value) -> str:
     return str(value)
 
 
+def _fmt_policy_type(value) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return "—"
+    if is_unset_policy_type(text):
+        return format_policy_type_label(text)
+    return text
+
+
 def _fmt_cost(cost: float | None) -> str:
     if cost is None:
         return "—"
@@ -422,7 +432,7 @@ def present_process_policies_upload(
     policy_type_options = (
         ProcessPoliciesPolicyTypeOption(
             value="",
-            label="Auto-detect (recommended)",
+            label="Auto-detect",
         ),
         *(
             ProcessPoliciesPolicyTypeOption(
@@ -599,7 +609,7 @@ def present_process_policies_list(
             completed_at=_fmt_dt(item.completed_at),
             duration_label=_fmt_duration(item.duration_ms),
             document_type=_fmt_optional(item.document_type),
-            policy_type=_fmt_optional(item.resolved_policy_type),
+            policy_type=_fmt_policy_type(item.resolved_policy_type),
             model=_fmt_optional(item.extraction_model),
             policy_id_label=_fmt_optional(item.policy_id),
             detail_href=f"/policies/process/runs/{item.id}",
@@ -644,7 +654,7 @@ def present_process_policies_detail(
         completed_at=_fmt_dt(detail.completed_at),
         duration_label=_fmt_duration(detail.duration_ms),
         requested_policy_type=_fmt_optional(detail.requested_policy_type),
-        resolved_policy_type=_fmt_optional(detail.resolved_policy_type),
+        resolved_policy_type=_fmt_policy_type(detail.resolved_policy_type),
         document_type=_fmt_optional(detail.document_type),
         extraction_goal=_fmt_optional(detail.extraction_goal),
         routing_source=_fmt_optional(detail.routing_source),
@@ -882,7 +892,7 @@ def present_process_policies_review(
         filename=review.display_filename or "document.pdf",
         extraction_run_id_label=_fmt_optional(review.extraction_run_id),
         document_type=review.document_type,
-        policy_type=review.policy_type,
+        policy_type=_fmt_policy_type(review.policy_type),
         extractable_label=extractable_label,
         classification_summary=review.classification_summary,
         system_review_disposition=review.system_review_disposition,

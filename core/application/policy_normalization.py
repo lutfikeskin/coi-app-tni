@@ -24,6 +24,19 @@ ACCOUNT_TYPE_BY_POLICY = {
     "unknown": "Commercial",
 }
 
+_UNSET_POLICY_TYPE_TOKENS = frozenset({"", "unknown"})
+
+
+def is_unset_policy_type(value: str | None) -> bool:
+    return str(value or "").strip().lower() in _UNSET_POLICY_TYPE_TOKENS
+
+
+def format_policy_type_label(value: str | None) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return "Unclassified"
+    return raw.replace("_", " ").title()
+
 EXISTING_POLICY_STATUSES = frozenset({
     "exact_policy_match",
     "exact_number_carrier_conflict",

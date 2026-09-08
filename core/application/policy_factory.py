@@ -32,7 +32,7 @@ def normalize_policy_data(
     """Normalize extraction data; canonical writes may disable live VIN enrichment."""
     policy_data = extraction_result.get("policy", {})
     classification = extraction_result.get("classification", {})
-    policy_type = classification.get("policy_type", "unknown")
+    policy_type = classification.get("policy_type") or "unknown"
 
     account_type = ACCOUNT_TYPE_BY_POLICY.get(policy_type, "Commercial")
     policy_data["account_type"] = account_type

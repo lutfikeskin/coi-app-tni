@@ -24,6 +24,7 @@ from core.application.dto.coi import (
     CoiVehicleOption,
 )
 from core.application.dto.policies import PolicySummary
+from core.application.policy_normalization import format_policy_type_label
 from modules.coi.holders import build_full_address
 from web.presenters.gmail import GmailStatusView
 
@@ -564,7 +565,9 @@ def present_create_coi(
             carrier_name=_fmt_optional(policy.carrier_name),
             underwriter_name=_fmt_optional(policy.underwriter_name),
             naic_number=_fmt_optional(policy.naic_number),
-            policy_type=_fmt_optional(policy.policy_type),
+            policy_type=format_policy_type_label(policy.policy_type)
+            if str(policy.policy_type or "").strip()
+            else "—",
             status=_fmt_optional(policy.status),
             effective_date=_fmt_date(policy.effective_date),
             expiration_date=_fmt_date(policy.expiration_date),

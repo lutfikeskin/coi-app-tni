@@ -181,6 +181,39 @@ class TestResolveRoutingLlmPath:
             },
         )
         assert decision.scoped_policy_type == "commercial_auto"
+        assert decision.classification["policy_type"] == "commercial_auto"
+        assert "defaulted_unknown_policy_type" in decision.classification.get("signals", [])
+
+    def test_unknown_without_hint_stays_unscoped(self, stub_pdf_processor):
+        decision = resolve_routing(
+            processor=stub_pdf_processor("random declarations extra words here"),
+            user_policy_type=None,
+            classify_fn=lambda: {
+                "document_type": "declarations_page",
+                "policy_type": "unknown",
+                "confidence": "low",
+                "signals": ["llm"],
+            },
+        )
+        assert decision.scoped_policy_type is None
+        assert decision.classification["policy_type"] == "unknown"
+        assert "defaulted_unknown_policy_type" not in decision.classification.get(
+            "signals", []
+        )
+
+    def test_low_confidence_real_product_stays_unscoped(self, stub_pdf_processor):
+        decision = resolve_routing(
+            processor=stub_pdf_processor("random declarations extra words here"),
+            user_policy_type=None,
+            classify_fn=lambda: {
+                "document_type": "declarations_page",
+                "policy_type": "personal_auto",
+                "confidence": "low",
+                "signals": ["llm"],
+            },
+        )
+        assert decision.scoped_policy_type is None
+        assert decision.classification["policy_type"] == "personal_auto"
 
     def test_fallback_to_gl_hint_on_low_confidence(self, stub_pdf_processor):
         text = "commercial general liability coverage form extra words"
@@ -194,6 +227,7 @@ class TestResolveRoutingLlmPath:
             },
         )
         assert decision.scoped_policy_type == "general_liability"
+        assert decision.classification["policy_type"] == "general_liability"
 
 
 class TestEffectiveExtractionGoal:
