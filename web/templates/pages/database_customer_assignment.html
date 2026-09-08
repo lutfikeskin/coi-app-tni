@@ -9,34 +9,23 @@
 
 <header class="assignment-hero">
   <div class="assignment-hero-copy">
-    <p class="page-kicker">Assignment queue</p>
     <h1>{{ assignment.policy_number }}</h1>
     <p class="assignment-hero-insured">{{ assignment.named_insured }}</p>
-    <p>Choose the person who services this policy.</p>
+    <p class="page-lede">Choose who services this policy.</p>
+    <p class="assignment-hero-meta">
+      {% if assignment.account_id %}
+      Commercial account {{ assignment.account_display_name }} <span>#{{ assignment.account_id }}</span>
+      {% else %}
+      No commercial account linked yet.
+      {% endif %}
+    </p>
   </div>
-  <span class="status-badge status-expired">No servicing person</span>
+  <span class="status-badge assignment-badge">No servicing person</span>
 </header>
 
 {% if assignment.message %}
 <p class="form-notice notice-{{ assignment.message_tone }}" role="alert">{{ assignment.message }}</p>
 {% endif %}
-
-<dl class="assignment-facts">
-  <div>
-    <dt>Named insured</dt>
-    <dd>{{ assignment.named_insured }}</dd>
-  </div>
-  <div>
-    <dt>Commercial account</dt>
-    <dd>
-      {% if assignment.account_id %}
-      {{ assignment.account_display_name }} <small>#{{ assignment.account_id }}</small>
-      {% else %}
-      None linked yet
-      {% endif %}
-    </dd>
-  </div>
-</dl>
 
 <form method="post" action="{{ assignment.form_action }}" class="assignment-form">
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
@@ -48,7 +37,6 @@
 
   <section class="assignment-section" aria-labelledby="assignment-customer-heading">
     <header class="assignment-section-heading">
-      <p class="assignment-step">1</p>
       <div>
         <h2 id="assignment-customer-heading">Confirm servicing customer</h2>
         <p>Required. Select an existing person or add someone new.</p>
@@ -58,7 +46,7 @@
       <label for="assignment-customer-q">Search servicing customers
         <input id="assignment-customer-q" form="assignment-customer-search" name="customer_q" value="{{ assignment.customer_query }}" autocomplete="off" placeholder="Person name">
       </label>
-      <button type="submit" form="assignment-customer-search">Search candidates</button>
+      <button type="submit" class="primary-button" form="assignment-customer-search">Search candidates</button>
     </div>
     {% if assignment.errors.customer_id %}<p class="field-error">{{ assignment.errors.customer_id }}</p>{% endif %}
     {% if assignment.customer_candidates %}
@@ -105,13 +93,12 @@
 
   <section class="assignment-section" aria-labelledby="assignment-account-heading">
     <header class="assignment-section-heading">
-      <p class="assignment-step">2</p>
       <div>
         <h2 id="assignment-account-heading">Commercial account</h2>
         {% if assignment.account_id %}
         <p>Keep {{ assignment.account_display_name }} unless the named insured is a different company.</p>
         {% else %}
-        <p>Optional. Link an existing commercial account or create one from the named insured.</p>
+        <p>Optional. Link an existing account or create one from the named insured.</p>
         {% endif %}
       </div>
     </header>
@@ -121,7 +108,7 @@
       <label for="assignment-account-q">Search commercial accounts
         <input id="assignment-account-q" form="assignment-account-search" name="account_q" value="{{ assignment.account_query }}" autocomplete="off" placeholder="Company or account name">
       </label>
-      <button type="submit" form="assignment-account-search">Search accounts</button>
+      <button type="submit" class="primary-button" form="assignment-account-search">Search accounts</button>
     </div>
 
     {% if assignment.account_candidates %}
@@ -145,10 +132,10 @@
       </table>
     </div>
     {% endif %}
-    <label class="assignment-separate">
+    <label class="assignment-separate" title="{{ assignment.named_insured }}">
       <input type="checkbox" name="create_separate_account" value="1"
              {% if assignment.create_separate_account %}checked{% endif %}>
-      Create a separate commercial account from named insured "{{ assignment.named_insured }}"
+      Create a separate commercial account from the named insured
     </label>
   </section>
 
@@ -157,7 +144,7 @@
   {% if assignment.errors.form %}<p class="field-error">{{ assignment.errors.form }}</p>{% endif %}
 
   <div class="editor-actions assignment-actions">
-    <button type="submit">Save assignment</button>
+    <button type="submit" class="primary-button">Save assignment</button>
     <a href="{{ assignment.back_href }}">Cancel</a>
   </div>
 </form>

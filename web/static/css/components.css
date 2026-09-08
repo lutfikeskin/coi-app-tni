@@ -74,13 +74,13 @@
   text-underline-offset: 2px;
 }
 
-:where(.policy-filters input, .policy-filters select, .customer-filters input, .customer-filters select, .dashboard-lookup input, .report-builder select, .report-builder input, .report-builder textarea, .policy-editor input, .policy-editor select, .policy-editor textarea, .coi-workspace input, .coi-workspace select, .coi-workspace textarea, .review-workspace input, .review-workspace select, .review-workspace textarea) {
+:where(.policy-filters input, .policy-filters select, .customer-filters input, .customer-filters select, .dashboard-lookup input, .report-builder select, .report-builder input, .report-builder textarea, .policy-editor input, .policy-editor select, .policy-editor textarea, .coi-workspace input, .coi-workspace select, .coi-workspace textarea, .review-workspace input, .review-workspace select, .review-workspace textarea, .assignment-workspace input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), .assignment-workspace select, .assignment-workspace textarea) {
   border-color: var(--border-strong);
   background: var(--surface-raised);
   box-shadow: inset 0 1px 1px rgba(24, 37, 51, .03);
 }
 
-:where(.policy-filters input, .policy-filters select, .customer-filters input, .customer-filters select, .dashboard-lookup input, .report-builder select, .report-builder input, .report-builder textarea, .policy-editor input, .policy-editor select, .policy-editor textarea, .coi-workspace input, .coi-workspace select, .coi-workspace textarea, .review-workspace input, .review-workspace select, .review-workspace textarea):hover {
+:where(.policy-filters input, .policy-filters select, .customer-filters input, .customer-filters select, .dashboard-lookup input, .report-builder select, .report-builder input, .report-builder textarea, .policy-editor input, .policy-editor select, .policy-editor textarea, .coi-workspace input, .coi-workspace select, .coi-workspace textarea, .review-workspace input, .review-workspace select, .review-workspace textarea, .assignment-workspace input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), .assignment-workspace select, .assignment-workspace textarea):hover {
   border-color: var(--brand);
 }
 

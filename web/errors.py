@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from starlette.exceptions import HTTPException
 
 from core.application.errors import (
@@ -18,6 +18,7 @@ from core.application.errors import (
     UnsupportedMediaError,
 )
 from web.dto.errors import ErrorResponse, FieldErrorResponse
+from web.security.unauthorized import unauthorized_response
 
 
 def _correlation_id(request: Request) -> str:
@@ -48,7 +49,9 @@ def _application_status(exc: ApplicationError) -> int:
 
 def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(ApplicationError)
-    async def application_error(request: Request, exc: ApplicationError) -> JSONResponse:
+    async def application_error(request: Request, exc: ApplicationError) -> Response:
+        if isinstance(exc, UnauthorizedError):
+            return unauthorized_response(request, correlation_id=_correlation_id(request))
         return _response(
             request,
             _application_status(exc),

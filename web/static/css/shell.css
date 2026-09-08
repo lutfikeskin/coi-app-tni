@@ -2396,81 +2396,135 @@ progress::-moz-progress-bar {
   border-radius: var(--radius-lg);
   background: var(--surface);
   box-shadow: var(--shadow-quiet);
-  overflow: hidden;
 }
 
-.bx-sync-disclosure {
+.bx-sync-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+  padding: 14px 18px;
+}
+
+.bx-sync-identity {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.bx-sync-identity h2,
+.bx-preview-card h2,
+.bx-results-heading {
+  margin: 0;
+  color: var(--ink-strong);
+  font: 700 1rem/1.2 var(--font-display);
+}
+
+.bx-sync-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
   margin: 0;
 }
 
-.bx-sync-summary {
-  display: flex;
+.bx-chip {
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 14px 18px;
-  cursor: pointer;
-  font: 600 .82rem/1.3 var(--font-body);
-  color: var(--brand-dark);
-  list-style: none;
-  user-select: none;
-}
-
-.bx-sync-summary::-webkit-details-marker {
-  display: none;
-}
-
-.bx-chevron {
-  width: 16px;
-  height: 16px;
-  flex: 0 0 16px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  transition: transform .15s ease;
-}
-
-.bx-sync-disclosure[open] .bx-chevron {
-  transform: rotate(90deg);
-}
-
-.bx-sync-body {
-  padding: 0 18px 18px;
-}
-
-.bx-sync-config {
-  margin: 0 0 12px;
-  color: var(--ink-secondary);
-  font-size: .78rem;
-}
-
-.bx-sync-config strong {
-  color: var(--ink);
-}
-
-.bx-sync-ts {
-  margin: 12px 0 6px;
-  color: var(--ink-muted);
-  font-size: .7rem;
-}
-
-.bx-sync-note {
-  margin: 4px 0;
-  color: var(--ink-muted);
-  font-size: .76rem;
-  line-height: 1.5;
-}
-
-.bx-sync-note code {
-  padding: 1px 5px;
+  min-height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
   background: var(--surface-sunken);
-  border-radius: 3px;
-  font-size: .72rem;
+  color: var(--ink-secondary);
+  font: 600 .72rem/1 var(--font-body);
+}
+
+.bx-chip-on {
+  border-color: color-mix(in srgb, var(--success) 35%, var(--border));
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.bx-chip-off {
+  color: var(--ink-muted);
+}
+
+.bx-sync-last {
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: .8rem;
+}
+
+.bx-sync-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin: 0;
+}
+
+.bx-sync-stats > div {
+  display: grid;
+  gap: 2px;
+}
+
+.bx-sync-stats dt {
+  margin: 0;
+  color: var(--ink-muted);
+  font: 700 .64rem/1.2 var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+
+.bx-sync-stats dd {
+  margin: 0;
+  font: 700 1.05rem/1.1 var(--font-display);
+  color: var(--ink-strong);
 }
 
 .bx-sync-form {
-  margin-top: 12px;
+  margin-left: auto;
+}
+
+.bx-sync-card > .form-notice {
+  margin: 0 18px 14px;
+}
+
+.bx-preview-card {
+  display: grid;
+  gap: 12px;
+}
+
+.bx-tip {
+  position: relative;
+  cursor: help;
+}
+
+.bx-tip-pop {
+  position: absolute;
+  z-index: 6;
+  top: calc(100% + 6px);
+  left: 0;
+  width: max-content;
+  max-width: 260px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: 500 .75rem/1.4 var(--font-body);
+  box-shadow: var(--shadow-float);
+  text-transform: none;
+  letter-spacing: 0;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.bx-tip:hover .bx-tip-pop,
+.bx-tip:focus .bx-tip-pop,
+.bx-tip:focus-visible .bx-tip-pop {
+  opacity: 1;
+  visibility: visible;
 }
 
 /* Shared metrics grid */
@@ -2813,6 +2867,10 @@ progress::-moz-progress-bar {
 }
 
 @media (max-width: 900px) {
+  .bx-sync-form {
+    margin-left: 0;
+  }
+
   .bx-metrics {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -2948,15 +3006,25 @@ progress::-moz-progress-bar {
   min-height: 96px;
   padding: 18px 20px;
   border: 1px solid var(--border);
-  border-left: 4px solid;
   border-radius: var(--radius-lg);
   background: var(--surface);
   box-shadow: var(--elevation);
 }
 
-.telemetry-overview.health-healthy { border-left-color: var(--success); }
-.telemetry-overview.health-watch { border-left-color: var(--warning); }
-.telemetry-overview.health-critical { border-left-color: var(--signal); }
+.telemetry-overview.health-healthy {
+  border-color: var(--success);
+  background: var(--success-soft);
+}
+
+.telemetry-overview.health-watch {
+  border-color: var(--warning);
+  background: var(--warning-soft);
+}
+
+.telemetry-overview.health-critical {
+  border-color: var(--signal);
+  background: var(--signal-soft);
+}
 
 .telemetry-overview h2,
 .telemetry-panel h2,
@@ -5142,10 +5210,11 @@ button.secondary-button {
   align-items: center;
   gap: 10px;
   padding: 7px 10px;
-  border-radius: var(--radius-md);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
   color: var(--ink-secondary);
+  font-family: inherit;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 650;
   letter-spacing: -.005em;
   cursor: pointer;
   list-style: none;
@@ -5226,7 +5295,7 @@ button.secondary-button {
 .nav-group.is-active>summary {
   background: var(--surface-selected);
   color: var(--ink-strong);
-  font-weight: 600;
+  font-weight: 650;
 }
 
 .nav-group.is-active>summary::before {

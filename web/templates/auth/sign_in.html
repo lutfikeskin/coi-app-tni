@@ -3,7 +3,12 @@
 {% block content %}
 <section class="auth-panel" aria-label="Sign in">
 
-  {% if error %}
+  {% if error == 'session_expired' %}
+  <div class="alert" role="status" tabindex="-1">
+    <strong>Your session ended.</strong>
+    <span>Sign in again to continue.</span>
+  </div>
+  {% elif error %}
   <div class="alert" role="alert" tabindex="-1">
     <strong>Sign-in was not completed.</strong>
     <span>{% if error == 'google_unavailable' %}Google sign-in is not configured for this environment.{% else %}Check

@@ -14,6 +14,7 @@ from core.application.context import RequestContext
 from core.audit import AuditActor
 from web.security.cookies import clear_session_cookie
 from web.security.rate_limit import RateLimitResult, rate_limit_key
+from web.security.unauthorized import unauthorized_response
 from web.settings import WebSettings
 
 _SECURITY_HEADERS = {
@@ -206,12 +207,7 @@ def install_security_middleware(app, settings: WebSettings) -> None:
             elif request.url.path in _PREAUTH_MUTATIONS:
                 response = await call_next(request)
             elif web_session is None:
-                response = _safe_error(
-                    401,
-                    "Authentication is required.",
-                    "auth.unauthorized",
-                    correlation_id,
-                )
+                response = unauthorized_response(request, correlation_id=correlation_id)
             elif not _csrf_origin_allowed(request, settings):
                 response = _safe_error(
                     403,
