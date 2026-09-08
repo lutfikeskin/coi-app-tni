@@ -7,10 +7,11 @@ from urllib.parse import urlencode
 from fastapi import Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
-from web.security.return_to import safe_return_target
+from web.security.return_to import extract_safe_path, safe_return_target
 
 _HTML_ACCEPT = "text/html"
 _HX_REQUEST = "HX-Request"
+_FRAGMENT_SUFFIXES = ("/status", "/queue", "/search")
 
 
 def _is_htmx(request: Request) -> bool:
@@ -38,9 +39,40 @@ def _requested_path(request: Request) -> str:
     return f"{path}?{query}" if query else path
 
 
+def _is_fragment_path(path: str) -> bool:
+    stripped = path.split("?", 1)[0].rstrip("/")
+    return stripped.endswith(_FRAGMENT_SUFFIXES)
+
+
+def _allowed_origins(request: Request) -> tuple[str, ...]:
+    origins = [f"{request.url.scheme}://{request.url.netloc}"]
+    settings = getattr(request.app.state, "web_settings", None)
+    public_origin = getattr(settings, "public_origin", None)
+    if public_origin:
+        origins.append(public_origin)
+    return tuple(origins)
+
+
+def _browser_page(request: Request) -> str | None:
+    allowed = _allowed_origins(request)
+    for header in ("HX-Current-URL", "Referer"):
+        path = extract_safe_path(request.headers.get(header), allowed_origins=allowed)
+        if path:
+            return path
+    return None
+
+
+def _return_target(request: Request) -> str:
+    browser = _browser_page(request)
+    if request.method.upper() != "GET":
+        return browser or "/dashboard"
+    if _is_htmx(request) and _is_fragment_path(request.url.path):
+        return browser or "/dashboard"
+    return safe_return_target(_requested_path(request))
+
+
 def sign_in_location(request: Request, *, session_ended: bool) -> str:
-    next_target = safe_return_target(_requested_path(request))
-    params: dict[str, str] = {"next": next_target}
+    params: dict[str, str] = {"next": _return_target(request)}
     if session_ended:
         params["error"] = "session_expired"
     return "/?" + urlencode(params)

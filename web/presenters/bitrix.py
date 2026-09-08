@@ -6,8 +6,15 @@ from collections import Counter
 from dataclasses import dataclass
 from urllib.parse import urlencode
 
-from core.application.bitrix_sync import BitrixSyncResult, SyncRunSummary
 from core.application.bitrix_preview_store import StoredBitrixPreview
+from core.application.bitrix_sync import (
+    FAILURE,
+    PARTIAL_FAILURE,
+    SKIPPED,
+    SUCCESS,
+    BitrixSyncResult,
+    SyncRunSummary,
+)
 from core.platform.bitrix_config import resolve_bitrix_webhook_url
 from core.platform.config import RuntimeSettings
 from integrations.bitrix.premium_import import BitrixPremiumApplyResult, BitrixPremiumMatch
@@ -134,12 +141,28 @@ def present_bitrix_sync_status(
 
 
 def format_sync_result_notice(result: BitrixSyncResult) -> str:
-    parts = [f"Synced. {result.fetched:,} fetched, {result.updated:,} updated."]
+    if result.status == SKIPPED:
+        extra = next((message for message in result.messages if message), "Another sync is already running.")
+        return f"Sync skipped. {extra}"
+    if result.status == FAILURE:
+        return "Sync failed. Try again."
+    if result.status == PARTIAL_FAILURE:
+        parts = [f"Sync finished with errors. {result.fetched:,} fetched, {result.updated:,} updated."]
+    else:
+        parts = [f"Synced. {result.fetched:,} fetched, {result.updated:,} updated."]
     if result.skipped_protected:
         parts.append(f"{result.skipped_protected:,} left as they were.")
     if result.failed:
         parts.append(f"{result.failed:,} failed.")
     return " ".join(parts)
+
+
+def sync_result_notice_tone(result: BitrixSyncResult) -> str:
+    if result.status == SUCCESS:
+        return "success"
+    if result.status == FAILURE:
+        return "error"
+    return "warning"
 
 
 def format_apply_result_notice(result: BitrixPremiumApplyResult) -> str:

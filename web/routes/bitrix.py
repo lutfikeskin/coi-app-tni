@@ -30,6 +30,7 @@ from web.presenters.bitrix import (
     present_bitrix_criteria,
     present_bitrix_page,
     present_bitrix_sync_status,
+    sync_result_notice_tone,
 )
 from web.routes.shell import build_shell_context
 from web.security.authorization import require_http_capability
@@ -253,7 +254,7 @@ def bitrix_sync_now(
         request,
         context,
         sync_notice=format_sync_result_notice(result),
-        sync_notice_tone="success",
+        sync_notice_tone=sync_result_notice_tone(result),
     )
     return _render_page(
         request,

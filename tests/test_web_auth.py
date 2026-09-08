@@ -108,6 +108,23 @@ def test_htmx_unauthorized_uses_full_page_redirect_header(monkeypatch, tmp_path)
     assert response.text == ""
 
 
+def test_htmx_fragment_unauthorized_returns_to_current_page(monkeypatch, tmp_path):
+    monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "auth-htmx-fragment.db"))
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        response = client.get(
+            "/admin/evaluation-corpus/queue",
+            headers={
+                "Accept": "text/html",
+                "HX-Request": "true",
+                "HX-Current-URL": "http://testserver/admin/evaluation-corpus",
+            },
+        )
+
+    assert response.status_code == 401
+    assert response.headers["HX-Redirect"] == "/?next=%2Fadmin%2Fevaluation-corpus"
+
+
 def test_expired_session_form_post_redirects_to_sign_in(monkeypatch, tmp_path):
     monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "auth-html-post.db"))
 
@@ -121,7 +138,44 @@ def test_expired_session_form_post_redirects_to_sign_in(monkeypatch, tmp_path):
 
     assert response.status_code == 303
     assert "error=session_expired" in response.headers["location"]
+    assert "next=%2Fdashboard" in response.headers["location"]
     assert "auth.unauthorized" not in response.text
+
+
+def test_expired_session_form_post_returns_to_referrer_page(monkeypatch, tmp_path):
+    monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "auth-html-post-referer.db"))
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", "expired-session-token")
+        response = client.post(
+            "/admin/settings/users/1/approve",
+            headers={
+                "Accept": "text/html",
+                "Referer": "http://testserver/admin/settings",
+            },
+            follow_redirects=False,
+        )
+
+    assert response.status_code == 303
+    assert "next=%2Fadmin%2Fsettings" in response.headers["location"]
+    assert "approve" not in response.headers["location"]
+
+
+def test_htmx_unauthorized_ignores_external_current_url(monkeypatch, tmp_path):
+    monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "auth-htmx-external.db"))
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        response = client.get(
+            "/admin/evaluation-corpus/queue",
+            headers={
+                "Accept": "text/html",
+                "HX-Request": "true",
+                "HX-Current-URL": "https://attacker.example/collect",
+            },
+        )
+
+    assert response.status_code == 401
+    assert response.headers["HX-Redirect"] == "/?next=%2Fdashboard"
 
 
 def test_local_login_uses_generic_failure_and_issues_session(monkeypatch, tmp_path):
