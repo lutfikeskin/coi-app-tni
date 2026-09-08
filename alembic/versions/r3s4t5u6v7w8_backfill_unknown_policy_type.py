@@ -4,8 +4,9 @@ Revision ID: r3s4t5u6v7w8
 Revises: q2r3s4t5u6v7
 Create Date: 2026-09-08
 
-TNI's book is commercial. Classifier `unknown` was persisted as the product type.
-This does not invent coverages; it replaces an unset product label.
+Rewrite only the classifier token `unknown` that this bug persisted.
+Leave NULL and blank policy_type values alone; those are unresolved
+source-neutral labels, not proven commercial auto records.
 """
 
 from typing import Sequence, Union
@@ -24,8 +25,7 @@ def upgrade() -> None:
         """
         UPDATE policies
         SET policy_type = 'commercial_auto'
-        WHERE policy_type IS NULL
-           OR lower(trim(policy_type)) IN ('', 'unknown')
+        WHERE lower(trim(policy_type)) = 'unknown'
         """
     )
     op.execute(

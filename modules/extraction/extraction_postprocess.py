@@ -2,10 +2,7 @@
 
 from typing import Optional
 
-from core.application.policy_normalization import (
-    DEFAULT_STORED_POLICY_TYPE,
-    is_unset_policy_type,
-)
+from core.application.policy_normalization import is_unset_policy_type
 from core.logger import logger
 
 from .extraction_response import (
@@ -57,15 +54,25 @@ def apply_parsed_extraction(
             ctx.classification_warnings.append(
                 f"Model document type ({model_dt}) differs from user-selected ({user_document_type})."
             )
+        extracted_pt = extracted_classification.get("policy_type")
+        routed_pt = ctx.classification.get("policy_type")
+        if user_policy_type:
+            resolved_pt = user_policy_type
+        elif is_unset_policy_type(extracted_pt) and not is_unset_policy_type(routed_pt):
+            resolved_pt = routed_pt
+        else:
+            resolved_pt = (
+                extracted_pt
+                or routed_pt
+                or "unknown"
+            )
         ctx.classification = {
             "document_type": (
                 user_document_type
                 or extracted_classification.get("document_type")
                 or ctx.classification.get("document_type", "unknown")
             ),
-            "policy_type": user_policy_type
-            or extracted_classification.get("policy_type")
-            or ctx.classification.get("policy_type", "unknown"),
+            "policy_type": resolved_pt,
             "confidence": "high",
             "signals": ctx.classification.get("signals", ["user_selected"]),
         }
@@ -76,14 +83,6 @@ def apply_parsed_extraction(
             pass
         else:
             ctx.classification = extracted_classification
-
-    if is_unset_policy_type(ctx.classification.get("policy_type")):
-        pinned = dict(ctx.classification)
-        pinned["policy_type"] = DEFAULT_STORED_POLICY_TYPE
-        signals = list(pinned.get("signals") or [])
-        signals.append("defaulted_unknown_policy_type")
-        pinned["signals"] = signals
-        ctx.classification = pinned
 
     if extraction_goal == "endorsement_summary":
         ctx.usage_metadata["policy_data_source"] = "endorsement_summary"
@@ -107,4 +106,9 @@ def apply_parsed_extraction(
         )
 
     logger.info(f"Policy Classified: {ctx.policy_type} ({ctx.confidence})")
+
+    if extraction_goal != "endorsement_summary" and is_unset_policy_type(
+        ctx.classification.get("policy_type")
+    ):
+        return "Unknown Policy Type"
     return None

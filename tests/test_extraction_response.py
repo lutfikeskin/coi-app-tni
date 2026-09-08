@@ -162,7 +162,7 @@ class TestApplyParsedExtraction:
         assert error is None
         assert ctx.classification["policy_type"] == "commercial_auto"
 
-    def test_postprocess_defaults_unknown_to_commercial_auto(self):
+    def test_postprocess_rejects_unknown_without_routed_product(self):
         ctx = ExtractionContext(file_bytes=b"x", file_hash="h")
         ctx.classification = {
             "document_type": "declarations_page",
@@ -179,9 +179,33 @@ class TestApplyParsedExtraction:
             "drivers": [],
         }
         error = apply_parsed_extraction(raw, ctx, "full_policy")
+        assert error == "Unknown Policy Type"
+
+    def test_document_pin_keeps_routed_product_when_extractor_returns_unknown(self):
+        ctx = ExtractionContext(file_bytes=b"x", file_hash="h")
+        ctx.classification = {
+            "document_type": "declarations_page",
+            "policy_type": "personal_auto",
+            "signals": ["text_hint"],
+        }
+        raw = {
+            "classification": {
+                "document_type": "declarations_page",
+                "policy_type": "unknown",
+            },
+            "policy": {"insured_name": "A"},
+            "coverages": [],
+            "vehicles": [],
+            "drivers": [],
+        }
+        error = apply_parsed_extraction(
+            raw,
+            ctx,
+            "full_policy",
+            user_document_type="declarations_page",
+        )
         assert error is None
-        assert ctx.classification["policy_type"] == "commercial_auto"
-        assert "defaulted_unknown_policy_type" in ctx.classification["signals"]
+        assert ctx.classification["policy_type"] == "personal_auto"
 
 
 class TestNormalizeEndorsementResult:

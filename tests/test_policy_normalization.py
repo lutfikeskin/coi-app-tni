@@ -69,7 +69,7 @@ def test_normalize_policy_data_overlays_coi_summary_limits_before_reconcile():
     assert by_code["GL_PRODUCTS_COMP_OPS"]["limits"] == {"aggregate": 2000000}
 
 
-def test_normalize_policy_data_coerces_unknown_policy_type_to_commercial_auto():
+def test_normalize_policy_data_preserves_explicit_unknown_policy_type():
     normalized = normalize_policy_data(
         {
             "classification": {"policy_type": "unknown"},
@@ -77,11 +77,11 @@ def test_normalize_policy_data_coerces_unknown_policy_type_to_commercial_auto():
             "coverages": [],
         }
     )
-    assert normalized["policy"]["policy_type"] == "commercial_auto"
+    assert normalized["policy"]["policy_type"] == "unknown"
     assert normalized["policy"]["account_type"] == "Commercial"
 
 
-def test_format_policy_type_label_maps_unknown_to_commercial_auto():
-    assert format_policy_type_label("unknown") == "Commercial Auto"
-    assert format_policy_type_label(None) == "Commercial Auto"
+def test_format_policy_type_label_keeps_unknown_and_empty():
+    assert format_policy_type_label("unknown") == "Unknown"
+    assert format_policy_type_label(None) == "Unclassified"
     assert format_policy_type_label("personal_auto") == "Personal Auto"

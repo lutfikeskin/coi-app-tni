@@ -4,10 +4,7 @@ import re
 from dataclasses import dataclass
 from typing import Callable, Optional
 
-from core.application.policy_normalization import (
-    DEFAULT_STORED_POLICY_TYPE,
-    is_unset_policy_type,
-)
+from core.application.policy_normalization import is_unset_policy_type
 from core.document_taxonomy import DOCUMENT_TYPES
 from core.logger import logger
 
@@ -231,17 +228,21 @@ def _pin_user_document_type(classification: dict, user_document_type: Optional[s
 def _resolve_unset_policy_type(
     classification: dict,
     scoped_policy_type: Optional[str],
-) -> tuple[dict, str]:
+) -> tuple[dict, Optional[str]]:
+    """Fill an unset classification from a real scoped hint. Leave low-confidence
+    classified products unscoped, and leave auto-detect unknown unscoped.
+    """
     classified = classification.get("policy_type")
     if not is_unset_policy_type(classified):
-        return classification, scoped_policy_type or str(classified).strip()
-    resolved = scoped_policy_type or DEFAULT_STORED_POLICY_TYPE
+        return classification, scoped_policy_type
+    if not scoped_policy_type:
+        return classification, None
     pinned = dict(classification)
-    pinned["policy_type"] = resolved
+    pinned["policy_type"] = scoped_policy_type
     signals = list(pinned.get("signals") or [])
     signals.append("defaulted_unknown_policy_type")
     pinned["signals"] = signals
-    return pinned, resolved
+    return pinned, scoped_policy_type
 
 
 def resolve_routing(

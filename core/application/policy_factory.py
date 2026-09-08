@@ -11,7 +11,6 @@ import pandas as pd
 from core.application.policy_normalization import (
     ACCOUNT_TYPE_BY_POLICY,
     build_extraction_extras_json,
-    coerce_stored_policy_type,
     overlay_coi_summary_limits_into_policy,
     reconcile_flat_limits_into_coverages,
 )
@@ -33,7 +32,7 @@ def normalize_policy_data(
     """Normalize extraction data; canonical writes may disable live VIN enrichment."""
     policy_data = extraction_result.get("policy", {})
     classification = extraction_result.get("classification", {})
-    policy_type = coerce_stored_policy_type(classification.get("policy_type"))
+    policy_type = classification.get("policy_type") or "unknown"
 
     account_type = ACCOUNT_TYPE_BY_POLICY.get(policy_type, "Commercial")
     policy_data["account_type"] = account_type

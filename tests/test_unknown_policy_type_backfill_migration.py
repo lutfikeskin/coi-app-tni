@@ -56,8 +56,8 @@ def test_unknown_policy_type_backfill_upgrade(tmp_path):
         assert types == {
             1: "commercial_auto",
             2: "commercial_auto",
-            3: "commercial_auto",
-            4: "commercial_auto",
+            3: "",
+            4: None,
             5: "personal_auto",
         }
         runs = dict(
