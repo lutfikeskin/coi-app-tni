@@ -166,7 +166,16 @@ def sync_result_notice_tone(result: BitrixSyncResult) -> str:
 
 
 def format_apply_result_notice(result: BitrixPremiumApplyResult) -> str:
-    parts = [f"Imported {result.updated_count:,} premiums."]
+    applied = result.updated_count + result.metadata_updated_count
+    if result.failed_count and applied == 0:
+        return f"Import failed. {result.failed_count:,} could not be applied."
+
+    parts: list[str] = []
+    if result.updated_count:
+        parts.append(f"Imported {result.updated_count:,} premiums.")
+    if result.metadata_updated_count:
+        parts.append(f"{result.metadata_updated_count:,} metadata-only updates.")
+
     extras: list[str] = []
     if result.skipped_protected_count:
         extras.append(f"{result.skipped_protected_count:,} already set here")
@@ -176,7 +185,18 @@ def format_apply_result_notice(result: BitrixPremiumApplyResult) -> str:
         extras.append(f"{result.failed_count:,} failed")
     if extras:
         parts.append(", ".join(extras) + ".")
+
+    if not parts:
+        return "No premiums were imported."
     return " ".join(parts)
+
+
+def apply_result_notice_tone(result: BitrixPremiumApplyResult) -> str:
+    if result.failed_count:
+        if result.updated_count == 0 and result.metadata_updated_count == 0:
+            return "error"
+        return "warning"
+    return "success"
 
 
 def present_bitrix_criteria(

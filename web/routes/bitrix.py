@@ -25,6 +25,7 @@ from integrations.bitrix.preview_support import (
 from web.presenters.bitrix import (
     DEFAULT_MAX_RECORDS,
     BitrixPageView,
+    apply_result_notice_tone,
     format_apply_result_notice,
     format_sync_result_notice,
     present_bitrix_criteria,
@@ -455,12 +456,13 @@ def bitrix_apply_preview(
         )
         return _render_page(request, context, page, status_code=500)
 
-    store.clear(request.state.web_session.id)
+    if not result.failed_count:
+        store.clear(request.state.web_session.id)
     page = _load_page(
         request,
         context,
         criteria=criteria,
         preview_notice=format_apply_result_notice(result),
-        preview_notice_tone="success",
+        preview_notice_tone=apply_result_notice_tone(result),
     )
     return _render_page(request, context, page)
