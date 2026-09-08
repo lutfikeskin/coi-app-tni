@@ -62,8 +62,6 @@ container. Direct local Uvicorn execution retains the development default.
 Startup database connection timeouts remain driver/platform controlled; the
 bounded `--timeout` described below applies to the operational checker only.
 
-Deployment acceptance and recovery evidence: [Hosting acceptance](HOSTING_ACCEPTANCE.md).
-
 - application environment and public origin;
 - trusted hosts and trusted proxy ranges/hops;
 - PostgreSQL URL;

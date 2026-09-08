@@ -11,8 +11,6 @@ These documents explain intent, decisions, and operating context. Current runtim
 | Task | Authority |
 |---|---|
 | Repository navigation and ownership | This document |
-| Hosting handoff review and meeting checklist | [`HOSTING_REVIEW.md`](HOSTING_REVIEW.md) |
-| Hosting rollout and external acceptance evidence | [`HOSTING_ACCEPTANCE.md`](HOSTING_ACCEPTANCE.md) |
 | Historical implementation records | [`history/README.md`](history/README.md) |
 | System boundaries, runtime composition, migration architecture | [`ARCHITECTURE.md`](ARCHITECTURE.md) |
 | Current state, sequencing, gates, deferred work | [`ROADMAP.md`](ROADMAP.md) |

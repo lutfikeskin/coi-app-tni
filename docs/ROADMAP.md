@@ -25,7 +25,7 @@ The next presentation step is recorded operator evidence, not another UI rewrite
 - Record operator evidence for Process Policies and Create COI on FastAPI.
 - Rehearse Railway backup/restore, object-storage recovery, and soak. Malware scanning is still allow-all.
 - Confirm Railway Celery vs inline job dispatch from actual service env (`WEB_EXTRACTION_JOBS_CELERY` / `WEB_REPORT_JOBS_CELERY`); do not assume from local defaults.
-- Build the extraction evaluation corpus required for protected accuracy baselines. See [`execplans/extraction_enterprise_hardening.md`](execplans/extraction_enterprise_hardening.md).
+- Build the extraction evaluation corpus required for protected accuracy baselines.
 - Treat commercial `customer_id IS NULL` with `account_id` set as optional contact work, not missing policies.
 
 ## Open gates
