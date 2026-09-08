@@ -11,12 +11,12 @@
   <div class="assignment-hero-copy">
     <p class="page-kicker">Bulk assignment</p>
     <h1>{{ group.display_name }}</h1>
-    <p>Assign a servicing customer to all {{ group.policy_count }} {% if group.policy_count == 1 %}policy{% else %}policies{% endif %} in this group.</p>
+    <p class="page-lede">Assign a servicing customer to all {{ group.policy_count }} {% if group.policy_count == 1 %}policy{% else %}policies{% endif %} in this group.</p>
   </div>
   {% if group.account_id %}
   <span class="status-badge status-active">Account #{{ group.account_id }}</span>
   {% else %}
-  <span class="status-badge status-expired">No account linked</span>
+  <span class="status-badge assignment-badge">No account linked</span>
   {% endif %}
 </header>
 
@@ -48,7 +48,6 @@
 
   <section class="assignment-section" aria-labelledby="bulk-customer-heading">
     <header class="assignment-section-heading">
-      <p class="assignment-step">1</p>
       <div>
         <h2 id="bulk-customer-heading">Confirm servicing customer</h2>
         <p>Required. This person will be assigned to all {{ group.policy_count }} policies.</p>
@@ -58,7 +57,7 @@
       <label for="bulk-customer-q">Search servicing customers
         <input id="bulk-customer-q" form="bulk-customer-search" name="customer_q" value="{{ customer_query }}" autocomplete="off" placeholder="Person name">
       </label>
-      <button type="submit" form="bulk-customer-search">Search candidates</button>
+      <button type="submit" class="primary-button" form="bulk-customer-search">Search candidates</button>
     </div>
     {% if errors.customer_id %}<p class="field-error">{{ errors.customer_id }}</p>{% endif %}
     {% if customer_candidates %}
@@ -98,7 +97,6 @@
 
   <section class="assignment-section" aria-labelledby="bulk-account-heading">
     <header class="assignment-section-heading">
-      <p class="assignment-step">2</p>
       <div>
         <h2 id="bulk-account-heading">Commercial account</h2>
         {% if group.account_id %}
@@ -113,7 +111,7 @@
       <label for="bulk-account-q">Search commercial accounts
         <input id="bulk-account-q" form="bulk-account-search" name="account_q" value="{{ account_query }}" autocomplete="off" placeholder="Company or account name">
       </label>
-      <button type="submit" form="bulk-account-search">Search accounts</button>
+      <button type="submit" class="primary-button" form="bulk-account-search">Search accounts</button>
     </div>
     {% if account_candidates %}
     <div class="policy-table-wrap">
@@ -132,16 +130,16 @@
       </table>
     </div>
     {% endif %}
-    <label class="assignment-separate">
+    <label class="assignment-separate" title="{{ group.display_name }}">
       <input type="checkbox" name="create_separate_account" value="1">
-      Create a separate commercial account from "{{ group.display_name }}"
+      Create a separate commercial account from the named insured
     </label>
   </section>
 
   {% if errors.form %}<p class="field-error">{{ errors.form }}</p>{% endif %}
 
   <div class="editor-actions assignment-actions">
-    <button type="submit">Assign all {{ group.policy_count }} policies</button>
+    <button type="submit" class="primary-button">Assign all {{ group.policy_count }} policies</button>
     <a href="/database/needs-customer-assignment">Cancel</a>
   </div>
 </form>

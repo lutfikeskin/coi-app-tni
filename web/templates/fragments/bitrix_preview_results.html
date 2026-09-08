@@ -5,29 +5,33 @@
   {% endif %}
 
   {% if not page.results.has_preview %}
-  <p class="bx-empty-hint">Click <strong>Fetch Bitrix Premiums</strong> to load records from Bitrix.</p>
+  <p class="bx-empty-hint">Fetch from Bitrix to compare premiums.</p>
   {% else %}
 
+  <h2 id="bitrix-results-heading" class="bx-results-heading">Results</h2>
   <dl class="bx-metrics bx-metrics-5">
     <div>
       <dt>Fetched</dt>
       <dd class="bx-metric-val">{{ page.results.fetched_count }}</dd>
     </div>
-    <div>
-      <dt>Auto Match</dt>
+    <div class="bx-tip" tabindex="0">
+      <dt>Matched</dt>
       <dd class="bx-metric-val">{{ page.results.auto_match_count }}</dd>
+      <span class="bx-tip-pop" role="tooltip">Exact policy number match.</span>
     </div>
-    <div>
-      <dt>Needs Review</dt>
+    <div class="bx-tip" tabindex="0">
+      <dt>Review</dt>
       <dd class="bx-metric-val">{{ page.results.needs_review_count }}</dd>
+      <span class="bx-tip-pop" role="tooltip">More than one local policy, or the match is unclear.</span>
     </div>
     <div>
-      <dt>No Match</dt>
+      <dt>No match</dt>
       <dd class="bx-metric-val">{{ page.results.no_match_count }}</dd>
     </div>
-    <div>
-      <dt>Ready to Import</dt>
+    <div class="bx-tip" tabindex="0">
+      <dt>Ready</dt>
       <dd class="bx-metric-val">{{ page.results.ready_to_import_count }}</dd>
+      <span class="bx-tip-pop" role="tooltip">Matched rows whose Bitrix premium differs and can be imported.</span>
     </div>
   </dl>
 
@@ -46,7 +50,7 @@
       <input type="checkbox" name="changed_only" value="1" {% if page.results.changed_only %}checked{% endif %}>
       Changed only
     </label>
-    <button type="submit" class="bx-btn-outline">Apply filter</button>
+    <button type="submit" class="bx-btn-outline">Filter</button>
     <span class="bx-result-count">{{ page.results.visible_count }} shown</span>
   </form>
 
@@ -56,14 +60,14 @@
         <tr>
           <th>Status</th>
           <th>Reason</th>
-          <th>Local Policy #</th>
-          <th>Bitrix Policy #</th>
-          <th>Local Premium</th>
-          <th>Bitrix Premium</th>
+          <th>Our policy</th>
+          <th>Bitrix policy</th>
+          <th>Ours</th>
+          <th>Bitrix</th>
           <th>Changed</th>
           <th>Carrier</th>
           <th>Stage</th>
-          <th>Deal ID</th>
+          <th>Deal</th>
         </tr>
       </thead>
       <tbody>
@@ -72,18 +76,18 @@
           <td data-label="Status"><span class="bx-status-pill bx-status-{{ row.status|lower|replace(' ', '-') }}">{{
               row.status }}</span></td>
           <td data-label="Reason">{{ row.reason }}</td>
-          <td data-label="Local Policy #">{{ row.local_policy_number }}</td>
-          <td data-label="Bitrix Policy #">{{ row.bitrix_policy_number }}</td>
-          <td data-label="Local Premium">{{ row.local_premium }}</td>
-          <td data-label="Bitrix Premium">{{ row.bitrix_premium }}</td>
+          <td data-label="Our policy">{{ row.local_policy_number }}</td>
+          <td data-label="Bitrix policy">{{ row.bitrix_policy_number }}</td>
+          <td data-label="Ours">{{ row.local_premium }}</td>
+          <td data-label="Bitrix">{{ row.bitrix_premium }}</td>
           <td data-label="Changed">{{ row.changed }}</td>
           <td data-label="Carrier">{{ row.carrier }}</td>
           <td data-label="Stage">{{ row.stage }}</td>
-          <td data-label="Deal ID">{{ row.deal_id }}</td>
+          <td data-label="Deal">{{ row.deal_id }}</td>
         </tr>
         {% else %}
         <tr>
-          <td colspan="10" class="bx-table-empty">No rows match the current filter.</td>
+          <td colspan="10" class="bx-table-empty">No rows match this filter.</td>
         </tr>
         {% endfor %}
       </tbody>
@@ -103,11 +107,12 @@
       <label class="bx-check">
         <input type="checkbox" name="confirm" value="1" {% if page.results.ready_to_import_count==0 %}disabled{% endif
           %}>
-        Confirm import of {{ page.results.ready_to_import_count }} auto-matched premiums
+        Import {{ page.results.ready_to_import_count }}
       </label>
       <button type="submit" class="bx-btn-primary" {% if page.results.ready_to_import_count==0 %}disabled
-        aria-disabled="true" {% endif %}>
-        Import Changed Auto Matches
+        aria-disabled="true" {% endif %}
+        title="Writes Bitrix amounts onto exact policy matches. Leaves premiums entered here or from extraction alone.">
+        Import matches
       </button>
     </form>
   </div>

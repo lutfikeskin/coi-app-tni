@@ -6,8 +6,15 @@ from collections import Counter
 from dataclasses import dataclass
 from urllib.parse import urlencode
 
-from core.application.bitrix_sync import BitrixSyncResult, SyncRunSummary
 from core.application.bitrix_preview_store import StoredBitrixPreview
+from core.application.bitrix_sync import (
+    FAILURE,
+    PARTIAL_FAILURE,
+    SKIPPED,
+    SUCCESS,
+    BitrixSyncResult,
+    SyncRunSummary,
+)
 from core.platform.bitrix_config import resolve_bitrix_webhook_url
 from core.platform.config import RuntimeSettings
 from integrations.bitrix.premium_import import BitrixPremiumApplyResult, BitrixPremiumMatch
@@ -134,23 +141,62 @@ def present_bitrix_sync_status(
 
 
 def format_sync_result_notice(result: BitrixSyncResult) -> str:
-    return (
-        f"Sync {result.status}: fetched={result.fetched:,}, updated={result.updated:,}, "
-        f"skipped_protected={result.skipped_protected:,}, "
-        f"protected_mismatch={result.protected_mismatch:,}, "
-        f"metadata_updated={result.metadata_updated:,}, failed={result.failed:,}."
-    )
+    if result.status == SKIPPED:
+        extra = next((message for message in result.messages if message), "Another sync is already running.")
+        return f"Sync skipped. {extra}"
+    if result.status == FAILURE:
+        return "Sync failed. Try again."
+    if result.status == PARTIAL_FAILURE:
+        parts = [f"Sync finished with errors. {result.fetched:,} fetched, {result.updated:,} updated."]
+    else:
+        parts = [f"Synced. {result.fetched:,} fetched, {result.updated:,} updated."]
+    if result.skipped_protected:
+        parts.append(f"{result.skipped_protected:,} left as they were.")
+    if result.failed:
+        parts.append(f"{result.failed:,} failed.")
+    return " ".join(parts)
+
+
+def sync_result_notice_tone(result: BitrixSyncResult) -> str:
+    if result.status == SUCCESS:
+        return "success"
+    if result.status == FAILURE:
+        return "error"
+    return "warning"
 
 
 def format_apply_result_notice(result: BitrixPremiumApplyResult) -> str:
-    return (
-        f"Imported {result.updated_count:,} premiums. "
-        f"{result.metadata_updated_count:,} metadata-only updates, "
-        f"{result.skipped_protected_count:,} protected premiums skipped, "
-        f"{result.protected_mismatch_count:,} protected mismatches (CRM differs from local), "
-        f"{result.unchanged_count:,} unchanged, {result.skipped_count:,} skipped, "
-        f"{result.failed_count:,} failed."
-    )
+    applied = result.updated_count + result.metadata_updated_count
+    if result.failed_count and applied == 0:
+        return f"Import failed. {result.failed_count:,} could not be applied."
+
+    parts: list[str] = []
+    if result.updated_count:
+        parts.append(f"Imported {result.updated_count:,} premiums.")
+    if result.metadata_updated_count:
+        parts.append(f"{result.metadata_updated_count:,} metadata-only updates.")
+
+    extras: list[str] = []
+    if result.skipped_protected_count:
+        extras.append(f"{result.skipped_protected_count:,} already set here")
+    if result.protected_mismatch_count:
+        extras.append(f"{result.protected_mismatch_count:,} CRM mismatch")
+    if result.failed_count:
+        extras.append(f"{result.failed_count:,} failed")
+    if extras:
+        parts.append(", ".join(extras) + ".")
+
+    if not parts:
+        return "No premiums were imported."
+    return " ".join(parts)
+
+
+def apply_result_notice_tone(result: BitrixPremiumApplyResult) -> str:
+    if result.failed_count:
+        if result.updated_count == 0 and result.metadata_updated_count == 0:
+            return "error"
+        return "warning"
+    return "success"
 
 
 def present_bitrix_criteria(

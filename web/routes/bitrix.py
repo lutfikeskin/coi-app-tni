@@ -25,11 +25,13 @@ from integrations.bitrix.preview_support import (
 from web.presenters.bitrix import (
     DEFAULT_MAX_RECORDS,
     BitrixPageView,
+    apply_result_notice_tone,
     format_apply_result_notice,
     format_sync_result_notice,
     present_bitrix_criteria,
     present_bitrix_page,
     present_bitrix_sync_status,
+    sync_result_notice_tone,
 )
 from web.routes.shell import build_shell_context
 from web.security.authorization import require_http_capability
@@ -224,7 +226,7 @@ def bitrix_sync_now(
         page = _load_page(
             request,
             context,
-            sync_notice="Bitrix sync failed. Try again or check server logs.",
+            sync_notice="Sync failed. Try again.",
             sync_notice_tone="error",
         )
         return _render_page(
@@ -239,7 +241,7 @@ def bitrix_sync_now(
         page = _load_page(
             request,
             context,
-            sync_notice="Bitrix webhook URL is not configured.",
+            sync_notice="Bitrix is not connected. Add BITRIX_WEBHOOK_URL, then try again.",
             sync_notice_tone="error",
         )
         return _render_page(
@@ -253,7 +255,7 @@ def bitrix_sync_now(
         request,
         context,
         sync_notice=format_sync_result_notice(result),
-        sync_notice_tone="success",
+        sync_notice_tone=sync_result_notice_tone(result),
     )
     return _render_page(
         request,
@@ -289,7 +291,7 @@ def bitrix_fetch_preview(
             request,
             context,
             criteria=criteria,
-            preview_notice="Bitrix webhook URL is not configured.",
+            preview_notice="Bitrix is not connected. Add BITRIX_WEBHOOK_URL, then try again.",
             preview_notice_tone="error",
         )
         return _render_page(request, context, page)
@@ -319,7 +321,7 @@ def bitrix_fetch_preview(
             request,
             context,
             criteria=criteria,
-            preview_notice="Bitrix premium preview failed. Try again or check server logs.",
+            preview_notice="Fetch failed. Try again.",
             preview_notice_tone="error",
         )
         return _render_page(request, context, page, status_code=500)
@@ -336,7 +338,7 @@ def bitrix_fetch_preview(
             "premium_mode": criteria.premium_mode,
         },
     )
-    notice = stage_fallback_notice or f"Loaded {len(matches):,} Bitrix premium matches."
+    notice = stage_fallback_notice or f"Loaded {len(matches):,} records."
     page = _load_page(
         request,
         context,
@@ -358,7 +360,7 @@ def bitrix_export_preview(
 ):
     stored = _preview_store(request).get(request.state.web_session.id)
     if stored is None:
-        return Response(status_code=410, content="Preview expired. Fetch Bitrix premiums again.")
+        return Response(status_code=410, content="Preview expired. Fetch again.")
     filtered = filter_matches(
         stored.matches,
         status=status if status else "All",
@@ -416,7 +418,7 @@ def bitrix_apply_preview(
             request,
             context,
             criteria=criteria,
-            preview_notice="This preview expired or no longer matches. Fetch Bitrix premiums again.",
+            preview_notice="This list is stale. Fetch again.",
             preview_notice_tone="error",
         )
         return _render_page(request, context, page, status_code=409)
@@ -428,7 +430,7 @@ def bitrix_apply_preview(
             criteria=criteria,
             status=criteria.status,
             changed_only=criteria.changed_only,
-            preview_notice="Confirm the import before applying premium updates.",
+            preview_notice="Check the box to import.",
             preview_notice_tone="error",
         )
         return _render_page(request, context, page, status_code=422)
@@ -449,17 +451,18 @@ def bitrix_apply_preview(
             criteria=criteria,
             status=criteria.status,
             changed_only=criteria.changed_only,
-            preview_notice="Bitrix premium import failed. Try again or check server logs.",
+            preview_notice="Import failed. Try again.",
             preview_notice_tone="error",
         )
         return _render_page(request, context, page, status_code=500)
 
-    store.clear(request.state.web_session.id)
+    if not result.failed_count:
+        store.clear(request.state.web_session.id)
     page = _load_page(
         request,
         context,
         criteria=criteria,
         preview_notice=format_apply_result_notice(result),
-        preview_notice_tone="success",
+        preview_notice_tone=apply_result_notice_tone(result),
     )
     return _render_page(request, context, page)

@@ -192,6 +192,13 @@
   });
 
   document.body.addEventListener('htmx:responseError', (event) => {
+    const xhr = event.detail?.xhr;
+    if (xhr?.status === 401) {
+      const redirect = xhr.getResponseHeader('HX-Redirect');
+      const next = encodeURIComponent(`${window.location.pathname}${window.location.search}`);
+      window.location.assign(redirect || `/?error=session_expired&next=${next}`);
+      return;
+    }
     const elt = event.detail?.elt;
     if (elt instanceof Element && elt.closest('form[data-review-draft-autosave]')) {
       return;

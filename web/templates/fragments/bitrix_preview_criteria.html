@@ -1,8 +1,8 @@
-<section id="bitrix-preview-criteria" aria-labelledby="bitrix-preview-heading">
+<section id="bitrix-preview-criteria" class="bx-preview-card" aria-labelledby="bitrix-preview-heading">
+  <h2 id="bitrix-preview-heading">Compare premiums</h2>
 
   {% if not page.criteria.webhook_configured %}
-  <p class="form-notice notice-warning" role="alert">Add <code>BITRIX_WEBHOOK_URL</code> to secrets/env before fetching
-    a preview.</p>
+  <p class="form-notice notice-warning" role="alert">Bitrix is not connected. Add BITRIX_WEBHOOK_URL, then fetch.</p>
   {% endif %}
 
   <form class="bx-criteria-form" method="post" action="{{ page.criteria.preview_action }}"
@@ -11,61 +11,57 @@
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
 
     <div class="bx-criteria-bar">
+      <fieldset class="bx-radio-group">
+        <legend class="bx-label">Deals</legend>
+        <label class="bx-radio"><input type="radio" name="stage_mode" value="sold" {% if
+            page.criteria.stage_mode=="sold" %}checked{% endif %}> Sold</label>
+        <label class="bx-radio"><input type="radio" name="stage_mode" value="all" {% if page.criteria.stage_mode=="all"
+            %}checked{% endif %}> All</label>
+      </fieldset>
+
+      <fieldset class="bx-radio-group">
+        <legend class="bx-label">Premium</legend>
+        <label class="bx-radio"><input type="radio" name="premium_mode" value="with_premium" {% if
+            page.criteria.premium_mode=="with_premium" %}checked{% endif %}> Has amount</label>
+        <label class="bx-radio"><input type="radio" name="premium_mode" value="include_missing" {% if
+            page.criteria.premium_mode=="include_missing" %}checked{% endif %}> Include blank</label>
+      </fieldset>
+
       <div class="bx-field">
-        <span class="bx-label">Records</span>
-        <div class="bx-number-group">
-          <input type="number" name="max_records" min="50" max="10000" step="50" value="{{ page.criteria.max_records }}"
-            class="bx-input-number">
-        </div>
+        <label class="bx-label" for="bitrix-max-records">Limit</label>
+        <input id="bitrix-max-records" type="number" name="max_records" min="50" max="10000" step="50"
+          value="{{ page.criteria.max_records }}" class="bx-input-number">
       </div>
 
       <div class="bx-field">
-        <span class="bx-label">Status</span>
-        <select name="status" class="bx-select">
+        <label class="bx-label" for="bitrix-status">Status</label>
+        <select id="bitrix-status" name="status" class="bx-select">
           {% for option in page.criteria.status_options %}
           <option value="{{ option }}" {% if option==page.criteria.status %}selected{% endif %}>{{ option }}</option>
           {% endfor %}
         </select>
       </div>
 
-      <label class="bx-check">
+      <label class="bx-check" title="Only rows where the Bitrix amount differs from ours.">
         <input type="checkbox" name="changed_only" value="1" {% if page.criteria.changed_only %}checked{% endif %}>
         Changed only
       </label>
 
-      <label class="bx-check">
+      <label class="bx-check" title="Walk every Bitrix page, not just this limit.">
         <input type="checkbox" name="fetch_all" value="1" {% if page.criteria.fetch_all %}checked{% endif %}>
         All pages
       </label>
 
       <button type="submit" class="bx-btn-primary" {% if not page.criteria.webhook_configured %}disabled
         aria-disabled="true" {% endif %}>
-        Fetch Bitrix Premiums
+        Fetch from Bitrix
       </button>
       <span id="bx-fetch-indicator" class="bx-loading htmx-indicator" role="status">
         <svg class="bx-spinner" viewBox="0 0 24 24" aria-hidden="true">
           <circle cx="12" cy="12" r="10" />
         </svg>
-        Fetching records from Bitrix…
+        Fetching…
       </span>
-    </div>
-
-    <div class="bx-criteria-filters">
-      <fieldset class="bx-radio-group">
-        <legend class="bx-label">Bitrix stage filter</legend>
-        <label class="bx-radio"><input type="radio" name="stage_mode" value="sold" {% if
-            page.criteria.stage_mode=="sold" %}checked{% endif %}> Sold/AOR only</label>
-        <label class="bx-radio"><input type="radio" name="stage_mode" value="all" {% if page.criteria.stage_mode=="all"
-            %}checked{% endif %}> All stages</label>
-      </fieldset>
-
-      <fieldset class="bx-radio-group">
-        <legend class="bx-label">Bitrix premium filter</legend>
-        <label class="bx-radio"><input type="radio" name="premium_mode" value="with_premium" {% if
-            page.criteria.premium_mode=="with_premium" %}checked{% endif %}> With premium only</label>
-        <label class="bx-radio"><input type="radio" name="premium_mode" value="include_missing" {% if
-            page.criteria.premium_mode=="include_missing" %}checked{% endif %}> Include missing premiums</label>
-      </fieldset>
     </div>
   </form>
 </section>

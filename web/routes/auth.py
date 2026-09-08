@@ -19,18 +19,12 @@ from web.security.google_oidc import (
     build_google_authorization_url,
     exchange_google_callback,
 )
+from web.security.return_to import safe_return_target
 
 router = APIRouter(tags=["authentication"])
 templates = Jinja2Templates(directory="web/templates")
 _LOGIN_CSRF_COOKIE = "coi_login_csrf"
 _AUTH_ATTEMPT_COOKIE = "coi_auth_attempt"
-
-
-def safe_return_target(value: str | None, *, fallback: str = "/dashboard") -> str:
-    target = (value or "").strip()
-    if not target.startswith("/") or target.startswith("//") or "\\" in target:
-        return fallback
-    return target
 
 
 def _login_csrf(request: Request) -> str:

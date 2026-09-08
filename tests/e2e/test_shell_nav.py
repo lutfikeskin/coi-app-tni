@@ -29,6 +29,39 @@ def test_admin_shell_shows_operator_and_admin_nav(admin_page):
     assert not errors
 
 
+def _nav_item_type_and_shape(locator):
+    return locator.evaluate(
+        """element => {
+          const style = getComputedStyle(element);
+          return {
+            fontWeight: style.fontWeight,
+            fontSize: style.fontSize,
+            fontFamily: style.fontFamily,
+            borderRadius: style.borderRadius,
+            minHeight: style.minHeight,
+            padding: style.padding,
+          };
+        }"""
+    )
+
+
+def test_create_documents_dropdown_matches_peer_nav_item_styles(admin_page):
+    nav = admin_page.locator("nav.primary-nav")
+    dashboard = nav.get_by_role("link", name="Dashboard", exact=True)
+    summary = nav.locator("details.nav-group > summary")
+    assert _nav_item_type_and_shape(summary) == _nav_item_type_and_shape(dashboard)
+
+    dashboard.hover()
+    dashboard_hover_radius = dashboard.evaluate(
+        "element => getComputedStyle(element).borderRadius"
+    )
+    summary.hover()
+    summary_hover_radius = summary.evaluate(
+        "element => getComputedStyle(element).borderRadius"
+    )
+    assert summary_hover_radius == dashboard_hover_radius
+
+
 def test_operator_shell_hides_admin_nav(operator_page):
     nav = operator_page.locator("nav.primary-nav")
     _expand_create_documents(nav)

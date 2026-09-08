@@ -15,6 +15,7 @@ from integrations.bitrix.premium_import import (
     BitrixPremiumRecord,
 )
 from web.app import create_app
+from web.presenters.bitrix import format_sync_result_notice, sync_result_notice_tone
 from web.security.rate_limit import MemoryRateLimiter
 from web.settings import WebSettings
 
@@ -126,12 +127,12 @@ def test_admin_bitrix_page_shows_status_without_webhook_secret(monkeypatch, tmp_
         response = client.get("/admin/bitrix-premiums")
 
     assert response.status_code == 200
-    assert "Auto-sync status" in response.text
-    assert "Configured" in response.text
-    assert "Enabled" in response.text
+    assert "Bitrix sync" in response.text
+    assert "Connected" in response.text
+    assert "On" in response.text
     assert "Sync now" in response.text
     assert "Never run" in response.text
-    assert "Fetch Bitrix Premiums" in response.text
+    assert "Fetch from Bitrix" in response.text
     assert WEBHOOK_SECRET not in response.text
     assert "secret-token-abc" not in response.text
 
@@ -164,8 +165,8 @@ def test_sync_now_without_webhook_shows_notice(monkeypatch, tmp_path):
         )
 
     assert response.status_code == 200
-    assert "Bitrix webhook URL is not configured." in response.text
-    assert "Not configured" in response.text
+    assert "Bitrix is not connected" in response.text
+    assert "Not connected" in response.text
 
 
 def test_sync_now_htmx_shows_success_notice(monkeypatch, tmp_path):
@@ -204,9 +205,49 @@ def test_sync_now_htmx_shows_success_notice(monkeypatch, tmp_path):
 
     assert response.status_code == 200
     assert 'id="bitrix-sync-status"' in response.text
-    assert "Sync success: fetched=12, updated=3" in response.text
+    assert "Synced. 12 fetched, 3 updated." in response.text
     assert WEBHOOK_SECRET not in response.text
     assert "<html" not in response.text.lower()
+
+
+def _sync_result(**overrides) -> BitrixSyncResult:
+    payload = {
+        "run_id": 1,
+        "status": "success",
+        "fetched": 0,
+        "auto_matched": 0,
+        "updated": 0,
+        "unchanged": 0,
+        "skipped_protected": 0,
+        "protected_mismatch": 0,
+        "metadata_updated": 0,
+        "needs_review": 0,
+        "no_match": 0,
+        "failed": 0,
+        "messages": [],
+    }
+    payload.update(overrides)
+    return BitrixSyncResult(**payload)
+
+
+def test_format_sync_result_notice_preserves_non_success_status():
+    skipped = _sync_result(
+        status="skipped",
+        messages=["Another Bitrix sync is already running."],
+    )
+    failed = _sync_result(status="failure", failed=1, messages=["Timeout"])
+    partial = _sync_result(status="partial_failure", fetched=4, updated=1, failed=2)
+
+    assert format_sync_result_notice(skipped) == (
+        "Sync skipped. Another Bitrix sync is already running."
+    )
+    assert sync_result_notice_tone(skipped) == "warning"
+    assert format_sync_result_notice(failed) == "Sync failed. Try again."
+    assert sync_result_notice_tone(failed) == "error"
+    assert format_sync_result_notice(partial) == (
+        "Sync finished with errors. 4 fetched, 1 updated. 2 failed."
+    )
+    assert sync_result_notice_tone(partial) == "warning"
 
 
 def test_sync_now_blocks_active_run(monkeypatch, tmp_path):
@@ -315,9 +356,9 @@ def test_fetch_preview_shows_results_without_webhook_secret(monkeypatch, tmp_pat
         )
 
     assert response.status_code == 200
-    assert "Loaded 3 Bitrix premium matches." in response.text
+    assert "Loaded 3 records." in response.text
     assert "POL-1" in response.text
-    assert "Ready to Import" in response.text
+    assert "Ready" in response.text
     assert "1" in response.text
     assert WEBHOOK_SECRET not in response.text
     import_mock.fetch_preview.assert_called_once()
@@ -463,7 +504,7 @@ def test_apply_requires_confirm_and_valid_token(monkeypatch, tmp_path):
             headers={"X-CSRF-Token": session.csrf_token},
         )
         assert no_confirm.status_code == 422
-        assert "Confirm the import" in no_confirm.text
+        assert "Check the box to import." in no_confirm.text
         import_mock.apply_auto_matches.assert_not_called()
 
         stale = client.post(
@@ -476,7 +517,7 @@ def test_apply_requires_confirm_and_valid_token(monkeypatch, tmp_path):
             headers={"X-CSRF-Token": session.csrf_token},
         )
         assert stale.status_code == 409
-        assert "Fetch Bitrix premiums again" in stale.text
+        assert "Fetch again." in stale.text
 
         ok = client.post(
             "/admin/bitrix-premiums/apply",
