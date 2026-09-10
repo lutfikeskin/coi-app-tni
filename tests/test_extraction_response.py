@@ -22,6 +22,12 @@ class TestParseJsonResponse:
 
 
 class TestNormalizeCoiResult:
+    def test_preserves_separate_source_motorist_rows(self):
+        rows = [{"coverage_code": code, "limits": {"combined_single_limit": 50000}}
+                for code in ("UM_CSL", "UIM_CSL")]
+        result = normalize_coi_result({"coverages": rows}, {"policy_type": "commercial_auto"})
+        assert result["coverages"] == rows
+
     def test_aggregates_limits_across_policies(self):
         raw = {
             "policies": [

@@ -1,10 +1,4 @@
-"""Bounded, provider-neutral verification for Commercial Auto identifiers.
-
-This module is deliberately narrower than extraction.  It can only address a
-small allowlist of deterministic identifier syntax findings and it never
-persists values returned by a verifier.  The caller remains responsible for
-running the deterministic validator after applying an accepted correction.
-"""
+"""One bounded verification pass for identifiers and unresolved auto coverages."""
 
 from __future__ import annotations
 
@@ -15,6 +9,9 @@ from dataclasses import dataclass
 from typing import Any, Iterable, Mapping
 
 from core.extraction_contract import EXTRACTION_MODEL, THINKING_LEVEL
+from core.coverage_ontology import COVERAGE_REGISTRY, validate_coverage
+from core.coverage_normalization import POLICY_WIDE_AUTO_CODES, normalize_extracted_coverages, parse_ingestion_amount
+from core.policy_limits import derive_policy_limit_display
 from utils.naic_utils import normalize_naic
 from utils.vehicle_utils import normalize_vin
 
@@ -25,6 +22,7 @@ from modules.extraction.provider import (
 )
 from modules.extraction.validation import ValidationFinding, ValidationResult
 from modules.extraction.validation.result import ordered_findings
+from modules.extraction.schemas import COVERAGE_SCHEMA
 
 
 MAX_VERIFICATION_TARGETS = 12
@@ -75,7 +73,7 @@ class VerificationTarget:
     def request_value(self) -> str:
         # Eligible fields are direct scalar strings in the assembled payload.
         # Stringification is only for the transient provider prompt.
-        return str(self.current_value)
+        return json.dumps(self.current_value) if isinstance(self.current_value, dict) else str(self.current_value)
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,12 +128,7 @@ def eligible_verification_targets(
     final_result: Mapping[str, Any],
     validation: ValidationResult | Iterable[ValidationFinding],
 ) -> tuple[VerificationTarget, ...]:
-    """Return a stable, capped list of only direct identifier findings.
-
-    Missing fields and all relationship, date, coverage, duplicate, and
-    product-disagreement findings are intentionally excluded.  The validator
-    result is ordered before selection so target ordering is deterministic.
-    """
+    """Prioritize identifier failures, then bounded source coverage ambiguities."""
     if isinstance(validation, ValidationResult):
         findings = validation.findings
     else:
@@ -168,6 +161,37 @@ def eligible_verification_targets(
         )
         if len(targets) >= MAX_VERIFICATION_TARGETS:
             break
+    rows = [row for row in final_result.get("coverages", []) if isinstance(row, dict)]
+    rejected = [row for row in (final_result.get("extraction_audit") or {}).get("rejected_coverages", [])
+                if isinstance(row, dict) and "forbidden limit keys" in str(row.get("reason", "")).lower()]
+    vehicles = final_result.get("vehicles") or []
+    signals = (final_result.get("extraction_audit") or {}).get("coverage_signal_audit", [])
+    statutory = [{"coverage_code": "UM_CSL"} for signal in signals
+                 if signal.get("label") == "UM_CSL" and "statutory" in str(signal.get("matched_text", "")).lower()]
+    # A whole code group is checked together: "No Cov" can remove a wrongly
+    # copied vehicle row without borrowing another vehicle's amount.
+    selected_codes = set()
+    for row in rows + rejected + statutory:
+        code = row.get("coverage_code")
+        if code not in COVERAGE_REGISTRY or code in selected_codes:
+            continue
+        unresolved = re.search(r"see\s+(?:state\s+)?forms?", str(row.get("limit_descriptor") or ""), re.I)
+        partial_bi = code in {"UM_BI", "UIM_BI"} and {k for k, v in (row.get("limits") or {}).items() if v is not None} == {"per_accident"}
+        vehicle_columns = len(vehicles) > 1 and code in {"COMP", "COLL", "APD", "UM_PD", "COLL_WAIVER", "RENTAL", "TOWING"}
+        unresolved_rental = code == "RENTAL" and not re.search(r"per day|/day|daily", str(row.get("limit_descriptor") or ""), re.I)
+        policy_columns = code in POLICY_WIDE_AUTO_CODES and sum(r.get("coverage_code") == code for r in rows) > 1
+        if not (unresolved or partial_bi or vehicle_columns or unresolved_rental or policy_columns or row in rejected or row in statutory) or len(targets) >= MAX_VERIFICATION_TARGETS:
+            continue
+        codes = [code]
+        if code in {"UM_BI", "UM_CSL", "UIM_BI", "UIM_CSL"}:
+            codes = [code.split("_")[0] + suffix for suffix in ("_BI", "_CSL")]
+        selected_codes.update(codes)
+        targets.append(VerificationTarget(
+            f"target-{len(targets)}", "COVERAGE_SOURCE_CHECK", f"coverages.{code}",
+            {"allowed_codes": codes, "rows": [r for r in rows if r.get("coverage_code") in codes],
+             "source_pages": sorted({s["page_index"] + 1 for s in signals if s.get("label") in codes and isinstance(s.get("page_index"), int)}),
+             "vehicle_vins": [v.get("vin") for v in vehicles if isinstance(v, dict)]},
+        ))
     return tuple(targets)
 
 
@@ -196,7 +220,7 @@ def build_targeted_verification_request(
         for target in target_list
     ]
     prompt = (
-        "Verify only the listed Commercial Auto identifier fields in the supplied "
+        "Verify only the listed auto insurance fields in the supplied "
         "document. Observe the document exactly; never infer, normalize by guess, "
         "or use outside knowledge. Return one result for every target. Use "
         "CORRECTED only when the exact document value is visible, UNCHANGED when "
@@ -206,10 +230,41 @@ def build_targeted_verification_request(
         "page can be identified.\nTargets:\n"
         + json.dumps(prompt_targets, ensure_ascii=True, separators=(",", ":"))
     )
+    schema = TARGETED_VERIFICATION_RESPONSE_SCHEMA
+    coverage_targets = [t for t in target_list if t.code == "COVERAGE_SOURCE_CHECK"]
+    if coverage_targets:
+        schema = copy.deepcopy(schema)
+        # Gemini rejects the outer array size constraints with nested coverage
+        # arrays. Exact target count is still enforced by the atomic parser.
+        schema.pop("minItems")
+        schema.pop("maxItems")
+        schema["items"]["properties"]["coverage_rows"] = {
+            **copy.deepcopy(COVERAGE_SCHEMA["properties"]["coverages"]), "nullable": True,
+        }
+        schema["items"]["properties"]["coverage_rows"]["items"]["required"] = ["coverage_code", "limits", "deductible", "vehicle_vin"]
+        schema["items"]["required"].append("coverage_rows")
+        codes = {code for t in coverage_targets for code in t.current_value["allowed_codes"]}
+        prompt += (
+            "\nFor COVERAGE_SOURCE_CHECK, inspect the schedule and referenced state forms, including later pages. "
+            "A declaration saying See State Forms is NOT a resolved limit: inspect the attached state schedule, "
+            "starting with source_pages. Do not confirm the referral text as UNCHANGED. "
+            "Return CORRECTED with the complete replacement coverage_rows for only the allowed codes; "
+            "document_value must be null. Keep source annotations and all unchanged rows in that group. "
+            "Use only listed vehicle VINs, align each amount to its own vehicle column, and omit No Cov rows. "
+            "Do not infer statutory amounts from law or generic form examples. Choose UM_CSL for one "
+            "each-accident limit covering both bodily injury and property damage, even if CSL is not printed. "
+            "Do not keep UM_BI merely because the initial extraction used it. Policy-wide limits have null vehicle_vin. "
+            "Combine the same NTL benefit's occurrence and aggregate in one policy-wide row. "
+            "RENTAL per_occurrence is the DAILY amount; preserve the daily amount and maximum in limit_descriptor. "
+            "For a selected statutory UM/UIM benefit with no printed dollar limit, retain the wording and null limits. "
+            "For a collision-deductible waiver the waived amount is per_occurrence, not a deductible payable. "
+            "Use null coverage_rows for identifiers and non-corrections. Registry: "
+            + json.dumps({code: COVERAGE_REGISTRY[code] for code in sorted(codes)}, default=str)
+        )
     return StructuredGenerationRequest(
         model=model,
         prompt=prompt,
-        response_schema=TARGETED_VERIFICATION_RESPONSE_SCHEMA,
+        response_schema=schema,
         document=document,
         cache=cache,
         thinking_level=thinking_level,
@@ -258,6 +313,40 @@ def _valid_page(page_number: Any, page_count: int) -> bool:
     )
 
 
+def _verified_coverage_rows(target: VerificationTarget, rows: Any) -> list[dict]:
+    """Validate a source replacement before any part of it reaches the payload."""
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        raise ValueError("coverage replacement must be a list")
+    allowed = target.current_value["allowed_codes"]
+    vins = {normalize_vin(v) for v in target.current_value["vehicle_vins"]} - {None}
+    accepted = []
+    identities = {}
+    for source in normalize_extracted_coverages(rows):
+        row = copy.deepcopy(source)
+        if not isinstance(row, dict) or row.get("coverage_code") not in allowed:
+            raise ValueError("coverage outside target")
+        registry = COVERAGE_REGISTRY[row["coverage_code"]]
+        row.update(family=registry["family"], limit_structure=registry["limit_structure"])
+        limits = row.get("limits") or {}
+        row["limits"] = {key: parse_ingestion_amount(value) for key, value in limits.items()}
+        row["deductible"] = parse_ingestion_amount(row.get("deductible"))
+        vin = normalize_vin(row.get("vehicle_vin"))
+        if row.get("vehicle_vin") and (vin is None or vin not in vins):
+            raise ValueError("vehicle outside target")
+        baseline = next((r for r in target.current_value["rows"]
+                         if (r.get("coverage_code"), normalize_vin(r.get("vehicle_vin"))) == (row["coverage_code"], vin)), {})
+        row = {**baseline, **row}
+        row["vehicle_vin"] = vin
+        identity = (row["coverage_code"], row["vehicle_vin"])
+        if not validate_coverage(row)[0] or (identity in identities and identities[identity] != row):
+            raise ValueError("invalid or conflicting coverage replacement")
+        if identity in identities:
+            continue
+        identities[identity] = row
+        accepted.append(row)
+    return accepted
+
+
 def parse_and_apply_targeted_verification(
     text: str,
     assembled_payload: Mapping[str, Any],
@@ -284,6 +373,9 @@ def parse_and_apply_targeted_verification(
     seen: set[str] = set()
     normalized_rows: list[tuple[VerificationTarget, str, Any, Any]] = []
     required_keys = {"target_id", "resolution", "document_value", "page_number"}
+    has_coverages = any(t.code == "COVERAGE_SOURCE_CHECK" for t in target_list)
+    if has_coverages:
+        required_keys.add("coverage_rows")
     for row in parsed:
         if not isinstance(row, dict) or set(row) != required_keys:
             return VerificationApplication(copy.deepcopy(original), False, "unusable_output")
@@ -304,9 +396,18 @@ def parse_and_apply_targeted_verification(
         if page_number is not None and not _valid_page(page_number, page_count):
             return VerificationApplication(copy.deepcopy(original), False, "unusable_output")
         if resolution == "CORRECTED":
-            if not _valid_page(page_number, page_count) or not _valid_document_value(target, document_value):
+            if not _valid_page(page_number, page_count):
                 return VerificationApplication(copy.deepcopy(original), False, "unusable_output")
-        elif document_value is not None:
+            if target.code == "COVERAGE_SOURCE_CHECK":
+                try:
+                    if document_value is not None:
+                        raise ValueError("unexpected scalar correction")
+                    document_value = _verified_coverage_rows(target, row.get("coverage_rows"))
+                except (ValueError, TypeError, AttributeError):
+                    return VerificationApplication(copy.deepcopy(original), False, "unusable_output")
+            elif not _valid_document_value(target, document_value) or row.get("coverage_rows") is not None:
+                return VerificationApplication(copy.deepcopy(original), False, "unusable_output")
+        elif document_value is not None or row.get("coverage_rows") is not None:
             # Non-correction resolutions must not smuggle an unvalidated value
             # into the result.  They may still carry a bounded page reference.
             return VerificationApplication(copy.deepcopy(original), False, "unusable_output")
@@ -332,7 +433,15 @@ def parse_and_apply_targeted_verification(
         )
         if resolution == "CORRECTED":
             try:
-                _set_value(candidate, target.field_path, document_value)
+                if target.code == "COVERAGE_SOURCE_CHECK":
+                    allowed = target.current_value["allowed_codes"]
+                    candidate["coverages"] = [r for r in candidate["coverages"] if r.get("coverage_code") not in allowed] + document_value
+                    candidate.setdefault("policy", {}).update(derive_policy_limit_display(candidate["coverages"]))
+                    for rejection in candidate.get("extraction_audit", {}).get("rejected_coverages", []):
+                        if rejection.get("coverage_code") in allowed:
+                            rejection["resolved_by_verification"] = True
+                else:
+                    _set_value(candidate, target.field_path, document_value)
             except (KeyError, IndexError, TypeError, ValueError):
                 return VerificationApplication(
                     copy.deepcopy(original), False, "unusable_output"

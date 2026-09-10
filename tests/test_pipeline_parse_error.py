@@ -20,6 +20,19 @@ def pipeline(mock_db_session):
 
 
 class TestPipelineParseError:
+    def test_oversize_pdf_rejected_before_cache_or_provider(self, pipeline):
+        with patch.object(pipeline_module, "PdfProcessor") as processor, patch.object(
+            pipeline_module, "ExtractionCache"
+        ) as cache:
+            processor.return_value.get_page_count.return_value = 11
+            data, usage, error = pipeline.run(b"%PDF-oversize")
+        assert data is None
+        assert usage["cost"] == 0
+        assert "contains 11 pages" in error
+        assert "maximum is 10 pages" in error
+        cache.assert_not_called()
+        assert not pipeline._provider.mock_calls
+
     @patch("modules.extraction.pipeline.ExtractionCache")
     @patch("modules.extraction.pipeline.PdfProcessor")
     @patch("modules.extraction.pipeline.resolve_routing")

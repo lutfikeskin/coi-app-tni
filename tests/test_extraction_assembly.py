@@ -26,6 +26,19 @@ class StubPdfProcessor:
         )
 
 
+@pytest.mark.parametrize("code", ["UM_BI", "UIM_BI"])
+def test_explicit_csl_amount_selects_motorist_csl_code(code):
+    ctx = ExtractionContext(file_bytes=b"%PDF", file_hash="hash")
+    ctx.classification = {"document_type": "declarations_page", "policy_type": "commercial_auto"}
+    ctx.extracted_data = {"policy": {}, "vehicles": [], "drivers": [], "coverages": [
+        {"coverage_code": code, "limit_structure": "csl", "limits": {"combined_single_limit": 50000}}
+    ]}
+    result = assemble_extraction_result(ctx, StubPdfProcessor([""]))
+    assert result["coverages"][0]["coverage_code"] == code.replace("_BI", "_CSL")
+    assert result["coverages"][0]["limits"] == {"combined_single_limit": 50000}
+    assert result["extraction_audit"]["ontology_notes"]
+
+
 def test_assembly_repairs_progressive_candidates(monkeypatch):
     def fake_refine_vehicle_type(**kwargs):
         return {
@@ -546,3 +559,43 @@ def test_coi_summary_gl_repairs_match_policy_number_row_only():
     assert matched_limits["gl_occurrence_limit"] == "$1,000,000"
     assert "gl_occurrence_limit" not in other_limits
     assert result["policy"]["has_general_liability"] is True
+
+
+def test_live_rental_descriptor_normalizes_daily_amount_without_overwriting_conflicts():
+    from core.coverage_normalization import normalize_extracted_coverages
+    for original, expected in ((None, 50), (1500, 50), (50, 50), (75, 75)):
+        row = {"coverage_code": "RENTAL", "limits": {"per_occurrence": original},
+               "limit_descriptor": "$50 per day Max $1500"}
+        result = normalize_extracted_coverages([row])[0]
+        assert result["limits"]["per_occurrence"] == expected
+        assert result["limit_descriptor"] == "$50 per day Max $1500"
+        assert row["limits"]["per_occurrence"] == original
+
+
+def test_coi_non_truck_label_retains_selected_amount_without_empty_acord_heading():
+    from modules.extraction.extraction_response import normalize_coi_result
+    from core.coverage_normalization import apply_alias_resolution
+    raw = {"coverages": [
+        {"coverage_code": None, "display_name": "AUTOMOBILE LIABILITY", "limits": {}},
+        {"coverage_code": None, "display_name": "NON-TRUCK LIABILITY", "limits": {"per_occurrence": 500000}},
+    ]}
+    normalized = normalize_coi_result(raw, {})
+    rows = apply_alias_resolution(normalized["coverages"])
+    assert len(rows) == 1
+    assert rows[0]["coverage_code"] == "NTL"
+    assert rows[0]["limits"] == {"per_occurrence": 500000}
+    assert len(raw["coverages"]) == 2
+
+
+def test_live_coverage_slots_preserve_waived_amount_and_property_damage_limit():
+    from core.coverage_normalization import normalize_extracted_coverages
+    rows = [
+        {"coverage_code": "COLL_WAIVER", "limits": {}, "deductible": 500},
+        {"coverage_code": "UM_PD", "limits": {"per_accident": 3500}, "deductible": 100},
+    ]
+    waiver, property_damage = normalize_extracted_coverages(rows)
+    assert waiver["limits"] == {"per_occurrence": 500}
+    assert waiver["deductible"] is None
+    assert property_damage["limits"] == {"per_occurrence": 3500}
+    assert property_damage["deductible"] == 100
+    assert rows[0]["deductible"] == 500

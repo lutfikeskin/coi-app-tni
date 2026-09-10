@@ -673,3 +673,66 @@ def test_request_build_failure_keeps_initial_result_and_revalidates():
     assert payload["verification"]["status"] == "unusable_output"
     assert payload["verification"]["call_count"] == 0
     assert payload["verification"]["usage"]["total_tokens"] == 0
+
+
+def test_coverage_verification_replaces_only_target_rows_and_checks_vehicle_identity():
+    import json
+    from core.coverage_normalization import enrich_coverage_from_registry
+
+    other_vin = "1HGCM82633A004353"
+    rows = [enrich_coverage_from_registry({"coverage_code": "COMP", "limits": {},
+            "deductible": 500, "vehicle_vin": vin, "source_annotation": "schedule"})
+            for vin in (VALID_VIN, other_vin)]
+    payload = {"policy": {}, "vehicles": [{"vin": VALID_VIN}, {"vin": other_vin}], "coverages": rows}
+    targets = eligible_verification_targets(payload, ValidationResult())
+    assert len(targets) == 1
+    replacement = {"target_id": targets[0].target_id, "resolution": "CORRECTED",
+                   "document_value": None, "page_number": 1, "coverage_rows": [rows[1]]}
+    result = parse_and_apply_targeted_verification(json.dumps([replacement]), payload, targets, page_count=2)
+    assert result.accepted
+    assert result.payload["coverages"] == [rows[1]]
+    assert payload["coverages"] == rows
+    for field, value in (("deductible", -500), ("vehicle_vin", "1HGCM82633A004354"), ("coverage_code", "GAP")):
+        invalid = deepcopy(replacement)
+        invalid["coverage_rows"][0][field] = value
+        rejected = parse_and_apply_targeted_verification(json.dumps([invalid]), payload, targets, page_count=2)
+        assert not rejected.accepted
+        assert rejected.payload == payload
+
+
+def test_state_form_verification_uses_registry_and_keeps_rejection_provenance():
+    import json
+    from core.coverage_normalization import enrich_coverage_from_registry
+
+    payload = {"policy": {}, "vehicles": [], "coverages": [enrich_coverage_from_registry({
+        "coverage_code": "UM_BI", "limits": {}, "limit_descriptor": "See State Forms"})],
+        "extraction_audit": {"rejected_coverages": [{"coverage_code": "UM_CSL", "reason": "Forbidden limit keys"}]}}
+    targets = eligible_verification_targets(payload, ValidationResult())
+    assert len(targets) == 1
+    result = parse_and_apply_targeted_verification(json.dumps([{
+        "target_id": targets[0].target_id, "resolution": "CORRECTED", "document_value": None,
+        "page_number": 18, "coverage_rows": [{"coverage_code": "UM_CSL",
+        "limits": {"combined_single_limit": 85000}, "deductible": None, "vehicle_vin": None}]
+    }]), payload, targets, page_count=23)
+    assert result.accepted
+    assert result.payload["coverages"][0]["limits"] == {"combined_single_limit": 85000}
+    assert result.payload["extraction_audit"]["rejected_coverages"][0]["resolved_by_verification"]
+    assert "85,000" in result.payload["policy"]["um_uim_limit"]
+    assert "85,000" not in str(result.corrections)
+
+
+def test_verifier_consolidates_identical_policy_rows_but_rejects_conflicting_amounts():
+    import json
+    row = {"coverage_code": "NTL", "limits": {"per_occurrence": 1000000}, "deductible": None, "vehicle_vin": None}
+    payload = {"vehicles": [{"vin": VALID_VIN}], "policy": {}, "coverages": [row, {**row, "vehicle_vin": VALID_VIN}]}
+    targets = eligible_verification_targets(payload, ValidationResult())
+    response = [{"target_id": targets[0].target_id, "resolution": "CORRECTED", "document_value": None,
+                 "page_number": 1, "coverage_rows": deepcopy(payload["coverages"])}]
+    result = parse_and_apply_targeted_verification(json.dumps(response), payload, targets, page_count=2)
+    assert result.accepted and len(result.payload["coverages"]) == 1
+    assert result.payload["coverages"][0]["vehicle_vin"] is None
+    response[0]["coverage_rows"][1]["limits"] = {"per_occurrence": 500000}
+    rejected = parse_and_apply_targeted_verification(json.dumps(response), payload, targets, page_count=2)
+    assert not rejected.accepted and rejected.payload == payload
+    partial = {"vehicles": [], "coverages": [{"coverage_code": "UM_BI", "limits": {"per_accident": 85000}}]}
+    assert len(eligible_verification_targets(partial, ValidationResult())) == 1

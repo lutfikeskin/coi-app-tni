@@ -226,6 +226,9 @@ def apply_alias_resolution(coverages: list[dict[str, Any]]) -> list[dict[str, An
         "refrigeration breakdown": "CARGO_REEFER",
         "hired auto liability": "HIRED_AUTO",
         "non-owned auto liability": "NON_OWNED_AUTO",
+        "non-truck liability": "NTL",
+        "non-trucking liability": "NTL",
+        "non trucking liability": "NTL",
         "general liability per occurrence": "GL_OCCURRENCE",
         "general liability aggregate": "GL_AGGREGATE",
     }
@@ -261,9 +264,12 @@ def apply_alias_resolution(coverages: list[dict[str, Any]]) -> list[dict[str, An
     return resolved
 
 
-def normalize_limit_descriptors(coverages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+POLICY_WIDE_AUTO_CODES = frozenset({"NTL", "AUTO_LIAB_CSL", "AUTO_LIAB_BI", "AUTO_LIAB_PD", "UM_BI", "UM_CSL", "UIM_BI", "UIM_CSL", "MED_PAY", "PIP"})
+
+
+def normalize_extracted_coverages(coverages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """
-    Parse textual limit descriptors into structured numeric limit fields.
+    Normalize live coverage amounts and policy-wide scope before validation.
 
     Contract:
     - Input/Output: list of coverage rows.
@@ -290,6 +296,25 @@ def normalize_limit_descriptors(coverages: list[dict[str, Any]]) -> list[dict[st
         desc = " ".join(str(x) for x in descriptor_sources if x)
         d = _normalize_text(desc)
 
+        if row.get("coverage_code") == "UM_PD" and limits.get("per_occurrence") is None:
+            if limits.get("per_accident") is not None:
+                limits["per_occurrence"] = limits.pop("per_accident")
+        if row.get("coverage_code") == "COLL_WAIVER" and limits.get("per_occurrence") is None:
+            if row.get("deductible") is not None:
+                limits["per_occurrence"] = row["deductible"]
+                row["deductible"] = None
+
+        if row.get("coverage_code") == "RENTAL":
+            from core.coverage_extraction_vocabulary import candidate_patterns_for_code
+            patterns = candidate_patterns_for_code("RENTAL", "commercial_auto")
+            daily = re.search(patterns["per_day_limit"], desc, re.I)
+            maximum = re.search(patterns["max_amount"], desc, re.I)
+            if daily:
+                amount = coerce_limit_int(daily[1])
+                cap = coerce_limit_int(maximum[1]) if maximum else None
+                if limits.get("per_occurrence") in (None, amount, cap):
+                    limits["per_occurrence"] = amount
+
         if not limits.get("combined_single_limit") and "csl" in d:
             m = re.search(r"([0-9][0-9,]*(?:\.[0-9]+)?\s*[mk]?)", d)
             if m:
@@ -315,6 +340,10 @@ def normalize_limit_descriptors(coverages: list[dict[str, Any]]) -> list[dict[st
                     limits["per_occurrence"] = limits.get("per_occurrence") or pd
 
         row["limits"] = limits
+        if row.get("coverage_code") in POLICY_WIDE_AUTO_CODES:
+            row["vehicle_vin"] = None
+            if row in normalized:
+                continue
         normalized.append(row)
     return normalized
 

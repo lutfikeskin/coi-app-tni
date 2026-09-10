@@ -14,7 +14,7 @@ from core.application.artifact_storage import ArtifactStore, StoredArtifact
 from core.application.errors import PayloadTooLargeError, UnsupportedMediaError
 
 DEFAULT_MAX_PDF_BYTES = 25 * 1024 * 1024
-DEFAULT_MAX_PDF_PAGES = 500
+DEFAULT_MAX_PDF_PAGES = 10
 PDF_MAGIC = b"%PDF"
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -55,11 +55,19 @@ def validate_pdf_structure(content: bytes, *, max_pages: int = DEFAULT_MAX_PDF_P
     if getattr(reader, "is_encrypted", False):
         raise UnsupportedMediaError("Encrypted PDFs are not accepted.")
     page_count = len(reader.pages)
+    validate_pdf_page_count(page_count, max_pages=max_pages)
+    return page_count
+
+
+def validate_pdf_page_count(page_count: int, *, max_pages: int = DEFAULT_MAX_PDF_PAGES) -> None:
     if page_count < 1:
         raise UnsupportedMediaError("The PDF has no readable pages.")
     if page_count > max_pages:
-        raise UnsupportedMediaError(f"PDFs are limited to {max_pages} pages.")
-    return page_count
+        raise UnsupportedMediaError(
+            f"This PDF contains {page_count} pages. The maximum is {max_pages} pages. "
+            "Please upload the declarations and relevant coverage schedules, including "
+            "any endorsements that change the limits."
+        )
 
 
 def read_upload_bytes(

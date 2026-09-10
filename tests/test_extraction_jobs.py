@@ -18,6 +18,7 @@ from core.application.errors import (
     OperationNotRetryableError,
     ResourceNotFoundError,
     StaleVersionError,
+    UnsupportedMediaError,
 )
 from core.application.extraction_jobs import (
     EXTRACTION_PROCESS_PDF_JOB_TYPE,
@@ -713,6 +714,20 @@ def test_routed_executor_sends_extraction_jobs_to_extraction_executor(tmp_path):
 def test_validate_pdf_structure_rejects_non_pdf():
     with pytest.raises(Exception):
         validate_pdf_structure(b"not-a-pdf")
+
+
+def test_pdf_page_limit_accepts_ten_and_rejects_eleven():
+    writer = PdfWriter()
+    for _ in range(10):
+        writer.add_blank_page(width=72, height=72)
+    buffer = BytesIO()
+    writer.write(buffer)
+    assert validate_pdf_structure(buffer.getvalue()) == 10
+    writer.add_blank_page(width=72, height=72)
+    buffer = BytesIO()
+    writer.write(buffer)
+    with pytest.raises(UnsupportedMediaError, match="contains 11 pages.*maximum is 10 pages"):
+        validate_pdf_structure(buffer.getvalue())
 
 
 def test_fail_closed_scanner_raises():

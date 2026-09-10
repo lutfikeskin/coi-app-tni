@@ -7,6 +7,7 @@ from typing import Mapping
 from uuid import uuid4
 
 from core.application.dto.extraction_review import ExtractionReviewRead
+from core.application.pdf_upload import DEFAULT_MAX_PDF_PAGES
 from core.application.dto.operations import ExtractionJobDetail, JobStatus
 from core.application.evaluation_corpus import (
     CORPUS_UPLOAD_MAX_FILES,
@@ -68,6 +69,7 @@ class CorpusIntakeView:
     compare_options: tuple[CorpusOption, ...]
     scanned_options: tuple[CorpusOption, ...]
     queue: tuple[CorpusQueueRow, ...]
+    max_pages: int = DEFAULT_MAX_PDF_PAGES
 
 
 def _status_label(detail: ExtractionJobDetail) -> tuple[str, str]:

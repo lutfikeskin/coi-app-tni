@@ -30,15 +30,16 @@ from modules.extraction.schemas import (
     build_complete_policy_schema,
 )
 
+# Approved coverage contract and shared COI rows; source goldens remain independently reviewed.
 EXPECTED_PARITY_HASHES = {
-    "full_prompt_unpinned": "4db4dc40e7b4e00ffeb384ac5ff5e9897ea12573244f60b28c4493171de49fd8",
-    "full_prompt_pinned_with_hint": "f83009e72d1bcd924f3429a448e4cf595b3e22dbc7330d829b9d522f9954f733",
-    "coi_prompt_pinned_with_hint": "ad685a9c292675cff8cdbbc449a25e2824c406af51307007d6a049ed1763597e",
+    "full_prompt_unpinned": "5754ad74523e51d0923e86d401b49d1732c94136dad077cbc7d25d3b093bbb01",
+    "full_prompt_pinned_with_hint": "0428a1f25faa6684f37770d3de885d1e639e19abbe065c1b705196b5b937b2ab",
+    "coi_prompt_pinned_with_hint": "e6fb82c8d0d5855a2eb2efdecfa492fa8ca29704a8026e4df3ffb99d5606fd50",
     "endorsement_prompt_pinned_with_hint": "579e892727f1360fb7a4a90d6d42fb27aff382de6eadac4d038bb0ac72460948",
     "full_policy_schema": "143c5903ba112726f68fdaaa799ac0cd10790f096e2ac27bf4e372094edaba5f",
-    "coi_schema": "b32fa7e8a6a853dfff97ae60025e0fbe51a964e57e8a0ae2226c9d93caba9c62",
+    "coi_schema": "0e7519cfbf0f0a0296ed21cfa799ea5d6fa7abebeb6aaa3061bb0719d0761bcb",
     "endorsement_schema": "ef5134fe4d313885e944282ac438073ceee498dc666c7eeabf0512b8e240ac84",
-    "compact_registry": "b1bcefc5de9fc0654e373dfcd90589b2e9dc9d2afee27345576a57651181df0c",
+    "compact_registry": "a503da68f45d9c357d7a1d4f3d33d9509d1457ddd8767db371271879300dcc28"
 }
 
 

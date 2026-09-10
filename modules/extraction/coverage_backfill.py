@@ -4,7 +4,7 @@ import re
 
 from core.coverage_normalization import coerce_limit_int, parse_slash_limits
 
-_AUTO_LIAB_CODES = frozenset({"AUTO_LIAB_BI", "AUTO_LIAB_CSL", "AUTO_LIAB_PD"})
+_AUTO_LIAB_CODES = frozenset({"AUTO_LIAB_BI", "AUTO_LIAB_CSL", "AUTO_LIAB_PD", "NTL"})
 _UM_CODES = frozenset({"UM_BI", "UM_CSL", "UM_PD", "UIM_BI", "UIM_CSL", "UIM_PD"})
 _GL_CODES = frozenset({"GL_OCCURRENCE", "GL_AGGREGATE", "GL_PRODUCTS_COMP_OPS"})
 

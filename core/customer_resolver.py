@@ -1,7 +1,7 @@
 from sqlalchemy import or_
 import re
 
-from core.database import Customer, CustomerEntity
+from core.database import Account, Customer, CustomerEntity, Policy
 from core.insured_entity import infer_entity_type_for_insured_name, is_organization_name
 
 
@@ -61,6 +61,20 @@ class CustomerResolver:
         return self._no_match(f"No match found for '{insured_name}'")
 
     def _resolve_commercial(self, insured_name: str, extraction_result: dict) -> dict:
+        # Reuse an operator-confirmed policy/contact link in the local review
+        # tenant. A name match suggests a contact; it never assigns ownership.
+        business = (extraction_result.get("policy", {}).get("business_name") or insured_name).strip()
+        contacts = (
+            self.session.query(Customer).join(Policy, Policy.customer_id == Customer.id)
+            .join(Account, Policy.account_id == Account.id)
+            .filter(Account.tenant_id == 1, or_(
+                Policy.insured_name.ilike(insured_name), Policy.business_name.ilike(business),
+            )).distinct().limit(2).all()
+        )
+        if len(contacts) == 1:
+            return self._matched(contacts[0], "suggested", "This business already has a policy linked to this customer. Confirm to use the same customer.")
+        if len(contacts) > 1:
+            return self._no_match("This business has policies linked to different customers. Select the appropriate customer.")
         entity_match = (
             self.session.query(Customer)
             .join(CustomerEntity)

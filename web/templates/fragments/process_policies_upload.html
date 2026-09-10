@@ -4,7 +4,7 @@
       <p class="page-kicker">Start here</p>
     </div>
     <span class="process-upload-limit">Up to {{ runs.upload.max_files }} PDFs · {{ runs.upload.max_bytes_label }}
-      each</span>
+      each · {{ runs.upload.max_pages }} pages per PDF</span>
   </div>
   {% if not runs.upload.enabled %}<p class="form-notice notice-warning">{{ runs.upload.note }}</p>{% endif %}
   {% if runs.upload.enabled %}

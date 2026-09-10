@@ -2,6 +2,32 @@ from core.customer_resolver import CustomerResolver
 from core.database import Customer
 
 
+def test_separate_business_policies_suggest_confirmed_contact_without_assigning(mock_db_session):
+    from core.database import Account, Policy
+
+    customer = Customer(full_name="Alex Example")
+    account = Account(tenant_id=1, account_type="commercial", display_name="Example Transport LLC")
+    policy = Policy(policy_number="APD-EXAMPLE", insured_name="Alex Example / Example Transport LLC",
+                    business_name="Example Transport LLC", account=account, customer=customer)
+    mock_db_session.add(policy)
+    mock_db_session.flush()
+    payload = {"classification": {"policy_type": "commercial_auto"},
+               "policy": {"policy_number": "NTL-EXAMPLE", "insured_name": "Example Transport LLC"}}
+    resolver = CustomerResolver(mock_db_session)
+    match = resolver.resolve(payload)
+    assert match["customer"] is customer and match["needs_review"]
+    assert mock_db_session.query(Policy).count() == 1
+
+    account.tenant_id = 2
+    mock_db_session.flush()
+    assert resolver.resolve(payload)["customer"] is None
+    account.tenant_id = 1
+    mock_db_session.add(Policy(policy_number="MTC-EXAMPLE", business_name="Example Transport LLC",
+                               account=account, customer=Customer(full_name="Blake Example")))
+    mock_db_session.flush()
+    assert resolver.resolve(payload)["customer"] is None
+
+
 def test_exact_person_name_is_confirmed_for_personal_auto(mock_db_session):
     customer = Customer(full_name="Ari Galli")
     mock_db_session.add(customer)

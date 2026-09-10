@@ -299,6 +299,7 @@ def build_complete_policy_schema(policy_type: Optional[str]) -> dict:
 COI_SUMMARY_SCHEMA = {
     "type": "OBJECT",
     "properties": {
+        "coverages": COVERAGE_SCHEMA["properties"]["coverages"],
         "classification": CLASSIFICATION_SCHEMA,
         "certificate_holder": {
             "type": "OBJECT",
@@ -399,7 +400,7 @@ COI_SUMMARY_SCHEMA = {
             "items": DRIVER_SCHEMA["properties"]["drivers"]["items"],
         },
     },
-    "required": ["classification", "certificate_holder", "insured", "producer", "policies"],
+    "required": ["classification", "certificate_holder", "insured", "producer", "policies", "coverages"],
 }
 
 

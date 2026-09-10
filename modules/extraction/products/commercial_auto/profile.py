@@ -60,6 +60,7 @@ class CommercialAutoProductProfile:
 
         if extraction_goal == "coi_summary":
             return get_extract_coi_prompt(
+                registry_text=kwargs.get("registry_json") or self.compact_registry_json(),
                 user_policy_type=kwargs.get("user_policy_type"),
                 carrier_hints_suffix=kwargs.get("carrier_hint_block") or "",
             )

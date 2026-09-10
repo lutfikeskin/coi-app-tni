@@ -37,7 +37,7 @@
     "general_liability_limit": "$1,000,000",
     "cargo_limit": "$100,000",
     "cargo_deductible": "$1,000",
-    "um_uim_limit": "umonly: $1,000,000 CSL",
+    "um_uim_limit": "$1,000,000 CSL",
     "med_pay_limit": "Included",
     "pip_limit": null,
     "comp_deductible": "$1,000",

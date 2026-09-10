@@ -211,27 +211,18 @@ def _extract_physical_damage_candidates(
 ) -> list[dict[str, Any]]:
     candidates: list[dict[str, Any]] = []
     for index, line in enumerate(lines):
-        if _matches(patterns.get("COMP", {}).get("schedule_line"), line):
+        for code in ("COMP", "COLL"):
+            if not _matches(patterns.get(code, {}).get("schedule_line"), line):
+                continue
             window = " ".join(lines[index : min(len(lines), index + 5)])
-            amount = _money_value(window)
+            # A nearby premium or stated value is not a deductible. Require its
+            # label directly before the amount, including split glass schedules.
+            match = re.search(r"\bdeductible\s*[:\-]?\s*(\$?\s*[0-9][0-9,]*(?:\.00)?)(?=\s|/|$)", window, re.I)
+            amount = _money_value(match[1]) if match else None
             if amount is not None:
                 candidates.append(
                     _candidate(
-                        coverage_code="COMP",
-                        deductible=amount,
-                        vehicle_vin=sole_vin,
-                        page_index=page_index,
-                        matched_text=window,
-                        action="add_missing" if sole_vin else "suggest_only",
-                    )
-                )
-        if _matches(patterns.get("COLL", {}).get("schedule_line"), line):
-            window = " ".join(lines[index : min(len(lines), index + 5)])
-            amount = _money_value(window)
-            if amount is not None:
-                candidates.append(
-                    _candidate(
-                        coverage_code="COLL",
+                        coverage_code=code,
                         deductible=amount,
                         vehicle_vin=sole_vin,
                         page_index=page_index,
@@ -327,35 +318,11 @@ def _candidate_vehicle_identity(candidate: dict[str, Any]) -> str | None:
     return normalize_vin(candidate.get("vehicle_vin"))
 
 
-def _candidate_priority(candidate: dict[str, Any]) -> tuple[int, int, str, int]:
-    """Prefer explicit deductible text over nearby premium amounts.
-
-    Progressive declarations can expose a deductible row and a following
-    premium row using the same coverage label.  The deductible-labelled match
-    is the applicable fact; the premium is an alternative candidate, not a
-    fallback mutation.  The remaining fields make selection deterministic
-    without relying on parser/list ordering.
-    """
-    code = candidate.get("coverage_code")
-    matched_text = str(candidate.get("matched_text") or "").lower()
-    deductible_pos = matched_text.find("deductible")
-    premium_pos = matched_text.find("premium")
-    if code in {"COMP", "COLL"}:
-        explicit_deductible = int(
-            deductible_pos >= 0 and (premium_pos < 0 or deductible_pos < premium_pos)
-        )
-        # Lower sort values win.  A direct deductible match outranks a nearby
-        # premium amount regardless of the order candidates were discovered.
-        return (
-            0 if explicit_deductible else 1,
-            int(candidate.get("page_index") or 0),
-            matched_text,
-            int(candidate.get("deductible") or 0),
-        )
+def _candidate_priority(candidate: dict[str, Any]) -> tuple[int, str, int]:
+    """Stable source order for candidates that passed the text parser."""
     return (
-        0,
         int(candidate.get("page_index") or 0),
-        matched_text,
+        str(candidate.get("matched_text") or "").lower(),
         int(candidate.get("deductible") or 0),
     )
 

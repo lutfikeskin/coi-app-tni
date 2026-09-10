@@ -8,6 +8,7 @@ from urllib.parse import urlencode
 from uuid import uuid4
 
 from core.application.dto.common import PageResult
+from core.application.pdf_upload import DEFAULT_MAX_PDF_PAGES
 from core.application.dto.extraction_review import ExtractionReviewRead
 from core.application.dto.extraction_runs import ExtractionRunDetail, ExtractionRunSummary
 from core.application.dto.operations import ExtractionJobDetail, JobStatus
@@ -73,6 +74,7 @@ class ProcessPoliciesUploadView:
     max_files: int
     note: str
     policy_type_options: tuple[ProcessPoliciesPolicyTypeOption, ...]
+    max_pages: int = DEFAULT_MAX_PDF_PAGES
 
 
 @dataclass(frozen=True)

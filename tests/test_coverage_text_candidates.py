@@ -124,6 +124,13 @@ def test_multiple_vehicle_physical_damage_candidates_are_suggestions():
     assert comp["action"] == "suggest_only"
 
 
+def test_trailer_premium_does_not_become_a_vehicle_deductible():
+    processor = StubPdfProcessor([
+        'Comprehensive\nCollision\n$2,152.50\n"Included"\n$2,152.50\n$75,000.00'
+    ])
+    assert extract_coverage_text_candidates(processor, "commercial_auto", VALID_VEHICLE) == []
+
+
 def test_apply_candidates_adds_missing_and_replaces_rental_limit():
     final = {
         "coverages": [
@@ -211,12 +218,7 @@ def test_apply_candidates_deduplicates_physical_damage_by_semantic_identity():
     rows = {(row["coverage_code"], row.get("vehicle_vin")): row for row in final["coverages"]}
     assert rows[("COMP", "W1Y40BHY3NT108525")]["deductible"] == 1000
     assert rows[("COLL", "W1Y40BHY3NT108525")]["deductible"] == 1000
-    duplicate_audits = [
-        row
-        for row in final["extraction_audit"]["coverage_text_candidates"]
-        if row.get("reason") == "duplicate_candidate"
-    ]
-    assert len(duplicate_audits) == 2
+    assert len(candidates) == 2  # Premium rows are no longer repair candidates.
 
 
 @pytest.mark.parametrize("current_amount", [500, "invalid"])

@@ -235,6 +235,8 @@ def _rejected_coverage_code(
     index: int, entry: Any, findings: list[ValidationFinding]
 ) -> None:
     row = entry if isinstance(entry, dict) else {}
+    if row.get("resolved_by_verification") is True:
+        return
     reason = str(row.get("reason") or "").lower()
     field_path = f"extraction_audit.rejected_coverages[{index}]"
     entity_key = f"rejected_coverage[{index}]"

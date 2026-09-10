@@ -29,7 +29,7 @@
     {% endfor %}
   </div>
   {% endmacro %}
-  {% set vehicle_codes = ['COMP', 'COLL', 'RENTAL', 'TOWING'] %}
+  {% set vehicle_codes = ['APD', 'COMP', 'COLL', 'RENTAL', 'TOWING', 'GAP', 'COLL_WAIVER', 'TOWING_STORAGE', 'TRAILER_INTERCHANGE_COMP', 'TRAILER_INTERCHANGE_COLL'] %}
   {% set vehicle_coverages = detail.policy.coverages | selectattr('code', 'in', vehicle_codes) | list %}
   {% set policy_coverages = detail.policy.coverages | rejectattr('code', 'in', vehicle_codes) | list %}
   {% if policy_coverages %}

@@ -22,14 +22,9 @@ DATA_DIR = Path("tests/data")
 
 
 def get_golden_pairs():
-    pairs = []
-    for json_path in DATA_DIR.rglob("*.json"):
-        if json_path.name == "ontology_golden.json":
-            continue
-        pdf_path = json_path.with_suffix(".pdf")
-        if pdf_path.exists():
-            pairs.append((str(pdf_path), str(json_path)))
-    return pairs
+    from modules.extraction.evaluation.live_runner import _live_cases
+    return [(str(case["pdf_path"]), str(case["golden_path"]))
+            for case in _live_cases(os.getenv("ACCURACY_TIER", "sanitized"))]
 
 
 def get_carrier_config(golden_data):
