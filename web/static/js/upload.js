@@ -81,7 +81,7 @@
       uploading(loaded, total, fileLabel) {
         paint(total > 0 ? loaded / total * 100 : null, 'Uploading documents…', total > 0 ? `${fileLabel} · ${formatUploadBytes(loaded)} of ${formatUploadBytes(total)}` : fileLabel);
       },
-      uploadFinished(fileLabel) { paint(null, 'Upload received — preparing extraction…', 'Checking the PDF before adding it to the queue.'); },
+      uploadFinished(fileLabel) { paint(null, 'Upload received — checking documents…', `${fileLabel} · Accepted PDFs will appear in the queue.`); },
       queued(fileLabel) { paint(100, 'Upload complete.', fileLabel); },
     };
   };
@@ -108,7 +108,7 @@
     const fileCount = input?.files ? input.files.length : 0;
     const totalBytes = input?.files ? [...input.files].reduce((sum, file) => sum + file.size, 0) : 0;
     const fileLabel = fileCount
-      ? `${fileCount} file${fileCount === 1 ? '' : 's'} · ${formatUploadBytes(totalBytes)}`
+      ? `${fileCount === 1 ? input.files[0].name : `${fileCount} files`} · ${formatUploadBytes(totalBytes)}`
       : '';
     const xhr = new XMLHttpRequest();
     let uploadEnded = false;

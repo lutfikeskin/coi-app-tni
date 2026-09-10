@@ -30,11 +30,11 @@
     <aside class="review-split-viewer" aria-labelledby="review-source-heading">
       <div class="review-panel-heading">
         <div><p class="page-kicker">Source</p><h3 id="review-source-heading">Uploaded PDF</h3></div>
-        {% if review.has_source_document %}<a href="{{ review.document_href }}" target="_blank" rel="noopener">Open PDF</a>{% endif %}
+        {% if review.has_source_document %}<a href="{{ review.document_href }}#navpanes=0" target="_blank" rel="noopener">Open PDF</a>{% endif %}
       </div>
       {% if review.has_source_document %}
       <div class="pdf-preview-frame" id="review-pdf-viewer" aria-label="Source document preview" data-pdf-viewer>
-        <iframe src="{{ review.document_href }}" title="Uploaded policy PDF" width="100%" height="760" loading="lazy"></iframe>
+        <iframe src="{{ review.document_href }}#navpanes=0" title="Uploaded policy PDF" width="100%" height="760" loading="lazy"></iframe>
       </div>
       {% else %}
       <p class="section-empty">The source PDF is no longer available for preview.</p>

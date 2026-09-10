@@ -18,9 +18,6 @@
   <link rel="stylesheet" href="{{ url_for('static', path='/css/process-policies.css') }}?v={{ asset_version }}">
   <link rel="stylesheet" href="{{ url_for('static', path='/css/create-coi.css') }}?v={{ asset_version }}">
   <script src="{{ url_for('static', path='/vendor/htmx/htmx-2.0.9.min.js') }}" defer></script>
-  {% if pdfjs_available %}
-  <script src="{{ url_for('static', path='/vendor/pdfjs/pdf.min.js') }}" defer></script>
-  {% endif %}
   <script src="{{ url_for('static', path='/js/form-serialize.js') }}?v={{ asset_version }}" defer></script>
   <script src="{{ url_for('static', path='/js/upload.js') }}?v={{ asset_version }}" defer></script>
   <script src="{{ url_for('static', path='/js/combobox.js') }}?v={{ asset_version }}" defer></script>

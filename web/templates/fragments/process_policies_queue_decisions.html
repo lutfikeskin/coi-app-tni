@@ -6,7 +6,7 @@
   {% if queue.decision_rows %}
   <section class="process-decisions" aria-labelledby="process-decisions-heading">
     <div class="process-decisions-label">
-      <h3 id="process-decisions-heading">Ready</h3>
+      <h3 id="process-decisions-heading">Ready to review</h3>
       <span>{{ queue.decision_rows|length }}</span>
     </div>
 
@@ -18,12 +18,9 @@
           <p class="process-decision-meta">
             Extracted {{ row.created_at }}
             {% if row.attempt_count > 1 %} · Attempt {{ row.attempt_count }}{% endif %}
-            · System {{ row.system_review_disposition }}
+            · {{ {'PASS': 'Ready to save', 'REVIEW': 'Check extracted details', 'BLOCK': 'Needs correction'}.get(row.system_review_disposition, 'Check extracted details') }}
           </p>
-          {% if row.system_reason_codes %}
-          <p class="process-decision-note">Reason codes: {% for code in row.system_reason_codes %}<code>{{ code }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>
-          {% endif %}
-          {% if row.decision and row.decision.completion_warning %}
+          {% if row.decision and row.decision.completion_warning and row.system_review_disposition == "PASS" %}
           <p class="process-decision-note is-warning">{{ row.decision.completion_warning }}</p>
           {% elif row.decision and row.decision.unavailable_reason %}
           <p class="process-decision-note is-warning">{{ row.decision.unavailable_reason }}</p>

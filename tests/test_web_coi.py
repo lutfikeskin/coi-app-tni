@@ -1674,7 +1674,7 @@ def test_create_coi_live_preview_returns_pdf_fragment(monkeypatch, tmp_path):
             assert marker not in preview.text
         assert "%PDF" not in preview.text
 
-        href_match = re.search(r'src="(/coi/create/preview/[^"]+/artifact)"', preview.text)
+        href_match = re.search(r'src="(/coi/create/preview/[^"]+/artifact)#navpanes=0"', preview.text)
         assert href_match is not None
         preview_href = href_match.group(1)
 
@@ -1709,7 +1709,7 @@ def test_create_coi_live_preview_returns_pdf_fragment(monkeypatch, tmp_path):
             headers={"X-CSRF-Token": session.csrf_token},
         )
         assert second.status_code == 200
-        second_href_match = re.search(r'src="(/coi/create/preview/[^"]+/artifact)"', second.text)
+        second_href_match = re.search(r'src="(/coi/create/preview/[^"]+/artifact)#navpanes=0"', second.text)
         assert second_href_match is not None
 
     from core.database import Artifact, Job
@@ -1758,7 +1758,7 @@ def test_create_coi_live_preview_validation_error_keeps_last_good(monkeypatch, t
             headers={"X-CSRF-Token": session.csrf_token},
         )
         assert good.status_code == 200
-        good_href_match = re.search(r'src="(/coi/create/preview/[^"]+/artifact)"', good.text)
+        good_href_match = re.search(r'src="(/coi/create/preview/[^"]+/artifact)#navpanes=0"', good.text)
         assert good_href_match is not None
 
         # Clearing the holder is an empty UI state, not an HTMX error response.

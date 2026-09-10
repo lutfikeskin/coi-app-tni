@@ -2447,3 +2447,21 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
         assert uow.session.get(Customer, customer_id).full_name == "Ada Lovelace LLC"
         assert uow.session.query(Account).count() == 1
         assert uow.session.query(PolicyRevision).count() == 2
+
+
+def test_review_coverage_order_preserves_row_identity_and_errors():
+    from core.application.dto.extraction_review import ExtractionReviewCollectionEditor, ExtractionReviewEditableRow
+    from web.presenters.process_policies import _collection_editor_view
+
+    rows = tuple(
+        ExtractionReviewEditableRow(index=index, values={"coverage_code": code, "vehicle_vin": vin}, errors={"deductible": "Check amount"} if index == 0 else {})
+        for index, (code, vin) in enumerate([
+            ("COMP", "VIN-B"), ("UM_CSL", ""), ("UIM_BI", ""), ("AUTO_LIAB_CSL", ""),
+            ("RENTAL", ""), ("COLL", "VIN-A"), ("MEDPAY", ""), ("UIM_PD", ""), ("AUTO_LIAB_BI", "VIN-A"),
+        ])
+    )
+    editor = ExtractionReviewCollectionEditor(kind="coverages", rows=rows)
+    presented = _collection_editor_view(editor)
+    assert [row.index for row in presented.rows] == [3, 2, 7, 1, 6, 4, 5, 8, 0]
+    assert presented.rows[-1].errors == {"deductible": "Check amount"}
+    assert editor.rows == rows

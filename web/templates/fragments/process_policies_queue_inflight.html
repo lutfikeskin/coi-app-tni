@@ -3,83 +3,63 @@
   class="process-queue-inflight"
   {% if queue.poll %}hx-get="{{ queue.status_href }}" hx-trigger="load delay:2s" hx-swap="outerHTML"{% endif %}
 >
-  {% if queue.inflight_rows %}
-  <div class="process-queue-table-block">
-    {% if queue.inflight_rows|length > 5 %}
-    <input type="checkbox" id="process-queue-expand" class="visually-hidden process-queue-expand-toggle">
-    {% endif %}
-    <div class="policy-table-wrap process-queue-table-wrap">
-      <table class="policy-table process-queue-table">
-        <caption class="visually-hidden">In-flight extraction jobs</caption>
-        <thead>
-          <tr>
-            <th scope="col">Document</th>
-            <th scope="col">Added</th>
-            <th scope="col">Status</th>
-            <th scope="col">Details</th>
-            <th scope="col"><span class="visually-hidden">Actions</span></th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for row in queue.inflight_rows %}
-            {% if loop.index > 5 %}
-            <tr class="process-job-row process-job-{{ row.status }} process-queue-overflow">
-            {% else %}
-            <tr class="process-job-row process-job-{{ row.status }}">
-            {% endif %}
-              <td data-label="Document">
-                <a href="{{ row.job_href }}">{{ row.filename }}</a>
-                {% if row.status == "processing" %}
-                <div role="status">
-                  <small>Extracting this policy…</small>
-                  <progress aria-label="Extracting {{ row.filename }}"></progress>
-                </div>
-                {% endif %}
-                {% if row.attempt_count > 1 %}<small>Attempt {{ row.attempt_count }}</small>{% endif %}
-              </td>
-              <td data-label="Added">{{ row.created_at }}</td>
-              <td data-label="Status"><span class="status-badge status-{{ row.status }}">{{ row.status_label }}</span></td>
-              <td data-label="Details">
-                {% if row.error_message %}
-                  <span class="inline-error">{{ row.error_message }}</span>
-                {% else %}
-                  —
-                {% endif %}
-              </td>
-              <td data-label="Actions">
-                <div class="process-queue-row-actions">
-                  {% if row.can_retry %}
-                  <form method="post" action="{{ row.retry_href }}">
-                    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                    <input type="hidden" name="idempotency_key" value="{{ row.retry_idempotency_key }}">
-                    <button type="submit" class="row-action">Retry</button>
-                  </form>
-                  {% endif %}
-                  {% if row.can_cancel %}
-                  <form method="post" action="{{ row.cancel_href }}" data-allow-error-swap hx-post="{{ row.cancel_href }}" hx-target="#process-policies-queue" hx-swap="outerHTML">
-                    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                    <button type="submit" class="row-action">Cancel</button>
-                  </form>
-                  {% endif %}
-                  {% if row.can_discard %}
-                  <form method="post" action="{{ row.discard_href }}" data-allow-error-swap hx-post="{{ row.discard_href }}" hx-target="#process-policies-queue" hx-swap="outerHTML">
-                    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                    <button type="submit" class="row-action">Discard</button>
-                  </form>
-                  {% endif %}
-                  {% if not row.can_retry and not row.can_cancel and not row.can_discard %}
-                  <a class="row-action" href="{{ row.job_href }}">Open</a>
-                  {% endif %}
-                </div>
-              </td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
+  <div class="section-heading process-queue-heading">
+    <div>
+      <h2 id="process-queue-heading">Extraction queue</h2>
+      <p class="section-lede">Follow each document here. This list updates automatically.</p>
     </div>
-    {% if queue.inflight_rows|length > 5 %}
-    <label for="process-queue-expand" class="process-queue-more">See more · {{ queue.inflight_rows|length - 5 }} older</label>
-    {% endif %}
   </div>
+  {% if queue.poll or queue.decision_rows %}
+  <p class="process-queue-count" role="status">{{ queue.inflight_rows | selectattr('status', 'equalto', 'processing') | list | length }} processing · {{ queue.waiting_count }} queued · {{ queue.decision_rows | length }} ready</p>
+  {% endif %}
+  {% if queue.inflight_rows %}
+  <ul class="process-decision-list" aria-label="Documents in progress">
+    {% for row in queue.inflight_rows %}
+    <li class="process-decision-item process-job-row process-job-{{ row.status }}">
+      <div class="process-job-document">
+        <a class="process-decision-file" href="{{ row.job_href }}">{{ row.filename }}</a>
+        <span class="status-badge status-{{ row.status }}">{{ row.status_label }}</span>
+      </div>
+      <div class="process-decision-main">
+        {% if row.status_label == 'Cancelling' %}
+        <p class="process-decision-note">Stopping this document. Other uploads will continue.</p>
+        {% elif row.status == 'processing' %}
+        <p class="process-decision-note">Reading the PDF and checking policy details.</p>
+        <progress aria-label="Extracting {{ row.filename }}"></progress>
+        {% elif row.status == 'queued' %}
+        <p class="process-decision-note">Upload received. Extraction will start automatically.</p>
+        {% elif row.status == 'cancelled' %}
+        <p class="process-decision-note">Extraction stopped. Retry when you are ready.</p>
+        {% endif %}
+        {% if row.error_message %}<p class="inline-error">{{ row.error_message }}</p>{% endif %}
+        <p class="process-decision-meta">Added {{ row.created_at }}{% if row.attempt_count > 1 %} · Attempt {{ row.attempt_count }}{% endif %}</p>
+      </div>
+      <div class="process-queue-row-actions">
+        {% if row.can_retry %}
+        <form method="post" action="{{ row.retry_href }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <input type="hidden" name="idempotency_key" value="{{ row.retry_idempotency_key }}">
+          <button type="submit" class="row-action">Retry</button>
+        </form>
+        {% endif %}
+        {% if row.can_cancel %}
+        <form method="post" action="{{ row.cancel_href }}" data-allow-error-swap hx-post="{{ row.cancel_href }}" hx-target="#process-policies-queue" hx-swap="outerHTML">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <button type="submit" class="row-action">Cancel</button>
+        </form>
+        {% endif %}
+        {% if row.can_discard %}
+        <form method="post" action="{{ row.discard_href }}" data-allow-error-swap hx-post="{{ row.discard_href }}" hx-target="#process-policies-queue" hx-swap="outerHTML">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <button type="submit" class="row-action">Discard</button>
+        </form>
+        {% endif %}
+        {% if not row.can_retry and not row.can_cancel and not row.can_discard %}
+        <a class="row-action" href="{{ row.job_href }}">Open</a>
+        {% endif %}
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
   {% endif %}
 </div>

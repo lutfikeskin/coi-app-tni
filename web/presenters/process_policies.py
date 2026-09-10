@@ -442,20 +442,20 @@ _QUEUE_STATUS_LABELS = {
 
 
 def _queue_status(detail: ExtractionJobDetail) -> tuple[str, str]:
-    """Map a job's lifecycle + review disposition to the Streamlit-parity vocabulary."""
+    """Map job state to the document queue labels."""
 
     status = detail.snapshot.status
     if status == JobStatus.QUEUED:
         return "queued", "Queued"
     if status == JobStatus.RUNNING:
-        return "processing", "Processing"
+        return "processing", "Reading policy"
     if status == JobStatus.CANCELLING:
         return "processing", "Cancelling"
     if status == JobStatus.SUCCEEDED:
         disposition = str(detail.snapshot.result_summary.get("review_disposition") or "")
         if disposition in _QUEUE_STATUS_LABELS:
             return "completed", _QUEUE_STATUS_LABELS[disposition]
-        return "reviewing", "Ready"
+        return "reviewing", "Ready to review"
     if status == JobStatus.FAILED:
         return "failed", "Failed"
     if status == JobStatus.CANCELLED:
@@ -556,6 +556,7 @@ def present_process_policies_queue(
                 inflight_rows.append(row)
     # ``details`` are already newest-first.  A stable rank-only sort preserves
     # created-at/id ordering inside each disposition rank.
+    inflight_rows.sort(key=lambda row: 0 if row.status == "processing" else 1 if row.status == "queued" else 2)
     decision_rows.sort(key=lambda row: -row.system_review_priority)
     extracting = bool(waiting_count or active_rows or decision_rows)
     return ProcessPoliciesQueueView(
@@ -680,11 +681,11 @@ def present_process_policies_job(
     elif status in {JobStatus.FAILED, JobStatus.CANCELLED}:
         note = "Return to Recent uploads to choose another document or monitor other jobs."
     else:
-        note = "Extraction runs on a durable worker and this page can be refreshed safely."
+        note = "You can leave this page. Your document will keep processing."
     return ProcessPoliciesJobView(
         job_uuid=str(snapshot.job_id),
         status=status.value,
-        status_label=status.value.replace("_", " ").title(),
+        status_label=_queue_status(detail)[1],
         attempt_count=snapshot.attempt_count,
         finished_at=_fmt_dt(snapshot.finished_at),
         filename=detail.display_filename or "document.pdf",
@@ -761,12 +762,12 @@ def _collection_editor_view(editor) -> ProcessPoliciesReviewCollectionEditorView
     rows = editor.rows
     if editor.kind == "coverages":
         def coverage_order(row):
-            code = row.values.get("coverage_code", "")
-            vin = row.values.get("vehicle_vin", "")
+            code = row.values.get("coverage_code", "").strip().upper()
+            vin = row.values.get("vehicle_vin", "").strip().upper()
             family = COVERAGE_REGISTRY.get(code, {}).get("family")
             if vin or family == "physical_damage":
                 return (3, vin)
-            return (0 if code.startswith("AUTO_LIAB") else 1 if family == "underinsured_motorist" else 2, "")
+            return (0 if code.startswith("AUTO_LIAB") else 1 if code.startswith("UIM") else 2, "")
 
         rows = sorted(rows, key=coverage_order)
     return ProcessPoliciesReviewCollectionEditorView(

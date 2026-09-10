@@ -2,20 +2,6 @@
   {# No section-level live region: the whole queue re-renders on poll and would
      re-announce every table. Status changes announce via the count badge and
      empty states below, each role="status". #}
-  <div class="section-heading process-queue-heading">
-    <div>
-      <p class="page-kicker">Live</p>
-      <h2 id="process-queue-heading">Extraction queue</h2>
-    </div>
-    {% if queue.waiting_count %}
-    <span class="process-queue-count" role="status">{{ queue.waiting_count }} waiting</span>
-    {% elif queue.active_rows %}
-    <span class="process-queue-count" role="status">{{ queue.active_rows|length }} active</span>
-    {% elif queue.decision_rows %}
-    <span class="process-queue-count" role="status">{{ queue.decision_rows|length }} ready</span>
-    {% endif %}
-  </div>
-
   {% include "fragments/process_policies_queue_inflight.html" %}
   {% include "fragments/process_policies_queue_decisions.html" %}
 

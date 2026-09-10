@@ -15,11 +15,13 @@
   <div class="process-job-status-body">
     {% if job.poll %}
     <div class="extraction-loading" role="status" aria-live="polite" aria-busy="true">
-      <p class="extraction-loading-title">{% if job.status == 'queued' %}Upload complete — waiting to start{% elif job.status == 'cancelling' %}Cancelling extraction…{% else %}Reading policy details…{% endif %}</p>
+      <p class="extraction-loading-title">{{ job.filename }}</p>
       <p class="extraction-loading-copy">{% if job.status == 'queued' %}Your PDF is in the queue. Extraction will start automatically.{% elif job.status == 'cancelling' %}Waiting for the current operation to stop.{% else %}The PDF is being processed. When it finishes, you can review the extracted fields before saving.{% endif %} This page updates automatically.</p>
+      {% if job.status == "running" %}
       <div class="extraction-progress" aria-hidden="true">
         <span class="extraction-progress-bar"></span>
       </div>
+      {% endif %}
     </div>
     {% endif %}
 
