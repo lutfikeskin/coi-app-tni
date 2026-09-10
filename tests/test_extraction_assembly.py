@@ -599,3 +599,16 @@ def test_live_coverage_slots_preserve_waived_amount_and_property_damage_limit():
     assert property_damage["limits"] == {"per_occurrence": 3500}
     assert property_damage["deductible"] == 100
     assert rows[0]["deductible"] == 500
+
+
+@pytest.mark.parametrize("separator", [" ", "\n"])
+def test_memo_reefer_amounts_support_split_lines_without_crossing_sections(separator):
+    from modules.extraction.memo_cargo_reefer import extract_memo_cargo_reefer_limits
+
+    lines = ["CARGO COVERAGE", "Motor Truck Cargo Coverage", "- With Refrigeration",
+             "$100k/$1000 deductible", "$100k/$2,500"]
+    result = extract_memo_cargo_reefer_limits(StubPdfProcessor([separator.join(lines)]))
+    assert result["reefer_limit"] == "$100,000"
+    assert result["reefer_deductible"] == "$2,500"
+    unrelated = "CARGO COVERAGE\nOther coverage\nWith Refrigeration\n$100k/$2,500"
+    assert "reefer_limit" not in extract_memo_cargo_reefer_limits(StubPdfProcessor([unrelated]))

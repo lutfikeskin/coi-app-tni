@@ -145,3 +145,31 @@ def test_create_customer_for_commercial_organization_skips_real_name_flag(mock_d
     assert customer.full_name == "2U EXPRESS INC"
     assert customer.needs_real_name_entry is False
     assert customer.entities[0].entity_type == "organization"
+
+
+def test_customer_suggestions_respect_active_tenant(mock_db_session):
+    from core.database import Account, CustomerEntity, Party, Policy
+
+    customers = []
+    for tenant_id in (1, 2):
+        account = Account(tenant_id=tenant_id, account_type="commercial", display_name="Shared Business")
+        party = Party(tenant_id=tenant_id, party_type="person", legal_name="Shared Person",
+                      display_name="Shared Person")
+        customer = Customer(full_name="Shared Person", party=party, account=account)
+        customer.entities.append(CustomerEntity(entity_name="Shared Alias", entity_type="personal"))
+        mock_db_session.add(Policy(policy_number=f"TENANT-{tenant_id}", insured_name="Shared Business",
+                                   account=account, customer=customer))
+        customers.append(customer)
+    mock_db_session.flush()
+    for tenant_id, customer in enumerate(customers, start=1):
+        resolver = CustomerResolver(mock_db_session, tenant_id=tenant_id)
+        for name, product in (("Shared Business", "commercial_auto"), ("Shared Person", "personal_auto"),
+                              ("Shared Alias", "personal_auto")):
+            assert resolver.resolve({"policy": {"insured_name": name},
+                                     "classification": {"policy_type": product}})["customer"] is customer
+    # A malformed cross-tenant policy/contact link must not leak the other tenant's customer.
+    customers[1].party.tenant_id = 1
+    mock_db_session.flush()
+    assert CustomerResolver(mock_db_session, tenant_id=2).resolve(
+        {"policy": {"insured_name": "Shared Business"}}
+    )["customer"] is None

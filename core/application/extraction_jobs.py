@@ -1682,7 +1682,8 @@ class ExtractionJobService:
             hydrated = apply_policy_overrides(payload, final_policy_overrides)
             policy_field_errors = {**(policy_field_errors or {}), **{error.field: error.message for error in exc.field_errors}}
             collection_editor_error = collection_editor_error or exc.detail
-        resolved = CustomerResolver(self.session).resolve(hydrated)
+        run = self.session.get(ExtractionRun, extraction_run_id) if extraction_run_id is not None else None
+        resolved = CustomerResolver(self.session, tenant_id=run.tenant_id if run else 1).resolve(hydrated)
         customer_match = build_customer_match_summary(
             resolved,
             confirmed_customer_id=draft_confirm_customer_id,

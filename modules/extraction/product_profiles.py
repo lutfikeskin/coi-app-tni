@@ -49,12 +49,14 @@ class AutoProductProfile:
 
         return ValidationResult()
 
-    # Personal Auto uses the same bounded identifier/coverage verifier.
-    verification_targets = COMMERCIAL_AUTO_PROFILE.verification_targets
-    build_targeted_verification_request = COMMERCIAL_AUTO_PROFILE.build_targeted_verification_request
-    apply_targeted_verification = COMMERCIAL_AUTO_PROFILE.apply_targeted_verification
-    verification_metadata = COMMERCIAL_AUTO_PROFILE.verification_metadata
-    cached_verification_metadata = COMMERCIAL_AUTO_PROFILE.cached_verification_metadata
+    def verification_targets(self, final_result: dict, validation):
+        return ()
+
+    def build_targeted_verification_request(self, targets, **kwargs):
+        return None
+
+    def apply_targeted_verification(self, text, final_result: dict, targets, *, page_count):
+        return None
 
     def evaluation_requirements(self) -> dict:
         return {"requires_live_fixture": True, "product": self.policy_type}

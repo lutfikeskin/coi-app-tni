@@ -228,3 +228,13 @@ def test_coverage_ontology_import_is_isolated_from_extraction_package_init():
         result = _fresh_python(script)
         assert result.returncode == 0, result.stderr
         assert result.stdout.strip().splitlines()[-1] == "ok"
+
+
+def test_personal_auto_does_not_request_unevaluated_verification():
+    from modules.extraction.validation import ValidationResult
+
+    profile = get_product_profile("personal_auto")
+    payload = {"vehicles": [{"vin": "invalid"}],
+               "coverages": [{"coverage_code": "RENTAL", "vehicle_vin": None}]}
+    assert profile.verification_targets(payload, ValidationResult()) == ()
+    assert profile.build_targeted_verification_request(()) is None
