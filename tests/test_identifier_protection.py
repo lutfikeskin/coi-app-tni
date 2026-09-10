@@ -1,0 +1,540 @@
+"""Identifier protection: detection, redaction, provider guard and pipeline seam.
+
+All identifier values here are synthetic.  Tests never send anything to a
+provider; the pipeline tests use mocked transports.
+"""
+
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+from uuid import uuid4
+
+import pymupdf
+import pytest
+
+from core.application.extraction_review import build_extraction_review_read
+from core.platform.production import validate_production_environment
+from modules.extraction import identifier_protection as ip
+from modules.extraction.document_routing import RoutingDecision
+from modules.extraction.identifier_detection import (
+    KIND_DL,
+    KIND_POL,
+    KIND_SSN,
+    KIND_VIN,
+    TextRow,
+    compact,
+    detect_identifiers,
+    value_pattern,
+    vin_check_digit_valid,
+)
+from modules.extraction.identifier_ocr import ocr_available
+from modules.extraction.pipeline import ExtractionPipeline
+from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
+from modules.extraction.provider import (
+    OpaqueDocumentReference,
+    StructuredGenerationRequest,
+    StructuredGenerationResult,
+)
+from modules.extraction.validation import derive_system_review_from_payload
+
+POLICY = "CA 1234567-01"
+VIN_A = "1FTRW08L2XKB12345"
+VIN_B = "3AKJHHDR5MSMN1234"
+DL_A = "12345678"
+DL_B = "B1234567"
+SSN = "123-45-6789"
+PRIOR_POLICY = "BAP 7654321"
+ALL_VALUES = (POLICY, VIN_A, VIN_B, DL_A, DL_B, SSN, PRIOR_POLICY)
+
+
+# --------------------------------------------------------------------------- #
+# Row helpers (pure detection tests)
+# --------------------------------------------------------------------------- #
+
+
+def _row(text: str, *, y: float = 0.0, page: int = 0, char_width: float = 5.0, source: str = "native") -> TextRow:
+    boxes = tuple((i * char_width, y, (i + 1) * char_width, y + 10.0) for i in range(len(text)))
+    return TextRow(page, text, boxes, source)
+
+
+def _rows(*lines: str) -> list[TextRow]:
+    return [_row(line, y=index * 14.0) for index, line in enumerate(lines)]
+
+
+def _kinds(rows):
+    return {(d.kind, d.value) for d in detect_identifiers(rows)}
+
+
+def test_policy_number_label_variants_same_row():
+    for label in ("Policy Number:", "Policy No.", "POLICY #", "Pol. Nbr", "Policy:"):
+        found = _kinds(_rows(f"{label} {POLICY}   Effective 01/01/2025"))
+        assert (KIND_POL, POLICY) in found, label
+
+
+def test_policy_number_column_below_header_and_date_money_excluded():
+    found = _kinds(_rows("Prior Policy Number        Premium", f"{PRIOR_POLICY}                $1,234.00"))
+    assert found == {(KIND_POL, PRIOR_POLICY)}
+
+
+def test_policy_value_never_absorbs_trailing_words():
+    found = _kinds(_rows("Policy Number: 12345 TX Renewal"))
+    assert found == {(KIND_POL, "12345")}
+
+
+def test_license_column_excludes_state_code_and_dates():
+    rows = _rows(
+        "SCHEDULE OF DRIVERS",
+        "Name          DOB         State  License Number  Yrs Exp",
+        f"JOHN DOE      01/02/1980  TX     {DL_A}        15",
+        f"JANE ROE      03/04/1975  CA     {DL_B}        20",
+    )
+    found = _kinds(rows)
+    assert (KIND_DL, DL_A) in found and (KIND_DL, DL_B) in found
+    assert all(value not in ("TX", "CA", "01/02/1980", "1980") for _, value in found)
+
+
+def test_licensed_word_is_not_a_license_label():
+    assert _kinds(_rows("Licensed agent 12345678")) == set()
+
+
+def test_vin_and_ssn_patterns():
+    found = _kinds(_rows(f"Unit 1 {VIN_A} 2019 FORD", f"SSN {SSN}", "Tax ID 123456789"))
+    assert (KIND_VIN, VIN_A) in found
+    assert (KIND_SSN, SSN) in found
+    assert (KIND_SSN, "123456789") in found
+
+
+def test_driver_page_heuristic_protects_unlabelled_codes_but_not_dates_or_money():
+    rows = _rows("Schedule of Drivers - Date of Birth", "JOHN DOE  01/02/1980  X7Y8Z9Q1  $1,000  2019")
+    found = _kinds(rows)
+    assert (KIND_DL, "X7Y8Z9Q1") in found
+    assert {value for _, value in found} == {"X7Y8Z9Q1"}
+
+
+def test_glued_ocr_word_is_split_from_value():
+    found = _kinds([_row("Policy No. CA 1234567-01Page 2", source="ocr")])
+    assert (KIND_POL, POLICY) in found
+
+
+def test_value_pattern_matches_alternate_spellings_only_at_boundaries():
+    pattern = value_pattern(POLICY)
+    assert pattern.search("Policy CA1234567 01 - Page 1")
+    assert pattern.search("ca-1234567-01")
+    assert not pattern.search("XCA123456701Y")
+
+
+def test_vin_check_digit():
+    assert vin_check_digit_valid("1HGCM82633A004352")
+    assert not vin_check_digit_valid(VIN_A)
+
+
+# --------------------------------------------------------------------------- #
+# Vault / tokens
+# --------------------------------------------------------------------------- #
+
+
+def test_tokens_are_kind_prefixed_with_check_letter_and_stable_per_value():
+    vault = ip.IdentifierVault()
+    first = vault.token_for(KIND_POL, POLICY)
+    again = vault.token_for(KIND_POL, "CA1234567 01")
+    assert first == again == "POL-01H"
+    assert vault.token_for(KIND_VIN, VIN_A) == "VIN-01H"
+    assert vault.token_for(KIND_VIN, VIN_B) == "VIN-02Q"
+    assert vault.token_count == 3
+
+
+def test_restore_text_replaces_tokens_and_nulls_unresolvable_ones():
+    vault = ip.IdentifierVault()
+    vault.token_for(KIND_POL, POLICY)
+    vault.token_for(KIND_VIN, VIN_A)
+    response = '{"policy_number": "POL-01H", "vins": ["VIN-01H", "VIN-07Z"], "note": "see VIN-01H"}'
+    restored = vault.restore_text(response)
+    assert restored == f'{{"policy_number": "{POLICY}", "vins": ["{VIN_A}", null], "note": "see {VIN_A}"}}'
+    assert vault.unresolved_tokens == 1
+    # A mangled check letter never resolves to a different value.
+    assert vault.restore_text('"POL-01X"') == "null"
+
+
+def test_restore_is_noop_without_issued_tokens():
+    vault = ip.IdentifierVault()
+    assert vault.restore_text('"ID-01H"') == '"ID-01H"'
+    assert vault.unresolved_tokens == 0
+
+
+def test_protect_text_tokenizes_known_values_and_fresh_patterns():
+    vault = ip.IdentifierVault()
+    vault.token_for(KIND_VIN, VIN_A)
+    prompt = f'current_value "{VIN_A}" also {VIN_B} and ssn {SSN}'
+    protected = vault.protect_text(prompt)
+    for value in (VIN_A, VIN_B, SSN):
+        assert value not in protected
+    assert "VIN-01H" in protected and "VIN-02Q" in protected and "SSN-01H" in protected
+    assert vault.prompt_detections == 2
+
+
+def test_protected_provider_guards_prompt_and_restores_response():
+    vault = ip.IdentifierVault()
+    vault.token_for(KIND_VIN, VIN_A)
+    inner = MagicMock()
+    inner.generate_structured.return_value = StructuredGenerationResult(text='{"vin": "VIN-01H"}')
+    guard = ip.ProtectedProvider(inner, vault)
+    request = StructuredGenerationRequest(model="m", prompt=f"verify {VIN_A}", response_schema={})
+    result = guard.generate_structured(request)
+    sent = inner.generate_structured.call_args.args[0]
+    assert VIN_A not in sent.prompt
+    assert "VIN-01H" in sent.prompt
+    assert ip.PROTECTED_TOKEN_NOTICE.strip() in sent.prompt
+    assert result.text == f'{{"vin": "{VIN_A}"}}'
+
+
+# --------------------------------------------------------------------------- #
+# PDF-level protection
+# --------------------------------------------------------------------------- #
+
+
+def _native_document() -> pymupdf.Document:
+    doc = pymupdf.open()
+    page = doc.new_page(width=612, height=792)
+    page.insert_text((50, 70), "COMMERCIAL AUTO DECLARATIONS", fontsize=10, fontname="hebo")
+    page.insert_text((350, 70), f"Policy Number: {POLICY}", fontsize=10, fontname="helv")
+    page.insert_text((50, 90), "Named Insured: ACME TRUCKING LLC   Policy Period: 01/01/2025 to 01/01/2026", fontsize=9)
+    page.insert_text((50, 130), "No.  Year  Make          Model     VIN                  GVW", fontsize=8, fontname="cour")
+    page.insert_text((50, 145), f"1    2019  FORD          F-150     {VIN_A}    7000", fontsize=8, fontname="cour")
+    page.insert_text((50, 160), f"2    2021  FREIGHTLINER  CASCADIA  {VIN_B}    80000", fontsize=8, fontname="cour")
+    page.insert_text((50, 200), "SCHEDULE OF DRIVERS", fontsize=10, fontname="hebo")
+    page.insert_text((50, 220), "Name              DOB         State  License Number   Yrs Exp", fontsize=8, fontname="cour")
+    page.insert_text((50, 235), f"JOHN DOE          01/02/1980  TX     {DL_A}         15", fontsize=8, fontname="cour")
+    page.insert_text((50, 250), f"JANE ROE          03/04/1975  CA     {DL_B}         20", fontsize=8, fontname="cour")
+    page.insert_text((50, 290), f"SSN: {SSN}", fontsize=8, fontname="cour")
+    page.insert_text((50, 320), "Prior Policy Number", fontsize=8)
+    page.insert_text((50, 332), PRIOR_POLICY, fontsize=8)
+    page.insert_text((50, 770), "Policy CA1234567 01 - Page 1 of 2   Limit $1,000,000  Form CA 20 48 10 13", fontsize=7)
+    page2 = doc.new_page(width=612, height=792)
+    page2.insert_text((50, 70), f"Policy No. {POLICY}   Page 2", fontsize=9)
+    page2.insert_text((50, 115), f"Comprehensive  ACV  $1,000  {VIN_A}", fontsize=9)
+    doc.set_metadata({"title": f"Policy {POLICY}", "author": "carrier"})
+    return doc
+
+
+def _scanned_copy(doc: pymupdf.Document, pages=None) -> pymupdf.Document:
+    scan = pymupdf.open()
+    for index, page in enumerate(doc):
+        if pages is not None and index not in pages:
+            scan.insert_pdf(doc, from_page=index, to_page=index)
+            continue
+        pixmap = page.get_pixmap(dpi=150)
+        target = scan.new_page(width=page.rect.width, height=page.rect.height)
+        target.insert_image(target.rect, stream=pixmap.tobytes("png"))
+    return scan
+
+
+def _all_text(data: bytes) -> str:
+    doc = pymupdf.open(stream=data, filetype="pdf")
+    return "\n".join(page.get_text("text") for page in doc)
+
+
+def _assert_no_original_values(data: bytes):
+    text = _all_text(data)
+    for value in ALL_VALUES:
+        assert value_pattern(value).search(text) is None, f"{value[:3]}... still readable"
+    assert compact(POLICY) not in compact(data.decode("latin-1"))
+
+
+def test_native_document_is_redacted_labels_kept_and_tokens_restore_exactly():
+    doc = _native_document()
+    result = ip.protect_document(doc.tobytes())
+    assert result.status == ip.STATUS_PROTECTED
+    assert result.vault.kind_counts() == {"SSN": 1, "VIN": 2, "DL": 2, "POL": 2, "ID": 0}
+    _assert_no_original_values(result.protected_bytes)
+    text = _all_text(result.protected_bytes)
+    assert "Policy Number:" in text and "License Number" in text and "Named Insured: ACME TRUCKING LLC" in text
+    assert "POL-01H" in text and "VIN-02Q" in text and "DL-02Q" in text and "SSN-01H" in text
+    protected = pymupdf.open(stream=result.protected_bytes, filetype="pdf")
+    assert not protected.metadata.get("title")
+    restored = result.vault.restore_text(
+        '{"policy": {"policy_number": "POL-01H"}, "vehicles": [{"vin": "VIN-01H"}, {"vin": "VIN-02Q"}],'
+        ' "drivers": [{"license_number": "DL-01H"}, {"license_number": "DL-02Q"}], "prior": "POL-02Q"}'
+    )
+    assert restored == (
+        f'{{"policy": {{"policy_number": "{POLICY}"}}, "vehicles": [{{"vin": "{VIN_A}"}}, {{"vin": "{VIN_B}"}}],'
+        f' "drivers": [{{"license_number": "{DL_A}"}}, {{"license_number": "{DL_B}"}}], "prior": "{PRIOR_POLICY}"}}'
+    )
+    assert result.findings() == ()
+    assert result.notes()[0].startswith("Identifier protection replaced 2 policy numbers, 2 VINs, 2 driver license numbers, 1 SSN")
+
+
+def test_same_bytes_yield_identical_tokens():
+    data = _native_document().tobytes()
+    first = ip.protect_document(data)
+    second = ip.protect_document(data)
+    assert first.vault.restore_text('"POL-01H VIN-02Q DL-01H"') == second.vault.restore_text('"POL-01H VIN-02Q DL-01H"')
+    assert first.protected_bytes is not None and second.protected_bytes is not None
+
+
+def test_form_field_values_are_flattened_and_redacted():
+    doc = pymupdf.open()
+    page = doc.new_page(width=612, height=792)
+    page.insert_text((50, 70), "Policy Number:", fontsize=10)
+    widget = pymupdf.Widget()
+    widget.field_name = "policy"
+    widget.field_type = pymupdf.PDF_WIDGET_TYPE_TEXT
+    widget.rect = pymupdf.Rect(140, 58, 300, 76)
+    widget.field_value = POLICY
+    page.add_widget(widget)
+    result = ip.protect_document(doc.tobytes())
+    assert result.status == ip.STATUS_PROTECTED
+    assert result.vault.kind_counts()["POL"] == 1
+    assert value_pattern(POLICY).search(_all_text(result.protected_bytes)) is None
+
+
+def test_unreadable_and_encrypted_documents_are_blocked_before_upload():
+    unreadable = ip.protect_document(b"%PDF-not-really")
+    assert unreadable.blocked and unreadable.reason_code == ip.REASON_UNREADABLE
+    assert unreadable.protected_bytes is None
+    doc = _native_document()
+    encrypted = doc.tobytes(encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="secret", owner_pw="owner")
+    result = ip.protect_document(encrypted)
+    assert result.blocked and result.reason_code == ip.REASON_UNREADABLE
+
+
+def test_scanned_document_without_ocr_is_blocked_and_mixed_document_withholds_page():
+    doc = _native_document()
+    scanned = _scanned_copy(doc)
+    blocked = ip.protect_document(scanned.tobytes(), scanned=ip.SCANNED_WITHHOLD)
+    assert blocked.blocked and blocked.reason_code == ip.REASON_NO_TEXT_LAYER
+    assert "2 of 2 pages" in blocked.message
+
+    mixed = _scanned_copy(doc, pages={1})
+    result = ip.protect_document(mixed.tobytes(), scanned=ip.SCANNED_WITHHOLD)
+    assert result.status == ip.STATUS_PROTECTED
+    assert result.pages_withheld == (2,)
+    _assert_no_original_values(result.protected_bytes)
+    protected = pymupdf.open(stream=result.protected_bytes, filetype="pdf")
+    assert protected.page_count == 2
+    assert not protected[1].get_images()
+    assert ip.WITHHELD_PAGE_NOTICE in protected[1].get_text("text")
+    codes = [finding.code for finding in result.findings()]
+    assert codes == [ip.CODE_PAGES_WITHHELD]
+
+
+@pytest.mark.skipif(not ocr_available(), reason="rapidocr_onnxruntime not installed")
+def test_scanned_document_with_ocr_is_redacted_and_flagged_for_review():
+    scanned = _scanned_copy(_native_document())
+    result = ip.protect_document(scanned.tobytes(), scanned=ip.SCANNED_OCR)
+    assert result.status == ip.STATUS_PROTECTED
+    assert result.ocr_pages == (1, 2)
+    counts = result.vault.kind_counts()
+    assert counts["POL"] >= 2 and counts["VIN"] == 2 and counts["DL"] == 2 and counts["SSN"] == 1
+    for value in ALL_VALUES:
+        assert compact(value) in result.vault._token_by_compact
+    _assert_no_original_values(result.protected_bytes)
+    assert [finding.code for finding in result.findings()] == [ip.CODE_OCR_USED]
+    assert result.vault.restore_text('"VIN-01H"') == f'"{VIN_A}"'
+
+
+def test_off_mode_passes_bytes_through_and_says_so():
+    data = _native_document().tobytes()
+    result = ip.protect_document(data, mode=ip.MODE_OFF)
+    assert result.status == ip.STATUS_DISABLED
+    assert result.protected_bytes is data
+    assert "disabled" in result.notes()[0]
+
+
+def test_protection_mode_env_and_production_guard():
+    assert ip.protection_mode({}) == ip.MODE_ENFORCE
+    assert ip.protection_mode({"IDENTIFIER_PROTECTION": "OFF"}) == ip.MODE_OFF
+    assert ip.scanned_policy({"IDENTIFIER_PROTECTION_SCANNED": "withhold"}) == ip.SCANNED_WITHHOLD
+    env = {
+        "APP_ENV": "production",
+        "SERVICE_ROLE": "worker",
+        "DATABASE_URL": "postgresql://u:p@db/app",
+        "REDIS_URL": "redis://redis:6379/0",
+        "WEB_S3_BUCKET": "bucket",
+        "IDENTIFIER_PROTECTION": "off",
+    }
+    with pytest.raises(ValueError, match="IDENTIFIER_PROTECTION"):
+        validate_production_environment(env, role="worker")
+
+
+# --------------------------------------------------------------------------- #
+# Pipeline seam
+# --------------------------------------------------------------------------- #
+
+
+def _processor():
+    processor = MagicMock()
+    processor.get_hash.return_value = "protection-pipeline-hash"
+    processor.get_page_count.return_value = 1
+    processor.early_page_text_lower.return_value = "carrier declarations page"
+    processor.early_page_text.return_value = "carrier declarations page"
+    return processor
+
+
+def _decision():
+    return RoutingDecision(
+        classification={"document_type": "declarations_page", "policy_type": "commercial_auto", "confidence": "high"},
+        scoped_policy_type="commercial_auto",
+        extraction_goal="full_policy",
+        extractable=True,
+        skip_reason="text_hints",
+    )
+
+
+def _transport(response_text: str):
+    transport = MagicMock()
+    transport.get_reusable_cache.return_value = None
+    transport.upload_document.return_value = OpaqueDocumentReference("document-ref")
+    transport.create_cache.return_value = None
+    transport.last_call_retries.return_value = 0
+    transport.retries_for.return_value = 0
+    transport.generate_structured.return_value = StructuredGenerationResult(text=response_text)
+    return transport
+
+
+def _pipeline_patches(cache, processor, carrier_hint: str = ""):
+    return [
+        patch("modules.extraction.pipeline.ExtractionCache", return_value=cache),
+        patch("modules.extraction.pipeline.PdfProcessor", return_value=processor),
+        patch("modules.extraction.pipeline.resolve_routing", return_value=_decision()),
+        patch("modules.extraction.pipeline.routing_needs_llm_classifier", return_value=False),
+        patch("modules.extraction.pipeline.get_product_profile", return_value=COMMERCIAL_AUTO_PROFILE),
+        patch("modules.extraction.pipeline.get_cached_registry_json", return_value="{}"),
+        patch(
+            "modules.extraction.pipeline.build_carrier_context",
+            return_value=SimpleNamespace(carrier_hint_block=carrier_hint, unreliable_fields=[]),
+        ),
+        patch("modules.extraction.pipeline.apply_parsed_extraction", return_value=None),
+        patch("modules.extraction.pipeline.VariantTracker"),
+        patch("modules.extraction.pipeline.collect_coverage_text_signals", return_value=[]),
+        patch("modules.extraction.pipeline.audit_coverage_signal_gaps", return_value=[]),
+        patch("modules.extraction.pipeline.build_field_evidence", return_value={}),
+    ]
+
+
+def _run(pipeline, patches, data=b"%PDF-protection"):
+    for context in patches:
+        context.__enter__()
+    try:
+        return pipeline.run(data, force_refresh=True)
+    finally:
+        for context in reversed(patches):
+            context.__exit__(None, None, None)
+
+
+def test_blocked_protection_never_uploads_and_returns_visible_reason(mock_db_session):
+    cache = MagicMock()
+    cache.get.return_value = None
+    transport = _transport("{}")
+    pipeline = ExtractionPipeline(session=mock_db_session, provider=transport)
+    blocked = ip.ProtectionResult(
+        status=ip.STATUS_BLOCKED,
+        protected_bytes=None,
+        vault=ip.IdentifierVault(),
+        page_count=3,
+        reason_code=ip.REASON_NO_TEXT_LAYER,
+        message="3 of 3 pages are scanned images without a machine-readable text layer.",
+    )
+    patches = _pipeline_patches(cache, _processor()) + [
+        patch("modules.extraction.pipeline.protect_document", return_value=blocked)
+    ]
+    data, usage, error = _run(pipeline, patches)
+    assert error is None
+    transport.upload_document.assert_not_called()
+    transport.create_cache.assert_not_called()
+    transport.generate_structured.assert_not_called()
+    assert data["extractable"] is False
+    assert data["identifier_protection"]["reason_code"] == ip.REASON_NO_TEXT_LAYER
+    assert "3 of 3 pages" in data["message"]
+    assert derive_system_review_from_payload(data).disposition == "BLOCK"
+
+
+def test_pipeline_uploads_protected_bytes_tokenizes_prompts_and_restores_results(mock_db_session):
+    cache = MagicMock()
+    cache.get.return_value = None
+    cache.is_marked_non_cacheable.return_value = False
+    # The mocked model echoes the token it saw; a second token is unresolvable.
+    transport = _transport(
+        '{"policy": {"policy_number": "POL-01H"}, "vehicles": [{"vin": "VIN-01H"}, {"vin": "VIN-09Z"}]}'
+    )
+    pipeline = ExtractionPipeline(session=mock_db_session, provider=transport)
+    vault = ip.IdentifierVault()
+    vault.token_for(KIND_POL, POLICY)
+    vault.token_for(KIND_VIN, VIN_A)
+    protection = ip.ProtectionResult(
+        status=ip.STATUS_PROTECTED, protected_bytes=b"%PDF-protected", vault=vault, page_count=1
+    )
+    captured = {}
+
+    def fake_assemble(ctx, processor):
+        captured["extracted"] = ctx.extracted_data
+        return {"classification": _decision().classification, "policy": {}, "coverages": [], "vehicles": [], "extraction_audit": {}}
+
+    patches = _pipeline_patches(cache, _processor(), carrier_hint=f"Known VIN {VIN_B}") + [
+        patch("modules.extraction.pipeline.protect_document", return_value=protection),
+        patch("modules.extraction.pipeline.assemble_extraction_result", side_effect=fake_assemble),
+        patch("modules.extraction.pipeline.parse_json_response", side_effect=lambda text, ctx: ctx.extracted_data.update({"raw": text}) or {"policy": {}}),
+    ]
+    data, usage, error = _run(pipeline, patches)
+    assert error is None
+    transport.upload_document.assert_called_once_with(b"%PDF-protected")
+    sent_prompt = transport.generate_structured.call_args.args[0].prompt
+    assert VIN_B not in sent_prompt and "VIN-02Q" in sent_prompt
+    assert ip.PROTECTED_TOKEN_NOTICE.strip() in sent_prompt
+    assert POLICY in captured["extracted"]["raw"] and VIN_A in captured["extracted"]["raw"]
+    assert "POL-01H" not in captured["extracted"]["raw"]
+    assert '"vin": null' in captured["extracted"]["raw"]
+    summary = data["identifier_protection"]
+    assert summary["unresolved_tokens"] == 1 and summary["prompt_detections"] == 1
+    codes = data["validation"]["summary"]["reason_code_counts"]
+    assert codes.get("PROTECTION_TOKEN_UNRESOLVED") == 1
+    assert derive_system_review_from_payload(data).disposition in {"REVIEW", "BLOCK"}
+    assert any("could not be matched" in note for note in summary["notes"])
+
+
+def test_cached_result_rederives_protection_findings(mock_db_session):
+    cache = MagicMock()
+    cached = {
+        "classification": _decision().classification,
+        "policy": {"policy_number": POLICY},
+        "coverages": [],
+        "vehicles": [],
+        "identifier_protection": {"status": "protected", "pages_withheld": [2], "ocr_pages": [], "unresolved_tokens": 0},
+    }
+    cache.get.return_value = cached
+    transport = _transport("{}")
+    pipeline = ExtractionPipeline(session=mock_db_session, provider=transport)
+    with patch("modules.extraction.pipeline.ExtractionCache", return_value=cache), patch(
+        "modules.extraction.pipeline.PdfProcessor", return_value=_processor()
+    ), patch("modules.extraction.pipeline.get_product_profile", return_value=COMMERCIAL_AUTO_PROFILE), patch(
+        "modules.extraction.pipeline.protect_document"
+    ) as protect:
+        data, usage, error = pipeline.run(b"%PDF-cached", force_refresh=False)
+    assert error is None
+    protect.assert_not_called()
+    transport.upload_document.assert_not_called()
+    assert data["validation"]["summary"]["reason_code_counts"].get("PROTECTION_PAGES_WITHHELD") == 1
+
+
+def test_review_read_surfaces_protection_notes_without_treating_block_as_unknown_field():
+    review = build_extraction_review_read(
+        job_uuid=str(uuid4()),
+        display_filename="policy.pdf",
+        extraction_run_id=None,
+        data={
+            "extractable": True,
+            "classification": {"policy_type": "commercial_auto", "document_type": "declarations_page"},
+            "policy": {"policy_number": POLICY},
+            "identifier_protection": {
+                "status": "protected",
+                "notes": ["Page 2 was withheld from the AI provider.", "OCR located identifiers on 1 page."],
+            },
+        },
+        preview=None,
+        system_review_disposition="REVIEW",
+        system_review_priority=2,
+        system_reason_codes=("PROTECTION_PAGES_WITHHELD",),
+    )
+    assert review.protection_notes == (
+        "Page 2 was withheld from the AI provider.",
+        "OCR located identifiers on 1 page.",
+    )
+    assert "identifier_protection" not in {field.label for field in review.unknown_fields}

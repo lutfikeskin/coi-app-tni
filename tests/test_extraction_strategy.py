@@ -235,7 +235,9 @@ def _decision():
     )
 
 
-def test_pipeline_uses_bounded_metadata_as_runtime_guard(mock_db_session):
+def test_pipeline_uses_bounded_metadata_as_runtime_guard(
+    mock_db_session, passthrough_identifier_protection
+):
     processor = _processor_mock()
     transport = MagicMock()
     pipeline = ExtractionPipeline(session=mock_db_session, provider=transport)
@@ -263,7 +265,9 @@ def test_pipeline_uses_bounded_metadata_as_runtime_guard(mock_db_session):
     )
 
 
-def test_pipeline_persists_one_shot_metadata_without_extra_provider_call(mock_db_session):
+def test_pipeline_persists_one_shot_metadata_without_extra_provider_call(
+    mock_db_session, passthrough_identifier_protection
+):
     cache = MagicMock()
     cache.get.return_value = None
     cache.is_marked_non_cacheable.return_value = False

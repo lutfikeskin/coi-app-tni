@@ -23,3 +23,6 @@ pytest-mock
 alembic
 pymupdf
 filelock
+# Lightweight local OCR used only to locate identifiers on scanned pages
+# before redaction (modules/extraction/identifier_ocr.py). CPU-only.
+rapidocr-onnxruntime

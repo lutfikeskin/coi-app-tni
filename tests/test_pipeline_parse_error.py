@@ -20,7 +20,9 @@ def pipeline(mock_db_session):
 
 
 class TestPipelineParseError:
-    def test_oversize_pdf_rejected_before_cache_or_provider(self, pipeline):
+    def test_oversize_pdf_rejected_before_cache_or_provider(
+        self, pipeline, passthrough_identifier_protection
+    ):
         with patch.object(pipeline_module, "PdfProcessor") as processor, patch.object(
             pipeline_module, "ExtractionCache"
         ) as cache:
@@ -42,6 +44,7 @@ class TestPipelineParseError:
         mock_pdf_cls,
         mock_cache_cls,
         pipeline,
+        passthrough_identifier_protection,
     ):
         from modules.extraction.document_routing import RoutingDecision
 
@@ -228,7 +231,7 @@ def _steps_by_name(steps_json):
 
 class TestPipelineDiagnosticStages:
     def test_pipeline_records_declared_stage_durations_without_changing_transport_calls(
-        self, pipeline, mock_db_session
+        self, pipeline, mock_db_session, passthrough_identifier_protection
     ):
         uploaded_file = OpaqueDocumentReference("document-mock-upload")
         created_cache = OpaqueCacheReference("cache-mock-cache")
@@ -284,7 +287,7 @@ class TestPipelineDiagnosticStages:
         ],
     )
     def test_pipeline_records_safe_context_outcomes_and_uploaded_file_cleanup(
-        self, pipeline, mock_db_session, scenario, expected_status
+        self, pipeline, mock_db_session, scenario, expected_status, passthrough_identifier_protection
     ):
         kwargs = {}
         if scenario == "reused":
@@ -330,7 +333,7 @@ class TestPipelineDiagnosticStages:
             )
 
     def test_failed_upload_deletion_records_failed_cleanup_step(
-        self, pipeline, mock_db_session
+        self, pipeline, mock_db_session, passthrough_identifier_protection
     ):
         data, _usage, error, transport, client = _run_instrumented_pipeline(
             pipeline,
@@ -348,7 +351,7 @@ class TestPipelineDiagnosticStages:
         transport.delete_document.assert_called_once()
 
     def test_success_survives_lifecycle_session_failure_after_cleanup(
-        self, pipeline, mock_db_session, monkeypatch
+        self, pipeline, mock_db_session, monkeypatch, passthrough_identifier_protection
     ):
         real_get = mock_db_session.get
 

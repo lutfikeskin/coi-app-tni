@@ -297,6 +297,7 @@ class ProcessPoliciesReviewView:
     interest_table: ProcessPoliciesReviewTableView
     evidence_fields: tuple[ProcessPoliciesReviewFieldView, ...]
     repair_notes: tuple[str, ...]
+    protection_notes: tuple[str, ...]
     duplicate_status: str
     duplicate_action: str
     duplicate_message: str
@@ -933,6 +934,7 @@ def present_process_policies_review(
             for field in review.evidence_fields
         ),
         repair_notes=review.repair_notes,
+        protection_notes=review.protection_notes,
         duplicate_status=duplicate.status if duplicate else "—",
         duplicate_action=duplicate.action if duplicate else "—",
         duplicate_message=duplicate.message if duplicate else "—",

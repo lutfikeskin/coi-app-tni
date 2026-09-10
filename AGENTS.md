@@ -32,6 +32,7 @@ We keep the runtime small and focused: We are very selective about what goes int
 
 ```text
 preflight
+→ protect identifiers
 → route
 → product module
 → AI provider
@@ -39,6 +40,24 @@ preflight
 → optional verifier
 → canonicalize
 ```
+
+### Identifier protection
+
+Policy numbers, VINs, driver license numbers and SSNs are replaced with
+tokens (`POL-01H`, `VIN-02Q`, `DL-03X`, `SSN-04E`, `ID-05M`) in the PDF and in
+every prompt before anything reaches the provider; responses are restored from
+a per-run in-memory vault (`modules/extraction/identifier_protection.py`).
+
+- Protection runs before upload, classification, extraction and the verifier.
+  Every provider call goes through `ProtectedProvider`.
+- It fails closed: unreadable PDFs, mostly scanned documents without OCR, or a
+  failed post-redaction leak check block the run before upload
+  (`PROTECTION_*` reason codes).
+- Scanned pages use local CPU OCR (`rapidocr-onnxruntime`) only to locate
+  identifiers; OCR-located values are restored but flagged for review.
+- Detection is deterministic (labels, patterns, sweep of known values,
+  recall-favoring heuristics). Do not add provider calls to detection.
+- `IDENTIFIER_PROTECTION=enforce` is required in production.
 
 ### Product routing
 
@@ -239,6 +258,9 @@ The active SQL is a design baseline, not a direct migration script. Reconcile it
 ## Security / Data Handling
 
 - Preserve tenant isolation.
+- Do not send unprotected policy numbers, VINs, driver license numbers or SSNs
+  to the AI provider; route document bytes and prompts through identifier
+  protection. Never log vault contents or token-to-value mappings.
 - Do not log raw policy documents.
 - Do not log policy numbers, VINs, names, addresses, or raw provider responses unless an approved secure diagnostic path explicitly requires it.
 - Keep secrets out of source control and logs.

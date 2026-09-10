@@ -23,8 +23,14 @@ from .extraction_assembly import assemble_extraction_result
 from .extraction_postprocess import apply_parsed_extraction
 from .extraction_invoke import invoke_extraction
 from .extraction_hints import build_carrier_context
+from .identifier_protection import (
+    ProtectedProvider,
+    findings_from_summary,
+    protect_document,
+)
 from .extraction_outcomes import (
     cache_hit_outcome,
+    protection_blocked_outcome,
     exception_outcome,
     non_extractable_outcome,
     parse_error_outcome,
@@ -180,6 +186,9 @@ class ExtractionPipeline:
             if isinstance(cached_result, dict):
                 self._apply_cached_classification(cached_result, ctx)
                 self._mark_cached_verification(cached_result, cached_profile)
+                ctx.protection_findings = findings_from_summary(
+                    cached_result.get("identifier_protection")
+                )
             self._apply_deterministic_validation(
                 cached_result,
                 ctx,
@@ -200,13 +209,44 @@ class ExtractionPipeline:
                 outcome.data["_source_document_sha256"] = ctx.file_hash
             return outcome.data, outcome.usage, outcome.error
 
+        # Identifier protection runs before any byte reaches the provider.  It
+        # measures its own duration so the pipeline clock is not consumed here.
+        if status_callback:
+            status_callback(" Protecting Identifiers...")
+        protection = protect_document(file_bytes)
+        ctx.identifier_protection = protection.summary()
+        ctx.protection_findings = protection.findings()
+        self._record_run_step(
+            ctx,
+            "identifier_protection",
+            protection.status,
+            metadata=protection.step_metadata(),
+            duration_ms=protection.duration_ms,
+        )
+        if protection.blocked:
+            outcome = protection_blocked_outcome(
+                self.session, ctx, started_at, ctx.identifier_protection
+            )
+            self._finish_run(
+                ctx,
+                "protection_blocked",
+                outcome.usage,
+                final_result=outcome.data,
+            )
+            if isinstance(outcome.data, dict):
+                outcome.data["_extraction_run_id"] = ctx.extraction_run_id
+                outcome.data["_source_document_sha256"] = ctx.file_hash
+            return outcome.data, outcome.usage, outcome.error
+        provider_bytes = protection.protected_bytes
+        transport = ProtectedProvider(self._provider, protection.vault)
+
         uploaded_file = None
         active_cache = None
         extraction_goal = None
         try:
             context_started = time.perf_counter()
             uploaded_file, active_cache = self._prepare_provider_context(
-                file_bytes, processor, ctx, cache_system, status_callback
+                provider_bytes, processor, ctx, cache_system, status_callback
             )
             self._record_run_step(
                 ctx,
@@ -228,7 +268,7 @@ class ExtractionPipeline:
                 user_policy_type=user_policy_type,
                 user_document_type=user_document_type,
                 classify_fn=lambda: classify_policy(
-                    self._provider,
+                    transport,
                     active_cache=active_cache,
                     uploaded_file=uploaded_file,
                     correlation_id=ctx.correlation_id,
@@ -290,7 +330,7 @@ class ExtractionPipeline:
             invocation_started = time.perf_counter()
             response = invoke_extraction(
                 extraction_goal,
-                transport=self._provider,
+                transport=transport,
                 active_cache=active_cache,
                 uploaded_file=uploaded_file,
                 user_policy_type=user_policy_type,
@@ -309,6 +349,7 @@ class ExtractionPipeline:
                 duration_ms=_elapsed_ms(invocation_started),
             )
             self._record_llm_usage(ctx, response)
+            ctx.protection_findings = protection.findings()
 
             parse_started = time.perf_counter()
             raw_data = parse_json_response(response.text, ctx)
@@ -413,7 +454,12 @@ class ExtractionPipeline:
                 page_count=page_count,
                 uploaded_file=uploaded_file,
                 active_cache=active_cache,
+                transport=transport,
+                protection=protection,
             )
+            # Token bookkeeping is final only after every provider response
+            # has been restored, so the summary is attached last.
+            final_result["identifier_protection"] = protection.summary()
 
             save_started = time.perf_counter()
             try:
@@ -551,16 +597,24 @@ class ExtractionPipeline:
         profile,
     ) -> ValidationResult:
         """Attach M9 metadata and return the exact result used for eligibility."""
-        if not isinstance(final_result, dict) or profile is None:
+        if not isinstance(final_result, dict):
             return ValidationResult()
-        validate_result = getattr(profile, "validate_result", None)
+        protection_findings = tuple(ctx.protection_findings or ())
+        validate_result = getattr(profile, "validate_result", None) if profile else None
         if not callable(validate_result):
-            return ValidationResult()
-        result = validate_result(final_result, ctx, None)
-        if result is None:
+            if not protection_findings:
+                return ValidationResult()
             result = ValidationResult()
-        elif not isinstance(result, ValidationResult):
-            result = ValidationResult(tuple(result))
+        else:
+            result = validate_result(final_result, ctx, None)
+            if result is None:
+                result = ValidationResult()
+            elif not isinstance(result, ValidationResult):
+                result = ValidationResult(tuple(result))
+        if protection_findings:
+            # System-owned protection findings join the product findings so the
+            # review disposition reflects withheld pages and unresolved tokens.
+            result = ValidationResult(tuple(result.findings) + protection_findings)
         final_result["validation"] = build_validation_metadata(result)
         self._record_run_step(
             ctx,
@@ -642,8 +696,11 @@ class ExtractionPipeline:
         page_count: int,
         uploaded_file,
         active_cache,
+        transport=None,
+        protection=None,
     ) -> ValidationResult:
         """Run at most one product-owned verifier pass, then M9 once."""
+        transport = transport if transport is not None else self._provider
         target_fn = getattr(profile, "verification_targets", None) if profile else None
         metadata_fn = getattr(profile, "verification_metadata", None) if profile else None
         if not callable(target_fn) or not callable(metadata_fn):
@@ -695,7 +752,9 @@ class ExtractionPipeline:
             if request is None:
                 raise ValueError("targeted verification request unavailable")
             attempted = True
-            response = self._provider.generate_structured(request)
+            response = transport.generate_structured(request)
+            if protection is not None:
+                ctx.protection_findings = protection.findings()
             elapsed_ms = _elapsed_ms(call_started)
             retry_count = self._retry_count(ctx.correlation_id, retry_before)
             usage = self._response_usage_metadata(

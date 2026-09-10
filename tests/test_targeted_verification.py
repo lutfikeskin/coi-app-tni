@@ -294,7 +294,9 @@ def _run_profiled_pipeline(
     return data, usage, error, transport
 
 
-def test_pipeline_makes_one_batched_call_and_validates_once_after_it(mock_db_session):
+def test_pipeline_makes_one_batched_call_and_validates_once_after_it(
+    mock_db_session, passthrough_identifier_protection
+):
     from modules.extraction.pipeline import ExtractionPipeline
     from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
 
@@ -350,7 +352,9 @@ def test_pipeline_makes_one_batched_call_and_validates_once_after_it(mock_db_ses
     assert saved.quality_flags_json["verification"]["corrected_count"] == 2
 
 
-def test_ineligible_findings_skip_verifier_and_validate_once(mock_db_session):
+def test_ineligible_findings_skip_verifier_and_validate_once(
+    mock_db_session, passthrough_identifier_protection
+):
     profile = _CountingCommercialAutoProfile()
     payload = _payload()
     payload["policy"]["policy_number"] = "POL-1"
@@ -371,7 +375,9 @@ def test_ineligible_findings_skip_verifier_and_validate_once(mock_db_session):
     assert data["verification"]["status"] == "not_eligible"
 
 
-def test_unusable_verifier_output_keeps_invalid_values_and_blocks_once(mock_db_session):
+def test_unusable_verifier_output_keeps_invalid_values_and_blocks_once(
+    mock_db_session, passthrough_identifier_protection
+):
     profile = _CountingCommercialAutoProfile()
     payload = _payload()
     payload["policy"]["policy_number"] = "POL-1"
@@ -420,7 +426,7 @@ def test_unusable_verifier_output_keeps_invalid_values_and_blocks_once(mock_db_s
 
 
 def test_initial_and_verifier_usage_totals_and_verifier_telemetry_persisted(
-    mock_db_session,
+    mock_db_session, passthrough_identifier_protection
 ):
     from core.application.usage_service import UsageService
     from core.database import ExtractionRun
@@ -497,7 +503,7 @@ def test_initial_and_verifier_usage_totals_and_verifier_telemetry_persisted(
 
 
 def test_full_cache_hit_skips_provider_and_resets_current_verifier_usage(
-    mock_db_session,
+    mock_db_session, passthrough_identifier_protection
 ):
     from core.database import ExtractionRun
     from modules.extraction.pipeline import ExtractionPipeline

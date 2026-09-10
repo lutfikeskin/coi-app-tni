@@ -83,7 +83,9 @@ def _common_patches(
     ]
 
 
-def test_fresh_commercial_auto_run_attaches_validation_and_safe_run_summary(mock_db_session):
+def test_fresh_commercial_auto_run_attaches_validation_and_safe_run_summary(
+    mock_db_session, passthrough_identifier_protection
+):
     cache = MagicMock()
     cache.get.return_value = None
     cache.is_marked_non_cacheable.return_value = False
@@ -119,7 +121,7 @@ def test_fresh_commercial_auto_run_attaches_validation_and_safe_run_summary(mock
 
 
 def test_fresh_result_uses_routed_commercial_auto_validator_when_result_classifies_personal_auto(
-    mock_db_session,
+    mock_db_session, passthrough_identifier_protection
 ):
     cache = MagicMock()
     cache.get.return_value = None
@@ -154,7 +156,7 @@ def test_fresh_result_uses_routed_commercial_auto_validator_when_result_classifi
 
 
 def test_cached_user_selection_keeps_commercial_auto_effective_and_records_model_disagreement(
-    mock_db_session,
+    mock_db_session, passthrough_identifier_protection
 ):
     cached = {
         "classification": {
@@ -202,7 +204,7 @@ def test_cached_user_selection_keeps_commercial_auto_effective_and_records_model
 
 
 def test_cached_commercial_auto_run_revalidates_without_provider_and_persists_summary(
-    mock_db_session,
+    mock_db_session, passthrough_identifier_protection
 ):
     cached = {
         "classification": {

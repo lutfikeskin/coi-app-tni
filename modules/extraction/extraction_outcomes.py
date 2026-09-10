@@ -127,6 +127,49 @@ def non_extractable_outcome(
     )
 
 
+def protection_blocked_outcome(
+    session,
+    ctx: ExtractionContext,
+    started_at: float,
+    protection_summary: dict,
+) -> PipelineReturn:
+    """Document withheld from the provider because identifiers could not be protected."""
+    message = " ".join(protection_summary.get("notes") or []) or (
+        "The document could not be protected before AI processing and was not sent."
+    )
+    ctx.classification = {
+        "document_type": "unknown",
+        "policy_type": "unknown",
+        "confidence": "unknown",
+        "signals": ["identifier_protection_blocked"],
+    }
+    duration_ms = record_duration(ctx, started_at)
+    result = {
+        "document_type": "unknown",
+        "extractable": False,
+        "message": message,
+        "classification": ctx.classification,
+        "variant_status": ctx.variant_status,
+        "identifier_protection": protection_summary,
+    }
+    persist_event(
+        session,
+        "extraction_completed",
+        category="extraction",
+        correlation_id=ctx.correlation_id,
+        status="protection_blocked",
+        duration_ms=duration_ms,
+        metadata={
+            "file_hash": short_hash(ctx.file_hash, length=12),
+            "reason_code": protection_summary.get("reason_code"),
+            "page_count": protection_summary.get("page_count"),
+            "pages_withheld": len(protection_summary.get("pages_withheld") or []),
+            **strategy_event_metadata(ctx.usage_metadata),
+        },
+    )
+    return PipelineReturn(data=result, usage=ctx.usage_metadata, error=None)
+
+
 def parse_error_outcome(
     session, ctx: ExtractionContext, started_at: float
 ) -> PipelineReturn:

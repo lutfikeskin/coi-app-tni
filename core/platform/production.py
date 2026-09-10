@@ -72,6 +72,9 @@ def validate_production_environment(
             raise ValueError("WEB_S3_ENDPOINT_URL must be an HTTPS endpoint without credentials or query parameters.") from None
     if configured_role == "web" and not (source.get("WEB_FORWARDED_ALLOW_IPS") or "").strip():
         raise ValueError("WEB_FORWARDED_ALLOW_IPS must explicitly identify trusted proxies in production.")
+    protection = (source.get("IDENTIFIER_PROTECTION") or "enforce").strip().lower()
+    if protection != "enforce":
+        raise ValueError("IDENTIFIER_PROTECTION must be 'enforce' in production; documents may not reach the AI provider unprotected.")
 
 
 def main() -> int:
