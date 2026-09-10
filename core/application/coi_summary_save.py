@@ -6,6 +6,7 @@ from typing import Any
 import copy
 
 from core.application.errors import ApplicationValidationError, FieldError
+from core.application.policy_normalization import is_unset_policy_type
 
 from core.application.policy_service_support import clean_limit_text, clean_text, merge_coi_policy_rows
 from core.policy_limits import COI_ROW_FLAT_LIMIT_KEYS, has_general_liability_from_flat
@@ -55,13 +56,15 @@ def build_coi_summary_extraction_payload(
     limits = merged_row.get("limits") if isinstance(merged_row.get("limits"), dict) else {}
     flat_limits = {key: clean_limit_text(limits.get(key)) for key in COI_ROW_FLAT_LIMIT_KEYS}
     insured_summary = summary.get("insured") if isinstance(summary.get("insured"), dict) else {}
+    policy_type = (extraction_result.get("classification") or {}).get("policy_type")
+    if is_unset_policy_type(policy_type):
+        policy_type = merged_row.get("policy_type") or "unknown"
 
     policy_payload = {
         **copy.deepcopy(extraction_result),
         "classification": {
             **(extraction_result.get("classification") or {}),
-            "policy_type": (extraction_result.get("classification") or {}).get("policy_type")
-            or merged_row.get("policy_type") or "unknown",
+            "policy_type": policy_type,
         },
         "policy": {
             "carrier_name": merged_row.get("carrier_name"),
