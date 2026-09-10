@@ -33,3 +33,8 @@ output/playwright/
 test-results/
 playwright-report/
 blob-report/
+
+# Evaluation documents stay outside the repository
+/tests/data/**/*.pdf
+/tests/data/**/*.json
+!/tests/data/generic/ontology_golden.json
