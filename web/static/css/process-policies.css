@@ -114,7 +114,7 @@
 .process-stepper li small { font-size: .7rem; font-weight: 500; color: var(--ink-muted); }
 .process-workspace {
   display: grid;
-  grid-template-columns: 1.05fr .95fr;
+  grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr);
   gap: 20px;
   align-items: start;
 }
@@ -381,12 +381,9 @@
 .process-queue-table-wrap { margin-top: 4px; }
 .process-queue-table td { vertical-align: middle; }
 .process-queue-table .inline-error { margin: 0; color: var(--signal-dark); font-size: inherit; }
-/* Beat .policy-table tr { display: block } in the ≤720px card layout. */
-.process-queue-table tbody tr.process-queue-overflow { display: none; }
-.process-queue-expand-toggle:checked ~ .process-queue-table-wrap .process-queue-table tbody tr.process-queue-overflow {
-  display: table-row;
-}
-.process-queue-expand-toggle:checked ~ .process-queue-more { display: none; }
+.process-job-document { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.process-job-document .status-badge { flex-shrink: 0; }
+.process-job-row progress { width: 100%; height: 6px; accent-color: var(--brand); }
 .process-queue-row-actions {
   display: flex;
   flex-wrap: wrap;
@@ -409,17 +406,6 @@
 }
 .process-queue-row-actions .row-action:hover,
 .process-queue-row-actions button.row-action:hover { color: var(--brand); }
-.process-queue-more {
-  display: inline-flex;
-  align-items: center;
-  min-height: 34px;
-  margin-top: 12px;
-  color: var(--brand-dark);
-  font: 700 .82rem var(--font-display);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
-}
 .process-queue-empty {
   display: grid;
   gap: 2px;
@@ -783,9 +769,12 @@
 }
 .review-diff-side {
   display: grid;
+  align-content: start;
   gap: 4px;
   min-width: 0;
 }
+.review-diff-item > summary { cursor: pointer; font-weight: 650; padding: 8px 0; }
+.review-diff-item > .review-diff-item { margin-top: 10px; }
 .review-diff-kicker {
   color: var(--ink-muted);
   font: 650 .64rem var(--font-body);
@@ -827,36 +816,36 @@
 .review-action-buttons { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .collection-add-button { margin-top: 10px; }
 
-.review-workspace .vehicle-editor-rows,
-.review-workspace .driver-editor-rows,
-.review-workspace .interest-editor-rows,
-.review-workspace .coverage-editor-rows {
+:is(.review-workspace, .policy-workspace) .vehicle-editor-rows,
+:is(.review-workspace, .policy-workspace) .driver-editor-rows,
+:is(.review-workspace, .policy-workspace) .interest-editor-rows,
+:is(.review-workspace, .policy-workspace) .coverage-editor-rows {
   display: grid;
   gap: 18px;
 }
-.review-workspace .review-collection-row-head {
+:is(.review-workspace, .policy-workspace) .review-collection-row-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 8px;
 }
-.review-workspace .review-collection-row-title {
+:is(.review-workspace, .policy-workspace) .review-collection-row-title {
   margin: 0;
   color: var(--ink-muted);
   font: 650 .64rem var(--font-body);
   letter-spacing: .04em;
   text-transform: uppercase;
 }
-.review-workspace .review-collection-row.has-error {
+:is(.review-workspace, .policy-workspace) .review-collection-row.has-error {
   padding: 8px;
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--signal) 6%, transparent);
 }
-.review-workspace .review-collection-row .remove-vehicle,
-.review-workspace .review-collection-row .remove-driver,
-.review-workspace .review-collection-row .remove-interest,
-.review-workspace .review-collection-row .remove-coverage {
+:is(.review-workspace, .policy-workspace) .review-collection-row .remove-vehicle,
+:is(.review-workspace, .policy-workspace) .review-collection-row .remove-driver,
+:is(.review-workspace, .policy-workspace) .review-collection-row .remove-interest,
+:is(.review-workspace, .policy-workspace) .review-collection-row .remove-coverage {
   position: static;
   min-height: 0;
   padding: 0;
@@ -909,7 +898,7 @@
   justify-content: flex-end;
   gap: 4px;
 }
-.review-workspace .review-field-input {
+:is(.review-workspace, .policy-workspace) .review-field-input {
   width: 100%;
   min-height: 24px;
   margin: 0;
@@ -922,7 +911,7 @@
   box-shadow: none;
   cursor: text;
 }
-.review-workspace select.review-field-input {
+:is(.review-workspace, .policy-workspace) select.review-field-input {
   appearance: none;
   cursor: pointer;
   padding-right: 14px;
@@ -953,7 +942,7 @@
   letter-spacing: 0;
   font-size: .82rem;
 }
-.review-workspace .review-field-input::placeholder {
+:is(.review-workspace, .policy-workspace) .review-field-input::placeholder {
   color: var(--ink-muted);
   font-weight: 500;
   font-style: italic;
@@ -962,20 +951,17 @@
 .review-field:hover .review-field-input {
   box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--brand) 28%, transparent);
 }
-.review-workspace .review-field:focus-within .review-field-input,
-.review-workspace .review-field.is-editing .review-field-input {
-  min-height: 34px;
-  padding: 6px 8px;
-  border: 1px solid var(--brand);
+:is(.review-workspace, .policy-workspace) .review-field:focus-within .review-field-input,
+:is(.review-workspace, .policy-workspace) .review-field.is-editing .review-field-input {
+  outline: 1px solid var(--brand);
   border-radius: var(--radius-sm);
   background: #fff;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 16%, transparent);
 }
-.review-workspace .review-field.has-error .review-field-input,
-.review-workspace .review-field.has-error:focus-within .review-field-input {
-  border: 1px solid var(--signal);
+:is(.review-workspace, .policy-workspace) .review-field.has-error .review-field-input,
+:is(.review-workspace, .policy-workspace) .review-field.has-error:focus-within .review-field-input {
+  outline: 1px solid var(--signal);
   border-radius: var(--radius-sm);
-  padding: 6px 8px;
   background: #fff;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--signal) 18%, transparent);
 }
@@ -1066,13 +1052,6 @@
   animation: upload-shimmer 1.2s linear infinite;
   transition: width .18s linear;
 }
-.upload-progress[data-phase="process"] .upload-progress-bar span {
-  animation-duration: .9s;
-}
-.upload-progress[data-phase="done"] .upload-progress-bar span {
-  animation: none;
-  background: var(--brand);
-}
 @keyframes upload-shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
 .upload-progress-pct {
   flex: 0 0 auto;
@@ -1089,6 +1068,7 @@
 }
 .upload-progress-sub {
   margin: 0;
+  overflow-wrap: anywhere;
   color: var(--ink-muted);
   font-size: .74rem;
   line-height: 1.35;
@@ -1136,29 +1116,7 @@
   background: var(--surface-sunken);
 }
 
-.process-queue-table td[data-label="Details"] {
-  min-width: 220px;
-}
-
-.process-row-progress {
-  display: grid;
-  gap: 5px;
-  min-width: 180px;
-}
-
-.process-row-progress progress {
-  display: block;
-  width: 100%;
-  height: 8px;
-  accent-color: var(--brand);
-}
-
-.process-row-progress small {
-  color: var(--ink-secondary);
-  font-size: .72rem;
-  white-space: nowrap;
-}
-.process-queue-decisions { margin-top: 2px; }
+.process-queue-decisions { margin-top: 18px; }
 .process-decisions { display: grid; gap: 10px; }
 .process-decisions-label {
   display: flex;
@@ -1282,10 +1240,6 @@
   .completion-heading, .review-status-row { align-items: flex-start; flex-direction: column; }
   .review-save-options { grid-template-columns: 1fr; }
   .process-queue-row-actions { justify-content: flex-start; }
-  .process-queue-table tbody tr.process-queue-overflow { display: none; }
-  .process-queue-expand-toggle:checked ~ .process-queue-table-wrap .process-queue-table tbody tr.process-queue-overflow {
-    display: block;
-  }
   .completion-actions, .review-action-buttons, .process-job-status-actions { align-items: stretch; flex-direction: column; }
   .completion-actions > *, .completion-actions button, .review-action-buttons > *, .process-job-status-actions > *, .process-job-status-actions form, .process-job-status-actions .primary-button, .process-job-status-actions .secondary-button { width: 100%; }
   .completion-differences summary { align-items: flex-start; flex-direction: column; }

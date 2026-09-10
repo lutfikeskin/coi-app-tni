@@ -208,7 +208,7 @@ def test_policy_review_owns_one_central_commit(mock_db_session, monkeypatch):
     commit_calls = []
     rollback_calls = []
 
-    def persist(_payload, *, commit, review_identity):
+    def persist(_payload, *, commit, review_identity, prepared_preview):
         persistence_calls.append((commit, review_identity.has_decision))
         return True, "Saved successfully"
 
@@ -222,6 +222,58 @@ def test_policy_review_owns_one_central_commit(mock_db_session, monkeypatch):
     assert persistence_calls == [(False, False)]
     assert commit_calls == [True]
     assert rollback_calls == []
+
+
+def test_final_dates_zero_deductible_and_extras_survive_save(mock_db_session):
+    import copy
+    import json
+    from core.application.errors import ApplicationValidationError
+    from modules.extraction.extraction_response import clean_coverage_zeros
+
+    review = PolicyReviewService(mock_db_session)
+    payload = {
+        "classification": {"policy_type": "commercial_auto", "document_type": "declarations_page"},
+        "policy": {"policy_number": "FINAL-1", "insured_name": "Test Fleet",
+                   "effective_date": "03/04/2026", "expiration_date": "03/04/2027",
+                   "um_stacked_effective_limit": 1000000},
+        "coverages": [{"coverage_code": "COMP", "deductible": 0}],
+        "compliance": {"additional_insured": True},
+        "extraction_audit": {"ontology_notes": ["reviewed"]},
+        "product_extensions": {"commercial_auto.test_marker": "retained"},
+    }
+    clean_coverage_zeros(payload["coverages"])
+    assert payload["coverages"][0]["deductible"] == 0
+    invalid = copy.deepcopy(payload)
+    invalid["policy"]["expiration_date"] = "03/04/2025"
+    with pytest.raises(ApplicationValidationError):
+        review.save_reviewed(invalid)
+    assert mock_db_session.query(Policy).count() == 0
+
+    assert review.save_reviewed(payload).success
+    mock_db_session.expire_all()
+    policy = mock_db_session.query(Policy).one()
+    assert policy.effective_date.isoformat() == "2026-03-04"
+    assert policy.coverages[0].deductible == 0
+    extras = json.loads(policy.extraction_extras)
+    assert extras["compliance"] == payload["compliance"]
+    assert extras["policy_ontology"]["um_stacked_effective_limit"] == 1000000
+    assert extras["product_extensions"] == payload["product_extensions"]
+    extras["other_module"] = {"keep": True}
+    extras["coverages_ontology"][0]["vehicle_vin"] = float("nan")
+    policy.extraction_extras = json.dumps(extras)
+    mock_db_session.commit()
+    payload["policy"]["insured_name"] = "Corrected Fleet"
+    payload["compliance"] = {"additional_insured": False}
+    assert review.save_reviewed(payload).success
+    mock_db_session.expire_all()
+    extras = json.loads(mock_db_session.query(Policy).one().extraction_extras)
+    assert extras["compliance"] == payload["compliance"]
+    assert extras["other_module"] == {"keep": True}
+    assert extras["coverages_ontology"][0]["vehicle_vin"] is None
+    assert extras["product_extensions"] == payload["product_extensions"]
+    preview = review.preview(payload)
+    assert not preview.diff_preview["is_changed"]
+    assert review.save_reviewed(payload).no_change
 
 
 def test_policy_review_does_not_implement_projection_persistence():
@@ -245,7 +297,7 @@ def test_policy_review_commit_false_propagates_failure_without_rollback(
     monkeypatch.setattr(
         review.persistence,
         "save_policy_from_extraction",
-        lambda _payload, *, commit, review_identity: (False, "projection rejected"),
+        lambda _payload, *, commit, review_identity, prepared_preview: (False, "projection rejected"),
     )
     monkeypatch.setattr(mock_db_session, "rollback", lambda: rollback_calls.append(True))
 

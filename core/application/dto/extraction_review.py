@@ -145,6 +145,7 @@ class ExtractionReviewRead:
     diff_rows: tuple[ExtractionReviewDiffRow, ...] = ()
     related_policies: tuple[ExtractionReviewRelatedPolicy, ...] = ()
     selected_duplicate_action: str = ""
+    legacy_limit_edits: dict[str, str] = field(default_factory=dict)
     # System review authority is separate from the terminal operator action
     # above.  These values are deterministic and safe for queue presentation.
     system_review_disposition: str = "REVIEW"

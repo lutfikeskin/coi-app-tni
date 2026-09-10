@@ -30,9 +30,8 @@ from core.application.canonical_policy_writer import (
     UnsuccessfulProjectionError,
 )
 from core.application.coi_summary_save import (
-    build_coi_summary_extraction_payload,
+    prepare_single_policy_extraction,
     flatten_reviewed_coi_summary,
-    group_coi_summary_policies,
 )
 from core.application.policy_collection_sync import sync_policy_collections_from_dict
 from core.application.policy_drafts import (
@@ -42,10 +41,12 @@ from core.application.policy_drafts import (
     write_savepoint,
 )
 from core.application.policy_factory import (
+    prepare_extraction_candidate,
     create_policy_from_dict,
     normalize_policy_data,
 )
 from core.application.policy_query import PolicyQueryService
+from core.application.policy_normalization import validate_extraction_candidate
 from core.application.policy_service_support import (
     CRITICAL_CONFIDENCE_FIELDS,
     RECOMMENDED_FOR_COI,
@@ -422,6 +423,7 @@ class PolicyPersistenceService:
         self,
         extraction_result,
         review_identity: ReviewIdentityDecision | None = None,
+        prepared_preview: dict | None = None,
     ) -> tuple[bool, str]:
         duplicate_result = self._queries.detect_duplicate_for_extraction(
             extraction_result, include_policy=True
@@ -453,19 +455,16 @@ class PolicyPersistenceService:
                 raise ConflictError(
                     "latest policy revision is required before updating the projection"
                 )
-            canonical_payload = normalize_policy_data(extraction_result, skip_nhtsa=True)
-            canonical_payload["additional_interests"] = [
-                {
-                    "name": interest.name,
-                    "address": interest.address,
-                    "interest_type": interest.interest_type,
-                }
-                for interest in existing.additional_interests
-            ]
-            canonical_payload["product_extensions"] = copy.deepcopy(
-                extraction_result.get("product_extensions") or {}
-            )
-            normalize_policy_naic_fields(canonical_payload.setdefault("policy", {}), existing)
+
+        if (prepared_preview is not None
+            and prepared_preview.get("prepared_policy_id") == (existing.id if existing else None)
+            and (existing is None or prepared_preview.get("prepared_policy_version") == existing.version)):
+            canonical_payload = prepared_preview["prepared_candidate"]
+        else:
+            canonical_payload = prepare_extraction_candidate(extraction_result, existing)
+        validate_extraction_candidate(canonical_payload)
+
+        if existing:
             result = self._apply_canonical_write(
                 canonical_payload,
                 extraction_result,
@@ -484,11 +483,6 @@ class PolicyPersistenceService:
                 return True, "Updated customer assignment without policy changes."
             return self._result_tuple_from_canonical(result, updated=True)
 
-        canonical_payload = normalize_policy_data(extraction_result, skip_nhtsa=True)
-        canonical_payload["product_extensions"] = copy.deepcopy(
-            extraction_result.get("product_extensions") or {}
-        )
-        normalize_policy_naic_fields(canonical_payload.setdefault("policy", {}), None)
         new_policy = create_policy_from_dict(
             self._flatten_payload_to_policy_dict(canonical_payload),
             canonical=True,
@@ -511,6 +505,7 @@ class PolicyPersistenceService:
         *,
         commit: bool = True,
         review_identity: ReviewIdentityDecision | None = None,
+        prepared_preview: dict | None = None,
     ):
         """Save extraction data; direct callers commit, UoW callers own transaction."""
         try:
@@ -520,6 +515,7 @@ class PolicyPersistenceService:
                 result = self._save_policy_from_extraction_impl(
                     extraction_result,
                     review_identity=review_identity,
+                    prepared_preview=prepared_preview,
                 )
             if commit:
                 self.session.commit()
@@ -541,6 +537,7 @@ class PolicyPersistenceService:
         self,
         extraction_result,
         review_identity: ReviewIdentityDecision | None = None,
+        prepared_preview: dict | None = None,
     ):
         self._enforce_application_active_status(extraction_result)
         if extraction_result.get("policy_data_source") == "endorsement_summary":
@@ -549,16 +546,13 @@ class PolicyPersistenceService:
         # policy block instead of replaying raw COI-summary rows.
         if extraction_result.get("_duplicate_action"):
             extraction_result = flatten_reviewed_coi_summary(extraction_result)
+        else:
+            extraction_result = prepare_single_policy_extraction(extraction_result)
         extraction_result["_related_policy_candidates"] = self._queries.find_related_policies(extraction_result)
-        if (
-            extraction_result.get("policy_data_source") == "coi_summary"
-            and extraction_result.get("coi_summary", {}).get("policies")
-            and not extraction_result.get("_duplicate_action")
-        ):
-            return self._save_policies_from_coi_summary(extraction_result)
         return self._save_single_extraction_payload(
             extraction_result,
             review_identity=review_identity,
+            prepared_preview=prepared_preview,
         )
 
     def save_endorsement_from_extraction(self, extraction_result, *, commit: bool = True):
@@ -603,47 +597,6 @@ class PolicyPersistenceService:
         if parent:
             return True, f"Saved endorsement linked to {parent.policy_number}."
         return True, "Saved endorsement without parent match (manual reconciliation needed)."
-
-    def _save_policies_from_coi_summary(self, extraction_result):
-        summary = extraction_result.get("coi_summary") or {}
-        group_result = group_coi_summary_policies(summary)
-        saved_count = 0
-        updated_count = 0
-        skipped_count = group_result.skipped_count
-        skip_reasons: list[str] = []
-
-        for policy_number, rows in group_result.grouped.items():
-            policy_payload = build_coi_summary_extraction_payload(
-                policy_number,
-                rows,
-                summary,
-                extraction_result,
-            )
-            success, msg = self._save_single_extraction_payload(policy_payload)
-            if success and msg.startswith("Updated"):
-                updated_count += 1
-            elif success:
-                saved_count += 1
-            else:
-                skipped_count += 1
-                skip_reasons.append(msg or "Unknown skip reason.")
-
-        self._record_policy_event(
-            "policy_coi_summary_saved",
-            commit=False,
-            metadata={
-                "saved_count": saved_count,
-                "updated_count": updated_count,
-                "skipped_count": skipped_count,
-            },
-            count_value=saved_count + updated_count,
-        )
-        if saved_count == 0 and updated_count == 0:
-            detail = skip_reasons[0] if skip_reasons else "No savable policy rows."
-            return False, f"COI summary save skipped. {skipped_count} entries skipped. {detail}"
-        return True, (
-            f"COI summary processed: {saved_count} new, {updated_count} updated, {skipped_count} skipped."
-        )
 
     def save_manual_policy_from_payload(
         self, policy_payload: dict, *, commit: bool = True
@@ -940,6 +893,8 @@ class PolicyPersistenceService:
 
         policy_block = final_payload.setdefault("policy", {})
         normalize_policy_naic_fields(policy_block, policy)
+        if "premium" in policy_block:
+            policy_block["premium_amount"], policy_block["premium_currency"] = parse_premium_parts(policy_block["premium"])
 
         term = self.session.get(PolicyTerm, policy.policy_term_id)
         if term is None:
@@ -1132,10 +1087,14 @@ class PolicyPersistenceService:
             source_system=source_system,
             correlation_id=correlation_id,
         )
+        normalized_sidecar = dict(sidecar)
+        normalized_sidecar["policy"] = {**(sidecar.get("policy") or {}), **(canonical_payload.get("policy") or {})}
         sidecar = self._operational_sidecar(
-            sidecar,
+            normalized_sidecar,
             allow_assignments=source_system != "extraction",
         )
+        if source_system == "extraction":
+            sidecar["extraction_extras"] = canonical_payload.get("extraction_extras")
         projection_callback = self._canonical_projection_callback(
             sidecar=sidecar,
             policy_term=policy_term,
@@ -1327,6 +1286,8 @@ class PolicyPersistenceService:
         for key in self._OPERATIONAL_TOP_KEYS:
             if key in sidecar:
                 payload[key] = copy.deepcopy(sidecar[key])
+        if "extraction_extras" in sidecar:
+            payload["extraction_extras"] = sidecar["extraction_extras"]
         for key in self._CANONICAL_COLLECTION_KEYS:
             payload[key] = list(canonical_projection.get(key, []))
         payload["product_extensions"] = dict(canonical_projection.get("product_extensions", {}))
@@ -1455,9 +1416,6 @@ class PolicyPersistenceService:
             and policy.premium
         ):
             policy.premium_source = PREMIUM_SOURCE_MANUAL
-            amount, currency = parse_premium_parts(policy.premium)
-            policy.premium_amount = amount or None
-            policy.premium_currency = currency or None
         if source == "bitrix_premium_import" and "premium" in policy_block:
             if "premium_source" not in policy_block:
                 policy.premium_source = PREMIUM_SOURCE_BITRIX
@@ -1476,13 +1434,20 @@ class PolicyPersistenceService:
             collection_changes,
             normalize_vehicles=False,
         )
+        if source == "extraction" and "extraction_extras" in payload:
+            previous = json.loads(policy.extraction_extras or "{}")
+            incoming = json.loads(payload.get("extraction_extras") or "{}")
+            for namespace in ("policy_data_source", "compliance", "audits", "extraction_audit",
+                              "policy_ontology", "vehicles_ontology", "coverages_ontology"):
+                previous.pop(namespace, None)
+            incoming.pop("product_extensions", None)  # Only the canonical payload owns this namespace.
+            previous.update(incoming)
+            policy.extraction_extras = json.dumps(previous, sort_keys=True)
         if "product_extensions" in payload:
             self._store_product_extensions(policy, payload.get("product_extensions"))
 
-        # Customer linking is only appropriate for extraction-sourced updates;
-        # manual edits, imports, and sidecar operational writes must not
-        # re-resolve the customer relationship.
-        if source == "extraction":
+        # Re-extraction preserves identity unless the operator explicitly changes it.
+        if source == "extraction" and review_identity is not None and review_identity.has_decision:
             resolver = CustomerResolver(self.session)
             ok, error_message = self._link_customer_from_extraction(
                 policy,
@@ -1493,7 +1458,8 @@ class PolicyPersistenceService:
             if not ok:
                 return CanonicalProjectionResult(success=False, message=error_message or "")
 
-        self._sync_identity_bridge(policy, dict(payload))
+        if source != "extraction" or (review_identity is not None and review_identity.has_decision):
+            self._sync_identity_bridge(policy, dict(payload))
         self._sync_policy_lifecycle(policy)
         self.session.flush()
         document = self._sync_document_provenance(
@@ -1532,6 +1498,8 @@ class PolicyPersistenceService:
             flat["policy_data_source"] = payload["policy_data_source"]
         elif "policy_data_source" not in flat:
             flat["policy_data_source"] = None
+        if "extraction_extras" in payload:
+            flat["extraction_extras"] = payload["extraction_extras"]
         return flat
 
     def _build_full_canonical_payload_from_policy(

@@ -31,6 +31,7 @@ class PolicyReviewPreview:
     diff_preview: dict[str, Any] | None
     has_existing_policy: bool
     duplicate_action: str
+    prepared_candidate: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -142,9 +143,13 @@ class PolicyReviewService:
             )
         if command.extraction_result is None:
             raise ValueError("Review save requires a job or an extraction payload.")
+        from core.application.coi_summary_save import prepare_single_policy_extraction
+        from core.application.extraction_review import resolve_review_edits
+        source = prepare_single_policy_extraction(command.extraction_result)
+        resolved = resolve_review_edits(source, command.policy_overrides, command.collections)
         return self.save_reviewed(
-            command.extraction_result,
-            original_extraction_result=command.original_extraction_result,
+            resolved,
+            original_extraction_result=command.original_extraction_result or source,
             has_existing_policy=command.has_existing_policy,
             duplicate_action=command.duplicate_action,
             commit=command.commit,
@@ -161,6 +166,7 @@ class PolicyReviewService:
         return self._jobs().discard_review_draft(job_uuid)
 
     def preview(self, extraction_result: dict[str, Any]) -> PolicyReviewPreview:
+        from core.application.policy_factory import prepare_extraction_candidate
         duplicate_info = self.queries.detect_duplicate_for_extraction(extraction_result)
         diff_preview = None
         existing_id = duplicate_info.get("existing_policy_id")
@@ -179,6 +185,8 @@ class PolicyReviewService:
             diff_preview=diff_preview,
             has_existing_policy=has_existing_policy,
             duplicate_action="update_existing" if has_existing_policy else "create_new",
+            prepared_candidate=(diff_preview["prepared_candidate"] if diff_preview else
+                                prepare_extraction_candidate(extraction_result)),
         )
 
     def save_reviewed(
@@ -193,9 +201,10 @@ class PolicyReviewService:
         confirm_customer_id: int | None = None,
         deny_customer_match: bool = False,
         create_customer_name: str = "",
+        prepared_preview: PolicyReviewPreview | None = None,
     ) -> PolicyReviewSaveResult:
         extraction_result = flatten_reviewed_coi_summary(extraction_result)
-        preview = self.preview(extraction_result)
+        preview = prepared_preview or self.preview(extraction_result)
         if has_existing_policy is None:
             has_existing_policy = preview.has_existing_policy
         action = (duplicate_action or "").strip() or (
@@ -203,7 +212,7 @@ class PolicyReviewService:
         )
         if action not in {"update_existing", "create_new"}:
             action = "update_existing" if has_existing_policy else "create_new"
-        payload = flatten_reviewed_coi_summary(copy.deepcopy(extraction_result))
+        payload = copy.deepcopy(extraction_result)
         if original_extraction_result is not None:
             payload["_original_extraction_result"] = copy.deepcopy(original_extraction_result)
         payload["_duplicate_action"] = action
@@ -227,6 +236,7 @@ class PolicyReviewService:
                 payload,
                 commit=False,
                 review_identity=decision,
+                prepared_preview=preview.diff_preview or {"prepared_candidate": preview.prepared_candidate},
             )
             no_change = False
             if not success and (message or "") == "No changes detected.":

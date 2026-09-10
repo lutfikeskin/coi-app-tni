@@ -15,7 +15,16 @@ def norm_vin(vin: str | None) -> str | None:
 
 def coverage_to_dict(coverage: Any) -> dict:
     if isinstance(coverage, dict):
-        return coverage
+        return {
+            **coverage,
+            "limits": {
+                **(coverage.get("limits") or {}),
+                **{key: coverage[key] for key in (
+                    "per_person", "per_accident", "per_occurrence",
+                    "combined_single_limit", "aggregate",
+                ) if coverage.get(key) is not None},
+            },
+        }
     limits = {
         "per_person": getattr(coverage, "per_person", None),
         "per_accident": getattr(coverage, "per_accident", None),

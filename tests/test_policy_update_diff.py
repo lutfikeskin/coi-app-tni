@@ -364,8 +364,8 @@ def test_reextract_nullish_coverage_values_do_not_create_a_false_diff(mock_db_se
                     "coverage_code": "AUTO_LIAB_CSL",
                     "family": "auto_liability",
                     "vehicle_vin": float("nan"),
-                    "deductible": "<NA>",
-                    "limits": {"combined_single_limit": 1_000_000, "aggregate": "nan"},
+                    "deductible": None,
+                    "limits": {"combined_single_limit": 1_000_000, "aggregate": None},
                 }
             ],
             "additional_interests": [],

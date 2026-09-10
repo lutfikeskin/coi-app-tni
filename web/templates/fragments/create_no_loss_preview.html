@@ -27,12 +27,12 @@
   {% if preview.has_last_good %}
   <p class="coi-preview-filename">{{ preview.filename }}</p>
   <div class="pdf-preview-frame">
-    <iframe src="{{ preview.preview_href }}" title="Statement of No Loss preview" width="100%" height="520"></iframe>
+    <iframe src="{{ preview.preview_href }}#navpanes=0" title="Statement of No Loss preview" width="100%" height="520"></iframe>
   </div>
   <div class="coi-generate-actions">
     <a class="primary-button" href="{{ preview.download_href }}" download>Download PDF</a>
   </div>
-  <p class="section-empty">Use the browser PDF controls above, or <a href="{{ preview.preview_href }}" target="_blank"
+  <p class="section-empty">Use the browser PDF controls above, or <a href="{{ preview.preview_href }}#navpanes=0" target="_blank"
       rel="noopener">open the preview in a new tab</a>.</p>
   {% elif not preview.errors %}
   <p class="coi-preview-awaiting" role="status">Select a policy and complete the form to view the Statement of No Loss

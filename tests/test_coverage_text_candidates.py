@@ -1,3 +1,5 @@
+import pytest
+
 from modules.extraction.coverage_text_candidates import (
     apply_coverage_text_candidates,
     extract_coverage_text_candidates,
@@ -120,6 +122,13 @@ def test_multiple_vehicle_physical_damage_candidates_are_suggestions():
     assert comp["action"] == "suggest_only"
 
 
+def test_trailer_premium_does_not_become_a_vehicle_deductible():
+    processor = StubPdfProcessor([
+        'Comprehensive\nCollision\n$2,152.50\n"Included"\n$2,152.50\n$75,000.00'
+    ])
+    assert extract_coverage_text_candidates(processor, "commercial_auto", VALID_VEHICLE) == []
+
+
 def test_apply_candidates_adds_missing_and_replaces_rental_limit():
     final = {
         "coverages": [
@@ -207,22 +216,18 @@ def test_apply_candidates_deduplicates_physical_damage_by_semantic_identity():
     rows = {(row["coverage_code"], row.get("vehicle_vin")): row for row in final["coverages"]}
     assert rows[("COMP", "W1Y40BHY3NT108525")]["deductible"] == 1000
     assert rows[("COLL", "W1Y40BHY3NT108525")]["deductible"] == 1000
-    duplicate_audits = [
-        row
-        for row in final["extraction_audit"]["coverage_text_candidates"]
-        if row.get("reason") == "duplicate_candidate"
-    ]
-    assert len(duplicate_audits) == 2
+    assert len(candidates) == 2  # Premium rows are no longer repair candidates.
 
 
-def test_rental_conflict_is_suggestion_only():
+@pytest.mark.parametrize("current_amount", [500, "invalid"])
+def test_rental_conflict_is_suggestion_only(current_amount):
     final = {
         "coverages": [
             {
                 "coverage_code": "RENTAL",
                 "family": "physical_damage",
                 "limit_structure": "per_occurrence",
-                "limits": {"per_occurrence": 500},
+                "limits": {"per_occurrence": current_amount},
             }
         ],
         "extraction_audit": {},
@@ -242,20 +247,21 @@ def test_rental_conflict_is_suggestion_only():
 
     apply_coverage_text_candidates(final, [candidate], "commercial_auto")
 
-    assert final["coverages"][0]["limits"] == {"per_occurrence": 500}
+    assert final["coverages"][0]["limits"] == {"per_occurrence": current_amount}
     audit = final["extraction_audit"]["coverage_text_candidates"][0]
     assert audit["status"] == "suggested"
     assert audit["reason"] == "rental_limit_conflict"
 
 
-def test_rental_replacement_matches_vehicle_scoped_row_without_duplicate():
+@pytest.mark.parametrize("current_amount", [None, 40, 1200])
+def test_rental_replacement_matches_vehicle_scoped_row_without_duplicate(current_amount):
     final = {
         "coverages": [
             {
                 "coverage_code": "RENTAL",
                 "family": "physical_damage",
                 "limit_structure": "per_occurrence",
-                "limits": {"per_occurrence": 1200},
+                "limits": {"per_occurrence": current_amount},
                 "vehicle_vin": "W1Y40BHY3NT108525",
             }
         ],
@@ -279,6 +285,7 @@ def test_rental_replacement_matches_vehicle_scoped_row_without_duplicate():
     assert len(final["coverages"]) == 1
     assert final["coverages"][0]["vehicle_vin"] == "W1Y40BHY3NT108525"
     assert final["coverages"][0]["limits"] == {"per_occurrence": 40}
+    assert final["coverages"][0]["limit_descriptor"] == "$40 per day; maximum $1,200"
     assert final["extraction_audit"]["coverage_text_candidates"][0]["reason"] == (
         "replaced_limit"
     )
@@ -326,3 +333,26 @@ def test_rental_replacement_skips_ambiguous_existing_rows():
     audit = final["extraction_audit"]["coverage_text_candidates"][0]
     assert audit["status"] == "suggested"
     assert audit["reason"] == "rental_ambiguous_existing"
+
+
+def test_rental_text_fills_descriptor_only_row_with_daily_and_cap():
+    processor = StubPdfProcessor(["Rental Limit $40 per day Max $1,200"])
+    candidates = extract_coverage_text_candidates(processor, "commercial_auto", VALID_VEHICLE)
+    rental = _candidate_by_code(candidates, "RENTAL")
+    final = {"coverages": [{"coverage_code": "RENTAL", "limits": {}, "limit_descriptor": "$40 per day"}]}
+
+    apply_coverage_text_candidates(final, [rental], "commercial_auto")
+
+    assert final["coverages"][0]["limits"] == {"per_occurrence": 40}
+    assert final["coverages"][0]["limit_descriptor"] == "$40 per day; maximum $1,200"
+
+
+@pytest.mark.parametrize("vehicles", [VALID_VEHICLE, VALID_VEHICLE + [{"vin": "1FTFW1E50LFA00001"}]])
+def test_rental_cap_is_not_taken_from_next_vehicle_schedule(vehicles):
+    processor = StubPdfProcessor(["Rental Limit $40 per day\nVIN: 1FTFW1E50LFA00001\nRental Max $3,000"])
+    candidates = extract_coverage_text_candidates(processor, "commercial_auto", vehicles)
+    rental = _candidate_by_code(candidates, "RENTAL")
+    assert rental["limits"] == {"per_occurrence": 40}
+    assert not rental.get("metadata", {}).get("max_amount")
+    if len(vehicles) > 1:
+        assert rental["action"] == "suggest_only"

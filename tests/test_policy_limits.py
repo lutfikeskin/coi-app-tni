@@ -42,6 +42,14 @@ def test_resolve_auto_liability_csl():
     assert formatted["has_auto_liability"] is True
 
 
+def test_ntl_summary_does_not_backfill_trucking_liability():
+    from modules.extraction.coverage_backfill import synthesize_missing_coverages
+    rows = [{"coverage_code": "NTL", "family": "auto_liability",
+             "limits": {"per_occurrence": 1000000, "aggregate": 1000000}}]
+    assert format_policy_limits(resolve_limits_from_coverages(rows))["liability_limit"] == "$1,000,000 Occ"
+    assert synthesize_missing_coverages(rows, {"liability_limit": "$1,000,000"}, "commercial_auto") == []
+
+
 def test_resolve_cargo_with_deductible():
     policy = SimpleNamespace(
         coverages=[

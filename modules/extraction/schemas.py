@@ -299,6 +299,7 @@ def build_complete_policy_schema(policy_type: Optional[str]) -> dict:
 COI_SUMMARY_SCHEMA = {
     "type": "OBJECT",
     "properties": {
+        "coverages": COVERAGE_SCHEMA["properties"]["coverages"],
         "classification": CLASSIFICATION_SCHEMA,
         "certificate_holder": {
             "type": "OBJECT",
@@ -346,7 +347,7 @@ COI_SUMMARY_SCHEMA = {
                     "insured_name_confidence": {"type": "STRING", "enum": ["high", "medium", "low"]},
                     "business_name": {"type": "STRING", "nullable": True},
                     "business_name_confidence": {"type": "STRING", "enum": ["high", "medium", "low"]},
-                    "premium": {"type": "STRING"},
+                    "premium": {"type": "STRING", "nullable": True, "description": "Explicitly labeled policy premium only. Coverage limits, insured values, and deductibles are not premiums. Null when no premium is printed."},
                     "premium_confidence": {"type": "STRING", "enum": ["high", "medium", "low"]},
                     "limits": {
                         "type": "OBJECT",
@@ -399,7 +400,7 @@ COI_SUMMARY_SCHEMA = {
             "items": DRIVER_SCHEMA["properties"]["drivers"]["items"],
         },
     },
-    "required": ["classification", "certificate_holder", "insured", "producer", "policies"],
+    "required": ["classification", "certificate_holder", "insured", "producer", "policies", "coverages"],
 }
 
 

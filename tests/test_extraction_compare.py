@@ -6,6 +6,12 @@ from core.extraction_compare import (
 )
 
 
+def test_comparison_reuses_supported_ingestion_dates():
+    assert normalize_policy_field("effective_date", "04/29/2026") == "2026-04-29"
+    assert normalize_policy_field("expiration_date", "04/29/2027") == "2027-04-29"
+    assert normalize_policy_field("effective_date", "not a date") == "not a date"
+
+
 def test_liability_csl_display_suffix_is_canonical_equivalent():
     assert normalize_policy_field("liability_limit", "$1,000,000 CSL") == "1000000"
     assert normalize_policy_field("liability_limit", "$1,000,000") == "1000000"

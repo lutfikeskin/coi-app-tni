@@ -2,6 +2,32 @@ from core.customer_resolver import CustomerResolver
 from core.database import Customer
 
 
+def test_separate_business_policies_suggest_confirmed_contact_without_assigning(mock_db_session):
+    from core.database import Account, Policy
+
+    customer = Customer(full_name="Alex Example")
+    account = Account(tenant_id=1, account_type="commercial", display_name="Example Transport LLC")
+    policy = Policy(policy_number="APD-EXAMPLE", insured_name="Alex Example / Example Transport LLC",
+                    business_name="Example Transport LLC", account=account, customer=customer)
+    mock_db_session.add(policy)
+    mock_db_session.flush()
+    payload = {"classification": {"policy_type": "commercial_auto"},
+               "policy": {"policy_number": "NTL-EXAMPLE", "insured_name": "Example Transport LLC"}}
+    resolver = CustomerResolver(mock_db_session)
+    match = resolver.resolve(payload)
+    assert match["customer"] is customer and match["needs_review"]
+    assert mock_db_session.query(Policy).count() == 1
+
+    account.tenant_id = 2
+    mock_db_session.flush()
+    assert resolver.resolve(payload)["customer"] is None
+    account.tenant_id = 1
+    mock_db_session.add(Policy(policy_number="MTC-EXAMPLE", business_name="Example Transport LLC",
+                               account=account, customer=Customer(full_name="Blake Example")))
+    mock_db_session.flush()
+    assert resolver.resolve(payload)["customer"] is None
+
+
 def test_exact_person_name_is_confirmed_for_personal_auto(mock_db_session):
     customer = Customer(full_name="Ari Galli")
     mock_db_session.add(customer)
@@ -119,3 +145,31 @@ def test_create_customer_for_commercial_organization_skips_real_name_flag(mock_d
     assert customer.full_name == "2U EXPRESS INC"
     assert customer.needs_real_name_entry is False
     assert customer.entities[0].entity_type == "organization"
+
+
+def test_customer_suggestions_respect_active_tenant(mock_db_session):
+    from core.database import Account, CustomerEntity, Party, Policy
+
+    customers = []
+    for tenant_id in (1, 2):
+        account = Account(tenant_id=tenant_id, account_type="commercial", display_name="Shared Business")
+        party = Party(tenant_id=tenant_id, party_type="person", legal_name="Shared Person",
+                      display_name="Shared Person")
+        customer = Customer(full_name="Shared Person", party=party, account=account)
+        customer.entities.append(CustomerEntity(entity_name="Shared Alias", entity_type="personal"))
+        mock_db_session.add(Policy(policy_number=f"TENANT-{tenant_id}", insured_name="Shared Business",
+                                   account=account, customer=customer))
+        customers.append(customer)
+    mock_db_session.flush()
+    for tenant_id, customer in enumerate(customers, start=1):
+        resolver = CustomerResolver(mock_db_session, tenant_id=tenant_id)
+        for name, product in (("Shared Business", "commercial_auto"), ("Shared Person", "personal_auto"),
+                              ("Shared Alias", "personal_auto")):
+            assert resolver.resolve({"policy": {"insured_name": name},
+                                     "classification": {"policy_type": product}})["customer"] is customer
+    # A malformed cross-tenant policy/contact link must not leak the other tenant's customer.
+    customers[1].party.tenant_id = 1
+    mock_db_session.flush()
+    assert CustomerResolver(mock_db_session, tenant_id=2).resolve(
+        {"policy": {"insured_name": "Shared Business"}}
+    )["customer"] is None

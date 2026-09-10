@@ -46,8 +46,8 @@ CLASSIFY_POLICY_PROMPT = GLOBAL_EXTRACTION_PRINCIPLES + """
     - memorandum: title includes "Memorandum of Insurance" and often carrier letterhead format.
     - quote: "Quote", "Proposal", "Indication", or "Not a binder".
     - application: "Application", applicant signature blocks, pre-bind underwriting questions.
-    - endorsement: "Endorsement", "Amendment", or form numbers such as "CA 20 01".
-    - declarations_page: policy number + named insured + coverage schedule + effective/expiration dates.
+    - endorsement: a change-only endorsement/amendment. A complete updated declarations page with vehicle and coverage schedules remains declarations_page, even when marked "Endorsement".
+    - declarations_page: policy number + named insured + coverage schedule + effective/expiration dates; includes bound insurance binders, even if they mention an earlier quote.
     - renewal_declarations: declarations-like structure with explicit renewal language.
 
     Rules:
@@ -74,8 +74,8 @@ AUTO_POLICY_SCOPE_BLOCK = """
     --- AUTO POLICY DETAILS ---
     - Extract ALL visible vehicles: VIN, Year, Make, Model, GVW, Type.
     - Extract ALL visible drivers: Name, License #, Excluded status.
-    - Link vehicle-specific coverages to vehicle_vin.
-    - Extract COMP/COLL deductibles from schedules, tables, and endorsement pages.
+    - Link vehicle-specific coverages to vehicle_vin using that vehicle's column only. "No Cov"/"Not Covered" is absence, not the neighboring vehicle's limit. Policy-wide liability, UM/UIM and Med Pay have null vehicle_vin.
+    - Extract COMP/COLL deductibles and stated-value limits (per_occurrence) from schedules, tables, and endorsements. Keep trailer interchange and deductible waivers separate.
     - Michigan PPI is not PD liability; use MI_PPI when clearly PPI.
     """
 
@@ -112,10 +112,6 @@ def get_extract_all_prompt(
     - Distinguish between Carrier (Risk Bearer) and Agency (Broker). Extract Carrier only.
     - carrier_name: The brand name shown prominently on the document (e.g. "Progressive", "GEICO", "Allstate"). This is what the customer recognizes.
     - underwriter_name: The legal underwriting entity, often shown in smaller text near declarations as "Underwritten by:" or in fine print.
-      Examples:
-      - Progressive commercial auto -> "United Financial Casualty Company"
-      - Progressive personal auto -> "Progressive Direct Insurance Company" (or similar Progressive subsidiary)
-      - GEICO commercial auto -> "GEICO Casualty Company" (or similar)
     - If only one name appears, populate carrier_name with it and leave underwriter_name null.
     - If both appear, populate both.
     - Never invent an underwriter; return null if unsure.
@@ -124,7 +120,6 @@ def get_extract_all_prompt(
     - premium: copy the grand total as printed (string); do not compute or invent totals.
     - insured_name: the named insured exactly as printed (the human or entity the policy is issued to).
     - business_name: populate ONLY when the named insured is a business entity (LLC, Inc., Corp., Co., Ltd., Trust, or includes "DBA"/"trading as" with a company name). Capture the entity name exactly as printed. For "John Smith DBA Smith Trucking" set insured_name="John Smith" and business_name="Smith Trucking". If the named insured is one or more individuals with no business qualifier, leave business_name null.
-    - Fields: Carrier Name, NAIC, Policy #, Effective/Expiration Dates, Insured Name, Address, City, State, Zip, Business Name, Premium (GRAND TOTAL).
     """
 
     if is_personal_auto:
@@ -153,11 +148,7 @@ def get_extract_all_prompt(
     --- FIELD CONFIDENCE ---
     For each critical field below, also return a sibling <fieldname>_confidence value:
 {confidence_fields}
-    Confidence scale:
-    - high: value is clearly stated and unambiguous
-    - medium: value is present but partial, abbreviated, or required interpretation
-    - low: value is implied, inferred, or you are uncertain
-    If the value is null/absent, set confidence to "low". Do not fabricate values.
+    Confidence: high = clear, medium = partial/abbreviated, low = uncertain or absent. Never fabricate values.
     """
 
     unreliable_block = ""
@@ -175,8 +166,9 @@ def get_extract_all_prompt(
     coverage_block = f"""
     --- COVERAGE MAPPING ---
     - Map visible rows to registry coverage_code values; `a` lists compact aliases.
-    - Do not merge legally distinct rows; emit separate rows when separately shown.
+    - Do not merge distinct benefits. For the same coverage and vehicle, put occurrence and aggregate limits in one row, and do not duplicate declarations in the vehicle schedule.
     - If a row says Included/Yes without a numeric limit, keep limits null; do not invent dollar amounts.
+    - Resolve "See State Forms" from the attached schedules, including later UM/UIM endorsements; do not stop at the declarations. Keep absent amounts null. "Towing, Labor, and Storage" uses TOWING_STORAGE; roadside assistance uses TOWING. Preserve caps and call counts in limit_descriptor.
     - On personal auto, "Uninsured/Underinsured Motorists Bodily Injury" maps to UM_BI (not UIM_BI) unless the document explicitly separates UIM as its own coverage line.
     - REGISTRY: {registry_text}
     """
@@ -261,6 +253,7 @@ def _get_policy_scope_block(policy_type: Optional[str]) -> str:
 def get_extract_coi_prompt(
     user_policy_type: Optional[str] = None,
     carrier_hints_suffix: str = "",
+    registry_text: str = "",
 ) -> str:
     if user_policy_type:
         classification_block = f"""
@@ -326,20 +319,19 @@ def get_extract_coi_prompt(
         cargo_limit, cargo_deductible; reefer_limit, reefer_deductible
         (With Refrigeration / Reefer Breakdown; slash forms OK);
         um_uim_limit; med_pay_limit; pip_limit; comp_deductible, coll_deductible
-    - MOTORISTS DETECTION (frequently missed):
-        "UNINSURED/UNDERINSURED MOTORISTS", "UM", "UIM", OCR typos
-        "UNISURED"/"UNDERISURED" → limits.um_uim_limit from CSL/combined
-        single limit. Same value for UM+UIM once. MOTORISTS PD folds into
-        um_uim_limit. Capture even if adjacent PIP/MED PAY rows are blank.
+    - When there is one policy number, also extract its coverages using this registry: {registry_text}
+      Keep separately printed UM and UIM rows separate, and distinguish NTL from auto liability.
+      Preserve limits, deductibles, and vehicle_vin. For multiple policy numbers, leave coverages empty.
 
     --- VEHICLES / DRIVERS ---
+    - Premium is the price paid for insurance, not the amount of coverage. Copy it only when explicitly labeled as a premium; otherwise return null. Never copy a liability/cargo limit or deductible into premium.
     - Extract vehicle and driver schedules if present.
     - Some formats (e.g., ACORD 25) may not include this detail; return null for vehicles/drivers in that case.
     - Never invent vehicle or driver data.
 
     OUTPUT: Return one JSON object with top-level keys:
     classification, certificate_holder, insured, producer, policies,
-    additional_insured_text, cancellation_notice_days, description_of_operations, vehicles, drivers
+    additional_insured_text, cancellation_notice_days, description_of_operations, vehicles, drivers, coverages
     """
     suffix = (carrier_hints_suffix or "").strip()
     if suffix:

@@ -4,6 +4,8 @@ from typing import Optional
 from core.logger import logger
 from core.telemetry import persist_event, new_correlation_id, short_hash
 from core.application.usage_service import UsageService
+from core.application.pdf_upload import validate_pdf_page_count
+from core.application.errors import UnsupportedMediaError
 from core.application.extraction_runs import ExtractionRunService
 from core.variant_tracker import VariantTracker
 
@@ -102,6 +104,11 @@ class ExtractionPipeline:
                 return None, {"source": "error", "cost": 0}, "Invalid document type"
 
         processor = PdfProcessor(file_bytes)
+        page_count = processor.get_page_count()
+        try:
+            validate_pdf_page_count(page_count)
+        except UnsupportedMediaError as exc:
+            return None, {"source": "error", "cost": 0}, str(exc)
         cache_scope = extraction_result_cache_scope(
             user_policy_type, user_document_type
         )
@@ -129,7 +136,6 @@ class ExtractionPipeline:
             self._rollback_lifecycle_session()
             logger.warning(f"Extraction run persistence unavailable: {exc}")
 
-        page_count = processor.get_page_count()
         strategy_decision = select_extraction_strategy(
             collect_preflight_signals(processor, file_bytes),
             user_selected_product=user_policy_type,

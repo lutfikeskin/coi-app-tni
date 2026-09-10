@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import json
+from datetime import date, datetime
+import re
 
+from core.application.errors import ApplicationValidationError, FieldError
+from core.coverage_normalization import parse_ingestion_amount
 from core.policy_limits import (
     COVERAGE_FLAG_POLICY_KEYS,
     FLAT_LIMIT_POLICY_KEYS,
@@ -12,6 +16,140 @@ from core.policy_limits import (
 )
 from modules.extraction.coverage_backfill import apply_flat_limit_edits
 from core.canonical_policy import _canonical_value
+
+
+def normalize_ingestion_dates(policy: dict) -> None:
+    for key in ("effective_date", "expiration_date"):
+        value = policy.get(key)
+        if value is None or (isinstance(value, str) and not value.strip()):
+            policy[key] = None
+            continue
+        parsed = value.date() if isinstance(value, datetime) else value if isinstance(value, date) else None
+        if parsed is None and isinstance(value, str):
+            for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%m-%d-%Y", "%Y/%m/%d", "%m/%d/%y"):
+                try:
+                    parsed = datetime.strptime(value.strip(), fmt).date()
+                    break
+                except ValueError:
+                    pass
+            if parsed is None:
+                try:
+                    parsed = datetime.fromisoformat(value.strip()).date()
+                except ValueError:
+                    pass
+        if parsed is None:
+            raise ApplicationValidationError("Correct the policy date.", field_errors=[FieldError(key, "Enter a valid date.")])
+        policy[key] = parsed.isoformat()
+
+
+def adapt_extraction_coverages(payload: dict) -> None:
+    """Adapt a private extraction copy; never backfill an explicit replacement."""
+    from core.policy_limits import derive_policy_limit_display
+
+    validate_ingestion_amounts(payload)
+    if not payload.get("coverages") and not payload.get("_coverage_edits_resolved"):
+        reconcile_flat_limits_into_coverages(payload)
+    payload["_coverage_edits_resolved"] = True
+    policy = payload.setdefault("policy", {})
+    for key in FLAT_LIMIT_POLICY_KEYS:
+        policy.pop(key, None)
+    policy.update(derive_policy_limit_display(payload.get("coverages") or []))
+
+
+def normalize_flat_amount(key: str, value):
+    """Normalize one editable summary using the live monetary input contract."""
+    if value is None or str(value).strip().casefold() in {"", "included", "exists", "statutory", "unlimited", "n/a", "none", "null", "-"}:
+        return value
+    try:
+        text = re.sub(r"\s+(?:CSL|Occ(?:urrence)?)$", "", str(value).strip(), flags=re.I)
+        if key == "cargo_limit":
+            text = re.sub(r"\s+Cargo\s+w\s*/$", "", text, flags=re.I)
+        if key.endswith("deductible"):
+            text = re.sub(r"\s+Deductible$", "", text, flags=re.I)
+        parts = text.split("/")
+        permitted_parts = (
+            {1, 2, 3} if key in {"liability_limit", "um_uim_limit"}
+            else {1, 2} if key in {"general_liability_limit", "gl_occurrence_limit"}
+            else {1}
+        )
+        if len(parts) not in permitted_parts:
+            raise ValueError("Enter one amount, or a supported liability split limit.")
+        amounts = [parse_ingestion_amount(part.strip()) for part in parts]
+        if any(amount is None for amount in amounts):
+            raise ValueError("Enter complete monetary amounts.")
+        return "/".join(str(amount) for amount in amounts)
+    except ValueError as exc:
+        raise ApplicationValidationError("Correct the coverage amounts.", field_errors=[FieldError(key, str(exc))]) from exc
+
+
+def validate_ingestion_amounts(payload: dict) -> None:
+    """Validate and coerce a private new-input copy, leaving history untouched."""
+    errors = []
+    for index, row in enumerate(payload.get("coverages") or []):
+        if not isinstance(row, dict):
+            raise ApplicationValidationError("Coverage rows must be objects.")
+        limits = row.get("limits") or {}
+        for key in ("per_person", "per_accident", "per_occurrence", "combined_single_limit", "aggregate", "deductible",
+                    "limit_per_person", "limit_per_accident", "limit_property_damage"):
+            for container in (row, limits):
+                if key not in container:
+                    continue
+                try:
+                    container[key] = parse_ingestion_amount(container[key])
+                except ValueError as exc:
+                    errors.append(FieldError(f"coverages.{index}.{key}", str(exc)))
+    # Structured rows make the flat summaries display-only.
+    if not payload.get("coverages") and not payload.get("_coverage_edits_resolved"):
+        policy = payload.get("policy") or {}
+        cargo = re.fullmatch(r"(.+?)\s+Cargo\s+w\s*/\s*(.+?)\s+Deductible", str(policy.get("cargo_limit") or ""), re.I)
+        if cargo:
+            try:
+                limit = normalize_flat_amount("cargo_limit", cargo[1])
+                deductible = normalize_flat_amount("cargo_deductible", cargo[2])
+                supplied = normalize_flat_amount("cargo_deductible", policy.get("cargo_deductible"))
+                if supplied not in (None, "", deductible):
+                    raise ApplicationValidationError("Conflicting cargo deductibles.", field_errors=[FieldError("cargo_deductible", "The cargo limit text and deductible disagree.")])
+                policy.update(cargo_limit=limit, cargo_deductible=deductible)
+            except ApplicationValidationError as exc:
+                errors.extend(exc.field_errors)
+        for key in FLAT_LIMIT_POLICY_KEYS:
+            if key in policy:
+                try:
+                    policy[key] = normalize_flat_amount(key, policy[key])
+                except ApplicationValidationError as exc:
+                    errors.extend(exc.field_errors)
+    if errors:
+        raise ApplicationValidationError("Correct the coverage amounts.", field_errors=errors)
+
+
+def validate_extraction_candidate(candidate: dict, *, raise_on_error: bool = True):
+    """Enforce final extraction invariants, with no provider or database calls."""
+    import copy
+    from core.coverage_normalization import enrich_coverage_from_registry
+    from core.coverage_persistence import coverage_to_dict
+    from modules.extraction.product_profiles import get_product_profile
+    from modules.extraction.validation import ValidationFinding, ValidationResult
+
+    policy = candidate["policy"]
+    findings = []
+    effective, expiration = policy.get("effective_date"), policy.get("expiration_date")
+    if effective and expiration and effective >= expiration:
+        findings.append(ValidationFinding("ERROR", "INVALID_DATE_RANGE", "policy.effective_date", None,
+                                          "Effective date must precede expiration date."))
+    view = copy.deepcopy(candidate)
+    view["coverages"] = []
+    for row in candidate.get("coverages") or []:
+        row = enrich_coverage_from_registry(coverage_to_dict(row))
+        view["coverages"].append(row)
+    profile = get_product_profile(policy.get("policy_type"), policy.get("document_type"))
+    if profile is not None:
+        findings.extend(profile.validate_result(view).findings)
+    result = ValidationResult(tuple(findings))
+    errors = [FieldError(item.field_path.removeprefix("policy."), item.message, item.code)
+              for item in result.findings if item.severity == "ERROR"]
+    if errors and raise_on_error:
+        raise ApplicationValidationError("Correct the extraction before saving.", field_errors=errors)
+    return result if profile is not None or findings else None
 
 ACCOUNT_TYPE_BY_POLICY = {
     "personal_auto": "Personal",
@@ -172,61 +310,3 @@ def build_extraction_extras_json(extraction_result: dict) -> str | None:
     if product_extensions_payload:
         payload["product_extensions"] = product_extensions_payload
     return json.dumps(payload, sort_keys=True, default=str)
-
-
-SQL_SCHEMA_CONTEXT = """
-You are a SQLite expert. Convert the user question into a valid SQL query.
-
-Database Schema:
-Table 'policies':
-  - id (int)
-  - carrier_name (text)
-  - policy_number (text)
-  - effective_date (date YYYY-MM-DD)
-  - expiration_date (date YYYY-MM-DD)
-  - liability_limit (text, e.g. '$1,000,000')
-  - general_liability_limit (text, e.g. '$1,000,000 Occ')
-  - insured_name (text)
-  - premium (text)
-  - has_full_collision (bool)
-  - policy_type (text, e.g. 'personal_auto', 'commercial_auto', 'general_liability')
-  - account_type (text, e.g. 'Personal', 'Commercial')
-  - has_auto_liability (bool)
-  - has_general_liability (bool)
-
-Table 'vehicles':
-  - policy_id (fk to policies.id)
-  - year (int)
-  - make (text)
-  - model (text)
-  - vin (text)
-  - gvw (int)
-  - vehicle_type (text, e.g. 'Straight Truck', 'Tractor', 'Cargo Van')
-  - chassis (text, e.g. 'Cab Chassis', 'Pickup')
-  - body (text, e.g. 'Box', 'Dump')
-
-Table 'drivers':
-  - policy_id (fk to policies.id)
-  - full_name (text)
-  - license_number (text)
-  - is_excluded (bool)
-
-Table 'coverages':
-  - policy_id (fk to policies.id)
-  - coverage_code (text, e.g. 'AUTO_LIAB_BI', 'GL_OCCURRENCE')
-  - family (text, e.g. 'auto_liability', 'general_liability')
-  - per_person (int)
-  - per_accident (int)
-  - per_occurrence (int)
-  - combined_single_limit (int)
-  - aggregate (int)
-  - deductible (int)
-  - type (text, display name)
-
-Rules:
-1. Return ONLY the raw SQL query. No markdown, no explanations.
-2. DO NOT include semicolons (;) at the end of the query.
-3. Use LIKE for text searching (case insensitive).
-4. Handle currency strings in 'liability_limit' or 'premium' by stripping '$' and ',' if mathematical comparison is needed (e.g. CAST(REPLACE(REPLACE(premium, '$', ''), ',', '') AS FLOAT)).
-5. If asking for specific coverages like "Comp/Coll", check 'has_full_collision' or join with coverages table if needed (but currently simplified to boolean flags on policy).
-""".strip()

@@ -102,6 +102,15 @@ def normalize_policy_field(field: str, value):
     the same amount, so the presentation suffix must not create a regression
     on an otherwise equivalent COI fixture.
     """
+    if field in {"effective_date", "expiration_date"}:
+        from core.application.policy_normalization import normalize_ingestion_dates
+        from core.application.errors import ApplicationValidationError
+        dates = {field: value}
+        try:
+            normalize_ingestion_dates(dates)
+            value = dates[field]
+        except ApplicationValidationError:
+            pass  # Malformed dates must still fail comparison.
     normalized = normalize(value)
     if field == "liability_limit":
         return re.sub(r"\s+csl$", "", normalized)

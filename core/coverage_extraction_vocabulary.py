@@ -13,6 +13,13 @@ AUTO_POLICY_TYPES = ("personal_auto", "commercial_auto")
 
 
 COVERAGE_EXTRACTION_VOCABULARY: dict[str, dict] = {
+    "APD": {"prompt_aliases": ["auto physical damage"]},
+    "NTL": {"prompt_aliases": ["non-trucking liability", "non-truck liability"]},
+    "GAP": {"prompt_aliases": ["gap coverage"]},
+    "TRAILER_INTERCHANGE_COMP": {"prompt_aliases": ["trailer interchange comp"]},
+    "TRAILER_INTERCHANGE_COLL": {"prompt_aliases": ["trailer interchange collision"]},
+    "COLL_WAIVER": {"prompt_aliases": ["collision deductible waiver"]},
+    "TOWING_STORAGE": {"prompt_aliases": ["towing and storage"]},
     "AUTO_LIAB_CSL": {
         "prompt_aliases": ["auto liability", "combined single limit"],
         "audit_patterns": [
@@ -87,7 +94,7 @@ COVERAGE_EXTRACTION_VOCABULARY: dict[str, dict] = {
         "requires_limit": False,
     },
     "COLL": {
-        "prompt_aliases": ["collision", "coll waiver"],
+        "prompt_aliases": ["collision"],
         "audit_patterns": [
             r"\b(collision|coll\s+waiver)\b",
         ],
@@ -98,7 +105,7 @@ COVERAGE_EXTRACTION_VOCABULARY: dict[str, dict] = {
         "requires_limit": False,
     },
     "TOWING": {
-        "prompt_aliases": ["towing", "towing labor"],
+        "prompt_aliases": ["roadside assistance", "towing labor"],
         "audit_patterns": [
             r"\b(towing|towing\s+(?:and\s+)?labor)\b",
         ],

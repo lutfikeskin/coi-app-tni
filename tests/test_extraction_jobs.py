@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 
 from core.application.artifact_storage import ArtifactNotFoundError, InMemoryArtifactStore
 from core.application.dto.operations import ArtifactStatus, JobStatus
+from core.application.dto.extraction_review import ReviewCollectionOverrides
 from core.application.evaluation_corpus import validate_corpus_intake
 from core.application.errors import (
     ApplicationValidationError,
@@ -17,6 +18,7 @@ from core.application.errors import (
     OperationNotRetryableError,
     ResourceNotFoundError,
     StaleVersionError,
+    UnsupportedMediaError,
 )
 from core.application.extraction_jobs import (
     EXTRACTION_PROCESS_PDF_JOB_TYPE,
@@ -81,6 +83,121 @@ def _save_review_for_job(session, store, job_uuid: str, **kwargs):
     return _review_service(session, store).save_review(
         JobReviewSaveCommand(job_uuid=job_uuid, **kwargs)
     )
+
+
+def test_review_validation_highlights_source_vehicle_and_accepts_bundled_gl(tmp_path):
+    engine = init_db(str(tmp_path / "row-errors.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="row-errors")
+    payload = _saveable_payload()
+    payload["document_type"] = "certificate_of_insurance"
+    payload["classification"]["document_type"] = "certificate_of_insurance"
+    payload["vehicles"] = [{"vin": "ZZZINVALID"}, {"vin": "1HGCM82633A004352"}]
+    payload["coverages"] = [{"coverage_code": "GL_OCCURRENCE", "limits": {"per_occurrence": 1000000}}]
+    _execute_with_payload(engine, store, job_uuid, payload)
+    with UnitOfWork(engine) as uow:
+        review = _review_service(uow.session, store).get_review_for_job(job_uuid)
+        assert "17 letters and numbers" in review.vehicle_editor.rows[0].errors["vin"]
+        assert not review.vehicle_editor.rows[1].errors
+        assert "DISALLOWED_COVERAGE_CODE" not in review.system_reason_codes
+        assert review.coverage_editor.enabled
+        assert not review.coverage_editor.rows[0].errors
+        from fastapi.templating import Jinja2Templates
+        from web.presenters.process_policies import present_process_policies_review
+        html = Jinja2Templates(directory="web/templates").get_template(
+            "fragments/process_policies_review.html"
+        ).render(review=present_process_policies_review(review), csrf_token="test")
+        assert 'href="#vehicle-0-vin"' in html
+        assert 'id="vehicle-error-0-vin"' in html
+        assert 'id="vehicle-error-1-vin"' not in html
+        assert "does not override errors" in html
+        with pytest.raises(ApplicationValidationError):
+            _save_review_for_job(uow.session, store, job_uuid, idempotency_key="invalid-save", confirm_existing_update=True)
+        assert uow.session.query(Policy).count() == 0
+        corrected = _review_service(uow.session, store).build_review_with_submitted_values(
+            job_uuid, collection_overrides=ReviewCollectionOverrides(
+                vehicles=[{"vin": "1HGCM82633A004352"}], vehicle_drafts=[{"vin": "1HGCM82633A004352"}]))
+        assert "INVALID_VIN" not in corrected.system_reason_codes
+        assert not corrected.vehicle_editor.rows[0].errors
+
+
+@pytest.mark.parametrize("amount", [2000000, None])
+def test_review_preserves_structured_coverage_edit_or_deletion(tmp_path, amount):
+    engine = init_db(str(tmp_path / "coverage-edits.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="coverage-create")
+    payload = _saveable_payload()
+    payload["policy"]["liability_limit"] = "$1,000,000"
+    payload["coverages"] = [{"coverage_code": "AUTO_LIAB_CSL", "limits": {"combined_single_limit": 1000000}}]
+    _execute_with_payload(engine, store, job_uuid, payload)
+    rows = [] if amount is None else [{"coverage_code": "AUTO_LIAB_CSL", "limits": {"combined_single_limit": amount}}]
+    with UnitOfWork(engine) as uow:
+        if amount is not None:
+            with pytest.raises(ApplicationValidationError, match="not editable"):
+                _save_review_for_job(uow.session, store, job_uuid, idempotency_key="coverage-conflict",
+                                     policy_overrides={"liability_limit": "$3,000,000"},
+                                     collection_overrides=ReviewCollectionOverrides(coverages=rows))
+            assert uow.session.query(Policy).count() == 0
+        result = _save_review_for_job(uow.session, store, job_uuid, idempotency_key="coverage-save",
+                                     collection_overrides=ReviewCollectionOverrides(coverages=rows))
+        assert result.success
+        uow.commit()
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.query(Policy).one()
+        assert [c.combined_single_limit for c in policy.coverages] == ([] if amount is None else [amount])
+
+
+def test_omitted_address_is_previewed_and_requires_confirmation(tmp_path):
+    engine = init_db(str(tmp_path / "replacement-confirm.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="address-create")
+    payload = _saveable_payload()
+    with UnitOfWork(engine) as uow:
+        initial = {**payload, "policy": {**payload["policy"], "insured_address": "123 Test Street"}}
+        assert PolicyReviewService(uow.session, actor=_actor()).save_reviewed(initial, commit=False).success
+        uow.commit()
+    _execute_with_payload(engine, store, job_uuid, payload)
+    with UnitOfWork(engine) as uow:
+        preview = PolicyReviewService(uow.session, actor=_actor()).preview(payload)
+        assert preview.diff_preview["is_changed"]
+        assert "insured_address" in {change["field"] for change in preview.diff_preview["changes"]}
+        with pytest.raises(ApplicationValidationError, match="confirm"):
+            _save_review_for_job(uow.session, store, job_uuid, idempotency_key="address-unconfirmed")
+        assert uow.session.query(Policy).one().insured_address == "123 Test Street"
+        assert _save_review_for_job(uow.session, store, job_uuid, idempotency_key="address-confirmed",
+                                    confirm_existing_update=True).success
+        uow.commit()
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(Policy).one().insured_address is None
+        preview = PolicyReviewService(uow.session, actor=_actor()).preview(payload)
+        assert not preview.diff_preview["is_changed"]
+
+
+def test_multi_policy_document_is_blocked_without_writes(tmp_path):
+    engine = init_db(str(tmp_path / "coi-selection.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="coi-create")
+    payload = {
+        "classification": {"policy_type": "unknown", "document_type": "certificate_of_insurance"},
+        "policy_data_source": "coi_summary",
+        "policy": {"policy_number": "AUTO-1", "general_liability_limit": "$9,000,000"},
+        "coi_summary": {"insured": {"name": "Test Fleet"}, "policies": [
+            {"policy_number": "AUTO-1", "carrier_name": "Auto Carrier", "policy_type": "commercial_auto",
+             "limits": {"liability_limit": "$1,000,000"}},
+            {"policy_number": "GL-1", "carrier_name": "GL Carrier", "policy_type": "general_liability",
+             "limits": {"gl_occurrence_limit": "$9,000,000"}},
+        ]},
+        "coverages": [{"coverage_code": "GL_OCCURRENCE", "limits": {"per_occurrence": 9000000}}],
+    }
+    _execute_with_payload(engine, store, job_uuid, payload)
+    with UnitOfWork(engine) as uow:
+        service = _review_service(uow.session, store)
+        read = service.get_review_for_job(job_uuid)
+        assert not read.available and not read.can_save
+        assert "multiple policies" in read.unavailable_reason
+        with pytest.raises(ApplicationValidationError, match="multiple policies"):
+            _save_review_for_job(uow.session, store, job_uuid, idempotency_key="coi-blocked")
+        assert uow.session.query(Policy).count() == 0
 
 
 def test_extraction_job_service_owns_review_save():
@@ -597,6 +714,20 @@ def test_routed_executor_sends_extraction_jobs_to_extraction_executor(tmp_path):
 def test_validate_pdf_structure_rejects_non_pdf():
     with pytest.raises(Exception):
         validate_pdf_structure(b"not-a-pdf")
+
+
+def test_pdf_page_limit_accepts_ten_and_rejects_eleven():
+    writer = PdfWriter()
+    for _ in range(10):
+        writer.add_blank_page(width=72, height=72)
+    buffer = BytesIO()
+    writer.write(buffer)
+    assert validate_pdf_structure(buffer.getvalue()) == 10
+    writer.add_blank_page(width=72, height=72)
+    buffer = BytesIO()
+    writer.write(buffer)
+    with pytest.raises(UnsupportedMediaError, match="contains 11 pages.*maximum is 10 pages"):
+        validate_pdf_structure(buffer.getvalue())
 
 
 def test_fail_closed_scanner_raises():

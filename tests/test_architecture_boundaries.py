@@ -18,14 +18,9 @@ def _python_files(*roots: Path):
 def test_extraction_gemini_sdk_is_confined_to_the_adapter():
     allowed = {
         ROOT / "modules" / "extraction" / "gemini_transport.py",
-        ROOT / "core" / "application" / "policy_ask.py",
     }
     offenders: list[str] = []
-    checked = [
-        *list(_python_files(ROOT / "modules" / "extraction")),
-        ROOT / "core" / "application" / "policy_ask.py",
-    ]
-    for path in checked:
+    for path in _python_files(ROOT / "modules" / "extraction"):
         if path in allowed:
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -40,8 +35,6 @@ def test_extraction_gemini_sdk_is_confined_to_the_adapter():
                 ):
                     offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}")
 
-    # policy_ask.py is an explicit, independent direct-Gemini exception for
-    # this milestone; it is intentionally outside the extraction pipeline.
     assert offenders == []
 
 
@@ -129,12 +122,6 @@ def test_production_code_does_not_define_or_import_policy_service_facade():
         if "from core.services import PolicyService" in text:
             offenders.append(f"{rel}: imports PolicyService from core.services")
     assert offenders == []
-
-
-def test_policy_query_does_not_own_ask_your_data():
-    from core.application.policy_query import PolicyQueryService
-
-    assert not hasattr(PolicyQueryService, "ask_your_data")
 
 
 def test_web_routes_and_presenters_do_not_import_identity_or_provider_adapters():

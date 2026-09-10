@@ -31,6 +31,16 @@
   });
 
   document.body.addEventListener('htmx:afterSwap', (event) => {
+    // Advance sibling forms only from the version this successful save used.
+    const section = document.getElementById(event.detail.target?.id);
+    const previousVersion = event.detail.requestConfig?.parameters?.version;
+    const nextVersion = section?.querySelector('input[name="version"]')?.value;
+    if (section?.closest('.policy-grid') && event.detail.xhr?.status === 200
+        && event.detail.requestConfig?.verb === 'post' && previousVersion && nextVersion) {
+      section.closest('.policy-grid').querySelectorAll('form input[name="version"]').forEach((input) => {
+        if (input.value === String(previousVersion)) input.value = nextVersion;
+      });
+    }
     if (event.detail.target?.id !== 'policy-results') return;
     // Result counts already live in #policy-results (aria-live). Clear any
     // prior search-error announcement so it does not linger as a duplicate line.

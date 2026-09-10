@@ -50,6 +50,13 @@ POLICY_TYPE_CONSTRAINTS = {
 # The Canonical Registry
 COVERAGE_REGISTRY = {
     # --- Auto Liability ---
+    "NTL": {
+        "display_name": "Non-Trucking Liability",
+        "family": CoverageFamily.AUTO_LIABILITY,
+        "line_of_business": LineOfBusiness.AUTO,
+        "limit_structure": LimitStructure.PER_OCCURRENCE,
+        "allowed_limits": ["per_occurrence", "aggregate"]
+    },
     "AUTO_LIAB_CSL": {
         "display_name": "Auto Liability - Combined Single Limit - Automobile Liability",
         "family": CoverageFamily.AUTO_LIABILITY,
@@ -110,19 +117,61 @@ COVERAGE_REGISTRY = {
     },
 
     # --- Physical Damage ---
+    "APD": {
+        "display_name": "Auto Physical Damage",
+        "family": CoverageFamily.PHYSICAL_DAMAGE,
+        "line_of_business": LineOfBusiness.AUTO,
+        "limit_structure": LimitStructure.PER_OCCURRENCE,
+        "allowed_limits": ["per_occurrence"]
+    },
     "COMP": {
         "display_name": "Comprehensive / OTC",
         "family": CoverageFamily.PHYSICAL_DAMAGE,
         "line_of_business": LineOfBusiness.AUTO,
         "limit_structure": LimitStructure.DEDUCTIBLE_ONLY,
-        "allowed_limits": []
+        "allowed_limits": ["per_occurrence"]
     },
     "COLL": {
         "display_name": "Collision",
         "family": CoverageFamily.PHYSICAL_DAMAGE,
         "line_of_business": LineOfBusiness.AUTO,
         "limit_structure": LimitStructure.DEDUCTIBLE_ONLY,
-        "allowed_limits": []
+        "allowed_limits": ["per_occurrence"]
+    },
+    "GAP": {
+        "display_name": "GAP Coverage",
+        "family": CoverageFamily.PHYSICAL_DAMAGE,
+        "line_of_business": LineOfBusiness.AUTO,
+        "limit_structure": LimitStructure.PER_OCCURRENCE,
+        "allowed_limits": ["per_occurrence"]
+    },
+    "TRAILER_INTERCHANGE_COMP": {
+        "display_name": "Trailer Interchange — Comprehensive",
+        "family": CoverageFamily.PHYSICAL_DAMAGE,
+        "line_of_business": LineOfBusiness.AUTO,
+        "limit_structure": LimitStructure.PER_OCCURRENCE,
+        "allowed_limits": ["per_occurrence"]
+    },
+    "TRAILER_INTERCHANGE_COLL": {
+        "display_name": "Trailer Interchange — Collision",
+        "family": CoverageFamily.PHYSICAL_DAMAGE,
+        "line_of_business": LineOfBusiness.AUTO,
+        "limit_structure": LimitStructure.PER_OCCURRENCE,
+        "allowed_limits": ["per_occurrence"]
+    },
+    "COLL_WAIVER": {
+        "display_name": "Collision Deductible Waiver",
+        "family": CoverageFamily.PHYSICAL_DAMAGE,
+        "line_of_business": LineOfBusiness.AUTO,
+        "limit_structure": LimitStructure.PER_OCCURRENCE,
+        "allowed_limits": ["per_occurrence"]
+    },
+    "TOWING_STORAGE": {
+        "display_name": "Towing and Storage",
+        "family": CoverageFamily.PHYSICAL_DAMAGE,
+        "line_of_business": LineOfBusiness.AUTO,
+        "limit_structure": LimitStructure.PER_OCCURRENCE,
+        "allowed_limits": ["per_occurrence"]
     },
     "RENTAL": {
         "display_name": "Rental Reimbursement",
@@ -238,10 +287,8 @@ def validate_coverage(cov_data):
     # 4. Strict Deductible Enforcement for Physical Damage
     if reg["limit_structure"] == LimitStructure.DEDUCTIBLE_ONLY:
         ded = cov_data.get("deductible")
-        if ded is None or ded == 0:
-             # Exception: If it's explicitly Full Glass or something with 0 ded? 
-             # For now, we assume valid Phys Dam requires a deductible or explicit value.
-             # "Not purchased" items result in null deductible.
+        if ded is None:
+            # Missing and an explicit zero deductible have different meanings.
             return False, f"{code}: Deductible is required for {LimitStructure.DEDUCTIBLE_ONLY}"
 
     return True, None
@@ -300,6 +347,10 @@ def summarize_auto_liability(coverages):
             "pd_accident": pd_cov.get("limits", {}).get("per_occurrence") if pd_cov else None
         }
 
+    ntl = next((c for c in auto_liab_coverages if c.get("coverage_code") == "NTL"
+                and (c.get("limits") or {}).get("per_occurrence") is not None), None)
+    if ntl:
+        return {"type": "per_occurrence", "value": ntl["limits"]["per_occurrence"]}
     return None
 
 def summarize_general_liability(coverages):

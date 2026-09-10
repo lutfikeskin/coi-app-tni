@@ -4,6 +4,7 @@ from core.extraction_canonical import bind_single_vehicle_coverage_vins
 from core.logger import logger
 from core.policy_limits import apply_derived_limit_display
 from core.coverage_ontology import (
+    COVERAGE_REGISTRY,
     is_coverage_allowed_for_policy_type,
     validate_coverage,
 )
@@ -14,7 +15,7 @@ from core.coverage_normalization import (
     enrich_coverage_from_registry,
     enrich_statutory_policy_display,
     merge_autoliability_split_rows,
-    normalize_limit_descriptors,
+    normalize_extracted_coverages,
 )
 from utils.premium_audit import audit_premium_vs_fleet
 from utils.vehicle_utils import refine_vehicle_type
@@ -207,7 +208,7 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
     if not isinstance(raw_covs, list):
         raw_covs = []
     raw_covs = apply_alias_resolution(raw_covs)
-    raw_covs = normalize_limit_descriptors(raw_covs)
+    raw_covs = normalize_extracted_coverages(raw_covs)
     raw_covs, liab_notes = merge_autoliability_split_rows(raw_covs)
     for ln in liab_notes:
         final["extraction_audit"].setdefault("liability_normalization", []).append(ln)
@@ -220,6 +221,23 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
     for c in raw_covs:
         c = enrich_coverage_from_registry(c)
         code = c.get("coverage_code")
+        supplied_limits = {key for key, value in (c.get("limits") or {}).items() if value is not None}
+        if code in {"UM_BI", "UIM_BI"} and supplied_limits == {"combined_single_limit"}:
+            code = c["coverage_code"] = code.replace("_BI", "_CSL")
+            c["display_name"] = COVERAGE_REGISTRY[code]["display_name"]
+            final["extraction_audit"].setdefault("ontology_notes", []).append(
+                f"Aligned {code} code with its explicit combined single limit."
+            )
+        registry = COVERAGE_REGISTRY.get(code)
+        if (
+            registry
+            and supplied_limits.issubset(registry["allowed_limits"])
+            and c.get("limit_structure") != registry["limit_structure"]
+        ):
+            c["limit_structure"] = registry["limit_structure"]
+            final["extraction_audit"].setdefault("ontology_notes", []).append(
+                f"Aligned {code} limit structure with its registry entry."
+            )
         if not code:
             final["extraction_audit"]["rejected_coverages"].append(
                 {"coverage_code": None, "reason": "missing_coverage_code"}

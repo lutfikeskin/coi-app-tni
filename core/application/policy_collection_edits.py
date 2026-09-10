@@ -10,7 +10,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from core.coverage_normalization import coerce_limit_int, is_slash_limit_value
+from core.coverage_normalization import parse_ingestion_amount
 from core.coverage_ontology import COVERAGE_REGISTRY, validate_coverage
 from utils.vehicle_utils import normalize_vin, parse_gvw_pounds, parse_vehicle_year
 
@@ -367,13 +367,11 @@ def parse_coverage_rows(
         parsed: dict[str, int | None] = {}
         for field in (*COVERAGE_LIMIT_FIELDS, "deductible"):
             text = raw[field]
-            value = coerce_limit_int(text) if text else None
-            if text and (
-                is_slash_limit_value(text) or text.lstrip().startswith("-") or value is None
-            ):
-                row_errors[field] = "Enter one non-negative monetary amount."
-            elif value is not None and value > 2_147_483_647:
-                row_errors[field] = "Amount exceeds the supported maximum."
+            try:
+                value = parse_ingestion_amount(text)
+            except ValueError as exc:
+                value = None
+                row_errors[field] = str(exc)
             parsed[field] = value
         if len(raw["limit_descriptor"]) > 255:
             row_errors["limit_descriptor"] = "Must be 255 characters or fewer."

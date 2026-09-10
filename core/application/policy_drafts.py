@@ -29,8 +29,6 @@ from core.application.errors import (
 )
 from core.canonical_policy import (
     CanonicalPolicyDraft,
-    snapshot_from_draft,
-    snapshot_to_policy_projection,
 )
 from core.database import Policy
 
@@ -137,15 +135,6 @@ class PolicyDraftApplicationService:
                     ],
                 )
 
-        canonical_projection = snapshot_to_policy_projection(
-            snapshot_from_draft(command.draft)
-        )
-
-        def _persist_projection(
-            _canonical_projection: Mapping[str, Any],
-        ) -> CanonicalProjectionResult:
-            return projection_callback(_canonical_projection)
-
         # Keep all projection/revision work inside a savepoint. The caller
         # still owns the surrounding transaction and commit, but a failed
         # callback or late equivalence/revision error cannot be committed by a
@@ -153,7 +142,7 @@ class PolicyDraftApplicationService:
         with write_savepoint(self.session):
             return CanonicalPolicyWriter(self.session, actor=self.actor).write(
                 command.draft,
-                _persist_projection,
+                projection_callback,
                 policy_term_id=int(command.target.policy_term_id),
                 existing_policy=existing_policy,
                 effective_at=command.effective_at,

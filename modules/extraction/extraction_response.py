@@ -118,6 +118,13 @@ def normalize_coi_result(raw_data: dict, fallback_classification: dict) -> dict:
     policies = raw_data.get("policies") or []
     policy_rows = [p for p in policies if isinstance(p, dict)]
     aggregated_limits = _aggregate_coi_limits(policy_rows)
+    # Empty ACORD section headings are not selected benefits. Keep malformed
+    # rows with an amount or descriptor so validation can explain the problem.
+    coverages = [row for row in raw_data.get("coverages") or [] if not (
+        isinstance(row, dict) and not row.get("coverage_code")
+        and row.get("deductible") is None and not row.get("limit_descriptor")
+        and not any(value is not None for value in (row.get("limits") or {}).values())
+    )]
 
     classification = raw_data.get("classification") or fallback_classification or {}
     if "document_type" not in classification:
@@ -180,7 +187,7 @@ def normalize_coi_result(raw_data: dict, fallback_classification: dict) -> dict:
         "classification": classification,
         "policy": normalized_policy,
         "compliance": {},
-        "coverages": [],
+        "coverages": coverages,
         "vehicles": raw_data.get("vehicles")
         if isinstance(raw_data.get("vehicles"), list)
         else [],
@@ -228,8 +235,7 @@ def normalize_endorsement_result(
 def clean_coverage_zeros(coverages: list) -> list:
     """
     Gemini's structured output fills missing INTEGER fields with 0 instead of null.
-    Since $0 limits and $0 deductibles don't exist in real insurance documents,
-    we safely convert them to None so downstream logic (summaries, validation) works correctly.
+    Preserve explicit zero deductibles; they are different from missing values.
     """
     limit_keys = {
         "per_person",
@@ -243,8 +249,6 @@ def clean_coverage_zeros(coverages: list) -> list:
             for k in limit_keys:
                 if c["limits"].get(k) == 0:
                     c["limits"][k] = None
-        if c.get("deductible") == 0:
-            c["deductible"] = None
         if c.get("vehicle_vin") in ("null", ""):
             c["vehicle_vin"] = None
     return coverages

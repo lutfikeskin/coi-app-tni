@@ -22,11 +22,6 @@ _AUTO_POLICY_TYPES = frozenset({"commercial_auto", "personal_auto"})
 _GL_POLICY_TYPES = frozenset(
     {"commercial_auto", "general_liability", "bop", "commercial_package"}
 )
-_MEMO_REPAIR_ROUTE = (
-    "commercial_auto",
-    "memorandum",
-    "coi_summary",
-)
 
 
 def _coi_policy_rows(final: dict[str, Any]) -> list[dict[str, Any]]:
@@ -130,8 +125,10 @@ def apply_legacy_repairs(
         )
 
     # Memo-only repairs are intentionally narrower than GL recovery.  The
-    # effective route must be exactly commercial_auto + memorandum + COI.
-    if (policy_type, document_type, policy_data_source) != _MEMO_REPAIR_ROUTE:
+    # A package memorandum can contain the same vehicle schedule as auto.
+    if policy_type not in {"commercial_auto", "commercial_package"} or (
+        document_type, policy_data_source
+    ) != ("memorandum", "coi_summary"):
         return
 
     target_rows, reason = _coi_target_status(final)

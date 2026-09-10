@@ -67,10 +67,6 @@ _POLICY_FIELD_KEYS = (
     ("mailing_address", "Mailing address"),
 )
 
-# Wave 3 Inc 5: overview scalars editable on web review (collections stay Streamlit).
-# Phase E: extended with the flat limit fields Streamlit's review Limits tab exposes
-# (core/policy_limits.py FLAT_LIMIT_POLICY_KEYS / GL_FLAT_REPAIR_FIELDS) so limits parity
-# does not require the Streamlit Limits tab.
 REVIEW_POLICY_OVERRIDE_FIELDS: tuple[tuple[str, str, str], ...] = (
     ("insured_name", "Insured name", "text"),
     ("business_name", "Business name", "text"),
@@ -85,24 +81,7 @@ REVIEW_POLICY_OVERRIDE_FIELDS: tuple[tuple[str, str, str], ...] = (
     ("insured_city", "City", "text"),
     ("insured_state_code", "State code", "text"),
     ("insured_zip", "ZIP code", "text"),
-    ("liability_limit", "Liability limit", "text"),
-    ("general_liability_limit", "General liability limit", "text"),
-    ("gl_occurrence_limit", "GL occurrence limit", "text"),
-    ("gl_general_aggregate", "GL general aggregate", "text"),
-    (
-        "gl_products_completed_operations_aggregate",
-        "GL products/completed ops aggregate",
-        "text",
-    ),
-    ("cargo_limit", "Cargo limit", "text"),
-    ("cargo_deductible", "Cargo deductible", "text"),
-    ("reefer_limit", "Reefer limit", "text"),
-    ("reefer_deductible", "Reefer deductible", "text"),
-    ("um_uim_limit", "UM/UIM limit", "text"),
-    ("med_pay_limit", "Med Pay limit", "text"),
-    ("pip_limit", "PIP limit", "text"),
-    ("comp_deductible", "Comp deductible", "text"),
-    ("coll_deductible", "Coll deductible", "text"),
+
 )
 
 ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS = frozenset(
@@ -279,15 +258,22 @@ def _editor_from_drafts(
     kind: str,
     drafts: list[dict[str, str]],
     errors: Mapping[int, Mapping[str, str]] | None = None,
+    field_errors: Mapping[str, str] | None = None,
     collection_error: str = "",
     blocked_reason: str = "",
     enabled: bool = True,
 ) -> ExtractionReviewCollectionEditor:
+    combined_errors = {index: dict(values) for index, values in (errors or {}).items()}
+    for path, message in (field_errors or {}).items():
+        match = re.fullmatch(rf"{kind}(?:\[(\d+)\]|\.(\d+))\.(.+)", path)
+        if match:
+            bracket_index, dot_index, key = match.groups()
+            combined_errors.setdefault(int(bracket_index or dot_index), {}).setdefault(key, message)
     rows = tuple(
         ExtractionReviewEditableRow(
             index=index,
             values=dict(row),
-            errors=dict((errors or {}).get(index, {})),
+            errors=combined_errors.get(index, {}),
         )
         for index, row in enumerate(drafts)
     )
@@ -336,21 +322,60 @@ def parse_review_collection_overrides(
     )
 
 
-def apply_collection_overrides(
+def collection_editor_kwargs(overrides: ReviewCollectionOverrides | None) -> dict:
+    """Keep submitted rows and errors visible in both policy and corpus review."""
+    result = {}
+    if overrides is not None:
+        for name in ("vehicle", "driver", "coverage", "interest"):
+            if getattr(overrides, f"{name}s") is not None:
+                result[f"override_{name}_drafts"] = list(getattr(overrides, f"{name}_drafts"))
+                result[f"{name}_editor_errors"] = getattr(overrides, f"{name}_errors")
+    return result
+
+
+def resolve_review_edits(
     payload: Mapping[str, Any],
-    overrides: ReviewCollectionOverrides,
+    policy_overrides: Mapping[str, str] | None = None,
+    collections: ReviewCollectionOverrides | None = None,
 ) -> dict[str, Any]:
-    """Merge validated collection replacements into a deep-copied extraction payload."""
-    merged = copy.deepcopy(dict(payload))
-    if overrides.vehicles is not None:
-        merged["vehicles"] = overrides.vehicles
-    if overrides.drivers is not None:
-        merged["drivers"] = overrides.drivers
-    if overrides.coverages is not None:
-        merged["coverages"] = overrides.coverages
-    if overrides.interests is not None:
-        merged["additional_interests"] = overrides.interests
-        merged["interests"] = overrides.interests
+    """Apply edits to one private copy, then derive summaries from coverage rows."""
+    from core.application.policy_normalization import adapt_extraction_coverages
+    from core.collection_compare import coverage_identity
+    from utils.vehicle_utils import normalize_vin
+
+    policy_overrides = normalize_policy_overrides(policy_overrides)
+    if collections is not None:
+        raise_collection_validation_error(collections)
+    merged = apply_policy_overrides(payload, policy_overrides)
+    if collections is None:
+        adapt_extraction_coverages(merged)
+        return merged
+    if collections.vehicles is not None:
+        merged["vehicles"] = copy.deepcopy(collections.vehicles)
+    if collections.drivers is not None:
+        merged["drivers"] = copy.deepcopy(collections.drivers)
+    if collections.coverages is not None:
+        merged["coverages"] = copy.deepcopy(collections.coverages)
+        merged["_coverage_edits_resolved"] = True
+    # Editors replace domain fields, not source annotations they cannot edit.
+    for name, replacement, identity, annotations in (
+        ("vehicles", collections.vehicles, lambda row: normalize_vin(row.get("vin")),
+         ("covered_auto_symbols", "radius_of_operation", "business_use_class")),
+        ("coverages", collections.coverages, coverage_identity, ("hnoa_basis", "hnoa_attached_to", "is_stacked")),
+    ):
+        if replacement is None:
+            continue
+        for row in merged[name]:
+            key = identity(row)
+            originals = [source for source in payload.get(name, []) if key and identity(source) == key]
+            if len(originals) == 1:
+                for annotation in annotations:
+                    if annotation in originals[0]:
+                        row.setdefault(annotation, copy.deepcopy(originals[0][annotation]))
+    if collections.interests is not None:
+        merged["additional_interests"] = copy.deepcopy(collections.interests)
+        merged["interests"] = merged["additional_interests"]
+    adapt_extraction_coverages(merged)
     return merged
 
 
@@ -677,51 +702,13 @@ def merge_collection_overrides_for_save(
         return draft
     if draft is None:
         return form
-    return ReviewCollectionOverrides(
-        vehicles=(
-            form.vehicles if form.vehicles is not None else draft.vehicles
-        ),
-        drivers=form.drivers if form.drivers is not None else draft.drivers,
-        coverages=(
-            form.coverages if form.coverages is not None else draft.coverages
-        ),
-        interests=(
-            form.interests if form.interests is not None else draft.interests
-        ),
-        vehicle_drafts=(
-            form.vehicle_drafts if form.vehicles is not None else draft.vehicle_drafts
-        ),
-        driver_drafts=(
-            form.driver_drafts if form.drivers is not None else draft.driver_drafts
-        ),
-        coverage_drafts=(
-            form.coverage_drafts
-            if form.coverages is not None
-            else draft.coverage_drafts
-        ),
-        interest_drafts=(
-            form.interest_drafts
-            if form.interests is not None
-            else draft.interest_drafts
-        ),
-        vehicle_errors=(
-            form.vehicle_errors if form.vehicles is not None else draft.vehicle_errors
-        ),
-        driver_errors=(
-            form.driver_errors if form.drivers is not None else draft.driver_errors
-        ),
-        coverage_errors=(
-            form.coverage_errors
-            if form.coverages is not None
-            else draft.coverage_errors
-        ),
-        interest_errors=(
-            form.interest_errors
-            if form.interests is not None
-            else draft.interest_errors
-        ),
-        collection_error=form.collection_error or draft.collection_error,
-    )
+    merged = {"collection_error": form.collection_error or draft.collection_error}
+    for name in ("vehicle", "driver", "coverage", "interest"):
+        collection = f"{name}s"
+        source = form if getattr(form, collection) is not None else draft
+        for field in (collection, f"{name}_drafts", f"{name}_errors"):
+            merged[field] = getattr(source, field)
+    return ReviewCollectionOverrides(**merged)
 
 
 def _confidence_map(data: dict[str, Any], policy: dict[str, Any]) -> dict[str, Any]:
@@ -936,16 +923,25 @@ def build_diff_rows(
         hide_in_minimal,
         history_field_label,
         history_minimal_value,
+        review_collection_changes,
     )
     rows: list[ExtractionReviewDiffRow] = []
     for change in changes[:80]:
         if not isinstance(change, dict):
             continue
         field = str(change.get("field") or "").strip()
+        if field == "premium_amount" and any(item.get("field") == "premium" for item in changes):
+            continue
         if not field or hide_in_minimal(field):
             continue
         old_value = change.get("old_value")
         new_value = change.get("new_value")
+        if field in {"vehicles", "coverages"}:
+            for label, before, after in review_collection_changes(field, old_value, new_value):
+                rows.append(ExtractionReviewDiffRow(field=field, label=label,
+                    database_value=before, extracted_value=after, edited_value=after,
+                    change_kind=_diff_change_kind(before, after)))
+            continue
         formatted = format_review_diff_pair(field, old_value, new_value)
         if formatted is None and field not in edited:
             continue
@@ -1188,77 +1184,66 @@ def build_extraction_review_read(
         extractable = bool(extractable)
 
     can_skip = allow_skip and not disposed
-    can_save = not disposed and extractable is not False
+    save_blocker = (preview.diff_preview or {}).get("save_blocker", "") if preview and preview.has_existing_policy else ""
+    can_save = not disposed and extractable is not False and not save_blocker
     is_endorsement = is_endorsement_payload(cleaned)
     can_edit_scalars = can_save and not is_endorsement
 
-    coverage_blocker = (
-        review_coverage_editor_blocker(cleaned.get("coverages")) if can_edit_scalars else None
-    )
-    vehicle_drafts = (
-        override_vehicle_drafts
-        if override_vehicle_drafts is not None
-        else vehicle_drafts_from_payload(cleaned.get("vehicles"))
-    )
-    driver_drafts = (
-        override_driver_drafts
-        if override_driver_drafts is not None
-        else driver_drafts_from_payload(cleaned.get("drivers"))
-    )
-    coverage_drafts = (
-        override_coverage_drafts
-        if override_coverage_drafts is not None
-        else coverage_drafts_from_payload(cleaned.get("coverages"))
-    )
-    interest_drafts = (
-        override_interest_drafts
-        if override_interest_drafts is not None
-        else interest_drafts_from_payload(
-            cleaned.get("additional_interests") or cleaned.get("interests")
+    vehicle_editor = driver_editor = coverage_editor = interest_editor = None
+    if can_edit_scalars:
+        coverage_blocker = review_coverage_editor_blocker(cleaned.get("coverages"))
+        vehicle_drafts = (
+            override_vehicle_drafts
+            if override_vehicle_drafts is not None
+            else vehicle_drafts_from_payload(cleaned.get("vehicles"))
         )
-    )
-    vehicle_editor = (
-        _editor_from_drafts(
+        driver_drafts = (
+            override_driver_drafts
+            if override_driver_drafts is not None
+            else driver_drafts_from_payload(cleaned.get("drivers"))
+        )
+        coverage_drafts = (
+            override_coverage_drafts
+            if override_coverage_drafts is not None
+            else coverage_drafts_from_payload(cleaned.get("coverages"))
+        )
+        interest_drafts = (
+            override_interest_drafts
+            if override_interest_drafts is not None
+            else interest_drafts_from_payload(
+                cleaned.get("additional_interests") or cleaned.get("interests")
+            )
+        )
+        vehicle_editor = _editor_from_drafts(
             kind="vehicles",
             drafts=vehicle_drafts,
+            field_errors=policy_field_errors,
             errors=vehicle_editor_errors,
             collection_error=collection_editor_error,
         )
-        if can_edit_scalars
-        else None
-    )
-    driver_editor = (
-        _editor_from_drafts(
+        driver_editor = _editor_from_drafts(
             kind="drivers",
             drafts=driver_drafts,
+            field_errors=policy_field_errors,
             errors=driver_editor_errors,
             collection_error=collection_editor_error,
         )
-        if can_edit_scalars
-        else None
-    )
-    coverage_editor = (
-        _editor_from_drafts(
+        coverage_editor = _editor_from_drafts(
             kind="coverages",
             drafts=coverage_drafts,
+            field_errors=policy_field_errors,
             errors=coverage_editor_errors,
             collection_error=collection_editor_error,
             blocked_reason=coverage_blocker or "",
             enabled=not bool(coverage_blocker),
         )
-        if can_edit_scalars
-        else None
-    )
-    interest_editor = (
-        _editor_from_drafts(
+        interest_editor = _editor_from_drafts(
             kind="interests",
             drafts=interest_drafts,
+            field_errors=policy_field_errors,
             errors=interest_editor_errors,
             collection_error=collection_editor_error,
         )
-        if can_edit_scalars
-        else None
-    )
 
     editable_policy_fields = _editable_policy_fields(
         cleaned,
@@ -1267,16 +1252,8 @@ def build_extraction_review_read(
         original_data=original_cleaned,
         confidence_filter=confidence_filter,
     )
-    low_confidence_count, medium_confidence_count = _confidence_counts(
-        _editable_policy_fields(
-            cleaned,
-            can_edit=can_edit_scalars,
-            field_errors=policy_field_errors,
-            original_data=original_cleaned,
-        )
-    )
-    policy_map = cleaned.get("policy") if isinstance(cleaned.get("policy"), dict) else {}
-    diff_rows = build_diff_rows(preview, edited_policy=policy_map)
+    low_confidence_count, medium_confidence_count = _confidence_counts(editable_policy_fields)
+    diff_rows = build_diff_rows(preview, edited_policy=policy)
     selected_action = (selected_duplicate_action or "").strip()
     if not selected_action and preview is not None:
         selected_action = str(preview.duplicate_action or "")
@@ -1284,7 +1261,7 @@ def build_extraction_review_read(
     return ExtractionReviewRead(
         job_uuid=job_uuid,
         available=True,
-        unavailable_reason=None,
+        unavailable_reason=save_blocker or None,
         display_filename=display_filename,
         extraction_run_id=extraction_run_id,
         document_type=_fmt_value(document_type),

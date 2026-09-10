@@ -27,6 +27,7 @@ _EXTRACTION_DISPATCH: dict[
 ] = {
     "coi_summary": (
         lambda **kw: get_extract_coi_prompt(
+            registry_text=kw["registry_json"],
             user_policy_type=kw["user_policy_type"],
             carrier_hints_suffix=kw["carrier_hint_block"],
         ),

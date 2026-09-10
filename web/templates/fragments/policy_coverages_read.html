@@ -1,34 +1,3 @@
-<section id="policy-coverages" class="record-section" aria-live="polite">
-  <div class="section-heading">
-    <div class="section-heading-title">
-      <h2>Coverages</h2>
-      <span>{{ detail.policy.coverages | length }}</span>
-    </div>
-    <a href="/database/policies/{{ detail.policy.id }}/coverages/edit" hx-get="/database/policies/{{ detail.policy.id }}/coverages/edit" hx-target="#policy-coverages" hx-swap="outerHTML">Edit coverages</a>
-  </div>
-  {% if coverage_notice %}<p class="form-notice notice-success" role="status">{{ coverage_notice }}</p>{% endif %}
-  {% if detail.policy.coverages %}
-  <div class="coverage-list">
-    {% for coverage in detail.policy.coverages %}
-    <article class="coverage-row">
-      <div class="coverage-row-copy">
-        <h3>{{ coverage.name }}</h3>
-        {% if coverage.code %}<p class="record-code">{{ coverage.code }}</p>{% endif %}
-      </div>
-      <dl class="coverage-row-limits">
-        {% if coverage.combined_single_limit %}<div><dt>Combined limit</dt><dd>${{ '{:,}'.format(coverage.combined_single_limit) }}</dd></div>{% endif %}
-        {% if coverage.per_person %}<div><dt>Per person</dt><dd>${{ '{:,}'.format(coverage.per_person) }}</dd></div>{% endif %}
-        {% if coverage.per_accident %}<div><dt>Per accident</dt><dd>${{ '{:,}'.format(coverage.per_accident) }}</dd></div>{% endif %}
-        {% if coverage.per_occurrence %}<div><dt>Per occurrence</dt><dd>${{ '{:,}'.format(coverage.per_occurrence) }}</dd></div>{% endif %}
-        {% if coverage.aggregate %}<div><dt>Aggregate</dt><dd>${{ '{:,}'.format(coverage.aggregate) }}</dd></div>{% endif %}
-        {% if coverage.deductible %}<div><dt>Deductible</dt><dd>${{ '{:,}'.format(coverage.deductible) }}</dd></div>{% endif %}
-        {% if coverage.vehicle_vin %}<div><dt>Vehicle VIN</dt><dd>{{ coverage.vehicle_vin }}</dd></div>{% endif %}
-        {% if coverage.descriptor %}<div><dt>Details</dt><dd>{{ coverage.descriptor }}</dd></div>{% endif %}
-      </dl>
-    </article>
-    {% endfor %}
-  </div>
-  {% else %}
-  <p class="section-empty">No coverage records are attached to this policy.</p>
-  {% endif %}
-</section>
+{% with coverage_editor=detail.editors.coverages, csrf_token=request.state.web_session.csrf_token %}
+{% include "fragments/policy_coverages_editor.html" %}
+{% endwith %}

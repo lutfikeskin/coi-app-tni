@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any, Optional
 import math
 import re
+from decimal import Decimal, InvalidOperation
 
 from core.coverage_ontology import COVERAGE_REGISTRY
 from core.logger import logger
@@ -32,6 +33,30 @@ def parse_slash_limits(value: Any) -> tuple[Optional[int], Optional[int]]:
 def coerce_limit_int(value: Any) -> Optional[int]:
     """Public integer coercion for coverage limit amounts."""
     return _to_int(value)
+
+
+def parse_ingestion_amount(value: Any) -> Optional[int]:
+    """Validate one new monetary value before the historical integer coercer."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    if isinstance(value, bool):
+        raise ValueError("Enter one non-negative monetary amount.")
+    text = str(value).strip()
+    match = re.fullmatch(
+        r"\$?\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*([kmb]?)",
+        text, re.IGNORECASE,
+    )
+    if not match:
+        raise ValueError("Enter one non-negative monetary amount.")
+    try:
+        amount = Decimal(match[1].replace(",", "")) * {
+            "": 1, "k": 1000, "m": 1000000, "b": 1000000000,
+        }[match[2].lower()]
+    except InvalidOperation as exc:
+        raise ValueError("Enter one non-negative monetary amount.") from exc
+    if amount != amount.to_integral_value() or amount > 2_147_483_647:
+        raise ValueError("Enter a whole monetary amount within the supported maximum.")
+    return coerce_limit_int(format(amount, "f"))
 
 
 def _to_int(value: Any) -> Optional[int]:
@@ -201,6 +226,9 @@ def apply_alias_resolution(coverages: list[dict[str, Any]]) -> list[dict[str, An
         "refrigeration breakdown": "CARGO_REEFER",
         "hired auto liability": "HIRED_AUTO",
         "non-owned auto liability": "NON_OWNED_AUTO",
+        "non-truck liability": "NTL",
+        "non-trucking liability": "NTL",
+        "non trucking liability": "NTL",
         "general liability per occurrence": "GL_OCCURRENCE",
         "general liability aggregate": "GL_AGGREGATE",
     }
@@ -236,9 +264,12 @@ def apply_alias_resolution(coverages: list[dict[str, Any]]) -> list[dict[str, An
     return resolved
 
 
-def normalize_limit_descriptors(coverages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+POLICY_WIDE_AUTO_CODES = frozenset({"NTL", "AUTO_LIAB_CSL", "AUTO_LIAB_BI", "AUTO_LIAB_PD", "UM_BI", "UM_CSL", "UIM_BI", "UIM_CSL", "MED_PAY", "PIP"})
+
+
+def normalize_extracted_coverages(coverages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """
-    Parse textual limit descriptors into structured numeric limit fields.
+    Normalize live coverage amounts and policy-wide scope before validation.
 
     Contract:
     - Input/Output: list of coverage rows.
@@ -265,6 +296,25 @@ def normalize_limit_descriptors(coverages: list[dict[str, Any]]) -> list[dict[st
         desc = " ".join(str(x) for x in descriptor_sources if x)
         d = _normalize_text(desc)
 
+        if row.get("coverage_code") == "UM_PD" and limits.get("per_occurrence") is None:
+            if limits.get("per_accident") is not None:
+                limits["per_occurrence"] = limits.pop("per_accident")
+        if row.get("coverage_code") == "COLL_WAIVER" and limits.get("per_occurrence") is None:
+            if row.get("deductible") is not None:
+                limits["per_occurrence"] = row["deductible"]
+                row["deductible"] = None
+
+        if row.get("coverage_code") == "RENTAL":
+            from core.coverage_extraction_vocabulary import candidate_patterns_for_code
+            patterns = candidate_patterns_for_code("RENTAL", "commercial_auto")
+            daily = re.search(patterns["per_day_limit"], desc, re.I)
+            maximum = re.search(patterns["max_amount"], desc, re.I)
+            if daily:
+                amount = coerce_limit_int(daily[1])
+                cap = coerce_limit_int(maximum[1]) if maximum else None
+                if limits.get("per_occurrence") in (None, amount, cap):
+                    limits["per_occurrence"] = amount
+
         if not limits.get("combined_single_limit") and "csl" in d:
             m = re.search(r"([0-9][0-9,]*(?:\.[0-9]+)?\s*[mk]?)", d)
             if m:
@@ -290,6 +340,10 @@ def normalize_limit_descriptors(coverages: list[dict[str, Any]]) -> list[dict[st
                     limits["per_occurrence"] = limits.get("per_occurrence") or pd
 
         row["limits"] = limits
+        if row.get("coverage_code") in POLICY_WIDE_AUTO_CODES:
+            row["vehicle_vin"] = None
+            if row in normalized:
+                continue
         normalized.append(row)
     return normalized
 

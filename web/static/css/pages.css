@@ -1001,7 +1001,7 @@
 
 .policy-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 20rem;
+  grid-template-columns: minmax(0, 1fr) 22rem;
   gap: 0;
   align-items: start;
   min-width: 0;
@@ -1021,7 +1021,7 @@
   align-content: start;
   gap: 36px;
   min-width: 0;
-  padding: 32px 12px 32px 36px;
+  padding: 32px 12px;
   background: var(--canvas);
 }
 
@@ -1044,6 +1044,9 @@
   margin: 0 0 18px;
   padding: 0 0 8px;
   border: 0;
+}
+
+.policy-workspace .section-heading {
   border-bottom: 1px solid var(--border);
 }
 
@@ -1197,7 +1200,7 @@
   min-width: 0;
 }
 
-.policy-workspace .coverage-row h3 {
+.policy-workspace .coverage-row h4 {
   margin: 0;
   color: var(--ink-strong);
   font: 700 .875rem/1.35 var(--font-display);
@@ -1298,7 +1301,7 @@
   margin: 0 0 4px;
 }
 
-.policy-workspace .policy-editor,
+.policy-workspace .policy-fields,
 .policy-workspace .vehicle-editor,
 .policy-workspace .driver-editor,
 .policy-workspace .coverage-editor,
@@ -1311,105 +1314,18 @@
   box-shadow: none;
 }
 
-.policy-workspace .policy-editor {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px 48px;
-}
-
-.policy-workspace .policy-editor label {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--border-soft);
-  color: var(--ink-secondary);
-  font: 500 .78rem/1.3 var(--font-body);
-  text-transform: none;
-  letter-spacing: 0;
-}
-
-.policy-workspace .policy-editor input {
-  min-height: 32px;
-  padding: 4px 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--ink-strong);
-  font: 650 .875rem/1.3 var(--font-body);
-}
-
-.policy-workspace .policy-editor input:focus {
-  outline: none;
-  box-shadow: 0 1px 0 var(--brand);
-}
-
-.policy-side .vehicle-editor-rows,
-.policy-side .driver-editor-rows,
-.policy-side .interest-editor-rows,
-.policy-workspace .coverage-editor-rows {
-  gap: 0;
+.policy-workspace .review-data-section {
   margin: 0;
-}
-
-.policy-side .vehicle-editor-row,
-.policy-side .driver-editor-row,
-.policy-side .interest-editor-row,
-.policy-workspace .coverage-editor-row {
-  grid-template-columns: 1fr;
-  gap: 8px;
-  margin: 0;
-  padding: 10px 0 14px;
+  padding: 0;
   border: 0;
-  border-bottom: 1px solid var(--border-soft);
   border-radius: 0;
   background: transparent;
+  box-shadow: none;
 }
 
-.policy-side .vehicle-editor-row legend,
-.policy-side .driver-editor-row legend,
-.policy-side .interest-editor-row legend,
-.policy-workspace .coverage-editor-row legend {
-  padding: 0;
-  color: var(--ink-muted);
-  font: 650 .68rem/1.2 var(--font-body);
-}
-
-.policy-side .vehicle-editor-row label,
-.policy-side .driver-editor-row label,
-.policy-side .interest-editor-row label,
-.policy-workspace .coverage-editor-row label {
-  gap: 3px;
-  color: var(--ink-secondary);
-  font: 500 .68rem/1.2 var(--font-body);
-  text-transform: none;
-  letter-spacing: 0;
-}
-
-.policy-side .vehicle-editor-row input,
-.policy-side .driver-editor-row input:not([type="checkbox"]),
-.policy-side .interest-editor-row input,
-.policy-side .interest-editor-row select,
-.policy-workspace .coverage-editor-row input,
-.policy-workspace .coverage-editor-row select {
-  min-height: 30px;
-  padding: 3px 0;
-  border: 0;
-  border-bottom: 1px solid var(--border-soft);
-  border-radius: 0;
-  background: transparent;
-  font-size: .82rem;
-}
-
-.policy-workspace .remove-vehicle,
-.policy-workspace .remove-driver,
-.policy-workspace .remove-interest,
-.policy-workspace .remove-coverage {
-  top: 8px;
-  right: 0;
-  padding: 0;
-  font-size: .72rem;
-  font-weight: 650;
+.policy-workspace [data-vehicle-row] .review-field:has(input[name$=".vin"], input[data-field="vin"], input[name$=".model"], input[data-field="model"]) {
+  grid-column: 1 / -1;
+  border-right: 0;
 }
 
 .policy-workspace .editor-actions {
@@ -2429,4 +2345,9 @@
   .settings-row-actions {
     flex-wrap: wrap;
   }
+}
+.policy-workspace .coverage-vehicle-group + .coverage-vehicle-group {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-soft);
 }

@@ -1,7 +1,7 @@
 from sqlalchemy import or_
 import re
 
-from core.database import Customer, CustomerEntity
+from core.database import Account, Customer, CustomerEntity, Party, Policy
 from core.insured_entity import infer_entity_type_for_insured_name, is_organization_name
 
 
@@ -22,8 +22,17 @@ class CustomerResolver:
         "enterprises",
     }
 
-    def __init__(self, session):
+    def __init__(self, session, *, tenant_id: int = 1):
         self.session = session
+        self.tenant_id = tenant_id
+
+    def _customers(self):
+        # Unbridged legacy customers belong only to the default tenant.
+        return self.session.query(Customer).filter(
+            or_(Customer.party_id.is_(None), Customer.party.has(Party.tenant_id == self.tenant_id)),
+            or_(Customer.account_id.is_(None), Customer.account.has(Account.tenant_id == self.tenant_id)),
+            or_(self.tenant_id == 1, Customer.party_id.is_not(None), Customer.account_id.is_not(None)),
+        )
 
     def resolve(self, extraction_result: dict) -> dict:
         p = extraction_result.get("policy", {})
@@ -38,12 +47,12 @@ class CustomerResolver:
         return self._resolve_commercial(insured_name, extraction_result)
 
     def _resolve_personal(self, insured_name: str) -> dict:
-        exact = self.session.query(Customer).filter(Customer.full_name.ilike(insured_name)).first()
+        exact = self._customers().filter(Customer.full_name.ilike(insured_name)).first()
         if exact:
             return self._matched(exact, "confirmed", f"Exact name match: '{insured_name}'")
 
         entity_match = (
-            self.session.query(Customer)
+            self._customers()
             .join(CustomerEntity)
             .filter(
                 CustomerEntity.entity_name.ilike(insured_name),
@@ -61,8 +70,22 @@ class CustomerResolver:
         return self._no_match(f"No match found for '{insured_name}'")
 
     def _resolve_commercial(self, insured_name: str, extraction_result: dict) -> dict:
+        # Reuse an operator-confirmed policy/contact link in this tenant.
+        # A name match suggests a contact; it never assigns ownership.
+        business = (extraction_result.get("policy", {}).get("business_name") or insured_name).strip()
+        contacts = (
+            self._customers().join(Policy, Policy.customer_id == Customer.id)
+            .join(Account, Policy.account_id == Account.id)
+            .filter(Account.tenant_id == self.tenant_id, or_(
+                Policy.insured_name.ilike(insured_name), Policy.business_name.ilike(business),
+            )).distinct().limit(2).all()
+        )
+        if len(contacts) == 1:
+            return self._matched(contacts[0], "suggested", "This business already has a policy linked to this customer. Confirm to use the same customer.")
+        if len(contacts) > 1:
+            return self._no_match("This business has policies linked to different customers. Select the appropriate customer.")
         entity_match = (
-            self.session.query(Customer)
+            self._customers()
             .join(CustomerEntity)
             .filter(CustomerEntity.entity_name.ilike(insured_name))
             .first()
@@ -73,7 +96,7 @@ class CustomerResolver:
         embedded_owner = self.extract_embedded_owner_name(insured_name)
         if embedded_owner:
             owner_name = embedded_owner["owner_name"]
-            owner_match = self.session.query(Customer).filter(Customer.full_name.ilike(owner_name)).first()
+            owner_match = self._customers().filter(Customer.full_name.ilike(owner_name)).first()
             if owner_match:
                 return self._matched(
                     owner_match,
@@ -89,7 +112,7 @@ class CustomerResolver:
             driver_name = (driver.get("full_name") or "").strip()
             if not driver_name:
                 continue
-            driver_match = self.session.query(Customer).filter(Customer.full_name.ilike(driver_name)).first()
+            driver_match = self._customers().filter(Customer.full_name.ilike(driver_name)).first()
             if driver_match:
                 return self._matched(
                     driver_match,
@@ -141,7 +164,7 @@ class CustomerResolver:
             return None
         last_name = tokens[-1]
 
-        query = self.session.query(Customer).join(CustomerEntity).filter(
+        query = self._customers().join(CustomerEntity).filter(
             CustomerEntity.entity_name.ilike(f"%{last_name}%")
         )
         if entity_type:

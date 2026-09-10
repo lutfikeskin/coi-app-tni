@@ -31,7 +31,18 @@ def test_upload_page_renders_dropzone(admin_page, base_url):
     assert_no_forbidden_markers(admin_page)
 
 
-def test_seeded_review_page_shows_editors_and_actions(admin_page, base_url, e2e_seed):
+def test_seeded_review_page_shows_editors_and_actions(admin_page, base_url, e2e_seed, e2e_env):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from core.application.artifact_storage_fs import FileSystemArtifactStore
+    from core.application.extraction_jobs import ExtractionJobService
+    engine = create_engine(e2e_env["database_url"])
+    with Session(engine) as session:
+        service = ExtractionJobService(session, FileSystemArtifactStore(str(e2e_env["artifact_dir"])))
+        job = service.operations.get(e2e_seed.review_job_uuid)
+        service._write_review_draft_artifact(job, {"policy_overrides": {"liability_limit": "$2,000,000"}}, version=1)
+        session.commit()
+    engine.dispose()
     errors = attach_console_collector(admin_page)
     review_url = (
         f"{base_url}/policies/process/jobs/{e2e_seed.review_job_uuid}/review"
@@ -40,6 +51,26 @@ def test_seeded_review_page_shows_editors_and_actions(admin_page, base_url, e2e_
     assert response is not None
     assert response.status == 200
 
+    expect(admin_page.locator('[name="liability_limit"]')).to_have_count(0)
+    expect(admin_page.locator('form[data-review-draft-autosave]')).to_have_count(0)
+    admin_page.get_by_role("button", name="Add coverage", exact=True).click()
+    admin_page.locator('[name="coverages.0.coverage_code"]').select_option("AUTO_LIAB_CSL")
+    amount = admin_page.locator('[name="coverages.0.combined_single_limit"]')
+    amount.fill("1-2m")
+    with admin_page.expect_response(re.compile(r"/review/draft$")) as invalid:
+        admin_page.get_by_role("button", name="Save revised draft").click()
+    assert invalid.value.status == 422
+    expect(amount).to_have_value("1-2m")
+    # The intentionally rejected request is reported by the browser console.
+    errors[:] = [error for error in errors if "422" not in error]
+    amount.fill("2000000")
+    with admin_page.expect_response(re.compile(r"/review/draft$")) as revised:
+        admin_page.get_by_role("button", name="Save revised draft").click()
+    assert revised.value.status == 200
+    expect(admin_page.locator('form[data-review-draft-autosave]')).to_have_count(1)
+    with admin_page.expect_response(re.compile(r"/review/draft/discard$")) as discarded:
+        admin_page.get_by_role("button", name="Discard draft", exact=True).click()
+    assert discarded.value.status == 200
     expect(admin_page.locator('input[name="insured_name"]')).to_be_visible()
     expect(admin_page.get_by_role("button", name="Save to the Database")).to_be_visible()
     expect(admin_page.get_by_role("button", name=re.compile(r"Discard"))).to_be_visible()
@@ -59,17 +90,12 @@ def test_review_evidence_jump_and_restore_autosave(admin_page, base_url, e2e_see
     expect(evidence).to_be_visible()
     viewer = admin_page.locator("#review-pdf-viewer")
     expect(viewer.locator("iframe")).to_have_attribute("loading", "lazy")
+    expect(viewer.locator("iframe")).to_have_attribute("src", re.compile(r"#navpanes=0$"))
+    expect(viewer.locator("canvas, .coi-pdf-toolbar")).to_have_count(0)
     evidence.click()
-    # Enhanced path (PDF.js canvas + toolbar) or iframe-fragment fallback.
-    try:
-        expect(viewer.locator("canvas.coi-pdf-canvas")).to_be_attached(timeout=10_000)
-        expect(viewer.locator("[data-pdf-page-label]")).to_have_text(
-            re.compile(r"Page 2 / 2"), timeout=10_000
-        )
-    except AssertionError:
-        expect(viewer.locator("iframe")).to_have_attribute(
-            "src", re.compile(r"#page=2$")
-        )
+    expect(viewer.locator("iframe")).to_have_attribute(
+        "src", re.compile(r"#navpanes=0&page=2$")
+    )
 
     insured_name = admin_page.locator('input[name="insured_name"]')
     with admin_page.expect_response(re.compile(r"/review/draft$"), timeout=10_000) as draft_info:
@@ -209,12 +235,22 @@ def test_selected_upload_files_can_be_removed_and_cleared(
     upload_input = admin_page.locator("[data-upload-input]")
     upload_input.set_input_files([str(first), str(second)])
 
+    admin_page.locator('[data-upload-dropzone]').evaluate("""zone => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(['%PDF-1.4'], 'third-policy.pdf', {type: 'application/pdf'}));
+      transfer.items.add(new File(['%PDF-1.4'], 'fourth-policy.pdf', {type: 'application/pdf'}));
+      zone.dispatchEvent(new DragEvent('drop', {bubbles: true, dataTransfer: transfer}));
+    }""")
+
     selection = admin_page.locator("[data-upload-selection]")
     expect(selection).to_be_visible()
-    expect(selection.locator("li")).to_have_count(2)
+    expect(selection.locator("li")).to_have_count(4)
+    assert upload_input.evaluate("input => [...input.files].map(file => file.name)") == [
+        "first-policy.pdf", "second-policy.pdf", "third-policy.pdf", "fourth-policy.pdf",
+    ]
     admin_page.locator('[data-upload-remove="0"]').click()
-    expect(selection.locator("li")).to_have_count(1)
-    assert upload_input.evaluate("input => input.files.length") == 1
+    expect(selection.locator("li")).to_have_count(3)
+    assert upload_input.evaluate("input => input.files.length") == 3
 
     admin_page.locator("[data-upload-clear]").click()
     expect(selection).to_be_hidden()
@@ -550,3 +586,61 @@ def test_related_policy_button_stages_hidden_value(admin_page, base_url):
     admin_page.locator("button[data-set-related-policy]").click()
     expect(admin_page.locator('input[name="related_policy_id"]')).to_have_value("4242")
     assert_no_console_errors(errors)
+
+
+def test_document_queue_tracks_running_waiting_and_cancelled_uploads(admin_page, base_url, e2e_env, tmp_path):
+    import hashlib
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from core.application.artifact_storage_fs import FileSystemArtifactStore
+    from core.application.extraction_jobs import ExtractionJobService
+    from core.audit import AuditActor
+    from core.database import AppUser, Job
+    from support.seed import LOCAL_ADMIN_EMAIL
+
+    engine = create_engine(e2e_env["database_url"])
+    job_ids = []
+    with Session(engine) as session:
+        user = session.query(AppUser).filter_by(email=LOCAL_ADMIN_EMAIL).one()
+        service = ExtractionJobService(session, FileSystemArtifactStore(str(e2e_env["artifact_dir"])), actor=AuditActor(user_id=user.id, email=user.email, role=user.role))
+        for index, name in enumerate(["Fleet-policy.pdf", "Renewal-policy.pdf", "Vehicle-schedule.pdf"]):
+            pdf = blank_pdf(pages=index + 1)
+            job = service.create_process_pdf_job(content=pdf, filename=name, content_type="application/pdf", sha256=hashlib.sha256(pdf).hexdigest(), idempotency_key=f"queue-display-{index}")
+            job_ids.append(str(job.snapshot.job_id))
+        session.query(Job).filter_by(job_uuid=job_ids[0]).one().status = "running"
+        session.commit()
+    errors = attach_console_collector(admin_page)
+    try:
+        admin_page.goto(f"{base_url}/policies/process")
+        queue = admin_page.locator("#process-policies-queue")
+        running = queue.locator(".process-job-row", has_text="Fleet-policy.pdf")
+        waiting = queue.locator(".process-job-row", has_text="Renewal-policy.pdf")
+        expect(queue.locator(".process-job-row").first).to_contain_text("Fleet-policy.pdf")
+        expect(running).to_contain_text("Reading policy")
+        expect(waiting).to_contain_text("Upload received")
+        expect(waiting.locator("progress")).to_have_count(0)
+        expect(queue.locator(".process-queue-count")).to_contain_text("2 queued")
+        for width in (1365, 540):
+            admin_page.set_viewport_size({"width": width, "height": 900})
+            close_nav = admin_page.get_by_role("button", name="Close", exact=True)
+            if width == 540 and close_nav.is_visible():
+                close_nav.click()
+            queue.scroll_into_view_if_needed()
+            assert admin_page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            admin_page.screenshot(path=str(tmp_path / f"document-queue-{width}.png"), animations="disabled")
+        with Session(engine) as session:
+            session.query(Job).filter_by(job_uuid=job_ids[2]).one().status = "running"
+            session.commit()
+        expect(queue.locator(".process-queue-count")).to_contain_text("2 processing", timeout=10_000)
+        expect(queue.locator(".process-queue-count")).to_contain_text("1 queued")
+        waiting.get_by_role("button", name="Cancel", exact=True).click()
+        expect(waiting).to_contain_text("Cancelled")
+        expect(queue.locator(".process-queue-count")).to_contain_text("0 queued")
+        assert_no_console_errors(errors)
+    finally:
+        with Session(engine) as session:
+            for job in session.query(Job).filter(Job.job_uuid.in_(job_ids)):
+                job.status = "cancelled"
+                job.error_code = "discarded_by_user"
+            session.commit()
+        engine.dispose()

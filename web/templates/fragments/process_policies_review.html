@@ -11,6 +11,9 @@
   {# Always rendered (hidden when empty) so draft autosave can sync it without
      swapping the whole section. Never remove this id. #}
   <p id="process-policies-draft-notice" class="form-notice {% if review.draft_notice_tone == 'error' %}notice-warning{% elif review.draft_notice_tone == 'success' %}notice-success{% endif %}" role="status"{% if not review.draft_notice %} hidden{% endif %}>{{ review.draft_notice }}</p>
+  {% if review.available and review.unavailable_reason %}
+  <p class="form-notice notice-warning" role="alert">{{ review.unavailable_reason }}</p>
+  {% endif %}
   {% if review.disposition_message %}<p class="form-notice" role="status">{{ review.disposition_message }}</p>{% endif %}
   {% if review.policy_href %}<p class="review-saved-link"><a class="primary-button" href="{{ review.policy_href }}">Open saved policy</a></p>{% endif %}
 
@@ -35,12 +38,9 @@
   <div class="review-context" aria-label="Document summary">
     <span><strong>{{ review.document_type }}</strong> document</span>
     <span><strong>{{ review.policy_type }}</strong> policy</span>
-    <span>System disposition: <strong>{{ review.system_review_disposition }}</strong></span>
-    <span>{% if review.extractable_label == "Yes" %}Ready to save{% else %}Not extractable{% endif %}</span>
+    <span>Compare the extracted information with the document</span>
   </div>
-  {% if review.system_reason_codes %}
-  <p class="form-notice notice-warning" role="status">System reason codes: {% for code in review.system_reason_codes %}<code>{{ code }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>
-  {% endif %}
+  {% if not review.can_save and review.extractable_label == "No" %}<p class="form-notice notice-warning">No usable policy information was extracted from this document.</p>{% endif %}
 
   {% if review.can_skip %}
   <form id="process-policies-skip-form" method="post" action="{{ review.skip_action }}" data-dirty-leave-guard>
@@ -53,11 +53,11 @@
     <aside class="review-split-viewer" aria-labelledby="review-source-heading">
       <div class="review-panel-heading">
         <div><p class="page-kicker">Source</p><h3 id="review-source-heading">Uploaded PDF</h3></div>
-        {% if review.has_source_document %}<a href="{{ review.document_href }}" target="_blank" rel="noopener">Open PDF</a>{% endif %}
+        {% if review.has_source_document %}<a href="{{ review.document_href }}#navpanes=0" target="_blank" rel="noopener">Open PDF</a>{% endif %}
       </div>
       {% if review.has_source_document %}
       <div class="pdf-preview-frame" id="review-pdf-viewer" aria-label="Source document preview" data-pdf-viewer>
-        <iframe src="{{ review.document_href }}" title="Uploaded policy PDF" width="100%" height="760" loading="lazy"></iframe>
+        <iframe src="{{ review.document_href }}#navpanes=0" title="Uploaded policy PDF" width="100%" height="760" loading="lazy"></iframe>
       </div>
       {% else %}
       <p class="section-empty">The source PDF is no longer available for preview.</p>
@@ -104,22 +104,34 @@
             <button type="button" class="review-diff-popover-close" popovertarget="review-diff-popover" popovertargetaction="hide" aria-label="Close differences">×</button>
           </div>
           <div class="review-diff-popover-body">
+            <p>These are the changes saving will make. Items marked “Will be removed” are missing from this review and will be deleted from the current policy.</p>
             <div class="review-diff-list">
-              {% for row in review.diff_rows %}{% if row.change_kind != 'unchanged' %}
+              {% for field, group in review.diff_rows | groupby('field') %}
+              {% if field in ('vehicles', 'coverages') %}
+              <details class="review-diff-item">
+                <summary>{{ field | title }} — {{ group | selectattr('change_kind', 'equalto', 'changed') | list | length }} changed, {{ group | selectattr('change_kind', 'equalto', 'added') | list | length }} added, {{ group | selectattr('change_kind', 'equalto', 'removed') | list | length }} removed</summary>
+              {% endif %}
+              {% for row in group %}{% if row.change_kind != 'unchanged' %}
+              {% set metadata = row.field in ('premium_source', 'premium_synced_at', 'premium_match_status', 'policy_type', 'document_type') %}
+              {% if metadata %}<details class="review-diff-item"><summary>Classification / source metadata — {{ row.label }}</summary>{% endif %}
               <article class="review-diff-item review-diff-item-{{ row.change_kind }}">
                 <h4>{{ row.label }}</h4>
+                {% if row.change_kind == 'removed' %}<p>Will be removed</p>{% elif row.change_kind == 'added' %}<p>Will be added</p>{% endif %}
                 <div class="review-diff-pair">
                   <div class="review-diff-side">
-                    <span class="review-diff-kicker">Database</span>
+                    <span class="review-diff-kicker">Current policy</span>
                     <p class="review-diff-value{% if row.database_value == '—' or row.database_value == 'None' %} is-empty{% endif %}">{{ row.database_value }}</p>
                   </div>
                   <div class="review-diff-side">
-                    <span class="review-diff-kicker">Review</span>
+                    <span class="review-diff-kicker">After saving</span>
                     <p class="review-diff-value{% if row.edited_value == '—' or row.edited_value == 'None' %} is-empty{% endif %}">{{ row.edited_value }}</p>
                   </div>
                 </div>
               </article>
+              {% if metadata %}</details>{% endif %}
               {% endif %}{% endfor %}
+              {% if field in ('vehicles', 'coverages') %}</details>{% endif %}
+              {% endfor %}
             </div>
           </div>
         </div>
@@ -177,15 +189,37 @@
       </section>
       {% endif %}
 
-      {% if review.can_save %}
+      {% if review.can_save or review.legacy_limit_edits %}
       <form method="post" action="{{ review.save_action }}" data-error-message="The policy could not be saved. Your review edits remain on this page." data-allow-error-swap class="review-save-form" id="process-policies-review-form"
         data-dirty-leave data-dirty-leave-message="You have unsaved review edits. Leave without saving?"
-        data-review-draft-autosave data-review-draft-action="{{ review.draft_action }}">
+        {% if not review.legacy_limit_edits %}data-review-draft-autosave{% endif %} data-review-draft-action="{{ review.draft_action }}">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <input type="hidden" name="idempotency_key" value="{{ review.save_idempotency_key }}">
-        <input type="hidden" name="expected_draft_version" value="{{ review.draft_version }}">
+          <input type="hidden" name="expected_draft_version" value="{{ review.draft_version }}">
 
         {% if review.has_draft %}<p class="review-draft-status" role="status">Saved draft loaded</p>{% endif %}
+        {% if review.system_review_disposition == "BLOCK" %}
+        <div class="form-notice notice-warning" role="alert">
+          <strong>Correct the highlighted information before saving.</strong>
+          <p>The checkbox confirms the proposed changes; it does not override errors in the extracted data.</p>
+          <ul>
+            {% for field in review.editable_policy_fields if field.error %}
+            <li><a href="#review-field-{{ field.name }}">{{ field.label }}</a>: {{ field.error }}</li>
+            {% endfor %}
+            {% for editor, label, prefix in [(review.vehicle_editor, 'Vehicle', 'vehicle'), (review.coverage_editor, 'Coverage', 'coverage'), (review.driver_editor, 'Driver', 'driver'), (review.interest_editor, 'Additional interest', 'interest')] %}
+              {% if editor %}{% for row in editor.rows %}{% for field, message in row.errors.items() %}
+              <li><a href="#{{ prefix }}-{{ row.index }}-{{ field }}">{{ label }} {{ row.index + 1 }} — {{ field | replace('_', ' ') | title }}</a>: {{ message }}</li>
+              {% endfor %}{% endfor %}{% endif %}
+            {% endfor %}
+          </ul>
+        </div>
+        {% endif %}
+        {% if review.legacy_limit_edits %}
+        <div class="form-notice notice-warning" role="alert">
+          <p>This draft contains old policy-limit edits. Re-enter them in Coverages, then save the revised draft. Autosave and policy saving are paused.</p>
+          <dl>{% for key, value in review.legacy_limit_edits.items() %}<dt>{{ key | replace('_', ' ') | title }}</dt><dd>{{ value or 'Cleared' }}</dd>{% endfor %}</dl>
+        </div>
+        {% endif %}
 
         {% if not review.is_endorsement %}
         {% macro review_editable_field(field) -%}
@@ -234,42 +268,38 @@
           <div class="section-heading">
             <h3 id="review-policy-fields-heading">Policy details</h3>
           </div>
-          {% if review.editable_identity_fields %}
+          {% if review.editable_policy_fields %}
           <div class="review-field-list" data-review-field-list>
-          {% for field in review.editable_identity_fields %}{{ review_editable_field(field) }}{% endfor %}
+          {% for field in review.editable_policy_fields %}{{ review_editable_field(field) }}{% endfor %}
           </div>
-          {% elif not review.editable_limit_fields %}
+          {% else %}
           <p class="section-empty">No editable policy fields were extracted.</p>
           {% endif %}
         </section>
-
-        {% if review.editable_limit_fields %}
-        <section class="review-data-section" aria-labelledby="review-policy-limits-heading">
-          <div class="section-heading">
-            <h3 id="review-policy-limits-heading">Policy limits</h3>
-          </div>
-          <div class="review-field-list" data-review-field-list>
-          {% for field in review.editable_limit_fields %}{{ review_editable_field(field) }}{% endfor %}
-          </div>
-        </section>
-        {% endif %}
 
         {% from "fragments/process_policies_review_editors.html" import review_vehicle_editor, review_driver_editor, review_coverage_editor, review_interest_editor %}
         {% if review.coverage_editor %}{{ review_coverage_editor(review.coverage_editor) }}{% endif %}
         {% if review.vehicle_editor %}{{ review_vehicle_editor(review.vehicle_editor) }}{% endif %}
         {% if review.driver_editor %}{{ review_driver_editor(review.driver_editor) }}{% endif %}
         {% if review.interest_editor %}{{ review_interest_editor(review.interest_editor) }}{% endif %}
+        {% if review.has_existing_policy %}
+        <p class="form-notice">Existing additional interests are preserved when replacing this policy.</p>
+        {% set table = review.interest_table %}{% include "fragments/process_policies_review_table.html" %}
+        {% endif %}
         {% endif %}
 
         <section class="review-action-bar" aria-label="Review actions">
-          {% if review.has_existing_policy and not review.is_noop_match %}
+          {% if review.can_save and review.has_existing_policy and not review.is_noop_match %}
           <label class="update-confirmation" for="confirm-existing-update">
             <input id="confirm-existing-update" type="checkbox" name="confirm_existing_update" value="1" required data-review-save-only>
             I reviewed the differences and confirm updating the existing policy.
           </label>
           {% endif %}
           <div class="review-action-buttons">
-            <button type="submit" class="primary-button">Save to the Database</button>
+            {% if review.legacy_limit_edits %}
+            <button type="submit" class="primary-button" name="replace_legacy_limit_edits" value="1"
+              formaction="{{ review.draft_action }}">Save revised draft</button>
+            {% else %}<button type="submit" class="primary-button">Save to the Database</button>{% endif %}
             {% if review.can_skip %}<button type="submit" class="secondary-button" form="process-policies-skip-form">Discard</button>{% endif %}
             {% if review.has_draft %}<button type="button" class="quiet-button" data-review-draft-discard data-review-draft-discard-action="{{ review.draft_discard_action }}">Discard draft</button>{% endif %}
           </div>

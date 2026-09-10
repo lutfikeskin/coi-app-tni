@@ -4,7 +4,7 @@ import re
 
 from core.coverage_normalization import coerce_limit_int, parse_slash_limits
 
-_AUTO_LIAB_CODES = frozenset({"AUTO_LIAB_BI", "AUTO_LIAB_CSL", "AUTO_LIAB_PD"})
+_AUTO_LIAB_CODES = frozenset({"AUTO_LIAB_BI", "AUTO_LIAB_CSL", "AUTO_LIAB_PD", "NTL"})
 _UM_CODES = frozenset({"UM_BI", "UM_CSL", "UM_PD", "UIM_BI", "UIM_CSL", "UIM_PD"})
 _GL_CODES = frozenset({"GL_OCCURRENCE", "GL_AGGREGATE", "GL_PRODUCTS_COMP_OPS"})
 
@@ -51,27 +51,6 @@ def _parse_split_liability(value, *, bi_code: str = "AUTO_LIAB_BI", pd_code: str
             }
         )
     return out
-
-
-def _merge_backfill_row(existing: list[dict], row: dict) -> list[dict]:
-    """Update or append a single backfill row by coverage_code."""
-    code = row.get("coverage_code")
-    if not code:
-        return list(existing or [])
-    merged = [dict(c) for c in (existing or []) if isinstance(c, dict)]
-    row = {k: v for k, v in row.items() if k != "_backfill_source"}
-    for idx, cov in enumerate(merged):
-        if cov.get("coverage_code") == code:
-            updated = dict(cov)
-            if row.get("limits"):
-                updated["limits"] = dict(row["limits"])
-            for key in ("deductible", "limit_descriptor", "limit_structure", "family"):
-                if key in row and row[key] is not None:
-                    updated[key] = row[key]
-            merged[idx] = updated
-            return merged
-    merged.append(row)
-    return merged
 
 
 def _derive_flat_targets(existing: list, flat: dict, policy_type: str, *, skip_existing_codes: bool) -> list[dict]:
@@ -250,5 +229,15 @@ def apply_flat_limit_edits(existing: list, flat: dict, policy_type: str) -> list
     targets = _derive_flat_targets(existing, flat, policy_type, skip_existing_codes=False)
     merged = [dict(c) for c in (existing or []) if isinstance(c, dict)]
     for row in targets:
-        merged = _merge_backfill_row(merged, row)
+        row.pop("_backfill_source", None)
+        for coverage in merged:
+            if coverage.get("coverage_code") == row["coverage_code"]:
+                if row.get("limits"):
+                    coverage["limits"] = dict(row["limits"])
+                for key in ("deductible", "limit_descriptor", "limit_structure", "family"):
+                    if row.get(key) is not None:
+                        coverage[key] = row[key]
+                break
+        else:
+            merged.append(row)
     return merged

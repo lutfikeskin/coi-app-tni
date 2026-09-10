@@ -3,7 +3,7 @@
     <div>
       <p class="page-kicker">Batch intake</p>
     </div>
-    <span class="process-upload-limit">Up to {{ corpus.max_files }} PDFs · {{ corpus.max_bytes_label }} each</span>
+    <span class="process-upload-limit">Up to {{ corpus.max_files }} PDFs · {{ corpus.max_bytes_label }} each · {{ corpus.max_pages }} pages per PDF</span>
   </div>
   {% if not corpus.enabled %}<p class="form-notice notice-warning">{{ corpus.note }}</p>{% endif %}
   {% if corpus.enabled %}

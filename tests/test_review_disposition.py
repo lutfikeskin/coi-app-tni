@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from io import BytesIO
 from uuid import UUID, uuid4
 
+import pytest
 from pypdf import PdfWriter
 from fastapi.testclient import TestClient
 
@@ -253,6 +254,22 @@ def test_queue_orders_dispositions_without_using_confidence():
     assert tuple(field.name for field in filtered.editable_policy_fields) == tuple(
         field.name for field in all_fields.editable_policy_fields
     )
+    assert filtered.editable_policy_fields == all_fields.editable_policy_fields
+    assert filtered.low_confidence_count == all_fields.low_confidence_count == 1
+    assert filtered.medium_confidence_count == all_fields.medium_confidence_count == 0
+
+
+@pytest.mark.parametrize("changes", [
+    {"review_disposition": "saved"},
+    {"data": {"extractable": False}},
+    {"data": {"policy_data_source": "endorsement_summary"}},
+])
+def test_disabled_review_has_no_collection_editors(changes):
+    options = dict(job_uuid=str(uuid4()), display_filename="policy.pdf",
+                   extraction_run_id=None, data={"extractable": True}, preview=None)
+    review = build_extraction_review_read(**{**options, **changes})
+    assert (review.vehicle_editor, review.driver_editor,
+            review.coverage_editor, review.interest_editor) == (None, None, None, None)
 
 
 def test_http_review_presents_safe_disposition_and_preserves_authorization(monkeypatch, tmp_path):
@@ -331,8 +348,8 @@ def test_http_review_presents_safe_disposition_and_preserves_authorization(monke
         client.cookies.set("coi_session", session.raw_token)
         response = client.get(f"/policies/process/jobs/{job_uuid}/review")
         assert response.status_code == 200
-        assert "System disposition: <strong>REVIEW</strong>" in response.text
-        assert "DUPLICATE_VIN" in response.text
+        assert "Compare the extracted information with the document" in response.text
+        assert "DUPLICATE_VIN" not in response.text
         assert "PRIVATE RAW MESSAGE" not in response.text
         assert "PRIVATE PROVIDER RESPONSE" not in response.text
         assert "vehicles[1].vin" not in response.text

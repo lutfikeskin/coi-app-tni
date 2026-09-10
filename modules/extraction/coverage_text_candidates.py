@@ -16,7 +16,7 @@ from core.coverage_ontology import (
     is_coverage_allowed_for_policy_type,
     validate_coverage,
 )
-from utils.vehicle_utils import normalize_vin
+from utils.vehicle_utils import VIN_PATTERN, normalize_vin
 
 
 _MONEY_RE = re.compile(r"\$?\s*([0-9][0-9,]*(?:\.\d{2})?)")
@@ -153,6 +153,7 @@ def _extract_rental_candidates(
     page_index: int,
     lines: list[str],
     patterns: dict[str, dict[str, str]],
+    sole_vin: str | None,
 ) -> list[dict[str, Any]]:
     candidates: list[dict[str, Any]] = []
     rental_patterns = patterns.get("RENTAL", {})
@@ -161,7 +162,14 @@ def _extract_rental_candidates(
     for index, line in enumerate(lines):
         if "rental" not in line.lower():
             continue
-        window = " ".join(lines[index : min(len(lines), index + 8)])
+        # The single-vehicle schedule can put its cap after the premium columns.
+        # Never carry a match across the start of another vehicle schedule.
+        end = len(lines) if sole_vin else min(len(lines), index + 8)
+        for next_index in range(index + 1, end):
+            if any(VIN_PATTERN.fullmatch(token) for token in re.split(r"\W+", lines[next_index])):
+                end = next_index
+                break
+        window = " ".join(lines[index:end])
         per_day = (
             re.search(per_day_pattern, window, flags=re.IGNORECASE)
             if per_day_pattern
@@ -184,9 +192,10 @@ def _extract_rental_candidates(
             _candidate(
                 coverage_code="RENTAL",
                 limits={"per_occurrence": amount},
+                vehicle_vin=sole_vin,
                 page_index=page_index,
                 matched_text=window,
-                action="replace_limit",
+                action="replace_limit" if sole_vin else "suggest_only",
                 metadata={"max_amount": max_amount} if max_amount else None,
             )
         )
@@ -202,27 +211,18 @@ def _extract_physical_damage_candidates(
 ) -> list[dict[str, Any]]:
     candidates: list[dict[str, Any]] = []
     for index, line in enumerate(lines):
-        if _matches(patterns.get("COMP", {}).get("schedule_line"), line):
+        for code in ("COMP", "COLL"):
+            if not _matches(patterns.get(code, {}).get("schedule_line"), line):
+                continue
             window = " ".join(lines[index : min(len(lines), index + 5)])
-            amount = _money_value(window)
+            # A nearby premium or stated value is not a deductible. Require its
+            # label directly before the amount, including split glass schedules.
+            match = re.search(r"\bdeductible\s*[:\-]?\s*(\$?\s*[0-9][0-9,]*(?:\.00)?)(?=\s|/|$)", window, re.I)
+            amount = _money_value(match[1]) if match else None
             if amount is not None:
                 candidates.append(
                     _candidate(
-                        coverage_code="COMP",
-                        deductible=amount,
-                        vehicle_vin=sole_vin,
-                        page_index=page_index,
-                        matched_text=window,
-                        action="add_missing" if sole_vin else "suggest_only",
-                    )
-                )
-        if _matches(patterns.get("COLL", {}).get("schedule_line"), line):
-            window = " ".join(lines[index : min(len(lines), index + 5)])
-            amount = _money_value(window)
-            if amount is not None:
-                candidates.append(
-                    _candidate(
-                        coverage_code="COLL",
+                        coverage_code=code,
                         deductible=amount,
                         vehicle_vin=sole_vin,
                         page_index=page_index,
@@ -248,7 +248,7 @@ def extract_coverage_text_candidates(
     for page_index, lines in _page_lines(processor):
         for candidate in (
             _extract_um_uim_candidates(page_index, lines, patterns)
-            + _extract_rental_candidates(page_index, lines, patterns)
+            + _extract_rental_candidates(page_index, lines, patterns, sole_vin)
             + _extract_physical_damage_candidates(
                 page_index,
                 lines,
@@ -318,35 +318,11 @@ def _candidate_vehicle_identity(candidate: dict[str, Any]) -> str | None:
     return normalize_vin(candidate.get("vehicle_vin"))
 
 
-def _candidate_priority(candidate: dict[str, Any]) -> tuple[int, int, str, int]:
-    """Prefer explicit deductible text over nearby premium amounts.
-
-    Progressive declarations can expose a deductible row and a following
-    premium row using the same coverage label.  The deductible-labelled match
-    is the applicable fact; the premium is an alternative candidate, not a
-    fallback mutation.  The remaining fields make selection deterministic
-    without relying on parser/list ordering.
-    """
-    code = candidate.get("coverage_code")
-    matched_text = str(candidate.get("matched_text") or "").lower()
-    deductible_pos = matched_text.find("deductible")
-    premium_pos = matched_text.find("premium")
-    if code in {"COMP", "COLL"}:
-        explicit_deductible = int(
-            deductible_pos >= 0 and (premium_pos < 0 or deductible_pos < premium_pos)
-        )
-        # Lower sort values win.  A direct deductible match outranks a nearby
-        # premium amount regardless of the order candidates were discovered.
-        return (
-            0 if explicit_deductible else 1,
-            int(candidate.get("page_index") or 0),
-            matched_text,
-            int(candidate.get("deductible") or 0),
-        )
+def _candidate_priority(candidate: dict[str, Any]) -> tuple[int, str, int]:
+    """Stable source order for candidates that passed the text parser."""
     return (
-        0,
         int(candidate.get("page_index") or 0),
-        matched_text,
+        str(candidate.get("matched_text") or "").lower(),
         int(candidate.get("deductible") or 0),
     )
 
@@ -360,10 +336,7 @@ def _existing_for_candidate(
 ) -> list[dict[str, Any]]:
     code = candidate.get("coverage_code")
     if candidate.get("action") == "replace_limit" and code == "RENTAL":
-        # Rental is a policy-level limit in the source text.  Match all
-        # existing Rental rows by coverage semantics, including a row that is
-        # already bound to a vehicle, so replacement cannot create a duplicate
-        # unbound row.
+        # Require one existing rental row; never choose between vehicle rows.
         return [
             coverage
             for coverage in coverages
@@ -397,9 +370,6 @@ def _apply_one_candidate(
 
     existing = _existing_for_candidate(coverages, candidate)
     if action == "replace_limit":
-        # Replacement is valid only when the source provides an explicit
-        # maximum and exactly one existing Rental row is that maximum.  A
-        # missing or ambiguous existing row is suggestion-only as well.
         if not existing:
             audit.append(_audit_record(candidate, "suggested", "rental_existing_required"))
             return
@@ -408,19 +378,29 @@ def _apply_one_candidate(
             return
 
         current = existing[0]
+        current_vin = normalize_vin(current.get("vehicle_vin"))
+        source_vin = _candidate_vehicle_identity(candidate)
+        if current_vin and source_vin and current_vin != source_vin:
+            audit.append(_audit_record(candidate, "suggested", "rental_ambiguous_existing"))
+            return
         candidate_limits = row.get("limits") or {}
         max_amount = coerce_limit_int(
             (candidate.get("metadata") or {}).get("max_amount")
         )
-        current_amount = coerce_limit_int(
-            (current.get("limits") or {}).get("per_occurrence")
-        )
-        if max_amount is None:
-            audit.append(_audit_record(candidate, "suggested", "rental_max_required"))
-        elif current_amount != max_amount:
+        current_value = (current.get("limits") or {}).get("per_occurrence")
+        current_amount = coerce_limit_int(current_value)
+        daily_amount = candidate_limits.get("per_occurrence")
+        if current_value not in (None, "") and (
+            current_amount is None or current_amount not in (daily_amount, max_amount)
+        ):
             audit.append(_audit_record(candidate, "suggested", "rental_limit_conflict"))
-        elif candidate_limits and current.get("limits") != candidate_limits:
+            return
+        descriptor = f"{_money_display(daily_amount)} per day"
+        if max_amount is not None:
+            descriptor += f"; maximum {_money_display(max_amount)}"
+        if current.get("limits") != candidate_limits or current.get("limit_descriptor") != descriptor:
             current["limits"] = candidate_limits
+            current["limit_descriptor"] = descriptor
             audit.append(_audit_record(candidate, "applied", "replaced_limit"))
         else:
             audit.append(_audit_record(candidate, "skipped", "already_matching"))

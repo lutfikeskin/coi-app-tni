@@ -265,6 +265,22 @@ def _kimpho_shaped_payload(*, premium: str = "$2,800") -> dict:
     }
 
 
+@pytest.mark.parametrize("invalid_vin", [False, True])
+def test_final_product_validation_accepts_bundled_gl_but_rejects_invalid_vin(mock_db_session, invalid_vin):
+    payload = _kimpho_shaped_payload()
+    payload["classification"]["policy_type"] = "commercial_auto"
+    if invalid_vin:
+        payload["vehicles"][0]["vin"] = "INVALID"
+        with pytest.raises(ApplicationValidationError) as error:
+            PolicyPersistenceService(mock_db_session).save_policy_from_extraction(payload)
+        assert "INVALID_VIN" in {field.code for field in error.value.field_errors}
+        assert mock_db_session.query(Policy).count() == 0
+        assert mock_db_session.query(PolicyRevision).count() == 0
+    else:
+        assert PolicyPersistenceService(mock_db_session).save_policy_from_extraction(payload)[0]
+        assert len(mock_db_session.query(Policy).one().coverages) == 28
+
+
 def test_kimpho_shaped_noop_reextraction_links_run_without_history_or_provenance(mock_db_session):
     initial = _kimpho_shaped_payload()
     assert PolicyPersistenceService(mock_db_session).save_policy_from_extraction(copy.deepcopy(initial))[0] is True

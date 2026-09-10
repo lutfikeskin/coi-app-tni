@@ -1,10 +1,10 @@
 <section id="process-policies-upload" class="process-upload">
   <div class="section-heading">
     <div>
-      <p class="page-kicker">Start here</p>
+      <p class="page-kicker">Upload</p>
     </div>
     <span class="process-upload-limit">Up to {{ runs.upload.max_files }} PDFs · {{ runs.upload.max_bytes_label }}
-      each</span>
+      each · {{ runs.upload.max_pages }} pages per PDF</span>
   </div>
   {% if not runs.upload.enabled %}<p class="form-notice notice-warning">{{ runs.upload.note }}</p>{% endif %}
   {% if runs.upload.enabled %}
@@ -65,11 +65,6 @@
         </div>
         <div class="upload-progress-bar" aria-hidden="true"><span data-upload-progress-fill></span></div>
         <p class="upload-progress-sub" data-upload-progress-sub></p>
-        <ol class="upload-progress-steps" aria-hidden="true">
-          <li data-upload-step="upload">Upload</li>
-          <li data-upload-step="process">Process</li>
-          <li data-upload-step="done">Ready</li>
-        </ol>
         <button type="button" class="quiet-button" data-upload-cancel>Cancel upload</button>
       </div>
     </div>

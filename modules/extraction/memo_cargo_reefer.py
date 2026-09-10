@@ -38,10 +38,20 @@ def extract_memo_cargo_reefer_limits(processor) -> dict[str, Any]:
     audit: list[dict[str, Any]] = []
 
     for page_index, lines in _page_lines(processor):
-        for raw in lines:
+        for line_index, raw in enumerate(lines):
             text = normalize_memo_collapsed_text(raw)
             if not _CARGO_SECTION_RE.search(text):
                 continue
+
+            # PDF text extraction may put labels and amounts on separate lines.
+            for following in lines[line_index + 1:line_index + 5]:
+                if len(_SLASH_PAIR_RE.findall(text)) >= 2:
+                    break
+                following = normalize_memo_collapsed_text(following)
+                if not (_CARGO_SECTION_RE.search(following) or _REEFER_MARK_RE.search(following)
+                        or _SLASH_PAIR_RE.fullmatch(following.removesuffix(" deductible"))):
+                    break
+                text += " " + following
 
             cargo_amt = cargo_ded = None
             reefer_amt = reefer_ded = None
@@ -166,11 +176,9 @@ def apply_memo_cargo_reefer_repairs(
     target_rows: list[dict] | None = None,
 ) -> None:
     """Fill memo cargo/reefer fields only on the bounded memo COI route."""
-    if (policy_type, document_type, policy_data_source) != (
-        "commercial_auto",
-        "memorandum",
-        "coi_summary",
-    ):
+    if policy_type not in {"commercial_auto", "commercial_package"} or (
+        document_type, policy_data_source
+    ) != ("memorandum", "coi_summary"):
         return
 
     repairs = extract_memo_cargo_reefer_limits(processor)
