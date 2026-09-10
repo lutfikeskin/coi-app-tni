@@ -25,6 +25,10 @@ class ExtractionContext:
     errors: list = field(default_factory=list)
     carrier_hints: str = ""
     extraction_run_id: int | None = None
+    # Identifier protection: privacy-safe summary and review findings.  The
+    # token vault itself is never stored on the context.
+    identifier_protection: dict = field(default_factory=dict)
+    protection_findings: tuple = ()
 
     @property
     def policy_type(self) -> str:

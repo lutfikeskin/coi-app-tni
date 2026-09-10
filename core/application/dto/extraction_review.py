@@ -116,6 +116,9 @@ class ExtractionReviewRead:
     interests: tuple[ExtractionReviewRow, ...] = ()
     evidence_fields: tuple[ExtractionReviewField, ...] = ()
     repair_notes: tuple[str, ...] = ()
+    # Plain-language identifier-protection notes (counts and page numbers
+    # only; never identifier values).
+    protection_notes: tuple[str, ...] = ()
     duplicate: ExtractionReviewDuplicateSummary | None = None
     coverage_truncated: bool = False
     vehicle_truncated: bool = False

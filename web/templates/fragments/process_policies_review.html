@@ -47,6 +47,12 @@
     <span>Compare the extracted information with the document</span>
   </div>
   {% if not review.can_save and review.extractable_label == "No" %}<p class="form-notice notice-warning">No usable policy information was extracted from this document.</p>{% endif %}
+  {% if review.protection_notes %}
+  <div class="form-notice" role="status" aria-label="Identifier protection">
+    <strong>Identifier protection.</strong>
+    {% for note in review.protection_notes %}<span>{{ note }}</span>{% if not loop.last %} {% endif %}{% endfor %}
+  </div>
+  {% endif %}
 
   {% if review.can_skip %}
   <form hx-boost="false" id="process-policies-skip-form" method="post" action="{{ review.skip_action }}" data-dirty-leave-guard>

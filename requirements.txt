@@ -24,3 +24,6 @@ filelock
 pydantic-ai-slim[google,openai]==2.52.0
 # Time zone data for US Eastern business time; slim images have no system copy.
 tzdata
+# Lightweight local OCR used only to locate identifiers on scanned pages
+# before redaction (modules/extraction/identifier_ocr.py). CPU-only.
+rapidocr-onnxruntime

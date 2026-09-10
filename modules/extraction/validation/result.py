@@ -31,6 +31,10 @@ _CODE_ORDER = (
     "DUPLICATE_VIN",
     "DUPLICATE_COVERAGE_IDENTITY",
     "PRODUCT_MISMATCH",
+    # Identifier-protection findings (system-owned, product-neutral).
+    "PROTECTION_PAGES_WITHHELD",
+    "PROTECTION_OCR_USED",
+    "PROTECTION_TOKEN_UNRESOLVED",
 )
 _CODE_ORDER_INDEX = {code: index for index, code in enumerate(_CODE_ORDER)}
 
