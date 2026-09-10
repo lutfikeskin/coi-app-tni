@@ -893,6 +893,8 @@ class PolicyPersistenceService:
 
         policy_block = final_payload.setdefault("policy", {})
         normalize_policy_naic_fields(policy_block, policy)
+        if "premium" in policy_block:
+            policy_block["premium_amount"], policy_block["premium_currency"] = parse_premium_parts(policy_block["premium"])
 
         term = self.session.get(PolicyTerm, policy.policy_term_id)
         if term is None:
@@ -1414,9 +1416,6 @@ class PolicyPersistenceService:
             and policy.premium
         ):
             policy.premium_source = PREMIUM_SOURCE_MANUAL
-            amount, currency = parse_premium_parts(policy.premium)
-            policy.premium_amount = amount or None
-            policy.premium_currency = currency or None
         if source == "bitrix_premium_import" and "premium" in policy_block:
             if "premium_source" not in policy_block:
                 policy.premium_source = PREMIUM_SOURCE_BITRIX
@@ -1447,10 +1446,8 @@ class PolicyPersistenceService:
         if "product_extensions" in payload:
             self._store_product_extensions(policy, payload.get("product_extensions"))
 
-        # Customer linking is only appropriate for extraction-sourced updates;
-        # manual edits, imports, and sidecar operational writes must not
-        # re-resolve the customer relationship.
-        if source == "extraction":
+        # Re-extraction preserves identity unless the operator explicitly changes it.
+        if source == "extraction" and review_identity is not None and review_identity.has_decision:
             resolver = CustomerResolver(self.session)
             ok, error_message = self._link_customer_from_extraction(
                 policy,
@@ -1461,7 +1458,8 @@ class PolicyPersistenceService:
             if not ok:
                 return CanonicalProjectionResult(success=False, message=error_message or "")
 
-        self._sync_identity_bridge(policy, dict(payload))
+        if source != "extraction" or (review_identity is not None and review_identity.has_decision):
+            self._sync_identity_bridge(policy, dict(payload))
         self._sync_policy_lifecycle(policy)
         self.session.flush()
         document = self._sync_document_provenance(

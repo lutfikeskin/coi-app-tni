@@ -1,17 +1,3 @@
-<section id="policy-details" aria-live="polite">
-  {% if detail.notice %}<p class="form-notice notice-{{ detail.notice_tone }}" role="status">{{ detail.notice }}</p>{% endif %}
-  <div class="detail-actions">
-    <h2>Policy details</h2>
-    <a href="/database/policies/{{ detail.policy.id }}/edit" hx-get="/database/policies/{{ detail.policy.id }}/edit" hx-target="#policy-details" hx-swap="outerHTML">Edit details</a>
-  </div>
-  <section class="detail-grid" aria-label="Policy summary">
-    <div><span>Carrier</span><strong>{{ detail.policy.carrier_name or 'Not recorded' }}</strong></div>
-    <div><span>Underwriter</span><strong>{{ detail.policy.underwriter_name or 'Not recorded' }}</strong></div>
-    <div><span>Policy type</span><strong>{{ detail.policy_type_label }}</strong></div>
-    <div><span>Term</span><strong>{{ detail.term }}</strong></div>
-    <div><span>Premium</span><strong>{{ detail.policy.premium or 'Not recorded' }}</strong></div>
-    <div><span>NAIC</span><strong>{{ detail.policy.naic_number or 'Not recorded' }}</strong></div>
-    <div><span>Financial responsibility</span><strong>{{ detail.policy.financial_responsibility_name or 'Not recorded' }}</strong></div>
-    <div class="detail-wide"><span>Insured address</span><strong>{{ detail.policy.address or 'Not recorded' }}</strong></div>
-  </section>
-</section>
+{% with editor=detail.editors.details, csrf_token=request.state.web_session.csrf_token %}
+{% include "fragments/policy_details_editor.html" %}
+{% endwith %}

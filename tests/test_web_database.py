@@ -4,6 +4,8 @@ from datetime import date, datetime, timedelta
 import hashlib
 from pathlib import Path
 
+import pytest
+
 from fastapi.testclient import TestClient
 
 from core.application.dto.policies import PolicySearchQuery
@@ -1725,16 +1727,18 @@ def test_policy_detail_is_detached_and_exposes_controlled_edit(monkeypatch, tmp_
     assert detail.status_code == 200
     assert "TNI-0002" in detail.text
     assert "Auto Liability" in detail.text
-    assert "$1,000,000" in detail.text
-    assert "2024 Volvo VNL" in detail.text
+    assert 'name="coverages.0.combined_single_limit"' in detail.text
+    assert 'value="1000000"' in detail.text
+    assert 'value="Volvo"' in detail.text
+    assert 'value="VNL"' in detail.text
     assert "Taylor Morgan" in detail.text
     assert "Controlled-write migration slice" in detail.text
-    assert f'/database/policies/{policy_id}/edit' in detail.text
+    assert f'hx-post="/database/policies/{policy_id}"' in detail.text
     assert 'id="policy-details"' in detail.text
     assert 'id="policy-coverages"' in detail.text
-    assert 'class="coverage-row"' in detail.text
-    assert f'/database/policies/{policy_id}/coverages/edit' in detail.text
-    assert f'/database/policies/{policy_id}/vehicles/edit' in detail.text
+    assert 'class="review-collection-row"' in detail.text
+    assert f'hx-post="/database/policies/{policy_id}/coverages"' in detail.text
+    assert f'hx-post="/database/policies/{policy_id}/vehicles"' in detail.text
     assert missing.status_code == 404
     assert missing.json()["error_code"] == "policy.not_found"
 
@@ -1797,17 +1801,22 @@ def test_policy_edit_fragment_contains_canonical_values_version_and_csrf(monkeyp
     assert '<input type="hidden" name="version" value="1">' in response.text
     assert f'name="_csrf" value="{session.csrf_token}"' in response.text
     assert 'name="insured_name" value="Fleet 2 LLC"' in response.text
-    assert "Coverages, vehicles, drivers, status, and policy number are unchanged." in response.text
+    assert 'class="review-field-input"' in response.text
     assert "<html" not in response.text
 
 
-def test_policy_scalar_update_is_atomic_versioned_and_audited(monkeypatch, tmp_path):
+@pytest.mark.parametrize("premium, amount", [("$2,500.00", "2500"), ("0", "0"), ("", None)])
+def test_policy_scalar_update_is_atomic_versioned_and_audited(monkeypatch, tmp_path, premium, amount):
     db_path = tmp_path / "web-policy-update.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     engine = init_db(str(db_path))
-    session = _seed(engine, count=3, baseline=True)
+    session = _seed(engine, count=3)
     with UnitOfWork(engine) as uow:
-        policy_id = int(uow.session.query(Policy).filter_by(policy_number="TNI-0002").one().id)
+        policy = uow.session.query(Policy).filter_by(policy_number="TNI-0002").one()
+        policy_id = int(policy.id)
+        policy.premium, policy.premium_amount, policy.premium_currency = "$1,000.00", "1000", "USD"
+        seed_policy_master_term_and_baseline(uow.session, policy)
+        uow.commit()
 
     payload = {
         "_csrf": session.csrf_token,
@@ -1819,7 +1828,7 @@ def test_policy_scalar_update_is_atomic_versioned_and_audited(monkeypatch, tmp_p
         "naic_number": "12345",
         "effective_date": date.today().isoformat(),
         "expiration_date": (date.today() + timedelta(days=365)).isoformat(),
-        "premium": "$2,500.00",
+        "premium": premium,
         "financial_responsibility_name": "Updated Fleet LLC",
         "insured_address": "100 Main Street",
         "insured_city": "Austin",
@@ -1842,6 +1851,9 @@ def test_policy_scalar_update_is_atomic_versioned_and_audited(monkeypatch, tmp_p
         assert policy.insured_name == "Updated Fleet LLC"
         assert policy.insured_state_code == "TX"
         assert policy.version == 2
+        assert (policy.premium or "") == premium
+        assert policy.premium_amount == amount
+        assert policy.premium_currency == "USD"
         assert uow.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 0
         assert uow.session.query(PolicyRevision).filter_by(policy_term_id=policy.policy_term_id).count() == 2
         assert (
@@ -2055,7 +2067,7 @@ def test_driver_collection_editor_updates_drivers_without_clearing_other_collect
     assert 'name="drivers.0.full_name"' in editor.text
     assert response.status_code == 200
     assert "Taylor Morgan Updated" in response.text
-    assert "Excluded driver" in response.text
+    assert "checked" in response.text
     with UnitOfWork(engine) as uow:
         policy = uow.session.get(Policy, policy_id)
         assert policy.version == 2

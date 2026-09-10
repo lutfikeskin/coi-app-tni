@@ -1,7 +1,7 @@
-{# Inventory collection editors for extraction review (Wave 3 Inc 6). #}
-{% macro review_vehicle_editor(editor) -%}
-<section class="record-section review-data-section" data-vehicle-editor aria-labelledby="review-vehicles-heading">
-  <div class="section-heading"><h3 id="review-vehicles-heading">Vehicles</h3></div>
+{# Shared policy and extraction review fields. #}
+{% macro review_vehicle_editor(editor, saved_policy=false) -%}
+<section class="{% if not saved_policy %}record-section {% endif %}review-data-section" data-vehicle-editor aria-labelledby="review-vehicles-heading">
+  <div class="section-heading{% if saved_policy %} visually-hidden{% endif %}"><h3 id="review-vehicles-heading">Vehicles</h3></div>
   {% if editor.collection_error %}<p class="field-error" role="alert">{{ editor.collection_error }}</p>{% endif %}
   <input type="hidden" name="vehicles_present" value="1">
   <div class="vehicle-editor-rows" data-vehicle-rows>
@@ -22,7 +22,7 @@
             class="review-field-input"
             name="vehicles.{{ row.index }}.{{ field }}"
             value="{{ row.values.get(field, '') }}"
-            placeholder="Not extracted"
+            placeholder="{{ 'Not recorded' if saved_policy else 'Not extracted' }}"
             {% if row.errors.get(field) %}aria-describedby="vehicle-error-{{ row.index }}-{{ field }}"{% endif %}
           >
           {% if row.errors.get(field) %}<span class="field-error" id="vehicle-error-{{ row.index }}-{{ field }}" role="alert">{{ row.errors[field] }}</span>{% endif %}
@@ -44,7 +44,7 @@
           <div class="review-field-head">
             <label class="review-field-label">{{ label }}</label>
           </div>
-          <input class="review-field-input" data-field="{{ field }}" placeholder="Not extracted">
+          <input class="review-field-input" data-field="{{ field }}" placeholder="{{ 'Not recorded' if saved_policy else 'Not extracted' }}">
         </div>
         {% endfor %}
       </div>
@@ -54,9 +54,9 @@
 </section>
 {%- endmacro %}
 
-{% macro review_driver_editor(editor) -%}
-<section class="record-section review-data-section" data-driver-editor aria-labelledby="review-drivers-heading">
-  <div class="section-heading"><h3 id="review-drivers-heading">Drivers</h3></div>
+{% macro review_driver_editor(editor, saved_policy=false) -%}
+<section class="{% if not saved_policy %}record-section {% endif %}review-data-section" data-driver-editor aria-labelledby="review-drivers-heading">
+  <div class="section-heading{% if saved_policy %} visually-hidden{% endif %}"><h3 id="review-drivers-heading">Drivers</h3></div>
   {% if editor.collection_error %}<p class="field-error" role="alert">{{ editor.collection_error }}</p>{% endif %}
   <input type="hidden" name="drivers_present" value="1">
   <div class="driver-editor-rows" data-driver-rows>
@@ -76,7 +76,7 @@
             class="review-field-input"
             name="drivers.{{ row.index }}.full_name"
             value="{{ row.values.get('full_name', '') }}"
-            placeholder="Not extracted"
+            placeholder="{{ 'Not recorded' if saved_policy else 'Not extracted' }}"
             {% if row.errors.get('full_name') %}aria-describedby="driver-error-{{ row.index }}-full_name"{% endif %}
           >
           {% if row.errors.get('full_name') %}<span class="field-error" id="driver-error-{{ row.index }}-full_name" role="alert">{{ row.errors['full_name'] }}</span>{% endif %}
@@ -90,7 +90,7 @@
             class="review-field-input"
             name="drivers.{{ row.index }}.license_number"
             value="{{ row.values.get('license_number', '') }}"
-            placeholder="Not extracted"
+            placeholder="{{ 'Not recorded' if saved_policy else 'Not extracted' }}"
             {% if row.errors.get('license_number') %}aria-describedby="driver-error-{{ row.index }}-license_number"{% endif %}
           >
           {% if row.errors.get('license_number') %}<span class="field-error" id="driver-error-{{ row.index }}-license_number" role="alert">{{ row.errors['license_number'] }}</span>{% endif %}
@@ -122,13 +122,13 @@
           <div class="review-field-head">
             <label class="review-field-label">Full name</label>
           </div>
-          <input class="review-field-input" data-field="full_name" placeholder="Not extracted">
+          <input class="review-field-input" data-field="full_name" placeholder="{{ 'Not recorded' if saved_policy else 'Not extracted' }}">
         </div>
         <div class="review-field">
           <div class="review-field-head">
             <label class="review-field-label">License</label>
           </div>
-          <input class="review-field-input" data-field="license_number" placeholder="Not extracted">
+          <input class="review-field-input" data-field="license_number" placeholder="{{ 'Not recorded' if saved_policy else 'Not extracted' }}">
         </div>
         <div class="review-field review-field-checkbox">
           <label class="review-field-checkbox-control">
@@ -143,7 +143,7 @@
 </section>
 {%- endmacro %}
 
-{% macro review_coverage_editor(editor) -%}
+{% macro review_coverage_editor(editor, saved_policy=false) -%}
 {% set limit_fields = [
   ('per_person', 'Per person'),
   ('per_accident', 'Per accident'),
@@ -154,8 +154,7 @@
   ('limit_descriptor', 'Descriptor'),
 ] %}
 <section class="review-data-section" data-coverage-editor aria-labelledby="review-coverages-heading">
-  <div class="section-heading"><h3 id="review-coverages-heading">Coverages</h3></div>
-  <p class="section-hint">Edit policy-wide and vehicle-linked limits and deductibles here.</p>
+  <div class="section-heading{% if saved_policy %} visually-hidden{% endif %}"><h3 id="review-coverages-heading">Coverages</h3></div>
   {% if editor.blocked_reason %}
   <p class="section-empty">{{ editor.blocked_reason }}</p>
   {% else %}
@@ -181,6 +180,9 @@
             {% if row.errors.get('coverage_code') %}aria-invalid="true"{% endif %}
           >
             <option value="">Select…</option>
+            {% if row.values.get('coverage_code') and row.values.coverage_code not in editor.code_options | map(attribute=0) | list %}
+            <option value="{{ row.values.coverage_code }}" selected>{{ row.values.coverage_code }}</option>
+            {% endif %}
             {% for code, label in editor.code_options %}
             <option value="{{ code }}" {% if row.values.get('coverage_code') == code %}selected{% endif %}>{{ label }}</option>
             {% endfor %}
@@ -191,14 +193,21 @@
           <div class="review-field-head">
             <label class="review-field-label" for="coverage-{{ row.index }}-vehicle_vin">VIN</label>
           </div>
+          {% if saved_policy %}
+          <select id="coverage-{{ row.index }}-vehicle_vin" class="review-field-input" name="coverages.{{ row.index }}.vehicle_vin"{% if row.errors.get('vehicle_vin') %} aria-invalid="true"{% endif %}>
+            <option value="">No vehicle assigned</option>
+            {% for vin, label in editor.vehicle_options %}<option value="{{ vin }}" {% if row.values.get('vehicle_vin') == vin %}selected{% endif %}>{{ label }}</option>{% endfor %}
+          </select>
+          {% else %}
           <input
             id="coverage-{{ row.index }}-vehicle_vin"
             class="review-field-input"
             name="coverages.{{ row.index }}.vehicle_vin"
             value="{{ row.values.get('vehicle_vin', '') }}"
-            placeholder="Not extracted"
+            placeholder="{{ 'Not recorded' if saved_policy else 'Not extracted' }}"
             {% if row.errors.get('vehicle_vin') %}aria-invalid="true"{% endif %}
           >
+          {% endif %}
           {% if row.errors.get('vehicle_vin') %}<span class="field-error">{{ row.errors['vehicle_vin'] }}</span>{% endif %}
         </div>
         {% for field, label in limit_fields %}
@@ -211,7 +220,7 @@
             class="review-field-input"
             name="coverages.{{ row.index }}.{{ field }}"
             value="{{ row.values.get(field, '') }}"
-            placeholder="Not extracted"
+            placeholder="{{ 'Not recorded' if saved_policy else 'Not extracted' }}"
             {% if row.errors.get(field) %}aria-invalid="true"{% endif %}
           >
           {% if row.errors.get(field) %}<span class="field-error">{{ row.errors[field] }}</span>{% endif %}
@@ -243,14 +252,19 @@
           <div class="review-field-head">
             <label class="review-field-label">VIN</label>
           </div>
-          <input class="review-field-input" data-field="vehicle_vin" placeholder="Not extracted" aria-label="New coverage VIN">
+          {% if saved_policy %}
+          <select class="review-field-input" data-field="vehicle_vin" aria-label="New coverage VIN">
+            <option value="">No vehicle assigned</option>
+            {% for vin, label in editor.vehicle_options %}<option value="{{ vin }}">{{ label }}</option>{% endfor %}
+          </select>
+          {% else %}<input class="review-field-input" data-field="vehicle_vin" placeholder="{{ 'Not recorded' if saved_policy else 'Not extracted' }}" aria-label="New coverage VIN">{% endif %}
         </div>
         {% for field, label in limit_fields %}
         <div class="review-field">
           <div class="review-field-head">
             <label class="review-field-label">{{ label }}</label>
           </div>
-          <input class="review-field-input" data-field="{{ field }}" placeholder="Not extracted" aria-label="New coverage {{ label }}">
+          <input class="review-field-input" data-field="{{ field }}" placeholder="{{ 'Not recorded' if saved_policy else 'Not extracted' }}" aria-label="New coverage {{ label }}">
         </div>
         {% endfor %}
       </div>
@@ -261,9 +275,9 @@
 </section>
 {%- endmacro %}
 
-{% macro review_interest_editor(editor) -%}
-<section class="record-section review-data-section" data-interest-editor aria-labelledby="review-interests-heading">
-  <div class="section-heading"><h3 id="review-interests-heading">Additional interests</h3></div>
+{% macro review_interest_editor(editor, saved_policy=false) -%}
+<section class="{% if not saved_policy %}record-section {% endif %}review-data-section" data-interest-editor aria-labelledby="review-interests-heading">
+  <div class="section-heading{% if saved_policy %} visually-hidden{% endif %}"><h3 id="review-interests-heading">Additional interests</h3></div>
   {% if editor.collection_error %}<p class="field-error" role="alert">{{ editor.collection_error }}</p>{% endif %}
   <input type="hidden" name="interests_present" value="1">
   <div class="interest-editor-rows" data-interest-rows>
@@ -283,7 +297,7 @@
             class="review-field-input"
             name="interests.{{ row.index }}.name"
             value="{{ row.values.get('name', '') }}"
-            placeholder="Not extracted"
+            placeholder="{{ 'Not recorded' if saved_policy else 'Not extracted' }}"
             {% if row.errors.get('name') %}aria-describedby="interest-error-{{ row.index }}-name"{% endif %}
           >
           {% if row.errors.get('name') %}<span class="field-error" id="interest-error-{{ row.index }}-name" role="alert">{{ row.errors['name'] }}</span>{% endif %}
@@ -297,7 +311,7 @@
             class="review-field-input"
             name="interests.{{ row.index }}.address"
             value="{{ row.values.get('address', '') }}"
-            placeholder="Not extracted"
+            placeholder="{{ 'Not recorded' if saved_policy else 'Not extracted' }}"
             {% if row.errors.get('address') %}aria-describedby="interest-error-{{ row.index }}-address"{% endif %}
           >
           {% if row.errors.get('address') %}<span class="field-error" id="interest-error-{{ row.index }}-address" role="alert">{{ row.errors['address'] }}</span>{% endif %}
@@ -334,13 +348,13 @@
           <div class="review-field-head">
             <label class="review-field-label">Name</label>
           </div>
-          <input class="review-field-input" data-field="name" placeholder="Not extracted">
+          <input class="review-field-input" data-field="name" placeholder="{{ 'Not recorded' if saved_policy else 'Not extracted' }}">
         </div>
         <div class="review-field">
           <div class="review-field-head">
             <label class="review-field-label">Address</label>
           </div>
-          <input class="review-field-input" data-field="address" placeholder="Not extracted">
+          <input class="review-field-input" data-field="address" placeholder="{{ 'Not recorded' if saved_policy else 'Not extracted' }}">
         </div>
         <div class="review-field">
           <div class="review-field-head">

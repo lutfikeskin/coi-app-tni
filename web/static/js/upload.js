@@ -79,9 +79,9 @@
       },
       preparing(fileLabel) { paint(0, 'Preparing upload…', fileLabel); },
       uploading(loaded, total, fileLabel) {
-        paint(total > 0 ? loaded / total * 100 : 0, 'Uploading documents…', fileLabel);
+        paint(total > 0 ? loaded / total * 100 : null, 'Uploading documents…', total > 0 ? `${fileLabel} · ${formatUploadBytes(loaded)} of ${formatUploadBytes(total)}` : fileLabel);
       },
-      uploadFinished(fileLabel) { paint(null, 'Adding documents to the extraction queue…', fileLabel); },
+      uploadFinished(fileLabel) { paint(null, 'Upload received — preparing extraction…', 'Checking the PDF before adding it to the queue.'); },
       queued(fileLabel) { paint(100, 'Upload complete.', fileLabel); },
     };
   };

@@ -26,6 +26,8 @@ from core.canonical_policy import (
     snapshot_from_policy_projection,
 )
 from core.database import (
+    Account,
+    PolicyRevision,
     AppUser,
     Customer,
     ExtractionRun,
@@ -2265,7 +2267,12 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
         legacy_customer = Customer(full_name="Ada Lovelace LLC", party_id=legacy_party.id)
         uow.session.add(legacy_customer)
         uow.session.flush()
+        account = Account(tenant_id=1, account_type="commercial", display_name="Existing account", status="active")
+        uow.session.add(account)
+        uow.session.flush()
+        account_id, customer_id = account.id, legacy_customer.id
         policy = Policy(
+            account_id=account_id,
             policy_number="MATCH-EXACT-1",
             insured_name="Ada Lovelace",
             carrier_name="Example Mutual",
@@ -2425,7 +2432,6 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
                 "idempotency_key": "match-update-confirmed",
                 "duplicate_action": "update_existing",
                 "confirm_existing_update": "1",
-                "deny_customer_match": "1",
             },
             headers={"X-CSRF-Token": session.csrf_token},
             follow_redirects=False,
@@ -2434,4 +2440,10 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
 
     with UnitOfWork(engine) as uow:
         policy = uow.session.query(Policy).filter_by(policy_number="MATCH-EXACT-1").one()
-        assert policy.customer_id is None
+        assert policy.customer_id == customer_id
+        assert policy.account_id == account_id
+        assert policy.premium == "1200"
+        assert uow.session.get(Account, account_id).display_name == "Existing account"
+        assert uow.session.get(Customer, customer_id).full_name == "Ada Lovelace LLC"
+        assert uow.session.query(Account).count() == 1
+        assert uow.session.query(PolicyRevision).count() == 2

@@ -173,6 +173,7 @@ class PolicyDetailView:
     updated_back_href: str
     updated_back_label: str
     history_href: str
+    editors: dict
     policy_type_label: str = ""
     notice: str | None = None
     notice_tone: str = "success"
@@ -1134,6 +1135,13 @@ def present_policy_detail(
         updated_back_href=back_href,
         updated_back_label=back_label,
         history_href=f"/database/policies/{policy.id}/history",
+        editors={
+            "details": present_policy_editor(policy),
+            "coverages": present_coverage_editor(policy),
+            "vehicles": present_vehicle_editor(policy),
+            "drivers": present_driver_editor(policy),
+            "interests": present_interest_editor(policy),
+        },
         policy_type_label=format_policy_type_label(policy.policy_type),
         notice=notice,
         notice_tone=notice_tone,
@@ -1363,7 +1371,7 @@ def present_coverage_editor(
                 "per_occurrence": str(coverage.per_occurrence or ""),
                 "combined_single_limit": str(coverage.combined_single_limit or ""),
                 "aggregate": str(coverage.aggregate or ""),
-                "deductible": str(coverage.deductible or ""),
+                "deductible": str(coverage.deductible) if coverage.deductible is not None else "",
                 "limit_descriptor": coverage.descriptor or "",
             }
             for coverage in policy.coverages

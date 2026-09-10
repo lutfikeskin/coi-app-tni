@@ -23,6 +23,7 @@ from core.application.policy_collection_edits import (
     interest_type_options,
 )
 from core.application.policy_normalization import format_policy_type_label, is_unset_policy_type
+from core.coverage_ontology import COVERAGE_REGISTRY
 from web.pdfjs import pdfjs_available
 from modules.extraction.validation import (
     SystemReviewResult,
@@ -757,6 +758,17 @@ def _confidence_label(confidence: str | None) -> str:
 def _collection_editor_view(editor) -> ProcessPoliciesReviewCollectionEditorView | None:
     if editor is None:
         return None
+    rows = editor.rows
+    if editor.kind == "coverages":
+        def coverage_order(row):
+            code = row.values.get("coverage_code", "")
+            vin = row.values.get("vehicle_vin", "")
+            family = COVERAGE_REGISTRY.get(code, {}).get("family")
+            if vin or family == "physical_damage":
+                return (3, vin)
+            return (0 if code.startswith("AUTO_LIAB") else 1 if family == "underinsured_motorist" else 2, "")
+
+        rows = sorted(rows, key=coverage_order)
     return ProcessPoliciesReviewCollectionEditorView(
         kind=editor.kind,
         rows=tuple(
@@ -765,7 +777,7 @@ def _collection_editor_view(editor) -> ProcessPoliciesReviewCollectionEditorView
                 values=dict(row.values),
                 errors=dict(row.errors),
             )
-            for row in editor.rows
+            for row in rows
         ),
         collection_error=editor.collection_error,
         blocked_reason=editor.blocked_reason,
