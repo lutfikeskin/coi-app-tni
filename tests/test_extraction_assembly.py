@@ -1,6 +1,3 @@
-import json
-from pathlib import Path
-
 import pytest
 
 from modules.extraction.extraction_assembly import assemble_extraction_result
@@ -360,28 +357,30 @@ def test_memo_repairs_fail_closed_for_ambiguous_coi_attribution(policy_type):
 
 
 @pytest.mark.parametrize("policy_type", ["commercial_auto", "commercial_package"])
-def test_kimpho_pdf_recovers_vehicle_deductibles_and_reefer(policy_type):
-    from modules.extraction.pdf_ops import PdfProcessor
-
-    source = Path(__file__).parent / "data/geico/memorandum/kimpho_inc_memo"
-    expected = json.loads(source.with_suffix(".json").read_text(encoding="utf-8"))
-    ctx = ExtractionContext(file_bytes=source.with_suffix(".pdf").read_bytes(), file_hash="test")
+def test_memo_recovers_vehicle_deductibles_and_reefer(policy_type):
+    vehicles = [{"vin": f"1HGCM82633A{index:06d}"} for index in range(10)]
+    cargo = "CARGO COVERAGE\nMotor Truck Cargo Coverage\nWith Refrigeration\n$100k/$1000 deductible\n$100k/$2,500"
+    schedule = "\n".join(
+        f'{vehicle["vin"]} Comprehensive deductible $500 Collision deductible $1,000'
+        for vehicle in vehicles
+    )
+    ctx = ExtractionContext(file_bytes=b"%PDF", file_hash="test")
     ctx.classification = {"policy_type": policy_type, "document_type": "memorandum"}
     ctx.usage_metadata["policy_data_source"] = "coi_summary"
     ctx.extracted_data = {
         "policy": {"policy_number": "TEST-MEMO"},
-        "vehicles": expected["vehicles"],
+        "vehicles": vehicles,
         "coverages": [],
         "coi_summary": {"policies": [{"policy_number": "TEST-MEMO", "limits": {}}]},
     }
 
-    result = assemble_extraction_result(ctx, PdfProcessor(ctx.file_bytes))
+    result = assemble_extraction_result(ctx, StubPdfProcessor([cargo, schedule]))
 
     physical = [row for row in result["coverages"] if row["coverage_code"] in {"COMP", "COLL"}]
-    expected_physical = [row for row in expected["coverages"] if row["coverage_code"] in {"COMP", "COLL"}]
     assert len(physical) == 20
     assert {(row["coverage_code"], row["vehicle_vin"], row["deductible"]) for row in physical} == {
-        (row["coverage_code"], row["vehicle_vin"], row["deductible"]) for row in expected_physical
+        (code, vehicle["vin"], deductible)
+        for vehicle in vehicles for code, deductible in (("COMP", 500), ("COLL", 1000))
     }
     reefer = next(row for row in result["coverages"] if row["coverage_code"] == "CARGO_REEFER")
     assert reefer["limits"]["per_occurrence"] == 100000

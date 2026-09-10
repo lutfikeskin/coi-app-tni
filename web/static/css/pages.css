@@ -1001,7 +1001,7 @@
 
 .policy-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 24rem;
+  grid-template-columns: minmax(0, 1fr) 22rem;
   gap: 0;
   align-items: start;
   min-width: 0;
@@ -1321,6 +1321,11 @@
   border-radius: 0;
   background: transparent;
   box-shadow: none;
+}
+
+.policy-workspace [data-vehicle-row] .review-field:has(input[name$=".vin"], input[data-field="vin"], input[name$=".model"], input[data-field="model"]) {
+  grid-column: 1 / -1;
+  border-right: 0;
 }
 
 .policy-workspace .editor-actions {

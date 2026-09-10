@@ -45,12 +45,14 @@ def test_policy_detail_opens_seeded_policy(admin_page, base_url, e2e_seed, e2e_e
         close_nav = admin_page.get_by_role("button", name="Close", exact=True)
         if width == 540 and close_nav.is_visible():
             close_nav.click()
-        assert vin.evaluate("""element => {
+        measurement = vin.evaluate("""element => {
             const style = getComputedStyle(element);
             const context = document.createElement('canvas').getContext('2d');
             context.font = style.font;
-            return context.measureText(element.value).width <= element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+            return {text: context.measureText(element.value).width,
+                    available: element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)};
         }""")
+        assert measurement["text"] <= measurement["available"], (width, measurement)
         assert admin_page.locator('#policy-details .detail-actions').evaluate("element => getComputedStyle(element).borderBottomWidth") == "0px"
         admin_page.evaluate("window.scrollTo(0, 0)")
         admin_page.screenshot(path=str(tmp_path / f"policy-fields-{width}.png"))

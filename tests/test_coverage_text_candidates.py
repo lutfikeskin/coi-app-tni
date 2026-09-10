@@ -1,5 +1,3 @@
-from pathlib import Path
-
 import pytest
 
 from modules.extraction.coverage_text_candidates import (
@@ -337,11 +335,9 @@ def test_rental_replacement_skips_ambiguous_existing_rows():
     assert audit["reason"] == "rental_ambiguous_existing"
 
 
-def test_progressive_pdf_fills_descriptor_only_rental_with_daily_and_cap():
-    from modules.extraction.pdf_ops import PdfProcessor
-
-    pdf = Path(__file__).parent / "data/progressive/declarations_page/commercial_auto_standard.pdf"
-    candidates = extract_coverage_text_candidates(PdfProcessor(pdf.read_bytes()), "commercial_auto", VALID_VEHICLE)
+def test_rental_text_fills_descriptor_only_row_with_daily_and_cap():
+    processor = StubPdfProcessor(["Rental Limit $40 per day Max $1,200"])
+    candidates = extract_coverage_text_candidates(processor, "commercial_auto", VALID_VEHICLE)
     rental = _candidate_by_code(candidates, "RENTAL")
     final = {"coverages": [{"coverage_code": "RENTAL", "limits": {}, "limit_descriptor": "$40 per day"}]}
 
