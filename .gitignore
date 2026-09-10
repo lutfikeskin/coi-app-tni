@@ -12,10 +12,6 @@ __pycache__/
 .env.*
 *.env
 !.env.example
-.streamlit/secrets.toml
-.cursor/
-.claude/
-.devin/
 .vscode/
 .DS_Store
 
