@@ -16,10 +16,10 @@ from modules.extraction.validation import ValidationFinding, ValidationResult
 # echoing policy values, document text, or provider responses.
 _MISSING_POLICY_NUMBER = "Required policy identifier is missing."
 _INVALID_DATE_RANGE = "Effective date must precede expiration date."
-_INVALID_VIN = "Vehicle VIN is not a valid 17-character VIN."
+_INVALID_VIN = "Check this VIN against the document. Enter 17 letters and numbers; VINs cannot contain I, O, or Q."
 _INVALID_NAIC = "NAIC number must be a five-digit code."
 _INVALID_COVERAGE_CODE = "Coverage code is unknown to the coverage registry."
-_DISALLOWED_COVERAGE_CODE = "Coverage code is not allowed for Commercial Auto."
+_DISALLOWED_COVERAGE_CODE = "This coverage is not supported for Commercial Auto. Check the coverage selection against the document."
 _COVERAGE_FAMILY_MISMATCH = "Coverage family does not match the coverage registry."
 _LIMIT_STRUCTURE_MISMATCH = "Coverage limit structure does not match the coverage registry."
 _DISALLOWED_LIMIT_KEY = "Coverage contains a limit field disallowed by the registry."
@@ -445,7 +445,7 @@ def _validate_coverages(
         deductible = row.get("deductible")
         if (
             registry.get("limit_structure") == "deductible_only"
-            and (not _is_present(deductible) or deductible == 0)
+            and not _is_present(deductible)
         ):
             findings.append(
                 _finding(

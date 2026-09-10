@@ -4,6 +4,7 @@ from core.extraction_canonical import bind_single_vehicle_coverage_vins
 from core.logger import logger
 from core.policy_limits import apply_derived_limit_display
 from core.coverage_ontology import (
+    COVERAGE_REGISTRY,
     is_coverage_allowed_for_policy_type,
     validate_coverage,
 )
@@ -220,6 +221,17 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
     for c in raw_covs:
         c = enrich_coverage_from_registry(c)
         code = c.get("coverage_code")
+        registry = COVERAGE_REGISTRY.get(code)
+        supplied_limits = {key for key, value in (c.get("limits") or {}).items() if value is not None}
+        if (
+            registry
+            and supplied_limits.issubset(registry["allowed_limits"])
+            and c.get("limit_structure") != registry["limit_structure"]
+        ):
+            c["limit_structure"] = registry["limit_structure"]
+            final["extraction_audit"].setdefault("ontology_notes", []).append(
+                f"Aligned {code} limit structure with its registry entry."
+            )
         if not code:
             final["extraction_audit"]["rejected_coverages"].append(
                 {"coverage_code": None, "reason": "missing_coverage_code"}

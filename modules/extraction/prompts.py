@@ -333,6 +333,7 @@ def get_extract_coi_prompt(
         um_uim_limit. Capture even if adjacent PIP/MED PAY rows are blank.
 
     --- VEHICLES / DRIVERS ---
+    - Premium is the price paid for insurance, not the amount of coverage. Copy it only when explicitly labeled as a premium; otherwise return null. Never copy a liability/cargo limit or deductible into premium.
     - Extract vehicle and driver schedules if present.
     - Some formats (e.g., ACORD 25) may not include this detail; return null for vehicles/drivers in that case.
     - Never invent vehicle or driver data.

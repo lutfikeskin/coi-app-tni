@@ -36,7 +36,7 @@ from core.application.dto.policies import (
     PolicySummary,
     VehicleSummary,
 )
-from core.application.policy_factory import normalize_policy_data
+from core.application.policy_factory import prepare_extraction_candidate
 from core.application.policy_history_mapping import (
     is_synthetic_import_backfill,
     legacy_history_row_to_entry,
@@ -85,7 +85,6 @@ from core.database import (
 from core.duplicate_detection import DuplicateDetectionService
 from core.history_model import PolicyHistory
 from core.history_service import HistoryService
-from utils.naic_utils import normalize_policy_naic_fields
 
 
 class PolicyQueryService:
@@ -1470,17 +1469,31 @@ class PolicyQueryService:
         )
 
     def preview_update_from_extraction(self, existing_policy: Policy, extraction_result: dict) -> dict:
-        normalized = normalize_policy_data(extraction_result, skip_nhtsa=True)
-        normalize_policy_naic_fields(normalized["policy"], existing_policy)
+        from core.canonical_policy.adapters import content_from_normalized_payload
+        from core.canonical_policy import content_to_dict
+        normalized = prepare_extraction_candidate(extraction_result, existing_policy)
         is_changed, changes, collection_changes = HistoryService(self.session).preview_changes(
             existing_policy,
             normalized,
         )
+        latest = (self.session.query(PolicyRevision)
+                  .filter_by(policy_term_id=existing_policy.policy_term_id)
+                  .order_by(PolicyRevision.revision_number.desc()).first()) if existing_policy.policy_term_id else None
+        if latest is not None:
+            is_changed = (latest.snapshot_schema_version != SNAPSHOT_VERSION
+                          or latest.canonical_snapshot != content_to_dict(content_from_normalized_payload(normalized)))
         return {
             "is_changed": is_changed,
             "changes": changes,
             "collection_changes": collection_changes,
             "current_payload": policy_collection_payload(existing_policy),
+            "prepared_candidate": normalized,
+            "prepared_policy_id": existing_policy.id,
+            "prepared_policy_version": existing_policy.version,
+            "save_blocker": (
+                "This policy's history has not been initialized. An administrator must run the existing policy-history backfill before it can be updated."
+                if latest is None else ""
+            ),
         }
 
     def get_carrier_distribution(self):

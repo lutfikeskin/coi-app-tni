@@ -109,6 +109,7 @@ def merge_coi_policy_rows(rows: list[dict]) -> dict:
         for key in (
             "policy_type",
             "carrier_name",
+            "underwriter_name",
             "carrier_name_confidence",
             "naic_number",
             "policy_number",

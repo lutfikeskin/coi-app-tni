@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from core.policy_limits import FLAT_LIMIT_POLICY_KEYS
+
 import hashlib
 from dataclasses import replace
 from urllib.parse import urlencode
@@ -272,6 +274,8 @@ def _policy_overrides_from_form(form) -> dict[str, str]:
         name = str(key)
         if name in reserved or name.startswith(_COLLECTION_PREFIXES):
             continue
+        if name in FLAT_LIMIT_POLICY_KEYS:
+            raise ApplicationValidationError("Edit amounts in the coverage editor.")
         if name not in ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS:
             continue
         raw = form.get(name)

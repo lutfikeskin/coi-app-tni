@@ -228,8 +228,7 @@ def normalize_endorsement_result(
 def clean_coverage_zeros(coverages: list) -> list:
     """
     Gemini's structured output fills missing INTEGER fields with 0 instead of null.
-    Since $0 limits and $0 deductibles don't exist in real insurance documents,
-    we safely convert them to None so downstream logic (summaries, validation) works correctly.
+    Preserve explicit zero deductibles; they are different from missing values.
     """
     limit_keys = {
         "per_person",
@@ -243,8 +242,6 @@ def clean_coverage_zeros(coverages: list) -> list:
             for k in limit_keys:
                 if c["limits"].get(k) == 0:
                     c["limits"][k] = None
-        if c.get("deductible") == 0:
-            c["deductible"] = None
         if c.get("vehicle_vin") in ("null", ""):
             c["vehicle_vin"] = None
     return coverages

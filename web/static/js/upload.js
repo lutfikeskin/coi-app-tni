@@ -60,126 +60,29 @@
     const pctEl = progress?.querySelector('[data-upload-progress-pct]');
     const textEl = progress?.querySelector('[data-upload-progress-text]');
     const subEl = progress?.querySelector('[data-upload-progress-sub]');
-    const steps = progress ? [...progress.querySelectorAll('[data-upload-step]')] : [];
-    let displayPct = 0;
-    let targetPct = 0;
-    let label = 'Preparing…';
-    let detail = '';
-    let phase = 'prepare';
-    let raf = 0;
-    let creepTimer = 0;
-
-    const paint = () => {
-      const shown = Math.max(0, Math.min(100, Math.round(displayPct)));
-      if (fill) fill.style.width = `${shown}%`;
-      if (pctEl) pctEl.textContent = `${shown}%`;
+    const paint = (percent, label, detail = '') => {
+      if (fill) fill.style.width = `${percent ?? 100}%`;
+      if (pctEl) pctEl.textContent = percent === null ? '' : `${Math.round(percent)}%`;
       if (textEl) textEl.textContent = label;
       if (subEl) subEl.textContent = detail;
-      if (progress) progress.dataset.phase = phase;
-      steps.forEach((step) => {
-        const name = step.getAttribute('data-upload-step');
-        const active =
-          (name === 'upload' && (phase === 'prepare' || phase === 'upload')) ||
-          (name === 'process' && phase === 'process') ||
-          (name === 'done' && phase === 'done');
-        const complete =
-          (name === 'upload' && (phase === 'process' || phase === 'done')) ||
-          (name === 'process' && phase === 'done');
-        step.classList.toggle('is-active', active);
-        step.classList.toggle('is-complete', complete);
-      });
     };
-
-    const tick = () => {
-      const delta = targetPct - displayPct;
-      if (Math.abs(delta) < 0.15) displayPct = targetPct;
-      else displayPct += delta * 0.18;
-      paint();
-      if (displayPct !== targetPct) raf = window.requestAnimationFrame(tick);
-      else raf = 0;
-    };
-
-    const setProgress = (percent, nextLabel, nextDetail, nextPhase) => {
-      targetPct = Math.max(displayPct, Math.max(0, Math.min(100, percent)));
-      if (nextLabel) label = nextLabel;
-      if (nextDetail !== undefined) detail = nextDetail;
-      if (nextPhase) phase = nextPhase;
-      if (!raf) raf = window.requestAnimationFrame(tick);
-      else paint();
-    };
-
-    const stopCreep = () => {
-      if (creepTimer) {
-        window.clearInterval(creepTimer);
-        creepTimer = 0;
-      }
-    };
-
-    const startProcessingCreep = (fileLabel) => {
-      stopCreep();
-      const floor = Math.max(displayPct, targetPct, 72);
-      // Honest copy: the bar cannot know server progress; it waits.
-      setProgress(floor, 'Upload complete. Waiting for server…', fileLabel, 'process');
-      creepTimer = window.setInterval(() => {
-        if (targetPct >= 94) {
-          stopCreep();
-          return;
-        }
-        setProgress(Math.min(94, targetPct + 0.7), 'Waiting for server…', fileLabel, 'process');
-      }, 220);
-    };
-
     return {
       show() {
         if (progress) progress.hidden = false;
-        if (button) {
-          button.disabled = true;
-          button.setAttribute('aria-busy', 'true');
-        }
-        form?.setAttribute?.('aria-busy', 'true');
-        displayPct = 0;
-        targetPct = 0;
-        label = 'Preparing…';
-        detail = '';
-        phase = 'prepare';
-        paint();
+        if (button) button.disabled = true;
+        form?.setAttribute('aria-busy', 'true');
       },
       hide() {
-        stopCreep();
-        if (raf) window.cancelAnimationFrame(raf);
-        raf = 0;
         if (progress) progress.hidden = true;
-        if (button) {
-          button.disabled = false;
-          button.removeAttribute('aria-busy');
-        }
-        form?.removeAttribute?.('aria-busy');
+        if (button) button.disabled = false;
+        form?.removeAttribute('aria-busy');
       },
-      preparing(fileLabel) {
-        setProgress(4, 'Preparing upload…', fileLabel, 'prepare');
-      },
+      preparing(fileLabel) { paint(0, 'Preparing upload…', fileLabel); },
       uploading(loaded, total, fileLabel) {
-        if (total > 0) {
-          const mapped = 8 + (loaded / total) * 64; // 8% → 72%
-          const transfer = `${formatUploadBytes(loaded)} / ${formatUploadBytes(total)}`;
-          setProgress(mapped, 'Uploading documents…', transfer, 'upload');
-          return;
-        }
-        setProgress(Math.max(displayPct, 40), 'Uploading documents…', fileLabel, 'upload');
+        paint(total > 0 ? loaded / total * 100 : 0, 'Uploading documents…', fileLabel);
       },
-      uploadFinished(fileLabel) {
-        setProgress(Math.max(displayPct, 72), 'Upload complete', fileLabel, 'upload');
-        startProcessingCreep(fileLabel);
-      },
-      queued(fileLabel) {
-        stopCreep();
-        setProgress(
-          Math.max(displayPct, targetPct, 94),
-          'Upload complete.',
-          `${fileLabel} · Refreshing the extraction queue…`,
-          'process',
-        );
-      },
+      uploadFinished(fileLabel) { paint(null, 'Adding documents to the extraction queue…', fileLabel); },
+      queued(fileLabel) { paint(100, 'Upload complete.', fileLabel); },
     };
   };
 
@@ -398,10 +301,7 @@
       const input = zone.querySelector('[data-upload-input]');
       const files = event.dataTransfer?.files;
       if (!input || !files || !files.length) return;
-      input.files = files;
-      const form = input.closest('form[data-upload-form]');
-      if (!form) return;
-      describeUploadSelection(form);
+      replaceUploadFiles(input, [...(input.files || []), ...files]);
     });
   });
   // NOTE (Wave 3): the dropzone wrapper is intentionally NOT focusable. The

@@ -15,11 +15,11 @@
       "COMP",
       "COLL",
       "RENTAL",
-      "CARGO_LEGAL_LIAB"
+      "CARGO_LEGAL_LIAB",
+      "PIP",
+      "TOWING"
     ],
-    "optional_coverages": [
-      "PIP"
-    ],
+    "optional_coverages": [],
     "identity_required": [
       "COMP",
       "COLL"
@@ -262,7 +262,7 @@
       },
       "deductible": null,
       "vehicle_vin": null,
-      "limit_descriptor": "null",
+      "limit_descriptor": "$40 per day; maximum $1,200",
       "is_stacked": false,
       "stacked_vehicle_count": 0,
       "hnoa_basis": null,
@@ -286,6 +286,54 @@
       },
       "deductible": 1000,
       "vehicle_vin": null,
+      "limit_descriptor": "null",
+      "is_stacked": false,
+      "stacked_vehicle_count": 0,
+      "hnoa_basis": null,
+      "hnoa_attached_to": null,
+      "full_glass_waiver": false,
+      "deductible_scope": "null",
+      "fl_pip_tier": "null",
+      "valuation_method": "null"
+    },
+    {
+      "coverage_code": "PIP",
+      "display_name": "Personal Injury Protection",
+      "family": "pip",
+      "limit_structure": "csl",
+      "limits": {
+        "per_person": 8000,
+        "per_accident": null,
+        "per_occurrence": null,
+        "combined_single_limit": null,
+        "aggregate": null
+      },
+      "deductible": 0,
+      "vehicle_vin": null,
+      "limit_descriptor": "null",
+      "is_stacked": false,
+      "stacked_vehicle_count": 0,
+      "hnoa_basis": null,
+      "hnoa_attached_to": null,
+      "full_glass_waiver": false,
+      "deductible_scope": "null",
+      "fl_pip_tier": "null",
+      "valuation_method": "null"
+    },
+    {
+      "coverage_code": "TOWING",
+      "display_name": "Towing / Roadside Assistance",
+      "family": "physical_damage",
+      "limit_structure": "per_occurrence",
+      "limits": {
+        "per_person": null,
+        "per_accident": null,
+        "per_occurrence": null,
+        "combined_single_limit": null,
+        "aggregate": null
+      },
+      "deductible": 0,
+      "vehicle_vin": "W1Y40BHY3NT108525",
       "limit_descriptor": "null",
       "is_stacked": false,
       "stacked_vehicle_count": 0,

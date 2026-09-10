@@ -358,12 +358,17 @@
     if (typeof htmx === 'undefined') return;
     const action = discard.dataset.reviewDraftDiscardAction;
     if (!action) return;
-    const form = discard.closest('form[data-review-draft-autosave]');
+    const form = discard.closest('form.review-save-form');
+    const resumeAutosave = reviewDraftForm(form);
+    cancelPendingReviewDraftAutosave();
+    form?.removeAttribute('data-review-draft-autosave');
     htmx.ajax('POST', action, {
       source: form || discard,
       target: '#process-policies-review',
       swap: 'outerHTML',
       values: form || undefined,
+    }).finally(() => {
+      if (resumeAutosave && form.isConnected) form.setAttribute('data-review-draft-autosave', '');
     });
   });
 

@@ -238,10 +238,8 @@ def validate_coverage(cov_data):
     # 4. Strict Deductible Enforcement for Physical Damage
     if reg["limit_structure"] == LimitStructure.DEDUCTIBLE_ONLY:
         ded = cov_data.get("deductible")
-        if ded is None or ded == 0:
-             # Exception: If it's explicitly Full Glass or something with 0 ded? 
-             # For now, we assume valid Phys Dam requires a deductible or explicit value.
-             # "Not purchased" items result in null deductible.
+        if ded is None:
+            # Missing and an explicit zero deductible have different meanings.
             return False, f"{code}: Deductible is required for {LimitStructure.DEDUCTIBLE_ONLY}"
 
     return True, None

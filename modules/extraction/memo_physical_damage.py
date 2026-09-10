@@ -198,12 +198,10 @@ def apply_memo_physical_damage_repairs(
     document_type: str | None = None,
     target_rows: list[dict] | None = None,
 ) -> None:
-    """Attach memo rows only on the bounded commercial-auto COI route."""
-    if (policy_type, document_type, policy_data_source) != (
-        "commercial_auto",
-        "memorandum",
-        "coi_summary",
-    ):
+    """Attach memo rows only on the bounded auto/package COI route."""
+    if policy_type not in {"commercial_auto", "commercial_package"} or (
+        document_type, policy_data_source
+    ) != ("memorandum", "coi_summary"):
         return
 
     result = extract_memo_physical_damage_schedule(

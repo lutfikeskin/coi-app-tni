@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
@@ -15,6 +15,7 @@ from core.application.errors import (
     ApplicationError,
     ApplicationValidationError,
     FieldError,
+    OperationNotRetryableError,
     PayloadTooLargeError,
     ResourceNotFoundError,
     StaleVersionError,
@@ -34,6 +35,7 @@ from core.application.job_operations import JobIdempotencyConflictError
 from core.application.pdf_upload import validate_pdf_magic_and_type
 from core.application.policy_collection_edits import form_items
 from web.pdfjs import pdfjs_available
+from web.errors import _application_status
 from core.application.identity_service import ReviewIdentityDecision
 from web.presenters.process_policies import (
     present_process_policies_detail,
@@ -71,6 +73,7 @@ _FORM_RESERVED = frozenset(
         "_csrf",
         "idempotency_key",
         "expected_draft_version",
+        "replace_legacy_limit_edits",
         "duplicate_action",
         "confirm_existing_update",
         "confirm_customer_id",
@@ -467,6 +470,7 @@ def _per_file_idempotency_key(request_key: str, file_sha256: str) -> str:
 @router.post("/policies/process/uploads")
 async def process_policies_upload(
     request: Request,
+    background_tasks: BackgroundTasks,
     file: list[UploadFile] = File(...),
     idempotency_key: str = Form(...),
     requested_policy_type: str = Form(""),
@@ -536,7 +540,10 @@ async def process_policies_upload(
             continue
 
         job_uuid = str(created.snapshot.job_id)
-        request.app.state.runtime.dispatch_job(job_uuid)
+        if settings.extraction_jobs_inline_enabled:
+            background_tasks.add_task(request.app.state.runtime.dispatch_job, job_uuid)
+        else:
+            request.app.state.runtime.dispatch_job(job_uuid)
         succeeded_job_uuids.append(job_uuid)
 
     # Stay on Process Policies — the live queue will show extraction progress
@@ -597,11 +604,18 @@ def process_policies_job_discard_failed(
     request: Request,
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
-    with request.app.state.runtime.unit_of_work() as uow:
-        request.app.state.runtime.extraction_jobs(
-            uow.session, actor=context.actor
-        ).discard_failed_job(job_uuid)
-        uow.commit()
+    try:
+        with request.app.state.runtime.unit_of_work() as uow:
+            request.app.state.runtime.extraction_jobs(
+                uow.session, actor=context.actor
+            ).discard_failed_job(job_uuid)
+            uow.commit()
+    except OperationNotRetryableError as exc:
+        with request.app.state.runtime.unit_of_work() as uow:
+            detail = request.app.state.runtime.extraction_jobs(
+                uow.session, actor=context.actor
+            ).detail(job_uuid)
+        return _job_status_response(request, context, detail, action_error=exc.detail)
     return _queue_status_response(request, context)
 
 
@@ -724,6 +738,7 @@ async def process_policies_job_review_draft(
             ).upsert_review_draft(
                 job_uuid,
                 expected_draft_version=expected_version,
+                replace_legacy_limit_edits=str(form.get("replace_legacy_limit_edits") or "") == "1",
                 policy_overrides=overrides or None,
                 collection_overrides=collections,
                 match_meta=match_meta or None,
@@ -833,14 +848,7 @@ async def process_policies_job_save(
 ):
     form = await request.form()
     if str(form.get("abandon") or "").strip().lower() in {"1", "true", "yes", "on"}:
-        with request.app.state.runtime.unit_of_work() as uow:
-            request.app.state.runtime.extraction_jobs(
-                uow.session, actor=context.actor
-            ).discard_failed_job(job_uuid)
-            uow.commit()
-        if request.headers.get("HX-Request", "").lower() == "true":
-            return _queue_status_response(request, context)
-        return RedirectResponse("/policies/process?discarded=1", status_code=303)
+        return process_policies_job_discard_failed(job_uuid, request, context)
     idempotency_key = str(form.get("idempotency_key") or "").strip()
     if not idempotency_key:
         raise ApplicationValidationError(
@@ -866,29 +874,40 @@ async def process_policies_job_save(
         "on",
     }
     return_to = str(form.get("return_to") or "").strip().lower()
-    with request.app.state.runtime.unit_of_work() as uow:
-        result = request.app.state.runtime.extraction_jobs(
-            uow.session, actor=context.actor
-        ).save_review(
-            JobReviewSaveCommand(
-                job_uuid=job_uuid,
-                idempotency_key=idempotency_key,
-                policy_overrides=overrides or None,
-                collection_overrides=collections,
-                duplicate_action=duplicate_action,
-                confirm_existing_update=confirm_existing_update,
-                review_identity=ReviewIdentityDecision(
-                    confirm_customer_id=int(confirm_customer_id) if confirm_customer_id is not None else None,
-                    deny_customer_match=deny_customer_match,
-                    create_customer_name=create_customer_name,
-                ),
-                commercial_owner_name=commercial_owner_name,
-                related_policy_id=related_policy_id,
-                relationship_type=relationship_type,
-                require_pass=return_to == "queue",
+    try:
+        with request.app.state.runtime.unit_of_work() as uow:
+            result = request.app.state.runtime.extraction_jobs(
+                uow.session, actor=context.actor
+            ).save_review(
+                JobReviewSaveCommand(
+                    job_uuid=job_uuid,
+                    idempotency_key=idempotency_key,
+                    policy_overrides=overrides or None,
+                    collection_overrides=collections,
+                    duplicate_action=duplicate_action,
+                    confirm_existing_update=confirm_existing_update,
+                    review_identity=ReviewIdentityDecision(
+                        confirm_customer_id=int(confirm_customer_id) if confirm_customer_id is not None else None,
+                        deny_customer_match=deny_customer_match,
+                        create_customer_name=create_customer_name,
+                    ),
+                    commercial_owner_name=commercial_owner_name,
+                    related_policy_id=related_policy_id,
+                    relationship_type=relationship_type,
+                    require_pass=return_to == "queue",
+                )
             )
-        )
-        uow.commit()
+            uow.commit()
+    except ApplicationError as exc:
+        with request.app.state.runtime.unit_of_work() as uow:
+            review = request.app.state.runtime.extraction_jobs(
+                uow.session, actor=context.actor
+            ).build_review_with_submitted_values(
+                job_uuid, policy_overrides=overrides, collection_overrides=collections,
+                policy_field_errors={item.field: item.message for item in exc.field_errors},
+            )
+        return _review_page(request, context, job_uuid, review=review,
+                            draft_notice=exc.detail, draft_notice_tone="error", status_code=_application_status(exc))
     # "Save and create documents" → go directly to COI creation for the saved policy
     if create_documents:
         if result.policy_id is not None:

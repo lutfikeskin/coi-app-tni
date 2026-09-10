@@ -71,8 +71,6 @@ PostgreSQL is durable job truth; Redis/Celery delivery is at-least-once. Use ide
 
 Production provider endpoints come from server configuration; browser-supplied webhook URLs are prohibited. Outbound HTTP requires HTTPS, hostname allowlists, SSRF protections, bounded timeouts and sizes, and redacted token-bearing paths in logs and persisted errors. Webhooks require provider authentication, replay protection, and idempotent event records.
 
-The unused natural-language SQL method in `PolicyQueryService` must not be exposed as an endpoint.
-
 ## Exports and secrets
 
 Neutralize spreadsheet formula injection in CSV and XLSX exports. Export generation and download are separate auditable operations.

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import json
+import copy
 
 import pandas as pd
 
@@ -13,6 +14,8 @@ from core.application.policy_normalization import (
     build_extraction_extras_json,
     overlay_coi_summary_limits_into_policy,
     reconcile_flat_limits_into_coverages,
+    normalize_ingestion_dates,
+    adapt_extraction_coverages,
 )
 from core.application.policy_service_support import extract_field_confidences
 from core.collection_compare import normalize_driver_record
@@ -28,9 +31,11 @@ def normalize_policy_data(
     extraction_result: dict,
     *,
     skip_nhtsa: bool = False,
+    reconcile_limits: bool = True,
 ) -> dict:
     """Normalize extraction data; canonical writes may disable live VIN enrichment."""
-    policy_data = extraction_result.get("policy", {})
+    extraction_result = copy.deepcopy(extraction_result)
+    policy_data = extraction_result.setdefault("policy", {})
     classification = extraction_result.get("classification", {})
     policy_type = classification.get("policy_type") or "unknown"
 
@@ -82,12 +87,36 @@ def normalize_policy_data(
         "policy_data_source": extraction_result.get("policy_data_source"),
         "classification": classification,
     }
-    reconcile_flat_limits_into_coverages(normalized)
+    if reconcile_limits:
+        reconcile_flat_limits_into_coverages(normalized)
     extras_src = dict(extraction_result)
     extras_src["coverages"] = normalized["coverages"]
     extras_src["vehicles"] = vehicles
     extras_src["policy"] = normalized["policy"]
     normalized["extraction_extras"] = build_extraction_extras_json(extras_src)
+    return normalized
+
+
+def prepare_extraction_candidate(extraction_result: dict, existing: Policy | None = None) -> dict:
+    """One full replacement, shared by extraction preview and persistence."""
+    from core.canonical_policy.adapters import content_from_normalized_payload, content_to_policy_projection
+
+    source = copy.deepcopy(extraction_result)
+    normalize_ingestion_dates(source.setdefault("policy", {}))
+    adapt_extraction_coverages(source)
+    normalized = normalize_policy_data(source, skip_nhtsa=True, reconcile_limits=False)
+    normalized["product_extensions"] = copy.deepcopy(source.get("product_extensions") or {})
+    if existing is not None:
+        normalized["additional_interests"] = [
+            {"name": row.name, "address": row.address, "interest_type": row.interest_type}
+            for row in existing.additional_interests
+        ]
+    normalize_policy_naic_fields(normalized["policy"], existing)
+    projection = content_to_policy_projection(content_from_normalized_payload(normalized))
+    normalized["policy"].update(projection.pop("policy"))
+    # Preserve the established policy-number display exception.
+    normalized["policy"]["policy_number"] = source["policy"].get("policy_number")
+    normalized.update(projection)
     return normalized
 
 
@@ -126,7 +155,7 @@ def create_policy_from_dict(data: dict, *, canonical: bool = False) -> Policy:
         if not isinstance(extras, dict):
             extras = {}
         extras["product_extensions"] = product_extensions
-        extraction_extras = build_extraction_extras_json(extras)
+        extraction_extras = json.dumps(extras, sort_keys=True)
 
     policy = Policy(
         carrier_name=data.get("carrier_name"),
@@ -207,7 +236,7 @@ def create_policy_from_dict(data: dict, *, canonical: bool = False) -> Policy:
         if nv:
             vin_to_vehicle[nv] = veh
 
-    if not data.get("coverages"):
+    if not canonical and not data.get("coverages"):
         # Circular import: modules.extraction.__init__ pulls pipeline which pulls services.
         from modules.extraction.coverage_backfill import synthesize_missing_coverages
 

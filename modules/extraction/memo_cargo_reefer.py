@@ -166,11 +166,9 @@ def apply_memo_cargo_reefer_repairs(
     target_rows: list[dict] | None = None,
 ) -> None:
     """Fill memo cargo/reefer fields only on the bounded memo COI route."""
-    if (policy_type, document_type, policy_data_source) != (
-        "commercial_auto",
-        "memorandum",
-        "coi_summary",
-    ):
+    if policy_type not in {"commercial_auto", "commercial_package"} or (
+        document_type, policy_data_source
+    ) != ("memorandum", "coi_summary"):
         return
 
     repairs = extract_memo_cargo_reefer_limits(processor)

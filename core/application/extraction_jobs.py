@@ -6,7 +6,8 @@ import copy
 import hashlib
 import json
 import os
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Callable, Mapping
 from uuid import uuid4
@@ -46,11 +47,11 @@ from core.application.errors import (
 )
 from core.application.extraction_review import (
     ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS,
-    apply_collection_overrides,
     apply_policy_overrides,
     build_customer_match_summary,
     build_extraction_review_read,
     build_related_policy_summaries,
+    collection_editor_kwargs,
     collection_overrides_from_draft_payload,
     merge_collection_overrides_for_save,
     normalize_policy_overrides,
@@ -58,6 +59,7 @@ from core.application.extraction_review import (
     sanitize_extraction_payload,
 )
 from core.customer_resolver import CustomerResolver
+from core.policy_limits import FLAT_LIMIT_POLICY_KEYS
 from core.application.job_operations import JobIdempotencyConflictError, JobOperationsService
 from core.application.malware_scan import (
     MalwareScanner,
@@ -433,20 +435,11 @@ class ExtractionJobService:
         policy_overrides: Mapping[str, object] | None = None,
         collection_overrides: ReviewCollectionOverrides | None = None,
     ) -> dict:
-        edited = dict(payload)
-        try:
-            form_policy = normalize_policy_overrides(policy_overrides)
-        except ApplicationValidationError:
-            form_policy = {
-                str(k): "" if v is None else str(v)
-                for k, v in (policy_overrides or {}).items()
-                if str(k) in ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS
-            }
-        if form_policy:
-            edited = apply_policy_overrides(edited, form_policy)
-        if collection_overrides is not None and not collection_overrides.has_errors:
-            edited = apply_collection_overrides(edited, collection_overrides)
-        return edited
+        from core.application.extraction_review import resolve_review_edits
+        return resolve_review_edits(
+            payload, policy_overrides,
+            collection_overrides if collection_overrides is not None and not collection_overrides.has_errors else None,
+        )
 
     def _corpus_review(
         self,
@@ -506,37 +499,16 @@ class ExtractionJobService:
                 document_href=document_href,
             )
         original = dict(payload)
-        edited = self._apply_corpus_edits(
-            payload,
-            policy_overrides=policy_overrides,
-            collection_overrides=collection_overrides,
-        )
-        system_review = self._system_review_for(summary, original)
-        override_kwargs: dict[str, object] = {}
-        if collection_overrides is not None:
-            if collection_overrides.vehicles is not None:
-                override_kwargs["override_vehicle_drafts"] = list(
-                    collection_overrides.vehicle_drafts
-                )
-                override_kwargs["vehicle_editor_errors"] = collection_overrides.vehicle_errors
-            if collection_overrides.drivers is not None:
-                override_kwargs["override_driver_drafts"] = list(
-                    collection_overrides.driver_drafts
-                )
-                override_kwargs["driver_editor_errors"] = collection_overrides.driver_errors
-            if collection_overrides.coverages is not None:
-                override_kwargs["override_coverage_drafts"] = list(
-                    collection_overrides.coverage_drafts
-                )
-                override_kwargs["coverage_editor_errors"] = collection_overrides.coverage_errors
-            if collection_overrides.interests is not None:
-                override_kwargs["override_interest_drafts"] = list(
-                    collection_overrides.interest_drafts
-                )
-                override_kwargs["interest_editor_errors"] = collection_overrides.interest_errors
-            override_kwargs["collection_editor_error"] = (
-                collection_overrides.collection_error or ""
+        try:
+            edited = self._apply_corpus_edits(
+                payload,
+                policy_overrides=policy_overrides,
+                collection_overrides=collection_overrides,
             )
+        except ApplicationValidationError as exc:
+            edited = apply_policy_overrides(payload, policy_overrides or {})
+            policy_field_errors = {**(policy_field_errors or {}), **{error.field: error.message for error in exc.field_errors}}
+        system_review = self._system_review_for(summary, original)
         return build_extraction_review_read(
             job_uuid=str(job.job_uuid),
             display_filename=display_filename,
@@ -550,7 +522,8 @@ class ExtractionJobService:
             has_source_document=has_source_document,
             document_href=document_href,
             allow_skip=False,
-            **override_kwargs,
+            **collection_editor_kwargs(collection_overrides),
+            collection_editor_error=(collection_overrides.collection_error or "") if collection_overrides else "",
         )
 
     def save_corpus_case_for_job(
@@ -1034,6 +1007,7 @@ class ExtractionJobService:
         job_uuid: str,
         *,
         expected_draft_version: int,
+        replace_legacy_limit_edits: bool = False,
         policy_overrides: Mapping[str, object] | None = None,
         collection_overrides: ReviewCollectionOverrides | None = None,
         match_meta: Mapping[str, object] | None = None,
@@ -1062,6 +1036,18 @@ class ExtractionJobService:
 
         overrides = normalize_policy_overrides(policy_overrides)
         prior_draft = self._load_review_draft_payload(job) or {}
+        prior_overrides = prior_draft.get("policy_overrides") or {}
+        if set(prior_overrides).intersection(FLAT_LIMIT_POLICY_KEYS):
+            if not replace_legacy_limit_edits or collection_overrides is None or collection_overrides.coverages is None:
+                raise ApplicationValidationError("Re-enter the old limit edits in Coverages and save the revised draft.")
+            raise_collection_validation_error(collection_overrides)
+            overrides = {**{key: value for key, value in prior_overrides.items()
+                            if key not in FLAT_LIMIT_POLICY_KEYS}, **overrides}
+            overrides = normalize_policy_overrides(overrides)
+            collection_overrides = merge_collection_overrides_for_save(
+                collection_overrides_from_draft_payload(prior_draft), collection_overrides,
+            )
+            policy_overrides = overrides
         if policy_overrides is None and isinstance(prior_draft.get("policy_overrides"), dict):
             overrides = normalize_policy_overrides(prior_draft.get("policy_overrides") or {})
 
@@ -1214,9 +1200,12 @@ class ExtractionJobService:
                 field_errors=(FieldError("extractable", "Save is not available."),),
             )
         artifact = self._inject_run_identity(job, artifact)
-        original = copy.deepcopy(artifact)
 
         draft = self._load_review_draft_payload(job)
+        from core.application.coi_summary_save import prepare_single_policy_extraction
+        from core.application.extraction_review import resolve_review_edits
+        artifact = prepare_single_policy_extraction(artifact)
+        original = copy.deepcopy(artifact)
         merged_policy: dict[str, str] = {}
         if draft is not None:
             draft_policy = draft.get("policy_overrides")
@@ -1237,15 +1226,7 @@ class ExtractionJobService:
             collection_overrides,
         )
 
-        reviewed = (
-            apply_policy_overrides(artifact, merged_policy)
-            if merged_policy
-            else copy.deepcopy(artifact)
-        )
-        if merged_collections is not None:
-            if merged_collections.has_errors:
-                raise_collection_validation_error(merged_collections)
-            reviewed = apply_collection_overrides(reviewed, merged_collections)
+        reviewed = resolve_review_edits(artifact, merged_policy, merged_collections)
 
         match_meta = draft.get("match_meta") if isinstance(draft, dict) else None
         if not isinstance(match_meta, dict):
@@ -1287,6 +1268,10 @@ class ExtractionJobService:
         reviewed = flatten_reviewed_coi_summary(reviewed)
         review = PolicyReviewService(self.session, actor=self.actor)
         preview = review.preview(reviewed)
+
+        if (preview.has_existing_policy and preview.diff_preview
+            and preview.diff_preview.get("is_changed") and not confirm_existing_update):
+            raise ApplicationValidationError("Review the differences and confirm the existing-policy update before saving.", field_errors=[FieldError("confirm_existing_update", "Required before an existing policy can be updated.")])
 
         if related_policy_id and relationship_type:
             success, message = review.save_with_relationship(
@@ -1339,23 +1324,6 @@ class ExtractionJobService:
                 ),
             )
 
-        is_changed_existing_update = bool(
-            preview.has_existing_policy
-            and preview.diff_preview is not None
-            and preview.diff_preview.get("is_changed")
-            and (action or "update_existing") == "update_existing"
-        )
-        if is_changed_existing_update and not confirm_existing_update:
-            raise ApplicationValidationError(
-                "Review the differences and confirm the existing-policy update before saving.",
-                field_errors=(
-                    FieldError(
-                        "confirm_existing_update",
-                        "Required before an existing policy can be updated.",
-                    ),
-                ),
-            )
-
         result = review.save_reviewed(
             reviewed,
             original_extraction_result=original,
@@ -1363,6 +1331,7 @@ class ExtractionJobService:
             duplicate_action=action,
             commit=False,
             review_identity=review_identity,
+            prepared_preview=preview,
         )
         if not result.success:
             raise ApplicationValidationError(
@@ -1611,6 +1580,7 @@ class ExtractionJobService:
         confirm_customer_id: int | None = None,
         deny_customer_match: bool = False,
         commercial_owner_name: str = "",
+        submitted_policy_overrides: Mapping[str, str] | None = None,
     ) -> ExtractionReviewRead:
         summary = dict(job.result_summary_json or {})
         draft = (
@@ -1618,6 +1588,22 @@ class ExtractionJobService:
             if disposition_str or skip_server_draft
             else self._load_review_draft_payload(job)
         )
+        from core.application.coi_summary_save import prepare_single_policy_extraction
+        from core.application.extraction_review import resolve_review_edits
+        legacy_draft = draft if draft is not None else self._load_review_draft_payload(job)
+        legacy_limit_edits = {key: str(value) if value is not None else ""
+                              for key, value in ((legacy_draft or {}).get("policy_overrides") or {}).items()
+                              if key in FLAT_LIMIT_POLICY_KEYS} if not disposition_str else {}
+        try:
+            payload = prepare_single_policy_extraction(payload)
+        except ApplicationValidationError as exc:
+            return build_extraction_review_read(
+                job_uuid=str(job.job_uuid), data=payload, preview=None, available=False,
+                unavailable_reason=exc.detail, display_filename=display_filename,
+                extraction_run_id=extraction_run_id, review_disposition=disposition_str,
+                save_idempotency_key=save_key, skip_idempotency_key=skip_key,
+                allow_skip=job.status == JobStatus.SUCCEEDED.value,
+            )
         draft_version = 0
         has_draft = False
         try:
@@ -1627,15 +1613,11 @@ class ExtractionJobService:
         if skip_server_draft:
             has_draft = draft_version > 0
         hydrated = payload
-        override_vehicle_drafts = None
-        override_driver_drafts = None
-        override_coverage_drafts = None
-        override_interest_drafts = None
-        vehicle_editor_errors = None
-        driver_editor_errors = None
-        coverage_editor_errors = None
-        interest_editor_errors = None
-        collection_editor_error = ""
+        final_collections = merge_collection_overrides_for_save(
+            collection_overrides_from_draft_payload(draft) if draft else None,
+            submitted_collections,
+        )
+        collection_editor_error = final_collections.collection_error if final_collections else ""
         draft_confirm_customer_id = confirm_customer_id
         draft_deny = deny_customer_match
         draft_owner = commercial_owner_name
@@ -1643,23 +1625,6 @@ class ExtractionJobService:
 
         if draft is not None:
             has_draft = draft_version > 0
-            draft_policy = draft.get("policy_overrides")
-            if isinstance(draft_policy, dict) and draft_policy:
-                hydrated = apply_policy_overrides(
-                    payload,
-                    normalize_policy_overrides(
-                        {str(k): v for k, v in draft_policy.items()}
-                    ),
-                )
-            flags = draft.get("collection_flags") if isinstance(draft.get("collection_flags"), dict) else {}
-            if flags.get("vehicles"):
-                override_vehicle_drafts = list(draft.get("vehicle_drafts") or [])
-            if flags.get("drivers"):
-                override_driver_drafts = list(draft.get("driver_drafts") or [])
-            if flags.get("coverages"):
-                override_coverage_drafts = list(draft.get("coverage_drafts") or [])
-            if flags.get("interests"):
-                override_interest_drafts = list(draft.get("interest_drafts") or [])
             match_meta = draft.get("match_meta") if isinstance(draft.get("match_meta"), dict) else {}
             if draft_confirm_customer_id is None and match_meta.get("confirm_customer_id") is not None:
                 try:
@@ -1676,23 +1641,47 @@ class ExtractionJobService:
             draft_version = 0
             has_draft = False
 
-        if submitted_collections is not None:
-            if submitted_collections.vehicles is not None:
-                override_vehicle_drafts = list(submitted_collections.vehicle_drafts)
-                vehicle_editor_errors = submitted_collections.vehicle_errors
-            if submitted_collections.drivers is not None:
-                override_driver_drafts = list(submitted_collections.driver_drafts)
-                driver_editor_errors = submitted_collections.driver_errors
-            if submitted_collections.coverages is not None:
-                override_coverage_drafts = list(submitted_collections.coverage_drafts)
-                coverage_editor_errors = submitted_collections.coverage_errors
-            if submitted_collections.interests is not None:
-                override_interest_drafts = list(submitted_collections.interest_drafts)
-                interest_editor_errors = submitted_collections.interest_errors
-            collection_editor_error = submitted_collections.collection_error or ""
-
         review_svc = PolicyReviewService(self.session, actor=self.actor)
-        preview = review_svc.preview(hydrated)
+        final_policy_overrides = {key: value for key, value in ((draft or {}).get("policy_overrides") or {}).items()
+                                  if key not in FLAT_LIMIT_POLICY_KEYS}
+        final_policy_overrides.update(submitted_policy_overrides or {})
+        preview = None
+        try:
+            hydrated = resolve_review_edits(payload, final_policy_overrides, final_collections)
+            preview = review_svc.preview(hydrated)
+            if preview.has_existing_policy:
+                hydrated["additional_interests"] = preview.prepared_candidate["additional_interests"]
+            from core.application.policy_normalization import validate_extraction_candidate
+            validation = validate_extraction_candidate(preview.prepared_candidate, raise_on_error=False)
+            if validation is not None:
+                fresh_review = derive_system_review_disposition(hydrated.get("extractable"), validation)
+                source_review = system_review or self._system_review_for(summary, payload)
+                # Canonical facts omit some source warning signals. Keep
+                # those reviewable; fresh errors always block, and repaired
+                # source errors no longer veto the corrected candidate.
+                system_review = (source_review if source_review.disposition == "REVIEW"
+                                 and fresh_review.disposition == "PASS" else fresh_review)
+                # Save errors use canonical row order; rebuild those paths for the editor.
+                policy_field_errors = {path: message for path, message in (policy_field_errors or {}).items()
+                                       if not re.match(r"(vehicles|coverages)\[", path)}
+                for item in validation.findings:
+                    if item.severity != "ERROR":
+                        continue
+                    path = item.field_path.removeprefix("policy.").replace(".limits.", ".")
+                    match = re.fullmatch(r"(vehicles|coverages)\[(\d+)\]\.(.+)", path)
+                    if match:
+                        kind, index, field = match.groups()
+                        source_row = preview.prepared_candidate[kind][int(index)]
+                        keys = ("vin",) if kind == "vehicles" else ("coverage_code", "vehicle_vin")
+                        for row_index, row in enumerate(hydrated.get(kind) or []):
+                            if all(str(row.get(key) or "").strip().upper() == str(source_row.get(key) or "").strip().upper() for key in keys):
+                                policy_field_errors[f"{kind}.{row_index}.{field}"] = item.message
+                    else:
+                        policy_field_errors[path] = item.message
+        except ApplicationValidationError as exc:
+            hydrated = apply_policy_overrides(payload, final_policy_overrides)
+            policy_field_errors = {**(policy_field_errors or {}), **{error.field: error.message for error in exc.field_errors}}
+            collection_editor_error = collection_editor_error or exc.detail
         resolved = CustomerResolver(self.session).resolve(hydrated)
         customer_match = build_customer_match_summary(
             resolved,
@@ -1701,7 +1690,7 @@ class ExtractionJobService:
             commercial_owner_name=draft_owner,
         )
         related = ()
-        if preview.duplicate_info.get("status") in {
+        if preview is not None and preview.duplicate_info.get("status") in {
             "possible_related_policy",
             "no_match",
             "missing_policy_number",
@@ -1709,7 +1698,7 @@ class ExtractionJobService:
             related = build_related_policy_summaries(
                 review_svc.queries.find_related_policies(hydrated)
             )
-        return build_extraction_review_read(
+        read = build_extraction_review_read(
             job_uuid=str(job.job_uuid),
             display_filename=display_filename,
             extraction_run_id=extraction_run_id,
@@ -1725,14 +1714,7 @@ class ExtractionJobService:
             draft_version=draft_version,
             has_draft=has_draft,
             policy_field_errors=policy_field_errors,
-            override_vehicle_drafts=override_vehicle_drafts,
-            override_driver_drafts=override_driver_drafts,
-            override_coverage_drafts=override_coverage_drafts,
-            override_interest_drafts=override_interest_drafts,
-            vehicle_editor_errors=vehicle_editor_errors,
-            driver_editor_errors=driver_editor_errors,
-            coverage_editor_errors=coverage_editor_errors,
-            interest_editor_errors=interest_editor_errors,
+            **collection_editor_kwargs(final_collections),
             collection_editor_error=collection_editor_error,
             original_data=original_data if original_data is not None else payload,
             confidence_filter=confidence_filter,
@@ -1742,6 +1724,10 @@ class ExtractionJobService:
             related_policies=related,
             selected_duplicate_action=draft_duplicate_action,
         )
+        return replace(read,
+                       interest_editor=None if preview and preview.has_existing_policy else read.interest_editor,
+                       legacy_limit_edits=legacy_limit_edits,
+                       can_save=read.can_save and not legacy_limit_edits)
 
     def build_review_with_submitted_values(
         self,
@@ -1791,8 +1777,6 @@ class ExtractionJobService:
                 for k, v in (policy_overrides or {}).items()
                 if str(k) in ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS
             }
-        if form_policy:
-            payload = apply_policy_overrides(payload, form_policy)
         return self._build_hydrated_review(
             job,
             payload=payload,
@@ -1808,6 +1792,7 @@ class ExtractionJobService:
             has_source_document=has_source_document,
             document_href=document_href,
             original_data=original_payload,
+            submitted_policy_overrides=form_policy,
         )
 
     def _load_result_payload(

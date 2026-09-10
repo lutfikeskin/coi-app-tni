@@ -147,6 +147,106 @@ def _job_uuids_from_html(html: str) -> list[str]:
     return list(dict.fromkeys(re.findall(r"/policies/process/jobs/([a-f0-9\-]+)", html)))
 
 
+def test_coi_review_selection_and_final_validation_http(monkeypatch, tmp_path):
+    from tests.test_extraction_jobs import _seed_user_and_job, _execute_with_payload
+
+    db_path = tmp_path / "coi-selection-http.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _session(engine, role="user", email="op@example.com")
+    store = InMemoryArtifactStore()
+    monkeypatch.setattr("web.app._build_artifact_store", lambda settings: store)
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="coi-http-create")
+    payload = {
+        "classification": {"policy_type": "unknown", "document_type": "certificate_of_insurance"},
+        "policy_data_source": "coi_summary", "policy": {},
+        "coi_summary": {"insured": {"name": "HTTP Fleet"}, "policies": [
+            {"policy_number": "HTTP-AUTO", "carrier_name": "Auto Carrier", "policy_type": "commercial_auto",
+             "effective_date": "01/01/2026", "expiration_date": "01/01/2027",
+             "limits": {"liability_limit": "$1,000,000"}},
+            {"policy_number": "HTTP-GL", "carrier_name": "GL Carrier", "policy_type": "general_liability",
+             "limits": {"gl_occurrence_limit": "$2,000,000"}},
+        ]},
+    }
+    _execute_with_payload(engine, store, job_uuid, payload)
+    path = f"/policies/process/jobs/{job_uuid}"
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get(f"{path}/review")
+        assert page.status_code == 200
+        assert 'name="selected_coi_policy_key"' not in page.text
+        assert "multiple policies" in page.text
+        response = client.post(f"{path}/save", data={"_csrf": session.csrf_token, "idempotency_key": "coi-http-save"})
+        assert response.status_code == 400
+        assert response.headers["content-type"].startswith("text/html")
+        assert "multiple policies" in response.text
+        with UnitOfWork(engine) as uow:
+            assert uow.session.query(Policy).count() == 0
+
+
+def test_old_limit_draft_requires_explicit_structured_replacement(monkeypatch, tmp_path):
+    from tests.test_extraction_jobs import _seed_user_and_job, _execute_with_payload, _saveable_payload, _actor
+    from core.application.extraction_jobs import ExtractionJobService
+    from core.application.job_operations import JobOperationsService
+
+    db_path = tmp_path / "old-limit-draft.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _session(engine, role="user", email="op@example.com")
+    store = InMemoryArtifactStore()
+    monkeypatch.setattr("web.app._build_artifact_store", lambda settings: store)
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="old-draft")
+    payload = _saveable_payload()
+    payload["policy"]["liability_limit"] = "$1,000,000"
+    _execute_with_payload(engine, store, job_uuid, payload)
+    old_draft = {"policy_overrides": {"liability_limit": "$2,000,000", "insured_city": "Saved City"},
+                 "collection_flags": {"drivers": True},
+                 "driver_drafts": [{"full_name": "Saved Driver", "license_number": "", "is_excluded": ""}],
+                 "match_meta": {"commercial_owner_name": "Saved Owner"}}
+    with UnitOfWork(engine) as uow:
+        service = ExtractionJobService(uow.session, store, actor=_actor())
+        service._write_review_draft_artifact(JobOperationsService(uow.session).get(job_uuid), old_draft, version=1)
+        uow.commit()
+    path = f"/policies/process/jobs/{job_uuid}"
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get(f"{path}/review")
+        assert 'name="liability_limit"' not in page.text
+        assert 'data-review-draft-autosave' not in page.text
+        assert "$2,000,000" in page.text and "Save revised draft" in page.text
+        assert "Save to the Database" not in page.text
+        base = {"_csrf": session.csrf_token, "expected_draft_version": "1", "coverages_present": "1",
+                "coverages.0.coverage_code": "AUTO_LIAB_CSL", "coverages.0.combined_single_limit": "2000000"}
+        assert client.post(f"{path}/save", data={**base, "idempotency_key": "blocked"}).status_code == 400
+        assert client.post(f"{path}/review/draft", data=base).status_code == 422
+        replacement = {**base, "replace_legacy_limit_edits": "1"}
+        assert client.post(f"{path}/review/draft", data={**replacement, "expected_draft_version": "0"}).status_code == 409
+        assert client.post(f"{path}/review/draft", data={**replacement, "coverages.0.combined_single_limit": "1-2m"}).status_code == 422
+        with UnitOfWork(engine) as uow:
+            service = ExtractionJobService(uow.session, store, actor=_actor())
+            assert service._load_review_draft_payload(JobOperationsService(uow.session).get(job_uuid)) == old_draft
+            assert uow.session.query(Policy).count() == 0
+        revised = client.post(f"{path}/review/draft", data=replacement)
+        assert revised.status_code == 200
+        assert 'data-review-draft-autosave' in revised.text
+        assert "Save to the Database" in revised.text
+        assert 'name="liability_limit"' not in revised.text
+        assert client.post(f"{path}/save", data={"_csrf": session.csrf_token, "idempotency_key": "old-form",
+                                                "liability_limit": "3000000"}).status_code == 400
+        with UnitOfWork(engine) as uow:
+            service = ExtractionJobService(uow.session, store, actor=_actor())
+            draft = service._load_review_draft_payload(JobOperationsService(uow.session).get(job_uuid))
+            assert draft["policy_overrides"] == {"insured_city": "Saved City"}
+            assert draft["driver_drafts"] == old_draft["driver_drafts"]
+            assert draft["match_meta"] == old_draft["match_meta"]
+        saved = client.post(f"{path}/save", data={"_csrf": session.csrf_token, "idempotency_key": "revised-save"}, follow_redirects=False)
+        assert saved.status_code == 303
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.query(Policy).one()
+        assert policy.coverages[0].combined_single_limit == 2000000
+        assert policy.insured_city == "Saved City"
+
+
 def test_anonymous_process_policies_is_unauthorized(monkeypatch, tmp_path):
     monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "process-anon.db"))
 
@@ -674,6 +774,14 @@ def test_queued_extraction_uses_status_badge_without_queue_progress(monkeypatch,
         assert "status-queued" in queue.text
         assert "process-row-progress" not in queue.text
         assert "Waiting for the next available worker" not in queue.text
+        assert '<progress aria-label="Extracting queued.pdf"' not in queue.text
+        with UnitOfWork(engine) as uow:
+            from core.database import Job
+            job = uow.session.query(Job).filter_by(idempotency_key="queued-status-1").one()
+            job.status = "running"
+            uow.commit()
+        running = client.get("/policies/process")
+        assert '<progress aria-label="Extracting queued.pdf"' in running.text
 
 
 def test_save_and_skip_review_actions(monkeypatch, tmp_path):
@@ -889,7 +997,7 @@ def test_non_extractable_cannot_save(monkeypatch, tmp_path):
         review = client.get(f"{job_path}/review")
         assert 'primary-button">Confirm &amp; Save' not in review.text
         assert "Discard" in review.text
-        assert "not extractable" in review.text.lower()
+        assert "No usable policy information" in review.text
         rejected = client.post(
             f"{job_path}/save",
             data={"_csrf": session.csrf_token, "idempotency_key": "force-save"},
@@ -1926,6 +2034,48 @@ def test_failed_job_can_be_discarded(monkeypatch, tmp_path):
             job = JobOperationsService(uow.session).get(job_uuid)
             assert job.status == "cancelled"
             assert job.error_code == "discarded_by_user"
+
+
+def test_handled_job_without_review_hides_remove_and_rejects_stale_forms_as_html(monkeypatch, tmp_path):
+    db_path = tmp_path / "handled-job.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    session = _session(init_db(str(db_path)), role="user", email="operator@example.com")
+    pdf = _blank_pdf()
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        runtime = client.app.state.runtime
+        with UnitOfWork(runtime.engine) as uow:
+            user = uow.session.query(AppUser).filter_by(email="operator@example.com").one()
+            actor = AuditActor(user_id=int(user.id), email=user.email, role=user.role)
+            created = ExtractionJobService(
+                uow.session, runtime.artifact_store(), actor=actor
+            ).create_process_pdf_job(
+                content=pdf, filename="handled.pdf", content_type="application/pdf",
+                sha256=hashlib.sha256(pdf).hexdigest(), idempotency_key="handled-job",
+            )
+            job_uuid = str(created.snapshot.job_id)
+            job = JobOperationsService(uow.session).get(job_uuid)
+            job.status = "succeeded"
+            job.result_summary_json = {"review_disposition": "saved"}
+            uow.commit()
+
+        page = client.get(f"/policies/process/jobs/{job_uuid}")
+        assert page.status_code == 200
+        assert "Remove from queue" not in page.text
+        for endpoint, headers in (("discard", {}), ("save", {}), ("discard", {"HX-Request": "true"})):
+            response = client.post(
+                f"/policies/process/jobs/{job_uuid}/{endpoint}",
+                data={"_csrf": session.csrf_token, "abandon": "1"},
+                headers={"X-CSRF-Token": session.csrf_token, **headers},
+            )
+            assert response.status_code == 200
+            assert response.headers["content-type"].startswith("text/html")
+            assert "This extraction was already handled." in response.text
+            assert "Remove from queue" not in response.text
+        with UnitOfWork(runtime.engine) as uow:
+            job = JobOperationsService(uow.session).get(job_uuid)
+            assert job.status == "succeeded"
+            assert job.result_summary_json == {"review_disposition": "saved"}
 
 
 def test_cancelled_job_can_be_discarded(monkeypatch, tmp_path):

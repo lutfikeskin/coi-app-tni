@@ -7,6 +7,7 @@ from typing import Any, Mapping
 from utils.naic_utils import resolve_naic_number
 
 from .contract import (
+    CanonicalPolicyContent,
     CanonicalPolicyDraft,
     CanonicalPolicySnapshot,
     DRAFT_VERSION,
@@ -66,30 +67,31 @@ def draft_from_normalized_payload(
         raise CanonicalPolicyError(f"unsupported draft version: {version!r}")
     resolved_tenant = data.get("tenant_id") if tenant_id is None else tenant_id
     resolved_source = source if source is not None else data.get("source")
-    policy = dict(_mapping(data.get("policy"), name="policy"))
+    return CanonicalPolicyDraft(
+        version=version,
+        tenant_id=_require_tenant_id(resolved_tenant),
+        source=source_provenance(resolved_source),
+        content=content_from_normalized_payload(data),
+    )
 
+
+def content_from_normalized_payload(data: Mapping[str, Any]) -> CanonicalPolicyContent:
+    """Materialize full replacement content without inventing tenant/provenance."""
+    policy = dict(_mapping(data.get("policy"), name="policy"))
     if policy.get("carrier_name"):
         policy["naic_number"] = resolve_naic_number(
             explicit_naic=policy.get("naic_number"),
             carrier_name=policy.get("carrier_name"),
             underwriter_name=policy.get("underwriter_name"),
         )
-
-    return CanonicalPolicyDraft(
-        version=version,
-        tenant_id=_require_tenant_id(resolved_tenant),
-        source=source_provenance(resolved_source),
-        content=_content_from_parts(
-            policy=policy,
-            vehicles=_records(data.get("vehicles"), name="vehicles"),
-            drivers=_records(data.get("drivers"), name="drivers"),
-            coverages=_records(data.get("coverages"), name="coverages"),
-            additional_interests=_records(
-                data.get("additional_interests"), name="additional_interests"
-            ),
-            product_extensions=data.get("product_extensions"),
-            policy_number=policy.get("policy_number"),
-        ),
+    return _content_from_parts(
+        policy=policy,
+        vehicles=_records(data.get("vehicles"), name="vehicles"),
+        drivers=_records(data.get("drivers"), name="drivers"),
+        coverages=_records(data.get("coverages"), name="coverages"),
+        additional_interests=_records(data.get("additional_interests"), name="additional_interests"),
+        product_extensions=data.get("product_extensions"),
+        policy_number=policy.get("policy_number"),
     )
 
 
@@ -184,7 +186,12 @@ def snapshot_to_policy_projection(snapshot: CanonicalPolicySnapshot) -> dict[str
         )
     if snapshot.version not in SUPPORTED_SNAPSHOT_VERSIONS:
         raise CanonicalPolicyError(f"unsupported snapshot version: {snapshot.version!r}")
-    content = content_to_dict(snapshot.content)
+    return content_to_policy_projection(snapshot.content)
+
+
+def content_to_policy_projection(value: CanonicalPolicyContent) -> dict[str, Any]:
+    """Use the same content mapping for review candidates and snapshot writes."""
+    content = content_to_dict(value)
     identity = content["identity"]
     term = content["term"]
     insured = content["named_insured"]

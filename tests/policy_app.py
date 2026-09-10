@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from sqlalchemy.orm import Session
 
-from core.application.policy_ask import PolicyAskService
 from core.application.policy_persistence import PolicyPersistenceService
 from core.application.policy_query import PolicyQueryService
 from core.application.policy_service_support import (
@@ -31,7 +30,6 @@ class PolicyService:
         self.actor = actor
         self._query = PolicyQueryService(session, actor=actor)
         self._persistence = PolicyPersistenceService(session, actor=actor)
-        self._ask = PolicyAskService(session)
 
     @classmethod
     def compute_completeness_score(cls, policy_data, document_type):
@@ -96,9 +94,6 @@ class PolicyService:
 
     def find_related_policies(self, *args, **kwargs):
         return self._query.find_related_policies(*args, **kwargs)
-
-    def ask_your_data(self, *args, **kwargs):
-        return self._ask.ask_your_data(*args, **kwargs)
 
     def save_policy_from_extraction(self, *args, **kwargs):
         return self._persistence.save_policy_from_extraction(*args, **kwargs)

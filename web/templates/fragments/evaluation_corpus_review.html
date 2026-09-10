@@ -81,25 +81,14 @@
           <div class="section-heading">
             <h3 id="review-policy-fields-heading">Policy details</h3>
           </div>
-          {% if review.editable_identity_fields %}
+          {% if review.editable_policy_fields %}
           <div class="review-field-list" data-review-field-list>
-          {% for field in review.editable_identity_fields %}{{ review_editable_field(field) }}{% endfor %}
+          {% for field in review.editable_policy_fields %}{{ review_editable_field(field) }}{% endfor %}
           </div>
-          {% elif not review.editable_limit_fields %}
+          {% else %}
           <p class="section-empty">No editable policy fields were extracted.</p>
           {% endif %}
         </section>
-
-        {% if review.editable_limit_fields %}
-        <section class="review-data-section" aria-labelledby="review-policy-limits-heading">
-          <div class="section-heading">
-            <h3 id="review-policy-limits-heading">Policy limits</h3>
-          </div>
-          <div class="review-field-list" data-review-field-list>
-          {% for field in review.editable_limit_fields %}{{ review_editable_field(field) }}{% endfor %}
-          </div>
-        </section>
-        {% endif %}
 
         {% from "fragments/process_policies_review_editors.html" import review_vehicle_editor, review_driver_editor, review_coverage_editor, review_interest_editor %}
         {% if review.coverage_editor %}{{ review_coverage_editor(review.coverage_editor) }}{% endif %}

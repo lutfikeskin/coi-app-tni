@@ -783,9 +783,12 @@
 }
 .review-diff-side {
   display: grid;
+  align-content: start;
   gap: 4px;
   min-width: 0;
 }
+.review-diff-item > summary { cursor: pointer; font-weight: 650; padding: 8px 0; }
+.review-diff-item > .review-diff-item { margin-top: 10px; }
 .review-diff-kicker {
   color: var(--ink-muted);
   font: 650 .64rem var(--font-body);
@@ -1065,13 +1068,6 @@
   background-size: 200% 100%;
   animation: upload-shimmer 1.2s linear infinite;
   transition: width .18s linear;
-}
-.upload-progress[data-phase="process"] .upload-progress-bar span {
-  animation-duration: .9s;
-}
-.upload-progress[data-phase="done"] .upload-progress-bar span {
-  animation: none;
-  background: var(--brand);
 }
 @keyframes upload-shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
 .upload-progress-pct {

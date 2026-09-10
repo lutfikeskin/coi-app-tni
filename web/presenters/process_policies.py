@@ -34,28 +34,6 @@ from web.presenters.process_policies_decision import (
     present_process_policies_decision,
 )
 
-# Flat policy-wide limit scalars shown under "Policy limits" on review.
-# Line coverages (vehicle-linked / per-coverage rows) stay in the Coverages editor.
-_POLICY_LIMIT_FIELD_NAMES = frozenset(
-    {
-        "liability_limit",
-        "general_liability_limit",
-        "gl_occurrence_limit",
-        "gl_general_aggregate",
-        "gl_products_completed_operations_aggregate",
-        "cargo_limit",
-        "cargo_deductible",
-        "reefer_limit",
-        "reefer_deductible",
-        "um_uim_limit",
-        "med_pay_limit",
-        "pip_limit",
-        "comp_deductible",
-        "coll_deductible",
-    }
-)
-
-
 @dataclass(frozen=True)
 class ProcessPoliciesRunRow:
     id: int
@@ -309,8 +287,7 @@ class ProcessPoliciesReviewView:
     classification_summary: str
     policy_fields: tuple[ProcessPoliciesReviewFieldView, ...]
     editable_policy_fields: tuple[ProcessPoliciesReviewEditableFieldView, ...]
-    editable_identity_fields: tuple[ProcessPoliciesReviewEditableFieldView, ...]
-    editable_limit_fields: tuple[ProcessPoliciesReviewEditableFieldView, ...]
+    legacy_limit_edits: dict[str, str]
     coverage_table: ProcessPoliciesReviewTableView
     vehicle_table: ProcessPoliciesReviewTableView
     driver_table: ProcessPoliciesReviewTableView
@@ -907,16 +884,7 @@ def present_process_policies_review(
             for field in review.policy_fields
         ),
         editable_policy_fields=editable_policy_fields,
-        editable_identity_fields=tuple(
-            field
-            for field in editable_policy_fields
-            if field.name not in _POLICY_LIMIT_FIELD_NAMES
-        ),
-        editable_limit_fields=tuple(
-            field
-            for field in editable_policy_fields
-            if field.name in _POLICY_LIMIT_FIELD_NAMES
-        ),
+        legacy_limit_edits=review.legacy_limit_edits,
         coverage_table=_table_from_rows(
             title="Coverages",
             rows=review.coverages,

@@ -33,12 +33,12 @@ from modules.extraction.schemas import (
 EXPECTED_PARITY_HASHES = {
     "full_prompt_unpinned": "4db4dc40e7b4e00ffeb384ac5ff5e9897ea12573244f60b28c4493171de49fd8",
     "full_prompt_pinned_with_hint": "f83009e72d1bcd924f3429a448e4cf595b3e22dbc7330d829b9d522f9954f733",
-    "coi_prompt_pinned_with_hint": "97ceab1aebf9a954b38b408cae8fce2b7336ed1d00226b9eb759f5a5601bc697",
+    "coi_prompt_pinned_with_hint": "ad685a9c292675cff8cdbbc449a25e2824c406af51307007d6a049ed1763597e",
     "endorsement_prompt_pinned_with_hint": "579e892727f1360fb7a4a90d6d42fb27aff382de6eadac4d038bb0ac72460948",
     "full_policy_schema": "143c5903ba112726f68fdaaa799ac0cd10790f096e2ac27bf4e372094edaba5f",
-    "coi_schema": "95508a83f97a42e94f4e3fc2aca182afc1bb382db3347f19a9626776fa0da7ab",
+    "coi_schema": "b32fa7e8a6a853dfff97ae60025e0fbe51a964e57e8a0ae2226c9d93caba9c62",
     "endorsement_schema": "ef5134fe4d313885e944282ac438073ceee498dc666c7eeabf0512b8e240ac84",
-    "compact_registry": "bf0e647c6516889bf71ce66e09d8470d55780e95a816775688222104a5f8b9a9",
+    "compact_registry": "b1bcefc5de9fc0654e373dfcd90589b2e9dc9d2afee27345576a57651181df0c",
 }
 
 
@@ -108,7 +108,7 @@ def test_validate_and_enrich_remains_noop_and_evaluation_requirements_are_unchan
 def test_commercial_auto_ontology_alias_preserves_allowed_and_rejected_coverages():
     assert is_coverage_allowed_for_policy_type("AUTO_LIAB_CSL", "commercial_auto")
     assert is_coverage_allowed_for_policy_type("CARGO_LEGAL_LIAB", "commercial_auto")
-    assert not is_coverage_allowed_for_policy_type("GL_OCCURRENCE", "commercial_auto")
+    assert is_coverage_allowed_for_policy_type("GL_OCCURRENCE", "commercial_auto")
     assert COMMERCIAL_AUTO_PROFILE.allowed_coverage_families() == [
         "auto_liability",
         "uninsured_motorist",
@@ -117,6 +117,7 @@ def test_commercial_auto_ontology_alias_preserves_allowed_and_rejected_coverages
         "medical_payments",
         "pip",
         "cargo",
+        "general_liability",
     ]
 
 

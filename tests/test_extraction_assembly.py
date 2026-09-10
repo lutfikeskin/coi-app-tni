@@ -1,3 +1,8 @@
+import json
+from pathlib import Path
+
+import pytest
+
 from modules.extraction.extraction_assembly import assemble_extraction_result
 from modules.extraction.extraction_types import ExtractionContext
 from modules.extraction.legacy_repairs import apply_legacy_repairs
@@ -190,11 +195,9 @@ def test_coi_summary_memo_gets_gl_flat_repairs_without_coverage_rows():
     assert result["policy"]["gl_occurrence_limit"] == "$1,000,000"
     assert result["policy"]["gl_general_aggregate"] == "$2,000,000"
     assert result["policy"]["gl_products_completed_operations_aggregate"] == "$2,000,000"
-    # Commercial Auto's product ontology does not allow GL coverage rows;
-    # repaired GL flats remain available to the COI policy view but cannot
-    # bypass final coverage validation.
+    # Bundled GL under the same policy is retained as editable coverage rows.
     codes = {c.get("coverage_code") for c in result["coverages"]}
-    assert not {"GL_OCCURRENCE", "GL_AGGREGATE", "GL_PRODUCTS_COMP_OPS"} & codes
+    assert {"GL_OCCURRENCE", "GL_AGGREGATE", "GL_PRODUCTS_COMP_OPS"} <= codes
     assert all(row.get("display_name") for row in result["coverages"]), result["coverages"]
     limits = result["coi_summary"]["policies"][0]["limits"]
     assert limits["gl_occurrence_limit"] == "$1,000,000"
@@ -307,7 +310,8 @@ def test_coi_summary_multi_policy_skips_shared_synthesize():
     assert matched_limits["gl_occurrence_limit"] == "$1,000,000"
 
 
-def test_memo_repairs_fail_closed_for_ambiguous_coi_attribution():
+@pytest.mark.parametrize("policy_type", ["commercial_auto", "commercial_package"])
+def test_memo_repairs_fail_closed_for_ambiguous_coi_attribution(policy_type):
     final = {
         "policy": {"policy_number": "UNKNOWN-999"},
         "coverages": [],
@@ -324,7 +328,7 @@ def test_memo_repairs_fail_closed_for_ambiguous_coi_attribution():
     apply_legacy_repairs(
         final,
         StubPdfProcessor([MEMO_CGL_COLLAPSED_PAGE]),
-        policy_type="commercial_auto",
+        policy_type=policy_type,
         document_type="memorandum",
         policy_data_source="coi_summary",
     )
@@ -340,6 +344,64 @@ def test_memo_repairs_fail_closed_for_ambiguous_coi_attribution():
         row.get("reason") == "ambiguous_policy_rows"
         for row in final["extraction_audit"]["memo_physical_damage"]
     )
+
+
+@pytest.mark.parametrize("policy_type", ["commercial_auto", "commercial_package"])
+def test_kimpho_pdf_recovers_vehicle_deductibles_and_reefer(policy_type):
+    from modules.extraction.pdf_ops import PdfProcessor
+
+    source = Path(__file__).parent / "data/geico/memorandum/kimpho_inc_memo"
+    expected = json.loads(source.with_suffix(".json").read_text(encoding="utf-8"))
+    ctx = ExtractionContext(file_bytes=source.with_suffix(".pdf").read_bytes(), file_hash="test")
+    ctx.classification = {"policy_type": policy_type, "document_type": "memorandum"}
+    ctx.usage_metadata["policy_data_source"] = "coi_summary"
+    ctx.extracted_data = {
+        "policy": {"policy_number": "TEST-MEMO"},
+        "vehicles": expected["vehicles"],
+        "coverages": [],
+        "coi_summary": {"policies": [{"policy_number": "TEST-MEMO", "limits": {}}]},
+    }
+
+    result = assemble_extraction_result(ctx, PdfProcessor(ctx.file_bytes))
+
+    physical = [row for row in result["coverages"] if row["coverage_code"] in {"COMP", "COLL"}]
+    expected_physical = [row for row in expected["coverages"] if row["coverage_code"] in {"COMP", "COLL"}]
+    assert len(physical) == 20
+    assert {(row["coverage_code"], row["vehicle_vin"], row["deductible"]) for row in physical} == {
+        (row["coverage_code"], row["vehicle_vin"], row["deductible"]) for row in expected_physical
+    }
+    reefer = next(row for row in result["coverages"] if row["coverage_code"] == "CARGO_REEFER")
+    assert reefer["limits"]["per_occurrence"] == 100000
+    assert reefer["deductible"] == 2500
+    assert result["classification"]["policy_type"] == policy_type
+
+
+@pytest.mark.parametrize("limits, accepted", [
+    ({"per_person": 8000}, True), ({"aggregate": 8000}, False), ({"per_person": -1}, True),
+])
+def test_assembly_corrects_pip_structure_only_for_permitted_limits(limits, accepted):
+    from modules.extraction.products.commercial_auto.validators import validate_commercial_auto
+
+    ctx = ExtractionContext(file_bytes=b"%PDF", file_hash="test")
+    ctx.classification = {"policy_type": "commercial_auto", "document_type": "declarations_page"}
+    ctx.extracted_data = {"coverages": [{
+        "coverage_code": "PIP", "limit_structure": "split", "limits": limits, "deductible": 0,
+    }]}
+
+    result = assemble_extraction_result(ctx, StubPdfProcessor([]))
+
+    assert bool(result["coverages"]) is accepted
+    if accepted:
+        row = result["coverages"][0]
+        assert row["coverage_code"] == "PIP"
+        assert row["limit_structure"] == "csl"
+        assert row["limits"] == limits
+        assert row["deductible"] == 0
+        assert result["extraction_audit"]["ontology_notes"]
+        invalid_limits = [finding for finding in validate_commercial_auto(result) if finding.code == "INVALID_LIMIT"]
+        assert bool(invalid_limits) is (limits["per_person"] < 0)
+    else:
+        assert result["extraction_audit"]["rejected_coverages"]
 
 
 def test_memo_repairs_are_route_gated():

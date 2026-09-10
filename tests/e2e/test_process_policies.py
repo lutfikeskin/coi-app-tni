@@ -31,7 +31,18 @@ def test_upload_page_renders_dropzone(admin_page, base_url):
     assert_no_forbidden_markers(admin_page)
 
 
-def test_seeded_review_page_shows_editors_and_actions(admin_page, base_url, e2e_seed):
+def test_seeded_review_page_shows_editors_and_actions(admin_page, base_url, e2e_seed, e2e_env):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from core.application.artifact_storage_fs import FileSystemArtifactStore
+    from core.application.extraction_jobs import ExtractionJobService
+    engine = create_engine(e2e_env["database_url"])
+    with Session(engine) as session:
+        service = ExtractionJobService(session, FileSystemArtifactStore(str(e2e_env["artifact_dir"])))
+        job = service.operations.get(e2e_seed.review_job_uuid)
+        service._write_review_draft_artifact(job, {"policy_overrides": {"liability_limit": "$2,000,000"}}, version=1)
+        session.commit()
+    engine.dispose()
     errors = attach_console_collector(admin_page)
     review_url = (
         f"{base_url}/policies/process/jobs/{e2e_seed.review_job_uuid}/review"
@@ -40,6 +51,26 @@ def test_seeded_review_page_shows_editors_and_actions(admin_page, base_url, e2e_
     assert response is not None
     assert response.status == 200
 
+    expect(admin_page.locator('[name="liability_limit"]')).to_have_count(0)
+    expect(admin_page.locator('form[data-review-draft-autosave]')).to_have_count(0)
+    admin_page.get_by_role("button", name="Add coverage", exact=True).click()
+    admin_page.locator('[name="coverages.0.coverage_code"]').select_option("AUTO_LIAB_CSL")
+    amount = admin_page.locator('[name="coverages.0.combined_single_limit"]')
+    amount.fill("1-2m")
+    with admin_page.expect_response(re.compile(r"/review/draft$")) as invalid:
+        admin_page.get_by_role("button", name="Save revised draft").click()
+    assert invalid.value.status == 422
+    expect(amount).to_have_value("1-2m")
+    # The intentionally rejected request is reported by the browser console.
+    errors[:] = [error for error in errors if "422" not in error]
+    amount.fill("2000000")
+    with admin_page.expect_response(re.compile(r"/review/draft$")) as revised:
+        admin_page.get_by_role("button", name="Save revised draft").click()
+    assert revised.value.status == 200
+    expect(admin_page.locator('form[data-review-draft-autosave]')).to_have_count(1)
+    with admin_page.expect_response(re.compile(r"/review/draft/discard$")) as discarded:
+        admin_page.get_by_role("button", name="Discard draft", exact=True).click()
+    assert discarded.value.status == 200
     expect(admin_page.locator('input[name="insured_name"]')).to_be_visible()
     expect(admin_page.get_by_role("button", name="Save to the Database")).to_be_visible()
     expect(admin_page.get_by_role("button", name=re.compile(r"Discard"))).to_be_visible()
@@ -209,12 +240,22 @@ def test_selected_upload_files_can_be_removed_and_cleared(
     upload_input = admin_page.locator("[data-upload-input]")
     upload_input.set_input_files([str(first), str(second)])
 
+    admin_page.locator('[data-upload-dropzone]').evaluate("""zone => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(['%PDF-1.4'], 'third-policy.pdf', {type: 'application/pdf'}));
+      transfer.items.add(new File(['%PDF-1.4'], 'fourth-policy.pdf', {type: 'application/pdf'}));
+      zone.dispatchEvent(new DragEvent('drop', {bubbles: true, dataTransfer: transfer}));
+    }""")
+
     selection = admin_page.locator("[data-upload-selection]")
     expect(selection).to_be_visible()
-    expect(selection.locator("li")).to_have_count(2)
+    expect(selection.locator("li")).to_have_count(4)
+    assert upload_input.evaluate("input => [...input.files].map(file => file.name)") == [
+        "first-policy.pdf", "second-policy.pdf", "third-policy.pdf", "fourth-policy.pdf",
+    ]
     admin_page.locator('[data-upload-remove="0"]').click()
-    expect(selection.locator("li")).to_have_count(1)
-    assert upload_input.evaluate("input => input.files.length") == 1
+    expect(selection.locator("li")).to_have_count(3)
+    assert upload_input.evaluate("input => input.files.length") == 3
 
     admin_page.locator("[data-upload-clear]").click()
     expect(selection).to_be_hidden()

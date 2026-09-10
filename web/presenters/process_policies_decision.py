@@ -56,7 +56,10 @@ def present_process_policies_decision(
     """Format save/review decision fields from a job detail and optional review read."""
     snapshot = detail.snapshot
     status = snapshot.status
-    disposed = bool(review is not None and review.review_disposition)
+    disposed = bool(
+        snapshot.result_summary.get("review_disposition")
+        or (review is not None and review.review_disposition)
+    )
     review_available = bool(review is not None and review.available)
     stored_system_review = system_review_from_summary(snapshot.result_summary)
     if review is not None:

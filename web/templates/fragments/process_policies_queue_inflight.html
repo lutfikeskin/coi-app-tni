@@ -29,6 +29,12 @@
             {% endif %}
               <td data-label="Document">
                 <a href="{{ row.job_href }}">{{ row.filename }}</a>
+                {% if row.status == "processing" %}
+                <div role="status">
+                  <small>Extracting this policy…</small>
+                  <progress aria-label="Extracting {{ row.filename }}"></progress>
+                </div>
+                {% endif %}
                 {% if row.attempt_count > 1 %}<small>Attempt {{ row.attempt_count }}</small>{% endif %}
               </td>
               <td data-label="Added">{{ row.created_at }}</td>

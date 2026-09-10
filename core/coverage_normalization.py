@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any, Optional
 import math
 import re
+from decimal import Decimal, InvalidOperation
 
 from core.coverage_ontology import COVERAGE_REGISTRY
 from core.logger import logger
@@ -32,6 +33,30 @@ def parse_slash_limits(value: Any) -> tuple[Optional[int], Optional[int]]:
 def coerce_limit_int(value: Any) -> Optional[int]:
     """Public integer coercion for coverage limit amounts."""
     return _to_int(value)
+
+
+def parse_ingestion_amount(value: Any) -> Optional[int]:
+    """Validate one new monetary value before the historical integer coercer."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    if isinstance(value, bool):
+        raise ValueError("Enter one non-negative monetary amount.")
+    text = str(value).strip()
+    match = re.fullmatch(
+        r"\$?\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*([kmb]?)",
+        text, re.IGNORECASE,
+    )
+    if not match:
+        raise ValueError("Enter one non-negative monetary amount.")
+    try:
+        amount = Decimal(match[1].replace(",", "")) * {
+            "": 1, "k": 1000, "m": 1000000, "b": 1000000000,
+        }[match[2].lower()]
+    except InvalidOperation as exc:
+        raise ValueError("Enter one non-negative monetary amount.") from exc
+    if amount != amount.to_integral_value() or amount > 2_147_483_647:
+        raise ValueError("Enter a whole monetary amount within the supported maximum.")
+    return coerce_limit_int(format(amount, "f"))
 
 
 def _to_int(value: Any) -> Optional[int]:

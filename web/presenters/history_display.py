@@ -185,6 +185,51 @@ def format_review_diff_pair(
     return old_minimal, new_minimal
 
 
+def review_collection_changes(field: str, old_value: object, new_value: object):
+    """Pair unique vehicle/coverage identities; keep ambiguous rows as additions/removals."""
+    old_rows = list(old_value or [])
+    remaining = list(new_value or [])
+
+    def identity(row):
+        values = _pad_sig(row, 11)
+        return (values[0], values[3]) if field == "coverages" else values[0]
+
+    old_counts = Counter(identity(row) for row in old_rows)
+    new_counts = Counter(identity(row) for row in remaining)
+    pairs = []
+    for old in old_rows:
+        if old in remaining:
+            remaining.remove(old)
+            continue
+        key = identity(old)
+        new = next((row for row in remaining if identity(row) == key), None)
+        if not key or (field == "coverages" and not key[0]) or old_counts[key] != 1 or new_counts[key] != 1:
+            new = None
+        if new is not None:
+            remaining.remove(new)
+        pairs.append((old, new))
+    pairs.extend((None, row) for row in remaining)
+    for old, new in pairs:
+        row = new if new is not None else old
+        if field == "vehicles":
+            vin, year, make, model, *_ = _pad_sig(row, 8)
+            label = f"{' '.join(part for part in (year, make, model) if part).title()} — VIN {vin.upper() or 'missing'}"
+            labels = ("VIN", "Year", "Make", "Model", "Weight (lb)", "Vehicle type", "Chassis", "Body")
+            before, after = [], []
+            for name, a, b in zip(labels, _pad_sig(old or [], 8), _pad_sig(new or [], 8)):
+                if a != b:
+                    before.append(f"{name}: {a or 'Not recorded'}")
+                    after.append(f"{name}: {b or 'Will be cleared'}")
+            yield label, "\n".join(before) if old is not None else "—", "\n".join(after) if new is not None else "—"
+        else:
+            code, _, _, vin, *_ = _pad_sig(row, 11)
+            label = (COVERAGE_REGISTRY.get(code) or {}).get("display_name") or code
+            label += f" — Vehicle …{vin[-6:].upper()}" if vin else " — Policy-wide"
+            before = (_format_collection_item(field, old).partition("\n")[2] or "No amount recorded") if old is not None else "—"
+            after = (_format_collection_item(field, new).partition("\n")[2] or "No amount recorded") if new is not None else "—"
+            yield label, before, after
+
+
 def _additional_interest_addition_pair(
     old_value: object, new_value: object
 ) -> tuple[str, str] | None:
@@ -448,7 +493,7 @@ def _format_coverage_record(cov: dict[str, Any]) -> str:
     lines: list[str] = [f"{human_label} ({str(code).upper()})"] if str(code).lower() not in human_label.lower() else [human_label]
     if vin_line:
         lines.append(vin_line)
-    deductible = format_deductible(cov.get("deductible")) if cov.get("deductible") else ""
+    deductible = format_deductible(cov.get("deductible")) if cov.get("deductible") is not None else ""
     if deductible:
         lines.append(f"Deductible {deductible}")
     limit = format_coverage_limit(cov)

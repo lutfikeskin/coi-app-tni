@@ -346,7 +346,7 @@ COI_SUMMARY_SCHEMA = {
                     "insured_name_confidence": {"type": "STRING", "enum": ["high", "medium", "low"]},
                     "business_name": {"type": "STRING", "nullable": True},
                     "business_name_confidence": {"type": "STRING", "enum": ["high", "medium", "low"]},
-                    "premium": {"type": "STRING"},
+                    "premium": {"type": "STRING", "nullable": True, "description": "Explicitly labeled policy premium only. Coverage limits, insured values, and deductibles are not premiums. Null when no premium is printed."},
                     "premium_confidence": {"type": "STRING", "enum": ["high", "medium", "low"]},
                     "limits": {
                         "type": "OBJECT",

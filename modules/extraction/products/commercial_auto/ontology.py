@@ -13,6 +13,7 @@ COMMERCIAL_AUTO_ALLOWED_FAMILIES = [
     "medical_payments",
     "pip",
     "cargo",
+    "general_liability",
 ]
 
 COMMERCIAL_AUTO_CONSTRAINT = {

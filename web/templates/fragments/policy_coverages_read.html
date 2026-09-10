@@ -8,11 +8,12 @@
   </div>
   {% if coverage_notice %}<p class="form-notice notice-success" role="status">{{ coverage_notice }}</p>{% endif %}
   {% if detail.policy.coverages %}
+  {% macro coverage_list(coverages) %}
   <div class="coverage-list">
-    {% for coverage in detail.policy.coverages %}
+    {% for coverage in coverages %}
     <article class="coverage-row">
       <div class="coverage-row-copy">
-        <h3>{{ coverage.name }}</h3>
+        <h4>{{ coverage.name }}</h4>
         {% if coverage.code %}<p class="record-code">{{ coverage.code }}</p>{% endif %}
       </div>
       <dl class="coverage-row-limits">
@@ -21,13 +22,40 @@
         {% if coverage.per_accident %}<div><dt>Per accident</dt><dd>${{ '{:,}'.format(coverage.per_accident) }}</dd></div>{% endif %}
         {% if coverage.per_occurrence %}<div><dt>Per occurrence</dt><dd>${{ '{:,}'.format(coverage.per_occurrence) }}</dd></div>{% endif %}
         {% if coverage.aggregate %}<div><dt>Aggregate</dt><dd>${{ '{:,}'.format(coverage.aggregate) }}</dd></div>{% endif %}
-        {% if coverage.deductible %}<div><dt>Deductible</dt><dd>${{ '{:,}'.format(coverage.deductible) }}</dd></div>{% endif %}
-        {% if coverage.vehicle_vin %}<div><dt>Vehicle VIN</dt><dd>{{ coverage.vehicle_vin }}</dd></div>{% endif %}
+        {% if coverage.deductible is not none %}<div><dt>Deductible</dt><dd>${{ '{:,}'.format(coverage.deductible) }}</dd></div>{% endif %}
         {% if coverage.descriptor %}<div><dt>Details</dt><dd>{{ coverage.descriptor }}</dd></div>{% endif %}
       </dl>
     </article>
     {% endfor %}
   </div>
+  {% endmacro %}
+  {% set vehicle_codes = ['COMP', 'COLL', 'RENTAL', 'TOWING'] %}
+  {% set vehicle_coverages = detail.policy.coverages | selectattr('code', 'in', vehicle_codes) | list %}
+  {% set policy_coverages = detail.policy.coverages | rejectattr('code', 'in', vehicle_codes) | list %}
+  {% if policy_coverages %}
+  <div class="coverage-vehicle-group">
+    <h3>Policy-wide coverages</h3>
+    {{ coverage_list(policy_coverages) }}
+  </div>
+  {% endif %}
+  {% for vin, coverages in vehicle_coverages | selectattr('vehicle_vin') | groupby('vehicle_vin') %}
+  <div class="coverage-vehicle-group">
+    <h3>
+      {% for vehicle in detail.policy.vehicles if (vehicle.vin or '') | upper == vin | upper %}
+        {% if loop.first %}{{ vehicle.year or '' }} {{ vehicle.make or '' }} {{ vehicle.model or 'Vehicle' }}{% endif %}
+      {% else %}Vehicle{% endfor %}
+    </h3>
+    <p class="record-code">VIN {{ vin }}</p>
+    {{ coverage_list(coverages) }}
+  </div>
+  {% endfor %}
+  {% set unassigned_coverages = vehicle_coverages | rejectattr('vehicle_vin') | list %}
+  {% if unassigned_coverages %}
+  <div class="coverage-vehicle-group">
+    <h3>Vehicle coverages — no vehicle assigned</h3>
+    {{ coverage_list(unassigned_coverages) }}
+  </div>
+  {% endif %}
   {% else %}
   <p class="section-empty">No coverage records are attached to this policy.</p>
   {% endif %}

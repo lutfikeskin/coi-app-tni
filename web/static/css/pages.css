@@ -1197,7 +1197,7 @@
   min-width: 0;
 }
 
-.policy-workspace .coverage-row h3 {
+.policy-workspace .coverage-row h4 {
   margin: 0;
   color: var(--ink-strong);
   font: 700 .875rem/1.35 var(--font-display);
@@ -2429,4 +2429,9 @@
   .settings-row-actions {
     flex-wrap: wrap;
   }
+}
+.policy-workspace .coverage-vehicle-group + .coverage-vehicle-group {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-soft);
 }
