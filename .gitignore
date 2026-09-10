@@ -1,64 +1,40 @@
+# Python and test caches
 .venv/
-.streamlit/secrets.toml
-.env
-.env.*
-!.env.example
-.DS_Store
 __pycache__/
 *.pyc
-*.db
 .cache/
-backups/
-logs/
-.cursor/
-.claude/
-cc-transcript*.txt
-education-site/
-test_filled_coi.pdf
-*_filled_coi.pdf
-*.log
-
-# Runtime-accumulated carrier profiles (rebuilds from real traffic)
-data/carrier_profiles.json
-/.migration_work
-insurance_app_backup_20260624_migrated.zip
-.codex_migration/cursor-team-kit-rules.md
-.codex_migration/skills/agents-md/SKILL.md
-.codex_migration/skills/ci-watcher/SKILL.md
-.codex_migration/skills/code-review/SKILL.md
-.codex_migration/skills/code-simplifier/SKILL.md
-.codex_migration/skills/commit/SKILL.md
-.codex_migration/skills/daily-doc-sync/SKILL.md
-.codex_migration/skills/senpai/SKILL.md
-docs/deep-research-report.md
-*.msi
-output/playwright/
-.playwright-cli/
-.playwright-mcp/
-policyparse-*.png
-test-results/
-playwright-report/
-blob-report/
-artifacts/
-AIzaSy*
-.cursor-review-diff-part1.txt
-.cursor-review-diff-part2.txt
-.thermos-diff-9cd87d9.txt
-
-# Retired prototypes, planning history, and local development settings
-/assets/PolicyParse/
-/docs/archive/
-/docs/execplans/completed/
-/.devcontainer/
-/.vscode/
-/.todo-branch.txt
-/.todo-diff.txt
-/assets/insurance_database.xlsx
-/data/Additionalinsuredcomps.xlsx
-/Commercial Viability of an Insurance Document Extraction Platform.pdf
-
-# Local test runs and retired assistant/browser tooling
 .pytest_cache/
 .pytest_tmp*/
 .test-tmp*/
+
+# Local secrets and development settings
+.env
+.env.*
+*.env
+!.env.example
+.streamlit/secrets.toml
+.cursor/
+.claude/
 .devin/
+.vscode/
+.DS_Store
+
+# Local data, backups, and runtime output
+*.db
+*.db-*
+backups/
+logs/
+*.log
+artifacts/
+/work/
+/.migration_work/
+/data/carrier_profiles.json
+*_filled_coi.pdf
+
+# Browser test output
+output/playwright/
+.playwright-cli/
+.playwright-mcp/
+test-results/
+playwright-report/
+blob-report/
