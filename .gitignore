@@ -38,3 +38,6 @@ blob-report/
 /tests/data/**/*.pdf
 /tests/data/**/*.json
 !/tests/data/generic/ontology_golden.json
+
+# Local-only planning docs (not committed)
+/docs/ROADMAP.local.md
