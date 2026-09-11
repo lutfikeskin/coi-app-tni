@@ -6,6 +6,7 @@ import re
 import zipfile
 from datetime import date, timedelta
 from io import BytesIO
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from playwright.sync_api import expect
@@ -77,9 +78,20 @@ def _check_preview(page, action, insured, holder):
     return src, pdf.body()
 
 
+def _holder_search_for(response, name):
+    parsed = urlparse(response.url)
+    query = parse_qs(parsed.query).get("query", [""])[0]
+    return "/coi/create/holder-search" in parsed.path and name.casefold() in query.casefold()
+
+
 def _choose_holder(page, name):
-    page.locator("#coi-holder-query").fill(name)
-    page.locator("#coi-holder-options .coi-combobox-option", has_text=name).click()
+    holder_input = page.locator("#coi-holder-query")
+    holder_input.click()
+    with page.expect_response(lambda response: _holder_search_for(response, name)):
+        holder_input.fill(name)
+    option = page.locator("#coi-holder-options .coi-combobox-option", has_text=name)
+    expect(option).to_be_visible()
+    option.click()
 
 
 def test_single_bulk_switching_downloads_and_records_current_holders(admin_page, base_url, coi_switching_data):
