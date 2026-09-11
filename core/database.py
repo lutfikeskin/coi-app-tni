@@ -1016,7 +1016,7 @@ class Policy(Base):
 
     # Relationships
     vehicles = relationship("Vehicle", back_populates="policy", cascade="all, delete-orphan")
-    drivers = relationship("Driver", back_populates="policy", cascade="all, delete-orphan")
+    drivers = relationship("Driver", back_populates="policy", cascade="all, delete-orphan", order_by="Driver.id")
     coverages = relationship("Coverage", back_populates="policy", cascade="all, delete-orphan")
     history = relationship("PolicyHistory", back_populates="policy", cascade="all, delete-orphan")
     additional_interests = relationship("AdditionalInterest", back_populates="policy", cascade="all, delete-orphan")
@@ -1156,6 +1156,25 @@ class Driver(Base):
     is_excluded = Column(Boolean, default=False)
 
     policy = relationship("Policy", back_populates="drivers")
+
+class CoiHolder(Base):
+    __tablename__ = "coi_holders"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "name_key", name="uq_coi_holders_tenant_name"),
+        CheckConstraint("tenant_id > 0", name="ck_coi_holders_tenant_positive"),
+        CheckConstraint("length(trim(name)) > 0", name="ck_coi_holders_name_nonempty"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1)
+    name = Column(String, nullable=False)
+    name_key = Column(String, nullable=False)
+    address = Column(String, nullable=False, default="")
+    city = Column(String, nullable=False, default="")
+    state = Column(String, nullable=False, default="")
+    zip = Column(String, nullable=False, default="")
+    email = Column(String, nullable=False, default="")
+
 
 class AdditionalInterest(Base):
     __tablename__ = 'additional_interests'

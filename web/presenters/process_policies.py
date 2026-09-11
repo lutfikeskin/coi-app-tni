@@ -23,7 +23,7 @@ from core.application.policy_collection_edits import (
     interest_type_options,
 )
 from core.application.policy_normalization import format_policy_type_label, is_unset_policy_type
-from core.coverage_ontology import COVERAGE_REGISTRY
+from core.display_format import coverage_display_order
 from web.pdfjs import pdfjs_available
 from modules.extraction.validation import (
     SystemReviewResult,
@@ -761,15 +761,7 @@ def _collection_editor_view(editor) -> ProcessPoliciesReviewCollectionEditorView
         return None
     rows = editor.rows
     if editor.kind == "coverages":
-        def coverage_order(row):
-            code = row.values.get("coverage_code", "").strip().upper()
-            vin = row.values.get("vehicle_vin", "").strip().upper()
-            family = COVERAGE_REGISTRY.get(code, {}).get("family")
-            if vin or family == "physical_damage":
-                return (3, vin)
-            return (0 if code.startswith("AUTO_LIAB") else 1 if code.startswith("UIM") else 2, "")
-
-        rows = sorted(rows, key=coverage_order)
+        rows = sorted(rows, key=lambda row: coverage_display_order(row.values))
     return ProcessPoliciesReviewCollectionEditorView(
         kind=editor.kind,
         rows=tuple(

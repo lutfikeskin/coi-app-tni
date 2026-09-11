@@ -897,7 +897,7 @@ def present_coi_preview(
         )
     return CoiPreviewPanelView(
         ok=not errors,
-        preview_href=f"/coi/create/preview/{preview.job_uuid}/artifact",
+        preview_href=f"/coi/create/preview/{preview.job_uuid}/artifact?v={preview.artifact_uuid}",
         download_href=f"/coi/create/preview/{preview.job_uuid}/artifact/download",
         filename=preview.filename,
         errors=errors,

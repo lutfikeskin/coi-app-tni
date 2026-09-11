@@ -2,6 +2,10 @@ import json
 
 import pytest
 
+from core.application.coi_query import CoiQueryService, load_holder_library
+from core.application.errors import ApplicationValidationError
+from core.database import CoiHolder
+
 from modules.coi.holders import (
     COIHolderError,
     append_coi_holder,
@@ -122,3 +126,19 @@ def test_append_rejects_duplicate_name_case_insensitive(tmp_path):
 
     records = json.loads(path.read_text(encoding="utf-8"))
     assert len(records) == 2
+
+
+def test_database_holders_are_unique_and_tenant_scoped(mock_db_session, tmp_path):
+    path = tmp_path / "empty-library.json"
+    first = CoiQueryService(mock_db_session, holders_path=path, tenant_id=1)
+    first.add_holder(name="Shared Name", email="first@example.com")
+    mock_db_session.commit()
+    with pytest.raises(ApplicationValidationError):
+        first.add_holder(name=" shared NAME ")
+    second = CoiQueryService(mock_db_session, holders_path=path, tenant_id=2)
+    assert second.search_holders().match_count == 0
+    second.add_holder(name="Shared Name", email="second@example.com")
+    mock_db_session.commit()
+    assert load_holder_library(mock_db_session, path, tenant_id=1)["Shared Name"]["email"] == "first@example.com"
+    assert load_holder_library(mock_db_session, path, tenant_id=2)["Shared Name"]["email"] == "second@example.com"
+    assert mock_db_session.query(CoiHolder).count() == 2

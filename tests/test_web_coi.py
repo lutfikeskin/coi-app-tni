@@ -12,6 +12,7 @@ from core.application.web_sessions import WebSessionService
 from core.database import AdditionalInterest, AppUser, AuditEvent, Driver, Policy, Vehicle, init_db
 from core.platform.unit_of_work import UnitOfWork
 from modules.coi.holders import load_coi_holders
+from core.application.coi_query import load_holder_library
 from web.app import create_app
 from web.security.rate_limit import MemoryRateLimiter
 from web.settings import WebSettings
@@ -1464,9 +1465,26 @@ def test_create_coi_add_holder_to_library(monkeypatch, tmp_path):
         assert composed.status_code == 200
         assert "New Freight Partners" in composed.text
 
-    library = load_coi_holders(holders)
+    with UnitOfWork(engine) as uow:
+        library = load_holder_library(uow.session, holders)
+    assert "New Freight Partners" not in load_coi_holders(holders)
     assert "New Freight Partners" in library
     assert library["New Freight Partners"]["email"] == "coi@newfreight.example"
+
+    # A new application process must find the holder without the old container file.
+    holders.write_text("[]", encoding="utf-8")
+    _patch_capturing_generator(monkeypatch)
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        assert "New Freight Partners" in client.get(location).text
+        generated = client.post(
+            "/coi/create/generate",
+            data={"_csrf": session.csrf_token, "policy_id": str(policy_id),
+                  "holder": "New Freight Partners", "idempotency_key": "persistent-holder"},
+            follow_redirects=False,
+        )
+        assert generated.status_code == 303
+    assert _CapturingGenerator.calls[-1][1]["email"] == "coi@newfreight.example"
 
 
 def test_create_coi_lienholder_shows_comp_coll_deductibles_and_saves_them(monkeypatch, tmp_path):
@@ -1674,7 +1692,7 @@ def test_create_coi_live_preview_returns_pdf_fragment(monkeypatch, tmp_path):
             assert marker not in preview.text
         assert "%PDF" not in preview.text
 
-        href_match = re.search(r'src="(/coi/create/preview/[^"]+/artifact)#navpanes=0"', preview.text)
+        href_match = re.search(r'src="(/coi/create/preview/[^"]+/artifact\?v=[^"#]+)#navpanes=0"', preview.text)
         assert href_match is not None
         preview_href = href_match.group(1)
 
@@ -1709,8 +1727,9 @@ def test_create_coi_live_preview_returns_pdf_fragment(monkeypatch, tmp_path):
             headers={"X-CSRF-Token": session.csrf_token},
         )
         assert second.status_code == 200
-        second_href_match = re.search(r'src="(/coi/create/preview/[^"]+/artifact)#navpanes=0"', second.text)
+        second_href_match = re.search(r'src="(/coi/create/preview/[^"]+/artifact\?v=[^"#]+)#navpanes=0"', second.text)
         assert second_href_match is not None
+        assert second_href_match.group(1) != preview_href
 
     from core.database import Artifact, Job
 
@@ -1758,7 +1777,7 @@ def test_create_coi_live_preview_validation_error_keeps_last_good(monkeypatch, t
             headers={"X-CSRF-Token": session.csrf_token},
         )
         assert good.status_code == 200
-        good_href_match = re.search(r'src="(/coi/create/preview/[^"]+/artifact)#navpanes=0"', good.text)
+        good_href_match = re.search(r'src="(/coi/create/preview/[^"]+/artifact\?v=[^"#]+)#navpanes=0"', good.text)
         assert good_href_match is not None
 
         # Clearing the holder is an empty UI state, not an HTMX error response.
@@ -1808,3 +1827,37 @@ def test_coi_history_route_removed(monkeypatch, tmp_path):
         nav_check = client.get("/dashboard")
         assert 'href="/coi/history"' not in nav_check.text
         assert "COI History" not in nav_check.text
+
+
+def test_updated_policy_invalidates_preview_and_renders_current_drivers(monkeypatch, tmp_path):
+    from core.application.policy_persistence import PolicyPersistenceService
+
+    db_path = tmp_path / "coi-updated-preview.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    _patch_capturing_generator(monkeypatch)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        data = {"_csrf": session.csrf_token, "policy_id": str(policy_id), "holder": "Acme Logistics"}
+        first = client.post("/coi/create/preview", data=data)
+        assert first.status_code == 200
+        first_url = re.search(r'src="([^"#]+)#navpanes=0"', first.text).group(1)
+        with UnitOfWork(engine) as uow:
+            policy = uow.session.get(Policy, policy_id)
+            PolicyPersistenceService(uow.session).update_driver_collection(
+                policy, [{"full_name": "Z First", "is_excluded": False}, {"full_name": "A Second", "is_excluded": False}],
+                expected_version=policy.version, commit=False,
+            )
+            uow.commit()
+        page = client.get(f"/coi/create?policy_id={policy_id}&holder=Acme%20Logistics")
+        assert first_url not in page.text
+        second = client.post("/coi/create/preview", data=data)
+        assert second.status_code == 200
+        second_url = re.search(r'src="([^"#]+)#navpanes=0"', second.text).group(1)
+        assert second_url != first_url
+        assert "Driver List: Z First, A Second" in _CapturingGenerator.calls[-1][1]["description"]

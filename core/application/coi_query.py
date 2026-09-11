@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
 from core.application.audit_telemetry_support import record_audit
 from core.application.coi_coverage_overrides import (
@@ -34,12 +35,11 @@ from core.application.coi_workflow import COIWorkflowService
 from core.application.errors import ApplicationValidationError, FieldError
 from core.application.portfolio import PortfolioService
 from core.audit import AuditActor
+from core.database import CoiHolder
 from core.display_format import format_limit_for_pdf
 from modules.coi.constants import GL_CUSTOM_FIELD_SPECS, REEFER_DED_DEFAULT, REEFER_LIMIT_DEFAULT
 from modules.coi.holders import (
-    COIHolderError,
     DEFAULT_HOLDERS_PATH,
-    append_coi_holder,
     build_full_address,
     load_coi_holders,
 )
@@ -48,6 +48,16 @@ from utils.vehicle_utils import get_vehicle_model_for_display
 
 
 DEFAULT_COI_TYPE = "Additional Insured"
+
+
+def load_holder_library(session: Session, path=None, *, tenant_id: int = 1) -> dict[str, dict[str, str]]:
+    companies = load_coi_holders(path) if tenant_id == 1 else {}
+    by_name = {name.casefold(): record for name, record in companies.items()}
+    for holder in session.query(CoiHolder).filter_by(tenant_id=tenant_id):
+        by_name[holder.name_key] = {
+            field: getattr(holder, field) for field in ("name", "address", "city", "state", "zip", "email")
+        }
+    return {record["name"]: record for record in by_name.values()}
 
 
 def normalize_holder_names(*raw_names: str | None) -> tuple[str, ...]:
@@ -133,9 +143,11 @@ class CoiQueryService:
         *,
         actor: AuditActor | None = None,
         holders_path: str | Path | None = None,
+        tenant_id: int = 1,
     ) -> None:
         self.session = session
         self.actor = actor
+        self.tenant_id = tenant_id
         self.portfolio = PortfolioService(session, actor=actor)
         self.holders_path = Path(holders_path) if holders_path is not None else DEFAULT_HOLDERS_PATH
 
@@ -590,10 +602,7 @@ class CoiQueryService:
         )
 
     def _load_companies(self) -> dict[str, dict[str, str]]:
-        try:
-            return load_coi_holders(self.holders_path)
-        except Exception:
-            return {}
+        return load_holder_library(self.session, self.holders_path, tenant_id=self.tenant_id)
 
     def _holder_record(
         self,
@@ -620,20 +629,21 @@ class CoiQueryService:
         zip_code: str = "",
         email: str = "",
     ) -> CoiHolderOption:
-        try:
-            saved = append_coi_holder(
-                self.holders_path,
-                name=name,
-                address=address,
-                city=city,
-                state=state,
-                zip_code=zip_code,
-                email=email,
-            )
-        except COIHolderError as exc:
+        name = (name or "").strip()
+        if not name or self._holder_record(name) is not None:
             raise ApplicationValidationError(
-                str(exc),
-                field_errors=(FieldError("name", str(exc)),),
+                "Holder name is required." if not name else "A holder with this name already exists.",
+                field_errors=(FieldError("name", "Enter a unique holder name."),),
+            )
+        saved = dict(name=name, address=address.strip(), city=city.strip(), state=state.strip(), zip=zip_code.strip(), email=email.strip())
+        try:
+            with self.session.begin_nested():
+                self.session.add(CoiHolder(tenant_id=self.tenant_id, name_key=name.casefold(), **saved))
+                self.session.flush()
+        except IntegrityError as exc:
+            raise ApplicationValidationError(
+                "A holder with this name already exists.",
+                field_errors=(FieldError("name", "Enter a unique holder name."),),
             ) from exc
         record_audit(
             self.session,
