@@ -5,7 +5,16 @@ from __future__ import annotations
 import re
 from typing import Any, Optional
 
-from core.coverage_ontology import format_liability_limit
+from core.coverage_ontology import COVERAGE_REGISTRY, format_liability_limit
+
+
+def coverage_display_order(values: dict[str, str]) -> tuple[int, str]:
+    code = values.get("coverage_code", "").strip().upper()
+    vin = values.get("vehicle_vin", "").strip().upper()
+    family = COVERAGE_REGISTRY.get(code, {}).get("family")
+    if vin or family == "physical_damage":
+        return (3, vin)
+    return (0 if code.startswith("AUTO_LIAB") else 1 if code.startswith("UIM") else 2, "")
 
 
 def format_currency(amount: int | float | None, *, include_dollar: bool = True) -> str:

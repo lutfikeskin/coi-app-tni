@@ -230,12 +230,12 @@ class BackupService:
 
     def export_holder_library(self) -> bytes:
         self._require(Capability.ADMIN_BACKUP)
-        return export_coi_holders_bytes()
+        return export_coi_holders_bytes(session=self.session)
 
     def merge_holder_library(self, data: bytes) -> HolderMergeResult:
         self._require(Capability.ADMIN_RESTORE)
         try:
-            result = merge_coi_holders_from_bytes(data)
+            result = merge_coi_holders_from_bytes(data, session=self.session)
         except Exception as exc:
             self._record_operation(
                 audit_action="admin.holder_imported",
@@ -270,7 +270,7 @@ class BackupService:
         return result
 
     def load_holder_library(self) -> dict[str, dict[str, str]]:
-        return load_coi_holders()
+        return load_coi_holders(session=self.session)
 
     def append_holder(
         self,

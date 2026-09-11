@@ -16,6 +16,7 @@ These documents explain intent, decisions, and operating context. Current runtim
 | Current state, sequencing, gates, deferred work | [`ROADMAP.md`](ROADMAP.md) |
 | Focused tests, local runs, closure gates | [`DEVELOPMENT.md`](DEVELOPMENT.md) |
 | Extraction, cache, canonical limits, accuracy | [`EXTRACTION.md`](EXTRACTION.md) |
+| Identifier protection experiment (separate branch; not on main) | [`IDENTIFIER_PROTECTION.md`](IDENTIFIER_PROTECTION.md) |
 | Schema, persistence, audit, provenance, backfills | [`DATABASE.md`](DATABASE.md) |
 | Authentication, authorization, CSRF, secrets, safe errors | [`SECURITY.md`](SECURITY.md) |
 | Local services, workers, storage, deployment, cutover, recovery | [`OPERATIONS.md`](OPERATIONS.md) |

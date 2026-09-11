@@ -15,6 +15,12 @@ validate → local cache → provider document/context → routing/classificatio
   → invoke extraction → parse/postprocess → assemble/canonicalize → cache save
 ```
 
+The separate `feat/identifier-protection-before-gemini` experiment adds
+identifier protection after a cache miss and before upload. It replaces policy
+numbers, VINs, driver license numbers, and SSNs with tokens and restores responses
+locally. This implementation is not included in `main`. Developer runbook:
+[`IDENTIFIER_PROTECTION.md`](IDENTIFIER_PROTECTION.md).
+
 Routing/extraction model selection and cache fingerprinting are owned by `core/extraction_contract.py`; do not duplicate that logic elsewhere.
 
 ## Classification
@@ -90,6 +96,7 @@ M9 emits deterministic validation findings and bounded summaries. M10 derives `P
 
 | Concern | Authority |
 |---------|-----------|
+| Identifier protection experiment | [`IDENTIFIER_PROTECTION.md`](IDENTIFIER_PROTECTION.md); implementation and tests exist only on `feat/identifier-protection-before-gemini` |
 | Prompts and response schemas | `modules/extraction/prompts.py`, `schemas.py`; Commercial Auto full-policy schema/scope in `modules/extraction/products/commercial_auto/` |
 | Routing and dispatch | `modules/extraction/document_routing.py`, `extraction_invoke.py`, `product_profiles.py` |
 | Canonical assembly | `modules/extraction/extraction_assembly.py`, `core/extraction_canonical.py` |

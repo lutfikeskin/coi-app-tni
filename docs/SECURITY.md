@@ -8,7 +8,7 @@ This document defines minimum production security controls for the FastAPI/Jinja
 
 1. Deny access by default. Hidden navigation is not authorization.
 2. Keep business authorization and resource ownership on the server.
-3. Keep secrets, tokens, provider URLs, document content, and storage paths out of the browser, logs, audit metadata, and errors.
+3. Keep secrets, tokens, provider URLs, document content, and storage paths out of the browser, logs, audit metadata, and errors. Identifier protection before provider calls is a separate experiment, not an enforced control on `main`; see [`IDENTIFIER_PROTECTION.md`](IDENTIFIER_PROTECTION.md).
 4. Treat every state-changing request as CSRF-sensitive and every opaque identifier as discoverable.
 5. Bound user-controlled work by count, size, time, and concurrency.
 6. Make external side effects idempotent and reconcile ambiguous outcomes before retry.

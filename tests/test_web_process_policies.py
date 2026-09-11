@@ -2465,3 +2465,14 @@ def test_review_coverage_order_preserves_row_identity_and_errors():
     assert [row.index for row in presented.rows] == [3, 2, 7, 1, 6, 4, 5, 8, 0]
     assert presented.rows[-1].errors == {"deductible": "Check amount"}
     assert editor.rows == rows
+
+    from types import SimpleNamespace
+    from web.presenters.database import present_coverage_editor
+
+    details = present_coverage_editor(
+        SimpleNamespace(id=1, version=1, vehicles=()),
+        rows=[row.values for row in rows],
+        errors={0: {"deductible": "Check amount"}},
+    )
+    assert [row.index for row in details.rows] == [row.index for row in presented.rows]
+    assert details.rows[-1].errors == {"deductible": "Check amount"}

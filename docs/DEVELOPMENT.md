@@ -59,6 +59,7 @@ The commands below are starting points—adjust them after inspecting the affect
 |---|---|
 | Architecture/runtime composition | `pytest tests/test_architecture_boundaries.py tests/test_application_services.py tests/test_platform_runtime.py tests/test_web_app.py -v` |
 | Extraction routing/invocation/PDF parsing | `pytest tests/test_document_routing.py tests/test_extraction_invoke.py tests/test_pdf_ops.py tests/test_pipeline_parse_error.py -v` |
+| Identifier protection experiment (separate branch) | On `feat/identifier-protection-before-gemini` only: `pytest tests/test_identifier_protection.py -v`. See [`IDENTIFIER_PROTECTION.md`](IDENTIFIER_PROTECTION.md). |
 | Extraction run, corrections, or no-op provenance | `pytest tests/test_extraction_runs.py tests/test_extraction_corrections.py tests/test_extracted_field_persistence.py -v` |
 | Coverage, canonical limits, GL flat repair | `pytest tests/test_coverage_persistence.py tests/test_policy_limits.py tests/test_policy_limits_gl.py tests/test_extraction_canonical.py -v` |
 | Policy review and update diff | `pytest tests/test_policy_update_diff.py tests/test_policy_persistence_finalize.py -v` |
@@ -128,8 +129,10 @@ a content-free privacy receipt but does not modify `tests/accuracy_manifest.json
 Follow [`OPERATIONS.md`](OPERATIONS.md) for required environment variables and optional PostgreSQL/Redis services. Local login uses `APP_PASSWORD` from the environment. A local app process can be started with:
 
 ```powershell
-.\.venv\Scripts\python.exe -m uvicorn web.app:create_app --factory --host 127.0.0.1 --port 8080
+.\.venv\Scripts\python.exe -m uvicorn web.app:create_app --factory --host 127.0.0.1 --port 8080 --env-file .env
 ```
+
+For a local extraction that actually calls Gemini, set `WEB_EXTRACTION_JOBS_INLINE=true` and `GEMINI_API_KEY` in `.env`. Live provider runs require explicit authorization. Identifier protection and its review notice are available only on the experiment branch, not on `main`; see [`IDENTIFIER_PROTECTION.md`](IDENTIFIER_PROTECTION.md).
 
 Exercise the route or workflow changed and verify both full-page and HTMX behavior when the route supports both response modes. Mutations must be checked for authorization, CSRF, validation errors, conflicts/idempotency, and actor/resource ownership.
 

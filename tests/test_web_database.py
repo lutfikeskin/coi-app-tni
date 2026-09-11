@@ -2071,7 +2071,10 @@ def test_driver_collection_editor_updates_drivers_without_clearing_other_collect
     with UnitOfWork(engine) as uow:
         policy = uow.session.get(Policy, policy_id)
         assert policy.version == 2
-        assert len(policy.drivers) == 2
+        assert [driver.full_name for driver in policy.drivers] == ["Taylor Morgan Updated", "Excluded Driver"]
+        from core.coi_payload import COIService
+        _, description = COIService.prepare_coi_data(policy)
+        assert "Driver List: Taylor Morgan Updated, Excluded Driver" in description
         assert len(policy.vehicles) == 1
         assert len(policy.coverages) == 1
         excluded = next(driver for driver in policy.drivers if driver.full_name == "Excluded Driver")

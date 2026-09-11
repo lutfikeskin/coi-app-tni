@@ -1,4 +1,4 @@
-"""Load and persist certificate holder records in data/coi_holders.json."""
+"""Load and persist certificate holders, with the JSON file as a legacy seed."""
 
 from __future__ import annotations
 
@@ -8,6 +8,10 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from sqlalchemy.orm import Session
+
+from core.database import CoiHolder
 
 DEFAULT_HOLDERS_PATH = Path("data/coi_holders.json")
 
@@ -125,17 +129,23 @@ def _read_holders_file(path: Path) -> list[dict[str, Any]]:
     return data
 
 
-def load_coi_holders(path: str | Path | None = None) -> dict[str, dict[str, str]]:
+def load_coi_holders(
+    path: str | Path | None = None, *, session: Session | None = None, tenant_id: int = 1,
+) -> dict[str, dict[str, str]]:
     """
     Read holder library and return dict keyed by company name (UI quick-fill shape).
     Later entries win when names duplicate case-insensitively.
     """
     holders_path = Path(path) if path is not None else DEFAULT_HOLDERS_PATH
     try:
-        records = _read_holders_file(holders_path)
-    except json.JSONDecodeError as exc:
-        print(f"Error loading COI holders JSON: {exc}")
-        return {}
+        records = _read_holders_file(holders_path) if tenant_id == 1 else []
+    except (OSError, ValueError):
+        records = []
+    if session is not None:
+        records.extend(
+            {field: getattr(holder, field) for field in ("name", "address", "city", "state", "zip", "email")}
+            for holder in session.query(CoiHolder).filter_by(tenant_id=tenant_id)
+        )
 
     companies: dict[str, dict[str, str]] = {}
     seen_lower: dict[str, str] = {}
@@ -204,6 +214,8 @@ def append_coi_holder(
 def merge_coi_holders_from_bytes(
     data: bytes,
     path: str | Path | None = None,
+    *,
+    session: Session | None = None,
 ) -> HolderMergeResult:
     """Merge holder records from uploaded JSON; skip duplicate names."""
     holders_path = Path(path) if path is not None else DEFAULT_HOLDERS_PATH
@@ -217,12 +229,14 @@ def merge_coi_holders_from_bytes(
     if not isinstance(payload, list):
         raise COIHolderError("Holder library JSON must be an array.")
 
-    records = _read_holders_file(holders_path)
+    records = _read_holders_file(holders_path) if session is None else []
     existing_names = {
-        str(raw.get("name", "")).strip().casefold()
+        (1, str(raw.get("name", "")).strip().casefold())
         for raw in records
         if isinstance(raw, dict) and str(raw.get("name", "")).strip()
     }
+    if session is not None:
+        existing_names = set(session.query(CoiHolder.tenant_id, CoiHolder.name_key))
 
     for idx, raw in enumerate(payload):
         if not isinstance(raw, dict):
@@ -232,22 +246,42 @@ def merge_coi_holders_from_bytes(
         if record is None:
             result.errors.append(f"Skipped entry {idx + 1}: missing holder name.")
             continue
-        key = record["name"].casefold()
+        tenant_id = raw.get("tenant_id", 1)
+        if type(tenant_id) is not int or tenant_id < 1:
+            raise COIHolderError(f"Invalid tenant in entry {idx + 1}.")
+        if session is None and tenant_id != 1:
+            raise COIHolderError("Tenant-specific holder backups require a database session.")
+        key = (tenant_id, record["name"].casefold())
         if key in existing_names:
             result.skipped_duplicates += 1
             continue
-        records.append(record)
+        if session is None:
+            records.append(record)
+        else:
+            records.append(CoiHolder(tenant_id=tenant_id, name_key=key[1], **_normalize_holder_record(record)))
         existing_names.add(key)
         result.imported += 1
 
     if result.imported:
-        _write_holders_file(holders_path, records)
+        if session is None:
+            _write_holders_file(holders_path, records)
+        else:
+            session.add_all(records)
+            session.flush()
 
     return result
 
 
-def export_coi_holders_bytes(path: str | Path | None = None) -> bytes:
-    """Return the on-disk holder library JSON for download/backup."""
+def export_coi_holders_bytes(path: str | Path | None = None, *, session: Session | None = None) -> bytes:
+    """Return holder JSON, including all tenant-scoped database rows when available."""
+    if session is not None:
+        tenants = {1} | {row[0] for row in session.query(CoiHolder.tenant_id).distinct()}
+        records = [
+            {**record, "tenant_id": tenant_id}
+            for tenant_id in sorted(tenants)
+            for record in load_coi_holders(path, session=session, tenant_id=tenant_id).values()
+        ]
+        return json.dumps(records, ensure_ascii=False, indent=2).encode("utf-8")
     holders_path = Path(path) if path is not None else DEFAULT_HOLDERS_PATH
     if not holders_path.exists():
         return b"[]\n"

@@ -172,22 +172,6 @@ def _load_page(
     return page
 
 
-def _current_preview_view(request: Request, context: RequestContext, policy_id: int | None):
-    """Look up the operator's last-good draft preview for a policy, if any."""
-
-    if policy_id is None:
-        return present_coi_preview(None)
-    try:
-        with request.app.state.runtime.unit_of_work() as uow:
-            preview = request.app.state.runtime.coi_composition(
-                uow.session,
-                actor=context.actor,
-            ).get_preview(policy_id)
-    except Exception:
-        preview = None
-    return present_coi_preview(preview)
-
-
 def _render_create_coi(
     request: Request,
     context: RequestContext,
@@ -229,9 +213,7 @@ def _render_create_coi(
         draft_status_message=draft_status_message,
         draft_provider_url=draft_provider_url,
     )
-    resolved_preview = (
-        preview if preview is not None else _current_preview_view(request, context, page.selected_policy_id)
-    )
+    resolved_preview = preview if preview is not None else present_coi_preview(None)
     if _is_htmx(request):
         return templates.TemplateResponse(
             request=request,
@@ -532,6 +514,7 @@ def create_coi_holder_search(
             uow.session,
             actor=context.actor,
         ).search_holders(
+            policy_id=parsed_id,
             query=query,
             selected_names=selected,
             limit=10,
@@ -686,6 +669,7 @@ def create_coi_add_holder(
             uow.session,
             actor=context.actor,
         ).add_holder(
+            policy_id=parsed_id,
             name=name,
             address=address,
             city=city,
@@ -865,12 +849,7 @@ def create_coi_preview(
     holder_email: str = Form(""),
     context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
 ):
-    """Debounced draft preview: validate + render into a replaceable per-actor artifact.
-
-    Soft failures (validation errors, missing policy/holder) render an error banner in
-    the preview fragment and keep the operator's last-good preview visible, rather than
-    raising a page-level error response.
-    """
+    """Render only the submitted selections; invalid selections leave no draft visible."""
     holders = _holders_from_query(holder)
     cleaned_mode = _normalize_mode(mode)
     preview_holder = holders[0] if holders else ""
@@ -961,12 +940,6 @@ def create_coi_preview(
     except ResourceNotFoundError as exc:
         errors = (str(exc.detail),)
 
-    if preview_read is None and errors and parsed_id is not None and not missing_selection:
-        with request.app.state.runtime.unit_of_work() as uow:
-            preview_read = request.app.state.runtime.coi_composition(
-                uow.session,
-                actor=context.actor,
-            ).get_preview(parsed_id)
     preview_view = present_coi_preview(
         preview_read,
         errors=() if missing_selection else errors,
@@ -978,6 +951,7 @@ def create_coi_preview(
         name="fragments/create_coi_preview.html",
         context={
             "preview": preview_view,
+            "mode": cleaned_mode,
             "pdfjs_available": pdfjs_available(),
         },
         status_code=200 if missing_selection or not errors else 422,
@@ -1076,7 +1050,7 @@ def create_coi_generate(
     holder_state: str = Form(""),
     holder_zip: str = Form(""),
     holder_email: str = Form(""),
-    delivery_action: str = Form("download"),
+    delivery_action: str = Form(""),
     context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
 ):
     parsed_id = _parse_policy_id(policy_id)
@@ -1207,6 +1181,8 @@ def create_coi_generate(
             notice="Fix the validation errors before generating a certificate.",
             status_code=422,
         )
+    if delivery_action == "download" and outcome.job.status == "succeeded" and not outcome.job.failed_count:
+        return RedirectResponse(url=f"/coi/create/jobs/{outcome.job.job_uuid}/artifact", status_code=303)
     if wants_draft:
         gmail_error = ""
         with request.app.state.runtime.unit_of_work() as uow:

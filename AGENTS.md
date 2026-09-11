@@ -26,6 +26,103 @@ Building a modular AMS (Agency Management System) that can handle multiple insur
 
 ---
 
+## Local setup and run commands
+
+Python 3.12, project venv at `.\.venv`. Run from the repo root. On Windows
+prefer `.\.venv\Scripts\python.exe -m ...`; env vars use PowerShell syntax
+`$env:NAME = "value"` where the docs show bash `export`.
+
+Install dependencies:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -c requirements.lock -r requirements-dev.txt
+```
+
+Copy `.env.example` to `.env` and set `GEMINI_API_KEY` and `APP_PASSWORD`
+(local login password).
+
+### Web server, default dev loop (SQLite + inline jobs)
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn web.app:create_app --factory --host 127.0.0.1 --port 8080 --env-file .env
+```
+
+- Log in at http://127.0.0.1:8080 with `APP_PASSWORD`.
+- `WEB_EXTRACTION_JOBS_INLINE=true` in `.env` makes uploads call Gemini
+  in-process. Development only; forced off in production.
+- Upload PDFs through Process Policies (10-page cap). Use Force refresh on
+  re-upload to bypass the local extraction cache.
+- `WEB_REPORT_JOBS_INLINE=true` runs report jobs in-process; also dev-only.
+- With no `DATABASE_URL` the app uses local SQLite (`SQLITE_DB_PATH`).
+
+### Full local stack (PostgreSQL + Redis + MinIO)
+
+```bash
+docker compose -f deploy/docker-compose.yml up -d
+python -m alembic upgrade head
+```
+
+Set `DATABASE_URL`, `REDIS_URL`, and `WEB_S3_*` (values in `.env.example`),
+then run each service role in its own process:
+
+```bash
+python -m uvicorn web.app:create_app --factory --host 127.0.0.1 --port 8080   # web
+python -m celery -A worker.celery_app worker --loglevel=INFO                # worker
+python -m celery -A worker.celery_app beat --loglevel=INFO                  # scheduler, exactly one
+```
+
+Workers need their own `GEMINI_API_KEY` for extraction jobs outside inline
+mode. Production topology and service-role rules: `docs/OPERATIONS.md`.
+
+### Extraction evaluation
+
+```bash
+python scripts/run_extraction_evaluation.py                           # no-provider readiness + fixture inventory
+ACCURACY_ALLOW_LIVE=1 python scripts/run_extraction_evaluation.py     # live metrics, needs GEMINI_API_KEY
+pytest tests/test_accuracy.py -v                                      # live accuracy suite
+```
+
+- The private holdout corpus is not in this repository. It lives in the
+  absolute directory named by `EXTRACTION_PRIVATE_ACCURACY_ROOT` (set in
+  `.env`). Without it the admin corpus upload is disabled and private-tier
+  evaluation is skipped. To enable corpus upload in the UI, set that
+  variable before starting uvicorn. Never commit customer PDFs or copy
+  corpus files into the repo.
+- `ACCURACY_TIER` = sanitized | private | release; `ACCURACY_MAX_CASES`
+  bounds a run; `ACCURACY_FORCE_REFRESH=1` re-baselines goldens
+  (authoring only).
+- Tracked baseline `tests/accuracy_baseline.json`; manifest
+  `tests/accuracy_manifest.json`; reports land under ignored `artifacts/`
+  and carry aggregate counts only.
+- Promote a reviewed, deidentified fixture bundle:
+  `python scripts/promote_evaluation_fixture.py --bundle <abs-path> --reviewer <id> --confirm-deidentified`
+  (dry-run first, add `--apply` to write).
+
+### Identifier protection experiment
+
+The implementation is only on `feat/identifier-protection-before-gemini`.
+It is not included in `main` or enabled in the current production release.
+The following commands and defaults apply only on that experiment branch.
+
+- `pytest tests/test_identifier_protection.py -v` builds synthetic PDFs and
+  never calls Gemini.
+- Defaults: `IDENTIFIER_PROTECTION=enforce`,
+  `IDENTIFIER_PROTECTION_SCANNED=ocr`. Production startup refuses anything
+  else. To see the flow end to end, start the dev server above, upload via
+  Process Policies, and check the "Identifier protection" notice on review.
+- For a protection-only check on a real PDF, call `protect_document` on the
+  bytes and report counts/statuses only, never values. Runbook:
+  `docs/IDENTIFIER_PROTECTION.md`.
+
+### Operational checks
+
+```bash
+python -m core.platform.production                # startup validation, no network calls
+python scripts/check_operational_dependencies.py  # read-only PG/Redis/bucket; --exercise adds one synthetic object + worker smoke
+```
+
+---
+
 ## Extraction Architecture Rules
 
 We keep the runtime small and focused: We are very selective about what goes into the core pipeline and how it effects the overall system.
@@ -279,44 +376,10 @@ Live provider tests require explicit authorization and suitable credentials/fixt
 
 ## Future Work
 
-Priority order for the company handoff, reviewed 2026-09-07. Work top to bottom
-within each tier; partner-owned operational work may run alongside application
-fixes. This is a backlog, not authorization to start every item. Detailed evidence
-and existing open gates remain in [Roadmap](docs/ROADMAP.md).
-
-### P1 — Production safety and operational ownership
-
-- [ ] Agree hosting and maintenance ownership with the partner IT team: company-controlled accounts, access, incident response, data retention/location, and external AI processing requirements. Railway deployment already exists; the remaining task is operational acceptance, not a new deployment from scratch.
-- [ ] Reject missing or unsafe production persistence configuration: require PostgreSQL and durable private object storage for web and workers; prevent silent SQLite/in-memory fallback. Verify actual service roles, dispatch flags, one scheduler, and trusted proxy/ingress boundaries.
-- [x] Implement shared production startup validation and shared web/worker artifact-store construction; keep deployment configuration, bucket privacy and scheduler/ingress verification open until checked in the actual service environment.
-- [ ] Demonstrate PostgreSQL and object-storage backup restoration in an isolated environment; record recovery time/data-loss targets, retention, recovery steps, and an accountable owner.
-- [ ] Integrate a real private malware scanner for document uploads, including quarantine and tested outage behavior. The current allow-all implementation is not scanning.
-- [ ] Verify monitoring and safe logging: actionable alerts for database, Redis, storage and worker failures, a background-job smoke check, and a tested incident notification destination. Do not log raw policy data or secrets.
-- [x] Add a bounded operational-check CLI with read-only checks by default and explicit synthetic S3/worker exercises; external scheduling and alarm delivery remain open.
-
-### P2 — Reliable releases and operator confidence
-
-- [ ] Confirm required CI checks and branch protection; align Docker/CI Python versions, adopt reviewed dependency pins/constraints, and add a production-image build/smoke check. Existing CI does not establish these controls are enforced.
-- [x] Prepare Python 3.12 Docker/CI alignment, a shared resolved dependency lock, and an image build/startup CI job. Branch-protection eligibility and a successful remote image run remain separate acceptance evidence.
-- [ ] Extend the existing test suite only for demonstrated gaps: production configuration failures, recovery/storage behavior, authorization/tenant boundaries, and critical policy/COI workflows. Complete the isolated PostgreSQL and operator evidence gates in the Roadmap; do not rebuild the test suite from scratch.
-- [ ] Strengthen extraction evaluation with reviewed sanitized fixtures and protected holdouts; measure critical-field accuracy, correction burden, cost and latency before changing extraction strategy. Live provider runs require explicit authorization.
-- [ ] Create concise operator guides for upload, review, duplicate/update handling and document issuance; record user acceptance of the primary workflows. Existing technical documentation is not a substitute for operator instructions.
-- [ ] Document supported HTTP/integration endpoints, authentication, errors and operational limits before handing integration maintenance to the partner. Do not imply a public API exists for every internal HTMX route.
-
-### P3 — Product improvements justified by business demand
-
-- [ ] Promote Personal Auto from the thin shared AutoProductProfile to a first-class product module under `modules/extraction/products/` when its usage or maintenance needs justify it. Follow the Commercial Auto reference through the ExtractionProductProfile seam without growing shared global conditionals.
-- [ ] Connect to external APIs for policy data retrieval after selecting a concrete carrier/CRM use case, securing access, and defining source ownership and conflict handling.
-- [ ] Evaluate a data extraction library only against a measured accuracy, cost or latency gap using the frozen evaluation baseline; do not add another parsing framework speculatively.
-- [ ] Assess ACORD mapping requirements for the selected integration use case before migrating policy management, schema or API contracts. Keep broad schema conversion deferred until scope and compatibility are established.
-
-### P4 — Deferred organization and exploratory features
-
-- [ ] Group document generators `coi`, `cancellation`, and `no_loss` under `modules/documents/` (or `modules/issuance/`), keeping `modules/extraction/` separate. Start with thin re-exports, then update callers in a follow-up. Pure organizational refactor with no behavior change; defer until after the IT/hosting meeting and higher-priority operational work.
-- [ ] Explore an in-app AI agent for policy management and document creation only after the underlying workflows are reliable; define tool authorization, human confirmation for consequential actions, auditability, evaluation and cost limits first.
-
-### Completed preparation
-
-- [x] Repository handoff hygiene prepared on the working branch: archived historical plans, relocated the plan authoring guide, removed tracked local tooling outputs, and excluded local secrets/test artifacts from container builds. Focused documentation/architecture checks passed. This does not mean merged or deployed.
-- [x] Prepared a bounded hosting review and meeting checklist; corrected misleading production-enforcement documentation. Live infrastructure validation and the P1 acceptance work above remain open.
+Current priorities and open gates: [Roadmap](docs/ROADMAP.md). The prioritized
+handoff backlog lives in the local-only file `docs/ROADMAP.local.md`
+(gitignored, not present in fresh clones; ask the repository owner for the
+current copy). Work top to bottom within each tier; externally owned
+operational work may run alongside application fixes. The backlog is not
+authorization to start every item.
 

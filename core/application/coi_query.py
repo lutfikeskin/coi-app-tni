@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
 from core.application.audit_telemetry_support import record_audit
 from core.application.coi_coverage_overrides import (
@@ -34,12 +35,11 @@ from core.application.coi_workflow import COIWorkflowService
 from core.application.errors import ApplicationValidationError, FieldError
 from core.application.portfolio import PortfolioService
 from core.audit import AuditActor
+from core.database import CoiHolder
 from core.display_format import format_limit_for_pdf
 from modules.coi.constants import GL_CUSTOM_FIELD_SPECS, REEFER_DED_DEFAULT, REEFER_LIMIT_DEFAULT
 from modules.coi.holders import (
-    COIHolderError,
     DEFAULT_HOLDERS_PATH,
-    append_coi_holder,
     build_full_address,
     load_coi_holders,
 )
@@ -133,9 +133,11 @@ class CoiQueryService:
         *,
         actor: AuditActor | None = None,
         holders_path: str | Path | None = None,
+        tenant_id: int = 1,
     ) -> None:
         self.session = session
         self.actor = actor
+        self.tenant_id = tenant_id
         self.portfolio = PortfolioService(session, actor=actor)
         self.holders_path = Path(holders_path) if holders_path is not None else DEFAULT_HOLDERS_PATH
 
@@ -168,8 +170,6 @@ class CoiQueryService:
             selected_names = selected_names[:1]
         cleaned_holder_query = (holder_query or "").strip()
         result_limit = max(1, min(int(holder_result_limit or 10), 25))
-        companies = self._load_companies()
-        resolved_names = self._resolve_holder_names(selected_names, companies)
 
         resolved_policy_id = policy_id
         # Always populate results so the searchable dropdown can show recent
@@ -193,6 +193,8 @@ class CoiQueryService:
             else:
                 policy_ctx = self._policy_context_from_orm(policy_orm)
 
+        companies = self._load_companies(policy_id=resolved_policy_id if policy_orm else None)
+        resolved_names = self._resolve_holder_names(selected_names, companies)
         holder_search = self.search_holders(
             query=cleaned_holder_query,
             selected_names=resolved_names,
@@ -502,8 +504,9 @@ class CoiQueryService:
         selected_names: tuple[str, ...] | list[str] | None = None,
         limit: int = 10,
         companies: dict[str, dict[str, str]] | None = None,
+        policy_id: int | None = None,
     ) -> CoiHolderSearchRead:
-        records = companies if companies is not None else self._load_companies()
+        records = companies if companies is not None else self._load_companies(policy_id=policy_id)
         selected = self._resolve_holder_names(
             normalize_holder_names(*(selected_names or ())),
             records,
@@ -589,11 +592,9 @@ class CoiQueryService:
             if name.casefold() in canonical
         )
 
-    def _load_companies(self) -> dict[str, dict[str, str]]:
-        try:
-            return load_coi_holders(self.holders_path)
-        except Exception:
-            return {}
+    def _load_companies(self, *, policy_id: int | None = None) -> dict[str, dict[str, str]]:
+        tenant_id = self.tenant_id if policy_id is None else self.portfolio.query.get_policy_tenant_id(policy_id)
+        return load_coi_holders(self.holders_path, session=self.session, tenant_id=tenant_id)
 
     def _holder_record(
         self,
@@ -619,21 +620,25 @@ class CoiQueryService:
         state: str = "",
         zip_code: str = "",
         email: str = "",
+        policy_id: int | None = None,
     ) -> CoiHolderOption:
-        try:
-            saved = append_coi_holder(
-                self.holders_path,
-                name=name,
-                address=address,
-                city=city,
-                state=state,
-                zip_code=zip_code,
-                email=email,
-            )
-        except COIHolderError as exc:
+        name = (name or "").strip()
+        tenant_id = self.tenant_id if policy_id is None else self.portfolio.query.get_policy_tenant_id(policy_id)
+        companies = load_coi_holders(self.holders_path, session=self.session, tenant_id=tenant_id)
+        if not name or self._holder_record(name, companies=companies) is not None:
             raise ApplicationValidationError(
-                str(exc),
-                field_errors=(FieldError("name", str(exc)),),
+                "Holder name is required." if not name else "A holder with this name already exists.",
+                field_errors=(FieldError("name", "Enter a unique holder name."),),
+            )
+        saved = dict(name=name, address=address.strip(), city=city.strip(), state=state.strip(), zip=zip_code.strip(), email=email.strip())
+        try:
+            with self.session.begin_nested():
+                self.session.add(CoiHolder(tenant_id=tenant_id, name_key=name.casefold(), **saved))
+                self.session.flush()
+        except IntegrityError as exc:
+            raise ApplicationValidationError(
+                "A holder with this name already exists.",
+                field_errors=(FieldError("name", "Enter a unique holder name."),),
             ) from exc
         record_audit(
             self.session,

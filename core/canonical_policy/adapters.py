@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Any, Mapping
 
 from utils.naic_utils import resolve_naic_number
@@ -218,7 +219,7 @@ def content_to_policy_projection(value: CanonicalPolicyContent) -> dict[str, Any
             "premium_currency": premium["currency"],
         },
         "vehicles": content["vehicles"],
-        "drivers": content["drivers"],
+        "drivers": [asdict(driver) for driver in value.drivers],
         "coverages": content["coverages"],
         "additional_interests": content["additional_interests"],
         "product_extensions": content["product_extensions"],

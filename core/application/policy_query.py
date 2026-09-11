@@ -12,7 +12,7 @@ from datetime import date, timedelta
 from sqlalchemy import and_, case, func, or_
 from sqlalchemy.orm import Session, selectinload
 
-from core.application.errors import ApplicationValidationError, ConflictError
+from core.application.errors import ApplicationValidationError, ConflictError, ResourceNotFoundError
 from core.application.dto.common import PageResult
 from core.application.dto.customers import (
     CustomerDetail,
@@ -734,6 +734,16 @@ class PolicyQueryService:
                 page_size=page_size,
             )
         return self._list_revision_history(term, page=page, page_size=page_size)
+
+    def get_policy_tenant_id(self, policy_id: int) -> int:
+        policy, term, _ = self._resolve_policy_term_for_history(policy_id)
+        if policy is None:
+            raise ResourceNotFoundError("That policy was not found.")
+        links = (term, policy.policy_master, policy.account, policy.customer.account if policy.customer else None)
+        tenants = {link.tenant_id for link in links if link is not None}
+        if len(tenants) > 1 or any(type(tenant) is not int or tenant < 1 for tenant in tenants):
+            raise ConflictError("Policy ownership has inconsistent tenants.")
+        return next(iter(tenants), 1)
 
     def _resolve_policy_term_for_history(
         self,

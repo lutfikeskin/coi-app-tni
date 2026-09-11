@@ -2,6 +2,10 @@ import json
 
 import pytest
 
+from core.application.coi_query import CoiQueryService
+from core.application.errors import ApplicationValidationError
+from core.database import CoiHolder
+
 from modules.coi.holders import (
     COIHolderError,
     append_coi_holder,
@@ -122,3 +126,44 @@ def test_append_rejects_duplicate_name_case_insensitive(tmp_path):
 
     records = json.loads(path.read_text(encoding="utf-8"))
     assert len(records) == 2
+
+
+def test_database_holders_are_unique_and_tenant_scoped(mock_db_session, tmp_path):
+    path = tmp_path / "empty-library.json"
+    first = CoiQueryService(mock_db_session, holders_path=path, tenant_id=1)
+    first.add_holder(name="Shared Name", email="first@example.com")
+    mock_db_session.commit()
+    with pytest.raises(ApplicationValidationError):
+        first.add_holder(name=" shared NAME ")
+    second = CoiQueryService(mock_db_session, holders_path=path, tenant_id=2)
+    assert second.search_holders().match_count == 0
+    second.add_holder(name="Shared Name", email="second@example.com")
+    mock_db_session.commit()
+    assert load_coi_holders(path, session=mock_db_session, tenant_id=1)["Shared Name"]["email"] == "first@example.com"
+    assert load_coi_holders(path, session=mock_db_session, tenant_id=2)["Shared Name"]["email"] == "second@example.com"
+    assert mock_db_session.query(CoiHolder).count() == 2
+
+
+@pytest.mark.parametrize("file_error", ["non_array", "unreadable"])
+def test_bad_seed_file_keeps_database_holders_available(mock_db_session, tmp_path, file_error):
+    path = tmp_path / "holders.json"
+    query = CoiQueryService(mock_db_session, holders_path=path)
+    query.add_holder(name="Saved Holder")
+    mock_db_session.commit()
+    if file_error == "non_array":
+        path.write_text("{}", encoding="utf-8")
+    else:
+        path.mkdir()
+    assert query.search_holders().match_count == 1
+
+
+def test_database_holder_restore_is_transactional_and_accepts_legacy_json(mock_db_session):
+    result = merge_coi_holders_from_bytes(b'[{"name":"Legacy"},{"name":" legacy "}]', session=mock_db_session)
+    assert (result.imported, result.skipped_duplicates) == (1, 1)
+    assert mock_db_session.query(CoiHolder).one().tenant_id == 1
+    mock_db_session.rollback()
+    assert mock_db_session.query(CoiHolder).count() == 0
+    with pytest.raises(COIHolderError, match="Invalid tenant"):
+        merge_coi_holders_from_bytes(b'[{"name":"Valid"},{"name":"Invalid","tenant_id":0}]', session=mock_db_session)
+    mock_db_session.commit()
+    assert mock_db_session.query(CoiHolder).count() == 0

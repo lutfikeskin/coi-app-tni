@@ -144,7 +144,7 @@ def build_backup_bundle(session: Session, db_path: str | Path = DEFAULT_DB_PATH)
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("manifest.json", json.dumps(manifest, indent=2))
         zf.writestr("insurance_data.db", _sanitized_database_bytes(db_path))
-        zf.writestr("coi_holders.json", export_coi_holders_bytes())
+        zf.writestr("coi_holders.json", export_coi_holders_bytes(session=session))
         zf.writestr("telemetry.json", json.dumps(telemetry_payload, default=_json_default, indent=2))
     return buffer.getvalue()
 
@@ -290,7 +290,7 @@ def import_backup_bundle(target_engine, telemetry_session: Session, data: bytes)
             validate_sqlite_db(db_temp)
             database_result = merge_database_from_file(target_engine, db_temp)
 
-            holders_result = merge_coi_holders_from_bytes(zf.read("coi_holders.json"))
+            holders_result = merge_coi_holders_from_bytes(zf.read("coi_holders.json"), session=telemetry_session)
 
             telemetry_payload = json.loads(zf.read("telemetry.json").decode("utf-8"))
             telemetry_result = merge_telemetry_payload(telemetry_session, telemetry_payload)

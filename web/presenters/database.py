@@ -32,6 +32,7 @@ from core.application.dto.policies import (
     PolicySummary,
 )
 from core.insured_entity import is_organization_name
+from core.display_format import coverage_display_order
 from web.presenters.history_display import (
     COLLECTION_FIELDS,
     hide_in_minimal,
@@ -1381,7 +1382,7 @@ def present_coverage_editor(
         version=policy.version,
         rows=tuple(
             CoverageEditorRowView(index=index, values=row, errors=(errors or {}).get(index, {}))
-            for index, row in enumerate(rows)
+            for index, row in sorted(enumerate(rows), key=lambda item: coverage_display_order(item[1]))
         ),
         code_options=coverage_code_options(),
         vehicle_options=eligible_vehicle_options(policy.vehicles),
