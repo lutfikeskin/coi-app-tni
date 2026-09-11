@@ -1030,7 +1030,8 @@ def test_create_coi_requires_compose_capability(monkeypatch, tmp_path):
         response = client.get("/coi/create")
     assert response.status_code == 401
 
-def test_create_coi_bulk_zip_generate_and_download(monkeypatch, tmp_path):
+@pytest.mark.parametrize("failed_holder", [None, "Acme Logistics", "all"])
+def test_create_coi_bulk_zip_generate_and_download(monkeypatch, tmp_path, failed_holder):
     import io
     import zipfile
 
@@ -1039,7 +1040,13 @@ def test_create_coi_bulk_zip_generate_and_download(monkeypatch, tmp_path):
     _write_holders(holders)
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     _patch_holders(monkeypatch, holders)
-    _patch_generator(monkeypatch)
+    class Generator(_FakeGenerator):
+        def generate_coi(self, policy_data, holder_data, desc_font_size=8):
+            if failed_holder == "all" or holder_data["name"] == failed_holder:
+                return b""
+            return super().generate_coi(policy_data, holder_data, desc_font_size)
+
+    monkeypatch.setattr("core.application.coi_composition.COIGenerator", lambda: Generator())
     engine = init_db(str(db_path))
     session = _session(engine)
     policy_id = _seed_policy(engine)
@@ -1067,6 +1074,7 @@ def test_create_coi_bulk_zip_generate_and_download(monkeypatch, tmp_path):
                     ("mode", "bulk"),
                     ("coi_type", "Certificate Holder"),
                     ("idempotency_key", idem.group(1)),
+                    ("delivery_action", "download" if failed_holder else ""),
                 ]
             ),
             headers={
@@ -1075,6 +1083,11 @@ def test_create_coi_bulk_zip_generate_and_download(monkeypatch, tmp_path):
             },
             follow_redirects=False,
         )
+        if failed_holder == "all":
+            assert generated.status_code == 422
+            with UnitOfWork(engine) as uow:
+                assert uow.session.query(AdditionalInterest).filter_by(policy_id=policy_id).count() == 0
+            return
         assert generated.status_code == 303
         create_url = generated.headers["location"]
         job_url = _job_url_from_create_redirect(create_url)
@@ -1098,11 +1111,14 @@ def test_create_coi_bulk_zip_generate_and_download(monkeypatch, tmp_path):
         assert "private, no-store" in download.headers.get("cache-control", "")
         with zipfile.ZipFile(io.BytesIO(download.content)) as archive:
             names = archive.namelist()
-            assert len(names) == 2
-            assert any("Acme Logistics" in name for name in names)
+            assert len(names) == (1 if failed_holder else 2)
+            assert any("Acme Logistics" in name for name in names) == (failed_holder is None)
             assert any("Beta Brokers" in name for name in names)
             for name in names:
                 assert archive.read(name).startswith(b"%PDF")
+        with UnitOfWork(engine) as uow:
+            expected = {"Beta Brokers"} if failed_holder else {"Acme Logistics", "Beta Brokers"}
+            assert {row.name for row in uow.session.query(AdditionalInterest).filter_by(policy_id=policy_id)} == expected
 
 
 def test_create_coi_bulk_toggle_holder_selection(monkeypatch, tmp_path):
@@ -1706,19 +1722,13 @@ def test_create_coi_live_preview_returns_pdf_fragment(monkeypatch, tmp_path):
         assert "inline" in artifact.headers.get("content-disposition", "")
         assert "private, no-store" in artifact.headers.get("cache-control", "")
 
-        download_match = re.search(
-            r'href="(/coi/create/preview/[^"]+/artifact/download)"', preview.text
-        )
-        assert download_match is not None
-        download = client.get(download_match.group(1))
-        assert download.status_code == 200
-        assert download.content.startswith(b"%PDF")
-        assert download.headers["content-type"].startswith("application/pdf")
-        assert "attachment" in download.headers.get("content-disposition", "")
-        assert ".pdf" in download.headers.get("content-disposition", "").lower()
+        assert 'name="delivery_action" value="download" class="primary-button">Download PDF</button>' in preview.text
+        assert "/artifact/download" not in preview.text
 
-        # Regenerating the preview replaces the same draft slot rather than
-        # accumulating a new artifact per keystroke.
+        changed = client.get(f"/coi/create?policy_id={policy_id}&holder=Beta%20Brokers&mode=bulk")
+        assert 'title="Draft certificate preview"' not in changed.text
+
+        # Each draft URL keeps its own PDF even when another selection renders.
         second = client.post(
             "/coi/create/preview",
             data={
@@ -1734,17 +1744,26 @@ def test_create_coi_live_preview_returns_pdf_fragment(monkeypatch, tmp_path):
         second_href_match = re.search(r'src="(/coi/create/preview/[^"]+/artifact\?v=[^"#]+)#navpanes=0"', second.text)
         assert second_href_match is not None
         assert second_href_match.group(1) != preview_href
+        assert client.get(preview_href).content == artifact.content
+        maintenance = client.app.state.runtime.job_maintenance()
 
     from core.database import Artifact, Job
 
     with UnitOfWork(engine) as uow:
         preview_jobs = uow.session.query(Job).filter(Job.job_type == "coi.preview_pdf").all()
-        assert len(preview_jobs) == 1
-        artifacts = uow.session.query(Artifact).filter(Artifact.job_id == preview_jobs[0].id).all()
-        assert len(artifacts) == 1
+        assert len(preview_jobs) == 2
+        for job in preview_jobs:
+            artifact = uow.session.query(Artifact).filter(Artifact.job_id == job.id).one()
+            assert artifact.expires_at is not None
+            artifact.expires_at = datetime.utcnow() - timedelta(minutes=1)
+        uow.commit()
+    maintenance.cleanup_expired_artifacts()
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(Job).filter_by(job_type="coi.preview_pdf").count() == 0
+        assert uow.session.query(Artifact).count() == 0
 
 
-def test_create_coi_live_preview_validation_error_keeps_last_good(monkeypatch, tmp_path):
+def test_create_coi_live_preview_validation_error_clears_old_draft(monkeypatch, tmp_path):
     db_path = tmp_path / "coi-preview-errors.db"
     holders = tmp_path / "holders.json"
     _write_holders(holders)
@@ -1800,8 +1819,7 @@ def test_create_coi_live_preview_validation_error_keeps_last_good(monkeypatch, t
         assert "Select a holder and insured to view the certificate preview." in cleared.text
         assert 'title="Draft certificate preview"' not in cleared.text
 
-        # Lienholder without a selected vehicle is a blocking validation error; the
-        # previous good draft preview should still be referenced in the fragment.
+        # Invalid current selections must never display another selection's PDF.
         invalid = client.post(
             "/coi/create/preview",
             data={
@@ -1815,8 +1833,8 @@ def test_create_coi_live_preview_validation_error_keeps_last_good(monkeypatch, t
         )
         assert invalid.status_code == 422
         assert "Preview could not be updated" in invalid.text
-        assert "Showing the last successful preview below." in invalid.text
-        assert good_href_match.group(1) in invalid.text
+        assert 'title="Draft certificate preview"' not in invalid.text
+        assert good_href_match.group(1) not in invalid.text
 
 
 def test_coi_history_route_removed(monkeypatch, tmp_path):

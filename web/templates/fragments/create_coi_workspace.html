@@ -84,7 +84,7 @@
       {% include "fragments/create_coi_generate.html" %}
     </div>
     <div class="create-coi-split-preview">
-      {% include "fragments/create_coi_preview.html" %}
+      {% with mode=coi.mode %}{% include "fragments/create_coi_preview.html" %}{% endwith %}
     </div>
   </div>
 </section>

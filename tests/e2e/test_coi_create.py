@@ -3,9 +3,18 @@
 from __future__ import annotations
 
 import re
+import zipfile
+from datetime import date, timedelta
+from io import BytesIO
 
 import pytest
 from playwright.sync_api import expect
+from pypdf import PdfReader
+from sqlalchemy import create_engine
+
+from core.database import AdditionalInterest, CoiHolder, Coverage, Policy
+from core.platform.unit_of_work import UnitOfWork
+from tests.baseline_fixtures import seed_policy_master_term_and_baseline
 
 from support.assertions import (
     assert_no_console_errors,
@@ -16,6 +25,149 @@ from support.assertions import (
 from support.seed import POLICY_NUMBER
 
 pytestmark = pytest.mark.e2e
+
+
+@pytest.fixture(scope="module")
+def coi_switching_data(e2e_env):
+    engine = create_engine(e2e_env["database_url"])
+    policy_ids = []
+    with UnitOfWork(engine) as uow:
+        for suffix in ("A", "B"):
+            policy = Policy(
+                policy_number=f"SWITCH-{suffix}", insured_name=f"Switch Insured {suffix}",
+                policy_type="commercial_auto", status="active", carrier_name="Example Mutual",
+                customer_id=e2e_env["seed"].customer_id,
+                insured_address="1 Example Way", insured_city="Austin", insured_state_code="TX",
+                insured_zip="78701", effective_date=date.today(), expiration_date=date.today() + timedelta(days=365),
+            )
+            policy.coverages.append(Coverage(coverage_code="AUTO_LIAB_CSL", combined_single_limit=1000000))
+            uow.session.add(policy)
+            uow.session.flush()
+            seed_policy_master_term_and_baseline(uow.session, policy)
+            policy_ids.append(policy.id)
+        for suffix in ("A", "B", "C"):
+            name = f"Switch Holder {suffix}"
+            uow.session.add(CoiHolder(name=name, name_key=name.casefold(), tenant_id=1,
+                                      address="2 Example Way", city="Austin", state="TX", zip="78701"))
+        uow.commit()
+    yield engine, policy_ids
+    engine.dispose()
+
+
+def _pdf_text(content):
+    return " ".join(" ".join(page.extract_text() for page in PdfReader(BytesIO(content)).pages).split())
+
+
+def _check_preview(page, action, insured, holder):
+    with page.expect_response(lambda response: response.url.endswith("/coi/create/preview")) as pending:
+        action()
+    response = pending.value
+    assert response.status == 200, response.text()
+    viewer = page.locator('#create-coi-preview-panel iframe')
+    expect(viewer).to_be_visible()
+    src = viewer.get_attribute("src")
+    pdf = page.request.get(src.split("#")[0])
+    assert pdf.ok
+    text = _pdf_text(pdf.body())
+    assert insured in text
+    assert holder in text
+    for other in ("Switch Holder A", "Switch Holder B", "Switch Holder C"):
+        if other != holder:
+            assert other not in text
+    return src, pdf.body()
+
+
+def _choose_holder(page, name):
+    page.locator("#coi-holder-query").fill(name)
+    page.locator("#coi-holder-options .coi-combobox-option", has_text=name).click()
+
+
+def test_single_bulk_switching_downloads_and_records_current_holders(admin_page, base_url, coi_switching_data):
+    engine, (policy_a, policy_b) = coi_switching_data
+    page = admin_page
+    page.goto(f"{base_url}/coi/create?policy_id={policy_a}")
+    first_src, first_pdf = _check_preview(page, lambda: _choose_holder(page, "Switch Holder A"),
+                                         "Switch Insured A", "Switch Holder A")
+    _check_preview(page, lambda: _choose_holder(page, "Switch Holder B"), "Switch Insured A", "Switch Holder B")
+    # Another render must not change bytes behind an earlier tab's PDF URL.
+    assert page.request.get(first_src.split("#")[0]).body() == first_pdf
+    _check_preview(page, lambda: page.get_by_role("link", name="Bulk", exact=True).click(),
+                   "Switch Insured A", "Switch Holder B")
+    _check_preview(page, lambda: _choose_holder(page, "Switch Holder A"), "Switch Insured A", "Switch Holder B")
+    _check_preview(page, lambda: page.get_by_role("button", name="Remove Switch Holder B", exact=True).click(),
+                   "Switch Insured A", "Switch Holder A")
+    _check_preview(page, lambda: _choose_holder(page, "Switch Holder C"), "Switch Insured A", "Switch Holder A")
+    _check_preview(page, lambda: page.get_by_role("link", name="Single", exact=True).click(),
+                   "Switch Insured A", "Switch Holder A")
+    page.locator(".coi-clear-holders").click()
+    expect(page.locator("#coi-selected-holder")).to_have_count(0)
+    expect(page.locator("#create-coi-preview-panel iframe")).to_have_count(0)
+    _check_preview(page, lambda: _choose_holder(page, "Switch Holder C"), "Switch Insured A", "Switch Holder C")
+    _check_preview(page, lambda: page.locator("#insured-name").fill("Edited Insured Example"),
+                   "Edited Insured Example", "Switch Holder C")
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(AdditionalInterest).filter_by(policy_id=policy_a).count() == 0
+    with page.expect_download(lambda item: "/coi/create/jobs/" in item.url) as download:
+        page.get_by_role("button", name="Download PDF", exact=True).click()
+    text = _pdf_text(download.value.path().read_bytes())
+    assert "Edited Insured Example" in text and "Switch Holder C" in text
+    assert "Switch Holder A" not in text and "Switch Holder B" not in text
+    expect(page.locator("#insured-name")).to_have_value("Edited Insured Example")
+    _check_preview(page, lambda: page.locator("#insured-name").fill("Next Insured Example"),
+                   "Next Insured Example", "Switch Holder C")
+    with page.expect_download(lambda item: "/coi/create/jobs/" in item.url) as download:
+        page.get_by_role("button", name="Download PDF", exact=True).click()
+    text = _pdf_text(download.value.path().read_bytes())
+    assert "Next Insured Example" in text and "Edited Insured Example" not in text
+    with UnitOfWork(engine) as uow:
+        assert [row.name for row in uow.session.query(AdditionalInterest).filter_by(policy_id=policy_a)] == ["Switch Holder C"]
+    _check_preview(page, lambda: page.get_by_role("radio", name="Certificate Holder", exact=True).check(),
+                   "Next Insured Example", "Switch Holder C")
+
+    def change_policy():
+        page.locator("#create-coi-query").fill("SWITCH-B")
+        page.locator("#create-coi-search-results .coi-combobox-option", has_text="SWITCH-B").click()
+    _check_preview(page, change_policy, "Switch Insured B", "Switch Holder C")
+    _check_preview(page, lambda: page.get_by_role("link", name="Bulk", exact=True).click(),
+                   "Switch Insured B", "Switch Holder C")
+    page.locator(".coi-clear-holders").click()
+    expect(page.locator('.coi-selected-holders li')).to_have_count(0)
+    expect(page.locator("#create-coi-preview-panel iframe")).to_have_count(0)
+    _check_preview(page, lambda: _choose_holder(page, "Switch Holder B"), "Switch Insured B", "Switch Holder B")
+    _check_preview(page, lambda: _choose_holder(page, "Switch Holder A"), "Switch Insured B", "Switch Holder B")
+    with page.expect_download(lambda item: "/coi/create/jobs/" in item.url) as download:
+        page.get_by_role("button", name="Generate ZIP", exact=True).click()
+    with zipfile.ZipFile(download.value.path()) as archive:
+        texts = [_pdf_text(archive.read(name)) for name in archive.namelist()]
+    assert len(texts) == 2
+    assert all("Switch Insured B" in text and "Switch Holder C" not in text for text in texts)
+    assert "Switch Holder B" in texts[0] and "Switch Holder A" in texts[1]
+    with UnitOfWork(engine) as uow:
+        assert {row.name for row in uow.session.query(AdditionalInterest).filter_by(policy_id=policy_b)} == {"Switch Holder A", "Switch Holder B"}
+
+
+def test_preview_ignores_response_when_form_changes_before_debounce(admin_page, base_url, coi_switching_data):
+    _, (policy_a, _) = coi_switching_data
+    page = admin_page
+    _check_preview(page, lambda: page.goto(f"{base_url}/coi/create?policy_id={policy_a}&holder=Switch%20Holder%20A"),
+                   "Switch Insured A", "Switch Holder A")
+    held = []
+    page.route("**/coi/create/preview", lambda route: held.append(route))
+    # Wait for the intercepted request without arbitrary sleeps.
+    with page.expect_request(lambda request: request.url.endswith("/coi/create/preview")):
+        page.locator("#insured-name").fill("Delayed Insured Example")
+    page.wait_for_function("document.querySelector('#create-coi-preview-panel').getAttribute('aria-busy') === 'true'")
+    assert held
+    expect(page.locator("#create-coi-preview-panel iframe")).to_have_count(0)
+    route = held.pop(0)
+    response = route.fetch()
+    page.locator("#insured-name").fill("Current Insured Example")
+    with page.expect_response(lambda response: response.url.endswith("/coi/create/preview")):
+        route.fulfill(response=response)
+    page.unroute("**/coi/create/preview")
+    expect(page.locator("#create-coi-preview-panel iframe")).to_have_count(0)
+    _check_preview(page, lambda: page.locator("#insured-name").press("Tab"),
+                   "Current Insured Example", "Switch Holder A")
 
 
 def _select_policy(admin_page) -> None:

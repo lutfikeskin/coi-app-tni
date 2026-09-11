@@ -1,5 +1,14 @@
 (() => {
   const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content;
+  const coiFormState = (form) => new URLSearchParams(new FormData(form)).toString();
+  const clearCoiPreview = () => document.querySelector('[data-coi-preview-content]')?.remove();
+
+  document.body.addEventListener('input', (event) => {
+    const form = event.target.form;
+    if (form?.id !== 'create-coi-generate-form') return;
+    form.elements.idempotency_key.value = crypto.randomUUID();
+    clearCoiPreview();
+  });
 
   document.body.addEventListener('htmx:configRequest', (event) => {
     if (csrfToken) event.detail.headers['X-CSRF-Token'] = csrfToken;
@@ -8,11 +17,21 @@
   document.body.addEventListener('htmx:beforeRequest', (event) => {
     const target = event.detail.target;
     if (target) target.setAttribute('aria-busy', 'true');
+    const form = event.detail.elt;
+    if (form?.id === 'create-coi-generate-form') {
+      event.detail.xhr.coiFormState = coiFormState(form);
+    } else if (target?.id === 'create-coi-workspace') {
+      target.inert = true;
+      const previewForm = document.getElementById('create-coi-generate-form');
+      if (previewForm) htmx.trigger(previewForm, 'htmx:abort');
+      clearCoiPreview();
+    }
   });
 
   document.body.addEventListener('htmx:afterRequest', (event) => {
     const target = event.detail.target;
     if (target) target.setAttribute('aria-busy', 'false');
+    if (target?.id === 'create-coi-workspace') target.inert = false;
   });
 
   // Validation/conflict HTML fragments (409/422) swap inline only for triggers
@@ -20,10 +39,16 @@
   // it). Anything else falls through to htmx:responseError below, so real
   // failures are never silently rendered as content.
   document.body.addEventListener('htmx:beforeSwap', (event) => {
+    const form = event.detail.requestConfig?.elt;
+    if (form?.id === 'create-coi-generate-form'
+        && (!form.isConnected || event.detail.xhr.coiFormState !== coiFormState(form))) {
+      event.preventDefault();
+      return;
+    }
     const status = event.detail.xhr?.status;
     const contentType = event.detail.xhr?.getResponseHeader('content-type') || '';
     if (![409, 422].includes(status) || !contentType.includes('text/html')) return;
-    const elt = event.detail.elt;
+    const elt = event.detail.requestConfig?.elt;
     if (elt instanceof Element && elt.closest('[data-allow-error-swap]')) {
       event.detail.shouldSwap = true;
       event.detail.isError = false;
@@ -33,6 +58,12 @@
   document.body.addEventListener('htmx:afterSwap', (event) => {
     // Advance sibling forms only from the version this successful save used.
     const section = document.getElementById(event.detail.target?.id);
+    if (['create-coi-coverage-section', 'create-coi-operations-section'].includes(section?.id)) {
+      clearCoiPreview();
+      const form = document.getElementById('create-coi-generate-form');
+      form.elements.idempotency_key.value = crypto.randomUUID();
+      htmx.trigger(form, 'change');
+    }
     const previousVersion = event.detail.requestConfig?.parameters?.version;
     const nextVersion = section?.querySelector('input[name="version"]')?.value;
     if (section?.closest('.policy-grid') && event.detail.xhr?.status === 200

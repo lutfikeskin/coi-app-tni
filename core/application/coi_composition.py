@@ -347,12 +347,7 @@ class CoiCompositionService:
         insured_overrides: dict | None = None,
         holder_overrides: dict | None = None,
     ) -> CoiPreviewOutcome:
-        """Validate + render a debounced draft preview into a per-actor/policy artifact slot.
-
-        Unlike :meth:`generate_single`, this never creates a `PolicyHistory`-visible
-        deliverable: the artifact is replaced in place on every call and is excluded
-        from :meth:`list_history` by job type.
-        """
+        """Render an independent, expiring draft so concurrent selections cannot overwrite it."""
         cleaned_type = self._clean_coi_type(coi_type)
         holder_key = (holder_name or "").strip()
         if not holder_key:
@@ -407,7 +402,7 @@ class CoiCompositionService:
         if not result.pdf:
             raise ApplicationValidationError("The preview could not be generated.")
 
-        job = self._get_or_create_preview_job(int(policy.id))
+        job = self._create_preview_job(int(policy.id))
         filename = safe_coi_pdf_filename(
             str(payload.get("insured_name") or policy.insured_name or ""),
             str(holder.get("name") or ""),
@@ -420,15 +415,6 @@ class CoiCompositionService:
                 result.pdf,
                 content_type="application/pdf",
             )
-            old_artifact = self._preview_artifact_for_job(job)
-            if old_artifact is not None:
-                old_key = str(old_artifact.storage_key)
-                self.session.delete(old_artifact)
-                self.session.flush()
-                try:
-                    self.artifact_store.delete(old_key)
-                except Exception:
-                    pass
             artifact = self.operations.attach_ready_artifact(
                 job,
                 artifact_uuid=str(uuid4()),
@@ -464,29 +450,6 @@ class CoiCompositionService:
         )
         return CoiPreviewOutcome(validation=validation, preview=preview)
 
-    def get_preview(self, policy_id: int) -> CoiPreviewRead | None:
-        """Return the operator's last-good preview for a policy without regenerating it."""
-
-        job = self._find_preview_job(int(policy_id))
-        if job is None:
-            return None
-        policy = self.portfolio.get_policy_by_id(int(policy_id))
-        if policy is None or (job.request_json or {}).get("policy_version") != policy.version:
-            return None
-        artifact = self._preview_artifact_for_job(job)
-        if artifact is None or artifact.status != ArtifactStatus.READY.value:
-            return None
-        if artifact.expires_at is not None and artifact.expires_at <= self._now():
-            return None
-        return CoiPreviewRead(
-            job_uuid=str(job.job_uuid),
-            artifact_uuid=str(artifact.artifact_uuid),
-            filename=str(artifact.filename),
-            byte_count=int(artifact.byte_count),
-            content_type=str(artifact.content_type),
-            expires_at=artifact.expires_at,
-        )
-
     def load_preview_bytes(self, job_uuid: str) -> tuple[bytes, str, str]:
         """Return (content, filename, content_type) for an owner-scoped draft preview."""
 
@@ -520,23 +483,7 @@ class CoiCompositionService:
         )
         return [self._job_to_read(job) for job in jobs]
 
-    def _find_preview_job(self, policy_id: int) -> Job | None:
-        actor_user_id = self.actor.user_id if self.actor else None
-        key = self._preview_idempotency_key(policy_id)
-        return (
-            self.session.query(Job)
-            .filter(
-                Job.actor_user_id == actor_user_id,
-                Job.job_type == COI_PREVIEW_JOB_TYPE,
-                Job.idempotency_key == key,
-            )
-            .one_or_none()
-        )
-
-    def _get_or_create_preview_job(self, policy_id: int) -> Job:
-        existing = self._find_preview_job(policy_id)
-        if existing is not None:
-            return existing
+    def _create_preview_job(self, policy_id: int) -> Job:
         now = self._now()
         job = Job(
             job_uuid=str(uuid4()),
@@ -544,7 +491,6 @@ class CoiCompositionService:
             status=JobStatus.SUCCEEDED.value,
             request_json={"policy_id": int(policy_id)},
             request_fingerprint="preview",
-            idempotency_key=self._preview_idempotency_key(policy_id),
             actor_user_id=self.actor.user_id if self.actor else None,
             available_at=now,
             created_at=now,
@@ -556,10 +502,6 @@ class CoiCompositionService:
         self.session.add(job)
         self.session.flush()
         return job
-
-    @staticmethod
-    def _preview_idempotency_key(policy_id: int) -> str:
-        return f"coi-preview:{int(policy_id)}"
 
     def _preview_artifact_for_job(self, job: Job) -> Artifact | None:
         return (
@@ -1245,7 +1187,6 @@ class CoiCompositionService:
             with zipfile.ZipFile(zip_buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
                 for holder in holders:
                     holder_name = str(holder.get("name") or "")
-                    holder_names.append(holder_name)
                     prepared = self.workflow.prepare_bulk_pdf(
                         policy_data=payload,
                         holder_data=holder,
@@ -1272,6 +1213,7 @@ class CoiCompositionService:
                         holder_name,
                     )
                     archive.writestr(filename, pdf)
+                    holder_names.append(holder_name)
                     generated_count += 1
 
             duration_ms = int((self._now() - started).total_seconds() * 1000)

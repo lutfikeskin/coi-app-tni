@@ -10,6 +10,7 @@ from core.application.artifact_storage import ArtifactNotFoundError, ArtifactSto
 from core.application.dto.operations import MaintenanceCounters
 from core.application.job_dispatch import JobDispatcher
 from core.application.job_operations import JobOperationsService
+from core.database import Artifact, Job
 from core.platform.unit_of_work import UnitOfWork
 
 logger = logging.getLogger(__name__)
@@ -128,6 +129,12 @@ class JobMaintenanceService:
                 operations = JobOperationsService(uow.session, now=self._now)
                 if operations.mark_artifact_deleted(artifact_id):
                     deleted += 1
+                    preview_job = uow.session.query(Job).join(Artifact, Artifact.job_id == Job.id).filter(
+                        Artifact.id == artifact_id, Job.job_type == "coi.preview_pdf",
+                    ).one_or_none()
+                    if preview_job is not None:
+                        uow.session.query(Artifact).filter_by(id=artifact_id).delete()
+                        uow.session.delete(preview_job)
                 uow.commit()
 
         return MaintenanceCounters(

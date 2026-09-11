@@ -13,7 +13,6 @@
     <ul>
       {% for error in preview.errors %}<li>{{ error }}</li>{% endfor %}
     </ul>
-    {% if preview.has_last_good %}<p class="section-empty">Showing the last successful preview below.</p>{% endif %}
   </div>
   {% endif %}
 
@@ -26,6 +25,7 @@
   {% endif %}
 
   {% if preview.has_last_good %}
+  <div data-coi-preview-content>
   <p class="coi-preview-filename">{{ preview.filename }}</p>
   <div class="pdf-preview-frame">
     <iframe
@@ -36,10 +36,13 @@
       loading="lazy"
     ></iframe>
   </div>
+  {% if mode == 'single' %}
   <div class="coi-generate-actions">
-    <a class="primary-button" href="{{ preview.download_href }}" download>Download PDF</a>
+    <button type="submit" form="create-coi-generate-form" name="delivery_action" value="download" class="primary-button">Download PDF</button>
   </div>
+  {% endif %}
   <p class="section-empty">Live draft preview — use the browser PDF controls above, or <a href="{{ preview.preview_href }}#navpanes=0" target="_blank" rel="noopener">open the draft in a new tab</a>.</p>
+  </div>
   {% elif not preview.errors %}
   <p class="coi-preview-awaiting" role="status">Select a holder and insured to view the certificate preview.</p>
   {% endif %}
