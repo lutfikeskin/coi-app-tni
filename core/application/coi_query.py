@@ -50,16 +50,6 @@ from utils.vehicle_utils import get_vehicle_model_for_display
 DEFAULT_COI_TYPE = "Additional Insured"
 
 
-def load_holder_library(session: Session, path=None, *, tenant_id: int = 1) -> dict[str, dict[str, str]]:
-    companies = load_coi_holders(path) if tenant_id == 1 else {}
-    by_name = {name.casefold(): record for name, record in companies.items()}
-    for holder in session.query(CoiHolder).filter_by(tenant_id=tenant_id):
-        by_name[holder.name_key] = {
-            field: getattr(holder, field) for field in ("name", "address", "city", "state", "zip", "email")
-        }
-    return {record["name"]: record for record in by_name.values()}
-
-
 def normalize_holder_names(*raw_names: str | None) -> tuple[str, ...]:
     """Deduplicate holder names case-insensitively while preserving first-seen casing."""
 
@@ -180,8 +170,6 @@ class CoiQueryService:
             selected_names = selected_names[:1]
         cleaned_holder_query = (holder_query or "").strip()
         result_limit = max(1, min(int(holder_result_limit or 10), 25))
-        companies = self._load_companies()
-        resolved_names = self._resolve_holder_names(selected_names, companies)
 
         resolved_policy_id = policy_id
         # Always populate results so the searchable dropdown can show recent
@@ -205,6 +193,8 @@ class CoiQueryService:
             else:
                 policy_ctx = self._policy_context_from_orm(policy_orm)
 
+        companies = self._load_companies(policy_id=resolved_policy_id if policy_orm else None)
+        resolved_names = self._resolve_holder_names(selected_names, companies)
         holder_search = self.search_holders(
             query=cleaned_holder_query,
             selected_names=resolved_names,
@@ -514,8 +504,9 @@ class CoiQueryService:
         selected_names: tuple[str, ...] | list[str] | None = None,
         limit: int = 10,
         companies: dict[str, dict[str, str]] | None = None,
+        policy_id: int | None = None,
     ) -> CoiHolderSearchRead:
-        records = companies if companies is not None else self._load_companies()
+        records = companies if companies is not None else self._load_companies(policy_id=policy_id)
         selected = self._resolve_holder_names(
             normalize_holder_names(*(selected_names or ())),
             records,
@@ -601,8 +592,9 @@ class CoiQueryService:
             if name.casefold() in canonical
         )
 
-    def _load_companies(self) -> dict[str, dict[str, str]]:
-        return load_holder_library(self.session, self.holders_path, tenant_id=self.tenant_id)
+    def _load_companies(self, *, policy_id: int | None = None) -> dict[str, dict[str, str]]:
+        tenant_id = self.tenant_id if policy_id is None else self.portfolio.query.get_policy_tenant_id(policy_id)
+        return load_coi_holders(self.holders_path, session=self.session, tenant_id=tenant_id)
 
     def _holder_record(
         self,
@@ -628,9 +620,12 @@ class CoiQueryService:
         state: str = "",
         zip_code: str = "",
         email: str = "",
+        policy_id: int | None = None,
     ) -> CoiHolderOption:
         name = (name or "").strip()
-        if not name or self._holder_record(name) is not None:
+        tenant_id = self.tenant_id if policy_id is None else self.portfolio.query.get_policy_tenant_id(policy_id)
+        companies = load_coi_holders(self.holders_path, session=self.session, tenant_id=tenant_id)
+        if not name or self._holder_record(name, companies=companies) is not None:
             raise ApplicationValidationError(
                 "Holder name is required." if not name else "A holder with this name already exists.",
                 field_errors=(FieldError("name", "Enter a unique holder name."),),
@@ -638,7 +633,7 @@ class CoiQueryService:
         saved = dict(name=name, address=address.strip(), city=city.strip(), state=state.strip(), zip=zip_code.strip(), email=email.strip())
         try:
             with self.session.begin_nested():
-                self.session.add(CoiHolder(tenant_id=self.tenant_id, name_key=name.casefold(), **saved))
+                self.session.add(CoiHolder(tenant_id=tenant_id, name_key=name.casefold(), **saved))
                 self.session.flush()
         except IntegrityError as exc:
             raise ApplicationValidationError(

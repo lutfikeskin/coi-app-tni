@@ -6,13 +6,13 @@ from urllib.parse import urlencode
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from core.application.web_sessions import WebSessionService
 from core.database import AdditionalInterest, AppUser, AuditEvent, Driver, Policy, Vehicle, init_db
 from core.platform.unit_of_work import UnitOfWork
 from modules.coi.holders import load_coi_holders
-from core.application.coi_query import load_holder_library
 from web.app import create_app
 from web.security.rate_limit import MemoryRateLimiter
 from web.settings import WebSettings
@@ -54,7 +54,7 @@ def _session(engine, *, role: str = "user", email: str = "operator@example.com")
         return created
 
 
-def _seed_policy(engine) -> int:
+def _seed_policy(engine, *, tenant_id: int = 1) -> int:
     with UnitOfWork(engine) as uow:
         today = date.today()
         policy = Policy(
@@ -78,7 +78,7 @@ def _seed_policy(engine) -> int:
         policy.vehicles.append(Vehicle(year=2024, make="Volvo", model="VNL", vin="1" * 17))
         uow.session.add(policy)
         uow.session.flush()
-        seed_policy_master_term_and_baseline(uow.session, policy)
+        seed_policy_master_term_and_baseline(uow.session, policy, tenant_id=tenant_id)
         policy_id = int(policy.id)
         uow.commit()
         return policy_id
@@ -1421,7 +1421,8 @@ def test_create_coi_holder_overlay_overrides_generated_holder(monkeypatch, tmp_p
         assert stored["Acme Logistics"]["address"] == "100 Dock St"
 
 
-def test_create_coi_add_holder_to_library(monkeypatch, tmp_path):
+@pytest.mark.parametrize("tenant_id", [1, 2])
+def test_create_coi_add_holder_to_library(monkeypatch, tmp_path, tenant_id):
     db_path = tmp_path / "coi-add-holder.db"
     holders = tmp_path / "holders.json"
     _write_holders(holders)
@@ -1429,7 +1430,7 @@ def test_create_coi_add_holder_to_library(monkeypatch, tmp_path):
     _patch_holders(monkeypatch, holders)
     engine = init_db(str(db_path))
     session = _session(engine)
-    policy_id = _seed_policy(engine)
+    policy_id = _seed_policy(engine, tenant_id=tenant_id)
 
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
@@ -1464,9 +1465,12 @@ def test_create_coi_add_holder_to_library(monkeypatch, tmp_path):
         composed = client.get(location)
         assert composed.status_code == 200
         assert "New Freight Partners" in composed.text
+        search = client.get("/coi/create/holder-search", params={"policy_id": policy_id, "query": "New Freight"})
+        assert search.status_code == 200
+        assert "New Freight Partners" in search.text
 
     with UnitOfWork(engine) as uow:
-        library = load_holder_library(uow.session, holders)
+        library = load_coi_holders(holders, session=uow.session, tenant_id=tenant_id)
     assert "New Freight Partners" not in load_coi_holders(holders)
     assert "New Freight Partners" in library
     assert library["New Freight Partners"]["email"] == "coi@newfreight.example"
@@ -1856,8 +1860,51 @@ def test_updated_policy_invalidates_preview_and_renders_current_drivers(monkeypa
             uow.commit()
         page = client.get(f"/coi/create?policy_id={policy_id}&holder=Acme%20Logistics")
         assert first_url not in page.text
+        assert client.get(first_url).status_code == 404
+        assert client.get(first_url.split("?")[0] + "/download").status_code == 404
         second = client.post("/coi/create/preview", data=data)
         assert second.status_code == 200
         second_url = re.search(r'src="([^"#]+)#navpanes=0"', second.text).group(1)
         assert second_url != first_url
         assert "Driver List: Z First, A Second" in _CapturingGenerator.calls[-1][1]["description"]
+
+
+@pytest.mark.parametrize("tenant_id", [1, 2])
+@pytest.mark.parametrize("legacy", [False, True])
+def test_coi_and_gmail_use_policy_tenant_holders(tmp_path, tenant_id, legacy):
+    from core.application.artifact_storage import InMemoryArtifactStore
+    from core.application.coi_composition import CoiCompositionService
+    from core.application.coi_gmail_drafts import CoiGmailDraftService
+    from core.application.errors import ApplicationValidationError
+    from core.coi_draft_operations import COIDraftOperationService
+    from core.database import Account, CoiHolder, Customer
+
+    engine = init_db(str(tmp_path / "tenants.db"))
+    policy_id = _seed_policy(engine, tenant_id=tenant_id)
+    with UnitOfWork(engine) as uow:
+        if legacy:
+            policy = uow.session.get(Policy, policy_id)
+            policy.policy_master_id = policy.policy_term_id = None
+            policy.customer = Customer(full_name="Legacy Customer", account=Account(
+                tenant_id=tenant_id, account_type="personal", display_name="Legacy Account"))
+        for tenant in (1, 2):
+            uow.session.add(CoiHolder(tenant_id=tenant, name="Shared Holder", name_key="shared holder",
+                                     address=f"{tenant} Test Street", email=f"tenant{tenant}@example.com"))
+        uow.session.flush()
+        composition = CoiCompositionService(uow.session, InMemoryArtifactStore(),
+            holders_path=tmp_path / "empty.json", generator_factory=_CapturingGenerator)
+        gmail = CoiGmailDraftService(composition=composition,
+            draft_operations=COIDraftOperationService(uow.session), delivery=composition.delivery, actor_user_id=None)
+        request = {"policy_id": policy_id, "holder_name": "SHARED HOLDER"}
+        composition.generate_preview(**request)
+        assert _CapturingGenerator.calls[-1][1]["address"] == f"{tenant_id} Test Street"
+        single = composition.generate_single(**request, idempotency_key="single")
+        assert gmail.single_draft_state(single.job.job_uuid).default_recipient == f"tenant{tenant_id}@example.com"
+        bulk = composition.generate_bulk(policy_id=policy_id, holder_names=["Shared Holder"], idempotency_key="bulk")
+        prepared = gmail.prepare_bulk(bulk.job.job_uuid, sender_email="sender@example.com")
+        operations = gmail.draft_operations.list_operations(policy_id=policy_id, batch_uuid=prepared.batch_uuid)
+        assert len(operations) == 1
+        assert operations[0].recipients_json == [f"tenant{tenant_id}@example.com"]
+        uow.session.query(CoiHolder).filter_by(tenant_id=tenant_id).delete()
+        with pytest.raises(ApplicationValidationError, match="not in the library"):
+            composition.generate_preview(**request)

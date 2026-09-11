@@ -532,6 +532,7 @@ def create_coi_holder_search(
             uow.session,
             actor=context.actor,
         ).search_holders(
+            policy_id=parsed_id,
             query=query,
             selected_names=selected,
             limit=10,
@@ -686,6 +687,7 @@ def create_coi_add_holder(
             uow.session,
             actor=context.actor,
         ).add_holder(
+            policy_id=parsed_id,
             name=name,
             address=address,
             city=city,

@@ -30,7 +30,6 @@ from core.coi_draft_operations import (
     COIDraftOperationService,
     validate_recipients,
 )
-from core.application.coi_query import load_holder_library
 
 
 @dataclass(frozen=True)
@@ -293,7 +292,7 @@ class CoiGmailDraftService:
             holder_name=detail.holder_name,
             attachment_sha256=attachment_sha256,
         )
-        holders_library = load_holder_library(self.composition.session, self.composition.holders_path)
+        holders_library = self.composition.holder_library_for_policy(detail.policy_id)
         record = holders_library.get(detail.holder_name) or {}
         history = self.draft_operations.list_operation_results(
             policy_id=detail.policy_id,
@@ -341,7 +340,7 @@ class CoiGmailDraftService:
     def prepare_bulk(self, job_uuid: str, *, sender_email: str) -> CoiBulkDraftPrepareOutcome:
         """Prepare one unconfirmed Gmail draft per holder with a valid saved recipient."""
         detail, entries = self._bulk_job_and_entries(job_uuid)
-        holders_library = load_holder_library(self.composition.session, self.composition.holders_path)
+        holders_library = self.composition.holder_library_for_policy(detail.policy_id)
         batch_uuid = str(uuid4())
         prepared_count = 0
         skipped: list[str] = []

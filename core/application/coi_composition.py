@@ -21,7 +21,7 @@ from core.application.coi_coverage_overrides import (
     coverage_fingerprint_fields,
 )
 from core.application.coi_delivery import COIDeliveryService
-from core.application.coi_query import load_holder_library, normalize_holder_names
+from core.application.coi_query import normalize_holder_names
 from core.application.coi_workflow import (
     COIGeneratedInterest,
     COIGenerationOptions,
@@ -48,7 +48,7 @@ from core.audit import AuditActor
 from core.database import Artifact, Job
 from core.telemetry import TelemetryService, new_correlation_id
 from modules.coi import COIGenerator
-from modules.coi.holders import DEFAULT_HOLDERS_PATH
+from modules.coi.holders import DEFAULT_HOLDERS_PATH, load_coi_holders
 
 
 COI_GENERATE_PDF_JOB_TYPE = "coi.generate_pdf"
@@ -142,7 +142,7 @@ class CoiCompositionService:
         if policy is None:
             raise ResourceNotFoundError("That policy was not found.")
 
-        holder = self._resolve_holder(holder_key)
+        holder = self._resolve_holder(holder_key, policy_id=int(policy.id))
         if holder is None:
             raise ApplicationValidationError(
                 "That holder is not in the library.",
@@ -242,7 +242,7 @@ class CoiCompositionService:
         resolved: list[dict] = []
         unknown: list[str] = []
         for name in names:
-            holder = self._resolve_holder(name)
+            holder = self._resolve_holder(name, policy_id=int(policy.id))
             if holder is None:
                 unknown.append(name)
             else:
@@ -365,7 +365,7 @@ class CoiCompositionService:
         if policy is None:
             raise ResourceNotFoundError("That policy was not found.")
 
-        holder = self._resolve_holder(holder_key)
+        holder = self._resolve_holder(holder_key, policy_id=int(policy.id))
         if holder is None:
             raise ApplicationValidationError(
                 "That holder is not in the library.",
@@ -499,6 +499,9 @@ class CoiCompositionService:
             query = query.filter(Job.actor_user_id == actor_user_id)
         job = query.one_or_none()
         if job is None:
+            raise ResourceNotFoundError("COI preview was not found.")
+        policy = self.portfolio.get_policy_by_id((job.request_json or {}).get("policy_id"))
+        if policy is None or (job.request_json or {}).get("policy_version") != policy.version:
             raise ResourceNotFoundError("COI preview was not found.")
         artifact = self._preview_artifact_for_job(job)
         if artifact is None or artifact.status != ArtifactStatus.READY.value:
@@ -921,7 +924,7 @@ class CoiCompositionService:
             if not names and request.get("holder_name"):
                 names = [str(request.get("holder_name")).strip()]
 
-        library = load_holder_library(self.session, self.holders_path)
+        library = self.holder_library_for_policy(policy_id)
         interests: list[COIGeneratedInterest] = []
         for name in names:
             snap = snapshots_by_name.get(name)
@@ -1062,11 +1065,12 @@ class CoiCompositionService:
             )
         return cleaned_type
 
-    def _resolve_holder(self, holder_name: str) -> dict | None:
-        try:
-            companies = load_holder_library(self.session, self.holders_path)
-        except Exception:
-            return None
+    def holder_library_for_policy(self, policy_id: int) -> dict:
+        tenant_id = self.portfolio.query.get_policy_tenant_id(policy_id)
+        return load_coi_holders(self.holders_path, session=self.session, tenant_id=tenant_id)
+
+    def _resolve_holder(self, holder_name: str, *, policy_id: int) -> dict | None:
+        companies = self.holder_library_for_policy(policy_id)
         needle = holder_name.casefold()
         for name, record in companies.items():
             if str(name).casefold() == needle:
