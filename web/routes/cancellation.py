@@ -196,6 +196,8 @@ def _render_cancellation(
     context: RequestContext,
     cancellation: CancellationPage,
     preview: CancellationPreviewPanel,
+    *,
+    page_template: str = "pages/create_cancellation.html",
 ):
     if _is_htmx(request):
         return templates.TemplateResponse(
@@ -216,7 +218,7 @@ def _render_cancellation(
     })
     return templates.TemplateResponse(
         request=request,
-        name="pages/create_cancellation.html",
+        name=page_template,
         context=shell,
         headers={"Vary": HTMX_VARY_HEADERS},
     )
@@ -237,6 +239,29 @@ def cancellation_page(
         query=query,
     )
     return _render_cancellation(request, context, cancellation, preview)
+
+
+@router.get("/cancellation/create/alt", response_class=HTMLResponse)
+def cancellation_alt_page(
+    request: Request,
+    policy_id: str | None = None,
+    query: str = "",
+    context: RequestContext = Depends(require_http_capability(Capability.CANCELLATION_COMPOSE)),
+):
+    parsed_id = _parse_policy_id(policy_id) if policy_id not in (None, "") else None
+    cancellation, preview = _build_cancellation_page(
+        request,
+        context,
+        policy_id=parsed_id,
+        query=query,
+    )
+    return _render_cancellation(
+        request,
+        context,
+        cancellation,
+        preview,
+        page_template="pages/create_cancellation_alt.html",
+    )
 
 
 @router.get("/cancellation/create/search", response_class=HTMLResponse)

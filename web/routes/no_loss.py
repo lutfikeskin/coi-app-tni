@@ -160,6 +160,8 @@ def _render_no_loss(
     context: RequestContext,
     no_loss: NoLossPage,
     preview: NoLossPreviewPanel,
+    *,
+    page_template: str = "pages/create_no_loss_statement.html",
 ):
     if _is_htmx(request):
         return templates.TemplateResponse(
@@ -180,7 +182,7 @@ def _render_no_loss(
     })
     return templates.TemplateResponse(
         request=request,
-        name="pages/create_no_loss_statement.html",
+        name=page_template,
         context=shell,
         headers={"Vary": HTMX_VARY_HEADERS},
     )
@@ -201,6 +203,29 @@ def no_loss_page(
         query=query,
     )
     return _render_no_loss(request, context, no_loss, preview)
+
+
+@router.get("/no-loss/create/alt", response_class=HTMLResponse)
+def no_loss_alt_page(
+    request: Request,
+    policy_id: str | None = None,
+    query: str = "",
+    context: RequestContext = Depends(require_http_capability(Capability.NO_LOSS_COMPOSE)),
+):
+    parsed_id = _parse_policy_id(policy_id) if policy_id not in (None, "") else None
+    no_loss, preview = _build_no_loss_page(
+        request,
+        context,
+        policy_id=parsed_id,
+        query=query,
+    )
+    return _render_no_loss(
+        request,
+        context,
+        no_loss,
+        preview,
+        page_template="pages/create_no_loss_alt.html",
+    )
 
 
 @router.get("/no-loss/create/search", response_class=HTMLResponse)
