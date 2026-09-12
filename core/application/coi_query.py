@@ -153,6 +153,7 @@ class CoiQueryService:
         holder_query: str = "",
         holder_result_limit: int = 10,
         coi_type: str = DEFAULT_COI_TYPE,
+        auto_select_recent: bool = True,
     ) -> CoiPageRead:
         cleaned_mode = (mode or "single").strip().lower()
         if cleaned_mode not in COI_MODES:
@@ -178,7 +179,7 @@ class CoiQueryService:
             PolicySearchQuery(query=query, page=1, page_size=search_page_size)
         )
 
-        if resolved_policy_id is None and not query:
+        if auto_select_recent and resolved_policy_id is None and not query:
             recent = self.portfolio.search_policies(None, limit=1)
             if recent:
                 resolved_policy_id = int(recent[0].id)

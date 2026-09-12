@@ -1,0 +1,27 @@
+<div id="create-coi-lienholder-vehicles" class="coi-lienholder-vehicles" hx-sync:inherited="#create-coi-generate-form:replace"{% if vehicles_oob %} hx-swap-oob="outerHTML"{% endif %}>
+  {% if coi.compose and coi.compose.show_vehicles %}
+  <fieldset class="vehicle-select">
+    <legend>Vehicles covered by Loss Payee clause</legend>
+    {% if coi.compose.vehicles %}
+      {% for vehicle in coi.compose.vehicles %}
+      <label>
+        <input type="checkbox" name="vehicle_id" value="{{ vehicle.id }}"
+          form="create-coi-generate-form"
+          {% if vehicle.selected %}checked{% endif %}
+          hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ coi.compose_reactive_action }}"
+          hx-target="#create-coi-operations-section"
+          hx-swap="outerHTML"
+          hx-include="#create-coi-generate-form, #create-coi-type-radios"
+          hx-trigger="change">
+        {{ vehicle.label }}
+      </label>
+      {% endfor %}
+    {% else %}
+    <p class="form-notice notice-warning" role="status">This policy has no vehicles to list as Loss Payee items.</p>
+    {% endif %}
+    {% if coi.mode == 'bulk' %}
+    <p class="section-empty">Bulk Lienholder COIs replace [Certificate Holder Name] with each company's name when generating.</p>
+    {% endif %}
+  </fieldset>
+  {% endif %}
+</div>

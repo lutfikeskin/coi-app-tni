@@ -7,7 +7,7 @@
   </div>
 
   {% if coi.compose %}
-  <fieldset id="create-coi-type-radios" class="coi-type-radios">
+  <fieldset id="create-coi-type-radios" class="coi-type-radios" hx-sync:inherited="#create-coi-generate-form:replace">
     <legend class="visually-hidden">COI Type</legend>
     <div class="coi-type-legend-row">
       <span class="coi-type-label">COI Type</span>
@@ -65,6 +65,7 @@
         <span>Lienholder</span>
       </label>
     </div>
+    {% include "fragments/create_coi_lienholder_vehicles.html" %}
   </fieldset>
   {% endif %}
 
@@ -120,7 +121,7 @@
           <input id="holder-city-overlay" type="text" name="holder_city" value="{{ coi.compose.holder_city }}">
         </label>
         <label for="holder-email-overlay">Email (for Gmail draft)
-          <input id="holder-email-overlay" type="email" name="holder_email" value="{{ coi.compose.holder_email }}">
+          <input id="holder-email-overlay" type="text" inputmode="email" name="holder_email" value="{{ coi.compose.holder_email }}">
         </label>
       </div>
       <p class="section-empty">Ad-hoc edits here are not saved to the holder library.</p>

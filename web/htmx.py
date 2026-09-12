@@ -38,4 +38,3 @@ def wants_fragment_response(request: Request) -> bool:
     if request.method != "GET":
         return is_htmx_request(request)
     return wants_partial_page(request)
-

@@ -1,6 +1,17 @@
 (() => {
   const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content;
-  const coiFormState = (form) => new URLSearchParams(new FormData(form)).toString();
+  const coiFormState = (form) => {
+    if (!(form instanceof HTMLFormElement)) return '';
+    const params = new URLSearchParams();
+    for (const el of form.elements) {
+      if (!el.name || el.disabled) continue;
+      if (el.name === 'idempotency_key' || el.name === '_csrf') continue;
+      const type = (el.type || '').toLowerCase();
+      if ((type === 'checkbox' || type === 'radio') && !el.checked) continue;
+      params.append(el.name, el.value ?? '');
+    }
+    return params.toString();
+  };
   const clearCoiPreview = () => document.querySelector('[data-coi-preview-content]')?.remove();
 
   document.body.addEventListener('input', (event) => {
@@ -30,7 +41,6 @@
       target.inert = true;
       const previewForm = document.getElementById('create-coi-generate-form');
       if (previewForm) htmx.trigger(previewForm, 'htmx:abort');
-      clearCoiPreview();
     }
   });
 

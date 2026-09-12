@@ -11,6 +11,32 @@ from playwright.sync_api import expect
 pytestmark = pytest.mark.e2e
 
 
+@pytest.fixture(autouse=True)
+def clean_review_draft(admin_page, e2e_env, e2e_seed):
+    """Keep new autosave scenarios from changing the shared legacy-review baseline."""
+    yield
+    admin_page.close()
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from core.application.artifact_storage_fs import FileSystemArtifactStore
+    from core.application.extraction_jobs import ExtractionJobService
+
+    engine = create_engine(e2e_env['database_url'])
+    store = FileSystemArtifactStore(str(e2e_env['artifact_dir']))
+    with Session(engine) as session:
+        ExtractionJobService(session, store).discard_review_draft(
+            e2e_seed.review_job_uuid
+        )
+        session.commit()
+    engine.dispose()
+    # Runtime deletion is asynchronous; finish deletion of this test job's
+    # synthetic drafts so the next test can start at its original version.
+    draft_dir = e2e_env['artifact_dir'] / 'extractions' / e2e_seed.review_job_uuid
+    for draft in draft_dir.glob('review_draft_v*.json'):
+        if re.fullmatch(r'review_draft_v\d+\.json', draft.name):
+            store.delete(draft.relative_to(e2e_env['artifact_dir']).as_posix())
+
+
 def _review_url(base_url, seed) -> str:
     return f"{base_url}/policies/process/jobs/{seed.review_job_uuid}/review"
 
@@ -198,6 +224,7 @@ def test_final_save_waits_for_inflight_autosave_before_native_submit(
     admin_page.wait_for_timeout(800)
     assert len(held) == 1
 
+    admin_page.get_by_role("button", name="Save to the Database", exact=True).click()
     admin_page.get_by_role("button", name="Save to the Database", exact=True).click()
     admin_page.wait_for_timeout(300)
     assert not final_saves, "final save raced ahead of the active draft request"

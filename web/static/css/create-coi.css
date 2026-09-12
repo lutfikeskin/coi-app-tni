@@ -81,7 +81,7 @@
 .create-coi-split { grid-template-columns: minmax(420px, .92fr) minmax(480px, 1.08fr); gap: 24px; }
 .create-coi-split.is-awaiting-policy { grid-template-columns: minmax(0, 760px) minmax(360px, 1fr); }
 .create-coi-split-form { gap: 16px; }
-.coi-compose-form { display: contents; }
+.coi-compose-form { display: grid; gap: 16px; }
 .create-coi-split-form > .coi-holder-section { order: 0; }
 .create-coi-split-form .coi-holder-fields-block { order: 1; }
 .create-coi-split-form .coi-insured-section { order: 2; }
@@ -131,6 +131,12 @@
 .coi-coverage-row { padding: 2px 0 8px; border: 0; border-bottom: 1px solid #edf0f2; border-radius: 0; background: transparent; }
 .coi-coverage-row:last-child { padding-bottom: 2px; border-bottom: 0; }
 .coi-coverage-nested, .vehicle-select { border-left: 0; border-radius: 0; background: transparent; }
+.coi-type-radios .vehicle-select {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #edf0f2;
+}
+.coi-lienholder-vehicles:empty { margin: 0; }
 .coi-generate-actions { padding: 4px 0 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .coi-generate-actions .primary-button,
 .coi-generate-actions .secondary-button {

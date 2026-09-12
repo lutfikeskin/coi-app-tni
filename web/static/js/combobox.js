@@ -123,7 +123,8 @@
   // Server-rendered results replace the option list; re-anchor the virtual
   // cursor so Enter/Arrows keep working against the fresh nodes.
   document.addEventListener('htmx:after:swap', (event) => {
-    const list = event.target?.closest?.('[data-combobox-list]') || event.target?.querySelector?.('[data-combobox-list]');
+    const target = document.getElementById(event.detail.ctx.target?.id) || event.detail.ctx.target;
+    const list = target?.closest?.('[data-combobox-list]') || target?.querySelector?.('[data-combobox-list]');
     const combobox = list ? comboboxFor(list) : null;
     if (!combobox || !combobox.classList.contains('is-open')) return;
     resetActiveOption(combobox);

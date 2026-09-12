@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from typing import Annotated
+from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Form, Query, Request
@@ -31,7 +32,7 @@ from core.application.errors import ApplicationValidationError, FieldError, Reso
 from core.application.job_operations import JobIdempotencyConflictError
 from core.gmail_credentials import GmailAuthorizationRequired, GmailCredentialError
 from web.pdfjs import pdfjs_available
-from web.htmx import HTMX_VARY_HEADERS, wants_fragment_response
+from web.htmx import HTMX_VARY_HEADERS, hx_target_id, wants_fragment_response
 from web.presenters.coi import (
     DEFAULT_WEB_COI_TYPE,
     create_coi_redirect_url,
@@ -114,6 +115,25 @@ def _holders_from_query(raw: list[str] | None) -> tuple[str, ...]:
 
 def _is_htmx(request: Request) -> bool:
     return wants_fragment_response(request)
+
+
+def _selection_from_current_url(request: Request) -> tuple[int | None, tuple[str, ...], str]:
+    """Read policy/holder/mode from HTMX's current page URL when a form omits them."""
+    raw = (request.headers.get("HX-Current-URL") or "").strip()
+    if not raw:
+        return None, (), "single"
+    parsed = urlparse(raw)
+    if parsed.path.rstrip("/") != "/coi/create":
+        return None, (), "single"
+    query = parse_qs(parsed.query)
+    policy_raw = (query.get("policy_id") or [""])[0]
+    try:
+        policy_id = _parse_policy_id(policy_raw) if policy_raw not in (None, "") else None
+    except ApplicationValidationError:
+        policy_id = None
+    holders = _holders_from_query(query.get("holder"))
+    mode = _normalize_mode((query.get("mode") or ["single"])[0])
+    return policy_id, holders, mode
 
 
 def _hx_workspace_response(response, *, push_url: str):
@@ -508,6 +528,13 @@ def create_coi_holder_search(
     parsed_id = _parse_policy_id(policy_id) if policy_id not in (None, "") else None
     cleaned_mode = _normalize_mode(mode)
     selected = _holders_from_query(selected_holder)
+    url_policy_id, url_holders, url_mode = _selection_from_current_url(request)
+    if parsed_id is None:
+        parsed_id = url_policy_id
+    if not selected:
+        selected = url_holders
+    if "mode" not in request.query_params:
+        cleaned_mode = url_mode
     with request.app.state.runtime.unit_of_work() as uow:
         search = request.app.state.runtime.coi_query(
             uow.session,
@@ -545,6 +572,9 @@ def create_coi_select_policy(
     parsed_id = _parse_policy_id(policy_id)
     cleaned_mode = _normalize_mode(mode)
     holders = _holders_from_query(holder)
+    _url_policy_id, url_holders, _url_mode = _selection_from_current_url(request)
+    if not holders:
+        holders = url_holders
     with request.app.state.runtime.unit_of_work() as uow:
         page = request.app.state.runtime.coi_query(
             uow.session,
@@ -553,6 +583,7 @@ def create_coi_select_policy(
             policy_id=parsed_id,
             holder_names=holders,
             mode=cleaned_mode,
+            auto_select_recent=False,
         )
     if page.missing_policy or page.policy is None:
         raise ApplicationValidationError(
@@ -590,6 +621,11 @@ def create_coi_select_holder(
     parsed_id = _parse_policy_id(policy_id) if policy_id not in (None, "") else None
     cleaned_mode = _normalize_mode(mode)
     current = list(_holders_from_query(selected_holder))
+    url_policy_id, url_holders, _url_mode = _selection_from_current_url(request)
+    if parsed_id is None:
+        parsed_id = url_policy_id
+    if not current:
+        current = list(url_holders)
 
     if cleaned_mode == "bulk":
         needle = holder_name.casefold()
@@ -618,6 +654,7 @@ def create_coi_select_holder(
             policy_id=parsed_id,
             holder_names=next_holders,
             mode=cleaned_mode,
+            auto_select_recent=False,
         )
     if cleaned_mode == "single" and not page.selected_holder_name:
         raise ApplicationValidationError(
@@ -790,17 +827,22 @@ def create_coi_compose_defaults(
         ),
         coi_type=coi_type,
     )
-    fragment = (
-        "fragments/create_coi_operations.html"
-        if parse_bool_form(reset_description)
-        else "fragments/create_coi_coverage.html"
-    )
+    hx_target = hx_target_id(request)
+    if not hx_target:
+        hx_target = (
+            "create-coi-operations-section"
+            if parse_bool_form(reset_description)
+            else "create-coi-coverage-section"
+        )
     return templates.TemplateResponse(
         request=request,
-        name=fragment,
+        name="fragments/create_coi_compose_reactive.html",
         context={
             "coi": view,
             "csrf_token": request.state.web_session.csrf_token,
+            "coverage_oob": hx_target != "create-coi-coverage-section",
+            "operations_oob": hx_target != "create-coi-operations-section",
+            "vehicles_oob": hx_target != "create-coi-lienholder-vehicles",
         },
     )
 
@@ -900,6 +942,12 @@ def create_coi_preview(
     try:
         parsed_id = _parse_policy_id(policy_id) if policy_id not in (None, "") else None
         vehicle_ids = _parse_vehicle_ids(vehicle_id)
+        form_missing_policy = parsed_id is None
+        if form_missing_policy:
+            url_policy_id, url_holders, _url_mode = _selection_from_current_url(request)
+            parsed_id = url_policy_id
+            if not preview_holder:
+                preview_holder = url_holders[0] if url_holders else ""
         if parsed_id is None:
             missing_selection = True
             raise ApplicationValidationError(

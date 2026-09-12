@@ -199,6 +199,7 @@
     const discard = event.target.closest('[data-review-draft-discard]');
     if (!discard) return;
     event.preventDefault();
+    if (reviewSaveInProgress) return;
     const form = discard.closest('form');
     reviewSaveInProgress = true;
     cancelPendingReviewDraftAutosave();
@@ -216,12 +217,16 @@
     if (!reviewDraftForm(form) && form.id !== 'process-policies-skip-form') return;
     if (event.defaultPrevented) return;
     cancelPendingReviewDraftAutosave();
-    if (reviewSaveInProgress) return;
+    if (reviewSaveInProgress) {
+      event.preventDefault();
+      return;
+    }
     reviewSaveInProgress = true;
     if (inFlight) {
       event.preventDefault();
       const submitter = event.submitter;
       await inFlight;
+      reviewSaveInProgress = false;
       if (form.isConnected) form.requestSubmit(submitter?.isConnected ? submitter : undefined);
     }
     // If native validation or another listener prevents submission, allow edits.

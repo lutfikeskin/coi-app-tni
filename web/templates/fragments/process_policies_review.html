@@ -10,7 +10,7 @@
   {% if review.notice %}<p class="form-notice notice-success" role="status">{{ review.notice }}</p>{% endif %}
   {# Always rendered (hidden when empty) so draft autosave can sync it without
      swapping the whole section. Never remove this id. #}
-  {% if request.url.path.endswith('/review/draft') and request.headers.get('HX-Request') == 'true' %}
+  {% if request is defined and request.url.path.endswith('/review/draft') and request.headers.get('HX-Request') == 'true' %}
   <hx-partial hx-target="#process-policies-draft-notice" hx-swap="outerHTML">
   <p id="process-policies-draft-notice" class="form-notice {% if review.draft_notice_tone == 'error' %}notice-warning{% elif review.draft_notice_tone == 'success' %}notice-success{% endif %}" role="status"{% if not review.draft_notice %} hidden{% endif %}>{{ review.draft_notice }}</p>
   </hx-partial>
