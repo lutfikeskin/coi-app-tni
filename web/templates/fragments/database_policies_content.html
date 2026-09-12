@@ -1,9 +1,9 @@
 {% if list_notice %}<p class="form-notice notice-success" role="status">{{ list_notice }}</p>{% endif %}
 
-<form class="policy-filters db-toolbar" method="get" action="/database/policies"
+<form hx-boost="false" class="policy-filters db-toolbar" method="get" action="/database/policies"
       hx-get="/database/policies" hx-target="#policy-results" hx-swap="outerHTML" hx-push-url="true"
       hx-trigger="submit, input changed delay:350ms from:#policy-query, change from:select"
-      hx-indicator="#policy-loading" hx-disabled-elt="button[type='submit']">
+      hx-indicator="#policy-loading" hx-disable="button[type='submit']">
   <div class="db-search-field">
     <label class="visually-hidden" for="policy-query">Search policies</label>
     <div class="db-search-input-wrap">

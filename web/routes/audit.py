@@ -13,6 +13,7 @@ from core.application.context import RequestContext
 from core.application.errors import ApplicationValidationError, FieldError
 from web.presenters.audit import AuditFilters, present_audit_results, validate_audit_filters
 from web.routes.shell import build_shell_context
+from web.htmx import HTMX_VARY_HEADERS, wants_partial_page
 from web.security.authorization import require_http_capability
 
 router = APIRouter(tags=["audit-log"])
@@ -105,11 +106,12 @@ def audit_log(
         page=page,
     )
     options, results = _load(request, filters)
-    if request.headers.get("HX-Request", "").lower() == "true":
+    if wants_partial_page(request):
         return templates.TemplateResponse(
             request=request,
             name="fragments/audit_results.html",
             context={"results": results},
+            headers={"Vary": HTMX_VARY_HEADERS},
         )
     shell = build_shell_context(request, context)
     shell.update({"page_title": "Audit Log", "filters": filters, "options": options, "results": results})
@@ -117,6 +119,7 @@ def audit_log(
         request=request,
         name="pages/audit_log.html",
         context=shell,
+        headers={"Vary": HTMX_VARY_HEADERS},
     )
 
 

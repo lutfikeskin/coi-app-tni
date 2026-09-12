@@ -53,8 +53,8 @@
       </div>
     </dl>
 
-    <form class="bx-sync-form" method="post" action="{{ bitrix.sync_action }}" data-allow-error-swap hx-post="{{ bitrix.sync_action }}"
-      hx-target="#bitrix-sync-status" hx-swap="outerHTML" hx-disabled-elt="find button[type='submit']"
+    <form hx-boost="false" class="bx-sync-form" method="post" action="{{ bitrix.sync_action }}" hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ bitrix.sync_action }}"
+      hx-target="#bitrix-sync-status" hx-swap="outerHTML" hx-disable="find button[type='submit']"
       hx-indicator="#bx-sync-indicator">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <button type="submit" class="bx-btn-outline" {% if bitrix.sync_running %}disabled aria-disabled="true" {% endif

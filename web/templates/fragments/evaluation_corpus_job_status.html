@@ -2,7 +2,7 @@
   id="evaluation-corpus-job-status"
   class="record-section process-job-status process-job-status-{{ job.status }}"
   aria-live="polite"
-  {% if job.poll %}hx-get="/admin/evaluation-corpus/jobs/{{ job.job_uuid }}" hx-trigger="load delay:500ms, every 1s" hx-swap="outerHTML" hx-headers='{"HX-Request": "true"}'{% endif %}
+  {% if job.poll %}hx-get="/admin/evaluation-corpus/jobs/{{ job.job_uuid }}" hx-trigger="load delay:500ms, every 1s" hx-swap="outerHTML"{% endif %}
 >
   <div class="section-heading process-job-status-heading">
     <div>

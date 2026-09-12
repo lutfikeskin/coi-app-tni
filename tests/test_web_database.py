@@ -700,8 +700,9 @@ def test_htmx_request_returns_only_matching_results_fragment(monkeypatch, tmp_pa
 
     assert full.status_code == fragment.status_code == 200
     assert '<section id="policy-results"' in fragment.text
-    assert "/static/vendor/htmx/htmx-2.0.9.min.js" in full.text
-    assert 'name="htmx-config" content=\'{"includeIndicatorStyles": false}\'' in full.text
+    assert "/static/vendor/htmx/htmx-4.0.0.min.js" in full.text
+    assert '"includeIndicatorCSS": false' in full.text
+    assert '"noSwap": [204, 304, "4xx", "5xx"]' in full.text
     assert 'rel="icon" href="http://testserver/static/brand/logo.png"' in full.text
     assert "/static/js/app.js" in full.text
     assert full.text.count("/static/js/review-draft-autosave.js") == 1
@@ -1771,14 +1772,14 @@ def test_policy_detail_back_link_returns_to_extraction_review(monkeypatch, tmp_p
 
 def test_pinned_htmx_asset_is_served_locally(monkeypatch, tmp_path):
     monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "web-htmx-asset.db"))
-    asset = Path("web/static/vendor/htmx/htmx-2.0.9.min.js")
+    asset = Path("web/static/vendor/htmx/htmx-4.0.0.min.js")
 
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
-        response = client.get("/static/vendor/htmx/htmx-2.0.9.min.js")
+        response = client.get("/static/vendor/htmx/htmx-4.0.0.min.js")
 
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/javascript")
-    assert hashlib.sha256(asset.read_bytes()).hexdigest() == "57d9191515339922bd1356d7b2d80b1ee3b29f1b3a2c65a078bb8b2e8fd9ae5f"
+    assert hashlib.sha256(asset.read_bytes()).hexdigest() == "e484d9171a9db30a39c8f16e3d709d4137f3211c659f8e6125816635033d593f"
 
 
 def test_policy_edit_fragment_contains_canonical_values_version_and_csrf(monkeypatch, tmp_path):

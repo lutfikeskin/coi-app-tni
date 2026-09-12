@@ -34,6 +34,7 @@ from web.presenters.bitrix import (
     sync_result_notice_tone,
 )
 from web.routes.shell import build_shell_context
+from web.htmx import HTMX_VARY_HEADERS, wants_fragment_response, wants_partial_page
 from web.security.authorization import require_http_capability
 
 router = APIRouter(tags=["bitrix"])
@@ -127,7 +128,7 @@ def _render_page(
     fragment: str | None = None,
 ) -> HTMLResponse:
     csrf_token = request.state.web_session.csrf_token
-    if request.headers.get("HX-Request", "").lower() == "true":
+    if wants_fragment_response(request):
         name = fragment or "fragments/bitrix_preview_workspace.html"
         if fragment == "fragments/bitrix_sync_status.html":
             context_data: dict[str, Any] = {"bitrix": page.sync, "csrf_token": csrf_token}
@@ -138,6 +139,7 @@ def _render_page(
             name=name,
             context=context_data,
             status_code=status_code,
+            headers={"Vary": HTMX_VARY_HEADERS},
         )
     shell = build_shell_context(request, context)
     shell.update(
@@ -153,6 +155,7 @@ def _render_page(
         name="pages/bitrix_premiums.html",
         context=shell,
         status_code=status_code,
+        headers={"Vary": HTMX_VARY_HEADERS},
     )
 
 
@@ -176,7 +179,7 @@ def bitrix_premiums_page(
         ),
     )
     fragment = None
-    if request.headers.get("HX-Request", "").lower() == "true":
+    if wants_partial_page(request):
         fragment = "fragments/bitrix_preview_results.html"
     return _render_page(request, context, page, fragment=fragment)
 

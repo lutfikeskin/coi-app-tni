@@ -11,10 +11,10 @@
     <article class="settings-user-row">
       <div><strong>{{ user.email }}</strong><span>{{ user.name or user.domain or 'No profile name' }}</span></div>
       <div class="settings-row-actions">
-        <form method="post" action="/admin/settings/users/{{ user.id }}/approve" data-allow-error-swap hx-post="/admin/settings/users/{{ user.id }}/approve" hx-target="#users" hx-swap="outerHTML">
+        <form hx-boost="false" method="post" action="/admin/settings/users/{{ user.id }}/approve" hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="/admin/settings/users/{{ user.id }}/approve" hx-target="#users" hx-swap="outerHTML">
           <input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="secondary-button" type="submit">Approve</button>
         </form>
-        <form method="post" action="/admin/settings/users/{{ user.id }}/deny" data-allow-error-swap hx-post="/admin/settings/users/{{ user.id }}/deny" hx-target="#users" hx-swap="outerHTML">
+        <form hx-boost="false" method="post" action="/admin/settings/users/{{ user.id }}/deny" hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="/admin/settings/users/{{ user.id }}/deny" hx-target="#users" hx-swap="outerHTML">
           <input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="danger-button compact" type="submit">Deny</button>
         </form>
       </div>

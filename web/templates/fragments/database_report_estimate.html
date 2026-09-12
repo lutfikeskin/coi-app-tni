@@ -12,12 +12,12 @@
   <p>{{ report.message }}</p>
   {% if report.within_limit %}
   <div class="report-actions">
-    <form method="post" action="{{ report.csv_href }}">
+    <form hx-boost="false" method="post" action="{{ report.csv_href }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <input type="hidden" name="days" value="{{ report.days }}">
       <button class="row-action" type="submit">Download CSV</button>
     </form>
-    <form method="post" action="{{ report.xlsx_href }}">
+    <form hx-boost="false" method="post" action="{{ report.xlsx_href }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <input type="hidden" name="days" value="{{ report.days }}">
       <button class="danger-action report-primary-action" type="submit">Download Excel</button>
@@ -27,13 +27,13 @@
     {% if report_jobs_enabled %}
     <p class="form-notice notice-neutral" role="status">This development environment can execute the persisted report-job contract inline. Artifact bytes remain process-local and nondurable.</p>
     <div class="report-actions">
-      <form method="post" action="/database/reports/expiring-policies/csv/jobs">
+      <form hx-boost="false" method="post" action="/database/reports/expiring-policies/csv/jobs">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <input type="hidden" name="days" value="{{ report.days }}">
         <input type="hidden" name="idempotency_key" value="{{ report_job_idempotency_key }}-csv">
         <button class="row-action" type="submit">Generate CSV in background</button>
       </form>
-      <form method="post" action="/database/reports/expiring-policies/xlsx/jobs">
+      <form hx-boost="false" method="post" action="/database/reports/expiring-policies/xlsx/jobs">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <input type="hidden" name="days" value="{{ report.days }}">
         <input type="hidden" name="idempotency_key" value="{{ report_job_idempotency_key }}-xlsx">

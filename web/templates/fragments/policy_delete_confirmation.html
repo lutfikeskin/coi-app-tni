@@ -14,9 +14,9 @@
   {% if delete_view.blocked %}
   <p class="field-error">Deletion is blocked because another policy identifies this policy as its replacement.</p>
   {% else %}
-  <form method="post"
+  <form hx-boost="false" method="post"
         action="{{ url_for('policy_delete', policy_id=delete_view.policy_id) }}"
-        data-allow-error-swap hx-post="{{ url_for('policy_delete', policy_id=delete_view.policy_id) }}"
+        hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ url_for('policy_delete', policy_id=delete_view.policy_id) }}"
         hx-target="#policy-delete"
         hx-swap="outerHTML">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">

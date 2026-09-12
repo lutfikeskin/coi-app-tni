@@ -1,9 +1,7 @@
-/* Shared form serialization for dirty-tracking (Wave 2).
+/* Shared form serialization for dirty tracking.
    Loaded before app.js and review-draft-autosave.js. Classic script (no
    modules) so CSP `script-src 'self'` and load order are unchanged.
-   Exposes window.TNIFormSerialize = { REVIEW_SAVE_ONLY_FIELDS, serializeForm }.
-   Both consumers fall back to their previous local implementation if this
-   file fails to load, so a missing asset can never break dirty-leave. */
+   Exposes window.TNIFormSerialize = { REVIEW_SAVE_ONLY_FIELDS, serializeForm }. */
 (function () {
   'use strict';
 
@@ -14,6 +12,8 @@
   var SKIPPED_NAMES = {
     _csrf: true,
     idempotency_key: true,
+    expected_draft_version: true,
+    version: true,
   };
 
   function isSaveOnly(name) {

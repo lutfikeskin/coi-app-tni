@@ -8,7 +8,7 @@
   </div>
   {% if not runs.upload.enabled %}<p class="form-notice notice-warning">{{ runs.upload.note }}</p>{% endif %}
   {% if runs.upload.enabled %}
-  <form class="process-upload-form" method="post" action="/policies/process/uploads" enctype="multipart/form-data"
+  <form hx-boost="false" class="process-upload-form" method="post" action="/policies/process/uploads" enctype="multipart/form-data"
     data-csrf-multipart data-upload-form data-upload-max-files="{{ runs.upload.max_files }}"
     data-upload-max-bytes="{{ runs.upload.max_bytes }}" data-extraction-loading>
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">

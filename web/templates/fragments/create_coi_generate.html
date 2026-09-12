@@ -26,7 +26,7 @@
           value="Additional Insured"
           form="create-coi-generate-form"
           {% if coi.coi_type == 'Additional Insured' %}checked{% endif %}
-          data-allow-error-swap hx-post="{{ coi.compose_reactive_action }}"
+          hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ coi.compose_reactive_action }}"
           hx-target="#create-coi-coverage-section"
           hx-swap="outerHTML"
           hx-include="#create-coi-generate-form, #create-coi-type-radios"
@@ -41,7 +41,7 @@
           value="Certificate Holder"
           form="create-coi-generate-form"
           {% if coi.coi_type == 'Certificate Holder' %}checked{% endif %}
-          data-allow-error-swap hx-post="{{ coi.compose_reactive_action }}"
+          hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ coi.compose_reactive_action }}"
           hx-target="#create-coi-coverage-section"
           hx-swap="outerHTML"
           hx-include="#create-coi-generate-form, #create-coi-type-radios"
@@ -56,7 +56,7 @@
           value="Lienholder"
           form="create-coi-generate-form"
           {% if coi.coi_type == 'Lienholder' %}checked{% endif %}
-          data-allow-error-swap hx-post="{{ coi.compose_reactive_action }}"
+          hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ coi.compose_reactive_action }}"
           hx-target="#create-coi-coverage-section"
           hx-swap="outerHTML"
           hx-include="#create-coi-generate-form, #create-coi-type-radios"
@@ -72,9 +72,9 @@
 </section>
 
 {% if coi.compose %}
-<form id="create-coi-generate-form" data-error-message="The certificate preview could not be refreshed. Your selections are unchanged." method="post" action="{{ coi.generate_action }}" class="coi-compose-form"
+<form hx-boost="false" id="create-coi-generate-form" data-error-message="The certificate preview could not be refreshed. Your selections are unchanged." method="post" action="{{ coi.generate_action }}" class="coi-compose-form"
   {% if coi.can_generate %}
-  data-allow-error-swap hx-post="/coi/create/preview"
+  hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="/coi/create/preview"
   hx-trigger="load, change delay:600ms, input delay:600ms"
   hx-target="#create-coi-preview-panel"
   hx-swap="outerHTML"
@@ -178,7 +178,7 @@
     {% elif coi.can_generate %}
     <button type="submit" form="create-coi-generate-form" name="delivery_action" value="draft" class="secondary-button">Draft email</button>
     {% elif coi.can_draft_email %}
-    <form method="post" action="{{ coi.draft_email_action }}" class="coi-draft-email-form">
+    <form hx-boost="false" method="post" action="{{ coi.draft_email_action }}" class="coi-draft-email-form">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <input type="hidden" name="return_to" value="create">
       {% if coi.draft_recipient %}

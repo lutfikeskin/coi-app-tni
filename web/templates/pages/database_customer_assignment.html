@@ -27,7 +27,7 @@
 <p class="form-notice notice-{{ assignment.message_tone }}" role="alert">{{ assignment.message }}</p>
 {% endif %}
 
-<form method="post" action="{{ assignment.form_action }}" class="assignment-form">
+<form hx-boost="false" method="post" action="{{ assignment.form_action }}" class="assignment-form">
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <input type="hidden" name="version" value="{{ assignment.version }}">
   <input type="hidden" name="idempotency_key" value="{{ assignment.idempotency_key }}">
@@ -149,11 +149,11 @@
   </div>
 </form>
 
-<form id="assignment-customer-search" method="get" action="{{ assignment.form_action }}" hidden>
+<form hx-boost="false" id="assignment-customer-search" method="get" action="{{ assignment.form_action }}" hidden>
   <input type="hidden" name="back" value="{{ assignment.back_href }}">
   <input type="hidden" name="account_q" value="{{ assignment.account_query }}">
 </form>
-<form id="assignment-account-search" method="get" action="{{ assignment.form_action }}" hidden>
+<form hx-boost="false" id="assignment-account-search" method="get" action="{{ assignment.form_action }}" hidden>
   <input type="hidden" name="back" value="{{ assignment.back_href }}">
   <input type="hidden" name="customer_q" value="{{ assignment.customer_query }}">
 </form>

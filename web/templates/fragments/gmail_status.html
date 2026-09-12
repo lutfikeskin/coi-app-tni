@@ -1,13 +1,13 @@
 <div class="gmail-status" id="gmail-status" aria-live="polite">
   <p>{{ gmail.label }}</p>
   {% if gmail.connect_allowed and not gmail.disconnect_allowed %}
-  <form method="post" action="/gmail/connect?return_to={{ active_path | default('/dashboard') | urlencode }}">
+  <form hx-boost="false" method="post" action="/gmail/connect?return_to={{ active_path | default('/dashboard') | urlencode }}">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <button type="submit">{% if gmail.state == 'invalid' %}Reconnect Gmail{% else %}Connect Gmail{% endif %}</button>
   </form>
   {% endif %}
   {% if gmail.disconnect_allowed %}
-  <form method="post" action="/gmail/disconnect">
+  <form hx-boost="false" method="post" action="/gmail/disconnect">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="confirm" value="disconnect">
     <input type="hidden" name="return_to" value="{{ active_path | default('/dashboard') }}">

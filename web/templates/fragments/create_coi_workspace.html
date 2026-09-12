@@ -30,7 +30,7 @@
     <p>
       {{ coi.generation_error }}
       {% if coi.download_href %}
-      <a href="{{ coi.download_href }}">{{ coi.download_label or "Download" }}</a>
+      <a hx-boost="false" href="{{ coi.download_href }}">{{ coi.download_label or "Download" }}</a>
       {% endif %}
     </p>
   </div>
@@ -39,7 +39,7 @@
     <p>
       {{ coi.generation_success }}
       {% if coi.download_href %}
-      <a href="{{ coi.download_href }}">{{ coi.download_label or "Download" }}</a>
+      <a hx-boost="false" href="{{ coi.download_href }}">{{ coi.download_label or "Download" }}</a>
       {% endif %}
       {% if coi.draft_provider_url %}
       · <a href="{{ coi.draft_provider_url }}" target="_blank" rel="noopener">Open draft in Gmail</a>
@@ -49,7 +49,7 @@
     </p>
   </div>
   {% if coi.auto_download_href %}
-  <a class="visually-hidden" data-coi-auto-download href="{{ coi.auto_download_href }}" download>Download generated certificate</a>
+  <a hx-boost="false" class="visually-hidden" data-coi-auto-download href="{{ coi.auto_download_href }}" download>Download generated certificate</a>
   {% endif %}
   {% endif %}
 

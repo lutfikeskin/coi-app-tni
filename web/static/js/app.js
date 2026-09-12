@@ -10,16 +10,22 @@
     clearCoiPreview();
   });
 
-  document.body.addEventListener('htmx:configRequest', (event) => {
-    if (csrfToken) event.detail.headers['X-CSRF-Token'] = csrfToken;
+  document.addEventListener('htmx:config:request', (event) => {
+    const headers = event.detail.ctx.request.headers;
+    // HTMX 4.0.0 history requests supply a replacement headers object.
+    // Keep browser/session negotiation and CSRF consistent on that path.
+    headers['HX-Request'] = 'true';
+    headers['HX-Current-URL'] = location.href;
+    headers.Accept = 'text/html';
+    if (csrfToken) headers['X-CSRF-Token'] = csrfToken;
   });
 
-  document.body.addEventListener('htmx:beforeRequest', (event) => {
-    const target = event.detail.target;
+  document.addEventListener('htmx:before:request', (event) => {
+    const target = event.detail.ctx.target;
     if (target) target.setAttribute('aria-busy', 'true');
-    const form = event.detail.elt;
+    const form = event.detail.ctx.sourceElement;
     if (form?.id === 'create-coi-generate-form') {
-      event.detail.xhr.coiFormState = coiFormState(form);
+      event.detail.ctx.coiFormState = coiFormState(form);
     } else if (target?.id === 'create-coi-workspace') {
       target.inert = true;
       const previewForm = document.getElementById('create-coi-generate-form');
@@ -28,51 +34,56 @@
     }
   });
 
-  document.body.addEventListener('htmx:afterRequest', (event) => {
-    const target = event.detail.target;
+  document.addEventListener('htmx:finally:request', (event) => {
+    const target = event.detail.ctx.target;
     if (target) target.setAttribute('aria-busy', 'false');
     if (target?.id === 'create-coi-workspace') target.inert = false;
   });
 
-  // Validation/conflict HTML fragments (409/422) swap inline only for triggers
-  // that opt in via data-allow-error-swap (see templates; every hx-post carries
-  // it). Anything else falls through to htmx:responseError below, so real
-  // failures are never silently rendered as content.
-  document.body.addEventListener('htmx:beforeSwap', (event) => {
-    const form = event.detail.requestConfig?.elt;
-    if (form?.id === 'create-coi-generate-form'
-        && (!form.isConnected || event.detail.xhr.coiFormState !== coiFormState(form))) {
+  // Reject non-HTML bodies before status handling can opt a validation response in.
+  document.addEventListener('htmx:after:request', (event) => {
+    const ctx = event.detail.ctx;
+    const status = ctx.response?.status;
+    if (ctx.text && !ctx.response.headers.get('content-type')?.includes('text/html')) {
+      ctx.responseRejected = true;
       event.preventDefault();
-      return;
-    }
-    const status = event.detail.xhr?.status;
-    const contentType = event.detail.xhr?.getResponseHeader('content-type') || '';
-    if (![409, 422].includes(status) || !contentType.includes('text/html')) return;
-    const elt = event.detail.requestConfig?.elt;
-    if (elt instanceof Element && elt.closest('[data-allow-error-swap]')) {
-      event.detail.shouldSwap = true;
-      event.detail.isError = false;
+      window.TNIAnnounce?.error('The request could not be completed. Your edits remain on this page.');
+    } else if (status >= 400 && !(ctx.sourceElement?.hasAttribute(`hx-status:${status}`)
+        && [409, 422].includes(status))) {
+      // Suppress every swap, including out-of-band content and URL changes.
+      // Authentication redirects are handled by HTMX's HX-Redirect header.
+      if (status !== 401) event.preventDefault();
+      if (status !== 401) announceRequestError(event);
     }
   });
 
-  document.body.addEventListener('htmx:afterSwap', (event) => {
+  document.addEventListener('htmx:before:swap', (event) => {
+    const ctx = event.detail.ctx;
+    const form = ctx.sourceElement;
+    if (form?.id === 'create-coi-generate-form'
+        && (!form.isConnected || ctx.coiFormState !== coiFormState(form))) {
+      event.preventDefault();
+    }
+  });
+
+  document.addEventListener('htmx:after:swap', (event) => {
     // Advance sibling forms only from the version this successful save used.
-    const section = document.getElementById(event.detail.target?.id);
+    const section = document.getElementById(event.detail.ctx.target?.id);
     if (['create-coi-coverage-section', 'create-coi-operations-section'].includes(section?.id)) {
       clearCoiPreview();
       const form = document.getElementById('create-coi-generate-form');
       form.elements.idempotency_key.value = crypto.randomUUID();
       htmx.trigger(form, 'change');
     }
-    const previousVersion = event.detail.requestConfig?.parameters?.version;
+    const previousVersion = event.detail.ctx.request?.body?.get('version');
     const nextVersion = section?.querySelector('input[name="version"]')?.value;
-    if (section?.closest('.policy-grid') && event.detail.xhr?.status === 200
-        && event.detail.requestConfig?.verb === 'post' && previousVersion && nextVersion) {
+    if (section?.closest('.policy-grid') && event.detail.ctx.response?.status === 200
+        && event.detail.ctx.request?.method === 'POST' && previousVersion && nextVersion) {
       section.closest('.policy-grid').querySelectorAll('form input[name="version"]').forEach((input) => {
         if (input.value === String(previousVersion)) input.value = nextVersion;
       });
     }
-    if (event.detail.target?.id !== 'policy-results') return;
+    if (event.detail.ctx.target?.id !== 'policy-results') return;
     // Result counts already live in #policy-results (aria-live). Clear any
     // prior search-error announcement so it does not linger as a duplicate line.
     const announcement = document.querySelector('.global-status');
@@ -213,13 +224,14 @@
 
   const announceGlobalError = (message) => window.TNIAnnounce.error(message);
 
-  document.body.addEventListener('htmx:afterRequest', (event) => {
-    const xhr = event.detail?.xhr;
-    if (!xhr || xhr.status < 200 || xhr.status >= 300) return;
-    const path = event.detail?.pathInfo?.requestPath || xhr.responseURL || '';
+  document.addEventListener('htmx:finally:request', (event) => {
+    const response = event.detail?.ctx?.response;
+    if (event.detail?.ctx?.responseRejected) return;
+    if (!response || response.status < 200 || response.status >= 300) return;
+    const path = event.detail?.ctx?.request.action || '';
     if (String(path).includes('/review/draft')) return;
-    const elt = event.detail?.elt;
-    const target = event.detail?.target;
+    const elt = event.detail?.ctx?.sourceElement;
+    const target = event.detail?.ctx?.target;
     if (elt instanceof Element && elt.closest('form[data-review-draft-autosave]')) {
       return;
     }
@@ -232,24 +244,21 @@
     window.TNIAnnounce.clearError();
   });
 
-  document.body.addEventListener('htmx:responseError', (event) => {
-    const xhr = event.detail?.xhr;
-    if (xhr?.status === 401) {
-      const redirect = xhr.getResponseHeader('HX-Redirect');
-      const next = encodeURIComponent(`${window.location.pathname}${window.location.search}`);
-      window.location.assign(redirect || `/?error=session_expired&next=${next}`);
-      return;
-    }
-    const elt = event.detail?.elt;
-    if (elt instanceof Element && elt.closest('form[data-review-draft-autosave]')) {
-      return;
-    }
+  const announceRequestError = (event) => {
+    const ctx = event.detail?.ctx;
+    const status = ctx?.response?.status;
+    // HTMX follows the server's session-expiry redirect itself.
+    if (status === 401 || ctx?.request.signal?.aborted) return;
+    const elt = ctx?.sourceElement;
+    if (elt instanceof Element && elt.closest('form[data-review-draft-autosave]')) return;
+    if ([409, 422].includes(status) && elt?.hasAttribute(`hx-status:${status}`)
+        && ctx.response.headers.get('content-type')?.includes('text/html')) return;
     const scoped = elt instanceof Element && elt.closest('[data-error-message]');
-    announceGlobalError(
-      (scoped && scoped.getAttribute('data-error-message')) ||
-      'The page could not be refreshed. Your search options are unchanged.'
-    );
-  });
+    announceGlobalError(scoped?.getAttribute('data-error-message') ||
+      'The request could not be completed. Your edits and selections remain on this page.');
+  };
+  document.addEventListener('htmx:response:error', announceRequestError);
+  document.addEventListener('htmx:error', announceRequestError);
 
   document.body.addEventListener('input', (event) => {
     if (!event.target?.hasAttribute?.('data-coi-description-input')) return;
@@ -259,20 +268,24 @@
   });
 
   // Create COI: after generate, trigger the authorized artifact download once.
-  const autoDownload = document.querySelector('[data-coi-auto-download]');
-  if (autoDownload instanceof HTMLAnchorElement) {
-    autoDownload.click();
-    autoDownload.remove();
-    try {
-      const url = new URL(window.location.href);
-      if (url.searchParams.has('download')) {
-        url.searchParams.delete('download');
-        window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+  const downloadGeneratedArtifact = () => {
+    const autoDownload = document.querySelector('[data-coi-auto-download]');
+    if (autoDownload instanceof HTMLAnchorElement) {
+      autoDownload.click();
+      autoDownload.remove();
+      try {
+        const url = new URL(window.location.href);
+        if (url.searchParams.has('download')) {
+          url.searchParams.delete('download');
+          window.history.replaceState(history.state, '', url.pathname + url.search + url.hash);
+        }
+      } catch (_err) {
+        /* ignore malformed location */
       }
-    } catch (_err) {
-      /* ignore malformed location */
     }
-  }
+  };
+  downloadGeneratedArtifact();
+  document.addEventListener('htmx:after:swap', downloadGeneratedArtifact);
 
   // Create COI section reset: restore fields under the nearest reset root.
   document.body.addEventListener('click', (event) => {
@@ -299,13 +312,7 @@
     const form = event.target;
     if (!(form instanceof HTMLFormElement)) return;
     const guards = window.TNIDirtyLeave || {};
-    const sharedSerialize =
-      (window.TNIFormSerialize && window.TNIFormSerialize.serializeForm) || null;
-    if (form.hasAttribute('data-dirty-leave')) {
-      form.dataset.dirty = '0';
-      if (sharedSerialize) form.dataset.dirtyBaseline = sharedSerialize(form);
-      return;
-    }
+    if (form.hasAttribute('data-dirty-leave')) return;
     if (!form.hasAttribute('data-dirty-leave-guard')) return;
     const anyDirtyLeave = guards.anyDirtyLeave || (() => false);
     const dirtyLeaveMessage =
@@ -316,9 +323,6 @@
       event.preventDefault();
       return;
     }
-    (guards.dirtyLeaveForms || (() => []))().forEach((dirtyForm) => {
-      dirtyForm.dataset.dirty = '0';
-    });
   });
 
   // Column chooser (<details class="policy-columns">): native toggle plus

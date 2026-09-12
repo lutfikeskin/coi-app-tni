@@ -41,7 +41,7 @@
   </div>
 </details>
 
-<form method="post" action="/database/needs-customer-assignment/group/{{ group.group_key }}" class="assignment-form">
+<form hx-boost="false" method="post" action="/database/needs-customer-assignment/group/{{ group.group_key }}" class="assignment-form">
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <input type="hidden" name="customer_q" value="{{ customer_query }}">
   <input type="hidden" name="account_q" value="{{ account_query }}">
@@ -144,10 +144,10 @@
   </div>
 </form>
 
-<form id="bulk-customer-search" method="get" action="/database/needs-customer-assignment/group/{{ group.group_key }}" hidden>
+<form hx-boost="false" id="bulk-customer-search" method="get" action="/database/needs-customer-assignment/group/{{ group.group_key }}" hidden>
   <input type="hidden" name="account_q" value="{{ account_query }}">
 </form>
-<form id="bulk-account-search" method="get" action="/database/needs-customer-assignment/group/{{ group.group_key }}" hidden>
+<form hx-boost="false" id="bulk-account-search" method="get" action="/database/needs-customer-assignment/group/{{ group.group_key }}" hidden>
   <input type="hidden" name="customer_q" value="{{ customer_query }}">
 </form>
 </div>

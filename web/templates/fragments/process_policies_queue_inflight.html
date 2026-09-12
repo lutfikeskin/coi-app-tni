@@ -36,20 +36,20 @@
       </div>
       <div class="process-queue-row-actions">
         {% if row.can_retry %}
-        <form method="post" action="{{ row.retry_href }}">
+        <form hx-boost="false" method="post" action="{{ row.retry_href }}">
           <input type="hidden" name="_csrf" value="{{ csrf_token }}">
           <input type="hidden" name="idempotency_key" value="{{ row.retry_idempotency_key }}">
           <button type="submit" class="row-action">Retry</button>
         </form>
         {% endif %}
         {% if row.can_cancel %}
-        <form method="post" action="{{ row.cancel_href }}" data-allow-error-swap hx-post="{{ row.cancel_href }}" hx-target="#process-policies-queue" hx-swap="outerHTML">
+        <form hx-boost="false" method="post" action="{{ row.cancel_href }}" hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ row.cancel_href }}" hx-target="#process-policies-queue" hx-swap="outerHTML">
           <input type="hidden" name="_csrf" value="{{ csrf_token }}">
           <button type="submit" class="row-action">Cancel</button>
         </form>
         {% endif %}
         {% if row.can_discard %}
-        <form method="post" action="{{ row.discard_href }}" data-allow-error-swap hx-post="{{ row.discard_href }}" hx-target="#process-policies-queue" hx-swap="outerHTML">
+        <form hx-boost="false" method="post" action="{{ row.discard_href }}" hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ row.discard_href }}" hx-target="#process-policies-queue" hx-swap="outerHTML">
           <input type="hidden" name="_csrf" value="{{ csrf_token }}">
           <button type="submit" class="row-action">Discard</button>
         </form>

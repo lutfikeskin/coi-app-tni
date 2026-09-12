@@ -9,7 +9,7 @@
     {% if results.table_controls_enabled %}
     <details class="policy-columns db-columns">
       <summary><span aria-hidden="true">⚙</span> Columns</summary>
-      <form class="policy-columns-form" method="get" action="/database/policies"
+      <form hx-boost="false" class="policy-columns-form" method="get" action="/database/policies"
             hx-get="/database/policies" hx-target="#policy-results" hx-swap="outerHTML" hx-push-url="true">
         {% if results.query %}<input type="hidden" name="query" value="{{ results.query }}">{% endif %}
         {% if results.status %}<input type="hidden" name="status" value="{{ results.status }}">{% endif %}

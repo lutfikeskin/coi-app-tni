@@ -65,15 +65,13 @@ def test_hx_oob_targets_resolve():
 
 
 def test_hx_post_triggers_opt_into_error_swap():
-    """Every hx-post trigger must carry data-allow-error-swap so the
-    scoped htmx:beforeSwap handler keeps rendering validation fragments.
-    New hx-post without it falls through to htmx:responseError."""
+    """Mutation forms explicitly allow inline HTML validation/conflicts."""
     offenders: list[str] = []
     for path in _iter_templates():
         for tag in re.findall(r"<[^>]*hx-post=\"[^\"]+\"[^>]*>", path.read_text(encoding="utf-8")):
-            if "data-allow-error-swap" not in tag:
+            if 'hx-status:409=' not in tag or 'hx-status:422=' not in tag:
                 offenders.append(f"{path.relative_to(REPO)}: {tag[:120]}")
-    assert not offenders, "hx-post without data-allow-error-swap:\n" + "\n".join(offenders[:30])
+    assert not offenders, "hx-post without explicit validation status swaps:\n" + "\n".join(offenders[:30])
 
 
 def test_no_inline_handlers_or_styles():

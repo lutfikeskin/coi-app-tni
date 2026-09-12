@@ -24,6 +24,7 @@ from core.telemetry import new_correlation_id
 from modules.no_loss import NoLossGenerator
 from modules.no_loss.generator import safe_no_loss_pdf_filename
 from web.pdfjs import pdfjs_available
+from web.htmx import HTMX_VARY_HEADERS, wants_fragment_response
 from web.presenters.no_loss import (
     NoLossPage,
     NoLossPreviewPanel,
@@ -68,15 +69,12 @@ def _parse_cancellation_date(raw: str | None) -> date | None:
 
 
 def _is_htmx(request: Request) -> bool:
-    # History restores swap into <body>; a workspace fragment would drop the shell.
-    if request.headers.get("HX-History-Restore-Request", "").lower() == "true":
-        return False
-    return request.headers.get("HX-Request", "").lower() == "true"
+    return wants_fragment_response(request)
 
 
 def _hx_workspace_response(response, *, push_url: str):
     response.headers["HX-Push-Url"] = push_url
-    response.headers["Vary"] = "HX-Request"
+    response.headers["Vary"] = HTMX_VARY_HEADERS
     return response
 
 
@@ -172,7 +170,7 @@ def _render_no_loss(
                 "preview": preview,
                 "csrf_token": request.state.web_session.csrf_token,
             },
-            headers={"Vary": "HX-Request, HX-History-Restore-Request"},
+            headers={"Vary": HTMX_VARY_HEADERS},
         )
     shell = build_shell_context(request, context)
     shell.update({
@@ -184,6 +182,7 @@ def _render_no_loss(
         request=request,
         name="pages/create_no_loss_statement.html",
         context=shell,
+        headers={"Vary": HTMX_VARY_HEADERS},
     )
 
 

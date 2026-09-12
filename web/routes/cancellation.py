@@ -28,6 +28,7 @@ from modules.cancellation.generator import (
     safe_cancellation_pdf_filename,
 )
 from web.pdfjs import pdfjs_available
+from web.htmx import HTMX_VARY_HEADERS, wants_fragment_response
 from web.presenters.cancellation import (
     CancellationPage,
     CancellationPreviewPanel,
@@ -72,15 +73,12 @@ def _parse_cancellation_date(raw: str | None) -> date:
 
 
 def _is_htmx(request: Request) -> bool:
-    # History restores swap into <body>; a workspace fragment would drop the shell.
-    if request.headers.get("HX-History-Restore-Request", "").lower() == "true":
-        return False
-    return request.headers.get("HX-Request", "").lower() == "true"
+    return wants_fragment_response(request)
 
 
 def _hx_workspace_response(response, *, push_url: str):
     response.headers["HX-Push-Url"] = push_url
-    response.headers["Vary"] = "HX-Request"
+    response.headers["Vary"] = HTMX_VARY_HEADERS
     return response
 
 
@@ -208,7 +206,7 @@ def _render_cancellation(
                 "preview": preview,
                 "csrf_token": request.state.web_session.csrf_token,
             },
-            headers={"Vary": "HX-Request, HX-History-Restore-Request"},
+            headers={"Vary": HTMX_VARY_HEADERS},
         )
     shell = build_shell_context(request, context)
     shell.update({
@@ -220,6 +218,7 @@ def _render_cancellation(
         request=request,
         name="pages/create_cancellation.html",
         context=shell,
+        headers={"Vary": HTMX_VARY_HEADERS},
     )
 
 

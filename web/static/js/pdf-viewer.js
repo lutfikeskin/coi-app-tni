@@ -19,5 +19,5 @@
   };
 
   wirePdfPageJumpButtons();
-  document.body.addEventListener('htmx:afterSwap', wirePdfPageJumpButtons);
+  document.addEventListener('htmx:after:swap', wirePdfPageJumpButtons);
 })();

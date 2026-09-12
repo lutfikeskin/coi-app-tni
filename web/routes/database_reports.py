@@ -31,6 +31,7 @@ from web.presenters.database import (
     present_search_results_report_estimate,
 )
 from web.routes.shell import build_shell_context
+from web.htmx import HTMX_VARY_HEADERS, hx_target_id, wants_partial_page
 from web.security.authorization import require_http_capability
 
 router = APIRouter(tags=["policy-database"])
@@ -100,9 +101,9 @@ def database_reports(
     additional_interest_view = present_additional_interests_report_estimate(
         additional_interest_estimate,
     )
-    response_headers = {"Vary": "HX-Request"}
-    if request.headers.get("HX-Request", "").lower() == "true":
-        target = (request.headers.get("HX-Target") or "").lower()
+    response_headers = {"Vary": HTMX_VARY_HEADERS}
+    if wants_partial_page(request):
+        target = hx_target_id(request)
         if target == "database-page-content":
             return templates.TemplateResponse(
                 request=request,

@@ -5,7 +5,7 @@
   <p class="retention-note">Events follow the configured audit retention policy.</p>
 {% endcall %}
 
-<form class="audit-filters" method="get" action="/admin/audit-log" hx-get="/admin/audit-log" hx-target="#audit-results" hx-swap="outerHTML" hx-push-url="true" hx-trigger="submit, change delay:150ms">
+<form hx-boost="false" class="audit-filters" method="get" action="/admin/audit-log" hx-get="/admin/audit-log" hx-target="#audit-results" hx-swap="outerHTML" hx-push-url="true" hx-trigger="submit, change delay:150ms">
   <label>From<input type="date" name="start_date" value="{{ filters.start_date.isoformat() if filters.start_date else '' }}"></label>
   <label>To<input type="date" name="end_date" value="{{ filters.end_date.isoformat() if filters.end_date else '' }}"></label>
   <label>User<select name="actor_email"><option value="">All users</option>{% for value in options.users %}<option value="{{ value }}" {% if filters.actor_email == value %}selected{% endif %}>{{ value }}</option>{% endfor %}</select></label>

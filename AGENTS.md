@@ -23,7 +23,8 @@ Reusable subagents should remain role-specific and implementation-agnostic. They
 Use the vendored, pinned HTMX 4 runtime with Jinja and external JavaScript.
 Declare attribute inheritance explicitly. Use HTMX 4 request contexts and
 lifecycle events; receiving a response does not mean its swap has finished.
-Keep full-page/history responses distinct from targeted fragments. Expected
+Keep native forms opted out of navigation boosting. Keep full-page/history
+responses distinct from targeted fragments. Expected
 validation may update forms; unexpected failures must preserve working input.
 Preserve CSP, CSRF, authorization, draft versions, and generation idempotency.
 Verify navigation, editing, previews, and failed requests in the existing browser

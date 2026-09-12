@@ -7,7 +7,7 @@
     {% endfor %}
   </div>
 
-  <form id="coi-holder-selection-form" method="post" action="{{ coi.select_holder_action }}" data-allow-error-swap hx-post="{{ coi.select_holder_action }}" hx-target="#create-coi-workspace" hx-swap="outerHTML" hx-push-url="true">
+  <form hx-boost="false" id="coi-holder-selection-form" method="post" action="{{ coi.select_holder_action }}" hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ coi.select_holder_action }}" hx-target="#create-coi-workspace" hx-swap="outerHTML" hx-push-url="true">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     {% if coi.selected_policy_id %}<input type="hidden" name="policy_id" value="{{ coi.selected_policy_id }}">{% endif %}
     <input type="hidden" name="mode" value="{{ coi.mode }}">
@@ -100,7 +100,7 @@
     </div>
     <button type="button" class="coi-popover-close" popovertarget="add-holder-popover" popovertargetaction="hide" aria-label="Close add holder dialog">×</button>
   </div>
-  <form method="post" action="{{ coi.add_holder_action }}" class="coi-add-holder-form">
+  <form hx-boost="false" method="post" action="{{ coi.add_holder_action }}" class="coi-add-holder-form">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     {% if coi.selected_policy_id %}
     <input type="hidden" name="policy_id" value="{{ coi.selected_policy_id }}">

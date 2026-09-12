@@ -2,7 +2,7 @@
 <ul class="coi-combobox-options" role="listbox" aria-label="Matching policies">
   {% for policy in no_loss.search_results %}
   <li role="presentation">
-    <form method="post" action="{{ policy.select_action }}" data-allow-error-swap hx-post="{{ policy.select_action }}" hx-target="#create-no-loss-workspace" hx-swap="outerHTML" hx-push-url="true">
+    <form hx-boost="false" method="post" action="{{ policy.select_action }}" hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ policy.select_action }}" hx-target="#create-no-loss-workspace" hx-swap="outerHTML" hx-push-url="true">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <input type="hidden" name="policy_id" value="{{ policy.policy_id }}">
       <input type="hidden" name="query" value="{{ no_loss.search_query }}">

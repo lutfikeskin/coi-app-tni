@@ -14,9 +14,9 @@ services. Do not merge, deploy, or call live external providers.
 - [x] (2026-09-12) Inspected main c3ff565 and official HTMX 4.0.0 release/docs.
 - [x] (2026-09-12) Baseline: nine static HTMX tests and three browser tests passed.
 - [x] (2026-09-12) Created codex/htmx-4-migration; first edit updated AGENTS.md.
-- [ ] Vendor runtime and migrate attributes, events, and response contracts.
-- [ ] Implement scoped navigation, safe errors, and dirty-state guards.
-- [ ] Simplify autosave and retain COI correctness protections.
+- [x] Vendor runtime and migrate attributes, events, and response contracts.
+- [x] Implement scoped navigation, safe errors, and dirty-state guards.
+- [x] Simplify autosave and retain COI correctness protections.
 - [ ] Run focused browser tests, upgrade checker, and project closure suite.
 - [ ] Review final changes and record evidence/limitations.
 
@@ -27,6 +27,20 @@ routes often inspect HX-Request alone. Its after:request event occurs before the
 swap, unlike assumptions in existing autosave completion code. Unexpected error
 responses swap by default, requiring explicit suppression. Upload.js uses its
 own XHR for progress/cancellation; that transport is independent of HTMX.
+
+Browser testing exposed lifecycle details that matter here: HTMX dispatches
+completion events on document when the source was detached, and updates history
+before before:swap. Global listeners therefore bind to document and reject
+unexpected responses in after:request, before swapping or changing the URL.
+Install those guards before the runtime starts load-triggered COI requests.
+Morphing preserves the caret but can overwrite newer unfocused values; restore
+queued live values and advance the baseline only for acknowledged values.
+Form validation occurs before config:request: hx-validate=false on the review
+form allows draft saves while native final submission still validates normally.
+
+During implementation main advanced from c3ff565 to b7784b8 (COI selection and
+preview fixes). Integrate that existing work into this branch, adapting its new
+target parsing and inherited synchronization contracts, before final acceptance.
 
 ## Decision Log
 
@@ -40,6 +54,11 @@ and upload transport replacement: no demonstrated benefit justifies their cost.
 ## Outcomes & Retrospective
 
 Implementation is in progress. Baseline tests establish existing behavior only.
+
+Intermediate acceptance: 16 migration browser tests passed together (including
+both Navigation API and forced popstate cancellation). Earlier migrated COI suite:
+12 passed; process/navigation/COI combined: 32 passed. Final closure evidence is
+recorded below after integrating concurrent main changes.
 
 ## Context and Orientation
 

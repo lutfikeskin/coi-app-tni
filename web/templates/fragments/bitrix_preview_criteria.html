@@ -5,9 +5,9 @@
   <p class="form-notice notice-warning" role="alert">Bitrix is not connected. Add BITRIX_WEBHOOK_URL, then fetch.</p>
   {% endif %}
 
-  <form class="bx-criteria-form" method="post" action="{{ page.criteria.preview_action }}"
-    data-allow-error-swap hx-post="{{ page.criteria.preview_action }}" hx-target="#bitrix-preview-workspace" hx-swap="outerHTML"
-    hx-disabled-elt="find button[type='submit']" hx-indicator="#bx-fetch-indicator">
+  <form hx-boost="false" class="bx-criteria-form" method="post" action="{{ page.criteria.preview_action }}"
+    hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ page.criteria.preview_action }}" hx-target="#bitrix-preview-workspace" hx-swap="outerHTML"
+    hx-disable="find button[type='submit']" hx-indicator="#bx-fetch-indicator">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
 
     <div class="bx-criteria-bar">
