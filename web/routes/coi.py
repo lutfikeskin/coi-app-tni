@@ -123,7 +123,7 @@ def _selection_from_current_url(request: Request) -> tuple[int | None, tuple[str
     if not raw:
         return None, (), "single"
     parsed = urlparse(raw)
-    if parsed.path.rstrip("/") not in ("/coi/create", "/coi/create/alt"):
+    if parsed.path.rstrip("/") != "/coi/create":
         return None, (), "single"
     query = parse_qs(parsed.query)
     policy_raw = (query.get("policy_id") or [""])[0]
@@ -212,7 +212,6 @@ def _render_create_coi(
     draft_recipient: str = "",
     draft_status_message: str = "",
     draft_provider_url: str = "",
-    page_template: str = "pages/create_coi.html",
 ):
     view = present_create_coi(
         page,
@@ -257,7 +256,7 @@ def _render_create_coi(
     )
     return templates.TemplateResponse(
         request=request,
-        name=page_template,
+        name="pages/create_coi.html",
         context=shell,
         status_code=status_code,
         headers={"Vary": HTMX_VARY_HEADERS},
@@ -456,7 +455,6 @@ def _create_coi_page_response(
     download: str,
     draft: str,
     draft_error: str,
-    page_template: str = "pages/create_coi.html",
 ):
     parsed_id = _parse_policy_id(policy_id) if policy_id not in (None, "") else None
     cleaned_mode = _normalize_mode(mode)
@@ -485,7 +483,6 @@ def _create_coi_page_response(
         context,
         page,
         notice=notice,
-        page_template=page_template,
         **generation,
     )
 
@@ -514,34 +511,6 @@ def create_coi_page(
         download=download,
         draft=draft,
         draft_error=draft_error,
-    )
-
-
-@router.get("/coi/create/alt", response_class=HTMLResponse)
-def create_coi_alt_page(
-    request: Request,
-    policy_id: str | None = None,
-    holder: Annotated[list[str] | None, Query()] = None,
-    mode: str = "single",
-    query: str = "",
-    job: str = "",
-    download: str = "",
-    draft: str = "",
-    draft_error: str = "",
-    context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
-):
-    return _create_coi_page_response(
-        request,
-        context,
-        policy_id=policy_id,
-        holder=holder,
-        mode=mode,
-        query=query,
-        job=job,
-        download=download,
-        draft=draft,
-        draft_error=draft_error,
-        page_template="pages/create_coi_alt.html",
     )
 
 

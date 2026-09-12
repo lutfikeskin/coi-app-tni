@@ -1,6 +1,7 @@
-/* Compact Create COI variant, served only on /coi/create/alt.
+/* Compact document-creation layout, served on the Create COI,
+   Create No Loss, and Create Cancellation pages.
    Everything is scoped under .coi-alt, which wraps the workspace in
-   pages/create_coi_alt.html. The wrapper sits outside
+   the create_* page templates. The wrapper sits outside
    #create-coi-workspace, so outerHTML fragment swaps keep this styling.
    Same tokens, same markup, same features — only the presentation moves. */
 
@@ -11,17 +12,6 @@
 .coi-alt .coi-page-heading > div > p:last-child {
   margin-top: 4px;
   font-size: 12.5px;
-}
-
-.coi-alt-note {
-  margin: 0 0 12px;
-  color: var(--ink-muted);
-  font-size: .78rem;
-}
-.coi-alt-note a {
-  color: var(--brand);
-  font-weight: 600;
-  text-underline-offset: 2px;
 }
 
 .coi-alt .coi-gmail-banner {
