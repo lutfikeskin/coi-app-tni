@@ -1,4 +1,4 @@
-<div id="create-coi-lienholder-vehicles" class="coi-lienholder-vehicles"{% if vehicles_oob %} hx-swap-oob="outerHTML"{% endif %}>
+<div id="create-coi-lienholder-vehicles" class="coi-lienholder-vehicles" hx-sync="#create-coi-generate-form:replace"{% if vehicles_oob %} hx-swap-oob="outerHTML"{% endif %}>
   {% if coi.compose and coi.compose.show_vehicles %}
   <fieldset class="vehicle-select">
     <legend>Vehicles covered by Loss Payee clause</legend>

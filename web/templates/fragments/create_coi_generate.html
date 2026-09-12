@@ -7,7 +7,7 @@
   </div>
 
   {% if coi.compose %}
-  <fieldset id="create-coi-type-radios" class="coi-type-radios">
+  <fieldset id="create-coi-type-radios" class="coi-type-radios" hx-sync="#create-coi-generate-form:replace">
     <legend class="visually-hidden">COI Type</legend>
     <div class="coi-type-legend-row">
       <span class="coi-type-label">COI Type</span>
