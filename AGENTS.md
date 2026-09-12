@@ -18,6 +18,17 @@ feat/htmx-jinja-migration
 
 Reusable subagents should remain role-specific and implementation-agnostic. They are expected to read this file, the active ExecPlan, the current task, and the repository before acting.
 
+### Frontend
+
+Use the vendored, pinned HTMX 4 runtime with Jinja and external JavaScript.
+Declare attribute inheritance explicitly. Use HTMX 4 request contexts and
+lifecycle events; receiving a response does not mean its swap has finished.
+Keep full-page/history responses distinct from targeted fragments. Expected
+validation may update forms; unexpected failures must preserve working input.
+Preserve CSP, CSRF, authorization, draft versions, and generation idempotency.
+Verify navigation, editing, previews, and failed requests in the existing browser
+suite. Keep migration details and progress in `docs/execplans`, not this file.
+
 ---
 
 ## Product Goal
