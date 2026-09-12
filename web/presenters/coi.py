@@ -810,7 +810,7 @@ def _present_compose(defaults: CoiComposeDefaults, *, coi_type: str = DEFAULT_WE
         desc_font_size_options=COI_DESC_FONT_SIZES,
         cargo_disabled=defaults.cargo_disabled,
         vehicles=vehicles,
-        show_vehicles=bool(vehicles) and cleaned_type == "Lienholder",
+        show_vehicles=cleaned_type == "Lienholder",
         gl_custom_fields=gl_custom_fields,
         show_editor=True,
         warn_gl=defaults.has_general_liability and not defaults.extracted_has_general_liability,

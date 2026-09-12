@@ -1,5 +1,5 @@
 {% if coi.compose and coi.compose.show_editor %}
-<section id="create-coi-coverage-section" class="coi-card coi-editor-section coi-coverages-section" aria-labelledby="create-coi-coverage-heading">
+<section id="create-coi-coverage-section" class="coi-card coi-editor-section coi-coverages-section" aria-labelledby="create-coi-coverage-heading"{% if coverage_oob %} hx-swap-oob="outerHTML"{% endif %}>
   <div class="coi-card-heading">
     <h3 id="create-coi-coverage-heading">Coverages to Include</h3>
   </div>
@@ -157,19 +157,5 @@
       {% endif %}
     </div>
   </fieldset>
-
-  {% if coi.compose.show_vehicles %}
-  <fieldset class="vehicle-select">
-    <legend>Vehicles</legend>
-    <p class="section-empty">Required when Certificate type is Lienholder.</p>
-    {% for vehicle in coi.compose.vehicles %}
-    <label>
-      <input type="checkbox" name="vehicle_id" value="{{ vehicle.id }}"
-        {% if vehicle.selected %}checked{% endif %}>
-      {{ vehicle.label }}
-    </label>
-    {% endfor %}
-  </fieldset>
-  {% endif %}
 </section>
 {% endif %}
