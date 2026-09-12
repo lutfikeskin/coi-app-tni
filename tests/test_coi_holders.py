@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -167,3 +168,11 @@ def test_database_holder_restore_is_transactional_and_accepts_legacy_json(mock_d
         merge_coi_holders_from_bytes(b'[{"name":"Valid"},{"name":"Invalid","tenant_id":0}]', session=mock_db_session)
     mock_db_session.commit()
     assert mock_db_session.query(CoiHolder).count() == 0
+
+
+def test_seed_library_excludes_empire_national():
+    path = Path(__file__).resolve().parents[1] / "data" / "coi_holders.json"
+    records = json.loads(path.read_text(encoding="utf-8"))
+    names = [str(row.get("name", "")) for row in records if isinstance(row, dict)]
+    assert names
+    assert all("empire national" not in name.casefold() for name in names)

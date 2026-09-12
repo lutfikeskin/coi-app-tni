@@ -5,7 +5,7 @@
     <li role="presentation" data-combobox-option-item>
       <form method="post" action="{{ picker.select_holder_action }}" data-allow-error-swap hx-post="{{ picker.select_holder_action }}" hx-target="#create-coi-workspace" hx-swap="outerHTML" hx-push-url="true">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-        {% if picker.selected_policy_id %}<input type="hidden" name="policy_id" value="{{ picker.selected_policy_id }}">{% endif %}
+        <input type="hidden" name="policy_id" value="{{ picker.selected_policy_id or '' }}">
         <input type="hidden" name="mode" value="{{ picker.mode }}">
         {% for selected in picker.selected_holder_names %}
         <input type="hidden" name="selected_holder" value="{{ selected }}">

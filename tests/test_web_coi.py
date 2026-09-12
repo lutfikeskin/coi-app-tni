@@ -54,7 +54,7 @@ def _session(engine, *, role: str = "user", email: str = "operator@example.com")
         return created
 
 
-def _seed_policy(engine, *, tenant_id: int = 1) -> int:
+def _seed_policy(engine, *, tenant_id: int = 1, with_vehicle: bool = True) -> int:
     with UnitOfWork(engine) as uow:
         today = date.today()
         policy = Policy(
@@ -75,7 +75,8 @@ def _seed_policy(engine, *, tenant_id: int = 1) -> int:
             expiration_date=today + timedelta(days=335),
             updated_at=datetime(2026, 7, 15, 12, 0),
         )
-        policy.vehicles.append(Vehicle(year=2024, make="Volvo", model="VNL", vin="1" * 17))
+        if with_vehicle:
+            policy.vehicles.append(Vehicle(year=2024, make="Volvo", model="VNL", vin="1" * 17))
         uow.session.add(policy)
         uow.session.flush()
         seed_policy_master_term_and_baseline(uow.session, policy, tenant_id=tenant_id)
@@ -247,7 +248,8 @@ def test_create_coi_shell_replaces_placeholder(monkeypatch, tmp_path):
         assert "Coverages to Include" in single_coverage.text
         assert "General Liability" in single_coverage.text
         # Vehicles picker is Lienholder-only (matches Streamlit).
-        assert "Required when Certificate type is Lienholder" not in single_coverage.text
+        assert 'id="create-coi-lienholder-vehicles"' in single_coverage.text
+        assert "Vehicles covered by Loss Payee clause" not in single_coverage.text
         assert 'name="vehicle_id"' not in single_coverage.text
         assert "Vehicle selection for Lienholder remains in Streamlit" not in single_coverage.text
         assert "Custom" in single_coverage.text
@@ -397,6 +399,114 @@ def test_create_coi_htmx_select_swaps_workspace(monkeypatch, tmp_path):
         assert "mode=bulk" in bulk.headers.get("HX-Push-Url", "")
         assert 'id="coi-selected-holder"' not in bulk.text
         assert "Selected holders" in bulk.text
+
+
+def test_select_holder_keeps_policy_from_htmx_current_url(monkeypatch, tmp_path):
+    db_path = tmp_path / "coi-holder-url.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        hx_headers = {
+            "X-CSRF-Token": session.csrf_token,
+            "HX-Request": "true",
+            "HX-Current-URL": (
+                f"http://testserver/coi/create?policy_id={policy_id}&holder=Beta+Brokers"
+            ),
+        }
+
+        holder = client.post(
+            "/coi/create/select-holder",
+            data={
+                "_csrf": session.csrf_token,
+                "holder": "Acme Logistics",
+                "policy_id": "",
+                "mode": "single",
+            },
+            headers=hx_headers,
+            follow_redirects=False,
+        )
+        assert holder.status_code == 200
+        push_url = holder.headers.get("HX-Push-Url", "")
+        assert f"policy_id={policy_id}" in push_url
+        assert "holder=Acme+Logistics" in push_url or "holder=Acme%20Logistics" in push_url
+        assert 'id="create-coi-workspace"' in holder.text
+        assert "Selected policy:" in holder.text
+        assert "COI-WEB-1" in holder.text
+        assert "Selected holder:" in holder.text
+        assert "Acme Logistics" in holder.text
+
+        search = client.get(
+            "/coi/create/holder-search",
+            params={"query": "Acme", "policy_id": ""},
+            headers={
+                "HX-Request": "true",
+                "HX-Current-URL": f"http://testserver/coi/create?policy_id={policy_id}",
+            },
+        )
+        assert search.status_code == 200
+        assert f'name="policy_id" value="{policy_id}"' in search.text
+        assert "<strong>Acme Logistics</strong>" in search.text
+
+        lost = client.post(
+            "/coi/create/select-holder",
+            data={
+                "_csrf": session.csrf_token,
+                "holder": "Acme Logistics",
+                "policy_id": "",
+                "mode": "single",
+            },
+            headers={
+                "X-CSRF-Token": session.csrf_token,
+                "HX-Request": "true",
+            },
+            follow_redirects=False,
+        )
+        assert lost.status_code == 200
+        assert "policy_id=" not in lost.headers.get("HX-Push-Url", "")
+        assert "Select an eligible policy to compose a certificate." in lost.text
+
+
+def test_select_policy_keeps_holder_from_htmx_current_url(monkeypatch, tmp_path):
+    db_path = tmp_path / "coi-policy-url.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        selected = client.post(
+            "/coi/create/select-policy",
+            data={
+                "_csrf": session.csrf_token,
+                "policy_id": str(policy_id),
+                "mode": "single",
+            },
+            headers={
+                "X-CSRF-Token": session.csrf_token,
+                "HX-Request": "true",
+                "HX-Current-URL": (
+                    "http://testserver/coi/create?holder=Acme+Logistics"
+                ),
+            },
+            follow_redirects=False,
+        )
+        assert selected.status_code == 200
+        push_url = selected.headers.get("HX-Push-Url", "")
+        assert f"policy_id={policy_id}" in push_url
+        assert "holder=Acme+Logistics" in push_url or "holder=Acme%20Logistics" in push_url
+        assert "Selected holder:" in selected.text
+        assert "Acme Logistics" in selected.text
 
 
 def test_document_select_policy_htmx_swaps_workspace(monkeypatch, tmp_path):
@@ -1585,12 +1695,13 @@ def test_create_coi_reactive_compose_defaults_on_type_change(monkeypatch, tmp_pa
         assert "Cargo is disabled for Lienholder" in reactive.text
         assert 'name="comp_deductible"' in reactive.text
         assert 'name="coll_deductible"' in reactive.text
-        assert "Required when Certificate type is Lienholder" in reactive.text
+        assert "Vehicles covered by Loss Payee clause" in reactive.text
         assert 'name="vehicle_id"' in reactive.text
         assert "Volvo" in reactive.text
-        # Coverage fragment no longer includes operations description (nested under Insured).
-        assert "Existing description" not in reactive.text
-        assert 'id="create-coi-operations-section"' not in reactive.text
+        # Dirty description is preserved on an out-of-band operations swap.
+        assert "Existing description" in reactive.text
+        assert 'id="create-coi-operations-section"' in reactive.text
+        assert 'hx-swap-oob="outerHTML"' in reactive.text
 
 
 def test_create_coi_reset_description_recomputes_default(monkeypatch, tmp_path):
@@ -1624,6 +1735,104 @@ def test_create_coi_reset_description_recomputes_default(monkeypatch, tmp_path):
         assert 'id="create-coi-operations-section"' in reactive.text
         assert 'name="description"' in reactive.text
         assert 'data-coi-description-dirty value=""' in reactive.text
+
+
+def test_create_coi_lienholder_vehicle_change_rebuilds_description(monkeypatch, tmp_path):
+    db_path = tmp_path / "coi-lienholder-vehicles.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+    vehicle_id = _first_vehicle_id(engine, policy_id)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        reactive = client.post(
+            "/coi/create/compose-defaults",
+            data={
+                "_csrf": session.csrf_token,
+                "policy_id": str(policy_id),
+                "holder": "Acme Logistics",
+                "mode": "single",
+                "coi_type": "Lienholder",
+                "vehicle_id": str(vehicle_id),
+                "description": "",
+            },
+            headers={
+                "X-CSRF-Token": session.csrf_token,
+                "HX-Request": "true",
+                "HX-Target": "create-coi-operations-section",
+            },
+        )
+        assert reactive.status_code == 200
+        assert "Loss Payee" in reactive.text
+        assert "Volvo" in reactive.text
+        assert "1" * 17 in reactive.text
+        assert "Existing description" not in reactive.text
+        assert 'id="create-coi-operations-section"' in reactive.text
+        assert "Vehicles covered by Loss Payee clause" in reactive.text
+        assert 'hx-swap-oob="outerHTML"' in reactive.text
+
+
+def test_create_coi_lienholder_empty_fleet_warns(monkeypatch, tmp_path):
+    db_path = tmp_path / "coi-lienholder-empty-fleet.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine, with_vehicle=False)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        reactive = client.post(
+            "/coi/create/compose-defaults",
+            data={
+                "_csrf": session.csrf_token,
+                "policy_id": str(policy_id),
+                "holder": "Acme Logistics",
+                "mode": "single",
+                "coi_type": "Lienholder",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        assert reactive.status_code == 200
+        assert "Vehicles covered by Loss Payee clause" in reactive.text
+        assert "This policy has no vehicles to list as Loss Payee items." in reactive.text
+        assert 'name="vehicle_id"' not in reactive.text
+
+
+def test_create_coi_lienholder_bulk_caption_explains_holder_placeholder(monkeypatch, tmp_path):
+    db_path = tmp_path / "coi-lienholder-bulk-caption.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        reactive = client.post(
+            "/coi/create/compose-defaults",
+            data={
+                "_csrf": session.csrf_token,
+                "policy_id": str(policy_id),
+                "holder": "Acme Logistics",
+                "mode": "bulk",
+                "coi_type": "Lienholder",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        assert reactive.status_code == 200
+        assert "Vehicles covered by Loss Payee clause" in reactive.text
+        assert "[Certificate Holder Name]" in reactive.text
+        assert "each company's name" in reactive.text
 
 
 def test_create_coi_coverage_not_extracted_warnings(monkeypatch, tmp_path):
@@ -1761,6 +1970,39 @@ def test_create_coi_live_preview_returns_pdf_fragment(monkeypatch, tmp_path):
     with UnitOfWork(engine) as uow:
         assert uow.session.query(Job).filter_by(job_type="coi.preview_pdf").count() == 0
         assert uow.session.query(Artifact).count() == 0
+
+
+def test_create_coi_preview_recovers_selection_from_htmx_current_url(monkeypatch, tmp_path):
+    db_path = tmp_path / "coi-preview-url.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    _patch_generator(monkeypatch)
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        preview = client.post(
+            "/coi/create/preview",
+            data={
+                "_csrf": session.csrf_token,
+                "policy_id": "",
+                "mode": "single",
+                "coi_type": "Certificate Holder",
+            },
+            headers={
+                "X-CSRF-Token": session.csrf_token,
+                "HX-Current-URL": (
+                    f"http://testserver/coi/create?policy_id={policy_id}&holder=Acme+Logistics"
+                ),
+            },
+        )
+        assert preview.status_code == 200
+        assert 'title="Draft certificate preview"' in preview.text
+        assert "Select a holder and insured" not in preview.text
 
 
 def test_create_coi_live_preview_validation_error_clears_old_draft(monkeypatch, tmp_path):

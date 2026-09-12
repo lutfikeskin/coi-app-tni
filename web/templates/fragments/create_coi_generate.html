@@ -65,6 +65,7 @@
         <span>Lienholder</span>
       </label>
     </div>
+    {% include "fragments/create_coi_lienholder_vehicles.html" %}
   </fieldset>
   {% endif %}
 
@@ -120,7 +121,7 @@
           <input id="holder-city-overlay" type="text" name="holder_city" value="{{ coi.compose.holder_city }}">
         </label>
         <label for="holder-email-overlay">Email (for Gmail draft)
-          <input id="holder-email-overlay" type="email" name="holder_email" value="{{ coi.compose.holder_email }}">
+          <input id="holder-email-overlay" type="text" inputmode="email" name="holder_email" value="{{ coi.compose.holder_email }}">
         </label>
       </div>
       <p class="section-empty">Ad-hoc edits here are not saved to the holder library.</p>
