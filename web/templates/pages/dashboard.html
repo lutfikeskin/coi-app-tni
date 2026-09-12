@@ -116,7 +116,7 @@
         </div>
         <span class="dashboard-panel-meta">Direct access</span>
       </div>
-      <form method="get" action="/dashboard" class="dashboard-lookup"><label for="dashboard-query">Policy, insured,
+      <form hx-boost="false" method="get" action="/dashboard" class="dashboard-lookup"><label for="dashboard-query">Policy, insured,
           carrier, or customer</label>
         <div><input id="dashboard-query" name="query" type="search" value="{{ dashboard.lookup_query }}"
             placeholder="Search by policy number or name"><button type="submit">Search</button></div>

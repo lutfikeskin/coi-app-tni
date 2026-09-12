@@ -14,7 +14,7 @@
           <h3 id="report-builder-heading">Expiring policies</h3>
           <p>Pick an expiration window. Estimates run first; downloads stay within the synchronous row limit.</p>
         </div>
-        <form class="report-filters" method="get" action="/database/reports"
+        <form hx-boost="false" class="report-filters" method="get" action="/database/reports"
               hx-get="/database/reports" hx-target="#report-estimate" hx-swap="outerHTML" hx-push-url="true"
               hx-indicator="#report-loading">
           {% if search_results_report.search_term %}<input type="hidden" name="q" value="{{ search_results_report.search_term }}">{% endif %}
@@ -36,7 +36,7 @@
           <h3 id="additional-interests-report-heading">Additional Interests</h3>
           <p>One row per policy–interest relationship. Optional name and type filters apply before generation.</p>
         </div>
-        <form class="report-filters" method="get" action="/database/reports"
+        <form hx-boost="false" class="report-filters" method="get" action="/database/reports"
               hx-get="/database/reports" hx-target="#additional-interest-report-estimate" hx-swap="outerHTML" hx-push-url="true"
               hx-indicator="#additional-interest-report-loading">
           <input type="hidden" name="days" value="{{ report.days }}">

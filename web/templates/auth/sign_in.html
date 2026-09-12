@@ -18,7 +18,7 @@
 
   <div class="action-stack">
     {% if google_enabled %}
-    <a class="btn-google" href="/auth/login?next={{ next_target | urlencode }}">
+    <a hx-boost="false" class="btn-google" href="/auth/login?next={{ next_target | urlencode }}">
       <svg aria-label="Google logo" width="20" height="20" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
         <g>
           <path d="m0 0H512V512H0" fill="#fff"></path>

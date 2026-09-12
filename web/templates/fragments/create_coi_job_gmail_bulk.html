@@ -11,7 +11,7 @@
 
   {% if not coi_job_gmail.connected %}
   <p class="section-empty" role="status">{{ coi_job_gmail.status_label }}. Connect Gmail to create drafts for this holder package.</p>
-  <form method="post" action="/gmail/connect?return_to={{ '/coi/create' | urlencode }}">
+  <form hx-boost="false" method="post" action="/gmail/connect?return_to={{ '/coi/create' | urlencode }}">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <button type="submit" class="primary-button">Connect Gmail</button>
   </form>
@@ -20,7 +20,7 @@
 
   {% if not bulk.prepared %}
   <p class="section-empty">Prepare one Gmail draft per holder with a saved recipient email. You'll confirm before anything is sent to Gmail.</p>
-  <form method="post" action="/coi/create/jobs/{{ coi_job_gmail.job_uuid }}/gmail-drafts/prepare">
+  <form hx-boost="false" method="post" action="/coi/create/jobs/{{ coi_job_gmail.job_uuid }}/gmail-drafts/prepare">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <button type="submit" class="primary-button">Prepare Gmail drafts</button>
   </form>
@@ -59,14 +59,14 @@
   {% endif %}
 
   {% if not bulk.all_done %}
-  <form method="post" action="/coi/create/jobs/{{ coi_job_gmail.job_uuid }}/gmail-drafts/confirm">
+  <form hx-boost="false" method="post" action="/coi/create/jobs/{{ coi_job_gmail.job_uuid }}/gmail-drafts/confirm">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="batch_uuid" value="{{ bulk.batch_uuid }}">
     <button type="submit" class="primary-button">
       {% if bulk.succeeded_count or bulk.failed_count %}Resume creating drafts{% else %}Create Gmail drafts{% endif %}
     </button>
   </form>
-  <form method="post" action="/coi/create/jobs/{{ coi_job_gmail.job_uuid }}/gmail-drafts/discard">
+  <form hx-boost="false" method="post" action="/coi/create/jobs/{{ coi_job_gmail.job_uuid }}/gmail-drafts/discard">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="batch_uuid" value="{{ bulk.batch_uuid }}">
     <button type="submit">Discard unconfirmed batch</button>

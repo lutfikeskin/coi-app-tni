@@ -17,7 +17,7 @@
     <p class="form-notice" role="status">{{ job.safe_error_message or 'This report job was cancelled.' }}</p>
   {% elif job.status.value == 'succeeded' and artifact and not artifact_expired %}
     <p>The report is ready. It expires at {{ artifact.expires_at }}.</p>
-    <a class="row-action" href="{{ job_download_href }}">Download {{ artifact.filename }}</a>
+    <a hx-boost="false" class="row-action" href="{{ job_download_href }}">Download {{ artifact.filename }}</a>
   {% elif artifact_expired %}
     <p class="form-notice notice-error" role="alert">This report artifact has expired.</p>
   {% elif job.status.value == 'failed' %}
@@ -28,13 +28,13 @@
   {% if can_cancel or can_retry %}
   <div class="report-job-actions">
     {% if can_cancel %}
-    <form method="post" action="{{ cancel_href }}" data-allow-error-swap hx-post="{{ cancel_href }}" hx-target="#report-job-status" hx-swap="outerHTML">
+    <form hx-boost="false" method="post" action="{{ cancel_href }}" hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ cancel_href }}" hx-target="#report-job-status" hx-swap="outerHTML">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <button type="submit" class="row-action">Cancel report</button>
     </form>
     {% endif %}
     {% if can_retry %}
-    <form method="post" action="{{ retry_href }}">
+    <form hx-boost="false" method="post" action="{{ retry_href }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <button type="submit" class="row-action">Retry report</button>
     </form>

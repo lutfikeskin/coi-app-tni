@@ -1,6 +1,9 @@
 {% extends "shell/base.html" %}
 {% import "macros/ui.html" as ui %}
 {% block content %}
-{{ ui.page_header("cancellation-page-heading", "Documents", "Create Cancellation", cancellation.page_note) }}
+<link rel="stylesheet" href="{{ url_for('static', path='/css/create-coi-alt.css') }}?v={{ asset_version }}">
+<div class="coi-alt">
+{{ ui.page_header("cancellation-page-heading", "Documents", "Create Cancellation", "") }}
 {% include "fragments/create_cancellation_workspace.html" %}
+</div>
 {% endblock %}

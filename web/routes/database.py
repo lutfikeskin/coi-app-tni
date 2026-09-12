@@ -44,6 +44,7 @@ from web.presenters.database import (
     present_vehicle_editor,
 )
 from web.routes.shell import build_shell_context
+from web.htmx import HTMX_VARY_HEADERS, hx_target_id, wants_fragment_response, wants_partial_page
 from web.security.authorization import require_http_capability
 
 router = APIRouter(tags=["policy-database"])
@@ -177,8 +178,8 @@ def needs_customer_assignment_list(
         f"?page={page}" if page > 1 else ""
     )
     if (
-        request.headers.get("HX-Request", "").lower() == "true"
-        and request.headers.get("HX-Target", "").lower() == "database-page-content"
+        wants_partial_page(request)
+        and hx_target_id(request) == "database-page-content"
     ):
         return templates.TemplateResponse(
             request=request,
@@ -193,8 +194,9 @@ def needs_customer_assignment_list(
                 "results_url": results_url,
                 "assignment_notice": assignment_notice,
             },
+            headers={"Vary": HTMX_VARY_HEADERS},
         )
-    if request.headers.get("HX-Request", "").lower() == "true":
+    if wants_partial_page(request):
         return templates.TemplateResponse(
             request=request,
             name="fragments/database_assignment_results.html",
@@ -203,6 +205,7 @@ def needs_customer_assignment_list(
                 "groups": groups,
                 "results_url": results_url,
             },
+            headers={"Vary": HTMX_VARY_HEADERS},
         )
 
     shell = build_shell_context(request, context)
@@ -221,6 +224,7 @@ def needs_customer_assignment_list(
         request=request,
         name="pages/database_needs_customer_assignment.html",
         context=shell,
+        headers={"Vary": HTMX_VARY_HEADERS},
     )
 
 
@@ -245,6 +249,7 @@ def _render_customer_assignment(
         name="pages/database_customer_assignment.html",
         context=shell,
         status_code=status_code,
+        headers={"Vary": HTMX_VARY_HEADERS},
     )
 
 
@@ -665,8 +670,8 @@ def policy_list(
         }
         list_notice = f"Policy {deleted} was deleted.{cleanup_messages.get(cleanup, '')}"
     if (
-        request.headers.get("HX-Request", "").lower() == "true"
-        and request.headers.get("HX-Target", "").lower() == "database-page-content"
+        wants_partial_page(request)
+        and hx_target_id(request) == "database-page-content"
     ):
         return templates.TemplateResponse(
             request=request,
@@ -695,12 +700,14 @@ def policy_list(
                     ("expiration_asc", "Expiration date"),
                 ),
             },
+            headers={"Vary": HTMX_VARY_HEADERS},
         )
-    if request.headers.get("HX-Request", "").lower() == "true":
+    if wants_partial_page(request):
         return templates.TemplateResponse(
             request=request,
             name="fragments/policy_results.html",
             context={"results": view, "results_url": results_url},
+            headers={"Vary": HTMX_VARY_HEADERS},
         )
 
     shell = build_shell_context(request, context)
@@ -733,6 +740,7 @@ def policy_list(
         request=request,
         name="pages/database_policies.html",
         context=shell,
+        headers={"Vary": HTMX_VARY_HEADERS},
     )
 
 
@@ -809,8 +817,8 @@ def policy_history(
         policy_id=policy_id,
         selected_entry_key=selected_entry_key,
     )
-    if request.headers.get("HX-Request", "").lower() == "true":
-        if request.headers.get("HX-Target") == "policy-history-detail":
+    if wants_fragment_response(request):
+        if hx_target_id(request) == "policy-history-detail":
             return templates.TemplateResponse(
                 request=request,
                 name="fragments/policy_history_detail.html",
@@ -819,11 +827,13 @@ def policy_history(
                     "history": history_view,
                     "timeline_oob": True,
                 },
+                headers={"Vary": HTMX_VARY_HEADERS},
             )
         return templates.TemplateResponse(
             request=request,
             name="fragments/policy_history.html",
             context={"history": history_view},
+            headers={"Vary": HTMX_VARY_HEADERS},
         )
     shell = build_shell_context(request, context)
     shell.update(
@@ -837,6 +847,7 @@ def policy_history(
         request=request,
         name="pages/policy_history.html",
         context=shell,
+        headers={"Vary": HTMX_VARY_HEADERS},
     )
 
 
@@ -859,12 +870,13 @@ def _render_vehicle_editor(
         collection_error=collection_error,
     )
     fragment = {"vehicle_editor": editor, "csrf_token": request.state.web_session.csrf_token}
-    if request.headers.get("HX-Request", "").lower() == "true":
+    if wants_fragment_response(request):
         return templates.TemplateResponse(
             request=request,
             name="fragments/policy_vehicles_editor.html",
             context=fragment,
             status_code=status_code,
+            headers={"Vary": HTMX_VARY_HEADERS},
         )
     shell = build_shell_context(request, context)
     shell.update(
@@ -880,6 +892,7 @@ def _render_vehicle_editor(
         name="pages/policy_detail.html",
         context=shell,
         status_code=status_code,
+        headers={"Vary": HTMX_VARY_HEADERS},
     )
 
 
@@ -955,7 +968,7 @@ async def policy_vehicles_update(
             message="Your vehicle draft was preserved. Review and submit it again.",
             status_code=409,
         )
-    if request.headers.get("HX-Request", "").lower() == "true":
+    if wants_fragment_response(request):
         refreshed = _load_policy_detail(request, policy_id)
         return templates.TemplateResponse(
             request=request,
@@ -984,12 +997,13 @@ def _render_driver_editor(
         collection_error=collection_error,
     )
     fragment = {"driver_editor": editor, "csrf_token": request.state.web_session.csrf_token}
-    if request.headers.get("HX-Request", "").lower() == "true":
+    if wants_fragment_response(request):
         return templates.TemplateResponse(
             request=request,
             name="fragments/policy_drivers_editor.html",
             context=fragment,
             status_code=status_code,
+            headers={"Vary": HTMX_VARY_HEADERS},
         )
     shell = build_shell_context(request, context)
     shell.update(
@@ -1005,6 +1019,7 @@ def _render_driver_editor(
         name="pages/policy_detail.html",
         context=shell,
         status_code=status_code,
+        headers={"Vary": HTMX_VARY_HEADERS},
     )
 
 
@@ -1068,7 +1083,7 @@ async def policy_drivers_update(
             message="Your driver draft was preserved. Review and submit it again.",
             status_code=409,
         )
-    if request.headers.get("HX-Request", "").lower() == "true":
+    if wants_fragment_response(request):
         refreshed = _load_policy_detail(request, policy_id)
         return templates.TemplateResponse(
             request=request,
@@ -1086,10 +1101,11 @@ def _render_coverage_editor(
         detail, rows=rows, errors=errors, message=message, collection_error=collection_error
     )
     fragment = {"coverage_editor": editor, "csrf_token": request.state.web_session.csrf_token}
-    if request.headers.get("HX-Request", "").lower() == "true":
+    if wants_fragment_response(request):
         return templates.TemplateResponse(
             request=request, name="fragments/policy_coverages_editor.html",
             context=fragment, status_code=status_code,
+            headers={"Vary": HTMX_VARY_HEADERS},
         )
     shell = build_shell_context(request, context)
     shell.update({
@@ -1099,7 +1115,8 @@ def _render_coverage_editor(
         "coverage_edit_mode": True,
     })
     return templates.TemplateResponse(
-        request=request, name="pages/policy_detail.html", context=shell, status_code=status_code
+        request=request, name="pages/policy_detail.html", context=shell, status_code=status_code,
+        headers={"Vary": HTMX_VARY_HEADERS},
     )
 
 
@@ -1178,7 +1195,7 @@ async def policy_coverages_update(
             message="Your coverage draft was preserved. Review and submit it again.",
             status_code=409,
         )
-    if request.headers.get("HX-Request", "").lower() == "true":
+    if wants_fragment_response(request):
         refreshed = _load_policy_detail(request, policy_id)
         return templates.TemplateResponse(
             request=request, name="fragments/policy_coverages_read.html",
@@ -1195,10 +1212,11 @@ def _render_interest_editor(
         detail, rows=rows, errors=errors, message=message, collection_error=collection_error
     )
     fragment = {"interest_editor": editor, "csrf_token": request.state.web_session.csrf_token}
-    if request.headers.get("HX-Request", "").lower() == "true":
+    if wants_fragment_response(request):
         return templates.TemplateResponse(
             request=request, name="fragments/policy_interests_editor.html",
             context=fragment, status_code=status_code,
+            headers={"Vary": HTMX_VARY_HEADERS},
         )
     shell = build_shell_context(request, context)
     shell.update({
@@ -1208,7 +1226,8 @@ def _render_interest_editor(
         "interest_edit_mode": True,
     })
     return templates.TemplateResponse(
-        request=request, name="pages/policy_detail.html", context=shell, status_code=status_code
+        request=request, name="pages/policy_detail.html", context=shell, status_code=status_code,
+        headers={"Vary": HTMX_VARY_HEADERS},
     )
 
 
@@ -1269,7 +1288,7 @@ async def policy_interests_update(
             message="Your additional-interest draft was preserved. Review and submit it again.",
             status_code=409,
         )
-    if request.headers.get("HX-Request", "").lower() == "true":
+    if wants_fragment_response(request):
         refreshed = _load_policy_detail(request, policy_id)
         return templates.TemplateResponse(
             request=request, name="fragments/policy_interests_read.html",
@@ -1288,12 +1307,13 @@ def _render_policy_delete_confirmation(
     status_code: int = 200,
 ):
     view = present_policy_delete(impact, message=message, confirmation=confirmation)
-    if request.headers.get("HX-Request", "").lower() == "true":
+    if wants_fragment_response(request):
         return templates.TemplateResponse(
             request=request,
             name="fragments/policy_delete_confirmation.html",
             context={"delete_view": view, "csrf_token": request.state.web_session.csrf_token},
             status_code=status_code,
+            headers={"Vary": HTMX_VARY_HEADERS},
         )
     shell = build_shell_context(request, context)
     detail = _load_policy_detail(request, impact.policy_id)
@@ -1310,6 +1330,7 @@ def _render_policy_delete_confirmation(
         name="pages/policy_detail.html",
         context=shell,
         status_code=status_code,
+        headers={"Vary": HTMX_VARY_HEADERS},
     )
 
 
@@ -1409,7 +1430,7 @@ def policy_delete(
     redirect = "/database/policies?" + urlencode(
         {"deleted": result["deleted_policy_number"], "cleanup": cleanup}
     )
-    if request.headers.get("HX-Request", "").lower() == "true":
+    if wants_fragment_response(request):
         return Response(status_code=204, headers={"HX-Redirect": redirect})
     return RedirectResponse(redirect, status_code=303)
 
@@ -1483,12 +1504,13 @@ def _render_policy_editor(
 ):
     editor = present_policy_editor(detail, values=values, errors=errors, message=message)
     fragment_context = {"editor": editor, "csrf_token": request.state.web_session.csrf_token}
-    if request.headers.get("HX-Request", "").lower() == "true":
+    if wants_fragment_response(request):
         return templates.TemplateResponse(
             request=request,
             name="fragments/policy_details_editor.html",
             context=fragment_context,
             status_code=status_code,
+            headers={"Vary": HTMX_VARY_HEADERS},
         )
     shell = build_shell_context(request, context)
     shell.update(
@@ -1504,6 +1526,7 @@ def _render_policy_editor(
         name="pages/policy_detail.html",
         context=shell,
         status_code=status_code,
+        headers={"Vary": HTMX_VARY_HEADERS},
     )
 
 
@@ -1602,7 +1625,7 @@ def policy_update(
             message="Review the current policy and submit your changes again.",
             status_code=409,
         )
-    if request.headers.get("HX-Request", "").lower() == "true":
+    if wants_fragment_response(request):
         refreshed = _load_policy_detail(request, policy_id)
         return templates.TemplateResponse(
             request=request,

@@ -1456,7 +1456,7 @@ def test_create_coi_insured_overlay_overrides_generated_payload(monkeypatch, tmp
         assert 'title="Reset insured and carrier fields from the policy"' in workspace.text
         assert "Certificate options" not in workspace.text
         assert 'id="create-coi-type-radios"' in workspace.text
-        assert 'hx-sync="#create-coi-generate-form:replace"' in workspace.text
+        assert 'hx-sync:inherited="#create-coi-generate-form:replace"' in workspace.text
         # Insured reset must not be a full-page navigation link.
         insured_block = workspace.text.split("Insured Details", 1)[1].split(
             "Coverages to Include", 1
@@ -1776,7 +1776,7 @@ def test_create_coi_lienholder_vehicle_change_rebuilds_description(monkeypatch, 
         assert 'id="create-coi-operations-section"' in reactive.text
         assert "Vehicles covered by Loss Payee clause" in reactive.text
         assert 'hx-swap-oob="outerHTML"' in reactive.text
-        assert 'hx-sync="#create-coi-generate-form:replace"' in reactive.text
+        assert 'hx-sync:inherited="#create-coi-generate-form:replace"' in reactive.text
 
 
 def test_create_coi_lienholder_empty_fleet_warns(monkeypatch, tmp_path):

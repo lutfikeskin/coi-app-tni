@@ -19,6 +19,7 @@ from core.application.errors import (
 )
 from web.presenters.database import CustomerDetailView, present_customer_detail, present_customer_results
 from web.routes.shell import build_shell_context
+from web.htmx import HTMX_VARY_HEADERS, hx_target_id, wants_fragment_response, wants_partial_page
 from web.security.authorization import require_http_capability
 
 router = APIRouter(tags=["policy-database"])
@@ -97,12 +98,13 @@ def _render_customer_response(
     *,
     status_code: int = 200,
 ) -> HTMLResponse:
-    if request.headers.get("HX-Request", "").lower() == "true":
+    if wants_fragment_response(request):
         return templates.TemplateResponse(
             request=request,
             name="fragments/customer_identity.html",
             context={"customer": customer, "csrf_token": request.state.web_session.csrf_token},
             status_code=status_code,
+            headers={"Vary": HTMX_VARY_HEADERS},
         )
     shell = build_shell_context(request, context)
     shell.update(
@@ -117,6 +119,7 @@ def _render_customer_response(
         name="pages/customer_detail.html",
         context=shell,
         status_code=status_code,
+        headers={"Vary": HTMX_VARY_HEADERS},
     )
 
 
@@ -156,8 +159,8 @@ def customer_list(
         result = request.app.state.runtime.portfolio(uow.session).list_customer_summaries(search)
     view = present_customer_results(result, search)
     if (
-        request.headers.get("HX-Request", "").lower() == "true"
-        and request.headers.get("HX-Target", "").lower() == "database-page-content"
+        wants_partial_page(request)
+        and hx_target_id(request) == "database-page-content"
     ):
         return templates.TemplateResponse(
             request=request,
@@ -174,12 +177,14 @@ def customer_list(
                     ("orphans", "Orphans only"),
                 ),
             },
+            headers={"Vary": HTMX_VARY_HEADERS},
         )
-    if request.headers.get("HX-Request", "").lower() == "true":
+    if wants_partial_page(request):
         return templates.TemplateResponse(
             request=request,
             name="fragments/customer_results.html",
             context={"results": view},
+            headers={"Vary": HTMX_VARY_HEADERS},
         )
     shell = build_shell_context(request, context)
     shell.update(
@@ -199,6 +204,7 @@ def customer_list(
         request=request,
         name="pages/database_customers.html",
         context=shell,
+        headers={"Vary": HTMX_VARY_HEADERS},
     )
 
 

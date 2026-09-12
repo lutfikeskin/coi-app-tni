@@ -12,6 +12,7 @@ from core.application.errors import ApplicationValidationError, FieldError
 from core.application.telemetry_queries import RANGE_OPTIONS
 from web.presenters.telemetry import present_telemetry
 from web.routes.shell import build_shell_context
+from web.htmx import HTMX_VARY_HEADERS, wants_partial_page
 from web.security.authorization import require_http_capability
 
 router = APIRouter(tags=["telemetry"])
@@ -43,11 +44,12 @@ def telemetry_page(
             field_errors=(FieldError("filters", str(exc)),),
         ) from exc
 
-    if request.headers.get("HX-Request", "").lower() == "true":
+    if wants_partial_page(request):
         return templates.TemplateResponse(
             request=request,
             name="fragments/telemetry_content.html",
             context={"telemetry": view},
+            headers={"Vary": HTMX_VARY_HEADERS},
         )
     shell = build_shell_context(request, context)
     shell.update({"page_title": "Telemetry", "telemetry": view})
@@ -55,4 +57,5 @@ def telemetry_page(
         request=request,
         name="pages/telemetry.html",
         context=shell,
+        headers={"Vary": HTMX_VARY_HEADERS},
     )

@@ -46,6 +46,7 @@ from web.presenters.evaluation_corpus import (
     present_corpus_review,
 )
 from web.routes.shell import build_shell_context
+from web.htmx import HTMX_VARY_HEADERS, is_htmx_request, wants_partial_page
 from web.security.authorization import require_http_capability
 
 router = APIRouter(tags=["evaluation-corpus"])
@@ -351,7 +352,7 @@ def _corpus_review_page(
     if review is None:
         raise ResourceNotFoundError("Evaluation corpus job was not found.")
     view = present_corpus_review(review)
-    hx = request.headers.get("HX-Request", "").lower() == "true"
+    hx = is_htmx_request(request)
     if hx and request.url.path.endswith("/expected"):
         return templates.TemplateResponse(
             request=request,
@@ -372,6 +373,7 @@ def _corpus_review_page(
         request=request,
         name="pages/evaluation_corpus_review.html",
         context=shell,
+        headers={"Vary": HTMX_VARY_HEADERS},
     )
 
 
@@ -389,7 +391,7 @@ def evaluation_corpus_job_page(
         review = service.get_corpus_review_for_job(job_uuid) if detail is not None else None
     if detail is None:
         raise ResourceNotFoundError("Evaluation corpus job was not found.")
-    hx = request.headers.get("HX-Request", "").lower() == "true"
+    hx = wants_partial_page(request)
     if detail.snapshot.status == JobStatus.SUCCEEDED and review is not None and review.available:
         if hx:
             return Response(
@@ -403,6 +405,7 @@ def evaluation_corpus_job_page(
             request=request,
             name="fragments/evaluation_corpus_job_status.html",
             context={"job": view, "csrf_token": request.state.web_session.csrf_token},
+            headers={"Vary": HTMX_VARY_HEADERS},
         )
     shell = build_shell_context(request, context)
     shell.update({"page_title": view.filename, "job": view})
@@ -410,6 +413,7 @@ def evaluation_corpus_job_page(
         request=request,
         name="pages/evaluation_corpus_job.html",
         context=shell,
+        headers={"Vary": HTMX_VARY_HEADERS},
     )
 
 

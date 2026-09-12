@@ -3,7 +3,7 @@
   {% if editor.message %}<p class="form-notice notice-error" role="alert">{{ editor.message }}</p>{% endif %}
   {% if editor.errors.version %}<p class="field-error" role="alert">{{ editor.errors.version }}</p>{% endif %}
   {% if detail is defined and detail.notice %}<p class="form-notice notice-{{ detail.notice_tone }}" role="status">{{ detail.notice }}</p>{% endif %}
-  <form class="policy-fields" data-error-message="Policy details could not be saved. Your edits remain on this page." method="post" action="/database/policies/{{ editor.policy_id }}" data-allow-error-swap hx-post="/database/policies/{{ editor.policy_id }}" hx-target="#policy-details" hx-swap="outerHTML" hx-disabled-elt="find button[type='submit']">
+  <form hx-boost="false" class="policy-fields" data-error-message="Policy details could not be saved. Your edits remain on this page." method="post" action="/database/policies/{{ editor.policy_id }}" hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="/database/policies/{{ editor.policy_id }}" hx-target="#policy-details" hx-swap="outerHTML" hx-disable="find button[type='submit']">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="version" value="{{ editor.version }}">
     <div class="review-field-list">
@@ -17,6 +17,6 @@
     </div>
     {% endfor %}
     </div>
-    <div class="editor-actions"><button type="submit">Save details</button><a href="{{ editor.cancel_href }}" hx-get="{{ editor.cancel_href }}" hx-target="#policy-details" hx-disabled-elt="this" hx-select="#policy-details" hx-swap="outerHTML">Cancel</a></div>
+    <div class="editor-actions"><button type="submit">Save details</button><a href="{{ editor.cancel_href }}" hx-get="{{ editor.cancel_href }}" hx-target="#policy-details" hx-disable="this" hx-select="#policy-details" hx-swap="outerHTML">Cancel</a></div>
   </form>
 </section>

@@ -32,6 +32,7 @@ from core.application.errors import ApplicationValidationError, FieldError, Reso
 from core.application.job_operations import JobIdempotencyConflictError
 from core.gmail_credentials import GmailAuthorizationRequired, GmailCredentialError
 from web.pdfjs import pdfjs_available
+from web.htmx import HTMX_VARY_HEADERS, hx_target_id, wants_fragment_response
 from web.presenters.coi import (
     DEFAULT_WEB_COI_TYPE,
     create_coi_redirect_url,
@@ -113,10 +114,7 @@ def _holders_from_query(raw: list[str] | None) -> tuple[str, ...]:
 
 
 def _is_htmx(request: Request) -> bool:
-    # History restores swap into <body>; a workspace fragment would drop the shell.
-    if request.headers.get("HX-History-Restore-Request", "").lower() == "true":
-        return False
-    return request.headers.get("HX-Request", "").lower() == "true"
+    return wants_fragment_response(request)
 
 
 def _selection_from_current_url(request: Request) -> tuple[int | None, tuple[str, ...], str]:
@@ -140,7 +138,7 @@ def _selection_from_current_url(request: Request) -> tuple[int | None, tuple[str
 
 def _hx_workspace_response(response, *, push_url: str):
     response.headers["HX-Push-Url"] = push_url
-    response.headers["Vary"] = "HX-Request"
+    response.headers["Vary"] = HTMX_VARY_HEADERS
     return response
 
 
@@ -245,7 +243,7 @@ def _render_create_coi(
                 "csrf_token": request.state.web_session.csrf_token,
             },
             status_code=status_code,
-            headers={"Vary": "HX-Request, HX-History-Restore-Request"},
+            headers={"Vary": HTMX_VARY_HEADERS},
         )
     shell = build_shell_context(request, context)
     shell.update(
@@ -261,6 +259,7 @@ def _render_create_coi(
         name="pages/create_coi.html",
         context=shell,
         status_code=status_code,
+        headers={"Vary": HTMX_VARY_HEADERS},
     )
 
 
@@ -444,18 +443,18 @@ def _resolve_gmail_credentials(
     return credentials_info, status.authorized_email or str(user.email), ""
 
 
-@router.get("/coi/create", response_class=HTMLResponse)
-def create_coi_page(
+def _create_coi_page_response(
     request: Request,
-    policy_id: str | None = None,
-    holder: Annotated[list[str] | None, Query()] = None,
-    mode: str = "single",
-    query: str = "",
-    job: str = "",
-    download: str = "",
-    draft: str = "",
-    draft_error: str = "",
-    context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
+    context: RequestContext,
+    *,
+    policy_id: str | None,
+    holder: list[str] | None,
+    mode: str,
+    query: str,
+    job: str,
+    download: str,
+    draft: str,
+    draft_error: str,
 ):
     parsed_id = _parse_policy_id(policy_id) if policy_id not in (None, "") else None
     cleaned_mode = _normalize_mode(mode)
@@ -485,6 +484,33 @@ def create_coi_page(
         page,
         notice=notice,
         **generation,
+    )
+
+
+@router.get("/coi/create", response_class=HTMLResponse)
+def create_coi_page(
+    request: Request,
+    policy_id: str | None = None,
+    holder: Annotated[list[str] | None, Query()] = None,
+    mode: str = "single",
+    query: str = "",
+    job: str = "",
+    download: str = "",
+    draft: str = "",
+    draft_error: str = "",
+    context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
+):
+    return _create_coi_page_response(
+        request,
+        context,
+        policy_id=policy_id,
+        holder=holder,
+        mode=mode,
+        query=query,
+        job=job,
+        download=download,
+        draft=draft,
+        draft_error=draft_error,
     )
 
 
@@ -828,7 +854,7 @@ def create_coi_compose_defaults(
         ),
         coi_type=coi_type,
     )
-    hx_target = (request.headers.get("HX-Target") or "").removeprefix("#")
+    hx_target = hx_target_id(request)
     if not hx_target:
         hx_target = (
             "create-coi-operations-section"

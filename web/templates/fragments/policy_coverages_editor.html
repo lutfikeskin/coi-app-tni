@@ -3,13 +3,13 @@
   <div class="section-heading"><div class="section-heading-title"><h2>Coverages</h2><span>{{ coverage_editor.rows | length }}</span></div></div>
   {% if coverage_editor.message %}<p class="form-notice notice-error" role="alert">{{ coverage_editor.message }}</p>{% endif %}
   {% if coverage_notice %}<p class="form-notice notice-success" role="status">{{ coverage_notice }}</p>{% endif %}
-  <form class="coverage-editor" data-error-message="The coverage list could not be saved. Your edits remain on this page." method="post" action="/database/policies/{{ coverage_editor.policy_id }}/coverages" data-allow-error-swap hx-post="/database/policies/{{ coverage_editor.policy_id }}/coverages" hx-target="#policy-coverages" hx-swap="outerHTML" hx-disabled-elt="find button[type='submit']">
+  <form hx-boost="false" class="coverage-editor" data-error-message="The coverage list could not be saved. Your edits remain on this page." method="post" action="/database/policies/{{ coverage_editor.policy_id }}/coverages" hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="/database/policies/{{ coverage_editor.policy_id }}/coverages" hx-target="#policy-coverages" hx-swap="outerHTML" hx-disable="find button[type='submit']">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="version" value="{{ coverage_editor.version }}">
     {{ review_coverage_editor(coverage_editor, saved_policy=true) }}
     <div class="editor-actions">
       <button type="submit">Save coverages</button>
-      <a href="{{ coverage_editor.cancel_href }}" hx-get="{{ coverage_editor.cancel_href }}" hx-target="#policy-coverages" hx-select="#policy-coverages" hx-swap="outerHTML" hx-disabled-elt="this">Cancel</a>
+      <a href="{{ coverage_editor.cancel_href }}" hx-get="{{ coverage_editor.cancel_href }}" hx-target="#policy-coverages" hx-select="#policy-coverages" hx-swap="outerHTML" hx-disable="this">Cancel</a>
     </div>
   </form>
 </section>

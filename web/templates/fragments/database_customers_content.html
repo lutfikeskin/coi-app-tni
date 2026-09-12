@@ -1,7 +1,7 @@
-<form class="policy-filters customer-filters db-toolbar" method="get" action="/database/customers"
+<form hx-boost="false" class="policy-filters customer-filters db-toolbar" method="get" action="/database/customers"
       hx-get="/database/customers" hx-target="#customer-results" hx-swap="outerHTML" hx-push-url="true"
       hx-trigger="submit, input changed delay:350ms from:#customer-query, change from:select"
-      hx-indicator="#customer-loading" hx-disabled-elt="button[type='submit']">
+      hx-indicator="#customer-loading" hx-disable="button[type='submit']">
   <div class="db-search-field">
     <label class="visually-hidden" for="customer-query">Search by name or business identity</label>
     <div class="db-search-input-wrap">

@@ -9,7 +9,7 @@
       <label class="coi-coverage-check">
         <input type="checkbox" name="has_general_liability" value="on"
           {% if coi.compose.has_general_liability %}checked{% endif %}
-          data-allow-error-swap hx-post="{{ coi.compose_reactive_action }}"
+          hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ coi.compose_reactive_action }}"
           hx-target="#create-coi-coverage-section"
           hx-swap="outerHTML"
           hx-include="#create-coi-generate-form, #create-coi-type-radios"
@@ -25,7 +25,7 @@
       <div class="coi-coverage-nested">
         <label for="gl-limits-preset">GL Limits
           <select id="gl-limits-preset" name="gl_limits_preset"
-            data-allow-error-swap hx-post="{{ coi.compose_reactive_action }}"
+            hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ coi.compose_reactive_action }}"
             hx-target="#create-coi-coverage-section"
             hx-swap="outerHTML"
             hx-include="#create-coi-generate-form, #create-coi-type-radios"
@@ -62,7 +62,7 @@
       <label class="coi-coverage-check">
         <input type="checkbox" name="has_auto_liability" value="on"
           {% if coi.compose.has_auto_liability %}checked{% endif %}
-          data-allow-error-swap hx-post="{{ coi.compose_reactive_action }}"
+          hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ coi.compose_reactive_action }}"
           hx-target="#create-coi-coverage-section"
           hx-swap="outerHTML"
           hx-include="#create-coi-generate-form, #create-coi-type-radios"
@@ -90,7 +90,7 @@
         <input type="checkbox" name="has_cargo" value="on"
           {% if coi.compose.has_cargo %}checked{% endif %}
           {% if coi.compose.cargo_disabled %}disabled{% endif %}
-          data-allow-error-swap hx-post="{{ coi.compose_reactive_action }}"
+          hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ coi.compose_reactive_action }}"
           hx-target="#create-coi-coverage-section"
           hx-swap="outerHTML"
           hx-include="#create-coi-generate-form, #create-coi-type-radios"
@@ -124,7 +124,7 @@
         <label class="coi-coverage-check">
           <input type="checkbox" name="has_reefer" value="on"
             {% if coi.compose.has_reefer %}checked{% endif %}
-            data-allow-error-swap hx-post="{{ coi.compose_reactive_action }}"
+            hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ coi.compose_reactive_action }}"
             hx-target="#create-coi-coverage-section"
             hx-swap="outerHTML"
             hx-include="#create-coi-generate-form, #create-coi-type-radios"

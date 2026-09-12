@@ -42,12 +42,12 @@
     </aside>
 
     <div class="review-split-fields">
-      <form
+      <form hx-boost="false"
         method="post"
         action="/admin/evaluation-corpus/jobs/{{ review.job_uuid }}/save"
         class="review-save-form"
         id="evaluation-corpus-review-form"
-        data-allow-error-swap hx-post="/admin/evaluation-corpus/jobs/{{ review.job_uuid }}/expected"
+        hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="/admin/evaluation-corpus/jobs/{{ review.job_uuid }}/expected"
         hx-trigger="change delay:200ms, input delay:400ms"
         hx-target="#corpus-json-panes"
         hx-swap="outerHTML"

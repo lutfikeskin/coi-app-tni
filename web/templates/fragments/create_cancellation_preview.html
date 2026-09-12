@@ -30,7 +30,7 @@
     <iframe src="{{ preview.preview_href }}#navpanes=0" title="Cancellation request preview" width="100%" height="520"></iframe>
   </div>
   <div class="coi-generate-actions">
-    <a class="primary-button" href="{{ preview.download_href }}" download>Download PDF</a>
+    <a hx-boost="false" class="primary-button" href="{{ preview.download_href }}" download>Download PDF</a>
   </div>
   <p class="section-empty">Use the browser PDF controls above, or <a href="{{ preview.preview_href }}#navpanes=0" target="_blank"
       rel="noopener">open the preview in a new tab</a>.</p>

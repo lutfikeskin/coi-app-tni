@@ -150,7 +150,7 @@
             // fragment, not the queue. The queue-status endpoint owns this.
             // Target the outer section (not inflight) so empty copy, count,
             // and the OOB stepper update. Do not hx-select: that strips OOB.
-            try { window.history.replaceState({}, '', loc); } catch (_) { /* ignore */ }
+            try { window.history.replaceState(history.state, '', loc); } catch (_) { /* ignore */ }
             const announcement = document.querySelector('.global-status');
             if (announcement) {
               announcement.textContent = uploadCompleteAnnouncement(loc, fileLabel);
@@ -285,7 +285,8 @@
     input.focus();
   });
 
-  document.querySelectorAll('[data-upload-dropzone]').forEach((zone) => {
+  const wireDropzones = () => document.querySelectorAll('[data-upload-dropzone]:not([data-dropzone-wired])').forEach((zone) => {
+    zone.dataset.dropzoneWired = '1';
     ['dragenter', 'dragover'].forEach((type) => {
       zone.addEventListener(type, (event) => {
         event.preventDefault();
@@ -304,6 +305,8 @@
       replaceUploadFiles(input, [...(input.files || []), ...files]);
     });
   });
+  wireDropzones();
+  document.addEventListener('htmx:after:swap', wireDropzones);
   // NOTE (Wave 3): the dropzone wrapper is intentionally NOT focusable. The
   // file input inside is the keyboard control (native Space/Enter), with
   // :focus-within styling on the wrapper. The former keydown-forwarder here

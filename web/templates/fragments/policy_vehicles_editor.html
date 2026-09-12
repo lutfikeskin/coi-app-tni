@@ -3,13 +3,13 @@
   <div class="section-heading"><div class="section-heading-title"><h2>Vehicles</h2><span>{{ vehicle_editor.rows | length }}</span></div></div>
   {% if vehicle_editor.message %}<p class="form-notice notice-error" role="alert">{{ vehicle_editor.message }}</p>{% endif %}
   {% if vehicle_notice %}<p class="form-notice notice-success" role="status">{{ vehicle_notice }}</p>{% endif %}
-  <form class="vehicle-editor" data-error-message="The vehicle list could not be saved. Your edits remain on this page." method="post" action="/database/policies/{{ vehicle_editor.policy_id }}/vehicles" data-allow-error-swap hx-post="/database/policies/{{ vehicle_editor.policy_id }}/vehicles" hx-target="#policy-vehicles" hx-swap="outerHTML" hx-disabled-elt="find button[type='submit']">
+  <form hx-boost="false" class="vehicle-editor" data-error-message="The vehicle list could not be saved. Your edits remain on this page." method="post" action="/database/policies/{{ vehicle_editor.policy_id }}/vehicles" hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="/database/policies/{{ vehicle_editor.policy_id }}/vehicles" hx-target="#policy-vehicles" hx-swap="outerHTML" hx-disable="find button[type='submit']">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="version" value="{{ vehicle_editor.version }}">
     {{ review_vehicle_editor(vehicle_editor, saved_policy=true) }}
     <div class="editor-actions">
       <button type="submit">Save vehicles</button>
-      <a href="{{ vehicle_editor.cancel_href }}" hx-get="{{ vehicle_editor.cancel_href }}" hx-target="#policy-vehicles" hx-select="#policy-vehicles" hx-swap="outerHTML" hx-disabled-elt="this">Cancel</a>
+      <a href="{{ vehicle_editor.cancel_href }}" hx-get="{{ vehicle_editor.cancel_href }}" hx-target="#policy-vehicles" hx-select="#policy-vehicles" hx-swap="outerHTML" hx-disable="this">Cancel</a>
     </div>
   </form>
 </section>

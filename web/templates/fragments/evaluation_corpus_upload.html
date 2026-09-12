@@ -8,7 +8,7 @@
   {% if not corpus.enabled %}<p class="form-notice notice-warning">{{ corpus.note }}</p>{% endif %}
   {% if corpus.enabled %}
   <p class="process-upload-copy">{{ corpus.note }}</p>
-  <form
+  <form hx-boost="false"
     class="process-upload-form"
     method="post"
     action="/admin/evaluation-corpus/uploads"

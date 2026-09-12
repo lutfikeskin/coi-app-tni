@@ -35,6 +35,7 @@ from core.application.job_operations import JobIdempotencyConflictError
 from core.application.pdf_upload import validate_pdf_magic_and_type
 from core.application.policy_collection_edits import form_items
 from web.pdfjs import pdfjs_available
+from web.htmx import HTMX_VARY_HEADERS, hx_target_id, is_htmx_request, wants_fragment_response, wants_partial_page
 from web.errors import _application_status
 from core.application.identity_service import ReviewIdentityDecision
 from web.presenters.process_policies import (
@@ -228,12 +229,13 @@ def _review_page(
         draft_notice=draft_notice,
         draft_notice_tone=draft_notice_tone,
     )
-    if request.headers.get("HX-Request", "").lower() == "true":
+    if wants_fragment_response(request):
         return templates.TemplateResponse(
             request=request,
             name="fragments/process_policies_review.html",
             context={"review": view, "csrf_token": request.state.web_session.csrf_token},
             status_code=status_code,
+            headers={"Vary": HTMX_VARY_HEADERS},
         )
     shell = build_shell_context(request, context)
     shell.update(
@@ -248,6 +250,7 @@ def _review_page(
         name="pages/process_policies_review.html",
         context=shell,
         status_code=status_code,
+        headers={"Vary": HTMX_VARY_HEADERS},
     )
 
 
@@ -307,8 +310,7 @@ def _queue_view(request: Request, context: RequestContext):
 
 
 def _hx_target_id(request: Request) -> str:
-    raw = (request.headers.get("HX-Target") or "").strip()
-    return raw[1:] if raw.startswith("#") else raw
+    return hx_target_id(request)
 
 
 def _queue_status_response(
@@ -318,7 +320,7 @@ def _queue_status_response(
     poll_partial: bool = False,
 ):
     queue = _queue_view(request, context)
-    if request.headers.get("HX-Request", "").lower() == "true":
+    if is_htmx_request(request):
         template_name = (
             "fragments/process_policies_queue_poll.html"
             if poll_partial
@@ -328,7 +330,7 @@ def _queue_status_response(
             request=request,
             name=template_name,
             context={"queue": queue, "csrf_token": request.state.web_session.csrf_token},
-            headers={"Vary": "HX-Request"},
+            headers={"Vary": HTMX_VARY_HEADERS},
         )
     return RedirectResponse("/policies/process", status_code=303)
 
@@ -370,13 +372,14 @@ def _job_status_response(
         "job": view,
         "csrf_token": request.state.web_session.csrf_token,
     }
-    if request.headers.get("HX-Request", "").lower() == "true":
+    status_fragment = request.url.path.endswith("/status")
+    if is_htmx_request(request) and (status_fragment or wants_partial_page(request)):
         return templates.TemplateResponse(
             request=request,
             name="fragments/process_policies_job_status.html",
             context=template_context,
             status_code=status_code,
-            headers={"Vary": "HX-Request"},
+            headers={"Vary": HTMX_VARY_HEADERS},
         )
     shell = build_shell_context(request, context)
     shell.update({"page_title": "Extraction job", **template_context})
@@ -385,7 +388,7 @@ def _job_status_response(
         name="pages/process_policies_job.html",
         context=shell,
         status_code=status_code,
-        headers={"Vary": "HX-Request"},
+        headers={"Vary": HTMX_VARY_HEADERS},
     )
 
 
@@ -436,11 +439,12 @@ def process_policies_page(
         ) from exc
     view = present_process_policies_list(result, upload=_upload_view(request))
     queue = _queue_view(request, context)
-    if request.headers.get("HX-Request", "").lower() == "true":
+    if wants_partial_page(request):
         return templates.TemplateResponse(
             request=request,
             name="fragments/process_policies_run_list.html",
             context={"runs": view},
+            headers={"Vary": HTMX_VARY_HEADERS},
         )
     shell = build_shell_context(request, context)
     shell.update({"page_title": "Process Policies", "runs": view, "queue": queue})
@@ -448,6 +452,7 @@ def process_policies_page(
         request=request,
         name="pages/process_policies.html",
         context=shell,
+        headers={"Vary": HTMX_VARY_HEADERS},
     )
 
 
@@ -1028,11 +1033,12 @@ def process_policies_run_detail(
         raise ResourceNotFoundError("Extraction run not found.")
     back = f"/policies/process?page={max(1, page)}"
     view = present_process_policies_detail(detail, back_href=back)
-    if request.headers.get("HX-Request", "").lower() == "true":
+    if wants_partial_page(request):
         return templates.TemplateResponse(
             request=request,
             name="fragments/process_policies_run_detail.html",
             context={"run": view},
+            headers={"Vary": HTMX_VARY_HEADERS},
         )
     shell = build_shell_context(request, context)
     shell.update({"page_title": f"Extraction run {run_id}", "run": view})
@@ -1040,4 +1046,5 @@ def process_policies_run_detail(
         request=request,
         name="pages/process_policies_run_detail.html",
         context=shell,
+        headers={"Vary": HTMX_VARY_HEADERS},
     )

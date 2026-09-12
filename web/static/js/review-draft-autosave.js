@@ -1,291 +1,135 @@
 (() => {
-  // Canonical serializeForm lives in form-serialize.js; fallback below keeps
-  // autosave working if that asset fails to load.
-  const REVIEW_SAVE_ONLY_FIELDS = new Set(
-    (window.TNIFormSerialize && window.TNIFormSerialize.REVIEW_SAVE_ONLY_FIELDS) || [
-      'confirm_existing_update',
-    ]
-  );
-  const REVIEW_DRAFT_AUTOSAVE_RETRY_DELAYS = [700, 1400, 2800];
-  let draftAutosaveTimer = null;
-  let draftAutosaveInFlight = false;
-  let draftAutosaveRetryCount = 0;
-  let queuedReviewDraftValues = null;
-  let activeReviewDraftAutosaveForm = null;
+  const {serializeForm, REVIEW_SAVE_ONLY_FIELDS} = window.TNIFormSerialize;
+  const retryDelays = [700, 1400, 2800];
+  let timer = null;
+  let inFlight = null;
+  let activeForm = null;
+  let retryCount = 0;
   let reviewSaveInProgress = false;
-  // Focus snapshot taken at autosave send time so the narrowed form-only swap
-  // can hand focus back to the field the user was editing.
-  let pendingAutosaveFocus = null;
-
-  const serializeForm =
-    (window.TNIFormSerialize && window.TNIFormSerialize.serializeForm) ||
-    ((form) => {
-      const data = new FormData(form);
-      const parts = [];
-      for (const [key, value] of data.entries()) {
-        if (key === '_csrf' || key === 'idempotency_key') continue;
-        if (REVIEW_SAVE_ONLY_FIELDS.has(key)) continue;
-        parts.push(`${key}=${String(value)}`);
-      }
-      parts.sort();
-      return parts.join('&');
-    });
-
-  const isReviewSaveOnlyControl = (target) => (
-    target instanceof HTMLInputElement && REVIEW_SAVE_ONLY_FIELDS.has(target.name)
-  );
-
-  const isDirtyLeaveForm = (form) => {
-    if (!(form instanceof HTMLFormElement) || !form.hasAttribute('data-dirty-leave')) return false;
-    const baseline = form.dataset.dirtyBaseline || '';
-    return serializeForm(form) !== baseline;
-  };
-
-  const reviewDraftForm = (form) => (
-    form instanceof HTMLFormElement && form.hasAttribute('data-review-draft-autosave')
-  );
-
-  document.body.addEventListener('htmx:responseError', (event) => {
-    const elt = event.detail?.elt;
-    const form = elt instanceof Element
-      ? elt.closest('form[data-review-draft-autosave]')
-      : null;
-    if (!reviewDraftForm(form) && !reviewDraftForm(elt)) return;
-    const announcement = document.querySelector('.global-status');
-    if (!announcement) return;
-    announcement.dataset.statusSource = 'review-draft-autosave-error';
-    announcement.textContent = 'Draft autosave could not be completed. Retrying your edits.';
-  });
-
-  const clearReviewDraftAutosaveRetryNotice = (form) => {
-    form?.querySelector('[data-review-draft-autosave-retry-notice]')?.remove();
-  };
-
-  const resetReviewDraftAutosaveRetries = (form) => {
-    draftAutosaveRetryCount = 0;
-    clearReviewDraftAutosaveRetryNotice(form);
-  };
-
-  const announceReviewDraftAutosaveRecovery = () => {
-    const announcement = document.querySelector('.global-status');
-    if (announcement?.dataset.statusSource !== 'review-draft-autosave-error') return;
-    announcement.textContent = 'Draft autosave recovered.';
-    delete announcement.dataset.statusSource;
-  };
-
-  const showReviewDraftAutosaveRetryNotice = (form) => {
-    if (!reviewDraftForm(form)
-      || form.querySelector('[data-review-draft-autosave-retry-notice]')) return;
-    const announcement = document.querySelector('.global-status');
-    if (announcement?.dataset.statusSource === 'review-draft-autosave-error') {
-      announcement.textContent = 'Draft autosave could not be completed. Your edits remain on this page; try again or save to the database.';
-      delete announcement.dataset.statusSource;
-    }
-    const notice = document.createElement('p');
-    notice.className = 'form-notice notice-error review-draft-status';
-    notice.setAttribute('role', 'alert');
-    notice.setAttribute('data-review-draft-autosave-retry-notice', '');
-    notice.textContent = 'Draft autosave could not be completed. Your edits remain on this page; try again or save to the database.';
-    form.prepend(notice);
-  };
-
-  const queueReviewDraftValues = (form) => {
-    if (reviewDraftForm(form)) queuedReviewDraftValues = new FormData(form);
-  };
-
-  const applyQueuedReviewDraftValues = (form, values) => {
-    if (!reviewDraftForm(form) || !(values instanceof FormData)) return;
-    for (const control of form.elements) {
-      if (!(control instanceof HTMLInputElement)
-        && !(control instanceof HTMLSelectElement)
-        && !(control instanceof HTMLTextAreaElement)) continue;
-      if (!control.name || control.name === '_csrf' || control.name === 'expected_draft_version') {
-        continue;
-      }
-      const saved = values.getAll(control.name);
-      if (control instanceof HTMLInputElement && ['checkbox', 'radio'].includes(control.type)) {
-        control.checked = saved.includes(control.value);
-      } else if (control instanceof HTMLSelectElement && control.multiple) {
-        for (const option of control.options) option.selected = saved.includes(option.value);
-      } else if (saved.length) {
-        control.value = saved[0];
-      }
-    }
-  };
-
+  const reviewDraftForm = (form) => form instanceof HTMLFormElement
+    && form.hasAttribute('data-review-draft-autosave');
+  const isReviewSaveOnlyControl = (control) => REVIEW_SAVE_ONLY_FIELDS.includes(control?.name);
+  const isDirtyLeaveForm = (form) => window.TNIDirtyLeave.isDirtyLeaveForm(form);
   const cancelPendingReviewDraftAutosave = () => {
-    if (draftAutosaveTimer) window.clearTimeout(draftAutosaveTimer);
-    draftAutosaveTimer = null;
-    queuedReviewDraftValues = null;
+    clearTimeout(timer);
+    timer = null;
   };
 
-  const captureAutosaveFocus = (form) => {
-    pendingAutosaveFocus = null;
-    const active = document.activeElement;
-    if (active instanceof HTMLElement && active.name && form.contains(active)) {
-      pendingAutosaveFocus = {
-        name: active.name,
-        start: typeof active.selectionStart === 'number' ? active.selectionStart : null,
-        end: typeof active.selectionEnd === 'number' ? active.selectionEnd : null,
-      };
+  const restoreValues = (form, values, saveOnly = false) => {
+    for (const control of form.elements) {
+      if (!control.name || ['_csrf', 'expected_draft_version', 'idempotency_key'].includes(control.name)) continue;
+      if (saveOnly && !isReviewSaveOnlyControl(control)) continue;
+      const saved = values.getAll(control.name);
+      if (['checkbox', 'radio'].includes(control.type)) control.checked = saved.includes(control.value);
+      else if (control.multiple && control.options) {
+        for (const option of control.options) option.selected = saved.includes(option.value);
+      } else if (saved.length && 'value' in control) control.value = saved[0];
     }
   };
 
-  const restoreAutosaveFocus = () => {
-    const snapshot = pendingAutosaveFocus;
-    pendingAutosaveFocus = null;
-    if (!snapshot || document.activeElement !== document.body) return;
-    const field = document.querySelector(
-      `form[data-review-draft-autosave] [name="${CSS.escape(snapshot.name)}"]`
-    );
-    if (!(field instanceof HTMLElement)) return;
-    field.focus({ preventScroll: true });
-    try {
-      if (snapshot.start !== null && typeof field.setSelectionRange === 'function') {
-        field.setSelectionRange(snapshot.start, snapshot.end ?? snapshot.start);
-      }
-    } catch (_) {
-      /* Non-text controls have no caret; focus alone is the win. */
-    }
-  };
-
-  // The section-level draft notice lives outside the autosave-swapped form.
-  // Mirror it from the autosave response so "Draft saved." keeps working.
-  const syncDraftNotice = (responseText) => {
-    const live = document.getElementById('process-policies-draft-notice');
-    if (!live || typeof responseText !== 'string' || !responseText) return;
-    let fresh = null;
-    try {
-      fresh = new DOMParser()
-        .parseFromString(responseText, 'text/html')
-        .getElementById('process-policies-draft-notice');
-    } catch (_) {
+  document.addEventListener('htmx:before:swap', (event) => {
+    const ctx = event.detail.ctx;
+    if (!ctx.reviewAutosave) return;
+    const form = ctx.sourceElement;
+    if (!form.isConnected || activeForm !== form) {
+      event.preventDefault();
       return;
     }
-    // Replace only: error bodies (500 pages, plain text) carry no slot and
-    // must never clear the live notice.
-    if (fresh) live.replaceWith(fresh);
-  };
+    ctx.latestValues = new FormData(form);
+    ctx.hasNewEdits = serializeForm(form) !== ctx.sentSnapshot;
+  });
+  document.addEventListener('htmx:after:swap', (event) => {
+    const ctx = event.detail.ctx;
+    if (!ctx.reviewAutosave || !ctx.sourceElement.isConnected) return;
+    const form = ctx.sourceElement;
+    if (ctx.latestValues) {
+      restoreValues(form, ctx.latestValues, ctx.response.status < 400 && !ctx.hasNewEdits);
+    }
+    if (ctx.response.status >= 200 && ctx.response.status < 300) {
+      window.TNIDirtyLeave.markSaved(form, ctx.sentSnapshot);
+    }
+  });
 
   const sendReviewDraftAutosave = (form) => {
-    if (reviewSaveInProgress) return;
-    if (!(form instanceof HTMLFormElement) || !form.isConnected) return;
-    if (!reviewDraftForm(form) || typeof htmx === 'undefined' || !isDirtyLeaveForm(form)) return;
-    if (draftAutosaveInFlight) {
-      queueReviewDraftValues(form);
-      return;
-    }
-    const action = form.dataset.reviewDraftAction;
-    if (!action) return;
-    draftAutosaveInFlight = true;
-    activeReviewDraftAutosaveForm = form;
-    captureAutosaveFocus(form);
-    form.addEventListener('htmx:afterRequest', (event) => {
-      const xhr = event.detail.xhr;
-      finishReviewDraftAutosave(form, xhr?.status ?? 0, xhr?.responseText);
-    }, { once: true });
-    // NOTE (Wave 3 debug): a full-section fallback via htmx.swap() was tried
-    // for 409s and reverted. htmx.swap() moves focus itself, the extra swap
-    // fires detach-blur which queues values, and the narrow swap cannot be
-    // reliably cancelled from here in 2.0.9 — the combination resent in a
-    // tight loop. 409s therefore take the same form-only path as 2xx, with
-    // the section-level conflict notice mirrored by syncDraftNotice below.
-    // Disposition badges/summaries refresh on the next save/discard instead.
-    htmx.ajax('POST', action, {
+    if (!reviewDraftForm(form) || !form.isConnected || reviewSaveInProgress || inFlight) return;
+    if (!isDirtyLeaveForm(form)) return;
+    if (activeForm !== form) retryCount = 0;
+    activeForm = form;
+    const sentSnapshot = serializeForm(form);
+    let responseStatus = 0;
+    let newEdits = false;
+    const finished = (event) => {
+      const ctx = event.detail.ctx;
+      if (!ctx.reviewAutosave) return;
+      responseStatus = ctx.response?.status || 0;
+      newEdits = ctx.hasNewEdits || false;
+    };
+    form.addEventListener('htmx:finally:request', finished);
+    inFlight = htmx.ajax('POST', form.dataset.reviewDraftAction, {
       source: form,
       target: '#process-policies-review-form',
-      swap: 'outerHTML',
+      swap: 'outerMorph',
       select: '#process-policies-review-form',
-    });
-  };
-
-  const scheduleReviewDraftAutosave = (form, delay = 700) => {
-    if (reviewSaveInProgress) return;
-    if (!reviewDraftForm(form) || typeof htmx === 'undefined') return;
-    if (draftAutosaveInFlight) {
-      queueReviewDraftValues(form);
-      return;
-    }
-    if (draftAutosaveTimer) window.clearTimeout(draftAutosaveTimer);
-    draftAutosaveTimer = window.setTimeout(() => {
-      draftAutosaveTimer = null;
-      sendReviewDraftAutosave(form);
-    }, delay);
-  };
-
-  const finishReviewDraftAutosave = (form, status, responseText) => {
-    if (form !== activeReviewDraftAutosaveForm) return;
-    activeReviewDraftAutosaveForm = null;
-    draftAutosaveInFlight = false;
-    if (reviewSaveInProgress) {
-      queuedReviewDraftValues = null;
-      pendingAutosaveFocus = null;
-      return;
-    }
-    const current = document.querySelector('form[data-review-draft-autosave]');
-    const retryable = status === 0 || status >= 500;
-    if (status >= 200 && status < 300) {
-      resetReviewDraftAutosaveRetries(current);
-      announceReviewDraftAutosaveRecovery();
-      syncDraftNotice(responseText);
-    } else if (status === 409 || status === 422) {
-      // Validation/stale responses swap the form only; mirror the
-      // section-level notice (e.g. version-conflict text) the same way.
-      syncDraftNotice(responseText);
-    }
-    restoreAutosaveFocus();
-    if (queuedReviewDraftValues) {
-      const values = queuedReviewDraftValues;
-      queuedReviewDraftValues = null;
-      applyQueuedReviewDraftValues(current, values);
-      scheduleReviewDraftAutosave(current, 0);
-    } else if (retryable && current) {
-      const retryDelay = REVIEW_DRAFT_AUTOSAVE_RETRY_DELAYS[draftAutosaveRetryCount];
-      if (retryDelay === undefined) {
-        showReviewDraftAutosaveRetryNotice(current);
-      } else {
-        draftAutosaveRetryCount += 1;
-        scheduleReviewDraftAutosave(current, retryDelay);
+      reviewAutosave: true,
+      sentSnapshot,
+    }).finally(() => {
+      form.removeEventListener('htmx:finally:request', finished);
+      inFlight = null;
+      if (!form.isConnected || activeForm !== form || reviewSaveInProgress) return;
+      if (responseStatus >= 200 && responseStatus < 300) {
+        retryCount = 0;
+        form.querySelector('[data-review-draft-autosave-retry-notice]')?.remove();
+        const status = document.querySelector('.global-status');
+        if (status?.dataset.statusSource === 'review-draft-autosave-error') {
+          status.textContent = 'Draft autosave recovered.';
+          delete status.dataset.statusSource;
+        }
+        if (newEdits && isDirtyLeaveForm(form)) scheduleReviewDraftAutosave(form, 0);
+      } else if (responseStatus === 0 || responseStatus >= 500) {
+        const delay = retryDelays[retryCount++];
+        const status = document.querySelector('.global-status');
+        if (delay !== undefined) {
+          if (status) {
+            status.dataset.statusSource = 'review-draft-autosave-error';
+            status.textContent = 'Draft autosave could not be completed. Retrying your edits.';
+          }
+          scheduleReviewDraftAutosave(form, delay);
+        } else if (!form.querySelector('[data-review-draft-autosave-retry-notice]')) {
+          const notice = document.createElement('p');
+          notice.className = 'form-notice notice-error review-draft-status';
+          notice.setAttribute('role', 'alert');
+          notice.setAttribute('data-review-draft-autosave-retry-notice', '');
+          notice.textContent = 'Draft autosave could not be completed. Your edits remain on this page; try again or save to the database.';
+          form.prepend(notice);
+          if (status) { status.textContent = ''; delete status.dataset.statusSource; }
+        }
       }
-    }
+      // 409/422 remain visible and dirty. Retry only after another user edit.
+    });
+    return inFlight;
   };
-
-  const scheduleChangedReviewDraftAutosave = (form) => {
-    resetReviewDraftAutosaveRetries(form);
-    scheduleReviewDraftAutosave(form);
+  const scheduleReviewDraftAutosave = (form, delay = 700) => {
+    cancelPendingReviewDraftAutosave();
+    timer = setTimeout(() => sendReviewDraftAutosave(form), delay);
   };
-
-  document.body.addEventListener('input', (event) => {
-    if (isReviewSaveOnlyControl(event.target)) return;
-    const form = event.target?.closest?.('form[data-review-draft-autosave]');
-    if (form) scheduleChangedReviewDraftAutosave(form);
-  });
-  document.body.addEventListener('change', (event) => {
+  const changed = (event) => {
     if (isReviewSaveOnlyControl(event.target)) {
       event.target.closest('.update-confirmation')?.classList.remove('is-invalid');
       return;
     }
-    const form = event.target?.closest?.('form[data-review-draft-autosave]');
-    if (form) scheduleChangedReviewDraftAutosave(form);
-  });
+    const form = event.target.closest('form[data-review-draft-autosave]');
+    if (!form || reviewSaveInProgress) return;
+    retryCount = 0;
+    scheduleReviewDraftAutosave(form);
+  };
+  document.body.addEventListener('input', changed);
+  document.body.addEventListener('change', changed);
   document.body.addEventListener('focusout', (event) => {
     if (isReviewSaveOnlyControl(event.target)) return;
-    const form = event.target?.closest?.('form[data-review-draft-autosave]');
-    // Swaps detach the focused field, firing focusout on a stale subtree.
-    // Never resend from a detached form: its baseline predates the swap and
-    // always reads dirty, which self-perpetuates (observed as a 409 storm).
-    if (!form?.isConnected) return;
-    if (!reviewDraftForm(form) || !isDirtyLeaveForm(form)) return;
-    if (draftAutosaveTimer) window.clearTimeout(draftAutosaveTimer);
-    draftAutosaveTimer = null;
+    const form = event.target.closest('form[data-review-draft-autosave]');
+    if (!form?.isConnected || !isDirtyLeaveForm(form) || reviewSaveInProgress) return;
+    cancelPendingReviewDraftAutosave();
     sendReviewDraftAutosave(form);
-  }, true);
-
-  document.body.addEventListener('htmx:beforeSwap', (event) => {
-    if (!reviewSaveInProgress) return;
-    if (event.detail?.target?.id === 'process-policies-review') {
-      event.preventDefault();
-    }
   });
 
   document.body.addEventListener('invalid', (event) => {
@@ -351,32 +195,41 @@
     input.focus();
   });
 
-  document.body.addEventListener('click', (event) => {
-    const discard = event.target?.closest?.('[data-review-draft-discard]');
+  document.body.addEventListener('click', async (event) => {
+    const discard = event.target.closest('[data-review-draft-discard]');
     if (!discard) return;
     event.preventDefault();
-    if (typeof htmx === 'undefined') return;
-    const action = discard.dataset.reviewDraftDiscardAction;
-    if (!action) return;
-    const form = discard.closest('form.review-save-form');
-    const resumeAutosave = reviewDraftForm(form);
-    cancelPendingReviewDraftAutosave();
-    form?.removeAttribute('data-review-draft-autosave');
-    htmx.ajax('POST', action, {
-      source: form || discard,
-      target: '#process-policies-review',
-      swap: 'outerHTML',
-      values: form || undefined,
-    }).finally(() => {
-      if (resumeAutosave && form.isConnected) form.setAttribute('data-review-draft-autosave', '');
-    });
-  });
-
-  document.body.addEventListener('submit', (event) => {
-    const form = event.target;
-    if (!(form instanceof HTMLFormElement)) return;
-    if (!form.hasAttribute('data-review-draft-autosave')) return;
+    if (reviewSaveInProgress) return;
+    const form = discard.closest('form');
     reviewSaveInProgress = true;
     cancelPendingReviewDraftAutosave();
+    await inFlight;
+    if (form.isConnected) {
+      await htmx.ajax('POST', discard.dataset.reviewDraftDiscardAction, {
+        source: form, target: '#process-policies-review', swap: 'outerHTML',
+      });
+    }
+    reviewSaveInProgress = false;
+  });
+
+  document.body.addEventListener('submit', async (event) => {
+    const form = event.target;
+    if (!reviewDraftForm(form) && form.id !== 'process-policies-skip-form') return;
+    if (event.defaultPrevented) return;
+    cancelPendingReviewDraftAutosave();
+    if (reviewSaveInProgress) {
+      event.preventDefault();
+      return;
+    }
+    reviewSaveInProgress = true;
+    if (inFlight) {
+      event.preventDefault();
+      const submitter = event.submitter;
+      await inFlight;
+      reviewSaveInProgress = false;
+      if (form.isConnected) form.requestSubmit(submitter?.isConnected ? submitter : undefined);
+    }
+    // If native validation or another listener prevents submission, allow edits.
+    setTimeout(() => { reviewSaveInProgress = false; }, 0);
   });
 })();

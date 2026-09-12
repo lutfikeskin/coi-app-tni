@@ -1,81 +1,44 @@
-// Wave 2 split of app.js: pure move, no logic changes. Load order in
-// web/templates/shell/base.html (all `defer`, document order) is the contract:
-// form-serialize -> upload -> combobox -> dirty-leave -> pdf-viewer -> app.
 (() => {
-  // Save-time-only controls. Checking them must not mark the review dirty or
-  // trigger draft autosave, or the HTMX swap unchecks the box and Save looks dead.
-  // Canonical definitions live in form-serialize.js (window.TNIFormSerialize);
-  // the locals below are a fallback if that asset fails to load.
-  const REVIEW_SAVE_ONLY_FIELDS = new Set(
-    (window.TNIFormSerialize && window.TNIFormSerialize.REVIEW_SAVE_ONLY_FIELDS) || [
-      'confirm_existing_update',
-    ]
-  );
-
-  const serializeForm =
-    (window.TNIFormSerialize && window.TNIFormSerialize.serializeForm) ||
-    ((form) => {
-      const data = new FormData(form);
-      const parts = [];
-      for (const [key, value] of data.entries()) {
-        if (key === '_csrf' || key === 'idempotency_key') continue;
-        if (REVIEW_SAVE_ONLY_FIELDS.has(key)) continue;
-        parts.push(`${key}=${String(value)}`);
-      }
-      parts.sort();
-      return parts.join('&');
-    });
-
+  const baselines = new WeakMap();
+  const serializeForm = window.TNIFormSerialize.serializeForm;
   const dirtyLeaveForms = () => [...document.querySelectorAll('form[data-dirty-leave]')];
-
+  const markSaved = (form, snapshot = serializeForm(form)) => {
+    baselines.set(form, snapshot);
+    form.dataset.dirtyBaseline = snapshot;
+  };
   const markDirtyLeaveBaselines = () => {
     dirtyLeaveForms().forEach((form) => {
-      form.dataset.dirtyBaseline = serializeForm(form);
-      form.dataset.dirty = '0';
+      if (!baselines.has(form)) markSaved(form);
     });
   };
-
-  const isDirtyLeaveForm = (form) => {
-    if (!(form instanceof HTMLFormElement) || !form.hasAttribute('data-dirty-leave')) return false;
-    const baseline = form.dataset.dirtyBaseline || '';
-    return serializeForm(form) !== baseline;
-  };
-
-  const anyDirtyLeave = () => dirtyLeaveForms().some((form) => isDirtyLeaveForm(form));
-
-  const dirtyLeaveMessage = () => {
-    const form = dirtyLeaveForms().find((item) => isDirtyLeaveForm(item));
-    return form?.dataset.dirtyLeaveMessage
-      || 'You have unsaved changes. Leave without saving?';
-  };
+  const isDirtyLeaveForm = (form) => form instanceof HTMLFormElement
+    && form.hasAttribute('data-dirty-leave')
+    && serializeForm(form) !== baselines.get(form);
+  const anyDirtyLeave = () => dirtyLeaveForms().some(isDirtyLeaveForm);
+  const dirtyLeaveMessage = () => dirtyLeaveForms().find(isDirtyLeaveForm)?.dataset.dirtyLeaveMessage
+    || 'You have unsaved changes. Leave without saving?';
+  const confirmLeave = () => !anyDirtyLeave() || window.confirm(dirtyLeaveMessage());
+  let nativeSubmit = false;
 
   markDirtyLeaveBaselines();
-  document.body.addEventListener('htmx:afterSwap', () => {
-    markDirtyLeaveBaselines();
+  document.addEventListener('htmx:after:swap', markDirtyLeaveBaselines);
+  document.body.addEventListener('submit', (event) => {
+    // Native saves carry the fields to the server. Failed HTMX saves do not
+    // advance baselines or suppress a later leave warning.
+    queueMicrotask(() => {
+      if (!event.defaultPrevented && !event.target.matches('[hx-post], [hx-get]')) {
+        nativeSubmit = true;
+        window.setTimeout(() => { nativeSubmit = false; }, 2000);
+      }
+    });
   });
-
-  document.body.addEventListener('input', (event) => {
-    const form = event.target?.closest?.('form[data-dirty-leave]');
-    if (!(form instanceof HTMLFormElement)) return;
-    form.dataset.dirty = isDirtyLeaveForm(form) ? '1' : '0';
-  });
-  document.body.addEventListener('change', (event) => {
-    const form = event.target?.closest?.('form[data-dirty-leave]');
-    if (!(form instanceof HTMLFormElement)) return;
-    form.dataset.dirty = isDirtyLeaveForm(form) ? '1' : '0';
-  });
-
   window.addEventListener('beforeunload', (event) => {
-    if (!anyDirtyLeave()) return;
+    if (nativeSubmit || !anyDirtyLeave()) return;
     event.preventDefault();
     event.returnValue = '';
   });
-
   window.TNIDirtyLeave = {
-    dirtyLeaveForms,
-    isDirtyLeaveForm,
-    anyDirtyLeave,
-    dirtyLeaveMessage,
-    markDirtyLeaveBaselines,
+    dirtyLeaveForms, isDirtyLeaveForm, anyDirtyLeave, dirtyLeaveMessage,
+    markDirtyLeaveBaselines, markSaved, confirmLeave,
   };
 })();

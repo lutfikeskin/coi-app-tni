@@ -3,7 +3,7 @@
   <ul class="coi-combobox-options" role="listbox" aria-label="Holder library">
     {% for holder in picker.holders %}
     <li role="presentation" data-combobox-option-item>
-      <form method="post" action="{{ picker.select_holder_action }}" data-allow-error-swap hx-post="{{ picker.select_holder_action }}" hx-target="#create-coi-workspace" hx-swap="outerHTML" hx-push-url="true">
+      <form hx-boost="false" method="post" action="{{ picker.select_holder_action }}" hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ picker.select_holder_action }}" hx-target="#create-coi-workspace" hx-swap="outerHTML" hx-push-url="true">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <input type="hidden" name="policy_id" value="{{ picker.selected_policy_id or '' }}">
         <input type="hidden" name="mode" value="{{ picker.mode }}">

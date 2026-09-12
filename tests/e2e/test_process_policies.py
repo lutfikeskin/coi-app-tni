@@ -211,7 +211,7 @@ def test_review_draft_recovery_preserves_unrelated_htmx_error(
           htmx.ajax('GET', '/not-found', { source, target: '#process-policies-review' });
         }"""
     )
-    unrelated_error = "The page could not be refreshed. Your search options are unchanged."
+    unrelated_error = "The request could not be completed. Your edits remain on this page."
     expect(admin_page.locator(".global-errors")).to_have_text(
         unrelated_error, timeout=10_000
     )
@@ -372,6 +372,14 @@ def _forged_conflict_body(admin_page):
         flags=re.DOTALL,
     )
     assert "STALENESS-MARKER-409" in forged
+    # Draft responses now deliver the notice as a targeted HTMX 4 partial.
+    forged = re.sub(
+        r'(<p id="process-policies-draft-notice"[^>]*>.*?</p>)',
+        r'<hx-partial hx-target="#process-policies-draft-notice" hx-swap="outerHTML">\1</hx-partial>',
+        forged,
+        count=1,
+        flags=re.DOTALL,
+    )
     return forged
 
 
@@ -403,8 +411,9 @@ def test_review_autosave_conflict_syncs_notice(admin_page, base_url, e2e_seed):
     expect(admin_page.locator("#process-policies-review")).to_be_visible()
     expect(admin_page.locator("#process-policies-review-form")).to_be_visible()
     expect(admin_page.locator("#review-pdf-viewer")).to_be_visible()
-    # Autosave keeps trying while the form is genuinely dirty.
-    assert attempts >= 2, "autosave gave up while dirty"
+    # A conflict remains visible without an automatic retry loop.
+    admin_page.wait_for_timeout(1_600)
+    assert attempts == 1
     _conflict_console_filter(errors)
     assert_no_csrf_json_error(admin_page)
 
@@ -430,8 +439,11 @@ def test_review_autosave_conflict_recovers_on_next_keystroke(admin_page, base_ur
 
     admin_page.route(re.compile(r".*/review/draft$"), intercept_conflict)
     admin_page.locator('input[name="insured_name"]').fill("Conflict proof")
-    # send#1 forged-409; send#2 hits the real server, which rejects v99 as
-    # stale and renders its own conflict notice via the narrow swap.
+    expect(admin_page.get_by_text("STALENESS-MARKER-409")).to_be_visible(timeout=10_000)
+    admin_page.wait_for_timeout(1_000)
+    assert attempts == 1
+    # A new edit retries v99; the server rejects it and supplies its version.
+    admin_page.locator('input[name="insured_name"]').fill("Conflict proof retry")
     expect(admin_page.get_by_text("changed after you opened it")).to_be_visible(timeout=15_000)
     expect(admin_page.locator("#process-policies-review")).to_be_visible()
     expect(admin_page.locator("#process-policies-review-form")).to_be_visible()

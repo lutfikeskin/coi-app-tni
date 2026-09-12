@@ -25,14 +25,14 @@
   {% endif %}
 
   {% if customer.show_personal_name_repair %}
-  <form
+  <form hx-boost="false"
     class="identity-editor"
     method="post"
     action="{{ customer.personal_name_action }}"
-    data-allow-error-swap hx-post="{{ customer.personal_name_action }}"
+    hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ customer.personal_name_action }}"
     hx-target="#customer-identity"
     hx-swap="outerHTML"
-    hx-disabled-elt="find button[type='submit']"
+    hx-disable="find button[type='submit']"
   >
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="version" value="{{ customer.version }}">
@@ -55,14 +55,14 @@
   </form>
   {% endif %}
 
-  <form
+  <form hx-boost="false"
     class="identity-editor"
     method="post"
     action="{{ customer.entities_action }}"
-    data-allow-error-swap hx-post="{{ customer.entities_action }}"
+    hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ customer.entities_action }}"
     hx-target="#customer-identity"
     hx-swap="outerHTML"
-    hx-disabled-elt="find button[type='submit']"
+    hx-disable="find button[type='submit']"
   >
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="version" value="{{ customer.version }}">

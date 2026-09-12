@@ -11,12 +11,12 @@
   <p>{{ full_policy_database_report.message }}</p>
   {% if full_policy_database_report.jobs_available %}
   <div class="report-actions">
-    <form method="post" action="/database/reports/full-policy-database/csv/jobs">
+    <form hx-boost="false" method="post" action="/database/reports/full-policy-database/csv/jobs">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <input type="hidden" name="idempotency_key" value="{{ full_policy_database_job_idempotency_key }}-csv">
       <button class="row-action" type="submit">Generate CSV zip in background</button>
     </form>
-    <form method="post" action="/database/reports/full-policy-database/xlsx/jobs">
+    <form hx-boost="false" method="post" action="/database/reports/full-policy-database/xlsx/jobs">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <input type="hidden" name="idempotency_key" value="{{ full_policy_database_job_idempotency_key }}-xlsx">
       <button class="danger-action report-primary-action" type="submit">Generate Excel in background</button>

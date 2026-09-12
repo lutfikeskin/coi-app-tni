@@ -6,6 +6,7 @@ Living execution plans follow [`docs/execplans/PLANS.md`](PLANS.md). Keep each p
 
 | Plan | Purpose |
 |---|---|
+| [`htmx_4_migration.md`](htmx_4_migration.md) | Migrate the operational frontend to HTMX 4 and record browser acceptance before merge. |
 | [`customer_servicing_identity_application_lifecycle.md`](customer_servicing_identity_application_lifecycle.md) | Preserve servicing-customer identity for commercial policies and accept Application documents as bound policies. |
 | [`railway_postgres_data_import_2026-07.md`](railway_postgres_data_import_2026-07.md) | Complete the remaining authenticated staging smoke evidence for the Railway PostgreSQL import. |
 | [`reduce_extraction_runtime_memory_2026-07.md`](reduce_extraction_runtime_memory_2026-07.md) | Bound extraction runtime memory without changing extraction results. |

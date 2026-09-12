@@ -35,7 +35,7 @@
     </div>
   </dl>
 
-  <form class="bx-results-filter" method="get" action="{{ page.results.filter_action }}"
+  <form hx-boost="false" class="bx-results-filter" method="get" action="{{ page.results.filter_action }}"
     hx-get="{{ page.results.filter_action }}" hx-target="#bitrix-preview-results" hx-swap="outerHTML" hx-push-url="true"
     hx-trigger="submit, change">
     <div class="bx-field">
@@ -97,9 +97,9 @@
   <div class="bx-import-bar">
     <a href="{{ page.results.export_href }}" class="bx-btn-outline">Download CSV</a>
 
-    <form class="bx-import-form" method="post" action="{{ page.results.apply_action }}"
-      data-allow-error-swap hx-post="{{ page.results.apply_action }}" hx-target="#bitrix-preview-workspace" hx-swap="outerHTML"
-      hx-disabled-elt="find button[type='submit']">
+    <form hx-boost="false" class="bx-import-form" method="post" action="{{ page.results.apply_action }}"
+      hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ page.results.apply_action }}" hx-target="#bitrix-preview-workspace" hx-swap="outerHTML"
+      hx-disable="find button[type='submit']">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <input type="hidden" name="preview_token" value="{{ page.results.preview_token }}">
       <input type="hidden" name="status" value="{{ page.results.status }}">
