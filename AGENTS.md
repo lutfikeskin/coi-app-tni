@@ -388,7 +388,7 @@ Live provider tests require explicit authorization and suitable credentials/fixt
 
 ## Future Work
 
-Current priorities and open gates: [Roadmap](docs/ROADMAP.md). The prioritized
+Current priorities live in the local-only file `docs/ROADMAP.md`. The prioritized
 handoff backlog lives in the local-only file `docs/ROADMAP.local.md`
 (gitignored, not present in fresh clones; ask the repository owner for the
 current copy). Work top to bottom within each tier; externally owned

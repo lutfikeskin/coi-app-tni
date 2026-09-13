@@ -1,4 +1,4 @@
-> Historical record, archived 2026-09-07. This is not an active implementation instruction. Paths, branch names, and status statements below describe the original work and may no longer exist. Current behavior and open gates are documented in [Architecture](../ARCHITECTURE.md), [Roadmap](../ROADMAP.md), and [Operations](../OPERATIONS.md).
+> Historical record, archived 2026-09-07. This is not an active implementation instruction. Paths, branch names, and status statements below describe the original work and may no longer exist. Current behavior is documented in [Architecture](../ARCHITECTURE.md) and [Operations](../OPERATIONS.md).
 
 # Frontend Audit Remediation Plan
 

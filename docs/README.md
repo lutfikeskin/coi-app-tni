@@ -13,7 +13,6 @@ These documents explain intent, decisions, and operating context. Current runtim
 | Repository navigation and ownership | This document |
 | Historical implementation records | [`history/README.md`](history/README.md) |
 | System boundaries, runtime composition, migration architecture | [`ARCHITECTURE.md`](ARCHITECTURE.md) |
-| Current state, sequencing, gates, deferred work | [`ROADMAP.md`](ROADMAP.md) |
 | Focused tests, local runs, closure gates | [`DEVELOPMENT.md`](DEVELOPMENT.md) |
 | Extraction, cache, canonical limits, accuracy | [`EXTRACTION.md`](EXTRACTION.md) |
 | Identifier protection experiment (separate branch; not on main) | [`IDENTIFIER_PROTECTION.md`](IDENTIFIER_PROTECTION.md) |
@@ -21,11 +20,11 @@ These documents explain intent, decisions, and operating context. Current runtim
 | Authentication, authorization, CSRF, secrets, safe errors | [`SECURITY.md`](SECURITY.md) |
 | Local services, workers, storage, deployment, cutover, recovery | [`OPERATIONS.md`](OPERATIONS.md) |
 | Observable workflow and parity contracts | [`page-contracts/README.md`](page-contracts/README.md) |
-| Living implementation plans | [`execplans/README.md`](execplans/README.md) |
-| ExecPlan lifecycle and authoring | [`docs/execplans/PLANS.md`](execplans/PLANS.md) |
 
 ## Ownership rules
 
-The eight active authorities are this router plus [`ARCHITECTURE.md`](ARCHITECTURE.md), [`ROADMAP.md`](ROADMAP.md), [`DEVELOPMENT.md`](DEVELOPMENT.md), [`EXTRACTION.md`](EXTRACTION.md), [`DATABASE.md`](DATABASE.md), [`SECURITY.md`](SECURITY.md), and [`OPERATIONS.md`](OPERATIONS.md). `ARCHITECTURE.md` owns technical boundaries; page contracts own observable behavior and cutover evidence. `ROADMAP.md` owns current work and gates; living ExecPlans own implementation detail. `OPERATIONS.md` owns executable deployment and recovery procedure.
+The seven active authorities are this router plus [`ARCHITECTURE.md`](ARCHITECTURE.md), [`DEVELOPMENT.md`](DEVELOPMENT.md), [`EXTRACTION.md`](EXTRACTION.md), [`DATABASE.md`](DATABASE.md), [`SECURITY.md`](SECURITY.md), and [`OPERATIONS.md`](OPERATIONS.md). `ARCHITECTURE.md` owns technical boundaries; page contracts own observable behavior and cutover evidence. `OPERATIONS.md` owns executable deployment and recovery procedure.
+
+Roadmaps, implementation plans, and task prompts are local-only planning material and are not included in fresh clones.
 
 Use code search and language-server references after choosing an entry point.
