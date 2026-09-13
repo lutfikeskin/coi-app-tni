@@ -3,74 +3,38 @@
 | Field | Value |
 |---|---|
 | Contract ID | `FC-02` |
-| Surface type | Shared mutation flow |
-| Route or entry point | Database detail/edit; Dashboard handoff |
-| Roles | Operator/admin according to backend permission policy |
-| Migration wave | 2 |
-| Status | Approved |
-| Backend sources | `views/edit_dialog.py`, `views/policy_update_diff_display.py`, `core/application/portfolio.py`, `core/application/policy_review.py`, `core/history_service.py` |
+| Surface type | Shared policy mutation and history flow |
+| Route or entry point | Database policy detail/edit/history routes |
+| Roles | Operator and admin with the relevant policy capability |
+| Current state | Used by Database routes |
+| Backend sources | `web/routes/database.py`, `web/presenters/database.py`, `web/presenters/history_display.py`, `core/application/portfolio.py`, `core/application/policy_review.py`, `core/history_service.py` |
 
 ## Goal and boundaries
 
-Safely edit policy details and collections, inspect history, and delete a policy with understood impact. The presentation layer does not recalculate canonical coverage/limits, collection signatures, history diffs, recency, or customer cleanup.
+Edit policy scalar and collection data, inspect historical changes, and delete a policy with explicit impact. Canonical normalization, validation, history, recency, and customer cleanup remain server-owned.
 
-## Parity baseline
+## Current behavior
 
-Edit Details, Coverages, Vehicles, Drivers, Additional Interests, and Changes Timeline. Save through backend services with normalization and history. Show related data and user-visible diffs. Delete only through a danger-zone confirmation and return cleanup/result information.
+- Policy detail is read at `GET /database/policies/{policy_id}`. Separate GET/POST editors exist for details, vehicles, drivers, coverages, interests, and delete confirmation.
+- Editors submit CSRF and the current policy version. Successful changes return refreshed canonical detail/history; invalid values or version conflicts return the editor with submitted values.
+- `GET /database/policies/{policy_id}/history` renders history timeline/change detail. An unchanged save does not create a new historical revision.
+- `GET/POST /database/policies/{policy_id}/delete` shows and processes explicit confirmation. The backend reports whether an extraction-only customer profile is removed or a linked profile is retained.
 
-## Server-rendered UX improvements
+## Interactions and states
 
-Separate read and edit modes, use conflict-safe version tokens, preserve a draft through recoverable failures, provide a review-changes step for material mutations, and use a dedicated history panel/page instead of nested expanders.
+| Trigger | Result | Failure behavior |
+|---|---|---|
+| Enter editor | Current values and version token | Missing/unauthorized policy is rejected |
+| Submit valid edit | Canonical refreshed section/detail and history outcome | Validation/version conflict preserves entered values |
+| View history | Timeline and sanitized changes | Missing policy/history returns clear state |
+| Confirm delete | Policy removed and list notice explains cleanup | Missing confirmation or conflict leaves policy intact |
 
-## Information architecture and visual elements
+The flow covers read, edit, dirty/validation, conflict, no-op, saved, history-empty, delete-confirming, deleted, and failure states. The current routes do not implement autosave; authoritative edits occur on explicit POST.
 
-Policy context/header; section navigation; structured forms/editable tables; validation summary; change preview; save/cancel actions; history timeline; delete danger zone. Reusable candidates: `PolicyEditor`, `CollectionEditor`, `ChangePreview`, `HistoryTimeline`, `ConflictBanner`, `DeleteConfirmation`.
+## Data, security, and accessibility
 
-## Interactions and results
+Policy update/delete services own field and collection validation, diff/history creation, optimistic version checks, and cleanup. Capability and tenant checks happen server-side; forms use CSRF and reject mass-assignment fields. Audit records include action/outcome and sanitized changed-field metadata. Forms group fields semantically, link summary and row errors, communicate changes with text, and keep delete impact in the confirmation surface.
 
-| Trigger | Preconditions | Result | Backend effect | Failure behavior |
-|---|---|---|---|---|
-| Enter edit | Current detail loaded | Editable draft | None | Missing/forbidden policy blocks edit |
-| Save section/all | Valid draft + current version | Updated detail/history | Policy persistence/history/audit mutation | Field errors or version conflict preserve draft |
-| Cancel/leave | Dirty draft | Confirm discard or remain | None | Never silently discard |
-| View history/version | Policy exists | Show event metadata and changes | Read history | Retained/missing history has clear state |
-| Delete | Strong confirmation + permission | Remove policy and navigate | Audited delete/customer cleanup | Dependency/conflict leaves policy intact |
+## Dependencies
 
-## User flows
-
-Primary: inspect policy → edit section → validate → review changes → save → refreshed detail/history. Alternatives: no-op save, conflict with newer edit, invalid collection row, network retry, cancel dirty draft, inspect history, delete and clean orphan customer where backend decides.
-
-## State model
-
-Read loading/error/stale; edit clean/dirty/validating/invalid/saving/saved; no-op; conflict; history loading/empty; deletion confirming/deleting/deleted/failed. A conflict compares latest server version and user draft; never overwrite silently.
-
-## Data and validation
-
-Collect policy scalar fields and coverage/vehicle/driver/interest collections. Backend owns normalization, NAIC/VIN/year/GVW rules, coverage ontology, GL projections, diff computation, history, recency, identity/customer cleanup, and permissions. Use stable row ids where available.
-
-## Backend and HTTP trace
-
-- Services: portfolio update/delete capabilities, policy review/normalization, history and collection comparison.
-- Capabilities: detail with version token; validate/update; computed change preview; paginated history; delete impact preview; confirmed delete.
-- Mutations require idempotency/version preconditions and return canonical refreshed DTOs.
-
-## Security, audit, telemetry, and performance
-
-Authorize field/operation access server-side and prevent mass assignment. Audit material saves and deletes with changed-field names, not sensitive values. Do not treat unchanged save as verified ground truth. Paginate history and large collections; validate server-side in one bounded request.
-
-## Accessibility and responsive behavior
-
-Forms use semantic groups, row-level and summary errors, keyboard table editing, and predictable save focus. Change preview communicates additions/removals/modifications with text, not color. Delete confirmation describes policy/customer impact. Narrow screens use section pages/drawers without dropping fields.
-
-## Acceptance criteria and parity checklist
-
-- [ ] All six current edit/history sections are covered.
-- [ ] Canonical normalization/diff/history rules remain backend-owned.
-- [ ] Dirty leave, validation, no-op, conflict, retry, and delete states are testable.
-- [ ] Saves and deletes are audited without sensitive values.
-- [ ] Unchanged saves are not treated as human verification.
-- [ ] Deletion impact is previewed and confirmed.
-
-## Dependencies, sources, and decisions
-
-Entered from PC-02/PC-04 and may use FC-01. Exact autosave policy defaults to none for authoritative policy mutations until explicitly approved.
+Entered from PC-02 or PC-04 and uses FC-01 for policy context. Database detail owns the resulting current projection; history remains immutable backend data.

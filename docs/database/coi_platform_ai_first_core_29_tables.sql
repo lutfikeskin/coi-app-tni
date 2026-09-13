@@ -13,21 +13,11 @@
 --   * Immutable policy revisions plus current operational projections
 --   * Background jobs, generated artifacts and redacted audit history
 --
--- Deferred:
---   * Fine-grained capability RBAC
---   * Separate Person / Organization subtype tables
---   * Party aliases and complex relationships
---   * Source-assertion merge engine
---   * Life and Health detail tables
---   * Claims, billing, payments, commissions and accounting
---   * Policy transaction ledger and standalone endorsement aggregate
---   * Carrier / AMS / CRM integration connection tables until a real integration requires them
---   * Generic OCR / page-region / extraction-candidate infrastructure
---
 -- DESIGN BASELINE ONLY.
--- Do not apply this file directly to the existing application database.
--- Reconcile it with the current SQLAlchemy/Alembic head and implement it as
--- small additive migrations under the pipeline-migration ExecPlan.
+-- This 29-table proposal is retained as a conceptual reference and is not the
+-- runtime schema. Do not apply it directly to the existing application database.
+-- Reconcile it with the current SQLAlchemy/Alembic head before proposing any
+-- schema change. Use a new additive migration for an approved change.
 -- =============================================================================
 
 BEGIN;

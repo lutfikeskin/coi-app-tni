@@ -3,91 +3,43 @@
 | Field | Value |
 |---|---|
 | Contract ID | `PC-03` |
-| Surface type | Page with long-running workflow |
-| Route or entry point | Conceptual `/policies/process` |
-| Roles | Operator, admin; configured extraction API required for upload |
-| Migration wave | 3 |
-| Status | Approved |
-| Backend sources | `views/process_policies*.py`, `views/process_policy_limit_fields.py`, `core/application/policy_review.py`, `core/application/extraction_runs.py`, `web/routes/process_policies.py` |
-
-> **Progress note (reconciled 2026-07-28):** Wave 3 code now includes ExtractionRun history, bounded multi-file upload, durable queue/cancel/retry, PDF/evidence/confidence review, scalar/collection/flat-limit editors, restore controls, owner-scoped durable drafts, manual and endorsement paths, customer/duplicate decisions, full update diff, explicit update-versus-create, relationship actions, and save/skip continuation. Status remains Approved (not Implemented) until focused scenario coverage, operator parity, staging telemetry, feature flags, rollback, PostgreSQL/object-storage gates, and cutover evidence are complete.
->
-> **UX remediation note (2026-07-17):** Failed-job status now prioritizes safe failure guidance, derives retry availability from the source artifact, and offers replay-safe retry actions for native and HTMX requests. The upload form exposes only canonical policy-type routing choices with Commercial Auto as the Streamlit-parity default. Live tester-document memorandum reproduction remains blocked; deterministic memorandum routing tests remain green.
->
-> **UX overhaul note (2026-07-20):** Process Policies presentation now uses a focused upload surface, actionable-vs-settled queue rails, a shared completion fragment, and a PDF-left / form-right review workbench with same-origin PDF iframe embedding. See FC-03 and `docs/execplans/process_policies_ux_overhaul.md`.
->
-> **Happy-path note (2026-08-19):** A clean extraction is saved from the workspace Ready list (Save plus Review). Succeeded job URLs with a usable review payload continue into `/review`. Existing-policy updates still require review and `confirm_existing_update`. Create COI is offered on the post-save banner, not as a third queue action. See `docs/execplans/process_policies_happy_path_simplification.md`.
->
-> **Review-disposition note (2026-08-27):** Ready items are ranked by deterministic system disposition (`BLOCK`, then `REVIEW`, then `PASS`). Queue direct-save is available only for `PASS`; `REVIEW` and `BLOCK` remain human-review paths. Bounded reason codes are shown without raw validation messages or source values. Model confidence is historical metadata only and does not affect order or save authority.
+| Surface type | Upload, job queue, review, and manual-entry workspace |
+| Route or entry point | `/policies/process`, `/policies/process/jobs/{job_uuid}*`, `/policies/process/manual`, `/policies/process/runs/{run_id}` |
+| Roles | Operator and admin with `POLICY_WRITE`; uploads also require extraction jobs enabled |
+| Current state | Available in the web application |
+| Backend sources | `web/routes/process_policies.py`, `web/presenters/process_policies.py`, `web/presenters/process_policies_decision.py`, `core/application/extraction_jobs.py`, `core/application/extraction_review.py`, `core/application/extraction_runs.py` |
 
 ## Goal and boundaries
 
-Create or update policies from uploaded insurance documents or manual entry while requiring human review where needed. Entry comes from navigation; exits are saved policy, skipped item, remaining review queue, or cancellation. Extraction classification, canonicalization, duplicate logic, and persistence remain backend-owned.
+Turn bounded insurance PDF uploads or manual entries into reviewed policy records with provenance and safe partial-batch behavior. The browser submits files and review choices; classification, extraction, validation, duplicate matching, canonicalization, relationship decisions, and persistence remain backend responsibilities.
 
-## Parity baseline
+## Current behavior
 
-- Two entry modes: Upload & Extract and Manual Entry.
-- Accept multiple PDFs, classify/extract with bounded parallelism, show per-file progress/errors, and retain successful items when others fail.
-- Review document type, policy details, deterministic system disposition/reason codes, confidence indicators, coverages/limits, vehicles, drivers, interests, and extraction repair notes.
-- Handle non-extractable documents, multi-policy selection, duplicates/no-op updates, endorsements, renewals, replacements, same-customer links, and new policy saves.
-- Application documents are bound evidence and save Active; quotes remain non-extractable. Exact duplicate re-extraction must not create history/document/field rows.
-- Manual entry validates required identity/policy fields and saves through `PolicyReviewService`.
+- `GET /policies/process` renders upload controls, queue status, settled activity, and run history. Upload accepts bounded PDF files and canonical policy/document routing metadata.
+- Each accepted file is a durable extraction job. The queue exposes per-file queued/running/succeeded/failed/cancelled state, status polling, retry, cancel, and discard of failed jobs.
+- A successful job can be opened at `/review`. Review shows source PDF, extracted fields, evidence/confidence metadata, collection editors, deterministic disposition/reason codes, duplicate/customer matches, changed-only diff, and relationship choices.
+- Review drafts are actor-scoped and can be saved or discarded. Save uses an idempotency key and expected draft version; existing-policy updates require explicit `confirm_existing_update`. `PASS` queue items can be saved directly; `REVIEW` and relationship decisions require the review path. Skip advances to the next review item.
+- `/policies/process/manual` provides a server-validated manual policy entry route. `/policies/process/runs/{run_id}` shows technical extraction run history without exposing raw provider output.
 
-## Server-rendered UX improvements
+## Routes and interactions
 
-Model extraction as durable jobs with resumable queue state, per-file status, retry, cancellation, and explicit unsaved-change protection. Use a review workspace with stable sections and diff-first duplicate decisions rather than Streamlit rerun sequencing.
+| Trigger | Route | Result | Failure behavior |
+|---|---|---|---|
+| Upload batch | `POST /policies/process/uploads` | Queue entries and redirect/fragment | Reject non-PDF, oversized, empty, or invalid metadata without losing other accepted files |
+| Poll queue/job | `GET /policies/process/queue/status`, `/jobs/{id}/status` | Updated HTMX status | Preserve current queue on transient response failure |
+| Cancel/discard/retry | `POST /jobs/{id}/{cancel|discard|retry}` | Updated queue/status | Reject unsafe state transition and retain authoritative status |
+| Open review/document | `GET /jobs/{id}/review`, `/document` | Review page or private PDF | Unknown, unauthorized, unavailable, or expired item returns not found/error |
+| Save draft | `POST /jobs/{id}/review/draft` | Saved or refreshed draft fragment | Version/validation conflict preserves submitted edits |
+| Discard draft | `POST /jobs/{id}/review/draft/discard` | Current extraction values restored | Stale discard reports conflict |
+| Save/skip | `POST /jobs/{id}/{save|skip}` | Policy result or next review | Validation, duplicate, relationship, or idempotency failure preserves review state |
+| Manual entry | `GET/POST /policies/process/manual` | Create/update policy result | Field errors return the manual form with entered values |
 
-## Information architecture and visual elements
+## Data, validation, and security
 
-Page-level mode switch; upload zone/manual form; queue rail; selected-document preview/evidence; structured review workspace; duplicate/relationship decision panel; persistent save/skip controls. Data-dense coverage, vehicle, and driver content remains table/form based. Reusable candidates: `UploadQueue`, `JobProgress`, `DocumentPreview`, `ReviewTabs`, `ConfidenceField`, `CoverageEditor`, `CollectionEditor`, `DiffViewer`, `RelationshipDecision`, `StickyActionBar`.
+PDF magic/type, size, page and job limits are checked server-side. Review editors submit allowlisted scalar, collection, and coverage limit fields; the backend owns canonical values and disposition precedence (`BLOCK` over `REVIEW` over `PASS`). Confidence is displayed as model metadata and does not determine authority. Every route is capability checked and actor scoped. Source documents, policy identifiers, provider responses, and secrets are not logged. Audit/provenance records cover upload, extraction, review, save, skip, retry, and cancellation outcomes.
 
-## Interactions and results
+Use labeled file controls, text progress and error summaries, PDF alternative access, keyboard-operable editors/actions, non-color diff markers, and stacked queue/PDF/form regions on narrow screens.
 
-| Trigger | Preconditions | Result | Backend effect | Failure behavior |
-|---|---|---|---|---|
-| Upload PDFs | Valid files and API configured | Create extraction jobs/queue | ExtractionRun lifecycle begins | Invalid files rejected individually; successful jobs continue |
-| Retry failed item | Failed/cancelled job with readable unexpired source PDF | Replay-safe new attempt and visible status | Create one fresh job/source artifact per retry action key | Explain re-upload or conflict guidance; never render a blank page/fragment |
-| Select extracted policy | Multi-policy result | Load chosen candidate | None | Require explicit selection before review |
-| Save reviewed item | Valid review and decision | Persist/link policy and advance queue | Policy/extraction provenance/audit mutation | Keep edits and show actionable field/global errors |
-| Choose renewal/replacement/same customer | Existing match | Save defined relationship | Policy link/lifecycle mutation | No partial relationship state on failure |
-| Skip item | Review item active | Remove/mark skipped and advance | Record lifecycle outcome as applicable | Confirmation when edits exist |
-| Submit manual entry | Required fields valid | Create policy | PolicyReviewService save | Inline validation; do not clear form |
+## Dependencies
 
-## User flows
-
-Primary upload: add PDFs → extraction jobs on the workspace → save a clean result from the Ready list, or open review to edit or confirm an existing-policy update → continue remaining items. A succeeded job URL continues into review rather than a second decision page. Alternatives: partial batch failure; non-extractable quote skip; application Active save; endorsement path; no-op duplicate link; manual entry; navigation with unsaved edits.
-
-## State model
-
-States include API missing, idle, drag validation, uploading, queued, extracting, partial completion, failed/retryable, non-extractable, multi-policy choice, review dirty/valid/invalid, duplicate preview, relationship choice, saving, saved, skipped, and queue complete. Job state must survive refresh; unsaved field edits require explicit persistence strategy and leave confirmation.
-
-## Data and validation
-
-Display document metadata, extraction outcome/evidence, canonical policy/customer/carrier dates, coverage rows/limit structure, vehicles, drivers, interests, confidence, and duplicate diffs. Backend owns ontology, normalization, recency, application status, no-op semantics, and data integrity. Enforce PDF limits and server-side validation; absent source fields remain null/empty.
-
-## Backend and HTTP trace
-
-- Services: extraction service, `AppRuntime.extraction_runs()`, `AppRuntime.policy_review()`, policy query/persistence delegates and provenance services.
-- Capabilities: create/list/read/cancel/retry extraction jobs; fetch review payload/evidence; duplicate preview; relationship choices; validate/save/skip reviewed item; manual create.
-- Mutations require idempotency keys and stable job/item ids. Do not hold an HTTP request open for the full extraction batch.
-
-## Security, audit, telemetry, and performance
-
-Authorize uploads and policy mutations; malware/content controls belong server-side. Audit extraction failures, reviewed saves, relationship actions, manual saves, and skips through application services. Telemetry captures job latency/outcomes and provider usage without document contents. Bound file size/count, parallel workers, preview memory, and table rendering.
-
-## Accessibility and responsive behavior
-
-Upload supports keyboard file selection. Progress includes text and announcements without excessive live-region noise. Review labels associate confidence and errors; tabs are keyboard-operable; diff additions/removals are not color-only. Mobile may stack queue/preview/form but must retain a persistent route to queue and actions; complex editing targets tablet/desktop without blocking read-only mobile review.
-
-## Acceptance criteria and parity checklist
-
-- [ ] Upload, partial failure, retry, manual entry, review, duplicate, relationship, save, skip, and completion are testable.
-- [x] Application-bound and quote-skip invariants are explicit and server-owned; no-op duplicate invariant remains explicit and server-owned.
-- [ ] Coverage ontology and canonical limits are never reimplemented client-side.
-- [ ] Refresh-safe job state and idempotent mutations are specified.
-- [ ] Unsaved edits and validation errors survive recoverable failures.
-- [ ] Audit/provenance outcomes match current services.
-
-## Dependencies, sources, and decisions
-
-Uses FC-03 as the detailed workflow and FC-01 for existing-policy choices. Exact job transport (polling, SSE, or websocket) is deferred to API architecture; the capability must support resumability.
+Uses FC-01 for matching existing policies and FC-03 for the complete upload/review/save flow. Database owns saved policy detail and history.

@@ -1,105 +1,101 @@
-# Extraction Pipeline
+# Document extraction
 
-Mandatory agent constraints: [`AGENTS.md`](../AGENTS.md). Focused verification: [`DEVELOPMENT.md`](DEVELOPMENT.md).
+This document describes the extraction pipeline currently on `main`. The implementation is provider-neutral above the adapter boundary, while Gemini is the only production provider. Prompt and response-schema details remain in `modules/extraction/`; this document records the behavior that callers and operators can rely on.
 
-This document states durable extraction invariants. Prompts, schemas, routing, and post-processing behavior live in `modules/extraction/` and `core/extraction_contract.py`; verify current code and tests before changing behavior.
+## Pipeline
 
-## Architecture
-
-The one-shot `ExtractionPipeline` orchestrates PDF extraction through an injected provider-neutral contract. The production entry point composes the Gemini adapter; SDK types stay inside that adapter. Callers use `ExtractionService.process_pdf` (injected session) or `modules.extraction.process_pdf` (tests/scripts). Both return `(data, usage_metadata, error_message)`.
-
-High-level flow:
+The production entry point is `modules.extraction.process_pdf`, also exposed through [`core/extraction_service.py`](../core/extraction_service.py). A run follows this shape:
 
 ```text
-validate → local cache → provider document/context → routing/classification
-  → invoke extraction → parse/postprocess → assemble/canonicalize → cache save
+PDF preflight
+→ local cache lookup
+→ document and context-cache setup
+→ deterministic text hints or Gemini classification
+→ document taxonomy and product routing
+→ one structured extraction call
+→ JSON parsing and post-processing
+→ canonical assembly and field evidence
+→ deterministic validation
+→ at most one product-owned targeted verification pass
+→ deterministic validation again
+→ local cache save and cleanup
 ```
 
-The separate `feat/identifier-protection-before-gemini` experiment adds
-identifier protection after a cache miss and before upload. It replaces policy
-numbers, VINs, driver license numbers, and SSNs with tokens and restores responses
-locally. This implementation is not included in `main`. Developer runbook:
-[`IDENTIFIER_PROTECTION.md`](IDENTIFIER_PROTECTION.md).
+PDF uploads accept only PDF content, reject encrypted or malformed files, enforce the configured 25 MiB upload limit, and cap extraction at 10 pages. Preflight records only bounded signals such as file validity, size, page count, sampled native-text availability, and a native/scanned/mixed hint. It does not persist page text in run metadata.
 
-Routing/extraction model selection and cache fingerprinting are owned by `core/extraction_contract.py`; do not duplicate that logic elsewhere.
+The local result cache is keyed by document hash, policy/document selection, and an automatically derived cache version. Cache version inputs include prompts, schemas, routing, assembly, post-processing, validation, verification, ontology, and the Commercial Auto product module. Re-upload with `force_refresh=True` bypasses the local result cache. Gemini context-cache metadata is separate and is reused only when its model and expiry are valid.
 
-## Classification
+## Routing and supported goals
 
-Three complementary layers:
+The user-selected policy type is the strongest policy routing signal. The user-selected document type is pinned when supplied. Otherwise the pipeline uses deterministic early-page hints when they are unambiguous and calls the classifier only when needed. Classifier disagreement is retained as metadata and does not silently override a user selection.
 
-1. **Regex pre-pass** — cached early-page text hints for document and policy type.
-2. **Optional LLM classifier** — lightweight routing when hints are insufficient.
-3. **Extraction-time refinement** — one-shot extraction emits a `classification` block merged with user-pinned types.
+The document taxonomy maps documents to these goals:
 
-Taxonomy maps document types to extraction goals (`full_policy`, `coi_summary`, `endorsement_summary`). Application documents use `full_policy` and are bound evidence: reviewed saves are Active, same as declaration pages. Quotes and non-extractable documents exit early. Use `effective_extraction_goal(decision)` for the canonical goal on extractable paths.
+| Document type | Goal | Behavior |
+| --- | --- | --- |
+| Declaration, renewal declaration, application, or unknown | `full_policy` | Structured policy, parties, vehicles, drivers, coverages, and related facts |
+| Certificate of insurance or memorandum | `coi_summary` | Certificate summary |
+| Endorsement | `endorsement_summary` | Endorsement metadata and change summary |
+| Quote/proposal | none | Explicitly skipped because it is not a bound policy |
 
-## Null preservation and extraction truth
+Commercial Auto and Personal Auto are registered product profiles. Commercial Auto owns its full-policy schema, prompt scope, supported document routing, coverage ontology, deterministic validators, and targeted-verification behavior. Shared classification, assembly, normalization, and persistence remain outside the product module. Unknown or unsupported product routing falls back conservatively and never invents a product-specific result.
 
-Extract only what the source document contains. Missing values stay null/empty; never invent data.
+The extraction strategy selector currently records `ONE_SHOT` for every route. `TARGETED` is a reserved strategy type and does not activate a separate mapping pass. Product-owned targeted verification is a separate, bounded post-validation step and may make one provider call when the Commercial Auto validator identifies eligible identifiers or unresolved coverage values. A failed or unusable verification response leaves the assembled payload intact and still runs final deterministic validation.
 
-When `coverages[]` is non-empty, **structured coverage rows are authoritative** for limit amounts and `limit_structure` (csl, split, per_occurrence, deductible_only). Integer limits live under each row's `limits` object. Flat `policy.*` limit strings and `has_*` flags are derived views from `core/policy_limits.py`; do not compare or golden raw LLM limit strings independently.
+## Provider boundary and contract identity
 
-COI summaries with empty `coverages[]` keep LLM flat fields; per-policy backfill happens on save. UI, COI, and accuracy tests should resolve limits through the same canonical path (`canonicalize_extraction_payload()`).
+`StructuredGenerationRequest` and `StructuredGenerationResult` are the neutral provider boundary in `modules/extraction/provider.py`. Gemini SDK objects are confined to `modules/extraction/gemini_transport.py`. The adapter owns uploaded-file and context-cache references, sets deterministic generation temperature, tracks usage, enforces the daily provider budget, and retries retryable provider failures up to two times.
 
-Do not change coverage-ontology validation unless the task explicitly requires an ontology change; update its tests and this document when doing so.
+The current contract identity is defined in [`core/extraction_contract.py`](../core/extraction_contract.py):
 
-## Deterministic repairs and audit
+| Field | Current value |
+| --- | --- |
+| Routing model | `gemini-3.5-flash-lite` |
+| Extraction model | `gemini-3.5-flash-lite` |
+| Thinking level | `minimal` |
+| Contract version | `2026.09.03.1` |
+| Fingerprint | Derived from the values above and the carrier-hints digest |
 
-Legacy local-text repairs run through one explicit, route-gated compatibility stage. The stage receives the effective policy type, document type, and data source; it does not select authority from carrier names or model confidence.
+Each durable `ExtractionRun` is created before a provider call when persistence is available. It records contract/model identity, route, goal, status, bounded step metadata, token/cost/latency totals, and optional saved entity links. It does not store raw PDFs, raw model responses, or sensitive policy values in run metadata. Provider usage is accounted in `api_usage` and grouped by correlation ID.
 
-The retained dispositions are bounded:
+## Validation and review authority
 
-- General coverage candidates remain limited to full-policy Commercial/Personal Auto routes. They add missing UM/UIM and physical-damage facts, and may replace Rental only when an explicit per-day amount and matching maximum establish the existing limit as the detected maximum. Alternative candidates are audit-only.
-- GL text limits remain fill-only for supported commercial products on extractable policy/COI routes. COI writes require a unique policy-number match or a sole policy row.
-- Cargo/reefer and memorandum physical-damage repairs run only for `commercial_auto + memorandum + coi_summary`; ambiguous multi-policy summaries skip all scalar and row writes.
-- NHTSA is not an extraction-assembly authority. Assembly uses local VIN normalization, WMI/keyword classification, and bounded extracted GVW; the standalone NHTSA utility remains available to non-assembly workflows.
+Validation is deterministic and provider-free. Product validators report invalid, inconsistent, missing, or suspicious results with bounded findings. They do not guess or manufacture policy facts. The system derives a `PASS`, `REVIEW`, or `BLOCK` disposition from extractability and validation metadata; model confidence is display metadata and cannot authorize a save, filter a result, or replace a deterministic finding. Missing or malformed validation metadata requires review.
 
-Every provider, synthesized, candidate, and memo coverage row is checked against the existing ontology/product rules before final output. Invalid derived or repaired rows are rejected with bounded audit reasons; validators do not invent replacement values. The compatibility stage never triggers a second Gemini call and does not widen M11 verifier eligibility or activate M12 `TARGETED` extraction. Audit entries record repair decisions without adding sensitive document content to logs or telemetry.
+Legacy local-text repairs are a route-gated compatibility stage. They may normalize or repair supported shapes using document evidence and ontology rules, but they do not create a second provider call or select authority from carrier names or model confidence. Coverage rows are checked against the shared and product-owned ontology before final output.
 
-Slash-limit strings such as `$500,000/$1,000,000` are parsed once; coercion must not silently take only the left side.
+Review corrections become verified extraction corrections only when the canonical reviewed payload differs from the original extraction and is saved. Unchanged saves and model confidence are not ground truth. Exact policy matches are reported as no-op re-extractions: the run links to the existing policy/document and does not create duplicate document, extracted-field, or policy-history rows.
 
-## Provenance and quality
+## Evaluation
 
-Every extraction attempt creates an `ExtractionRun` before cache lookup. Runs store contract/model identity, token/cost/latency metadata, bounded step statuses, and eventual policy/document links—not PDF bytes, raw model text, policy numbers, VINs, or names.
+The evaluation entry point is:
 
-`ExtractedField` rows retain raw extraction value, saved value, correction flag, producing run, and conservative page evidence from deterministic local-text matching or existing repair records only. Durable extraction jobs also retain only bounded system disposition, priority, and reason-code metadata; raw validation messages and findings stay in the private result artifact.
+```powershell
+.\.venv\Scripts\python.exe scripts\run_extraction_evaluation.py
+```
 
-Only a canonical difference between original extraction and reviewed save is a verified correction. Model confidence and unchanged saves are not verified ground truth. `ExtractionQualityService` groups correction deltas by carrier, document type, policy type, contract version, field, and deterministic repair source. The system never changes prompts from runtime carrier-profile files.
+Without `ACCURACY_ALLOW_LIVE=1`, the command performs provider-free fixture inventory and readiness checks. Provider-backed runs require `GEMINI_API_KEY`, an explicit positive `ACCURACY_MAX_PROVIDER_COST_USD`, and a selected tier. `ACCURACY_TIER` is `sanitized`, `private`, or `release`; `ACCURACY_MAX_CASES` bounds the run. Release readiness requires the manifest's required sanitized fixtures and the configured private holdout corpus. The private corpus path is supplied by `EXTRACTION_PRIVATE_ACCURACY_ROOT` and stays outside the repository.
 
-## Duplicate re-extraction
+The committed manifest is [`tests/accuracy_manifest.json`](../tests/accuracy_manifest.json), and the tracked reference is [`tests/accuracy_baseline.json`](../tests/accuracy_baseline.json). Reports are written under the ignored `artifacts/` directory. Reports contain aggregate metrics, contract identity, and bounded diagnostics; they must not contain document text, expected or extracted values, or customer identifiers. A finite fixture corpus describes measured behavior for that cohort and does not establish universal accuracy.
 
-An exact existing-policy match compares normalized scalar fields and persisted collections. Re-uploading a canonically unchanged document shows **No changes detected**, disables update actions, and links the existing `ExtractionRun` only—no new `PolicyHistory`, `Document`, or `ExtractedField` row.
+Do not run live provider evaluation against customer PDFs without explicit authorization and an approved private corpus. The ordinary closure suite excludes the live accuracy test:
 
-The durable run links to the matched policy and existing same-SHA document when present. It emits bounded `extraction.noop_matched` audit/telemetry once per run and policy, with no policy values or document content in telemetry.
+```powershell
+.\.venv\Scripts\python.exe -m pytest tests/ -v --ignore=tests/test_accuracy.py
+```
 
-Saving a review that updates an existing policy with a non-empty diff requires explicit server confirmation (`confirm_existing_update=True`).
+## Privacy and operational boundaries
 
-## Cache versioning
-
-Local extraction cache keys include an auto-derived `CACHE_VERSION` from prompts, schemas, assembly/routing/postprocess behavior, and Commercial Auto product-module inputs. Changing prompts, schemas, vocabulary, routing, canonicalization, or that module authority invalidates cached results. Runtime confidence profiles are not prompt input. Cache writes are atomic and lock-protected.
-
-## Privacy and evaluation
-
-Operational telemetry and evaluation reports must not store or emit expected/extracted field values, document text, or customer identifiers. Provider-backed accuracy evaluation is optional and budget-gated; fixture manifests and compare modes are defined in `tests/accuracy_manifest.json`, `tests/accuracy_config.py`, and accuracy tests—not narrated here.
-
-## Product modules
-
-Commercial Auto is the reference product module at `modules/extraction/products/commercial_auto/`. It owns the composed full-policy schema, full-policy prompt scope, supported document routing metadata and text hints, allowed coverage-family constraint, compact registry access, and existing evaluation requirements. `modules/extraction/product_profiles.py` exposes `COMMERCIAL_AUTO_PROFILE` through the existing `ExtractionProductProfile` seam. Shared classification, document taxonomy, COI and endorsement contracts, normalization, repairs, assembly, and registry machinery stay shared. Compatibility builders such as `build_complete_policy_schema('commercial_auto')` and `POLICY_TYPE_CONSTRAINTS['commercial_auto']` alias the module. They do not keep a second copy.
-
-Routing resolves Commercial Auto through the effective `(product_type, document_type)` pair for every currently extractable goal. User-selected product remains the strongest signal. Document type stays separate. Classifier disagreement stays recorded. One-argument `get_product_profile` remains compatible. `validate_and_enrich` remains a no-op for the legacy assembly hook; the product profile also exposes provider-free deterministic M9 validators. M10 derives a separate `PASS` / `REVIEW` / `BLOCK` system disposition from extractability and bounded validation metadata. Model confidence remains historical display metadata and is not review authority.
-
-An authorized M7 live-comparison gate completed against the refreshed schema-4 Commercial Auto baseline and its five sanitized fixtures. It preserved quality parity, stayed within its approved cost cap, and recorded separate cold and warm latency decisions below the baseline. This finite corpus remains bounded, not a universal accuracy claim, and does not establish release readiness; private holdouts remain required.
-
-M9 emits deterministic validation findings and bounded summaries. M10 derives `PASS` / `REVIEW` / `BLOCK` from those summaries and extractability, persists only bounded disposition metadata on durable job summaries, and exposes safe reason codes in review. Missing or malformed validation metadata conservatively requires review. Model confidence remains historical metadata and cannot filter, reorder, or authorize saves. M11 may add at most one targeted verification pass; there is no repeated verifier loop.
+The current pipeline sends the uploaded PDF to Gemini through the adapter after local validation. The main branch does not include an identifier-redaction stage; see [`IDENTIFIER_PROTECTION.md`](IDENTIFIER_PROTECTION.md) for the current status of that design. Never log or paste policy numbers, VINs, names, addresses, license numbers, raw provider responses, or PDF bytes into telemetry, tickets, or test output.
 
 ## Evidence
 
 | Concern | Authority |
-|---------|-----------|
-| Identifier protection experiment | [`IDENTIFIER_PROTECTION.md`](IDENTIFIER_PROTECTION.md); implementation and tests exist only on `feat/identifier-protection-before-gemini` |
-| Prompts and response schemas | `modules/extraction/prompts.py`, `schemas.py`; Commercial Auto full-policy schema/scope in `modules/extraction/products/commercial_auto/` |
-| Routing and dispatch | `modules/extraction/document_routing.py`, `extraction_invoke.py`, `product_profiles.py` |
-| Canonical assembly | `modules/extraction/extraction_assembly.py`, `core/extraction_canonical.py` |
-| Coverage ontology | `core/coverage_ontology.py`, `core/coverage_extraction_vocabulary.py`; Commercial Auto allowed families in `modules/extraction/products/commercial_auto/ontology.py` |
-| Contract and models | `core/extraction_contract.py` |
-| Accuracy fixtures and compare | `tests/test_accuracy.py`, `tests/accuracy_manifest.json` |
+| --- | --- |
+| Pipeline composition and lifecycle | [`modules/extraction/pipeline.py`](../modules/extraction/pipeline.py), [`modules/extraction/entry.py`](../modules/extraction/entry.py) |
+| Routing and taxonomy | [`modules/extraction/document_routing.py`](../modules/extraction/document_routing.py), [`core/document_taxonomy.py`](../core/document_taxonomy.py) |
+| Product profiles | [`modules/extraction/product_profiles.py`](../modules/extraction/product_profiles.py), [`modules/extraction/products/commercial_auto/`](../modules/extraction/products/commercial_auto/) |
+| Provider boundary and Gemini adapter | [`modules/extraction/provider.py`](../modules/extraction/provider.py), [`modules/extraction/gemini_transport.py`](../modules/extraction/gemini_transport.py) |
+| Contract identity and cache version | [`core/extraction_contract.py`](../core/extraction_contract.py), [`modules/extraction/cache_version.py`](../modules/extraction/cache_version.py) |
+| Validation and review disposition | [`modules/extraction/validation/`](../modules/extraction/validation/), [`modules/extraction/products/commercial_auto/validators.py`](../modules/extraction/products/commercial_auto/validators.py) |
+| Evaluation harness | [`modules/extraction/evaluation/`](../modules/extraction/evaluation/), [`tests/accuracy_harness.py`](../tests/accuracy_harness.py) |

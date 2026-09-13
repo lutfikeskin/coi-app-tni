@@ -3,73 +3,37 @@
 | Field | Value |
 |---|---|
 | Contract ID | `FC-01` |
-| Surface type | Shared cross-page flow |
-| Route or entry point | Embedded combobox/search or `/database` search state |
-| Roles | Operator, admin |
-| Migration wave | 1 |
-| Status | Approved |
-| Backend sources | `views/policy_search_ui.py`, `core/policy_search.py`, `core/application/policy_query.py` |
+| Surface type | Shared policy search and selection |
+| Route or entry point | Dashboard lookup, Database policy search, and document creation search fragments |
+| Roles | Operator and admin with the parent page capability |
+| Current state | Used by current web routes |
+| Backend sources | `web/routes/shell.py`, `web/routes/database.py`, `web/routes/coi.py`, `web/routes/no_loss.py`, `web/routes/cancellation.py`, `core/application/portfolio.py`, `core/application/dto/policies.py` |
 
 ## Goal and boundaries
 
-Find the correct policy efficiently and return a stable selection to Dashboard, Database, Create COI, or review relationship flows. The flow does not duplicate policy recency, status, search normalization, or duplicate-number disambiguation.
+Find a policy and return a stable ID and context to the parent page. Search normalization, status, recency, eligibility, and ordering remain in the portfolio/query services.
 
-## Parity baseline
+## Current behavior
 
-Support normalized search by policy/customer/carrier context, bounded suggestions, active/recency ordering, duplicate policy-number disambiguation using stable ids and supporting labels, result counts/captions, initial selected policy, and no-result behavior.
+- Dashboard `GET /dashboard?query=...` searches policy number, insured, carrier, or customer and renders bounded results.
+- Database `GET /database/policies` accepts query, status, sort, page, and selected columns and renders 25 server-paginated results.
+- Create COI, No Loss, and Cancellation expose bounded policy search fragments and selection posts. A selected policy is reflected in the URL and parent workspace.
+- Result labels include policy number and enough insured/carrier/term/status context to distinguish duplicates. Empty and missing-policy states are explicit.
 
-## Server-rendered UX improvements
+## Interactions and states
 
-Use a debounced accessible combobox for compact selection and a URL-backed server search for full Database results. Show enough context—policy number, customer, carrier, term/status—to distinguish records without overloading each option.
+| Trigger | Result | Failure behavior |
+|---|---|---|
+| Submit search/filter | Server query and updated result table/fragment | Invalid query/filter/page returns validation feedback while retaining criteria |
+| Select policy | Parent workspace loads stable policy ID/context | Missing or unauthorized record shows not found/selection error |
+| Clear selection | Parent returns to unselected state | Parent preserves any independent state |
 
-## Information architecture and visual elements
+The flow covers initial, loading, results, empty, error, selected, and stale/deleted states. Search results are server bounded; the browser never downloads the portfolio for client filtering.
 
-Labeled search input, optional scope/status filters, suggestion list, count/freshness note, selected-policy summary, and clear action. Reusable candidates: `PolicySearchInput`, `PolicyCombobox`, `PolicyOption`, `SelectedPolicy`, `SearchCount`.
+## Data, security, and accessibility
 
-## Interactions and results
+Parent capability checks and tenant scoping protect reads. Search criteria are URL-backed where the page supports deep links; ordinary search is not user-audited. Inputs have visible labels, result counts/status text, keyboard-operable links and controls, and responsive result rows.
 
-| Trigger | Preconditions | Result | Backend effect | Failure behavior |
-|---|---|---|---|---|
-| Type search | Minimum useful query or explicit browse | Debounced results | Read query | Retain input; retry message |
-| Change filter | Valid value | Results reset/reload | Read query | Preserve query and explain invalid combination |
-| Select result | Result available | Stable policy id returned | Optional detail read | Missing/stale policy prompts refresh |
-| Clear selection | Selection optional | Return to unselected state | None | Confirm only when parent has dependent dirty state |
+## Dependencies
 
-## User flows
-
-Primary: focus → type → review contextual options → select → parent loads policy. Alternatives: keyboard-only selection, duplicate number, no matches, initial deep-linked id, record expired/deleted, and parent rejects an ineligible policy.
-
-## State model
-
-Idle, typing/debouncing, loading, results, empty, error, selected, and stale selection. Ignore/cancel out-of-order responses. Parent controls whether selection is required and whether changing it can discard dependent edits.
-
-## Data and validation
-
-Display stable id only as non-prominent disambiguation when necessary plus normalized policy number, customer, carrier/underwriter, type, term, and status. Backend owns matching, recency, eligibility, and sorting. Page size is bounded; no full portfolio client download.
-
-## Backend and HTTP trace
-
-- Services: policy search/query/portfolio capabilities.
-- Capabilities: paginated policy search with scope/status and stable suggestions; summary/detail by id.
-- Response DTOs must be framework-neutral and must not expose ORM models.
-
-## Security, audit, telemetry, and performance
-
-Authenticated, scoped reads; no sensitive values in query telemetry. Debounce, cancel obsolete requests, index server queries, and cap results. Ordinary search is not user-audited; operational latency/error telemetry is appropriate.
-
-## Accessibility and responsive behavior
-
-Follow ARIA combobox/listbox behavior, announce result count, support arrows/Enter/Escape, maintain visible focus, and preserve the typed query. On mobile suggestions use available viewport without covering the input or trapping the user.
-
-## Acceptance criteria and parity checklist
-
-- [ ] Duplicate policy numbers are safely disambiguated by stable id/context.
-- [ ] Search, filters, initial selection, clear, empty, error, and stale states are defined.
-- [ ] Out-of-order requests cannot replace newer results.
-- [ ] Backend owns normalization, recency, eligibility, and ordering.
-- [ ] Keyboard and screen-reader selection is testable.
-- [ ] Results are bounded and paginated.
-
-## Dependencies, sources, and decisions
-
-Used by PC-02, PC-04, PC-05, and FC-03. Exact minimum query length and debounce duration are implementation performance decisions informed by backend benchmarks.
+Used by PC-02, PC-04, PC-05, PC-10, PC-11, and FC-03. The parent page decides whether a selected policy is eligible for its operation.

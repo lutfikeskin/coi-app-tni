@@ -1,97 +1,64 @@
 # Page contracts
 
-Canonical product and HTTP-trace contracts for the TNI insurance document platform FastAPI / Jinja / HTMX presentation. Streamlit presentation is removed from `main`. Streamlit Cloud on `legacy/streamlit` is a frozen CCM deploy, not the production product.
-
-**Baseline inspected:** `coi-app-tni` `main` at `4420caf` on 2026-07-12 and preserved in migration-branch commit `4f9c055`. On 2026-07-13, technology-specific wording was revised for FastAPI/Jinja/HTMX. Re-baseline affected contracts when page behavior or application-service boundaries change.
+Current user-facing contracts for the FastAPI, Jinja, and HTMX presentation of the TNI insurance document platform. These documents describe observable behavior, routes, roles, validation, security, and failure handling. The application code is authoritative when behavior changes.
 
 ## Contract policy
 
-[`../ARCHITECTURE.md`](../ARCHITECTURE.md) owns technical boundaries, runtime composition, and route/presentation constraints. These page contracts own observable workflow behavior and cutover evidence.
-
-- `coi-app-tni` remains authoritative for business rules and current behavior. Source references in these contracts are snapshots, not copied implementation.
-- A contract protects user outcomes, validation, permissions, audit, and data integrity. Intentional server-rendered UX improvements are labeled separately.
-- Backend entries describe required full-page routes, HTMX fragments, form actions, jobs, artifacts, and machine APIs by purpose. Exact request/response schemas are designed with each implementation slice, not invented here.
-- Visual sections define hierarchy, information, states, and responsive behavior. Final visual language requires a later concept and design-system approval pass.
-- Each contract was **Baselined** against the backend and approved as the migration baseline on 2026-07-13. A shipped, verified slice becomes **Implemented**.
+- Page contracts describe current product behavior and the user outcome each route supports.
+- Route and fragment names below are taken from the registered FastAPI routes and templates.
+- Business rules, authorization, canonical policy data, audit events, and provider boundaries remain server owned.
+- Full-page responses and HTMX fragments are separate response modes. Native forms opt out of navigation boosting.
+- Long-running extraction, report, and document operations expose server-authoritative status and safe retry or cancellation behavior.
 
 ## Roles
 
 | Role | Access |
 |---|---|
-| Pending/denied user | Authentication and access-status surfaces only |
-| Operator | Dashboard, Process Policies, Database, Create COI, Gmail connection, permitted policy/COI actions |
-| Admin | All operator access plus Bitrix Premiums, Telemetry, Audit Log, user approvals, settings, retention, and backup/restore |
+| Anonymous | Sign-in and access-status surfaces only |
+| Pending or denied user | Access-status surfaces only |
+| Operator | Dashboard, Process Policies, Database, document creation, and permitted policy actions |
+| Admin | Operator access plus Bitrix Premiums, Telemetry, Evaluation Corpus, Audit Log, and Settings |
 
-Server-side authorization is mandatory even when navigation hides an unavailable destination.
+Every route enforces its capability on the server. Hidden navigation is not an authorization boundary.
 
 ## Page contracts
 
-| ID | Surface | Role | Wave | Status |
-|---|---|---|---:|---|
-| PC-00 | [Authentication and access](pages/00-authentication-access.md) | Public/pending/operator/admin | 0 | Approved |
-| PC-01 | [Application shell and navigation](pages/01-app-shell-navigation.md) | Operator/admin | 0 | Approved |
-| PC-02 | [Dashboard](pages/02-dashboard.md) | Operator/admin | 1 | Approved |
-| PC-03 | [Process Policies](pages/03-process-policies.md) | Operator/admin + extraction API | 3 | Approved (multi-file queue/cancel/retry + PDF review/evidence/confidence + scalar/collection/limit edit + manual/endorsement + matching/diff/relationships + save/skip implemented; cutover evidence not Implemented) |
-| PC-04 | [Database](pages/04-database.md) | Operator/admin | 1-2 | Approved |
-| PC-05 | [Create COI](pages/05-create-coi.md) | Operator/admin | 4 | Approved (single + bulk ZIP + coverage/ops + Lienholder + Custom GL + Gmail prepare/confirm/reconcile + post-generation on compose progressed; cutover evidence not Implemented) |
-| PC-06 | [Bitrix Premiums](pages/06-bitrix-premiums.md) | Admin | 2 | Approved |
-| PC-07 | [Telemetry](pages/07-telemetry.md) | Admin | 1 | Approved |
-| PC-08 | [Audit Log](pages/08-audit-log.md) | Admin | 1 | Approved |
-| PC-09 | [Admin Settings](pages/09-admin-settings.md) | Admin | 5 | Approved |
+| ID | Surface | Route |
+|---|---|---|
+| PC-00 | [Authentication and access](pages/00-authentication-access.md) | `/`, `/auth/*` |
+| PC-01 | [Application shell and navigation](pages/01-app-shell-navigation.md) | Shared shell |
+| PC-02 | [Dashboard](pages/02-dashboard.md) | `/dashboard` |
+| PC-03 | [Process Policies](pages/03-process-policies.md) | `/policies/process*` |
+| PC-04 | [Database](pages/04-database.md) | `/database*` |
+| PC-05 | [Create COI](pages/05-create-coi.md) | `/coi/create*` |
+| PC-06 | [Bitrix Premiums](pages/06-bitrix-premiums.md) | `/admin/bitrix-premiums*` |
+| PC-07 | [Telemetry](pages/07-telemetry.md) | `/admin/telemetry` |
+| PC-08 | [Audit Log](pages/08-audit-log.md) | `/admin/audit-log*` |
+| PC-09 | [Admin Settings](pages/09-admin-settings.md) | `/admin/settings*` |
+| PC-10 | [Create No Loss Statement](pages/10-create-no-loss.md) | `/no-loss/create*` |
+| PC-11 | [Create Cancellation](pages/11-create-cancellation.md) | `/cancellation/create*` |
+| PC-12 | [Evaluation Corpus](pages/12-evaluation-corpus.md) | `/admin/evaluation-corpus*` |
 
 ## Shared-flow contracts
 
-| ID | Flow | Used by | Wave | Status |
-|---|---|---|---:|---|
-| FC-01 | [Policy search and selection](flows/01-policy-search-selection.md) | Dashboard, Database, Create COI, Process Policies | 1 | Approved |
-| FC-02 | [Policy edit, history, and deletion](flows/02-policy-edit-history-deletion.md) | Database, Dashboard | 2 | Approved |
-| FC-03 | [Extraction upload, review, and save](flows/03-extraction-upload-review-save.md) | Process Policies | 3 | Approved (multi-file queue/cancel/retry + PDF review/evidence/confidence + scalar/collection/limit edit + manual/endorsement + matching/diff/relationships + save/skip implemented; cutover evidence not Implemented) |
-| FC-04 | [COI compose, preview, and delivery](flows/04-coi-compose-preview-delivery.md) | Create COI | 4 | Approved (single + bulk ZIP + coverage/ops + Lienholder + Custom GL + Gmail + post-generation on compose progressed; cutover evidence not Implemented) |
-| FC-05 | [Gmail connection](flows/05-gmail-connection.md) | Shell, Create COI | 0/4 | Approved |
-| FC-06 | [Backup and restore](flows/06-backup-restore.md) | Admin Settings | 5 | Approved |
+| ID | Flow | Used by |
+|---|---|---|
+| FC-01 | [Policy search and selection](flows/01-policy-search-selection.md) | Dashboard, Database, document creation, Process Policies |
+| FC-02 | [Policy edit, history, and deletion](flows/02-policy-edit-history-deletion.md) | Database, Dashboard |
+| FC-03 | [Extraction upload, review, and save](flows/03-extraction-upload-review-save.md) | Process Policies |
+| FC-04 | [COI compose, preview, and delivery](flows/04-coi-compose-preview-delivery.md) | Create COI |
+| FC-05 | [Gmail connection](flows/05-gmail-connection.md) | Shell, Create COI |
+| FC-06 | [Backup export and restore boundary](flows/06-backup-restore.md) | Settings |
 
-## Migration waves
+## Registered route groups
 
-1. **Wave 0 — foundation:** authentication, access status, shell, navigation, permissions, Gmail connection boundary, and shared feedback/error behavior.
-2. **Wave 1 — read-only:** Database portfolio/detail/coverage views, Dashboard, Telemetry, and Audit Log.
-3. **Wave 2 — controlled writes:** policy edits/history/deletion, customer identity actions through web forms, and Bitrix sync/preview/export/confirm-apply on `/admin/bitrix-premiums` (durable preview ids and large-preview pagination deferred).
-4. **Wave 3 — extraction:** bounded multi-file upload, durable queue/cancel/retry, duplicate/customer/relationship decisions, PDF/evidence/confidence review, manual/endorsement paths, diff, and save (code baseline complete; hardening and cutover evidence remain open).
-5. **Wave 4 — COI:** single/bulk composition, preview, PDF generation, coverage/ops editors, Lienholder vehicles, and Gmail prepare/confirm/reconcile (code-complete; cutover evidence remains open).
-6. **Wave 5 — administration:** users, API-key/usage controls, retention, and backup/restore.
+The current application registers authentication and shell routes, policy extraction and review routes, database policy/customer/assignment/report routes, COI/Gmail routes, no-loss and cancellation routes, Bitrix routes, telemetry, evaluation corpus, audit, settings, and health checks. The route modules are listed in `web/app.py`; each contract links its relevant module and templates.
 
-FastAPI is the only presentation on `main`. Contract status stays `Approved` until recorded operator evidence exists; code-complete is not `Implemented`.
+## Shared requirements
 
-## Source coverage matrix
-
-Streamlit `views/` modules were removed from `main`. Current FastAPI sources:
-
-| Backend module | Contract coverage |
-|---|---|
-| `web/app.py`, `web/routes/auth.py`, `web/routes/shell.py` | PC-00, PC-01, PC-02 |
-| `web/routes/process_policies.py`, `web/presenters/process_policies.py` | PC-03, FC-03 |
-| `web/routes/database.py`, `web/presenters/database.py`, `web/presenters/history_display.py` | PC-04, FC-01, FC-02 |
-| `web/routes/coi.py`, `web/presenters/coi.py` | PC-05, FC-04, FC-05 |
-| `web/routes/bitrix.py`, `web/presenters/bitrix.py` | PC-06 |
-| `web/routes/telemetry.py`, `web/presenters/telemetry.py` | PC-07 |
-| `web/routes/audit.py`, `web/presenters/audit.py` | PC-08 |
-| `web/routes/settings.py` | PC-09, FC-06 |
-
-Shared application services remain in `core/application/` as listed on each page and flow contract.
-
-## Cross-contract decisions
-
-- Route names are conceptual until the FastAPI route inventory is approved. Product HTML uses stable canonical routes for full-page and HTMX responses; `/api/v1` is reserved for integrations and machine clients where HTML is inappropriate.
-- Desktop data tables remain tables. Mobile may use a constrained record detail/summary pattern, but must not hide required fields or actions.
-- Long-running extraction, backup, provider sync, and document generation must expose explicit progress/status and safe retry semantics rather than blocking the browser request.
-- Destructive and externally visible actions require explicit confirmation, idempotency where applicable, and an auditable result.
-
-## Open decisions before implementation
-
-These could not be derived safely from the original Streamlit baseline and are intentionally deferred:
-
-- Approved visual concepts, design tokens, typography, icon system, density, and exact responsive breakpoints.
-- Final FastAPI route inventory and whether complex detail/edit surfaces use pages, dialogs, or both.
-- FastAPI session/cookie and CSRF design details, OAuth return-context encoding, and recent-auth requirements.
-- Long-running job polling and cancellation semantics, plus server-draft retention duration.
-- PDF/backup artifact storage, expiration, encryption, object-storage provider, and production restore guarantees.
-- The supported mobile editing depth for dense extraction, policy, and COI workspaces; mobile read/status access is required.
+- Use stable IDs, CSRF protection, capability checks, and tenant-scoped reads and mutations.
+- Keep user input on expected validation failures and recoverable provider or job failures.
+- Use explicit confirmation for deletion, external delivery, retention cleanup, usage reset, and restore.
+- Keep policy numbers, VINs, names, addresses, document bytes, provider responses, tokens, and secrets out of logs and audit metadata unless a dedicated secure diagnostic path says otherwise.
+- Audit policy mutations, exports, document generation, external delivery, administrative actions, and authentication outcomes through their application services.
+- Preserve keyboard access, visible focus, error association, status announcements, and usable narrow-screen layouts.

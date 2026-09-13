@@ -6,25 +6,24 @@
 | Surface type | Page / shell / dialog / cross-page flow |
 | Route or entry point | `[route or trigger]` |
 | Roles | Operator / Admin / Pending user |
-| Migration wave | 0-5 |
-| Status | Draft / Baselined / Approved / Implemented |
-| Backend sources | `coi-app-tni/...` |
+| Current state | Available / guarded / intentionally unavailable |
+| Backend sources | `web/routes/...`, `web/templates/...` |
 
 ## Goal and boundaries
 
 State the user outcome, prerequisites, entry points, successful exits, alternate exits, and explicit non-goals. Identify whether an API key, provider connection, or admin role is required.
 
-## Parity baseline
+## Current behavior
 
-List behavior that current Streamlit users depend on. Preserve business outcomes, validation, permissions, audit effects, and navigation—not Streamlit-specific layout limitations.
+Describe the behavior implemented by the current routes and templates. Preserve business outcomes, validation, permissions, audit effects, and navigation.
 
-## Server-rendered UX improvements
+## Presentation behavior
 
-List intentional improvements separately. An improvement may not weaken validation, authorization, audit, or data-integrity behavior.
+Describe full-page and HTMX responses, navigation, responsive layout, and any user-visible status handling. These details may not weaken validation, authorization, audit, or data integrity.
 
 ## Information architecture and visual elements
 
-Describe hierarchy, regions, visible data, controls, reusable component candidates, density, responsive reflow, and which details must remain code-native. Do not set final colors, typography, imagery, or pixel measurements before visual concept approval.
+Describe hierarchy, regions, visible data, controls, reusable component candidates, density, responsive reflow, and which details must remain code-native.
 
 ## Interactions and results
 
@@ -58,17 +57,10 @@ Define role enforcement, sensitive-data treatment, audit-worthy actions, operati
 
 Define heading order, landmark structure, labels, keyboard operation, focus placement/restoration, announcements, error association, contrast expectations, reduced motion, mobile/tablet reflow, and minimum usable viewport.
 
-## Acceptance criteria and parity checklist
+## Contract review
 
-- [ ] Goal and main flow are testable.
-- [ ] Every interaction has success and failure behavior.
-- [ ] Required states are specified.
-- [ ] Roles and server-side authorization are explicit.
-- [ ] Backend service ownership and HTTP/job/artifact capabilities are traced.
-- [ ] Audit/telemetry effects match backend behavior.
-- [ ] Accessibility and responsive behavior are testable.
-- [ ] Streamlit parity behavior is preserved or an improvement is explicitly approved.
+The goal, interactions, states, roles, backend ownership, security, accessibility, and responsive behavior in this contract must match the current route handlers, presenters, and templates.
 
-## Dependencies, sources, and decisions
+## Dependencies and sources
 
-Link dependent contracts and exact backend source files. Record unresolved product decisions here; do not hide them in implementation notes.
+Link dependent contracts and exact backend source files. Keep unresolved product decisions in the product backlog rather than this current behavior contract.

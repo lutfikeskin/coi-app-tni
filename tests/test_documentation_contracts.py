@@ -10,7 +10,6 @@ DOCS_INDEX = ROOT / "docs" / "README.md"
 ACTIVE_AUTHORITY_DOCS = (
     "docs/README.md",
     "docs/ARCHITECTURE.md",
-    "docs/ROADMAP.md",
     "docs/DEVELOPMENT.md",
     "docs/EXTRACTION.md",
     "docs/DATABASE.md",
@@ -33,7 +32,6 @@ RETIRED_AUTHORITIES = {
 }
 ACTIVE_INDEXES = (
     DOCS_INDEX,
-    ROOT / "docs" / "execplans" / "README.md",
     ROOT / "docs" / "page-contracts" / "README.md",
 )
 LINK = re.compile(r"(?<!!)\[[^]]*\]\(([^)#]+)(?:#[^)]+)?\)")
@@ -63,21 +61,20 @@ def test_docs_index_contains_evidence_and_intent():
     assert missing == [], f"docs/README.md is missing evidence-and-intent text: {missing}"
 
 
-def test_every_active_execplan_is_indexed():
-    execplans = ROOT / "docs" / "execplans"
-    index = (execplans / "README.md").read_text(encoding="utf-8")
-    missing = sorted(
-        path.name
-        for path in execplans.glob("*.md")
-        if path.name != "README.md" and f"]({path.name})" not in index
-    )
-    assert missing == []
-
-
 def test_active_documentation_links_resolve():
-    for path in (ROOT_GUIDE, *ACTIVE_INDEXES):
+    public_docs = (
+        *(ROOT / relative for relative in ACTIVE_AUTHORITY_DOCS),
+        ROOT / "docs" / "IDENTIFIER_PROTECTION.md",
+        *(ROOT / "docs" / "page-contracts").rglob("*.md"),
+    )
+    private_directories = tuple(ROOT / "docs" / name for name in ("execplans", "prompts", "history"))
+    for path in (ROOT_GUIDE, *public_docs):
+        resolved_links = ((target, (path.parent / target).resolve()) for target in _local_links(path))
         missing = sorted(
-            target for target in _local_links(path) if not (path.parent / target).resolve().exists()
+            target for target, resolved in resolved_links
+            if not resolved.exists()
+            or any(resolved.is_relative_to(directory) for directory in private_directories)
+            or resolved.name in {"ROADMAP.md", "ROADMAP.local.md"}
         )
         assert missing == [], f"{path.relative_to(ROOT)} has broken local links: {missing}"
 
@@ -100,17 +97,3 @@ def test_root_agent_guides_do_not_contain_local_or_stale_examples():
     text = ROOT_GUIDE.read_text(encoding="utf-8")
     offenders = sorted(fragment for fragment in forbidden_fragments if fragment in text)
     assert offenders == [], f"{ROOT_GUIDE.name} contains forbidden content: {offenders}"
-
-
-def test_extraction_docs_state_bounded_commercial_auto_live_gate_result():
-    extraction = (ROOT / "docs" / "EXTRACTION.md").read_text(encoding="utf-8")
-    architecture = (ROOT / "docs" / "ARCHITECTURE.md").read_text(encoding="utf-8")
-    required = (
-        "authorized M7 live-comparison gate completed",
-        "five sanitized fixtures",
-        "not a universal accuracy claim",
-        "does not establish release readiness",
-    )
-    for text in (extraction, architecture):
-        missing = [marker for marker in required if marker not in text]
-        assert missing == [], missing

@@ -10,6 +10,8 @@ Run commands from the repository root. On Windows, prefer the project interprete
 
 The shorter `pytest ...` examples below are equivalent when the virtual environment is active.
 
+The maintained application is FastAPI/Jinja with vendored HTMX 4.0.0. It has no required JavaScript build step. Start the app through `web.app:create_app`; current pages and flows are documented in [`page-contracts/README.md`](page-contracts/README.md).
+
 ## Supported release environment
 
 Docker and CI use Python 3.12 with the reviewed `requirements.lock` constraints.
@@ -27,6 +29,15 @@ Do not use an unreviewed lock refresh as an incidental application fix.
 CI builds the actual Dockerfile and starts its image against disposable SQLite
 without provider calls. This verifies packaging/startup; PostgreSQL integration
 and the production dependency exercise remain separate acceptance evidence.
+
+`.github/workflows/extraction-quality.yml` also defines separate provider-free,
+Chromium E2E, and PostgreSQL jobs. The PostgreSQL job upgrades an isolated database
+and runs lifecycle, canonical writer, revision backfill, identity, and job
+concurrency checks. Scheduled/manual live evaluation uses a separately configured
+secret; local live-provider runs still require explicit authorization.
+The evaluator also requires a positive `ACCURACY_MAX_PROVIDER_COST_USD`.
+The checked-in live workflow does not currently supply that setting, so a
+configured API key alone does not make its provider-backed run executable.
 
 On Windows, use a fresh OS temporary directory for the full suite: private-corpus
 tests intentionally reject `tmp_path` under this repository. The fixture-promotion
@@ -59,12 +70,13 @@ The commands below are starting points—adjust them after inspecting the affect
 |---|---|
 | Architecture/runtime composition | `pytest tests/test_architecture_boundaries.py tests/test_application_services.py tests/test_platform_runtime.py tests/test_web_app.py -v` |
 | Extraction routing/invocation/PDF parsing | `pytest tests/test_document_routing.py tests/test_extraction_invoke.py tests/test_pdf_ops.py tests/test_pipeline_parse_error.py -v` |
-| Identifier protection experiment (separate branch) | On `feat/identifier-protection-before-gemini` only: `pytest tests/test_identifier_protection.py -v`. See [`IDENTIFIER_PROTECTION.md`](IDENTIFIER_PROTECTION.md). |
 | Extraction run, corrections, or no-op provenance | `pytest tests/test_extraction_runs.py tests/test_extraction_corrections.py tests/test_extracted_field_persistence.py -v` |
 | Coverage, canonical limits, GL flat repair | `pytest tests/test_coverage_persistence.py tests/test_policy_limits.py tests/test_policy_limits_gl.py tests/test_extraction_canonical.py -v` |
 | Policy review and update diff | `pytest tests/test_policy_update_diff.py tests/test_policy_persistence_finalize.py -v` |
 | COI workflow and delivery | `pytest tests/test_application_services.py tests/test_bulk_logic.py tests/test_web_coi_gmail.py -v` |
 | FastAPI COI | `pytest tests/test_web_coi.py tests/test_web_coi_gmail.py tests/test_coi_holders.py tests/test_coi_coverage_overrides.py tests/test_web_shell.py tests/test_web_dashboard.py -v` |
+| No Loss and Cancellation generation | `pytest tests/test_web_coi.py tests/test_document_issuances.py -v`; browser coverage includes `tests/e2e/test_no_loss.py` |
+| HTMX response negotiation, navigation, and form behavior | `pytest tests/test_web_htmx_requests.py tests/test_web_htmx_contracts.py -v`; browser coverage in `tests/e2e/test_htmx4.py` and `tests/e2e/test_htmx4_review.py` |
 | FastAPI Process Policies | `pytest tests/test_web_process_policies.py tests/test_extraction_jobs.py tests/test_prompt_routing.py tests/test_memo_coverage_repairs.py -v` |
 | Web auth/security | `pytest tests/test_web_auth.py tests/test_web_sessions.py tests/test_web_rate_limit.py -v` |
 | Database web workflows | `pytest tests/test_web_database.py tests/test_policy_collection_edits.py tests/test_customer_query.py -v` |
@@ -96,7 +108,7 @@ Run the no-provider readiness and fixture-inventory report with:
 python scripts/run_extraction_evaluation.py
 ```
 
-Set `ACCURACY_ALLOW_LIVE=1` plus `GEMINI_API_KEY` for provider-backed field/cohort metrics. Reports record extraction contract identity plus `CACHE_VERSION`, and history identity changes when either the config fingerprint or cache version changes. Live metrics cover critical scalars, collections, coverage recall, coverage precision from exhaustive structured fixtures only, cost, p95 latency, and a golden-reference correction-burden proxy when reviewer corrections are unavailable. Mixed flat/structured cohorts do not publish an inflated coverage-precision aggregate. The fixture manifest is the live-evaluation cohort. Persisted and printed reports keep aggregate counts, field paths, statuses, timings, costs, and contract/config/manifest fingerprints; they omit fixture ids, source paths, and raw document values. Reports write latest JSON/Markdown plus identity-keyed history under ignored `artifacts/`. Do not treat ignored history as a frozen baseline. When `ACCURACY_BASELINE_REPORT` is unset, compare against the tracked aggregate at `tests/accuracy_baseline.json`. Use `ACCURACY_OUTPUT_DIR` to redirect output and `ACCURACY_BASELINE_REPORT` to compare against a specifically approved prior report. Optional env: `ACCURACY_TIER` (`sanitized` | `private` | `release`), `ACCURACY_MAX_CASES`, and `EXTRACTION_PRIVATE_ACCURACY_ROOT` for private holdouts. Exit codes: `0` ok, `1` critical errors, `2` release blocked or incomplete. When touching the evaluation script, manifest, or harness, also run `pytest tests/test_extraction_evaluation_script.py tests/test_accuracy_harness.py tests/test_extraction_compare.py -v`.
+Set `ACCURACY_ALLOW_LIVE=1`, `GEMINI_API_KEY`, and an explicitly approved positive `ACCURACY_MAX_PROVIDER_COST_USD` for provider-backed field/cohort metrics. Reports record extraction contract identity plus `CACHE_VERSION`, and history identity changes when either the config fingerprint or cache version changes. Live metrics cover critical scalars, collections, coverage recall, coverage precision from exhaustive structured fixtures only, cost, p95 latency, and a golden-reference correction-burden proxy when reviewer corrections are unavailable. Mixed flat/structured cohorts do not publish an inflated coverage-precision aggregate. The fixture manifest is the live-evaluation cohort. Persisted and printed reports keep aggregate counts, field paths, statuses, timings, costs, and contract/config/manifest fingerprints; they omit fixture ids, source paths, and raw document values. Reports write latest JSON/Markdown plus identity-keyed history under ignored `artifacts/`. Do not treat ignored history as a frozen baseline. When `ACCURACY_BASELINE_REPORT` is unset, compare against the tracked aggregate at `tests/accuracy_baseline.json`. Use `ACCURACY_OUTPUT_DIR` to redirect output and `ACCURACY_BASELINE_REPORT` to compare against a specifically approved prior report. Optional env: `ACCURACY_TIER` (`sanitized` | `private` | `release`), `ACCURACY_MAX_CASES`, and `EXTRACTION_PRIVATE_ACCURACY_ROOT` for private holdouts. Exit codes: `0` ok, `1` critical errors, `2` release blocked or incomplete. When touching the evaluation script, manifest, or harness, also run `pytest tests/test_extraction_evaluation_script.py tests/test_accuracy_harness.py tests/test_extraction_compare.py -v`.
 
 ### Evaluation corpus authoring
 
@@ -132,7 +144,7 @@ Follow [`OPERATIONS.md`](OPERATIONS.md) for required environment variables and o
 .\.venv\Scripts\python.exe -m uvicorn web.app:create_app --factory --host 127.0.0.1 --port 8080 --env-file .env
 ```
 
-For a local extraction that actually calls Gemini, set `WEB_EXTRACTION_JOBS_INLINE=true` and `GEMINI_API_KEY` in `.env`. Live provider runs require explicit authorization. Identifier protection and its review notice are available only on the experiment branch, not on `main`; see [`IDENTIFIER_PROTECTION.md`](IDENTIFIER_PROTECTION.md).
+For a local extraction that actually calls Gemini, set `WEB_EXTRACTION_JOBS_INLINE=true` and `GEMINI_API_KEY` in `.env`. Live provider runs require explicit authorization. The current pipeline does not redact identifiers before uploading documents; see [`IDENTIFIER_PROTECTION.md`](IDENTIFIER_PROTECTION.md).
 
 Exercise the route or workflow changed and verify both full-page and HTMX behavior when the route supports both response modes. Mutations must be checked for authorization, CSRF, validation errors, conflicts/idempotency, and actor/resource ownership.
 
@@ -154,6 +166,12 @@ Then run:
 ```
 
 The E2E suite starts its own ephemeral Uvicorn server; do not point it at a manually started server.
+
+For HTMX changes, verify full-page navigation, targeted fragments, history
+restoration, preserved inputs after failed requests, and draft/preview updates.
+Tests that inspect swapped content must wait for the updated DOM rather than only
+the response. The runtime uses HTMX 4 request contexts and lifecycle events, with
+explicit attribute inheritance and native forms opted out of navigation boosting.
 
 When Create COI policy/holder search, responsive selection controls, or keyboard combobox behavior changes, include `tests/e2e/test_coi_create.py` (bounded holder pick, 768×759 / 200% zoom reflow for `.coi-policy-search-row`, and ArrowDown/Enter selection after the HTMX results settle). Pair with `pytest tests/test_web_coi.py tests/test_coi_holders.py -v` for the HTMX `GET /coi/create/holder-search` and 25-holder server guard. When Process Policies upload/queue/review presentation changes, include `tests/e2e/test_process_policies.py` with `tests/test_web_process_policies.py`.
 

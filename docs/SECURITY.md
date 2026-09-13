@@ -1,96 +1,226 @@
 # Web Security Model
 
-Mandatory agent constraints: [`AGENTS.md`](../AGENTS.md). Incident response and recovery procedures: [`OPERATIONS.md`](OPERATIONS.md). Affected surfaces and verification: [`DEVELOPMENT.md`](DEVELOPMENT.md).
-
-This document defines minimum production security controls for the FastAPI/Jinja/HTMX application. It supplements data-integrity and extraction rules; it does not weaken them. Railway FastAPI on `main` is the production HTTP application. Streamlit on `legacy/streamlit` is a frozen CCM deploy.
+This document describes the security controls implemented by the FastAPI,
+Jinja, and HTMX application in this repository. It covers browser requests,
+sessions, authorization, uploads, artifacts, jobs, providers, secrets, and
+operational data. [`OPERATIONS.md`](OPERATIONS.md) contains deployment and
+incident procedures.
 
 ## Security principles
 
-1. Deny access by default. Hidden navigation is not authorization.
-2. Keep business authorization and resource ownership on the server.
-3. Keep secrets, tokens, provider URLs, document content, and storage paths out of the browser, logs, audit metadata, and errors. Identifier protection before provider calls is a separate experiment, not an enforced control on `main`; see [`IDENTIFIER_PROTECTION.md`](IDENTIFIER_PROTECTION.md).
-4. Treat every state-changing request as CSRF-sensitive and every opaque identifier as discoverable.
-5. Bound user-controlled work by count, size, time, and concurrency.
-6. Make external side effects idempotent and reconcile ambiguous outcomes before retry.
-7. Keep Jinja autoescape enabled; do not mark dynamic content safe.
-8. Fail closed in production when mandatory authentication, encryption, storage, scanning, or trusted-proxy settings are missing.
-9. Record security-relevant outcomes without recording sensitive content.
-10. Preserve production continuity: do not point Streamlit Cloud at `main`, and do not develop features on `legacy/streamlit`.
+1. Authorization is decided on the server; hidden navigation and opaque IDs do
+   not grant access.
+2. State-changing requests are authenticated, CSRF-protected, rate-limited,
+   validated, and recorded with safe audit metadata.
+3. Provider calls and durable side effects use explicit idempotency and
+   reconcile ambiguous outcomes before retry.
+4. Jinja autoescaping and the response security headers remain enabled for all
+   HTML responses.
+5. Customer data, documents, credentials, and provider responses stay out of
+   logs, error bodies, audit metadata, and browser storage.
 
-## Threat boundaries
-
-The system processes customer identity, policy details, vehicle identifiers, uploaded PDFs, generated certificates, provider credentials, Gmail refresh tokens, and audit data. Protect against unauthorized access, insecure direct-object reference, CSRF and session fixation, open redirects and OAuth replay, XSS through extracted or customer content, upload abuse and malware, spreadsheet formula injection, SSRF and secret leakage through provider URLs, duplicate external side effects, stale writes, and disclosure through logs, telemetry, audit, or error messages.
-
-The application remains single-tenant during migration. Do not advertise multi-tenant isolation until every query, mutation, job, artifact, session, and provider mapping is tenant-scoped and tested.
+The current application uses a default tenant context and must be treated as a
+single-tenant deployment. Do not advertise tenant isolation until all affected
+queries, mutations, jobs, artifacts, sessions, and provider mappings are
+tenant-scoped and tested.
 
 ## Authentication and sessions
 
-Production application login uses Google OIDC with authorization code flow and PKCE. Required controls: exact redirect URIs; one-time expiring state bound to initiating session and safe return path; issuer/audience/signature/nonce/expiry and verified-email checks; safe internal return paths only; `approved` / `pending` / `denied` semantics; session-token rotation after login; generic callback errors with correlation ID; audit outcomes without codes, tokens, or raw provider responses.
+The production login flow is Google OpenID Connect authorization code flow with
+PKCE. The implementation stores a one-time hashed state, code verifier, nonce,
+browser binding, safe return path, creation time, and expiry in the database.
+The callback consumes the state and browser binding before exchanging the code,
+validates the Google identity token issuer, signature, nonce, expiry, audience,
+and verified email, then applies the user `approved`, `pending`, or `denied`
+status. Callback errors are generic and do not expose provider responses.
 
-The local shared-password path is development-only; production startup fails if enabled.
+The local shared-password login is for development and tests only. Production
+settings reject `APP_PASSWORD`, and the local-login route is unavailable in
+production.
 
-Gmail OAuth remains separate from application login. Bind OAuth state to actor and web session; retain PKCE; encrypt refresh tokens at rest. Access and ID tokens are not persisted. A connected Gmail identity must match the approved application identity.
+Authenticated browser sessions are database rows with a SHA-256 hash of the
+opaque token. The raw token is stored only in the cookie. Sessions carry their
+own CSRF token, idle expiry, absolute expiry, recent-auth timestamp, and
+revocation state. Defaults are an eight-hour absolute lifetime, a 60-minute
+idle lifetime, and a 15-minute recent-auth window; `WEB_SESSION_*` settings
+bound these values.
 
-Use opaque server-side sessions with hashed tokens—not roles, capabilities, OAuth credentials, policy IDs, or workflow state in cookies. Cookie requirements: `__Host-` prefix pattern, `Secure`, `HttpOnly`, `SameSite=Lax`, path `/`, no domain. Rotate after login, reauthentication, role changes, and suspected compromise; revoke on logout, denial, admin action, and absolute expiry. Session lifetime and recent-auth windows are configuration-owned—verify current settings rather than this document.
+Production uses the `__Host-coi_session` cookie with `Secure`, `HttpOnly`,
+`SameSite=Lax`, path `/`, and no domain. Development uses `coi_session` so the
+local HTTP server can run. Logout revokes the database session and clears the
+cookie. Expired, revoked, or no-longer-approved sessions are rejected.
 
-## CSRF and request origin
+Gmail authorization is separate from application login. Its OAuth state is
+bound to the actor and web session, refresh tokens are encrypted before being
+stored, and access or ID tokens are not persisted as application credentials.
 
-Every `POST`, `PUT`, `PATCH`, and `DELETE` requires a synchronizer token associated with the resolved session. Native forms submit `_csrf`; HTMX sends `X-CSRF-Token`. Compare in constant time; reject before service invocation. Check `Origin` when present; use Fetch Metadata as defense in depth. Accept only documented content types. Logout is a protected POST. Machine webhooks use separate provider authentication—not browser CSRF.
+## Authorization and request handling
 
-## Authorization
+HTTP routes declare a capability dependency before loading protected resources.
+Capabilities cover policy read/write/delete, database export, COI and document
+composition, Gmail, Bitrix, telemetry, evaluation corpus, audit, and admin
+operations. Operators and administrators receive different capability sets.
+Application services accept the actor and request context so ownership checks,
+audit records, and provider operations remain attached to the authenticated
+user. New HTTP and worker entry points must preserve that context and must not
+use actor-less shortcuts for user data.
 
-Define capabilities centrally and enforce the same definitions in routes and application services. See [`ARCHITECTURE.md`](ARCHITECTURE.md) for capability boundaries.
+Protected object lookups verify the authenticated approved user, capability,
+resource ownership or allowed relationship, current status, and operation
+purpose. Return a not-found result when revealing an identifier would disclose
+resource existence. Every policy, job, artifact, export, backup, and provider
+operation must keep these checks at its service boundary.
 
-Every protected object lookup verifies authenticated approved actor, required capability, tenant context (even while single-tenant defaults to one), ownership or approved relationship, operation purpose, current status, and expiry where relevant. Return 404 when revealing existence would leak information. UUID secrecy is not authorization.
+## CSRF, origin, and rate limits
 
-Workers use an explicit system context linked to the claimed job—not browser-facing actor-less shortcuts.
+The middleware applies to every `POST`, `PUT`, `PATCH`, and `DELETE`. It checks
+the mutation rate limit first, rejects unauthenticated requests, validates the
+request origin when an `Origin` header is present, rejects browser
+`Sec-Fetch-Site: cross-site` requests, and then compares the session CSRF token
+in constant time. URL-encoded and multipart forms supply `_csrf`; HTMX requests
+may supply `X-CSRF-Token`. The local login endpoint has its own double-submit
+CSRF cookie because it runs before an authenticated web session exists. Logout
+is a protected POST.
 
-Require recent authentication for privileged admin actions, portable backup download, restore confirmation, and other operations in the admin-danger capability set. Destructive or externally visible operations use short-lived confirmation tokens bound to actor, operation type, resource IDs, current versions, and request hash.
+Production accepts the configured public origin only. Development also allows
+the local `localhost` and `127.0.0.1` aliases for the configured origin. Machine
+integrations must use their own provider authentication and must not bypass
+browser CSRF checks by masquerading as an HTMX request.
 
-## Input validation and safe errors
+The default mutation limit is 60 requests per key per 60 seconds. Production
+uses Redis when `REDIS_URL` is configured; development and tests otherwise use
+the in-process limiter.
 
-Parse HTTP inputs through explicit Pydantic models. Keep domain validation in existing backend services (coverage ontology, VIN/year/weight, NAIC, policy rules, COI payload, email parsing, backup import rules).
+## Input validation and errors
 
-Map errors centrally. Client responses contain safe message, stable error code, field errors where appropriate, and correlation ID. Never expose stack traces, SQL, provider bodies, local paths, storage keys, cookies, OAuth data, CSRF values, webhook paths, or document text. Sanitize provider and internal exception strings before persistence, logging, telemetry, audit, or display.
+Parse forms and query parameters through explicit route models or bounded
+parsers, then apply business validation in application services. Enforce upload
+count and byte limits, report row and byte limits, idempotency keys, optimistic
+versions, and exact confirmation values for destructive policy deletion.
 
-## XSS, templates, and CSP
+Central error handlers return a safe message, stable error code, correlation
+ID, and field errors where appropriate. Do not return stack traces, SQL,
+provider bodies, local paths, object-storage keys, cookies, OAuth material,
+CSRF values, or document text. Redact provider and internal exception text
+before persisting it in logs, audit events, or telemetry.
 
-Jinja autoescape remains enabled. Do not use `safe`, `Markup`, or unescaped renderers for user, extracted, customer, policy, provider, or error content. Sanitize filenames before `Content-Disposition`; prevent CRLF injection in headers.
+## Templates, JavaScript, and response headers
 
-Use a strict Content Security Policy: same-origin HTMX and locally hosted PDF.js only; no `unsafe-inline` or `unsafe-eval`. Also set HSTS in production, `nosniff`, restrictive referrer and permissions policies, `frame-ancestors 'none'` for app pages (inline PDF viewer may use `'self'`), `base-uri 'none'`, `object-src 'none'`, trusted-host enforcement, and explicit trusted-proxy configuration.
+Jinja autoescaping is enabled. Do not mark dynamic content safe or render
+unescaped policy, customer, extracted, provider, filename, or error content.
+Sanitize filenames before placing them in `Content-Disposition` headers.
 
-## Upload and artifact security
+Every response receives request and correlation IDs plus these headers:
 
-Stream uploads to quarantine; enforce configured limits before reading complete bodies. For each file: server artifact ID, display-only sanitized name, SHA-256 while streaming, magic-byte and MIME validation, resource-bounded parsing, malware scan before preview/extraction, promote only after checks pass. A real malware scanner is not wired yet, so uploads currently use allow-all in every environment; restore production fail-closed when a scanner service is configured. Content identity is artifact ID plus hash—not filename. Malformed PDFs must reach a terminal failed state for associated runs/jobs.
+```text
+Content-Security-Policy: default-src 'self'; script-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: same-origin
+Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Resource-Policy: same-origin
+```
 
-Artifacts live in private storage; browser routes authorize before streaming. Default is application-proxied streaming, not public presigned URLs. Set `Cache-Control: private, no-store` for sensitive documents. Never accept a storage key or filesystem path from a browser request.
+Authorized inline PDF responses use a same-origin `frame-ancestors` policy.
+Production responses add HSTS with subdomains. Trusted hosts are enforced from
+`WEB_ALLOWED_HOSTS`; production proxy forwarding requires the explicit
+`WEB_FORWARDED_ALLOW_IPS` setting.
 
-## Jobs, idempotency, and providers
+The frontend uses the vendored HTMX 4 runtime, vendored PDF.js, and first-party
+JavaScript. The policy contains no `unsafe-inline` or `unsafe-eval`; keep new
+scripts and styles in the existing static assets and preserve the HTMX request
+and lifecycle behavior.
 
-PostgreSQL is durable job truth; Redis/Celery delivery is at-least-once. Use idempotency keys and request hashes for job creation, saves, deletion, provider apply, COI generation, Gmail confirmation, reports, and restore. Workers atomically claim jobs with expiring leases. Ambiguous external outcomes record `ambiguous` and reconcile before retry—mandatory for Gmail delivery.
+## Uploads and artifacts
 
-Production provider endpoints come from server configuration; browser-supplied webhook URLs are prohibited. Outbound HTTP requires HTTPS, hostname allowlists, SSRF protections, bounded timeouts and sizes, and redacted token-bearing paths in logs and persisted errors. Webhooks require provider authentication, replay protection, and idempotent event records.
+Upload handling reads the body in bounded chunks, enforces the configured
+maximum (25 MiB by default, 100 MiB maximum setting), checks PDF magic bytes
+and content type, computes SHA-256, and stores the file under a generated
+artifact key. Source uploads begin quarantined and are available only to the
+authorized extraction workflow.
 
-## Exports and secrets
+The artifact store rejects unsafe relative keys and overwrites. S3 reads
+verify the stored SHA-256 metadata. Browser routes resolve the job and actor
+before reading bytes; they do not accept arbitrary storage keys and do not
+return presigned URLs. Sensitive downloads use `Cache-Control: private,
+no-store`.
 
-Neutralize spreadsheet formula injection in CSV and XLSX exports. Export generation and download are separate auditable operations.
+Extraction source, result, and review-draft artifacts expire after 24 hours by
+default and are deleted after successful save or discard. COI preview and
+generated artifacts expire after 10 minutes. Report artifacts expire after one
+hour. The scheduled cleanup task is idempotent and records storage deletion
+failures.
 
-Production secrets live in the approved secret manager—never source control, images, logs, browser responses, templates, or portable backups. Protect OIDC credentials, Gmail encryption key, Gemini API key, provider credentials, session/CSRF material, and database/storage/scanner credentials. Never commit credential files or Gemini-key-shaped artifacts at the repository root; local development keys belong in environment variables only.
+The current malware scanner implementation is `allow_all` in development,
+test, and production. Structural, MIME, hash, authorization, and quarantine
+checks still run, but this repository does not provide an external malware
+scanner or fail-closed production integration. Treat uploaded content as
+untrusted and keep the scanner limitation visible in deployment decisions.
+
+## Jobs and external providers
+
+PostgreSQL is the durable source of job truth. Redis/Celery delivery is
+at-least-once and carries only a job UUID. Workers claim jobs through an
+expiring lease, check cancellation, and write terminal state and safe error
+codes. Use idempotency keys and request fingerprints for job creation, policy
+saves, deletes, COI generation, reports, Gmail operations, and restore.
+
+Ambiguous provider outcomes must be recorded and reconciled before retrying.
+Bitrix endpoints must use HTTPS. Provider URLs and credentials are supplied by
+server configuration; do not accept browser-supplied callback or webhook URLs.
+Bound provider timeouts and response sizes, and redact credential-bearing URLs
+and provider response text from logs and persisted errors.
+
+## Secrets, exports, and data movement
+
+Keep production secrets in the hosting secret store. Never put them in source
+control, Docker layers, build arguments, templates, HTML responses, logs,
+portable backups, or browser storage. This includes OIDC credentials, Gmail
+encryption keys and refresh tokens, Gemini keys, Bitrix webhooks, session and
+CSRF material, database, Redis, and S3 credentials.
+
+Admin backup and restore actions are capability-protected and audited. Prepared
+backup files are short-lived process-local files; downloads and imports are
+separate operations. The current Settings page exposes backup export only;
+restore/import services have no browser route. Sanitize exported CSV and XLSX cell values to prevent
+spreadsheet formula injection, and keep uploaded backup data in temporary files
+until validation and merge complete.
 
 ## Logging, audit, and telemetry
 
-Structured logs use request/correlation ID, route, status, duration, job ID, and safe user identifier. Redact cookies, authorization headers, OAuth material, CSRF tokens, credential-bearing URLs, form bodies, upload content, document bytes, and customer/policy identifiers except approved hashed or allowlisted metadata. Application audit and telemetry remain separate from infrastructure logs; continue allowlisted audit metadata and telemetry redaction.
+Application logs and durable audit/telemetry rows use request or correlation
+IDs and safe status metadata. Redact cookies, authorization headers, OAuth
+codes and tokens, CSRF tokens, passwords, API keys, credential-bearing URLs,
+form bodies, document bytes, policy numbers, VINs, names, addresses, phone
+numbers, and email addresses. Preserve only approved hashes, field names,
+counts, statuses, timings, and stable correlation identifiers.
 
-## Container and dependency security
+Audit and telemetry are separate data sets with configurable retention. Keep
+the user-facing audit export sanitized and restrict it to the audit capability.
+Never use raw provider responses as an audit or telemetry payload.
 
-Production containers run non-root with minimal dependencies and read-only root filesystem where supported. Harden `.dockerignore` against secrets, databases, logs, PDFs, backups, and OAuth material. Pin production dependencies and vendored browser assets; CI runs dependency auditing, static analysis, and container scanning.
+## Containers and dependencies
 
-## Production acceptance criteria
+The production Dockerfile installs the pinned runtime requirements, runs as a
+non-root `app` user, and starts one of the explicit web, worker, or scheduler
+commands. Keep `.env` files, databases, artifacts, backups, PDFs, logs, keys,
+and OAuth material out of build contexts and images. Review dependency lock
+changes and run the repository's security and deterministic test checks before
+deployment.
 
-Before workflow cutover, tests must cover authentication and session lifecycle, OAuth replay and open redirects, CSRF for native and HTMX requests, capability and ownership matrices, recent-auth and confirmation binding, XSS attempts, security headers, rate limits, upload and malware cases, artifact authorization, stale-version and idempotency conflicts, duplicate worker delivery, provider reconciliation, export formula injection, SSRF protections, backup safety cases, and log/error/audit redaction.
+## Verification and incidents
 
-Run dedicated security review before first public staging exposure, before first production write workflow, and before restore is enabled.
+Security-sensitive changes require focused tests for authentication and session
+expiry, OIDC state and return paths, CSRF and origin rejection, capability and
+ownership checks, error redaction, security headers, rate limits, upload and
+artifact authorization, idempotency and stale versions, duplicate worker
+delivery, provider reconciliation, exports, and backup handling. Use the
+existing deterministic suite and affected-domain checks in
+[`DEVELOPMENT.md`](DEVELOPMENT.md).
 
-## Incident expectations
-
-On suspected session or credential compromise: revoke affected sessions, rotate relevant secrets, disable affected provider operations, preserve sanitized evidence, audit the response. On malicious upload: quarantine, record safe outcome, follow retention policy without exposing content to templates or processors. On ambiguous external side effect: stop automatic retry and reconcile using provider identifiers. On authorization bypass or sensitive-data disclosure: disable the affected feature while remediation proceeds. Detailed runbooks: [`OPERATIONS.md`](OPERATIONS.md).
+For a suspected session or credential compromise, revoke sessions, rotate
+secrets, disable affected provider actions, reconcile external operations, and
+preserve sanitized evidence. Keep malicious uploads quarantined. For an
+authorization bypass or sensitive-data disclosure, disable the affected
+workflow while remediation proceeds and record the incident without retaining
+raw customer content.

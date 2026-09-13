@@ -3,79 +3,32 @@
 | Field | Value |
 |---|---|
 | Contract ID | `PC-09` |
-| Surface type | Admin page (replaces Streamlit settings dialog) |
-| Route or entry point | Conceptual `/admin/settings` |
-| Roles | Admin |
-| Migration wave | 5 |
-| Status | Approved |
-| Backend sources | `app.py`, `views/admin_users.py`, `views/settings_backup.py`, `core/application/admin_service.py`, `core/application/backup_service.py` |
+| Surface type | Admin settings page |
+| Route or entry point | `/admin/settings`, `/admin/settings/users/*`, `/admin/settings/usage/reset`, `/admin/settings/retention/*`, `/admin/settings/backup/*` |
+| Roles | Admin with the relevant administrative capability |
+| Current state | Available in the web application |
+| Backend sources | `web/routes/settings.py`, `web/templates/pages/settings.html`, `web/templates/fragments/settings_*.html`, `core/application/admin_service.py`, `core/backup_bundle.py` |
 
 ## Goal and boundaries
 
-Manage pending users, extraction API configuration status, daily usage controls, retention operations, and portable backup/restore. The web presentation never stores backend secrets or performs database import logic.
+Manage pending user access, view extraction configuration and usage, purge retained telemetry or audit events, and prepare a unified backup for download. The current web page does not expose secret editing or backup restore/import.
 
-## Parity baseline
+## Current behavior
 
-- Admin guard and current admin identity.
-- Pending-user approve/deny with results and approved/user listings.
-- Gemini API-key update through backend-controlled configuration behavior; no secret echo after save.
-- Reset daily usage meter; purge telemetry/audit older than configured retention periods.
-- Prepare/download/cancel unified backup, import uploaded backup/database, preview/confirm where required, surface warnings, and preserve backup exclusions such as Gmail credentials.
+- `GET /admin/settings` loads pending/recent users, Gemini configured status and model names, daily usage, retention days, and any prepared backup for the current web session.
+- `POST /admin/settings/users/{user_id}/{approve|deny}` updates user status and refreshes the users fragment. Unknown actions, missing users, and conflicts produce an error notice.
+- `POST /admin/settings/usage/reset` requires `confirm=reset`, updates the usage meter, invalidates the shell usage cache, and refreshes the usage fragment.
+- `POST /admin/settings/retention/{telemetry|audit}` requires a matching confirmation value and purges the selected data through the admin service.
+- `POST /admin/settings/backup/prepare` creates a unified backup file and stores its path/token server-side for the current session. `GET /admin/settings/backup/{token}/download` returns it once, records the export, and clears it. `POST .../discard` clears a prepared file.
 
-## Server-rendered UX improvements
+## States and failures
 
-Use a dedicated settings route with sections and explicit high-risk action confirmation, recent operation status, and re-authentication where appropriate. Represent API key as configured/not configured rather than prefilled secret text. Treat backup preparation/import and purges as tracked operations.
+Each section reports current data or an error notice. User actions, usage reset, retention cleanup, and backup prepare/discard return targeted fragments with status codes. A missing or expired backup token returns not found. The page never reports restore/import controls that are absent from the current routes.
 
-## Information architecture and visual elements
+## Data, security, and accessibility
 
-Settings navigation/sections: Users; Extraction configuration; Usage; Retention; Backup & Restore. Dangerous operations are visually separated and never the default action. Reusable candidates: `SettingsSection`, `UserApprovalList`, `SecretStatus`, `DangerAction`, `RetentionControl`, `PreparedDownload`, `ImportWizard`, `OperationResult`.
+Each route enforces the corresponding admin capability and CSRF protects posts. API keys, OAuth credentials, provider responses, and backup bytes are not rendered in page context or logs. Downloads are private, no-store, and `nosniff`; prepared backups are session scoped and cleared after download/discard. Use section headings, labeled confirmations, keyboard-operable buttons, announced notices, and responsive stacked sections.
 
-## Interactions and results
+## Dependencies
 
-| Trigger | Preconditions | Result | Backend effect | Failure behavior |
-|---|---|---|---|---|
-| Approve/deny user | Pending user + admin | Refresh user status | Admin service mutation/audit | Conflict if already handled; show current state |
-| Save API key | Non-empty value + confirmation | Configured status refresh | Secure server update/audit | Never return prior/new secret; allow retry |
-| Reset usage | Strong confirmation | Zeroed/current meter | Admin service mutation/audit | Preserve prior displayed state until confirmed response |
-| Purge telemetry/audit | Retention policy + confirmation | Counts/result | Retention mutation/audit | No optimistic success; partial failure explicit |
-| Prepare/download/cancel backup | Admin | Short-lived prepared artifact | Backup service and export audit | Cleanup expired/cancelled files |
-| Import backup | Valid file + preview/confirmation | Restore result/warnings | Transactional import and post-import tasks | Failure rolls back as backend supports and preserves report |
-
-## User flows
-
-Primary users: open Users → approve/deny pending account. Primary backup: prepare → inspect metadata/size → download → artifact clears/expires. Restore: choose file → validate/preview → confirm → import → display counts/warnings. Alternatives cover invalid file, oversized backup, missing local DB, concurrent operation, retention no-op, and expired prepared artifact.
-
-## State model
-
-Section loading/errors are independent. Mutations use confirming, running, success, warning/partial, failed, and stale-result states. Secret fields clear after submit. Backup artifact states: none, preparing, ready, downloading, cancelled, expired. Import states: selected, validating, preview, confirmation, importing, completed with warnings, failed.
-
-## Data and validation
-
-Display users/roles/status, configuration flags, usage summary, retention values, backup metadata, import preview/result counts. Collect new secret value only transiently and backup upload bytes through secure transport. Backend owns approval, encryption/config storage, retention rules, export sanitization, import validation, migrations, and post-import reconciliation.
-
-## Backend and HTTP trace
-
-- Services: `AppRuntime.admin()`, `AppRuntime.backup()`, auth workflow as needed.
-- Capabilities: list/approve/deny users; configuration status/update; usage read/reset; retention operation; backup prepare/status/download/cancel; import validate/preview/confirm/status.
-- Long operations require stable ids, server authorization, progress, and safe retry semantics.
-
-## Security, audit, telemetry, and performance
-
-Admin-only and CSRF-protected; consider recent-auth requirement for secret, purge, and restore actions. Never return or log API keys, credentials, OAuth tokens, or excluded backup content. Audit all mutations and completed downloads/imports. Limit upload size, prepared artifact lifetime, concurrency, and server memory.
-
-## Accessibility and responsive behavior
-
-Settings sections use headings and landmarks. Confirmation dialogs state action, scope, retention/restore impact, and irreversibility; focus starts at heading and returns to trigger. Progress/results are announced. File controls are keyboard accessible. Mobile stacks sections but preserves warnings and explicit confirmation controls.
-
-## Acceptance criteria and parity checklist
-
-- [ ] User approval, secret status/update, usage reset, retention, backup, and restore are covered.
-- [ ] All actions are server-authorized and audited.
-- [ ] Secrets are write-only and absent from browser persistence/responses.
-- [ ] Backup exclusions and transactional import rules remain backend-owned.
-- [ ] Long operations have status, retry, cancellation/expiry behavior.
-- [ ] Dangerous actions require explicit accessible confirmation.
-
-## Dependencies, sources, and decisions
-
-Uses FC-06 and PC-01. Exact secret-storage API, recent-auth window, restore maintenance behavior, and job transport await security/API architecture.
+Uses PC-01 for the shell and FC-06 for backup preparation/download. Audit and telemetry services own the records affected by retention cleanup.

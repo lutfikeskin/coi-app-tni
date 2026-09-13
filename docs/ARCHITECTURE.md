@@ -2,20 +2,15 @@
 
 This document records durable architectural decisions and boundaries for the Insurance Document Platform. It describes constraints and rationale, not a file inventory. Verify current behavior in runtime configuration, code, migrations, and tests before implementing.
 
-FastAPI / Jinja / HTMX on `main` is the production product. Pipeline-migration milestones 0–15 are implemented there. Streamlit presentation is removed from this branch. Streamlit Cloud remains a frozen CCM deploy on `legacy/streamlit`.
+The application on `main` uses FastAPI, Jinja2, and the vendored HTMX 4.0.0 runtime. It provides policy extraction and review, policy and customer management, COI / No Loss / Cancellation document creation, Bitrix premium import, and administrative workflows.
 
 ## System context
 
-The production presentation on `main` is FastAPI, Jinja2, and HTMX, deployed on Railway.
+Railway is the deployment target, with PostgreSQL, Redis, Celery workers, a scheduler, and private object storage. Actual service configuration must be verified through the operations checks; this document is not a deployment attestation.
 
-- **Production:** FastAPI, Jinja2, and HTMX on `main`, deployed on Railway for operators today.
-- **Frozen CCM tool:** Streamlit on `legacy/streamlit` (Streamlit Cloud). Hotfix only; do not add features.
+Immutable `PolicyRevision` records hold canonical policy history. Current `Policy` and child rows are the operational projection used by searches, forms, and document generation.
 
-Historical presentation baseline is `feat/htmx-jinja-migration`. Architecture milestones 0–15 landed through the former `pipeline-migration` integration branch, now `main`. Historical execution record is [`history/pipeline-migration-execplan.md`](history/pipeline-migration-execplan.md). Dual persistence authority: immutable `PolicyRevision` is canonical v1 history; current `Policy` / child rows remain the operational projection.
-
-Workers handle long-running or retryable work outside the browser request. Railway production uses managed PostgreSQL, Redis, and private object storage. SQLite remains acceptable for local development and the frozen Streamlit Cloud app.
-
-The local HTMX beta may use PostgreSQL with inline jobs and ignored filesystem artifacts. PostgreSQL startup is Alembic-owned and revision-checked; application runtime code never calls ORM `create_all`. This local profile proves application and conversion behavior but does not replace the managed worker, object-storage, recovery, rollback, and soak gates required for production.
+Workers handle long-running or retryable work outside browser requests. Local development supports SQLite, inline extraction/report jobs, and filesystem artifacts. PostgreSQL startup is Alembic-owned and revision-checked; application startup does not create its PostgreSQL schema. Streamlit is not part of the current application.
 
 Data invariants in [`DATABASE.md`](DATABASE.md). Security policy in [`SECURITY.md`](SECURITY.md). Deployment and recovery in [`OPERATIONS.md`](OPERATIONS.md).
 
@@ -52,7 +47,7 @@ Business logic belongs in application services, not in views, routes, presenters
 
 ## AppRuntime and shared services
 
-`AppRuntime` constructs process-scoped resources once (database engine, settings, provider clients) and exposes application service factories per request or job. This keeps FastAPI routes and workers on identical behavior without duplicating wiring or growing monolithic service modules.
+`AppRuntime` in `core/platform/runtime.py` holds the database engine, runtime settings, artifact store, and configured job/scanner dependencies. It exposes application service factories for request and job callers, keeping FastAPI and worker behavior on the same service boundary.
 
 FastAPI/HTMX adapters sit over the same application modules: Policy Review (`PolicyReviewService.save`), Policy collections (`parse_named_collections`), Customer identity (`IdentityService`), and Certificate issuance (`CoiCompositionService`). Presentation code loads input, calls a service through `AppRuntime`, and renders or serializes the result. Do not construct migrated backend services directly in routes; architecture tests enforce this boundary.
 
@@ -61,6 +56,8 @@ Application services return detached DTOs. Presentation layers map HTTP/form syn
 ## Request and response model
 
 HTML routes are canonical. Full-page and HTMX fragment responses use the same route, authorization, service call, and presenter; fragments must not depend on client-only state.
+
+`web/htmx.py` distinguishes targeted fragments from full navigation and history restoration. HTMX 4 attributes declare inheritance explicitly; native forms opt out of navigation boosting. External JavaScript uses `event.detail.ctx` and colon-separated lifecycle events. A response arriving does not mean its swap has finished: work that depends on the updated DOM runs after the swap. Unexpected errors preserve the current form; explicitly supported validation/conflict responses may update it.
 
 Use Post/Redirect/Get after successful native form submissions. HTMX mutations return the updated fragment or redirect when navigation is correct. Validation errors preserve submitted values without committing. Stale optimistic-concurrency conflicts return HTTP 409 with a recoverable server draft.
 
@@ -93,24 +90,17 @@ Uploads and generated files use private object storage with PostgreSQL metadata.
 
 Authorization is capability-based and server-owned. Routes enforce capabilities before loading protected objects; application services enforce equivalent checks for defense in depth. Object access additionally checks actor, tenant, linked resource, status, and purpose. An opaque UUID is never sufficient authorization.
 
+The current web application uses a default tenant context and is operated as a single-tenant deployment. Tenant-aware domain constraints do not establish complete multi-tenant isolation across every legacy path; see [`SECURITY.md`](SECURITY.md).
+
 Pending and denied users receive authentication and access-state routes only. Role-to-capability mapping and session mechanics are defined in [`SECURITY.md`](SECURITY.md)—not duplicated here.
 
-## Migration and cutover
+## Canonical writes and policy history
 
-Follow [`page-contracts/README.md`](page-contracts/README.md) for observable workflow behavior and remaining cutover evidence. Presentation waves 0–5 are implemented on `main` (auth through admin settings). Page-contract status remains `Approved` until operator parity, recorded cutover evidence, and Streamlit retirement are complete. Per-workflow production feature flags are not implemented; do not document them as if they exist.
+`CanonicalPolicyDraft` and `CanonicalPolicySnapshot` in `core/canonical_policy/` define the source-neutral policy contract, content hashing, no-op comparison, and projection adapters. `PolicyDraftApplicationService` in `core/application/policy_drafts.py` applies drafts without depending on extraction or Gemini.
 
-Railway FastAPI already writes to managed PostgreSQL. Returning the Railway dataset to the Streamlit SQLite file is prohibited. The frozen Streamlit Cloud app is a separate SQLite-era deploy, not a rollback target for Railway writes.
+Canonical scalar facts and child collections are authoritative. The reviewed extraction payload is an allowlisted operational sidecar for classification, confidence, provenance, review context, and the documented raw `policy_number` formatting exception. `CanonicalPolicyWriter` coordinates immutable revisions and the current projection in the caller's transaction without committing or rolling back.
 
-See [`OPERATIONS.md`](OPERATIONS.md) for deployment topology and recovery. Remaining presentation evidence lives in [`history/htmx_jinja_migration.md`](history/htmx_jinja_migration.md). Product expansion after M15 still requires explicit authorization.
-
-Milestone 2 added the source-neutral `CanonicalPolicyDraft` / `CanonicalPolicySnapshot` contract in `core/canonical_policy.py` (in-memory write shape plus hash/no-op and Policy-projection adapters). Milestone 6 consumed it on the reviewed save path. Milestone 15 expanded canonical v1 writes onto `CanonicalPolicyWriter` as described below. Do not treat the M6 dual-write sentence as current.
-
-Milestone 14 introduced `PolicyDraftApplicationService` (`core/application/policy_drafts.py`) as the source-neutral `ApplyPolicyDraft` use case. It is provider-free and does not import extraction, Gemini, or provider modules. Canonical draft scalar facts and child collections are authoritative; the reviewed extraction payload is an allowlisted operational sidecar (classification, confidence, provenance, review context, and the documented raw `policy_number` formatting exception). `CanonicalPolicyWriter` coordinates `PolicyRevision` and the current `Policy` projection in the caller's transaction without committing or rolling back. Endorsement summaries and policy-relationship linking remain revision-free operational state. Tenant constraints and legacy `DEFAULT_TENANT_ID` identity defaults are guarded and explicitly deferred.
-
-
-## Milestone 15: History Cutover
-
-Milestone 15 makes `PolicyRevision` the sole canonical v1 history authority for all content-changing writes, while retaining legacy `PolicyHistory` / `PolicyTransaction` tables as a read fallback for policies with zero revisions.
+`PolicyRevision` is the canonical v1 history authority for content-changing writes. Legacy `PolicyHistory` / `PolicyTransaction` tables remain available for older data; history reads fall back to `PolicyHistory` only for terms with zero revisions.
 
 - `CanonicalPolicyWriter.write()` accepts an explicit `change_kind` and forwards it to `PolicyRevisionService.create_revision()`. The writer, draft application service, and persistence callback now pass a canonical projection mapping derived from `snapshot_to_policy_projection`.
 - All canonical v1 write paths route through `PolicyDraftApplicationService` and `CanonicalPolicyWriter`: reviewed extraction create/update (`issuance` / `re_extraction`), direct and batch extraction (`issuance` / `re_extraction`), manual create and scalar/collection updates (`issuance` / `manual_edit`), Bitrix premium synchronization (`premium_sync`), and COI-generated additional-interest persistence (`coi_interest_added`). The projection callback in `PolicyPersistenceService._persist_canonical_projection()` and `_apply_canonical_update()` persists the operational `Policy` / child rows without creating legacy `PolicyHistory` or canonical-state `PolicyTransaction` rows.
@@ -118,11 +108,11 @@ Milestone 15 makes `PolicyRevision` the sole canonical v1 history authority for 
 - Immutable revision authority covers canonical v1 content: identity, term, named insured, premium, vehicles, drivers, coverages, additional interests, and product extensions. It does not claim authority over identity/account assignment, Bitrix cache metadata, extraction audit metadata, endorsement summaries that do not alter projection, policy relationships, replacement lifecycle flags, or tombstone state.
 - Legacy tables remain in place. Endorsement summaries and policy-relationship linking remain revision-free; they are operational/lifecycle state, not canonical v1 content.
 
-## Target architecture status
+## Extraction runtime
 
-The core migration architecture through Milestone 15 is implemented. Commercial Auto is the reference product module behind the `ExtractionProductProfile` seam, as described in [`EXTRACTION.md`](EXTRACTION.md); Personal Auto still uses the thin shared profile. M9 deterministic validation, M10 system review disposition, and the bounded M11 targeted verifier are implemented at the extraction/review seam. The verifier's empirical value gate remains deferred because the current cohort has no eligible `INVALID_VIN` / `INVALID_NAIC` cases, and the M12 `TARGETED` extraction strategy remains inactive. Current extraction and persistence behavior in [`EXTRACTION.md`](EXTRACTION.md) and [`DATABASE.md`](DATABASE.md) is authoritative. An authorized M7 live-comparison gate completed against the refreshed schema-4 Commercial Auto baseline and its five sanitized fixtures. It preserved quality parity, stayed within its approved cost cap, and recorded separate cold and warm latency decisions below the baseline. This finite corpus remains bounded, not a universal accuracy claim, and does not establish release readiness; private holdouts remain required.
+Commercial Auto is the reference product module behind `ExtractionProductProfile`; Personal Auto uses the shared profile. Deterministic validation and system review disposition determine review authority. `ONE_SHOT` is the active extraction strategy; `TARGETED` remains inactive. The optional targeted verifier is a separate, bounded correction pass, not the `TARGETED` extraction strategy. See [`EXTRACTION.md`](EXTRACTION.md) for provider settings, routing, evaluation, and limitations.
 
-Target extraction runtime:
+Runtime flow:
 
 ```text
 preflight → route → product module → AI provider → validate → optional verifier → canonicalize
@@ -132,9 +122,13 @@ preflight → route → product module → AI provider → validate → optional
 - Thin Gemini adapter. Gemini-specific SDK types stay inside the adapter.
 - Deterministic validation with `PASS` / `REVIEW` / `BLOCK` reason codes. Validators detect. They do not invent document facts.
 - At most one targeted verifier pass per extraction run, then one revalidation.
-- Source-neutral canonical policy draft and writer. The v1 contract lives in `core/canonical_policy.py`, and `PolicyDraftApplicationService` routes canonical content-changing writes through `CanonicalPolicyWriter`. The writer coordinates the current `Policy` projection with `PolicyRevision` creation in the caller's transaction. It does not depend on Gemini or infer tenant; declared provenance, tenant identity, rollback, and canonical no-op behavior remain fail-closed.
-- Immutable `PolicyRevision` as historical authority: the `policy_revisions` table and tenant-scoped service landed in Milestone 3, Milestone 4 added source provenance and predecessor-change metadata, and Milestone 5 added the explicit all-or-nothing baseline backfill. Milestone 15 cuts canonical v1 writes and revision-backed history reads over to `PolicyRevision` / `PolicyRevisionChange`. The current `Policy` / child tables remain the operational projection. Legacy `PolicyHistory` is read only for terms with zero revisions; revision corruption fails closed rather than falling back.
+- Source-neutral canonical policy draft and writer. The v1 contract lives in `core/canonical_policy/`, and `PolicyDraftApplicationService` routes canonical content-changing writes through `CanonicalPolicyWriter`. The writer coordinates the current `Policy` projection with `PolicyRevision` creation in the caller's transaction. It does not depend on Gemini or infer tenant; declared provenance, tenant identity, rollback, and canonical no-op behavior remain fail-closed.
+- Immutable revisions retain source provenance and predecessor-change metadata. Existing datasets can receive baseline revisions through the explicit backfill procedure in [`DATABASE.md`](DATABASE.md). Revision corruption fails closed rather than falling back to legacy history.
 
 ### Explicit non-goals
 
-Do not introduce during this migration: full OCR infrastructure, document page/region graphs, extraction candidate graphs, evidence graphs, several PDF parsing frameworks, custom extraction model training, a second AI provider merely for abstraction, or repeated AI verifier loops. Do not launch a broad Customer/Account/Party identity redesign, carrier/AMS/CRM integration tables, or a wholesale greenfield schema unless a later approved milestone requires it.
+The extraction runtime excludes full OCR infrastructure, document page/region graphs, generalized candidate-resolution engines, custom model training, a second provider merely for abstraction, and repeated verifier loops. Product expansion and identity/schema redesign require their own scoped work.
+
+## Behavior and verification
+
+[`Page contracts`](page-contracts/README.md) describe current routes and observable behavior. [`Development`](DEVELOPMENT.md) covers deterministic tests and browser checks. [`Operations`](OPERATIONS.md) covers deployment and recovery. Runtime configuration and test results establish what is running and verified; documentation alone does not establish operator acceptance, production recovery readiness, or extraction accuracy.
