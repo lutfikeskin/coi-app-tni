@@ -9,7 +9,6 @@ name removed files or former branches.
 - [Frontend audit](frontend-audit-remediation.md): earlier audit and remediation plan; verify any remaining finding against current code.
 - [Retired harness workflow](HARNESS.md) and [plan export instructions](harness-plans-readme.md).
 
-Open validation and operational work remains in the [Roadmap](../ROADMAP.md).
 Current hosting procedures live in [Operations](../OPERATIONS.md).
 Database migrations and migration regression tests remain in their original
 directories because they are part of the maintained application.

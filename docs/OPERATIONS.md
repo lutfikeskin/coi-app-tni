@@ -1,6 +1,6 @@
 # Operations
 
-Mandatory agent constraints: [`AGENTS.md`](../AGENTS.md). Local development and test selection: [`DEVELOPMENT.md`](DEVELOPMENT.md). Security policy: [`SECURITY.md`](SECURITY.md). Data invariants and promotion gates: [`DATABASE.md`](DATABASE.md). Current sequencing and open gates: [`ROADMAP.md`](ROADMAP.md).
+Mandatory agent constraints: [`AGENTS.md`](../AGENTS.md). Local development and test selection: [`DEVELOPMENT.md`](DEVELOPMENT.md). Security policy: [`SECURITY.md`](SECURITY.md). Data invariants and promotion gates: [`DATABASE.md`](DATABASE.md).
 
 This document owns verified deployment, worker, storage, configuration, observability, cutover, rollback, and recovery procedures for the FastAPI/Jinja/HTMX product on `main`. Railway hosts that product. Streamlit Cloud remains a frozen CCM deploy from `legacy/streamlit`.
 
@@ -15,7 +15,7 @@ This document owns verified deployment, worker, storage, configuration, observab
 
 ## Production topology
 
-Railway hosts the FastAPI product on `main` with separate services. Daily business use still has open hardening gates (malware scanner, recorded restore drills) listed in [`ROADMAP.md`](ROADMAP.md).
+Railway hosts the FastAPI product on `main` with separate services. Daily business use still has open hardening gates (malware scanner, recorded restore drills) tracked in local planning documents.
 
 | Service | Role |
 |---------|------|
@@ -116,7 +116,7 @@ Milestone 3 soak (requires compose plus env above):
 python scripts/soak_job_infra.py --all
 ```
 
-Do not enable unflagged production async reports until PostgreSQL contention soak and object-storage recovery drills pass. See **Open gates** in [`ROADMAP.md`](ROADMAP.md).
+Do not enable unflagged production async reports until PostgreSQL contention soak and object-storage recovery drills pass.
 
 ## Service build requirements
 

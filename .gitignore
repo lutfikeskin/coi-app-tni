@@ -41,3 +41,6 @@ blob-report/
 
 # Local-only planning docs (not committed)
 /docs/ROADMAP.local.md
+/docs/ROADMAP.md
+/docs/execplans/
+/docs/prompts/
