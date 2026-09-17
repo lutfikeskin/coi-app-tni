@@ -17,6 +17,11 @@ from modules.extraction import identifier_protection as ip
 from modules.extraction.document_routing import RoutingDecision
 from modules.extraction.identifier_detection import (
     KIND_DL,
+    KIND_DOB,
+    KIND_EIN,
+    KIND_EMAIL,
+    KIND_ID,
+    KIND_PHONE,
     KIND_POL,
     KIND_SSN,
     KIND_VIN,
@@ -26,7 +31,7 @@ from modules.extraction.identifier_detection import (
     value_pattern,
     vin_check_digit_valid,
 )
-from modules.extraction.identifier_ocr import ocr_available
+from modules.extraction.identifier_ocr import ocr_available, ocr_rows
 from modules.extraction.pipeline import ExtractionPipeline
 from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
 from modules.extraction.provider import (
@@ -89,7 +94,9 @@ def test_license_column_excludes_state_code_and_dates():
     )
     found = _kinds(rows)
     assert (KIND_DL, DL_A) in found and (KIND_DL, DL_B) in found
-    assert all(value not in ("TX", "CA", "01/02/1980", "1980") for _, value in found)
+    # The DOB column under its header is detected as dates of birth.
+    assert (KIND_DOB, "01/02/1980") in found and (KIND_DOB, "03/04/1975") in found
+    assert all(value not in ("TX", "CA", "1980") for _, value in found)
 
 
 def test_licensed_word_is_not_a_license_label():
@@ -97,10 +104,61 @@ def test_licensed_word_is_not_a_license_label():
 
 
 def test_vin_and_ssn_patterns():
-    found = _kinds(_rows(f"Unit 1 {VIN_A} 2019 FORD", f"SSN {SSN}", "Tax ID 123456789"))
+    found = _kinds(_rows(f"Unit 1 {VIN_A} 2019 FORD", f"SSN {SSN}"))
     assert (KIND_VIN, VIN_A) in found
     assert (KIND_SSN, SSN) in found
-    assert (KIND_SSN, "123456789") in found
+
+
+def test_tax_id_is_ein_not_ssn():
+    # "Tax ID" is an EIN label; it must not claim the value as an SSN.
+    found = _kinds(_rows("Tax ID 123456789"))
+    assert (KIND_EIN, "123456789") in found
+    assert all(kind != KIND_SSN for kind, _ in found)
+
+
+def test_ein_label_variants_and_unlabelled_form():
+    for label in ("FEIN:", "EIN", "Federal Tax ID", "Tax ID"):
+        found = _kinds(_rows(f"{label} 12-3456789"))
+        assert (KIND_EIN, "12-3456789") in found, label
+    found = _kinds(_rows("EIN 123456789"))
+    assert (KIND_EIN, "123456789") in found
+    found = _kinds(_rows("Account 12-3456789 quarterly"))
+    assert (KIND_EIN, "12-3456789") in found
+
+
+def test_dob_numeric_textual_and_column():
+    found = _kinds(_rows("DOB: 01/02/1980"))
+    assert (KIND_DOB, "01/02/1980") in found
+    found = _kinds(_rows("Date of Birth: Jan 5, 1980"))
+    assert (KIND_DOB, "Jan 5, 1980") in found
+    found = _kinds(_rows("born 5 Jan 1980"))
+    assert (KIND_DOB, "5 Jan 1980") in found
+    rows = _rows(
+        "Driver         DOB",
+        "JOHN DOE       01/02/1980",
+        "JANE ROE       03/04/1975",
+    )
+    found = _kinds(rows)
+    assert (KIND_DOB, "01/02/1980") in found and (KIND_DOB, "03/04/1975") in found
+
+
+def test_email_and_phone_detection():
+    found = _kinds(_rows("Contact agent@example.com today"))
+    assert (KIND_EMAIL, "agent@example.com") in found
+    found = _kinds(_rows("Call (555) 123-4567 or 555.123.4567"))
+    assert (KIND_PHONE, "(555) 123-4567") in found
+    assert (KIND_PHONE, "555.123.4567") in found
+    found = _kinds(_rows("Phone: 5551234567"))
+    assert (KIND_PHONE, "5551234567") in found
+    # An unlabelled ten-digit number is not a phone number.
+    found = _kinds(_rows("Ref 5551234567 end"))
+    assert all(kind != KIND_PHONE for kind, _ in found)
+
+
+def test_bare_nine_digit_number_is_low_confidence_id():
+    found = detect_identifiers(_rows("Control 123456789 reference"))
+    assert (KIND_ID, "123456789") in {(d.kind, d.value) for d in found}
+    assert all(d.confidence == "low" for d in found if d.value == "123456789")
 
 
 def test_driver_page_heuristic_protects_unlabelled_codes_but_not_dates_or_money():
@@ -169,6 +227,38 @@ def test_protect_text_tokenizes_known_values_and_fresh_patterns():
         assert value not in protected
     assert "VIN-01H" in protected and "VIN-02Q" in protected and "SSN-01H" in protected
     assert vault.prompt_detections == 2
+
+
+def test_protect_text_uses_combined_pattern_for_alternate_spellings():
+    vault = ip.IdentifierVault()
+    token = vault.token_for(KIND_POL, POLICY)
+    protected = vault.protect_text(f"renewal of CA1234567 01 filed")
+    assert token in protected and "CA1234567 01" not in protected
+    assert vault.prompt_detections == 0
+
+
+def test_restore_tolerates_token_drift_and_rejects_bad_check_letters():
+    vault = ip.IdentifierVault()
+    vault.token_for(KIND_POL, POLICY)
+    for drift in ('"POL01H"', '"pol-1h"', '"POL - 01 H"'):
+        assert vault.restore_text(drift) == f'"{POLICY}"', drift
+    assert vault.restore_text('"POL-01X"') == "null"
+    assert vault.unresolved_tokens == 1
+
+
+def test_unvaulted_identifier_in_response_is_counted_and_flagged():
+    vault = ip.IdentifierVault()
+    vault.token_for(KIND_VIN, VIN_A)
+    result = ip.ProtectionResult(status=ip.STATUS_PROTECTED, protected_bytes=None, vault=vault)
+    vault.restore_text('{"vin": "VIN-01H", "note": "owner ssn 987-65-4321"}')
+    assert vault.unvaulted_values == 1
+    assert vault.unvaulted_kinds[KIND_SSN] == 1
+    assert [finding.code for finding in result.findings()] == [ip.CODE_UNPROTECTED_VALUE]
+    # A response containing only vault values does not trip the check.
+    vault2 = ip.IdentifierVault()
+    vault2.token_for(KIND_SSN, "987-65-4321")
+    vault2.restore_text('{"ssn": "SSN-01H"}')
+    assert vault2.unvaulted_values == 0
 
 
 def test_protected_provider_guards_prompt_and_restores_response():
@@ -243,7 +333,17 @@ def test_native_document_is_redacted_labels_kept_and_tokens_restore_exactly():
     doc = _native_document()
     result = ip.protect_document(doc.tobytes())
     assert result.status == ip.STATUS_PROTECTED
-    assert result.vault.kind_counts() == {"SSN": 1, "VIN": 2, "DL": 2, "POL": 2, "ID": 0}
+    assert result.vault.kind_counts() == {
+        "SSN": 1,
+        "VIN": 2,
+        "DL": 2,
+        "POL": 2,
+        "EIN": 0,
+        "DOB": 2,
+        "PHONE": 0,
+        "EMAIL": 0,
+        "ID": 0,
+    }
     _assert_no_original_values(result.protected_bytes)
     text = _all_text(result.protected_bytes)
     assert "Policy Number:" in text and "License Number" in text and "Named Insured: ACME TRUCKING LLC" in text
@@ -286,6 +386,329 @@ def test_form_field_values_are_flattened_and_redacted():
     assert value_pattern(POLICY).search(_all_text(result.protected_bytes)) is None
 
 
+def test_rotated_text_is_its_own_row_and_horizontal_values_still_detected():
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((50, 100), f"Policy Number: {POLICY}", fontsize=10)
+    page.insert_text((50, 130), "VIN 1HGCM82633A004352", fontsize=10)
+    page.insert_text(
+        (580, 700),
+        "SPECIMEN COPY - NOT AN ORIGINAL DOCUMENT - FOR REVIEW ONLY",
+        fontsize=12,
+        rotate=90,
+    )
+    rows = ip.native_rows(page, 0)
+    vertical = [row for row in rows if "SPECIMEN COPY" in row.text]
+    assert len(vertical) == 1
+    assert vertical[0].text.strip().startswith("SPECIMEN COPY")
+    horizontal = [row for row in rows if "SPECIMEN COPY" not in row.text]
+    found = detect_identifiers(horizontal)
+    assert (KIND_POL, POLICY) in {(d.kind, d.value) for d in found}
+    result = ip.protect_document(doc.tobytes(), scanned=ip.SCANNED_WITHHOLD)
+    assert result.status == ip.STATUS_PROTECTED
+    assert value_pattern(POLICY).search(_all_text(result.protected_bytes)) is None
+
+
+def test_letter_spaced_value_is_detected():
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((50, 100), "Policy Number:", fontsize=10)
+    x = 130.0
+    for char in POLICY:
+        page.insert_text((x, 100), char, fontsize=10)
+        x += 9
+    rows = ip.native_rows(page, 0)
+    found = detect_identifiers(rows)
+    assert any(d.kind == KIND_POL and compact(d.value) == compact(POLICY) for d in found)
+
+
+def _image_strip_document() -> pymupdf.Document:
+    """A native-text page carrying a small image strip that contains text."""
+    src = pymupdf.open()
+    strip = src.new_page(width=400, height=20)
+    strip.insert_text((5, 14), f"Policy Number: {POLICY}", fontsize=10)
+    pixmap = strip.get_pixmap(dpi=200)
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text(
+        (50, 60),
+        "COMMERCIAL AUTO POLICY DECLARATIONS  Named Insured: ACME LLC  Effective 01/01/2025",
+        fontsize=9,
+    )
+    page.insert_image(pymupdf.Rect(50, 100, 450, 120), stream=pixmap.tobytes("png"))
+    return doc
+
+
+def test_text_image_strip_is_blanked_when_ocr_is_off():
+    result = ip.protect_document(_image_strip_document().tobytes(), scanned=ip.SCANNED_WITHHOLD)
+    assert result.status == ip.STATUS_PROTECTED
+    assert result.images_blanked >= 1
+    protected = pymupdf.open(stream=result.protected_bytes, filetype="pdf")
+    pixmap = protected[0].get_pixmap(clip=pymupdf.Rect(240, 105, 260, 115))
+    centre = pixmap.pixel(pixmap.width // 2, pixmap.height // 2)
+    assert centre == (255, 255, 255)
+
+
+@pytest.mark.skipif(not ocr_available(), reason="rapidocr_onnxruntime not installed")
+def test_text_image_strip_is_ocrd_and_redacted():
+    result = ip.protect_document(_image_strip_document().tobytes(), scanned=ip.SCANNED_OCR)
+    assert result.status == ip.STATUS_PROTECTED
+    assert compact(POLICY) in result.vault._token_by_compact
+    protected = pymupdf.open(stream=result.protected_bytes, filetype="pdf")
+    visible = "\n".join(row.text for row in ocr_rows(protected[0], protected[0].rect, 0))
+    assert value_pattern(POLICY).search(visible) is None
+
+
+def test_widget_values_are_removed_when_bake_fails():
+    doc = pymupdf.open()
+    page = doc.new_page()
+    widget = pymupdf.Widget()
+    widget.field_name = "pol"
+    widget.field_type = pymupdf.PDF_WIDGET_TYPE_TEXT
+    widget.rect = pymupdf.Rect(100, 90, 300, 110)
+    widget.field_value = POLICY
+    page.add_widget(widget)
+    with patch.object(pymupdf.Document, "bake", side_effect=RuntimeError("no bake")):
+        result = ip.protect_document(doc.tobytes(), scanned=ip.SCANNED_WITHHOLD)
+    assert result.status == ip.STATUS_PROTECTED
+    raw = result.protected_bytes
+    assert POLICY.encode() not in raw and compact(POLICY).encode() not in raw
+    reopened = pymupdf.open(stream=raw, filetype="pdf")
+    assert not reopened.is_form_pdf
+    assert sum(1 for page in reopened for _ in page.widgets()) == 0
+
+
+def test_document_side_channels_cannot_carry_values():
+    doc = _native_document()
+    page = doc[0]
+    page.insert_link(
+        {"kind": pymupdf.LINK_URI, "from": pymupdf.Rect(50, 400, 200, 415), "uri": f"https://x/{POLICY}"}
+    )
+    doc.embfile_add(f"policy-{POLICY}.txt", f"ref {POLICY}".encode())
+    doc.set_toc([[1, f"Policy {POLICY}", 1]])
+    contents = page.get_contents()
+    stream = doc.xref_stream(contents[0])
+    doc.update_stream(
+        contents[0],
+        f"/Span << /ActualText ({POLICY}) >> BDC\n".encode() + stream + b"\nEMC\n",
+    )
+    result = ip.protect_document(doc.tobytes(), scanned=ip.SCANNED_WITHHOLD)
+    assert result.status == ip.STATUS_PROTECTED
+    protected = pymupdf.open(stream=result.protected_bytes, filetype="pdf")
+    needle = compact(POLICY)
+    for xref in range(1, protected.xref_length()):
+        try:
+            obj = protected.xref_object(xref, compressed=True)
+        except Exception:
+            continue
+        assert needle not in compact(obj or ""), f"xref {xref} object"
+        try:
+            stream = protected.xref_stream(xref)
+        except Exception:
+            stream = None
+        if stream:
+            assert needle not in compact(stream.decode("latin-1")), f"xref {xref} stream"
+
+
+def test_document_level_value_outside_pages_blocks_the_document():
+    doc = _native_document()
+    doc.xref_set_key(doc.pdf_catalog(), "Foo", f"({POLICY})")
+    result = ip.protect_document(doc.tobytes(), scanned=ip.SCANNED_WITHHOLD)
+    assert result.blocked and result.reason_code == ip.REASON_VERIFY_FAILED
+    assert result.protected_bytes is None
+
+
+@pytest.mark.skipif(not ocr_available(), reason="rapidocr_onnxruntime not installed")
+def test_unverifiable_page_is_withheld_and_majority_rule_still_blocks():
+    doc = _image_strip_document()
+    second = doc.new_page()
+    second.insert_text((50, 60), "Second page of ordinary declarations text.", fontsize=9)
+    leaking_rows = [
+        TextRow(0, f"saw {POLICY} again", ((0.0, 0.0, 1.0, 1.0),) * len(f"saw {POLICY} again"), "ocr")
+    ]
+
+    # The clip re-OCR of page 1's OCR-sourced redaction still finds the value.
+    def fake_recognize(jobs):
+        return [leaking_rows if job.page_index == 0 else [] for job in jobs]
+
+    with patch("modules.extraction.identifier_redaction.recognize_many", side_effect=fake_recognize):
+        result = ip.protect_document(doc.tobytes(), scanned=ip.SCANNED_OCR)
+    assert result.status == ip.STATUS_PROTECTED
+    assert result.pages_withheld == (1,)
+    assert result.withheld_reasons == {1: "unverified"}
+    protected = pymupdf.open(stream=result.protected_bytes, filetype="pdf")
+    assert ip.UNVERIFIED_PAGE_NOTICE in protected[0].get_text("text")
+    assert not protected[0].get_images()
+    assert {finding.code for finding in result.findings()} == {
+        ip.CODE_PAGES_WITHHELD,
+        ip.CODE_OCR_USED,
+    }
+
+    with patch("modules.extraction.identifier_redaction.recognize_many", side_effect=fake_recognize):
+        blocked = ip.protect_document(_image_strip_document().tobytes(), scanned=ip.SCANNED_OCR)
+    assert blocked.blocked and blocked.reason_code == ip.REASON_MOSTLY_WITHHELD
+
+
+def test_untrusted_text_layer_is_ocrd_first_or_withheld_without_ocr():
+    """An untrusted text layer gets a first-pass OCR, or is withheld when OCR is off."""
+    doc = _image_strip_document()
+    doc.new_page().insert_text((50, 60), "Second page of ordinary declarations text.", fontsize=9)
+
+    def fake_risk(page, unmapped, cdrawings):
+        return {"unmapped_glyphs"} if page.number == 0 else set()
+
+    with patch(
+        "modules.extraction.identifier_redaction._text_layer_risk_reasons", side_effect=fake_risk
+    ):
+        result = ip.protect_document(doc.tobytes(), scanned=ip.SCANNED_WITHHOLD)
+    assert result.status == ip.STATUS_PROTECTED
+    assert result.pages_withheld == (1,)
+    assert result.withheld_reasons == {1: "untrusted_text"}
+    protected = pymupdf.open(stream=result.protected_bytes, filetype="pdf")
+    assert "text layer could not be trusted" in protected[0].get_text("text")
+
+
+@pytest.mark.skipif(not ocr_available(), reason="rapidocr_onnxruntime not installed")
+def test_untrusted_text_layer_gets_first_pass_ocr_when_available():
+    doc = _image_strip_document()
+    doc.new_page().insert_text((50, 60), "Second page of ordinary declarations text.", fontsize=9)
+
+    def fake_risk(page, unmapped, cdrawings):
+        return {"unmapped_glyphs"} if page.number == 0 else set()
+
+    with patch(
+        "modules.extraction.identifier_redaction._text_layer_risk_reasons", side_effect=fake_risk
+    ):
+        result = ip.protect_document(doc.tobytes(), scanned=ip.SCANNED_OCR)
+    assert result.status == ip.STATUS_PROTECTED
+    assert result.pages_withheld == ()
+    assert compact(POLICY) in result.vault._token_by_compact
+
+
+def test_ocr_vin_confusable_chars_are_repaired():
+    # VINs never contain I, O or Q; an OCR "O" for a "0" is normalised back.
+    misread = "1HGCM82633AO04352"  # valid VIN 1HGCM82633A004352 with 0 read as O
+    found = detect_identifiers([_row(f"VIN {misread}", source="ocr")])
+    vins = [d for d in found if d.kind == KIND_VIN]
+    assert len(vins) == 1
+    assert vins[0].value == "1HGCM82633A004352"
+    assert vins[0].confidence == "high"
+
+    # The same token in a native row is not a VIN (no confusable repair).
+    assert not any(d.kind == KIND_VIN for d in detect_identifiers(_rows(f"VIN {misread}")))
+
+
+def test_isolated_unmappable_glyphs_do_not_mark_the_page_untrusted():
+    from modules.extraction.identifier_redaction import _rows_from_raw, _text_layer_risk_reasons
+
+    def raw_for(text):
+        return {
+            "blocks": [
+                {
+                    "type": 0,
+                    "lines": [
+                        {
+                            "dir": (1.0, 0.0),
+                            "spans": [{"chars": [{"c": c, "bbox": (0.0, 0.0, 1.0, 1.0)} for c in text]}],
+                        }
+                    ],
+                }
+            ]
+        }
+
+    # Symbol-font bullets/checkboxes legitimately map to U+FFFD singly or in
+    # space-separated pairs; only a run of three marks the layer untrusted.
+    _rows, run = _rows_from_raw(raw_for("item \ufffd one \ufffd \ufffd two \ufffd\ufffd"), 0)
+    assert run == 2
+    _rows, run = _rows_from_raw(raw_for("broken \ufffd\ufffd \ufffd here"), 0)
+    assert run == 3
+    assert "unmapped_glyphs" in _text_layer_risk_reasons(
+        pymupdf.open().new_page(), 3, []
+    )
+    assert "unmapped_glyphs" not in _text_layer_risk_reasons(
+        pymupdf.open().new_page(), 2, []
+    )
+
+
+@pytest.mark.skipif(not ocr_available(), reason="rapidocr_onnxruntime not installed")
+def test_repeated_image_ocr_runs_once_per_run():
+    """The same image placed on two pages is recognised once and translated."""
+    strip = pymupdf.open()
+    sp = strip.new_page(width=400, height=20)
+    sp.insert_text((5, 14), f"Policy Number: {POLICY}", fontsize=10)
+    pixmap = sp.get_pixmap(dpi=200)
+    png = pixmap.tobytes("png")
+    doc = pymupdf.open()
+    for _ in range(2):
+        page = doc.new_page()
+        page.insert_text(
+            (50, 60), "COMMERCIAL AUTO POLICY DECLARATIONS  Named Insured: ACME LLC", fontsize=9
+        )
+        page.insert_image(pymupdf.Rect(50, 100, 450, 120), stream=png)
+
+    job_counts = []
+    text = f"Policy Number: {POLICY}"
+    ink = pymupdf.Rect(55, 100, 200, 120)
+    boxes = tuple(
+        (ink.x0 + i * (ink.width / len(text)), ink.y0, ink.x0 + (i + 1) * (ink.width / len(text)), ink.y1)
+        for i in range(len(text))
+    )
+    fake_rows = [TextRow(0, text, boxes, "ocr")]
+
+    def fake_recognize(jobs):
+        job_counts.append(len(jobs))
+        return [list(fake_rows) for _job in jobs]
+
+    with patch("modules.extraction.identifier_protection.recognize_many", side_effect=fake_recognize), patch(
+        "modules.extraction.identifier_redaction.recognize_many", return_value=[]
+    ):
+        result = ip.protect_document(doc.tobytes(), scanned=ip.SCANNED_OCR)
+    assert result.status == ip.STATUS_PROTECTED
+    assert sum(job_counts) == 1
+    assert compact(POLICY) in result.vault._token_by_compact
+    protected = pymupdf.open(stream=result.protected_bytes, filetype="pdf")
+    for page in protected:
+        visible = "\n".join(
+            row.text for row in ocr_rows(page, pymupdf.Rect(50, 100, 450, 120), 0)
+        )
+        assert value_pattern(POLICY).search(visible) is None
+
+
+def test_visual_leak_check_ignores_tokens():
+    pattern = None
+    text = "SSN-01H VIN-02Q EIN-03X POL-01H ID-05H"
+    from modules.extraction.identifier_redaction import visual_text_leak
+    assert not visual_text_leak(text, pattern)
+
+
+def test_recognize_many_preserves_order_with_fake_engine():
+    import numpy as np
+    from modules.extraction import identifier_ocr as ocr
+    from modules.extraction.identifier_ocr import OcrJob
+
+    jobs = [
+        OcrJob(image=np.full((2, 2, 3), index, dtype=np.uint8), clip=pymupdf.Rect(0, 0, 100, 20), page_index=index)
+        for index in range(4)
+    ]
+
+    class FakeEngine:
+        def __call__(self, image):
+            marker = int(image[0, 0, 0])
+            quad = [[0, 0], [10, 0], [10, 10], [0, 10]]
+            return [[quad, f"job{marker}", 0.9]], 0
+
+    with patch.object(ocr, "_thread_engine", return_value=FakeEngine()), patch.object(
+        ocr, "ocr_workers", return_value=1
+    ):
+        one = ocr.recognize_many(jobs)
+    with patch.object(ocr, "_thread_engine", return_value=FakeEngine()), patch.object(
+        ocr, "ocr_workers", return_value=3
+    ):
+        three = ocr.recognize_many(jobs)
+    for result in (one, three):
+        assert [rows[0].text if rows else None for rows in result] == ["job0", "job1", "job2", "job3"]
+
+
 def test_unreadable_and_encrypted_documents_are_blocked_before_upload():
     unreadable = ip.protect_document(b"%PDF-not-really")
     assert unreadable.blocked and unreadable.reason_code == ip.REASON_UNREADABLE
@@ -323,7 +746,8 @@ def test_scanned_document_with_ocr_is_redacted_and_flagged_for_review():
     assert result.status == ip.STATUS_PROTECTED
     assert result.ocr_pages == (1, 2)
     counts = result.vault.kind_counts()
-    assert counts["POL"] >= 2 and counts["VIN"] == 2 and counts["DL"] == 2 and counts["SSN"] == 1
+    # The OCR confusable pass can add extra low-confidence VINs (safe direction).
+    assert counts["POL"] >= 2 and counts["VIN"] >= 2 and counts["DL"] == 2 and counts["SSN"] == 1
     for value in ALL_VALUES:
         assert compact(value) in result.vault._token_by_compact
     _assert_no_original_values(result.protected_bytes)

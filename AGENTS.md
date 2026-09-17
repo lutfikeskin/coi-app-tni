@@ -43,20 +43,30 @@ preflight
 
 ### Identifier protection
 
-Policy numbers, VINs, driver license numbers and SSNs are replaced with
-tokens (`POL-01H`, `VIN-02Q`, `DL-03X`, `SSN-04E`, `ID-05M`) in the PDF and in
-every prompt before anything reaches the provider; responses are restored from
-a per-run in-memory vault (`modules/extraction/identifier_protection.py`).
+Nine identifier kinds — POL, VIN, DL, SSN, EIN, DOB, PHONE, EMAIL and
+fallback ID — are replaced with tokens (`POL-01H`, `VIN-02Q`, `DL-03X`,
+`SSN-04E`, `EIN-06T`, `DOB-07R`, `PHONE-08K`, `EMAIL-09N`, `ID-05M`) in the
+PDF and in every prompt before anything reaches the provider; responses are
+restored from a per-run in-memory vault. See `docs/IDENTIFIER_PROTECTION.md`.
 
+- Modules: `identifier_detection` (pure text detection),
+  `identifier_vault` (tokens/restore), `identifier_ocr` (optional RapidOCR),
+  `identifier_redaction` (PDF plan/redact/withhold/verify),
+  `identifier_protection` (orchestration + `ProtectedProvider`).
 - Protection runs before upload, classification, extraction and the verifier.
   Every provider call goes through `ProtectedProvider`.
-- It fails closed: unreadable PDFs, mostly scanned documents without OCR, or a
-  failed post-redaction leak check block the run before upload
-  (`PROTECTION_*` reason codes).
+- It fails closed: unreadable PDFs, document-level leaks, or mostly-withheld
+  documents block the run (`PROTECTION_*` reason codes). A page that cannot
+  be protected or verified is withheld individually rather than blocking.
+- A page whose text layer cannot be trusted (unmapped glyph runs, Type3
+  fonts, outlined vector text) is OCR'd in the first pass, or withheld as
+  `untrusted_text` when OCR is unavailable.
 - Scanned pages use local CPU OCR (`rapidocr-onnxruntime`) only to locate
   identifiers; OCR-located values are restored but flagged for review.
 - Detection is deterministic (labels, patterns, sweep of known values,
   recall-favoring heuristics). Do not add provider calls to detection.
+- The `identifier_*` modules are in the extraction cache-version hash list;
+  changes invalidate cached results.
 - `IDENTIFIER_PROTECTION=enforce` is required in production.
 
 ### Product routing
