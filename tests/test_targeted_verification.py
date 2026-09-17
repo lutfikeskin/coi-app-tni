@@ -345,7 +345,13 @@ def test_pipeline_makes_one_batched_call_and_validates_once_after_it(
     assert usage["total_tokens"] == 14
     assert data["vehicles"][0]["vin"] == VALID_VIN
     assert data["policy"]["naic_number"] == "12345"
-    assert data["validation"]["summary"]["total_count"] == 0
+    # The passthrough vault holds no tokens, so the verifier's echoed
+    # document_value (a valid VIN) is flagged as an unprotected value.
+    assert data["validation"]["summary"]["total_count"] == 1
+    assert (
+        data["validation"]["summary"]["reason_code_counts"].get("PROTECTION_UNPROTECTED_VALUE_RETURNED")
+        == 1
+    )
     assert data["verification"]["used_in_current_run"] is True
     assert data["verification"]["call_count"] == 1
     assert data["verification"]["corrected_count"] == 2
@@ -365,8 +371,10 @@ def test_pipeline_makes_one_batched_call_and_validates_once_after_it(
     assert (
         len([step for step in saved.steps_json if step["name"] == "deterministic_validation"]) == 2
     )
-    assert saved.quality_flags_json["system_review_disposition"] == "PASS"
-    assert saved.quality_flags_json["system_reason_codes"] == []
+    assert saved.quality_flags_json["system_review_disposition"] == "REVIEW"
+    assert saved.quality_flags_json["system_reason_codes"] == [
+        "PROTECTION_UNPROTECTED_VALUE_RETURNED"
+    ]
     assert saved.quality_flags_json["verification"]["corrected_count"] == 2
 
 
