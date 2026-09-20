@@ -236,6 +236,7 @@ def promote_bundle(
         repo_root=repo_root,
         replace=replace,
         exact_slug=slug,
+        reviewed=True,
     )
     reviewed_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     receipt = {

@@ -39,25 +39,13 @@ def _live_cases(tier: str = "sanitized") -> list[dict[str, Any]]:
     private_root = os.getenv("EXTRACTION_PRIVATE_ACCURACY_ROOT")
     if tier in {"private", "release"} and private_root:
         root = Path(private_root)
-        if root.exists():
-            for golden_path in sorted(root.rglob("*.json")):
-                if golden_path.name == "ontology_golden.json":
-                    continue
-                pdf_path = golden_path.with_suffix(".pdf")
-                if not pdf_path.is_file():
-                    continue
-                relative_key = str(golden_path.relative_to(root).with_suffix(""))
-                fixture_digest = hashlib.sha256(
-                    relative_key.encode("utf-8")
-                ).hexdigest()[:12]
-                cases.append(
-                    {
-                        "id": f"private:{fixture_digest}",
-                        "tier": "private",
-                        "pdf_path": pdf_path,
-                        "golden_path": golden_path,
-                    }
-                )
+        from core.application.evaluation_corpus import iter_private_fixtures
+
+        for pdf_path, golden_path in iter_private_fixtures(root, heldout_only=tier == "release"):
+            relative_key = str(golden_path.relative_to(root).with_suffix(""))
+            fixture_digest = hashlib.sha256(relative_key.encode("utf-8")).hexdigest()[:12]
+            cases.append({"id": f"private:{fixture_digest}", "tier": "private",
+                          "pdf_path": pdf_path, "golden_path": golden_path})
     return cases
 
 

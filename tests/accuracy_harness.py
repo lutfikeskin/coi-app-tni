@@ -136,25 +136,9 @@ def _private_fixture_count(private_root: str | Path | None) -> int:
     if not root.exists():
         return 0
 
-    count = 0
-    for golden_path in root.rglob("*.json"):
-        if golden_path.name == "ontology_golden.json":
-            continue
-        pdf_path = golden_path.with_suffix(".pdf")
-        if not pdf_path.is_file():
-            continue
-        try:
-            golden = json.loads(golden_path.read_text(encoding="utf-8"))
-            if not isinstance(golden, dict):
-                continue
-            with pdf_path.open("rb") as handle:
-                pdf_magic = handle.read(5)
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            continue
-        if pdf_magic != b"%PDF-":
-            continue
-        count += 1
-    return count
+    from core.application.evaluation_corpus import iter_private_fixtures
+
+    return sum(1 for _ in iter_private_fixtures(root, heldout_only=True))
 
 
 def manifest_readiness(private_root: str | Path | None = None) -> dict:

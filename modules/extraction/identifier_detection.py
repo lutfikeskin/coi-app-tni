@@ -58,6 +58,7 @@ class TextRow:
     text: str
     boxes: tuple[Box | None, ...]
     source: str = "native"
+    vertical: bool = False
 
     def span_box(self, start: int, end: int) -> Box | None:
         boxes = [box for box in self.boxes[start:end] if box is not None]
@@ -96,7 +97,9 @@ def assemble_rows(page_index: int, fragments: Iterable[Fragment], *, source: str
         if not text or len(text) != len(boxes) or not any(boxes):
             continue
         if not horizontal:
-            rotated.append(TextRow(page_index, text, tuple(boxes), source))
+            real = [box for box in boxes if box is not None]
+            vertical = max(b[3] for b in real) - min(b[1] for b in real) > max(b[2] for b in real) - min(b[0] for b in real)
+            rotated.append(TextRow(page_index, text, tuple(boxes), source, vertical=vertical))
             continue
         real = [box for box in boxes if box is not None]
         y0 = min(box[1] for box in real)
@@ -161,6 +164,8 @@ _DATE_RE = re.compile(r"^\d{1,4}[/\-.]\d{1,2}[/\-.]\d{1,4}$")
 _DATE_INSIDE_RE = re.compile(r"\d{1,4}[/\-.]\d{1,2}[/\-.]\d{1,4}")
 _GLUED_WORD_RE = re.compile(r"(?<=\d)[A-Za-z]*[a-z]{2,}")
 _MONEY_RE = re.compile(r"^\$?\d{1,3}(?:,\d{3})+(?:\.\d+)?$|^\$\d+(?:\.\d+)?$")
+_MONEY_CONTEXT_RE = re.compile(r"\$\s*\d[\d,]*(?:\.\d+)?[A-Za-z]*")
+_LONG_OCR_VIN_FIELD_RE = re.compile(r"(?i)\bVIN\s*[:#]\s*([A-Z0-9][A-Z0-9-]{17,39})(?![A-Z0-9-])")
 _PERCENT_RE = re.compile(r"^\d+(?:\.\d+)?%$")
 _PHONE_RE = re.compile(r"^\(?\d{3}\)?[\-.]?\d{3}[\-.]\d{4}$")
 _TIME_RE = re.compile(r"^\d{1,2}:\d{2}(?::\d{2})?$")
@@ -183,16 +188,19 @@ EIN_LABEL_RE = re.compile(
 )
 DOB_LABEL_RE = re.compile(r"(?i)\b(?:d\.?o\.?b\.?|date\s+of\s+birth|birth\s*date|born)\b")
 _MONTH_NAME_RE = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?"
+_COMPACT_MONTH_DATE = rf"{_MONTH_NAME_RE}\d{{1,2}}\d{{4}}"
+_COMPACT_MONTH_DATE_RE = re.compile(rf"(?i)^(?:{_COMPACT_MONTH_DATE})(?:to{_COMPACT_MONTH_DATE})?$")
 DOB_VALUE_RE = re.compile(
     rf"(?i)(?:\d{{1,2}}[/\-.]\d{{1,2}}[/\-.]\d{{2,4}}"
-    rf"|{_MONTH_NAME_RE}\s+\d{{1,2}},?\s+\d{{4}}"
+    rf"|{_MONTH_NAME_RE}\s*\d{{1,2}},?\s*\d{{4}}"
     rf"|\d{{1,2}}\s+{_MONTH_NAME_RE}\s+\d{{4}})"
 )
 EMAIL_RE = re.compile(
     r"(?i)(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?![A-Za-z0-9-])"
 )
 PHONE_VALUE_RE = re.compile(
-    r"(?<![\d-])(?:\+?1[\s.\-]?)?\(?\d{3}\)?[\s.\-]\d{3}[\s.\-]\d{4}(?![\d-])"
+    r"(?<![\d-])(?:\+?1[\s.\-]?)?(?:\(\d{3}\)[\s.\-]?|\d{3}[\s.\-])"
+    r"\d{3}[\s.\-]\d{4}(?![\d-])"
 )
 PHONE_LABEL_RE = re.compile(
     r"(?i)\b(?:phone|tel|telephone|fax|cell|mobile|ph)\b\.?\s*(?:#|no\.?|number)?"
@@ -255,6 +263,7 @@ def vin_check_digit_valid(vin: str) -> bool:
 def _is_non_identifier_token(token: str) -> bool:
     if (
         _DATE_RE.match(token)
+        or _COMPACT_MONTH_DATE_RE.match(token)
         or _MONEY_RE.match(token)
         or _PERCENT_RE.match(token)
         or _PHONE_RE.match(token)
@@ -502,6 +511,18 @@ def _repair_vin(read: str) -> str | None:
 
 def _detect_vin(rows: list[TextRow], claims: Claims) -> Iterator[Detection]:
     for index, row in enumerate(rows):
+        if row.source == "ocr":
+            for match in _LONG_OCR_VIN_FIELD_RE.finditer(row.text):
+                value = match.group(1)
+                if len(compact(value)) <= 17 or not _has_digit(value):
+                    continue
+                start, end = match.span(1)
+                if claims.free(index, start, end):
+                    # An overlong optical field is not a validated VIN. Keep
+                    # the entire reading as a reviewable fallback identifier;
+                    # matching only a 17-character prefix leaves its tail.
+                    claims.add(index, start, end)
+                    yield _detection(KIND_ID, row, index, start, end, CONFIDENCE_LOW)
         for match in VIN_RE.finditer(row.text):
             value = match.group(0)
             if not (_has_digit(value) and any(char.isalpha() for char in value)):
@@ -523,6 +544,10 @@ def _detect_vin(rows: list[TextRow], claims: Claims) -> Iterator[Detection]:
             continue
         for match in _VIN_ANY_ALNUM_RE.finditer(row.text):
             read = match.group(0)
+            # Repair must not turn ordinary all-letter labels (for example
+            # "LiabilityCoverage") into VINs merely by changing I/O to digits.
+            if not _has_digit(read):
+                continue
             if not any(char.upper() in _VIN_CONFUSABLES for char in read):
                 continue
             normalised = "".join(
@@ -631,7 +656,10 @@ def _detect_generic(
     for index, row in enumerate(rows):
         if source is not None and row.source != source:
             continue
+        money_spans = [match.span() for match in _MONEY_CONTEXT_RE.finditer(row.text)]
         for token, start, end in _tokens(row.text):
+            if any(start < right and end > left for left, right in money_spans):
+                continue
             if not _has_digit(token) or _is_non_identifier_token(token):
                 continue
             if len(compact(token)) < min_alnum:

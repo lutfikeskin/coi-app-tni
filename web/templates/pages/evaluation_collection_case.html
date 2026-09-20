@@ -1,0 +1,103 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', path='/css/corpus-review.css') }}?v={{ asset_version }}">
+<div class="collection-review">
+  <nav class="collection-nav" aria-label="Document navigation">
+    <a href="/admin/evaluation-corpus/collections/{{ collection }}">← All documents</a>
+    <span>{{ position }} / {{ total }}</span>
+    {% if previous_case %}<a href="/admin/evaluation-corpus/collections/{{ collection }}/{{ previous_case }}">Previous document</a>{% endif %}
+    {% if next_case %}<a href="/admin/evaluation-corpus/collections/{{ collection }}/{{ next_case }}">Next document →</a>{% endif %}
+  </nav>
+  <header class="collection-heading">
+    <p class="page-kicker">Private review · {{ case_id }}</p>
+    <h1>{{ case.filename }}</h1>
+    <p>{{ page_count or '?' }} pages · {{ meta.pdf_kind }} · {{ meta.product_type }} · {{ meta.document_type }}</p>
+    {% if case.filenames|length > 1 %}<details><summary>{{ case.filenames|length }} supplied copies share this original</summary><ul>{% for name in case.filenames %}<li>{{ name }}</li>{% endfor %}</ul></details>{% endif %}
+    <div class="collection-statuses"><span>PII labels: {{ meta.pii_review_status|replace('_', ' ') }}</span><span>PII quality: {{ meta.get('pii_quality_status', 'pending')|replace('_', ' ') }}{% if meta.get('pii_quality_run') %} · {{ meta.pii_quality_run }}{% endif %}</span><span>Extraction reference: {{ meta.extraction_review_status|replace('_', ' ') }}</span></div>
+    <nav class="collection-nav" aria-label="Review sections"><a href="#pii-review">1. PII review</a><a href="#extraction-review">2. Extraction reference</a></nav>
+  </header>
+  {% if request.query_params.get('saved') == 'pii' %}<p class="form-notice notice-success" role="status">Your page review was saved. Other pages and extraction approval are unchanged.</p>{% endif %}
+
+  <section id="pii-review" class="collection-panel">
+    <h2>1. Compare the original and protected page</h2>
+    <p>Check the source independently for POL, VIN, DL, SSN, EIN, DOB, PHONE, EMAIL and fallback ID. Check repeated values, pixels and table associations. Names and full addresses are outside this protection scope.</p>
+    <p>Check that coverage labels, limits, premiums and useful dates remain readable. The annotations below are starting points; an empty list does not mean the page contains no identifiers.</p>
+    <form method="get" action="{{ base }}" class="collection-nav page-controls">
+      <label for="review-page">Page</label><input id="review-page" name="page" type="number" min="1" max="{{ page_count or 1 }}" value="{{ page }}">
+      <span>of {{ page_count or '?' }}</span>
+      <label for="protection-run">Protection run</label><select id="protection-run" name="run">
+      {% for run in runs %}<option value="{{ run.label }}" {% if selected_run and selected_run.label == run.label %}selected{% endif %}>{{ run.label }}</option>{% endfor %}
+      </select><button type="submit" class="secondary-button">Show page</button>
+      {% if page > 1 %}<a href="{{ base }}?page={{ page-1 }}&run={{ selected_run.label if selected_run else '' }}">← Previous page</a>{% endif %}
+      {% if page < page_count %}<a href="{{ base }}?page={{ page+1 }}&run={{ selected_run.label if selected_run else '' }}">Next page →</a>{% endif %}
+    </form>
+    {% if selected_run %}
+      {% set result = selected_run.result %}
+      <p class="form-notice">Recorded result: <strong>{{ result.status }}</strong> · {{ result.get('pages_withheld', 0) }} withheld page(s) · {{ result.get('restoration_self_check_failures', '?') }} token round-trip failures. Automated checks do not establish complete PII coverage.</p>
+      {% if not report_current %}<p class="form-notice">This recorded run has not been checked against the current annotations. A local PII recheck is needed after annotation changes.</p>{% endif %}
+      {% if page in result.get('withheld_page_numbers', []) %}<p class="form-notice">This page was withheld. Its content is unavailable to extraction in this run.</p>{% endif %}
+    {% else %}<p class="form-notice">No completed protection run is available for this document.</p>{% endif %}
+    {% if page_count %}
+    <div class="collection-comparison">
+      <figure><figcaption>Original · page {{ page }} <a href="{{ base }}/document/original#page={{ page }}" target="_blank" rel="noopener">Open PDF ↗</a></figcaption>
+        <a href="{{ base }}/page/original?page={{ page }}" target="_blank" rel="noopener" aria-label="Enlarge original page"><img src="{{ base }}/page/original?page={{ page }}" alt="Original document page {{ page }}"></a></figure>
+      <figure><figcaption>Protected · page {{ page }} {% if selected_run and selected_run.result.get('protected_reference') %}<a href="{{ base }}/document/protected?run={{ selected_run.label }}#page={{ page }}" target="_blank" rel="noopener">Open PDF ↗</a>{% endif %}</figcaption>
+        {% if selected_run and selected_run.result.get('protected_reference') %}<a href="{{ base }}/page/protected?page={{ page }}&run={{ selected_run.label }}" target="_blank" rel="noopener" aria-label="Enlarge protected page"><img src="{{ base }}/page/protected?page={{ page }}&run={{ selected_run.label }}" alt="Protected document page {{ page }}"></a>
+        {% else %}<p class="section-empty">Protected output is unavailable. Review the recorded blocking reason: {{ selected_run.result.get('reason_code', 'unknown') if selected_run else 'no run' }}.</p>{% endif %}</figure>
+    </div>
+    <form method="post" action="{{ base }}/pii" class="collection-review-form" data-dirty-leave>
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="version" value="{{ case.version }}"><input type="hidden" name="page" value="{{ page }}"><input type="hidden" name="run" value="{{ selected_run.label if selected_run else '' }}">
+      <h3>Expected occurrences on page {{ page }}</h3>
+      {% if page_review.get('protection_run') %}<p>Last human quality review on this page: {{ page_review.protection_run }}. Saving records your review against the run selected above.</p>{% endif %}
+      <p>Verify each value against the original, or reject an incorrect suggestion. Add missed occurrences separately. A page can have accurate labels while its protection still has issues.</p>
+      {% for item in occurrences %}
+      <div class="occurrence-row">
+        <label for="value-{{ item.index }}"><strong>{{ item.kind }}</strong> · {{ item.get('label_status', 'suggested')|replace('_', ' ') }}<small>{% if item.get('bbox') %}Location: {{ item.bbox }}{% else %}{{ item.get('source_location', 'No precise location recorded') }}{% endif %}</small></label>
+        <input id="value-{{ item.index }}" name="occurrence.{{ item.index }}.value" value="{{ item.value }}" maxlength="400" required aria-label="Expected {{ item.kind }} value {{ loop.index }}">
+        <select name="occurrence.{{ item.index }}.action" aria-label="Review action {{ loop.index }}"><option value="keep">Keep current status</option><option value="verify">I verified this value</option><option value="reject">Reject this occurrence</option></select>
+      </div>
+      {% else %}<p class="form-notice">No expected occurrences recorded on this page. Review the source before recording coverage.</p>{% endfor %}
+      <fieldset><legend>Add a missed occurrence</legend><div class="collection-fields">
+        <label>Category<select name="new_kind">{% for kind in kinds %}<option>{{ kind }}</option>{% endfor %}</select></label>
+        <label>Exact value<input name="new_value" maxlength="400" autocomplete="off"></label>
+        <label>Location on this page<input name="new_location" maxlength="1000" placeholder="e.g. driver table, row 2"></label>
+      </div><label class="collection-check"><input type="checkbox" name="verify_new" value="1">I verified this new occurrence against the original</label></fieldset>
+      <fieldset><legend>Categories you checked on the entire page</legend>
+        <div class="collection-nav">{% for kind in kinds %}<label class="collection-check"><input type="checkbox" name="categories" value="{{ kind }}" {% if kind in page_review.get('categories', []) %}checked{% endif %}>{{ kind }}</label>{% endfor %}</div>
+        <label class="collection-check"><input type="checkbox" name="complete" value="1" {% if page_review.get('complete') %}checked{% endif %}>I checked this entire page for the selected categories, including repeated and missed occurrences</label>
+      </fieldset>
+      <label for="page-verdict">Protection quality for the categories checked</label>
+      <select name="verdict" id="page-verdict">{% for value,label in [('pending','Still reviewing / unknown'),('pass','Checked — no issues found'),('issues_found','Issues found — describe below')] %}<option value="{{ value }}" {% if page_review.get('verdict', 'pending') == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+      <label for="page-notes">Notes: leaks, unclear values, wrong tokens, lost fields or unreadable content</label>
+      <textarea name="notes" id="page-notes" rows="3" maxlength="8000">{{ page_review.get('notes', '') }}</textarea>
+      <button type="submit" class="primary-button">Save page review</button>
+    </form>
+    {% endif %}
+  </section>
+
+  <section id="extraction-review" class="collection-panel">
+    <h2>2. Prepare and review the extraction reference</h2>
+    <p>Start extraction for this original, compare the result with the PDF, and correct the policy, vehicles, drivers and coverages. Save progress as a draft. Only explicitly approved reference answers are scored.</p>
+    {% if case.golden is not none %}<p class="form-notice">An existing reference is preserved. Saving a draft will not replace it.</p>{% endif %}
+    {% if latest_job %}<p><a class="primary-button" href="/admin/evaluation-corpus/jobs/{{ latest_job.snapshot.job_id }}">Open extraction review · {{ latest_job.snapshot.status.value }}</a></p>{% endif %}
+    {% if not extraction_enabled %}<p class="form-notice">Extraction processing is not enabled in this application.</p>
+    {% elif page_count > max_pages %}<p class="form-notice">This {{ page_count }}-page original exceeds the application's current {{ max_pages }}-page extraction limit. The complete original is preserved; extraction review remains pending.</p>
+    {% elif meta.inventory_status != 'readable' %}<p class="form-notice">Original status: {{ meta.inventory_status }}. Extraction is unavailable until the source can be read.</p>
+    {% else %}
+    <form method="post" action="{{ base }}/extract" class="collection-review-form">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="version" value="{{ case.version }}">
+      <div class="collection-fields">
+        <label>Product type<select name="policy_type" required><option value="">Choose product</option>{% for product in product_types %}<option value="{{ product }}" {% if meta.product_type == product %}selected{% endif %}>{{ product|replace('_',' ') }}</option>{% endfor %}</select></label>
+        <label>Document type<select name="document_type" required><option value="">Choose document type</option>{% for doc in document_types %}<option value="{{ doc }}" {% if meta.document_type == doc %}selected{% endif %}>{{ doc|replace('_',' ') }}</option>{% endfor %}</select></label>
+        <label>Carrier<input name="carrier" value="{{ meta.carrier_family if meta.carrier_family and meta.carrier_family != 'unknown' else '' }}" required placeholder="Carrier or default"></label>
+      </div>
+      <label class="collection-check"><input name="provider_confirmed" type="checkbox" value="1" required>I authorize a provider extraction of this document through identifier protection. Names and addresses may remain visible; provider usage may incur cost.</label>
+      {% if latest_job %}<label class="collection-check"><input name="rerun" type="checkbox" value="1">Run a new extraction instead of opening the existing job</label>{% endif %}
+      <button type="submit" class="primary-button">{{ 'Open or rerun extraction' if latest_job else 'Start protected extraction' }}</button>
+    </form>
+    {% endif %}
+    <details><summary>Current extraction draft — {{ case.draft.get('review_status', 'pending')|replace('_',' ') }}</summary><pre class="collection-json">{{ case.draft.get('payload', {})|tojson(indent=2) }}</pre></details>
+    {% if case.golden is not none %}<details><summary>Preserved reference answer</summary><pre class="collection-json">{{ case.golden|tojson(indent=2) }}</pre></details>{% endif %}
+  </section>
+</div>
+{% endblock %}

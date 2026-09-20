@@ -1,0 +1,22 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', path='/css/corpus-review.css') }}?v={{ asset_version }}">
+<div class="collection-review">
+  <a href="/admin/evaluation-corpus">← Evaluation Corpus</a>
+  <header class="collection-heading">
+    <p class="page-kicker">Private collection · development regression</p>
+    <h1>Review your documents</h1>
+    <p>{{ cases|length }} unique documents · {{ input_count }} supplied files · {{ input_count - cases|length }} duplicate copies</p>
+    <p>Open each original beside its protected version. PII review and extraction reference approval are separate. Opening a document never marks it reviewed.</p>
+  </header>
+  <div class="collection-list">
+    {% for row in cases %}
+    <a class="collection-card" href="/admin/evaluation-corpus/collections/{{ collection }}/{{ row.case_id }}">
+      <div><span class="page-kicker">{{ loop.index }} / {{ cases|length }} · {{ row.page_count or '?' }} pages · {{ row.pdf_kind }}</span>
+      <h2>{{ row.filename }}</h2><small>{{ row.case_id }}{% if row.copies > 1 %} · {{ row.copies }} supplied copies{% endif %}</small></div>
+      <div class="collection-statuses"><span>PII: {{ row.pii_review_status|replace('_', ' ') }}</span><span>Extraction: {{ row.extraction_review_status|replace('_', ' ') }}</span>{% if row.existing_golden_preserved %}<span>Existing reference preserved</span>{% endif %}</div>
+    </a>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}
