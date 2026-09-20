@@ -46,9 +46,12 @@ from web.presenters.evaluation_corpus import (
     present_corpus_review,
 )
 from web.routes.shell import build_shell_context
+from web.routes.evaluation_collection import router as collection_router
+from core.application.evaluation_collection_review import list_collections, load_case
 from web.security.authorization import require_http_capability
 
 router = APIRouter(tags=["evaluation-corpus"])
+router.include_router(collection_router)
 templates = Jinja2Templates(directory="web/templates")
 
 _FORM_RESERVED = frozenset({"_csrf", "idempotency_key", "expected_draft_version", "replace"})
@@ -121,7 +124,7 @@ def _intake_page(
         selected_scanned=selected_scanned,
     )
     shell = build_shell_context(request, context)
-    shell.update({"page_title": "Evaluation Corpus", "corpus": view})
+    shell.update({"page_title": "Evaluation Corpus", "corpus": view, "collections": list_collections()})
     return templates.TemplateResponse(
         request=request,
         name="pages/evaluation_corpus.html",
@@ -351,6 +354,10 @@ def _corpus_review_page(
             context={"json_panes": json_panes, "csrf_token": request.state.web_session.csrf_token},
         )
     shell = build_shell_context(request, context)
+    linked_case = None
+    corpus_meta = dict(detail.corpus or {})
+    if corpus_meta.get("collection") and corpus_meta.get("case_id"):
+        linked_case = load_case(corpus_meta["collection"], corpus_meta["case_id"])
     shell.update(
         {
             "page_title": view.filename,
@@ -358,6 +365,7 @@ def _corpus_review_page(
             "json_panes": json_panes,
             "job": present_corpus_job(detail),
             "pdfjs_available": pdfjs_available(),
+            "linked_case": linked_case,
         }
     )
     return templates.TemplateResponse(
@@ -472,6 +480,9 @@ async def evaluation_corpus_save(
     overrides = _policy_overrides_from_form(form)
     collections = _collection_overrides_from_form(form)
     replace = str(form.get("replace") or "").strip().lower() in {"1", "true", "yes", "on"}
+    approve = form.get("approve_reference") == "1"
+    if approve and form.get("reference_checked") != "1":
+        raise ApplicationValidationError("Confirm that you checked all expected fields and relationships against the original.")
     with request.app.state.runtime.unit_of_work() as uow:
         request.app.state.runtime.extraction_jobs(
             uow.session, actor=context.actor
@@ -480,6 +491,8 @@ async def evaluation_corpus_save(
             policy_overrides=overrides,
             collection_overrides=collections,
             replace=replace,
+            collection_version=str(form.get("collection_version", "")),
+            approve_reference=approve,
         )
         uow.commit()
     return RedirectResponse(f"/admin/evaluation-corpus/jobs/{job_uuid}?saved=1", status_code=303)

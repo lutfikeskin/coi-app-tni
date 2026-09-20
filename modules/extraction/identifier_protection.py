@@ -51,6 +51,8 @@ from .identifier_redaction import (
     _plan_page,
     _redact_page,
     native_rows,
+    rasterize_untrusted_page,
+    reconcile_ocr_detections,
     strip_side_channels,
     text_and_xref_leaks,
     verify_document,
@@ -277,7 +279,7 @@ def _page_list(pages: tuple[int, ...]) -> str:
     return ", ".join(str(page) for page in pages)
 
 
-def _blocked(vault, page_count, reason, message, started, scanned) -> ProtectionResult:
+def _blocked(vault, page_count, reason, message, started, scanned, *, withheld_reasons=None) -> ProtectionResult:
     return ProtectionResult(
         status=STATUS_BLOCKED,
         protected_bytes=None,
@@ -287,6 +289,8 @@ def _blocked(vault, page_count, reason, message, started, scanned) -> Protection
         message=message,
         duration_ms=_elapsed_ms(started),
         scanned_policy=scanned,
+        pages_withheld=tuple(sorted(withheld_reasons or {})),
+        withheld_reasons=dict(withheld_reasons or {}),
     )
 
 
@@ -305,6 +309,7 @@ def _translated_rows(rows: list[TextRow], dx: float, dy: float, page_index: int)
                 for box in row.boxes
             ),
             row.source,
+            row.vertical,
         )
         for row in rows
     ]
@@ -352,7 +357,14 @@ def _protect(file_bytes: bytes, vault: IdentifierVault, *, use_ocr: bool, scanne
     except Exception:
         return _blocked(vault, 0, REASON_UNREADABLE, "The PDF could not be opened for identifier protection, so it was not sent to the AI provider.", started, scanned)
     if doc.needs_pass:
-        return _blocked(vault, doc.page_count, REASON_UNREADABLE, "The PDF is password protected; remove the password and upload it again.", started, scanned)
+        page_count = doc.page_count
+        doc.close()
+        return _blocked(vault, page_count, REASON_UNREADABLE, "The PDF is password protected; remove the password and upload it again.", started, scanned)
+    # Sparse exports can contain unreachable, invalid xref entries. Remove
+    # unreachable objects before scrub walks the xref table; never skip scrub.
+    cleaned = doc.tobytes(garbage=4, deflate=True)
+    doc.close()
+    doc = pymupdf.open(stream=cleaned, filetype="pdf")
     page_count = doc.page_count
     bake_ok = True
     try:
@@ -362,7 +374,16 @@ def _protect(file_bytes: bytes, vault: IdentifierVault, *, use_ocr: bool, scanne
         # explicitly by strip_side_channels instead.
         bake_ok = False
 
-    plans: list[_PagePlan] = [_plan_page(page, index, use_ocr=use_ocr) for index, page in enumerate(doc)]
+    plans: list[_PagePlan] = []
+    for index in range(page_count):
+        # Rendering uses displayed coordinates while PDF redactions use page
+        # coordinates. Flatten /Rotate first while preserving the appearance.
+        doc[index].remove_rotation()
+        plan = _plan_page(doc[index], index, use_ocr=use_ocr)
+        if use_ocr and "type3_font" in plan.risk_reasons:
+            rasterize_untrusted_page(doc, index)
+            plan = _plan_page(doc[index], index, use_ocr=True)
+        plans.append(plan)
 
     withheld_reasons = {
         index + 1: plan.withhold_reason or WITHHELD_REASON_NO_TEXT_LAYER
@@ -376,6 +397,7 @@ def _protect(file_bytes: bytes, vault: IdentifierVault, *, use_ocr: bool, scanne
             else "the OCR component is not installed"
         )
         reason = REASON_NO_TEXT_LAYER if len(withheld) == page_count else REASON_MOSTLY_WITHHELD
+        doc.close()
         return _blocked(
             vault,
             page_count,
@@ -386,6 +408,7 @@ def _protect(file_bytes: bytes, vault: IdentifierVault, *, use_ocr: bool, scanne
             "the policy manually.",
             started,
             scanned,
+            withheld_reasons=withheld_reasons,
         )
 
     # Rendering must stay on this thread (PyMuPDF is not thread-safe);
@@ -422,11 +445,24 @@ def _protect(file_bytes: bytes, vault: IdentifierVault, *, use_ocr: bool, scanne
             )
     ocr_ms = _elapsed_ms(ocr_started)
 
+    for index, plan in enumerate(plans):
+        if plan.scanned and not any(row.text.strip() for row in plan.rows if row.source == "ocr"):
+            plan.withheld = True
+            plan.withhold_reason = "ocr_unreadable"
+            withheld_reasons[index + 1] = "ocr_unreadable"
+    withheld = tuple(sorted(withheld_reasons))
+    if page_count and len(withheld) * 2 > page_count:
+        doc.close()
+        return _blocked(vault, page_count, REASON_MOSTLY_WITHHELD,
+            "Required page content could not be read locally; the document was not sent to the AI provider.",
+            started, scanned, withheld_reasons=withheld_reasons)
+
     for plan in plans:
         # Column detection walks rows top to bottom, so native and OCR rows
         # must share one vertical order.
         plan.rows.sort(key=lambda row: (row.y_range or (0.0, 0.0))[0])
         plan.detections = detect_classified(plan.rows, plan.claims)
+        reconcile_ocr_detections(plan)
         if any(detection.source == "ocr" for detection in plan.detections):
             plan.risk_reasons.add("ocr_detection")
 
@@ -456,6 +492,7 @@ def _protect(file_bytes: bytes, vault: IdentifierVault, *, use_ocr: bool, scanne
                 sweep_values(plan.rows, combined, plan.claims, kind_for=vault.kind_for_value)
             )
         plan.detections.sort(key=lambda d: (d.row_index, d.start))
+        reconcile_ocr_detections(plan)
     low_confidence = sum(
         1 for plan in plans for detection in plan.detections if detection.confidence == CONFIDENCE_LOW
     )
@@ -515,6 +552,7 @@ def _protect(file_bytes: bytes, vault: IdentifierVault, *, use_ocr: bool, scanne
                 "the policy manually.",
                 started,
                 scanned,
+                withheld_reasons=withheld_reasons,
             )
     verify_ms = _elapsed_ms(verify_started)
     return ProtectionResult(

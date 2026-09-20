@@ -30,17 +30,27 @@ PII are **not** protected — that is a deliberate scope decision.
 
 Inside protection, per document:
 
-1. **Open & flatten** — encrypted/unreadable files block; forms are baked.
+1. **Open & flatten** — encrypted/unreadable files block; unreachable PDF
+   objects are removed before scrubbing, forms are baked, and page rotation
+   is flattened into displayed coordinates.
 2. **Plan** — per page: native text rows, text-capable image regions,
    risk flags (unmapped glyph runs ≥3, Type3 fonts, outlined vector text).
 3. **OCR (first pass)** — scanned pages, text-capable images, and untrusted
    text-layer pages are rendered on the calling thread and recognised on a
    worker pool (`rapidocr-onnxruntime`, one engine per worker). Repeated
    images (logos) are recognised once and reused by content digest.
+   Type3 pages are rasterized in the working copy before OCR so oversized
+   glyph boxes cannot erase neighboring coverage facts. Other native text
+   remains available alongside OCR. Upside-down and vertical OCR fragments
+   use their whole fragment bounds when character direction is uncertain.
 4. **Detect** — deterministic labels, patterns, a sweep of already-known
    values, and recall-favoring heuristics. No provider calls.
 5. **Redact** — values are replaced with their token in the PDF itself;
    images are pixel-redacted; pages without a usable text layer are withheld.
+   Overlapping native/OCR observations of the same occurrence share one
+   token placement. A geometrically matching truncated OCR email uses the
+   full native value, preserving exact restoration without merging records
+   at other locations.
 6. **Scrub** — metadata, links, attachments, form fields, marked-content
    strings (`/ActualText`, `/Alt`, `/E`) and catalog side channels.
 7. **Verify** — protected text layer + masked first-pass rows + document
@@ -69,8 +79,10 @@ Blocking (`ProtectionResult.status == "blocked"`, document is never sent):
 | `PROTECTION_FAILED` | unexpected failure; protection failed closed | retry with a different export |
 
 Withholding is per page: a page that cannot be protected or verified is
-blanked with a notice (`no_text_layer`, `untrusted_text`, `unverified`) and
+blanked with a notice (`no_text_layer`, `untrusted_text`, `ocr_unreadable`,
+`unverified`) and
 the rest of the document proceeds.
+An empty OCR result on a scanned page is not proof that the page is safe.
 
 Validation/review finding codes (never block, surface in review):
 
@@ -107,15 +119,64 @@ Validation/review finding codes (never block, surface in review):
 
 ```bash
 .venv/bin/python -m pytest tests/test_identifier_protection.py -v
+.venv/bin/python -m pytest tests/test_identifier_collection_regressions.py -v
 ```
 
 Protection-only check on a real PDF (prints counts only, never values):
 
 ```bash
-.venv/bin/python - <<'PY'
+.venv/bin/python - /absolute/document.pdf <<'PY'
 import sys
 from modules.extraction import identifier_protection as ip
 result = ip.protect_document(open(sys.argv[1], "rb").read())
 print(result.status, result.reason_code, result.vault.kind_counts())
-PY <file.pdf>
+PY
 ```
+
+## Private development collections
+
+Use the existing `EXTRACTION_PRIVATE_ACCURACY_ROOT` outside the repository.
+Batch intake rejects temporary destinations and never falls back to one.
+`--env-file` reads only that setting; it does not load provider credentials.
+
+```bash
+.venv/bin/python scripts/import_evaluation_collection.py /absolute/batch \
+  --collection batch_name --env-file /absolute/local.env
+.venv/bin/python scripts/run_identifier_evaluation.py --collection batch_name \
+  --env-file /absolute/local.env --prepare
+.venv/bin/python scripts/run_identifier_evaluation.py --collection batch_name \
+  --env-file /absolute/local.env --run-label baseline
+.venv/bin/python scripts/run_identifier_evaluation.py --collection batch_name \
+  --env-file /absolute/local.env --readiness
+```
+
+Re-import with the same command: SHA-256 matches reuse original bytes and
+existing sidecars. All inputs, including duplicate copies and unsupported
+files, are recorded in the private collection manifest. A new run label is
+required for each protection check so earlier evidence is preserved.
+Protected PDFs and source previews live under `_collections/<name>/`, away
+from originals. Case metadata, PII labels and extraction drafts use separate
+`.case.json`, `.pii.json` and `.draft.json` files.
+
+PII suggestions are not a complete oracle. Record independently checked
+occurrences, page/category coverage and reviewer status in the PII sidecar.
+Never infer an empty page/category from an empty annotation list. The local
+runner reports vault matches, exact restoration, source-location token
+checks, text residuals, withholding and timing separately. Pixel removal
+still requires rendered source-location inspection; repeated OCR is not
+independent proof. The runner never persists the vault.
+
+`write_corpus_case()` defaults to a pending draft. Only explicit reviewed
+authoring writes a golden. Shared private fixture discovery excludes drafts,
+PII sidecars, metadata, collection reports and protected derivatives. New
+collection cases require human-verified golden and case metadata before
+scoring, and development cases do not satisfy the held-out gate. Existing
+legacy goldens and held-out membership are preserved; preservation does not
+establish a new human review. Any overlap with development material must be
+disclosed when interpreting an evaluation.
+
+The collection source group conservatively keeps the whole batch together
+until related exports, renewals and templates have been reviewed. Intake
+does not authorize provider evaluation or training. See
+[the collection handoff](PRIVATE_COLLECTION_HANDOFF.md) for measured results
+and remaining review work.

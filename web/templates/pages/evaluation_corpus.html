@@ -3,6 +3,14 @@
 {% block content %}
 {{ ui.page_header("process-page-heading", "Administration", "Evaluation Corpus", "Answer the batch questions, upload PDFs, and extract them for the evaluation fixture corpus. Saving never writes a Policy.") }}
 
+{% if collections %}
+<section class="review-data-section" aria-labelledby="registered-collections-heading">
+  <h2 id="registered-collections-heading">Registered private collections</h2>
+  <p>Review the originals already in the corpus without uploading them again.</p>
+  {% for collection in collections %}<p><a class="primary-button" href="/admin/evaluation-corpus/collections/{{ collection.name }}">Review {{ collection.name }} · {{ collection.cases }} documents / {{ collection.inputs }} inputs</a></p>{% endfor %}
+</section>
+{% endif %}
+
 {% if request.query_params.get('uploaded') %}
 <p class="form-notice" role="status">
   {{ request.query_params.get('uploaded') }} PDF(s) queued for corpus extraction.

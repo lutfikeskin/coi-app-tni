@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 import pymupdf
@@ -24,6 +24,7 @@ from .identifier_detection import (
     Detection,
     TextRow,
     assemble_rows,
+    compact,
     find_leaks,
     vin_check_digit_valid,
 )
@@ -289,6 +290,59 @@ def _plan_page(page, page_index: int, *, use_ocr: bool) -> _PagePlan:
     return plan
 
 
+def rasterize_untrusted_page(doc, page_index: int) -> None:
+    """Replace only an unreliable page's working copy with its visible pixels.
+
+    Type3 glyph boxes can cover neighbouring rows (or an entire page). Using
+    those boxes for native sweeps or MuPDF text removal destroys unrelated
+    coverage facts. A rendered page keeps its visible layout while giving OCR
+    and pixel redaction one consistent coordinate system. The original bytes
+    remain untouched; OCR-disabled runs still withhold these pages.
+    """
+    page = doc[page_index]
+    pixmap = page.get_pixmap(dpi=OCR_DPI, colorspace=pymupdf.csRGB, alpha=False)
+    with pymupdf.open() as replacement:
+        target = replacement.new_page(width=page.rect.width, height=page.rect.height)
+        target.insert_image(target.rect, stream=pixmap.tobytes("png"))
+        doc.delete_page(page_index)
+        doc.insert_pdf(replacement, start_at=page_index)
+
+
+def reconcile_ocr_detections(plan: _PagePlan) -> None:
+    """Avoid overlaying competing tokens for one native/optical occurrence.
+
+    Exact native text remains authoritative for the same printed value. OCR
+    can truncate an email at a cell edge while still producing a valid email
+    pattern; issuing a second token there makes restoration ambiguous.
+    Keep both spans for verification, but give them the same restoration
+    value. The redactor merges overlapping placements of the same token.
+    """
+    native = [d for d in plan.detections if d.source == "native"]
+    kept = []
+    for detection in plan.detections:
+        if detection.source == "ocr" and "unmapped_glyphs" not in plan.risk_reasons:
+            box = plan.rows[detection.row_index].span_box(detection.start, detection.end)
+            value = compact(detection.value)
+            for candidate in native:
+                known = compact(candidate.value)
+                same_value = value == known or (
+                    detection.kind == "EMAIL" and known.startswith(value)
+                    and len(value) >= 0.75 * len(known)
+                )
+                if candidate.kind != detection.kind or not same_value or box is None:
+                    continue
+                native_box = plan.rows[candidate.row_index].span_box(candidate.start, candidate.end)
+                if native_box is None:
+                    continue
+                a, b = pymupdf.Rect(box), pymupdf.Rect(native_box)
+                area = min(abs(a), abs(b))
+                if area and abs(a & b) >= 0.6 * area:
+                    detection = replace(detection, value=candidate.value)
+                    break
+        kept.append(detection)
+    plan.detections = kept
+
+
 def _fit_fontsize(token: str, rect: pymupdf.Rect) -> float:
     unit = pymupdf.get_text_length(token, fontname="helv", fontsize=1.0)
     by_width = (rect.width - 1.0) / unit if unit > 0 else rect.height
@@ -353,6 +407,8 @@ def _redact_page(page, plan: _PagePlan, vault: IdentifierVault) -> None:
         withhold_page(page, notice)
         return
     added = False
+    vertical_tokens = []
+    placements = []
     for detection in plan.detections:
         rect = _redaction_rect(plan.rows[detection.row_index], detection)
         if rect is None or rect.is_empty:
@@ -360,9 +416,19 @@ def _redact_page(page, plan: _PagePlan, vault: IdentifierVault) -> None:
         token = vault.token_for(detection.kind, detection.value, detection.source)
         if detection.source == "ocr":
             plan.ocr_redactions.append(rect)
+        vertical = plan.rows[detection.row_index].vertical
+        for existing in placements:
+            if existing[1:] == [token, vertical] and existing[0].intersects(rect):
+                existing[0] |= rect
+                break
+        else:
+            placements.append([rect, token, vertical])
+    for rect, token, vertical in placements:
+        if vertical:
+            vertical_tokens.append((rect, token))
         page.add_redact_annot(
             rect,
-            text=token,
+            text="" if vertical else token,
             fontname="helv",
             fontsize=_fit_fontsize(token, rect),
             fill=(1, 1, 1),
@@ -379,6 +445,9 @@ def _redact_page(page, plan: _PagePlan, vault: IdentifierVault) -> None:
             graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
             text=pymupdf.PDF_REDACT_TEXT_REMOVE,
         )
+        for rect, token in vertical_tokens:
+            fontsize = _fit_fontsize(token, pymupdf.Rect(0, 0, rect.height, rect.width))
+            page.insert_textbox(rect, token, fontname="helv", fontsize=fontsize, rotate=90)
 
 
 def strip_side_channels(doc, bake_ok: bool) -> None:

@@ -129,9 +129,9 @@ def _ink_bbox(image: np.ndarray, quad) -> tuple[float, float, float, float] | No
     return x0 + c0, y0 + r0, x0 + c1, y0 + r1
 
 
-def _rows_from_result(result, clip: pymupdf.Rect, page_index: int, image: np.ndarray | None = None) -> list[TextRow]:
+def _rows_from_result(result, clip: pymupdf.Rect, page_index: int, image: np.ndarray | None = None, flipped=()) -> list[TextRow]:
     fragments: list[tuple[str, tuple[Box, ...], bool]] = []
-    for quad, text, _score in result or []:
+    for result_index, (quad, text, _score) in enumerate(result or []):
         text = str(text).strip()
         if not text:
             continue
@@ -149,18 +149,33 @@ def _rows_from_result(result, clip: pymupdf.Rect, page_index: int, image: np.nda
         # Per-character boxes are approximated by even division over the ink
         # bounding box; redaction rectangles are padded to absorb the rest.
         width = (x1 - x0) / len(text)
-        boxes = tuple(
+        vertical = y1 - y0 > 1.5 * (x1 - x0)
+        reversed_text = result_index < len(flipped) and flipped[result_index]
+        # The recognizer rotates tall crops internally but does not return its
+        # chosen reading direction. Horizontal character estimates would leave
+        # most of a vertical identifier visible. Protect the entire fragment;
+        # its replacement token is placed vertically by the PDF layer.
+        boxes = ((x0, y0, x1, y1),) * len(text) if vertical or reversed_text else tuple(
             (x0 + index * width, y0, x0 + (index + 1) * width, y1)
             for index in range(len(text))
         )
-        fragments.append((text, boxes, True))
+        fragments.append((text, boxes, not (vertical or reversed_text)))
     return assemble_rows(page_index, fragments, source="ocr")
 
 
 def recognize(job: OcrJob) -> list[TextRow]:
     """Recognise one rendered job on the current thread's engine."""
-    result, _elapsed = _thread_engine()(job.image)
-    return _rows_from_result(result, job.clip, job.page_index, job.image)
+    engine = _thread_engine()
+    result, _elapsed = engine(job.image)
+    flipped = []
+    if result and getattr(engine, "use_angle_cls", False):
+        # RapidOCR 1.2.3 discards its orientation decisions in the public
+        # result. Reuse its existing angle classifier on the surviving crops
+        # so upside-down text cannot be redacted at a mirrored location.
+        crops = engine.get_crop_img_list(job.image, np.asarray([r[0] for r in result], dtype=np.float32))
+        _images, angles, _elapsed = engine.text_cls(crops)
+        flipped = ["180" in label and score > engine.text_cls.cls_thresh for label, score in angles]
+    return _rows_from_result(result, job.clip, job.page_index, job.image, flipped)
 
 
 _pool_lock = threading.Lock()
