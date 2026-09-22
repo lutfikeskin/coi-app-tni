@@ -100,9 +100,11 @@ class CoiGmailDraftService:
             )
         if detail.policy_id is None:
             raise ApplicationValidationError("This certificate is not linked to a policy.")
-        content, filename, _content_type, _artifact_uuid = self.composition.load_ready_artifact_bytes(
-            job_uuid,
-            require_pdf=True,
+        content, filename, _content_type, _artifact_uuid = (
+            self.composition.load_ready_artifact_bytes(
+                job_uuid,
+                require_pdf=True,
+            )
         )
         return detail, content, filename
 
@@ -115,7 +117,9 @@ class CoiGmailDraftService:
         ignored_uuid: str | None = None,
         recipients: tuple[str, ...] | None = None,
     ):
-        recipient_keys = {email.casefold() for email in recipients} if recipients is not None else None
+        recipient_keys = (
+            {email.casefold() for email in recipients} if recipients is not None else None
+        )
         for op in self.draft_operations.list_operations(
             policy_id=policy_id, actor_user_id=self.actor_user_id, limit=50
         ):
@@ -127,9 +131,12 @@ class CoiGmailDraftService:
                 continue
             if op.attachment_sha256 != attachment_sha256:
                 continue
-            if op.status != "ambiguous" and recipient_keys is not None:
-                if {email.casefold() for email in op.recipients_json or []} != recipient_keys:
-                    continue
+            if (
+                op.status != "ambiguous"
+                and recipient_keys is not None
+                and {email.casefold() for email in op.recipients_json or []} != recipient_keys
+            ):
+                continue
             return op
         return None
 
@@ -171,7 +178,9 @@ class CoiGmailDraftService:
                 "Correct the recipient email addresses before creating a Gmail draft."
             )
         if recipients.is_blank and not allow_blank_recipient:
-            raise ApplicationValidationError("Enter a recipient email or allow a draft without recipients.")
+            raise ApplicationValidationError(
+                "Enter a recipient email or allow a draft without recipients."
+            )
         attachment_sha256 = hashlib.sha256(pdf_bytes).hexdigest()
         existing = self._matching_single_operation(
             policy_id=detail.policy_id,
@@ -292,7 +301,9 @@ class CoiGmailDraftService:
         )
         return self.draft_operations.snapshot(result)
 
-    def list_single_history(self, job_uuid: str, *, limit: int = 10) -> list[COIDraftOperationResult]:
+    def list_single_history(
+        self, job_uuid: str, *, limit: int = 10
+    ) -> list[COIDraftOperationResult]:
         detail, _pdf_bytes, _filename = self.resolve_single_pdf(job_uuid)
         return self.draft_operations.list_operation_results(
             policy_id=detail.policy_id,
@@ -323,7 +334,9 @@ class CoiGmailDraftService:
             policy_id=detail.policy_id,
             holder_name=detail.holder_name,
             insured_name=detail.insured_name,
-            default_recipient=recipient_text if recipients.invalid_tokens else recipients.normalized,
+            default_recipient=recipient_text
+            if recipients.invalid_tokens
+            else recipients.normalized,
             default_subject=build_coi_email_subject(detail.insured_name),
             default_body=build_coi_email_body(detail.insured_name),
             current=self.draft_operations.snapshot(existing) if existing else None,
@@ -332,7 +345,9 @@ class CoiGmailDraftService:
 
     # -- bulk ZIP jobs --------------------------------------------------------
 
-    def _bulk_job_and_entries(self, job_uuid: str) -> tuple[CoiCompositionJobRead, list[tuple[str, bytes, str]]]:
+    def _bulk_job_and_entries(
+        self, job_uuid: str
+    ) -> tuple[CoiCompositionJobRead, list[tuple[str, bytes, str]]]:
         detail = self.composition.job_detail(job_uuid)
         if detail is None:
             raise ResourceNotFoundError("COI generation job was not found.")
@@ -344,9 +359,11 @@ class CoiGmailDraftService:
             )
         if detail.policy_id is None:
             raise ApplicationValidationError("This certificate package is not linked to a policy.")
-        content, _filename, _content_type, _artifact_uuid = self.composition.load_ready_artifact_bytes(
-            job_uuid,
-            require_pdf=False,
+        content, _filename, _content_type, _artifact_uuid = (
+            self.composition.load_ready_artifact_bytes(
+                job_uuid,
+                require_pdf=False,
+            )
         )
         holder_names = list(detail.holder_names)
         entries: list[tuple[str, bytes, str]] = []
@@ -424,6 +441,12 @@ class CoiGmailDraftService:
             batch_uuid=batch_uuid,
             limit=100,
         )
+        for operation in operations:
+            if operation.status == "failed":
+                try:
+                    self.draft_operations.retry_failed(operation.operation_uuid)
+                except ValueError as exc:
+                    raise ApplicationValidationError(str(exc)) from exc
         queued_uuids = [op.operation_uuid for op in operations if op.status == "queued"]
         started_at = datetime.utcnow()
         if queued_uuids:
@@ -453,7 +476,9 @@ class CoiGmailDraftService:
         succeeded_holders = tuple(
             str(row.holder_name).strip()
             for row in results
-            if row.status == "succeeded" and str(getattr(row, "holder_name", "") or "").strip()
+            if row.operation_uuid in queued_uuids
+            and row.status == "succeeded"
+            and str(getattr(row, "holder_name", "") or "").strip()
         )
         if succeeded_holders:
             self.composition.record_generated_interests_for_job(
@@ -525,7 +550,11 @@ class CoiGmailDraftService:
         }
         completed = counts["succeeded"]
         problems = counts["failed"] + counts["ambiguous"]
-        status = "success" if completed and not problems else ("partial_success" if completed else "failure")
+        status = (
+            "success"
+            if completed and not problems
+            else ("partial_success" if completed else "failure")
+        )
         run_id = COIDeliveryService.new_correlation_id("gmail")
         self.delivery.record_bulk_draft_outcome(
             policy_id=policy_id,
