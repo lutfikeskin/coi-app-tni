@@ -147,13 +147,13 @@ setting. Change the source directory and collection slug to import another
 batch. Use a fresh run label to preserve earlier measurements.
 
 ```bash
-cd /Users/lutfikeskin/.codex/worktrees/6372/coi-app-tni
-PY=/Users/lutfikeskin/Documents/GitHub/coi-app-tni/.venv/bin/python
-ENV_FILE=/Users/lutfikeskin/Documents/GitHub/coi-app-tni/.env
+cd <repo>
+PY=<venv-python>
+ENV_FILE=<repo>/.env
 
 # Import or re-import this batch; for another batch change source and slug.
 "$PY" scripts/import_evaluation_collection.py \
-  '/Users/lutfikeskin/Downloads/Evaluation Corpus' \
+  '<private-source-directory>' \
   --collection supplied_20260920 --env-file "$ENV_FILE"
 
 # Prepare private source text/location snapshots and automatic suggestions.

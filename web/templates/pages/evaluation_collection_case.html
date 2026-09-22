@@ -89,7 +89,9 @@
       <div class="collection-fields">
         <label>Product type<select name="policy_type" required><option value="">Choose product</option>{% for product in product_types %}<option value="{{ product }}" {% if meta.product_type == product %}selected{% endif %}>{{ product|replace('_',' ') }}</option>{% endfor %}</select></label>
         <label>Document type<select name="document_type" required><option value="">Choose document type</option>{% for doc in document_types %}<option value="{{ doc }}" {% if meta.document_type == doc %}selected{% endif %}>{{ doc|replace('_',' ') }}</option>{% endfor %}</select></label>
-        <label>Carrier<input name="carrier" value="{{ meta.carrier_family if meta.carrier_family and meta.carrier_family != 'unknown' else '' }}" required placeholder="Carrier or default"></label>
+        {% set raw_carrier = meta.carrier_family %}
+        {% set carrier_label = raw_carrier | join(', ') if raw_carrier is iterable and raw_carrier is not string else raw_carrier %}
+        <label>Carrier<input name="carrier" value="{{ carrier_label if carrier_label and carrier_label != 'unknown' else '' }}" required placeholder="Carrier or default"></label>
       </div>
       <label class="collection-check"><input name="provider_confirmed" type="checkbox" value="1" required>I authorize a provider extraction of this document through identifier protection. Names and addresses may remain visible; provider usage may incur cost.</label>
       {% if latest_job %}<label class="collection-check"><input name="rerun" type="checkbox" value="1">Run a new extraction instead of opening the existing job</label>{% endif %}

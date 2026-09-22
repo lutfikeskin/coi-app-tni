@@ -6,13 +6,13 @@ the existing carrier/document bucket layout; drafts never occupy golden paths.
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 from typing import Any
 
+from filelock import FileLock
 import pymupdf
 
 from core.application.evaluation_corpus import (
@@ -117,8 +117,7 @@ def import_collection(source: Path, collection: str, *, env=None) -> dict:
     if source.resolve().is_relative_to(root) or root.is_relative_to(source.resolve()):
         raise ValueError("Source and private destination must not contain one another")
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with (root / ".collection-intake.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with FileLock(root / ".collection-intake.lock"):
         return _import_locked(source, root, collection)
 
 

@@ -3,10 +3,11 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from datetime import datetime, timezone
-import fcntl
 import hashlib
 import json
 from pathlib import Path
+
+from filelock import FileLock
 
 from core.application.errors import ApplicationValidationError, ResourceNotFoundError, StaleVersionError
 from core.application.evaluation_collection import digest_file, private_path, write_private_json
@@ -107,8 +108,7 @@ def protection_runs(case: dict) -> list[dict]:
 def _edit(collection: str, case_id: str, expected_version: str):
     root, _ = collection_manifest(collection)
     lock_path = private_path(root, ".collection-intake.lock")
-    with lock_path.open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with FileLock(lock_path):
         case = load_case(collection, case_id)
         if not expected_version or case["version"] != expected_version:
             raise StaleVersionError("This case changed. Reload it before saving your review.")
@@ -216,9 +216,21 @@ def save_extraction_review(collection: str, case_id: str, *, expected_version: s
             "reviewer": reviewer, "updated_at": now, "prediction_reference": str(prediction_path.relative_to(root))}
         if approve:
             golden = build_expected_payload(intake, extracted=extracted, edited=expected, reviewed=True)
-            golden["_meta"].update(usage_role=meta["usage_role"], source_group=meta["source_group"],
-                                    case_id=case_id, document_sha256=document_sha256,
-                                    reviewer=reviewer, reviewed_at=now)
+            meta_update = {
+                "source_group": meta["source_group"],
+                "case_id": case_id,
+                "document_sha256": document_sha256,
+                "reviewer": reviewer,
+                "reviewed_at": now,
+            }
+            if meta.get("existing_golden_preserved"):
+                previous = case["golden"] if isinstance(case["golden"], dict) else {}
+                previous_meta = previous.get("_meta")
+                if isinstance(previous_meta, dict) and "usage_role" in previous_meta:
+                    meta_update["usage_role"] = previous_meta["usage_role"]
+            else:
+                meta_update["usage_role"] = meta["usage_role"]
+            golden["_meta"].update(meta_update)
             write_private_json(case["golden_path"], golden, replace=case["golden_path"].exists())
             meta["extraction_review_status"] = "human_verified"
         write_private_json(case["draft_path"], draft, replace=True)

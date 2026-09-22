@@ -464,11 +464,18 @@ def write_corpus_case(
     return destination
 
 
-def iter_private_fixtures(root: Path, *, heldout_only: bool = False):
+def iter_private_fixtures(
+    root: Path,
+    *,
+    heldout_only: bool = False,
+    require_provider_authorization: bool = False,
+):
     """One discovery boundary for live evaluation and provider-free readiness.
 
     Preserve legacy PDF/golden pairs. Newly authored answers require explicit
     review; development collections never count toward the held-out gate.
+    Live provider runs set require_provider_authorization so an unauthorized
+    collection case stays out unless it preserves an existing golden.
     """
     if not root.is_dir():
         return
@@ -505,6 +512,12 @@ def iter_private_fixtures(root: Path, *, heldout_only: bool = False):
                 ):
                     continue
                 if heldout_only and case.get("usage_role") == "development_regression" and not case.get("existing_golden_preserved"):
+                    continue
+                if (
+                    require_provider_authorization
+                    and case.get("provider_evaluation_authorized") is False
+                    and not case.get("existing_golden_preserved")
+                ):
                     continue
             if heldout_only and meta.get("usage_role") == "development_regression":
                 continue

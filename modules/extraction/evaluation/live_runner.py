@@ -41,7 +41,11 @@ def _live_cases(tier: str = "sanitized") -> list[dict[str, Any]]:
         root = Path(private_root)
         from core.application.evaluation_corpus import iter_private_fixtures
 
-        for pdf_path, golden_path in iter_private_fixtures(root, heldout_only=tier == "release"):
+        for pdf_path, golden_path in iter_private_fixtures(
+            root,
+            heldout_only=tier == "release",
+            require_provider_authorization=True,
+        ):
             relative_key = str(golden_path.relative_to(root).with_suffix(""))
             fixture_digest = hashlib.sha256(relative_key.encode("utf-8")).hexdigest()[:12]
             cases.append({"id": f"private:{fixture_digest}", "tier": "private",

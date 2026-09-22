@@ -264,6 +264,9 @@ def test_approval_creates_development_fixture_but_not_heldout_fixture(
     assert (approved["original"], approved["golden_path"]) not in list(
         iter_private_fixtures(root, heldout_only=True)
     )
+    assert (approved["original"], approved["golden_path"]) not in list(
+        iter_private_fixtures(root, require_provider_authorization=True)
+    )
 
 
 def test_existing_golden_requires_replace_reviewed_and_wrong_job_sha_is_rejected(
@@ -337,4 +340,9 @@ def test_existing_golden_requires_replace_reviewed_and_wrong_job_sha_is_rejected
         replace_reviewed=True,
         reviewer="synthetic-reviewer",
     )
-    assert load_case("review_batch", case["entry"]["case_id"])["golden_path"].read_bytes() != golden_before
+    replaced = load_case("review_batch", case["entry"]["case_id"])
+    assert replaced["golden_path"].read_bytes() != golden_before
+    assert "usage_role" not in replaced["golden"]["_meta"]
+    preserved = (replaced["original"], replaced["golden_path"])
+    assert preserved in list(iter_private_fixtures(root, heldout_only=True))
+    assert preserved in list(iter_private_fixtures(root, require_provider_authorization=True))
