@@ -1,0 +1,214 @@
+"""Document delivery: frozen recipients, attachments, draft links and safe retries."""
+
+import json
+from urllib.parse import parse_qs, urlparse
+
+import pytest
+from fastapi.testclient import TestClient
+
+import core.coi_draft_operations as operations_module
+from core.database import COIEmailOperation, Customer
+from core.gmail_service import GmailDraftAmbiguousError, GmailDraftError
+from core.platform.unit_of_work import UnitOfWork
+from tests.test_web_coi_gmail import (
+    _add_customer, _connect_gmail, _draft_form, _generate_single_coi_job,
+    _patch_gmail_transport, _settings, _setup,
+)
+from web.app import create_app
+from web.security.rate_limit import MemoryRateLimiter
+
+
+@pytest.mark.parametrize(("holder_email", "customer_email", "expected"), [
+    ("holder@example.com", "customer@example.com", ["holder@example.com", "customer@example.com"]),
+    ("holder@example.com", "", ["holder@example.com"]),
+    ("", "customer@example.com", ["customer@example.com"]),
+    ("", "", []),
+    ("Same@example.com; next@example.com", "same@example.com", ["Same@example.com", "next@example.com"]),
+])
+def test_single_opens_completed_draft_with_available_recipients(monkeypatch, tmp_path, holder_email, customer_email, expected):
+    engine, user_id, session, policy_id = _setup(monkeypatch, tmp_path, "delivery.db")
+    holders_path = tmp_path / "holders.json"
+    holders = json.loads(holders_path.read_text())
+    holders[0]["email"] = holder_email
+    holders_path.write_text(json.dumps(holders))
+    _add_customer(engine, policy_id, customer_email)
+    _connect_gmail(engine, user_id)
+    _patch_gmail_transport(monkeypatch)
+    calls = []
+
+    def create(**kwargs):
+        calls.append(kwargs)
+        return {"id": "draft-1", "message": {"id": "message-1"}}
+
+    monkeypatch.setattr(operations_module, "create_gmail_draft", create)
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        for _ in range(2):
+            response = client.post("/coi/create/generate?open_gmail=true", data=_draft_form(session, policy_id))
+            assert response.status_code == 200
+            assert "Your Gmail draft is ready" in response.text
+            assert "authuser=operator@example.com#inbox?compose=message-1" in response.text
+            assert "gmail-draft-open.js" in response.text
+            assert "form-action 'self'" in response.headers["Content-Security-Policy"]
+
+    assert len(calls) == 1
+    call = calls[0]
+    assert call["to"] == ",".join(expected)
+    assert call["attachment_bytes"].startswith(b"%PDF-")
+    assert call["attachment_filename"].endswith(".pdf")
+    assert "Ada Lovelace" in call["subject"]
+    assert "Please see the COI for Ada Lovelace." in call["body_text"]
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(COIEmailOperation).count() == 1
+
+
+def test_job_recipients_preserve_generation_snapshot(monkeypatch, tmp_path):
+    engine, user_id, session, policy_id = _setup(monkeypatch, tmp_path, "snapshot.db")
+    _add_customer(engine, policy_id, "original@example.com")
+    _connect_gmail(engine, user_id)
+    _patch_gmail_transport(monkeypatch)
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        job_url = _generate_single_coi_job(client, session, policy_id)
+        with UnitOfWork(engine) as uow:
+            uow.session.query(Customer).one().primary_email = "changed@example.com"
+            uow.commit()
+        response = client.post(f"{job_url}/gmail-draft?open_gmail=true", data={"_csrf": session.csrf_token})
+        assert response.status_code == 200
+        assert "Your Gmail draft is ready" in response.text
+    with UnitOfWork(engine) as uow:
+        op = uow.session.query(COIEmailOperation).one()
+        assert op.recipients_json == ["coi@acme.example", "original@example.com"]
+
+
+def test_inline_gmail_results_preserve_full_page_and_history_responses(monkeypatch, tmp_path):
+    engine, user_id, session, policy_id = _setup(monkeypatch, tmp_path, "fragments.db")
+    _connect_gmail(engine, user_id)
+    _patch_gmail_transport(monkeypatch)
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        job_url = _generate_single_coi_job(client, session, policy_id)
+        headers = {"HX-Request": "true", "HX-Target": "div#create-coi-gmail-results"}
+        fragment = client.get(job_url, headers=headers)
+        assert "<html" not in fragment.text
+        assert 'id="create-coi-gmail-results"' in fragment.text
+        assert "HX-Target" in fragment.headers["Vary"]
+        for extra in ({"HX-Request": "false"}, {"HX-Request-Type": "full"}, {"HX-History-Restore-Request": "true"}):
+            full = client.get(job_url, headers={**headers, **extra})
+            assert "<html" in full.text
+
+
+@pytest.mark.parametrize("failure", [GmailDraftError("Gmail unavailable"), GmailDraftAmbiguousError("Check draft status")])
+def test_single_provider_problems_stay_on_recoverable_job_page(monkeypatch, tmp_path, failure):
+    engine, user_id, session, policy_id = _setup(monkeypatch, tmp_path, "failure.db")
+    _connect_gmail(engine, user_id)
+    _patch_gmail_transport(monkeypatch)
+
+    def fail(**kwargs):
+        raise failure
+
+    monkeypatch.setattr(operations_module, "create_gmail_draft", fail)
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        response = client.post("/coi/create/generate?open_gmail=true", data=_draft_form(session, policy_id))
+        assert response.status_code == 200
+        assert "gmail-draft-open.js" not in response.text
+        assert str(failure) in response.text
+        assert "Back to Create COI" in response.text
+
+
+def test_invalid_recipient_does_not_call_gmail(monkeypatch, tmp_path):
+    engine, user_id, session, policy_id = _setup(monkeypatch, tmp_path, "invalid.db")
+    _connect_gmail(engine, user_id)
+    _patch_gmail_transport(monkeypatch)
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        form = _draft_form(session, policy_id)
+        form["holder_email"] = "invalid-address"
+        response = client.post("/coi/create/generate?open_gmail=true", data=form)
+        assert response.status_code == 200
+        assert "Correct the recipient email addresses" in response.text
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(COIEmailOperation).count() == 0
+
+
+def test_clearing_holder_email_keeps_only_customer_email(monkeypatch, tmp_path):
+    engine, user_id, session, policy_id = _setup(monkeypatch, tmp_path, "cleared.db")
+    _add_customer(engine, policy_id, "customer@example.com")
+    _connect_gmail(engine, user_id)
+    _patch_gmail_transport(monkeypatch)
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        form = _draft_form(session, policy_id)
+        form.update(holder_email="", holder_email_present="1")
+        response = client.post("/coi/create/generate?open_gmail=true", data=form)
+        assert "Your Gmail draft is ready" in response.text
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(COIEmailOperation).one().recipients_json == ["customer@example.com"]
+
+
+def test_changed_recipients_do_not_reopen_an_older_draft(monkeypatch, tmp_path):
+    engine, user_id, session, policy_id = _setup(monkeypatch, tmp_path, "changed.db")
+    _connect_gmail(engine, user_id)
+    _patch_gmail_transport(monkeypatch)
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        job_url = _generate_single_coi_job(client, session, policy_id)
+        for recipient in ("first@example.com", "second@example.com"):
+            response = client.post(f"{job_url}/gmail-draft", data={"_csrf": session.csrf_token, "recipient": recipient})
+            assert response.status_code == 200
+    with UnitOfWork(engine) as uow:
+        assert [op.recipients_json for op in uow.session.query(COIEmailOperation).order_by(COIEmailOperation.id)] == [["first@example.com"], ["second@example.com"]]
+
+
+@pytest.mark.parametrize("customer_email", ["customer@example.com", ""])
+def test_bulk_review_creates_per_holder_links_and_resumes_without_duplicates(monkeypatch, tmp_path, customer_email):
+    engine, user_id, session, policy_id = _setup(monkeypatch, tmp_path, "bulk.db")
+    holders_path = tmp_path / "holders.json"
+    holders = json.loads(holders_path.read_text())
+    holders.append({**holders[0], "name": "Second Holder", "email": ""})
+    holders_path.write_text(json.dumps(holders))
+    _add_customer(engine, policy_id, customer_email)
+    _connect_gmail(engine, user_id)
+    _patch_gmail_transport(monkeypatch)
+    calls = []
+
+    def create(**kwargs):
+        calls.append(kwargs)
+        return {"id": f"draft-{len(calls)}", "message": {"id": f"message-{len(calls)}"}}
+
+    monkeypatch.setattr(operations_module, "create_gmail_draft", create)
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        form = _draft_form(session, policy_id, mode="bulk", holders=["Acme Logistics", "Second Holder"])
+        prepared = client.post("/coi/create/generate", data=form)
+        assert prepared.status_code == 200
+        assert "Create Gmail drafts" in prepared.text
+        assert not calls
+        parsed = urlparse(str(prepared.url))
+        batch_uuid = parse_qs(parsed.query)["batch_uuid"][0]
+        if customer_email:
+            def offline(info):
+                raise GmailDraftError("Transport setup failed")
+
+            monkeypatch.setattr(operations_module, "build_gmail_service", offline)
+            interrupted = client.post(f"{parsed.path}/gmail-drafts/confirm", data={"_csrf": session.csrf_token, "batch_uuid": batch_uuid})
+            assert interrupted.status_code == 200
+            assert "Gmail could not be reached" in interrupted.text
+            assert not calls
+            monkeypatch.setattr(operations_module, "build_gmail_service", lambda info: object())
+        for _ in range(2):
+            completed = client.post(f"{parsed.path}/gmail-drafts/confirm", data={"_csrf": session.csrf_token, "batch_uuid": batch_uuid})
+            assert completed.status_code == 200
+        reopened = client.post("/coi/create/generate", data=form)
+        assert parse_qs(urlparse(str(reopened.url)).query)["batch_uuid"] == [batch_uuid]
+        count = 2 if customer_email else 1
+        assert reopened.text.count(">Open in Gmail</a>") == count
+        assert 'target="_blank" rel="noopener" aria-label="Open Gmail draft for Acme Logistics"' in reopened.text
+    assert len(calls) == count
+    assert all(call["attachment_filename"].endswith(".pdf") for call in calls)
+    assert all(call["attachment_bytes"].startswith(b"%PDF-") for call in calls)
+    if customer_email:
+        assert [call["to"] for call in calls] == ["coi@acme.example,customer@example.com", "customer@example.com"]
+    else:
+        assert "Skipped (no valid saved recipient)" in reopened.text

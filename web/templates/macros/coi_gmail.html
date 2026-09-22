@@ -1,0 +1,5 @@
+{% macro gmail_action(action, open_draft=false) -%}
+  hx-post="{{ action }}" hx-target="#create-coi-gmail-results" hx-swap="outerHTML" hx-push-url="false"
+  hx-sync="this:drop" hx-indicator="#create-coi-gmail-progress" data-coi-gmail-request
+  {% if open_draft %}data-coi-gmail-open{% endif %}
+{%- endmacro %}

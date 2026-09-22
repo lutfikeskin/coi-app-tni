@@ -19,6 +19,9 @@ Turn policy and holder selections into a validated single PDF or bulk ZIP and, w
 - `POST /coi/create/preview` validates submitted values and creates an independent owner-scoped expiring preview job/artifact. HTMX returns the preview fragment, which displays warnings/errors or an inline PDF iframe with browser fallback.
 - `POST /coi/create/generate` uses an idempotency key to create a single PDF or bulk ZIP job. Job pages expose status and authorized preview/download routes.
 - Gmail single and bulk actions are explicit. Bulk prepare creates one pending operation per holder, confirm processes the batch, discard clears prepared operations, and reconcile checks ambiguous single results. Per-holder outcomes preserve successful work and prevent duplicate drafts.
+- The single **Gmail Draft** action creates the PDF-backed draft and opens the connected Gmail account's compose editor in a new tab. Draft status, manual links, validation errors and recovery controls render on Create COI without replacing the working form. A waiting tab is opened during the click gesture and navigated only after the HTMX result has swapped; unsuccessful requests close that tab. Native form fallback uses a same-origin handoff document under the existing CSP.
+- Delivery defaults capture the holder email and linked customer's primary email when certificates are generated, then validate and deduplicate them. Single drafts can be left unaddressed; bulk preparation skips certificates without valid recipients. Ad-hoc holder email edits apply to that certificate only.
+- **Gmail Drafts** in bulk mode renders the recipient review and subsequent results on Create COI. Confirmation creates drafts with one PDF per holder; successful rows expose individual **Open in Gmail** links in new tabs. Reopening the same generated package resumes its existing batch.
 
 ## Interactions and states
 

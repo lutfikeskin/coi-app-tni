@@ -203,7 +203,7 @@ class CreateCoiView:
     auto_download_href: str = ""
     can_draft_email: bool = False
     draft_email_action: str = ""
-    draft_email_label: str = "Draft email"
+    draft_email_label: str = "Gmail Draft"
     draft_email_disabled_reason: str = ""
     draft_recipient: str = ""
     draft_status_message: str = ""
@@ -222,7 +222,7 @@ class CreateCoiGenerationResultView:
     auto_download_href: str = ""
     can_draft_email: bool = False
     draft_email_action: str = ""
-    draft_email_label: str = "Draft email"
+    draft_email_label: str = "Gmail Draft"
     draft_email_disabled_reason: str = "Generate a certificate first, then draft an email."
     draft_recipient: str = ""
     draft_status_message: str = ""
@@ -548,7 +548,7 @@ def present_create_coi(
     auto_download_href: str = "",
     can_draft_email: bool = False,
     draft_email_action: str = "",
-    draft_email_label: str = "Draft email",
+    draft_email_label: str = "Gmail Draft",
     draft_email_disabled_reason: str = "",
     draft_recipient: str = "",
     draft_status_message: str = "",
@@ -765,7 +765,7 @@ def present_create_coi_generation_result(
         auto_download_href=download_href if auto_download and not error else "",
         can_draft_email=can_draft,
         draft_email_action=f"/coi/create/jobs/{detail.job_uuid}/gmail-draft",
-        draft_email_label="Draft email",
+        draft_email_label="Gmail Draft",
         draft_email_disabled_reason=disabled_reason,
         draft_recipient=(gmail_view.single.default_recipient if gmail_view and gmail_view.single else "")
         or "",

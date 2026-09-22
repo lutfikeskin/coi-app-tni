@@ -176,6 +176,7 @@ class CoiCompositionService:
 
         request_json: dict[str, object] = {
             "policy_id": int(policy.id),
+            "customer_email": str(policy.customer.primary_email or "") if policy.customer else "",
             "holder_name": str(holder.get("name") or holder_key),
             "holder": self._holder_snapshot(holder),
             "holders": [self._holder_snapshot(holder)],
@@ -308,6 +309,7 @@ class CoiCompositionService:
 
         request_json: dict[str, object] = {
             "policy_id": int(policy.id),
+            "customer_email": str(policy.customer.primary_email or "") if policy.customer else "",
             "holder_names": [str(h.get("name") or "") for h in eligible_holders],
             "holders": [self._holder_snapshot(h) for h in eligible_holders],
             "coi_type": cleaned_type,
@@ -605,8 +607,8 @@ class CoiCompositionService:
             return holder
         merged = dict(holder)
         for field in self._HOLDER_OVERRIDE_FIELDS:
-            if field in raw and str(raw[field] or "").strip():
-                merged[field] = str(raw[field]).strip()
+            if field in raw and (field == "email" or str(raw[field] or "").strip()):
+                merged[field] = str(raw[field] or "").strip()
         return merged
 
     def _holder_with_description(
@@ -818,7 +820,39 @@ class CoiCompositionService:
             "city": str(holder.get("city") or ""),
             "state": str(holder.get("state") or ""),
             "zip": str(holder.get("zip") or ""),
+            "email": str(holder.get("email") or ""),
         }
+
+    def gmail_recipient_defaults(self, job_uuid: str) -> dict[str, str]:
+        """Read delivery addresses captured with the generated certificates.
+
+        Older jobs have no email snapshot; use their policy's holder library and
+        customer as a fallback. Never resolve a holder from another tenant.
+        """
+        job = self._visible_coi_job(job_uuid)
+        if job is None:
+            raise ResourceNotFoundError("COI generation job was not found.")
+        request = dict(job.request_json or {})
+        policy = self.portfolio.get_policy_by_id(request.get("policy_id"))
+        if policy is None:
+            raise ResourceNotFoundError("That policy was not found.")
+        customer_email = request.get("customer_email")
+        if customer_email is None:
+            customer_email = policy.customer.primary_email if policy.customer else ""
+        snapshots = request.get("holders") or [request.get("holder") or {}]
+        library = None
+        recipients = {}
+        for holder in snapshots:
+            name = str(holder.get("name") or "")
+            email = holder.get("email")
+            if email is None:
+                if library is None:
+                    library = self.holder_library_for_policy(int(policy.id))
+                email = (library.get(name) or {}).get("email")
+            recipients[name] = ",".join(
+                str(value).strip() for value in (email, customer_email) if value
+            )
+        return recipients
 
     def _generated_interests_for_job(
         self,

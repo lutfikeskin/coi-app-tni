@@ -753,7 +753,7 @@ def test_create_coi_generate_preview_and_download(monkeypatch, tmp_path):
         )
         assert workspace.status_code == 200
         assert "Generate PDF" not in workspace.text
-        assert "Draft email" in workspace.text
+        assert "Gmail Draft" in workspace.text
         idem = re.search(r'name="idempotency_key" value="([^"]+)"', workspace.text)
         assert idem is not None
 
@@ -790,7 +790,7 @@ def test_create_coi_generate_preview_and_download(monkeypatch, tmp_path):
         assert create_page.status_code == 200
         assert "Certificate generated" in create_page.text
         assert "Download PDF" in create_page.text
-        assert "Draft email" in create_page.text
+        assert "Gmail Draft" in create_page.text
         assert "Connect Gmail" in create_page.text or "Gmail" in create_page.text
         assert 'data-coi-auto-download' in create_page.text
         assert "Ada Lovelace" in create_page.text

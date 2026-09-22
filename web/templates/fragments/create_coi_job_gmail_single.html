@@ -1,3 +1,4 @@
+{% from "macros/coi_gmail.html" import gmail_action %}
 <section class="record-section" aria-labelledby="create-coi-job-gmail-heading">
   <div class="section-heading">
     <h2 id="create-coi-job-gmail-heading">Gmail draft</h2>
@@ -43,7 +44,7 @@
   {% endif %}
 
   {% if single.show_reconcile_form %}
-  <form hx-boost="false" method="post" action="/coi/create/jobs/{{ coi_job_gmail.job_uuid }}/gmail-draft/reconcile">
+  <form hx-boost="false" method="post" action="/coi/create/jobs/{{ coi_job_gmail.job_uuid }}/gmail-draft/reconcile" {% if gmail_inline %}{{ gmail_action('/coi/create/jobs/' ~ coi_job_gmail.job_uuid ~ '/gmail-draft/reconcile') }}{% endif %}>
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="operation_uuid" value="{{ single.current.operation_uuid }}">
     <button type="submit">Check draft status</button>
@@ -51,22 +52,29 @@
   {% endif %}
 
   {% if single.show_create_form %}
-  <form hx-boost="false" method="post" action="/coi/create/jobs/{{ coi_job_gmail.job_uuid }}/gmail-draft" class="stacked-form">
+  <form hx-boost="false" method="post" action="/coi/create/jobs/{{ coi_job_gmail.job_uuid }}/gmail-draft?open_gmail=true" target="_blank" rel="noopener" class="stacked-form" {% if gmail_inline %}{{ gmail_action('/coi/create/jobs/' ~ coi_job_gmail.job_uuid ~ '/gmail-draft?open_gmail=true', true) }}{% endif %}>
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="allow_blank_recipient" value="1">
+    <input type="hidden" name="recipient_present" value="1">
     {% if single.show_recipient_field %}
-    <label for="gmail-single-recipient">Recipient email
+    <label for="gmail-single-recipient">Recipient emails
       <input id="gmail-single-recipient" type="text" name="recipient" value="{{ single.default_recipient }}" placeholder="name@example.com">
     </label>
+    <p class="section-empty">Includes available holder and customer emails. You can finish addressing the draft in Gmail.</p>
     <p class="section-empty">Subject: {{ single.default_subject }}</p>
+    {% else %}
+    <input type="hidden" name="recipient" value="{{ single.current.recipient_display }}">
     {% endif %}
     <button type="submit" class="primary-button">{{ single.create_button_label }}</button>
   </form>
   {% endif %}
 
   {% if single.show_create_another_form %}
-  <form hx-boost="false" method="post" action="/coi/create/jobs/{{ coi_job_gmail.job_uuid }}/gmail-draft" class="stacked-form">
+  <form hx-boost="false" method="post" action="/coi/create/jobs/{{ coi_job_gmail.job_uuid }}/gmail-draft?open_gmail=true" target="_blank" rel="noopener" class="stacked-form" {% if gmail_inline %}{{ gmail_action('/coi/create/jobs/' ~ coi_job_gmail.job_uuid ~ '/gmail-draft?open_gmail=true', true) }}{% endif %}>
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="allow_blank_recipient" value="1">
     <input type="hidden" name="ignored_uuid" value="{{ single.current.operation_uuid }}">
+    <input type="hidden" name="recipient_present" value="1">
     <label for="gmail-single-recipient-again">Recipient email
       <input id="gmail-single-recipient-again" type="text" name="recipient" value="{{ single.default_recipient }}" placeholder="name@example.com">
     </label>
@@ -79,7 +87,7 @@
     <h3>Previous drafts for this holder</h3>
     <ul>
       {% for row in single.history %}
-      <li>{{ row.recipient_display or "—" }} — {{ row.status_label }}</li>
+      <li>{{ row.recipient_display or "—" }} — {{ row.status_label }}{% if row.status == 'succeeded' and row.provider_url %} · <a href="{{ row.provider_url }}" target="_blank" rel="noopener">Open in Gmail</a>{% endif %}</li>
       {% endfor %}
     </ul>
   </div>
