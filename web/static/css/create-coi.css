@@ -237,3 +237,158 @@
   .coi-job-page .record-table td { padding: 10px 6px; }
 }
 .coi-job-page .telemetry-heading > div { min-width: 0; }
+
+/* Gmail draft panels (Create COI results and the generated-job page). */
+.coi-job-page .coi-gmail-panel {
+  margin-top: 16px;
+  padding: 12px 16px 14px;
+  border: 1px solid var(--border, #dce2e7);
+  border-radius: var(--radius-lg, 10px);
+  background: var(--surface, #fff);
+  box-shadow: var(--shadow-quiet);
+}
+.coi-job-page .coi-gmail-panel .section-heading {
+  margin-bottom: 4px;
+  border-bottom: 0;
+}
+.coi-job-page .coi-gmail-panel .section-heading h2 {
+  margin: 0 0 6px;
+  font-size: 1rem;
+}
+.coi-job-page .coi-gmail-panel .form-notice { margin: 10px 0 0; }
+.coi-job-page .coi-gmail-panel > .section-empty { margin: 4px 0 12px; }
+
+.coi-job-page .coi-gmail-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 6px 0 12px;
+}
+.coi-job-page .coi-gmail-stat {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.coi-job-page .coi-gmail-stat dt {
+  font-size: .78rem;
+  color: var(--ink-muted, #6b7782);
+}
+.coi-job-page .coi-gmail-stat dd {
+  margin: 0;
+  font-size: .9rem;
+  font-weight: 700;
+  color: var(--ink-strong, #17222b);
+}
+.coi-job-page .coi-gmail-skipped {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 0 0 12px;
+  color: var(--ink-secondary, #4a5963);
+  font-size: .8rem;
+}
+.coi-job-page .coi-gmail-skipped-label { font-weight: 600; }
+.coi-job-page .coi-gmail-chip {
+  padding: 2px 8px;
+  border: 1px solid var(--border, #dce2e7);
+  border-radius: 999px;
+  background: var(--surface-sunken, #f3f5f8);
+  color: var(--ink, #24303a);
+  font-size: .76rem;
+}
+
+.coi-job-page .coi-gmail-table { margin: 0 0 14px; }
+.coi-job-page .coi-gmail-table th {
+  font-size: .72rem;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--ink-secondary, #4a5963);
+  background: transparent;
+  border-bottom: 1px solid var(--border, #dce2e7);
+}
+.coi-job-page .coi-gmail-table th { padding: 6px 8px; }
+.coi-job-page .coi-gmail-table td { padding: 8px 8px; font-size: .84rem; }
+.coi-job-page .coi-gmail-holder { font-weight: 600; }
+.coi-job-page .coi-gmail-cc,
+.coi-job-page .coi-gmail-error {
+  display: block;
+  margin-top: 3px;
+  font-size: .76rem;
+  color: var(--ink-muted, #6b7782);
+}
+.coi-job-page .coi-gmail-error { color: var(--signal, #b42318); }
+.coi-job-page .coi-gmail-muted { color: var(--ink-muted, #6b7782); }
+
+.coi-job-page .coi-gmail-status {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: .74rem;
+  font-weight: 700;
+  line-height: 1.5;
+  white-space: nowrap;
+  color: var(--ink-secondary, #4a5963);
+  background: var(--surface-sunken, #f3f5f8);
+}
+.coi-job-page .coi-gmail-status.is-succeeded { color: var(--success, #17775d); background: var(--success-soft, #e5f5ee); }
+.coi-job-page .coi-gmail-status.is-failed { color: var(--signal, #b42318); background: var(--signal-soft, #fff0ee); }
+.coi-job-page .coi-gmail-status.is-ambiguous { color: var(--warning, #a65a00); background: var(--warning-soft, #fff2dd); }
+.coi-job-page .coi-gmail-status.is-prepared,
+.coi-job-page .coi-gmail-status.is-queued,
+.coi-job-page .coi-gmail-status.is-processing { color: var(--brand, #005aa9); background: var(--brand-soft, #eef6fc); }
+
+.coi-job-page .coi-gmail-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border, #dce2e7);
+  border-radius: var(--radius-md, 8px);
+  color: var(--brand, #005aa9);
+  font-size: .78rem;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.coi-job-page .coi-gmail-link:hover { background: var(--brand-soft, #eef6fc); border-color: var(--brand, #005aa9); }
+
+.coi-job-page .coi-gmail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+.coi-job-page .coi-gmail-actions form { margin: 0; }
+
+.coi-job-page .coi-gmail-inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+  margin-top: 12px;
+}
+.coi-job-page .coi-gmail-inline-form label {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 260px;
+  font-size: .78rem;
+  font-weight: 600;
+}
+.coi-job-page .coi-gmail-inline-form input {
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border, #dce2e7);
+  border-radius: var(--radius-md, 8px);
+  font: inherit;
+}
+
+@media (max-width: 720px) {
+  .coi-job-page .coi-gmail-status,
+  .coi-job-page .coi-gmail-link { white-space: normal; }
+  .coi-job-page .coi-gmail-link { min-height: 0; padding: 4px 8px; }
+  .coi-job-page .coi-gmail-table td { padding: 9px 6px; font-size: .78rem; }
+  .coi-job-page .coi-gmail-table th { font-size: .66rem; }
+}

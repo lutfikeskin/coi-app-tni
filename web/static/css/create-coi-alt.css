@@ -15,7 +15,7 @@
 }
 
 .coi-alt .coi-gmail-banner {
-  margin-bottom: 12px;
+  margin: 16px 0 0;
   padding: 6px 12px;
   border-color: var(--border-soft);
   border-radius: var(--radius-md);
