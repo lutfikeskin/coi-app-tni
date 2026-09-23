@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import json
 import re
-from urllib.parse import urlencode
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from typing import ClassVar
+from urllib.parse import urlencode
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,10 +14,10 @@ from core.application.web_sessions import WebSessionService
 from core.database import AdditionalInterest, AppUser, AuditEvent, Driver, Policy, Vehicle, init_db
 from core.platform.unit_of_work import UnitOfWork
 from modules.coi.holders import load_coi_holders
+from tests.baseline_fixtures import seed_policy_master_term_and_baseline
 from web.app import create_app
 from web.security.rate_limit import MemoryRateLimiter
 from web.settings import WebSettings
-from tests.baseline_fixtures import seed_policy_master_term_and_baseline
 
 FORBIDDEN_MARKERS = (
     "raw_model",
@@ -96,7 +97,7 @@ def _first_vehicle_id(engine, policy_id: int) -> int:
 class _CapturingGenerator:
     """Fake generator that records the payload/holder passed by composition."""
 
-    calls: list[tuple[dict, dict]] = []
+    calls: ClassVar[list[tuple[dict, dict]]] = []
 
     def generate_coi(self, policy_data, holder_data, desc_font_size=8):
         _CapturingGenerator.calls.append((dict(policy_data), dict(holder_data)))
@@ -198,8 +199,11 @@ def test_create_coi_shell_replaces_placeholder(monkeypatch, tmp_path):
         # Wave 4: mode toggle uses aria-current="page" (separate URLs).
         assert 'aria-current="page">Single' in page.text
         assert 'id="create-coi-query"' in page.text
-        assert 'aria-label="Search by policy number, insured name, VIN, or Additional Interest"' in page.text
-        assert 'data-combobox' in page.text
+        assert (
+            'aria-label="Search by policy number, insured name, VIN, or Additional Interest"'
+            in page.text
+        )
+        assert "data-combobox" in page.text
         assert 'id="coi-holder-query"' in page.text
         assert "Acme Logistics" in page.text
         assert "Generate PDF" in page.text or "generate" in page.text.lower()
@@ -257,13 +261,18 @@ def test_create_coi_shell_replaces_placeholder(monkeypatch, tmp_path):
         assert 'type="radio"' in single_coverage.text
         assert "Additional Insured" in single_coverage.text
         assert 'type="range"' in single_coverage.text
-        assert "Preview &amp; deliver" in single_coverage.text or "Preview & deliver" in single_coverage.text
+        assert (
+            "Preview &amp; deliver" in single_coverage.text
+            or "Preview & deliver" in single_coverage.text
+        )
         assert "Step 2 of 3" in single_coverage.text
         assert "Step 3 of 3" in single_coverage.text
         assert "Custom GL and Gmail drafts remain in Streamlit" not in single_coverage.text
         assert "Holder fields (this certificate)" in single_coverage.text
         assert 'hx-trigger="load' in single_coverage.text
-        assert "Select a holder and insured to view the certificate preview." in single_coverage.text
+        assert (
+            "Select a holder and insured to view the certificate preview." in single_coverage.text
+        )
 
         missing = client.get("/coi/create?policy_id=999999")
         assert missing.status_code == 200
@@ -495,9 +504,7 @@ def test_select_policy_keeps_holder_from_htmx_current_url(monkeypatch, tmp_path)
             headers={
                 "X-CSRF-Token": session.csrf_token,
                 "HX-Request": "true",
-                "HX-Current-URL": (
-                    "http://testserver/coi/create?holder=Acme+Logistics"
-                ),
+                "HX-Current-URL": ("http://testserver/coi/create?holder=Acme+Logistics"),
             },
             follow_redirects=False,
         )
@@ -527,8 +534,16 @@ def test_document_select_policy_htmx_swaps_workspace(monkeypatch, tmp_path):
         }
 
         for path, workspace_id, page_heading in (
-            ("/cancellation/create/select-policy", "create-cancellation-workspace", "Create Cancellation"),
-            ("/no-loss/create/select-policy", "create-no-loss-workspace", "Create No Loss Statement"),
+            (
+                "/cancellation/create/select-policy",
+                "create-cancellation-workspace",
+                "Create Cancellation",
+            ),
+            (
+                "/no-loss/create/select-policy",
+                "create-no-loss-workspace",
+                "Create No Loss Statement",
+            ),
         ):
             full = client.post(
                 path,
@@ -792,7 +807,7 @@ def test_create_coi_generate_preview_and_download(monkeypatch, tmp_path):
         assert "Download PDF" in create_page.text
         assert "Gmail Draft" in create_page.text
         assert "Connect Gmail" in create_page.text or "Gmail" in create_page.text
-        assert 'data-coi-auto-download' in create_page.text
+        assert "data-coi-auto-download" in create_page.text
         assert "Ada Lovelace" in create_page.text
         assert "Acme Logistics" in create_page.text
         for marker in FORBIDDEN_MARKERS:
@@ -812,11 +827,7 @@ def test_create_coi_generate_preview_and_download(monkeypatch, tmp_path):
         assert "Ada Lovelace" in download.headers.get("content-disposition", "")
 
         with UnitOfWork(engine) as uow:
-            interests = (
-                uow.session.query(AdditionalInterest)
-                .filter_by(policy_id=policy_id)
-                .all()
-            )
+            interests = uow.session.query(AdditionalInterest).filter_by(policy_id=policy_id).all()
             assert len(interests) == 1
             assert interests[0].name == "Acme Logistics"
             assert interests[0].interest_type == "Certificate Holder"
@@ -833,9 +844,7 @@ def test_create_coi_generate_preview_and_download(monkeypatch, tmp_path):
         assert replay_download.status_code == 200
         with UnitOfWork(engine) as uow:
             assert (
-                uow.session.query(AdditionalInterest)
-                .filter_by(policy_id=policy_id)
-                .count()
+                uow.session.query(AdditionalInterest).filter_by(policy_id=policy_id).count()
             ) == 1
 
         replay = client.post(
@@ -884,6 +893,7 @@ def test_document_create_pages_preview_the_recent_policy_on_first_load(monkeypat
             assert preview.content.startswith(b"%PDF")
             assert preview.headers["content-type"].startswith("application/pdf")
 
+
 def test_create_coi_generate_with_coverage_overrides(monkeypatch, tmp_path):
     db_path = tmp_path / "coi-coverage-gen.db"
     holders = tmp_path / "holders.json"
@@ -901,10 +911,7 @@ def test_create_coi_generate_with_coverage_overrides(monkeypatch, tmp_path):
             f"/coi/create?policy_id={policy_id}&holder=Acme%20Logistics&mode=single"
         )
         assert workspace.status_code == 200
-        assert (
-            "Coverages and operations" in workspace.text
-            or "General Liability" in workspace.text
-        )
+        assert "Coverages and operations" in workspace.text or "General Liability" in workspace.text
         assert "Operations description" in workspace.text
 
         content = urlencode(
@@ -1140,6 +1147,7 @@ def test_create_coi_requires_compose_capability(monkeypatch, tmp_path):
         response = client.get("/coi/create")
     assert response.status_code == 401
 
+
 @pytest.mark.parametrize("failed_holder", [None, "Acme Logistics", "all"])
 def test_create_coi_bulk_zip_generate_and_download(monkeypatch, tmp_path, failed_holder):
     import io
@@ -1150,6 +1158,7 @@ def test_create_coi_bulk_zip_generate_and_download(monkeypatch, tmp_path, failed
     _write_holders(holders)
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     _patch_holders(monkeypatch, holders)
+
     class Generator(_FakeGenerator):
         def generate_coi(self, policy_data, holder_data, desc_font_size=8):
             if failed_holder == "all" or holder_data["name"] == failed_holder:
@@ -1196,7 +1205,10 @@ def test_create_coi_bulk_zip_generate_and_download(monkeypatch, tmp_path, failed
         if failed_holder == "all":
             assert generated.status_code == 422
             with UnitOfWork(engine) as uow:
-                assert uow.session.query(AdditionalInterest).filter_by(policy_id=policy_id).count() == 0
+                assert (
+                    uow.session.query(AdditionalInterest).filter_by(policy_id=policy_id).count()
+                    == 0
+                )
             return
         assert generated.status_code == 303
         create_url = generated.headers["location"]
@@ -1228,7 +1240,10 @@ def test_create_coi_bulk_zip_generate_and_download(monkeypatch, tmp_path, failed
                 assert archive.read(name).startswith(b"%PDF")
         with UnitOfWork(engine) as uow:
             expected = {"Beta Brokers"} if failed_holder else {"Acme Logistics", "Beta Brokers"}
-            assert {row.name for row in uow.session.query(AdditionalInterest).filter_by(policy_id=policy_id)} == expected
+            assert {
+                row.name
+                for row in uow.session.query(AdditionalInterest).filter_by(policy_id=policy_id)
+            } == expected
 
 
 def test_create_coi_bulk_toggle_holder_selection(monkeypatch, tmp_path):
@@ -1450,8 +1465,8 @@ def test_create_coi_insured_overlay_overrides_generated_payload(monkeypatch, tmp
         assert 'name="insured_name"' in workspace.text
         assert 'name="carrier_name"' in workspace.text
         assert 'name="naic_number"' in workspace.text
-        assert 'data-coi-reset-section' in workspace.text
-        assert 'data-coi-reset-root' in workspace.text
+        assert "data-coi-reset-section" in workspace.text
+        assert "data-coi-reset-root" in workspace.text
         assert 'hx-target="#create-coi-operations-section"' in workspace.text
         assert 'title="Reset insured and carrier fields from the policy"' in workspace.text
         assert "Certificate options" not in workspace.text
@@ -1461,9 +1476,12 @@ def test_create_coi_insured_overlay_overrides_generated_payload(monkeypatch, tmp
         insured_block = workspace.text.split("Insured Details", 1)[1].split(
             "Coverages to Include", 1
         )[0]
-        assert 'data-coi-reset-section' in insured_block
+        assert "data-coi-reset-section" in insured_block
         assert 'href="/coi/create' not in insured_block
-        assert 'coi-insured-section" data-coi-reset-root' in workspace.text or 'coi-insured-section data-coi-reset-root' in workspace.text
+        assert (
+            'coi-insured-section" data-coi-reset-root' in workspace.text
+            or "coi-insured-section data-coi-reset-root" in workspace.text
+        )
 
         generated = client.post(
             "/coi/create/generate",
@@ -1543,7 +1561,7 @@ def test_create_coi_holder_overlay_overrides_generated_holder(monkeypatch, tmp_p
     assert holder["city"] == "Ad-hoc City"
     assert holder["email"] == "adhoc@example.com"
 
-    with UnitOfWork(engine) as uow:
+    with UnitOfWork(engine):
         stored = load_coi_holders(holders)
         assert stored["Acme Logistics"]["address"] == "100 Dock St"
 
@@ -1587,12 +1605,17 @@ def test_create_coi_add_holder_to_library(monkeypatch, tmp_path, tenant_id):
         )
         assert added.status_code == 303
         location = added.headers["location"]
-        assert "holder=New+Freight+Partners" in location or "holder=New%20Freight%20Partners" in location
+        assert (
+            "holder=New+Freight+Partners" in location
+            or "holder=New%20Freight%20Partners" in location
+        )
 
         composed = client.get(location)
         assert composed.status_code == 200
         assert "New Freight Partners" in composed.text
-        search = client.get("/coi/create/holder-search", params={"policy_id": policy_id, "query": "New Freight"})
+        search = client.get(
+            "/coi/create/holder-search", params={"policy_id": policy_id, "query": "New Freight"}
+        )
         assert search.status_code == 200
         assert "New Freight Partners" in search.text
 
@@ -1610,8 +1633,12 @@ def test_create_coi_add_holder_to_library(monkeypatch, tmp_path, tenant_id):
         assert "New Freight Partners" in client.get(location).text
         generated = client.post(
             "/coi/create/generate",
-            data={"_csrf": session.csrf_token, "policy_id": str(policy_id),
-                  "holder": "New Freight Partners", "idempotency_key": "persistent-holder"},
+            data={
+                "_csrf": session.csrf_token,
+                "policy_id": str(policy_id),
+                "holder": "New Freight Partners",
+                "idempotency_key": "persistent-holder",
+            },
             follow_redirects=False,
         )
         assert generated.status_code == 303
@@ -1873,7 +1900,10 @@ def test_create_coi_coverage_not_extracted_warnings(monkeypatch, tmp_path):
             headers={"X-CSRF-Token": session.csrf_token},
         )
         assert reactive.status_code == 200
-        assert "not extracted for this policy — only enable if adding manually" in reactive.text.lower()
+        assert (
+            "not extracted for this policy — only enable if adding manually"
+            in reactive.text.lower()
+        )
 
 
 def test_create_coi_live_preview_returns_pdf_fragment(monkeypatch, tmp_path):
@@ -1917,13 +1947,15 @@ def test_create_coi_live_preview_returns_pdf_fragment(monkeypatch, tmp_path):
         )
         assert preview.status_code == 200
         assert "Draft" in preview.text or "draft" in preview.text
-        assert 'data-pdf-viewer' not in preview.text
+        assert "data-pdf-viewer" not in preview.text
         assert 'title="Draft certificate preview"' in preview.text
         for marker in FORBIDDEN_MARKERS:
             assert marker not in preview.text
         assert "%PDF" not in preview.text
 
-        href_match = re.search(r'src="(/coi/create/preview/[^"]+/artifact\?v=[^"#]+)#navpanes=0"', preview.text)
+        href_match = re.search(
+            r'src="(/coi/create/preview/[^"]+/artifact\?v=[^"#]+)#navpanes=0"', preview.text
+        )
         assert href_match is not None
         preview_href = href_match.group(1)
 
@@ -1933,7 +1965,10 @@ def test_create_coi_live_preview_returns_pdf_fragment(monkeypatch, tmp_path):
         assert "inline" in artifact.headers.get("content-disposition", "")
         assert "private, no-store" in artifact.headers.get("cache-control", "")
 
-        assert 'name="delivery_action" value="download" class="primary-button">Download PDF</button>' in preview.text
+        assert (
+            'name="delivery_action" value="download" class="primary-button">Download PDF</button>'
+            in preview.text
+        )
         assert "/artifact/download" not in preview.text
 
         changed = client.get(f"/coi/create?policy_id={policy_id}&holder=Beta%20Brokers&mode=bulk")
@@ -1952,7 +1987,9 @@ def test_create_coi_live_preview_returns_pdf_fragment(monkeypatch, tmp_path):
             headers={"X-CSRF-Token": session.csrf_token},
         )
         assert second.status_code == 200
-        second_href_match = re.search(r'src="(/coi/create/preview/[^"]+/artifact\?v=[^"#]+)#navpanes=0"', second.text)
+        second_href_match = re.search(
+            r'src="(/coi/create/preview/[^"]+/artifact\?v=[^"#]+)#navpanes=0"', second.text
+        )
         assert second_href_match is not None
         assert second_href_match.group(1) != preview_href
         assert client.get(preview_href).content == artifact.content
@@ -2030,7 +2067,7 @@ def test_create_coi_live_preview_validation_error_clears_old_draft(monkeypatch, 
         assert empty.status_code == 200
         assert "Select a holder and insured to view the certificate preview." in empty.text
         assert "Preview could not be updated" not in empty.text
-        assert 'data-pdf-viewer' not in empty.text
+        assert "data-pdf-viewer" not in empty.text
 
         good = client.post(
             "/coi/create/preview",
@@ -2044,7 +2081,9 @@ def test_create_coi_live_preview_validation_error_clears_old_draft(monkeypatch, 
             headers={"X-CSRF-Token": session.csrf_token},
         )
         assert good.status_code == 200
-        good_href_match = re.search(r'src="(/coi/create/preview/[^"]+/artifact\?v=[^"#]+)#navpanes=0"', good.text)
+        good_href_match = re.search(
+            r'src="(/coi/create/preview/[^"]+/artifact\?v=[^"#]+)#navpanes=0"', good.text
+        )
         assert good_href_match is not None
 
         # Clearing the holder is an empty UI state, not an HTMX error response.
@@ -2109,15 +2148,24 @@ def test_updated_policy_invalidates_preview_and_renders_current_drivers(monkeypa
     policy_id = _seed_policy(engine)
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
-        data = {"_csrf": session.csrf_token, "policy_id": str(policy_id), "holder": "Acme Logistics"}
+        data = {
+            "_csrf": session.csrf_token,
+            "policy_id": str(policy_id),
+            "holder": "Acme Logistics",
+        }
         first = client.post("/coi/create/preview", data=data)
         assert first.status_code == 200
         first_url = re.search(r'src="([^"#]+)#navpanes=0"', first.text).group(1)
         with UnitOfWork(engine) as uow:
             policy = uow.session.get(Policy, policy_id)
             PolicyPersistenceService(uow.session).update_driver_collection(
-                policy, [{"full_name": "Z First", "is_excluded": False}, {"full_name": "A Second", "is_excluded": False}],
-                expected_version=policy.version, commit=False,
+                policy,
+                [
+                    {"full_name": "Z First", "is_excluded": False},
+                    {"full_name": "A Second", "is_excluded": False},
+                ],
+                expected_version=policy.version,
+                commit=False,
             )
             uow.commit()
         page = client.get(f"/coi/create?policy_id={policy_id}&holder=Acme%20Logistics")
@@ -2147,24 +2195,50 @@ def test_coi_and_gmail_use_policy_tenant_holders(tmp_path, tenant_id, legacy):
         if legacy:
             policy = uow.session.get(Policy, policy_id)
             policy.policy_master_id = policy.policy_term_id = None
-            policy.customer = Customer(full_name="Legacy Customer", account=Account(
-                tenant_id=tenant_id, account_type="personal", display_name="Legacy Account"))
+            policy.customer = Customer(
+                full_name="Legacy Customer",
+                account=Account(
+                    tenant_id=tenant_id, account_type="personal", display_name="Legacy Account"
+                ),
+            )
         for tenant in (1, 2):
-            uow.session.add(CoiHolder(tenant_id=tenant, name="Shared Holder", name_key="shared holder",
-                                     address=f"{tenant} Test Street", email=f"tenant{tenant}@example.com"))
+            uow.session.add(
+                CoiHolder(
+                    tenant_id=tenant,
+                    name="Shared Holder",
+                    name_key="shared holder",
+                    address=f"{tenant} Test Street",
+                    email=f"tenant{tenant}@example.com",
+                )
+            )
         uow.session.flush()
-        composition = CoiCompositionService(uow.session, InMemoryArtifactStore(),
-            holders_path=tmp_path / "empty.json", generator_factory=_CapturingGenerator)
-        gmail = CoiGmailDraftService(composition=composition,
-            draft_operations=COIDraftOperationService(uow.session), delivery=composition.delivery, actor_user_id=None)
+        composition = CoiCompositionService(
+            uow.session,
+            InMemoryArtifactStore(),
+            holders_path=tmp_path / "empty.json",
+            generator_factory=_CapturingGenerator,
+        )
+        gmail = CoiGmailDraftService(
+            composition=composition,
+            draft_operations=COIDraftOperationService(uow.session),
+            delivery=composition.delivery,
+            actor_user_id=None,
+        )
         request = {"policy_id": policy_id, "holder_name": "SHARED HOLDER"}
         composition.generate_preview(**request)
         assert _CapturingGenerator.calls[-1][1]["address"] == f"{tenant_id} Test Street"
         single = composition.generate_single(**request, idempotency_key="single")
-        assert gmail.single_draft_state(single.job.job_uuid).default_recipient == f"tenant{tenant_id}@example.com"
-        bulk = composition.generate_bulk(policy_id=policy_id, holder_names=["Shared Holder"], idempotency_key="bulk")
+        assert (
+            gmail.single_draft_state(single.job.job_uuid).default_recipient
+            == f"tenant{tenant_id}@example.com"
+        )
+        bulk = composition.generate_bulk(
+            policy_id=policy_id, holder_names=["Shared Holder"], idempotency_key="bulk"
+        )
         prepared = gmail.prepare_bulk(bulk.job.job_uuid, sender_email="sender@example.com")
-        operations = gmail.draft_operations.list_operations(policy_id=policy_id, batch_uuid=prepared.batch_uuid)
+        operations = gmail.draft_operations.list_operations(
+            policy_id=policy_id, batch_uuid=prepared.batch_uuid
+        )
         assert len(operations) == 1
         assert operations[0].recipients_json == [f"tenant{tenant_id}@example.com"]
         uow.session.query(CoiHolder).filter_by(tenant_id=tenant_id).delete()
